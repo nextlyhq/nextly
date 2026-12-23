@@ -11,13 +11,12 @@
  * The rule, per sent row of one list:
  * - a non-empty string id, the first time the list carries it, is kept;
  * - an id the list already carried earlier gets a fresh one;
- * - a row without one takes the id of the stored row it is identical to
- *   (equal once the system's ids are set aside), whose id no other row of the
- *   list carries: the one at its own index first, else the first such
- *   (`identicalStoredRow`, the rule every pairing of rows shares). Any other
- *   row without one (edited or inserted by a writer that sends no ids) gets a
- *   fresh id. Pairing it any looser way, by position alone, would hand a row
- *   another row's id.
+ * - a row without one takes the stored row's id only where the match is
+ *   unambiguous: the stored row at the same index, unchanged (equal once every
+ *   `id` key is set aside), whose id no other row of the list carries. Any
+ *   other row without one (moved, edited or inserted by a writer that sends no
+ *   ids) gets a fresh id. Pairing it any looser way, by position alone, would
+ *   hand a moved row another row's id.
  *
  * Each row's own fields are then walked with the stored row holding the same
  * final id, so a nested repeater's rows pair with the rows they replace.
@@ -55,14 +54,12 @@ import {
   type FieldGroupReach,
   type NamedField,
 } from "./password-fields";
-import { identicalStoredRow } from "./row-pairing";
 import { sameApartFromIds, type InstanceFieldsOf } from "./same-apart-from-ids";
 
 /** What one walk carries through every level. */
 interface RowIdWalk {
   reach: FieldGroupReach;
-  /** A fresh id, or none where the walk only names rows by the stored ones they are. */
-  newId: () => string | undefined;
+  newId: () => string;
 }
 
 /**
@@ -79,25 +76,9 @@ export function assignRepeaterRowIds(
   stored: Record<string, unknown> | undefined,
   fields: readonly NamedField[],
   reach: FieldGroupReach,
-  newId: () => string | undefined = randomUUID
+  newId: () => string = randomUUID
 ): void {
   assignLevel(data, stored, fields, { reach, newId }, true, new WeakSet());
-}
-
-/**
- * Give each repeater row in `data` sent without an id the id of the stored row it is identical to
- * (`identicalStoredRow`), in place, at every depth, and leave every other row as it is: run before
- * the field rules, so they and every later step pair each row by id, a row sent back unchanged
- * without its id being the stored row rather than a new one beside it. The ids every row is
- * finally stored under are still given by {@link assignRepeaterRowIds}, last.
- */
-export function nameUnchangedRepeaterRows(
-  data: Record<string, unknown>,
-  stored: Record<string, unknown> | undefined,
-  fields: readonly NamedField[],
-  reach: FieldGroupReach
-): void {
-  assignRepeaterRowIds(data, stored, fields, reach, () => undefined);
 }
 
 /**
@@ -248,10 +229,8 @@ function assignRows(
       storedById,
       newId: walk.newId,
     });
-    if (id !== undefined) {
-      used.add(id);
-      row.id = id;
-    }
+    used.add(id);
+    row.id = id;
     assignLevel(row, partner, fields, walk, false, new WeakSet());
   });
 }
@@ -270,39 +249,26 @@ function rowIdentity(
     carried: ReadonlySet<string>;
     used: ReadonlySet<string>;
     storedById: ReadonlyMap<string, Record<string, unknown>>;
-    newId: () => string | undefined;
+    newId: () => string;
   }
-): { id: string | undefined; partner: Record<string, unknown> | undefined } {
+): { id: string; partner: Record<string, unknown> | undefined } {
   const given = rowId(row);
   if (given !== undefined) {
     // A repeat names a row the list already has, so this one is a copy.
     if (list.used.has(given)) return { id: list.newId(), partner: undefined };
     return { id: given, partner: list.storedById.get(given) };
   }
-  // Compared before anything below rewrites the row's nested ids: an unchanged row is the stored
-  // row it is identical to, by the one rule rows pair by besides ids (`identicalStoredRow`).
-  const freeId = (storedIndex: number) => {
-    const stored = previous[storedIndex];
-    const id = rowId(stored);
-    return isPlainRecord(stored) &&
-      id !== undefined &&
-      !list.carried.has(id) &&
-      !list.used.has(id)
-      ? id
-      : undefined;
-  };
-  const at = identicalStoredRow(
-    row,
-    index,
-    previous,
-    storedIndex => freeId(storedIndex) !== undefined,
-    (sent, stored) =>
-      sameApartFromIds(sent, stored, list.fields, list.instanceFields)
-  );
-  const partner = at === undefined ? undefined : previous[at];
-  const storedId = at === undefined ? undefined : freeId(at);
-  if (storedId !== undefined && isPlainRecord(partner)) {
-    return { id: storedId, partner };
+  // Compared before anything below rewrites the row's nested ids.
+  const atIndex = previous[index];
+  const storedId = rowId(atIndex);
+  if (
+    storedId !== undefined &&
+    isPlainRecord(atIndex) &&
+    !list.carried.has(storedId) &&
+    !list.used.has(storedId) &&
+    sameApartFromIds(row, atIndex, list.fields, list.instanceFields)
+  ) {
+    return { id: storedId, partner: atIndex };
   }
   return { id: list.newId(), partner: undefined };
 }
@@ -359,10 +325,8 @@ function assignInstances(
       const candidate = storedInstanceFor(instance, index, storedList);
       const given = rowId(instance);
       const id = given !== undefined && !used.has(given) ? given : walk.newId();
-      if (id !== undefined) {
-        instance.id = id;
-        used.add(id);
-      }
+      instance.id = id;
+      used.add(id);
       visit(instance, candidate);
     });
     return;

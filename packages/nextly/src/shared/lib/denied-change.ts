@@ -340,10 +340,83 @@ export async function keepDeniedAtStored(input: {
   for (const key of Object.keys(input.update)) {
     if (!hasOwn(permitted, key)) delete out[key];
   }
+  // Rows sent without ids are new: where the rules keep stored rows the update leaves out beside
+  // them, the list would hold both, so the save is refused and asked for the rows' ids instead.
+  const doubled = idlessBesideKept(input.update, out, stored, "");
+  if (doubled !== undefined) refuseIdlessBesideKept(doubled);
   return {
     kept: input.unread ? await withUnread(out, input.unread) : out,
     permitted,
   };
+}
+
+/**
+ * The first list, by path, where `kept` holds a stored row the update leaves out while the update
+ * sends a row without an id: rows that pair by id alone, the stored rows kept and the id-less
+ * copies added. A list stored without ids pairs by place and is never one.
+ */
+function idlessBesideKept(
+  update: unknown,
+  kept: unknown,
+  stored: unknown,
+  path: string
+): string | undefined {
+  if (Array.isArray(update) && Array.isArray(kept) && Array.isArray(stored)) {
+    return listIdlessBesideKept(update, kept, stored, path);
+  }
+  if (!isRecord(update) || !isRecord(kept) || !isRecord(stored))
+    return undefined;
+  for (const key of Object.keys(update)) {
+    const at = path ? `${path}.${key}` : key;
+    const inner = idlessBesideKept(update[key], kept[key], stored[key], at);
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
+
+/** {@link idlessBesideKept} for one list, then the rows it names, by id. */
+function listIdlessBesideKept(
+  update: readonly unknown[],
+  kept: readonly unknown[],
+  stored: readonly unknown[],
+  path: string
+): string | undefined {
+  const storedIds = new Set(stored.map(rowId).filter(id => id !== undefined));
+  const sentIds = new Set(update.map(rowId));
+  const keptBeside = kept.some(row => {
+    const id = rowId(row);
+    return id !== undefined && storedIds.has(id) && !sentIds.has(id);
+  });
+  if (keptBeside && update.some(row => rowId(row) === undefined)) return path;
+  for (const [index, row] of update.entries()) {
+    const id = rowId(row);
+    if (id === undefined) continue;
+    const byId = (rows: readonly unknown[]) => rows.find(r => rowId(r) === id);
+    const inner = idlessBesideKept(
+      row,
+      byId(kept),
+      byId(stored),
+      `${path}[${index}]`
+    );
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
+
+/**
+ * Refuse a save whose rows sent without ids would sit beside stored rows its writer may not remove:
+ * the list would double. An id-stripping client is asked for the rows' ids; the editor sends them.
+ */
+export function refuseIdlessBesideKept(path: string): never {
+  throw NextlyError.validation({
+    errors: [
+      {
+        path,
+        code: "ROW_ID_REQUIRED",
+        message: `'${path}' has rows you can't remove, so rows sent without their ids would be added beside them. Send each row's id (from the last read).`,
+      },
+    ],
+  });
 }
 
 /** What a writer was not shown of the document they save, and what decides it. */

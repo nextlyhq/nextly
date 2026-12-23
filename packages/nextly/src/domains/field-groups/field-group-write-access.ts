@@ -19,6 +19,7 @@ import {
 import {
   isRecord,
   keepDeniedAtStored,
+  refuseIdlessBesideKept,
   storedProvenance,
   type UnreadValues,
 } from "../../shared/lib/denied-change";
@@ -38,16 +39,9 @@ import {
 } from "../../shared/lib/field-level-registry";
 import { isJsonBacked } from "../../shared/lib/normalize-stored-value";
 import {
-  type FieldGroupReach,
-  instanceFieldsFor,
-} from "../../shared/lib/password-fields";
-import {
   takePutBackFromPending,
   type PutBackFromLive,
 } from "../../shared/lib/put-back-in-draft";
-import { nameUnchangedRepeaterRows } from "../../shared/lib/repeater-row-ids";
-import { identicalStoredRow, rowId } from "../../shared/lib/row-pairing";
-import { sameApartFromIds } from "../../shared/lib/same-apart-from-ids";
 import { getFieldType } from "../schema/field-types/field-type-registry";
 import { resolveComponentFieldMap } from "../versions/tag-component-types";
 
@@ -119,22 +113,15 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   putBack: ReadonlySet<string>;
 }> {
   const putBack = new Set<string>();
-  const fieldGroupFields = await resolveFieldGroupFields(
-    params.fields,
-    params.source,
-    params.executor
-  );
-  // First, before anything pairs rows by id: each row or instance sent without an id that is
-  // identical to a stored one, never judged on a field a rule may hide, is that one, under its id.
-  const reach: FieldGroupReach = {
-    fieldsOf: slug => fieldGroupFields.get(slug),
-  };
-  nameUnchangedRepeaterRows(params.data, params.stored, params.fields, reach);
-  giveUnchangedInstancesTheirIds({ ...params, fieldGroupFields, reach });
   if (params.access.overrideAccess) {
     return { storedPaths: new Set(), storedValues: new Map(), putBack };
   }
   if (anyFieldGroupHasAccessRule("update")) {
+    const fieldGroupFields = await resolveFieldGroupFields(
+      params.fields,
+      params.source,
+      params.executor
+    );
     await keepProtectedStoredInstances({
       data: params.data,
       stored: params.stored,
@@ -868,6 +855,7 @@ async function keepProtectedStoredInstances(params: {
           params
         )
       : await keptInstanceList(name, sent, storedRows, slugOf, params);
+    if (!holdsOne) refuseIdlessBesidePutBack(name, sent, kept);
     if (kept !== undefined) {
       params.data[name] = putBackAsHeld(kept, storedRows, params, {
         name,
@@ -889,6 +877,21 @@ async function keepProtectedStoredInstances(params: {
         heldOf: row => heldMatchOf(row, heldRows, { holdsOne, slugOf }),
       }
     );
+  }
+}
+
+/**
+ * Instances sent without ids are new: where a stored instance its writer may not remove is put back
+ * beside them (`kept`), the list would double, so the save is refused and asked for the ids.
+ */
+function refuseIdlessBesidePutBack(
+  name: string,
+  sent: unknown,
+  kept: unknown
+): void {
+  if (kept === undefined) return;
+  if (rowsOf(sent).some(row => typeof row.id !== "string" || row.id === "")) {
+    refuseIdlessBesideKept(name);
   }
 }
 
@@ -1374,72 +1377,6 @@ export function reachesFieldGroup(fields: readonly FieldConfig[]): boolean {
     return subFieldsOf(field);
   });
   return found;
-}
-
-/**
- * Give each instance of a field-group list sent without an id the id of the stored instance it
- * is identical to (`identicalStoredRow`, the one rule rows pair by besides ids), in place, so the
- * field rules, the instance write and a later publish all pair it with that instance by id: an
- * instance sent back unchanged keeps its id, and is never doubled beside the stored instance the
- * rules keep. A changed or new instance stays without one, a new instance. Lists directly on the
- * document; a list that is not one on both sides is left alone.
- */
-function giveUnchangedInstancesTheirIds(params: {
-  data: Record<string, unknown>;
-  stored: Record<string, unknown>;
-  fields: readonly FieldConfig[];
-  fieldGroupFields: FieldGroupFieldsBySlug;
-  reach: FieldGroupReach;
-}): void {
-  for (const field of directFieldGroupFields(params.fields)) {
-    const name = nameOf(field);
-    if (name === undefined) continue;
-    const sent = params.data[name];
-    const held = params.stored[name];
-    if (!Array.isArray(sent) || !Array.isArray(held)) continue;
-    const { single } = extractFieldGroupReferences(field);
-    // The fields of an instance, by the field group it names (or the field's one); unknown, the
-    // instance is not matched at all.
-    const fieldsOf = (instance: unknown) => {
-      const slug =
-        single ??
-        (typeof instance === "object" && instance !== null
-          ? readFieldGroupType(instance)
-          : undefined);
-      return slug === undefined ? undefined : params.fieldGroupFields.get(slug);
-    };
-    const named = new Set(sent.map(row => rowId(row)));
-    const taken = new Set<number>();
-    sent.forEach((row, index) => {
-      if (typeof row !== "object" || row === null || rowId(row) !== undefined) {
-        return;
-      }
-      const fields = fieldsOf(row);
-      if (fields === undefined) return;
-      // Compared with the instance as live holds it in the save's language (`stored`), in what
-      // the sent instance carries, and never on a field a rule may hide (`sameApartFromIds`): a
-      // value hidden from the writer is not sent back, and the write keeps it, so the list never
-      // grows, and whether the instance pairs tells them nothing of that value.
-      const at = identicalStoredRow(
-        row,
-        index,
-        held,
-        storedIndex => {
-          const id = rowId(held[storedIndex]);
-          return id !== undefined && !named.has(id) && !taken.has(storedIndex);
-        },
-        (one, other) =>
-          fieldsOf(other) === fields &&
-          sameApartFromIds(one, other, fields, instanceFieldsFor(params.reach))
-      );
-      if (at === undefined) return;
-      taken.add(at);
-      sent[index] = {
-        ...(row as Record<string, unknown>),
-        id: rowId(held[at]),
-      };
-    });
-  }
 }
 
 /**

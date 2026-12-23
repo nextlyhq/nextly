@@ -628,24 +628,6 @@ export function anyFieldGroupHasAccessRule(
   return false;
 }
 
-/**
- * The name of every field, at any depth of any entity or field group, whose rules name `read`: a
- * field that may be hidden from some writer. Whether a row sent without an id is a stored one is
- * never judged on such a field, whoever writes, so the answer tells no writer a value they may not
- * read. Read from the registered functions, which carry the rules a stored definition cannot.
- */
-export function fieldNamesWithReadRules(): ReadonlySet<string> {
-  const names = new Set<string>();
-  const visit = (fns: Record<string, FieldFunctions>) => {
-    for (const [name, entry] of Object.entries(fns)) {
-      if (typeof entry.access?.read === "function") names.add(name);
-      if (entry.fields) visit(entry.fields);
-    }
-  };
-  for (const fns of store().values()) visit(fns);
-  return names;
-}
-
 function nestedHasAccessCallback(
   fns: Record<string, FieldFunctions>,
   operation: "create" | "update" | "read"

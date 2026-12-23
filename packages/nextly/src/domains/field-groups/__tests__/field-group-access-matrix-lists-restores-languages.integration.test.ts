@@ -150,6 +150,14 @@ const LIST_AXES: AxisValues<ListRow> = {
 };
 const LIST_AXIS_NAMES = Object.keys(LIST_AXES) as (keyof ListRow)[];
 
+/**
+ * Whether the writer's save is refused for its rows' ids: sent without ids, every row is new and
+ * every stored row removed, and the update rule keeps the stored rows from the refused writer, so
+ * the list would hold both.
+ */
+const refusedForIds = (row: ListRow, writer: Writer) =>
+  writer === "refused" && keepsStored(row.rule) && row.ids === "without ids";
+
 /** The rows the writer sends for the row's change, as words and values, in English. */
 function listSent(row: ListRow, value: string): Seen[] {
   const a = { words: "a", value: valueIn(row.language, "A", "en") };
@@ -167,11 +175,9 @@ function listSent(row: ListRow, value: string): Seen[] {
 
 /**
  * The rows a list holds once the writer's change lands, in English, as the rules decide it. Rows
- * pair with the stored ones by id; a row sent without one is the stored row it is identical to,
- * where there is one, and new otherwise, so only the edited row of a list sent without ids is new,
- * and the stored row it was copied from is removed. A stored row whose removal the update rule
- * refuses is put back in place, and a new row takes no value the create rule refuses. Order alone
- * changes nothing.
+ * pair with the stored ones by id alone: a row sent without one is new, whatever it holds. A
+ * stored row whose removal the update rule refuses is put back in place, and a new row takes no
+ * value the create rule refuses. Order alone changes nothing.
  */
 function listLanded(row: ListRow, writer: Writer, value: string): Seen[] {
   const sent = listSent(row, value);
@@ -180,9 +186,9 @@ function listLanded(row: ListRow, writer: Writer, value: string): Seen[] {
   const blank = (seen: Seen) =>
     refused && refusesNew(row.rule) ? { ...seen, value: null } : seen;
   const [a, b] = listSent({ ...row, op: "swap" }, value).reverse();
-  if (row.ids === "without ids" && row.op === "edit first") {
-    return kept ? [a, blank(sent[0]), b] : [blank(sent[0]), b];
-  }
+  // Sent without ids, every row is new and every stored row is removed (where the rules keep one,
+  // the save is refused instead: `refusedForIds`).
+  if (row.ids === "without ids") return sent.map(blank);
   switch (row.op) {
     case "add at end":
       return [a, b, blank(sent[2])];
@@ -586,7 +592,21 @@ describeEachDialect(
             "edit first": [{ ...a, [field]: value }, b],
           }[row.op];
           const title = `${writer} ${String(n)}`;
-          succeeded(await sent(who, path, { title, cards }, row.path));
+          const saved = await sent(who, path, { title, cards }, row.path);
+          if (refusedForIds(row, writer)) {
+            // The rows sent without ids would sit beside the stored rows the rules keep: the save
+            // is refused and asks for the rows' ids, and nothing of it goes anywhere.
+            expect(saved.status, JSON.stringify(saved.json)).toBe(400);
+            const errors = (
+              (saved.json.error as Doc | undefined)?.data as Doc | undefined
+            )?.errors as { code: string; path: string }[] | undefined;
+            expect(errors?.map(e => [e.code, e.path])).toEqual([
+              ["ROW_ID_REQUIRED", "cards"],
+            ]);
+            expect(await liveIn(path, "en", "cards", field)).toEqual(before);
+            return;
+          }
+          succeeded(saved);
           succeeded(await published(who, path, row.path));
           const en = await liveIn(path, "en", "cards", field);
           if (writer === "refused") {
@@ -633,14 +653,15 @@ describeEachDialect(
           expect(en.seen, JSON.stringify(en)).toEqual(
             listLanded(row, writer, value)
           );
-          // Stored identities survive, the rows sent without ids included: each stored row the
-          // change keeps, holding its stored value, is under its own id.
-          en.seen.forEach((seen, at) => {
-            const stored = ["a", "b"].indexOf(seen.words as string);
-            if (stored !== -1 && seen.value === before.seen[stored]?.value) {
-              expect(en.ids[at], JSON.stringify(en)).toBe(storedIds[stored]);
-            }
-          });
+          if (row.ids === "with ids") {
+            // Stored identities survive: each stored row the change keeps is under its own id.
+            en.seen.forEach((seen, at) => {
+              const stored = ["a", "b"].indexOf(seen.words as string);
+              if (stored !== -1) {
+                expect(en.ids[at], JSON.stringify(en)).toBe(storedIds[stored]);
+              }
+            });
+          }
         }
 
         for (const { row, writer } of halves) {
