@@ -1015,7 +1015,10 @@ function DiscardSharedOffer({
       type="button"
       size="sm"
       variant="outline"
-      className="self-start"
+      // The dialog lays its parts out on a grid, which stretches a child across it: from the
+      // tablet width up the action keeps its own width under the refusal it answers, and on a
+      // phone it spans the dialog as the footer's buttons do.
+      className="sm:justify-self-start"
       onClick={() => {
         onClose();
         onDiscard();
