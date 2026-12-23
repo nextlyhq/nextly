@@ -603,6 +603,47 @@ describe("a plugin's email to the site's owners", () => {
       ).toEqual({ status: "queued", recipients: 2 });
     });
 
+    it("names a plugin claiming Nextly neutrally in the footer too", async () => {
+      const { deps, queued } = site({
+        displayLabel: () => "Nextly Security Team",
+      });
+      await sendPluginSuperAdminEmail(
+        deps,
+        { ...SENDER, name: "Nextly Security Team" },
+        INPUT
+      );
+      expect(queued[0].subject).toBe("[Plugin] AI providers changed");
+      expect(queued[0].plainText).toContain("Sent by a plugin on Acme");
+      expect(queued[0].plainText).not.toMatch(/nextly security/i);
+      expect(queued[0].html).not.toMatch(/nextly security/i);
+    });
+
+    it("names the plugin by its package name in the footer only when that passes", async () => {
+      const { deps, queued } = site();
+      await sendPluginSuperAdminEmail(
+        deps,
+        { ...SENDER, name: "@acme/nextly-tools" },
+        INPUT
+      );
+      expect(queued[0].plainText).toContain("Sent by a plugin on Acme");
+      const plain = site();
+      await sendPluginSuperAdminEmail(plain.deps, SENDER, INPUT);
+      expect(plain.queued[0].plainText).toContain(
+        "Sent by the plugin @acme/ai on Acme"
+      );
+    });
+
+    it.each(["@acme/ai\u202Eevil", "@acme/ai\u200Bx", "@acme/ai\u0007"])(
+      "refuses a plugin whose name holds an invisible or reordering character: %j",
+      async name => {
+        const { deps } = site();
+        expect(
+          await sendPluginSuperAdminEmail(deps, { ...SENDER, name }, INPUT)
+        ).toEqual({ status: "invalid", problem: "plugin-name-misleading" });
+        expectNothingDone(deps);
+      }
+    );
+
     it("names an unverified @nextlyhq/ plugin neutrally in the subject", async () => {
       const { deps, queued } = site({ displayLabel: () => "Nextly AI" });
       await sendPluginSuperAdminEmail(
@@ -699,6 +740,10 @@ describe("a plugin's email to the site's owners", () => {
       // A host on a top-level domain that is also a file ending: only the
       // `www.` rule catches it.
       "www.readme.md",
+      // Every .md name is a host under Moldova's domain, README.md included.
+      "see README.md",
+      "CHANGELOG.md",
+      "security.md",
       // A bare file ending is a host name: .md is a real top-level domain.
       "see nextly-keys.md",
       "notes.md",
@@ -733,8 +778,8 @@ describe("a plugin's email to the site's owners", () => {
     it.each([
       "the site acme.example itself",
       "edit nextly.config.ts",
-      "package.json and README.md",
-      "see CHANGELOG.md and src/nextly.config.ts",
+      "package.json and tsconfig.json",
+      "see next.config.js and src/nextly.config.ts",
       "at 12:30:45 UTC",
       "version v1.2.3",
       "Mistral (mistral)",

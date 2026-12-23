@@ -127,6 +127,7 @@ export type SuperAdminEmailProblem =
   | "bad-admin-path"
   | "bad-dedupe-key"
   | "plugin-name-has-link"
+  | "plugin-name-misleading"
   | "in-transaction";
 
 /** @experimental What `ctx.notify.superAdmins` came to. It never throws. */
@@ -236,16 +237,10 @@ const IPV6 =
   /(?<![\p{L}\p{N}:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:)*[0-9a-f]{0,4}::(?:[0-9a-f]{1,4}:)*[0-9a-f]{0,4})(?![\p{L}\p{N}:])/iu;
 /**
  * Whole file names a body may name without reading as a host. Only names, never a bare
- * ending: every file ending a mail client might see (`.md`, `.json`) is a real
- * top-level domain too, so `notes.md` is a host name.
+ * ending, and none ending in `.md`: that is Moldova's top-level domain, so
+ * `readme.md` is a real host, as `notes.md` is.
  */
 const FILE_NAMES = new Set([
-  "readme.md",
-  "changelog.md",
-  "license.md",
-  "contributing.md",
-  "security.md",
-  "code_of_conduct.md",
   "nextly.config.ts",
   "nextly.config.js",
   "nextly.config.mjs",
@@ -484,6 +479,40 @@ function oneLine(value: string): string {
 }
 
 /**
+ * Whether `candidate`, a name the plugin chose (its label, its package
+ * name), may stand in an email to the owners: not empty, no invisible or
+ * control character, no link, and no claim to be Nextly unless the package is
+ * verified as one of Nextly's own. One rule for the subject's prefix and the
+ * footer, so neither can say what the other may not.
+ */
+function pluginNamePasses(
+  candidate: string,
+  ownHosts: ReadonlySet<string>,
+  nextlyVerified: boolean
+): boolean {
+  return (
+    candidate !== "" &&
+    !holdsMisleadingCharacter(candidate) &&
+    !hasLink(candidate, ownHosts) &&
+    (nextlyVerified || !claimsNextly(candidate))
+  );
+}
+
+/**
+ * How the footer names the plugin that sent an email: `the plugin <package>`
+ * where its package name passes the same rule as the label, else `a plugin`.
+ */
+function sentByWords(
+  packageName: string,
+  ownHosts: ReadonlySet<string>,
+  nextlyVerified: boolean
+): string {
+  return pluginNamePasses(packageName, ownHosts, nextlyVerified)
+    ? `the plugin ${packageName}`
+    : "a plugin";
+}
+
+/**
  * The label a subject is prefixed with: the admin's label for the plugin,
  * else its package name, else a neutral "Plugin" with the package's slug,
  * else "Plugin"; the first that passes every check, cut to 40 characters. A
@@ -498,10 +527,7 @@ export function superAdminEmailLabel(
   nextlyVerified = false
 ): string {
   const passes = (candidate: string): boolean =>
-    candidate !== "" &&
-    !holdsMisleadingCharacter(candidate) &&
-    !hasLink(candidate, ownHosts) &&
-    (nextlyVerified || !claimsNextly(candidate));
+    pluginNamePasses(candidate, ownHosts, nextlyVerified);
   const slug = packageName
     .replace(/^@/, "")
     .replace(/[^A-Za-z0-9]+/g, "-")
@@ -538,7 +564,8 @@ export interface SuperAdminEmailSite {
  */
 function superAdminEmailMessage(input: {
   label: string;
-  packageName: string;
+  /** How the footer names the sender: `the plugin <package>` or `a plugin`. */
+  sentBy: string;
   subject: string;
   body: string;
   adminPath?: string;
@@ -548,7 +575,7 @@ function superAdminEmailMessage(input: {
     input.adminPath !== undefined && input.site.origin !== null
       ? `${input.site.origin}${input.adminPath}`
       : null;
-  const footer = `Sent by the plugin ${input.packageName} on ${input.site.name}, shown in your admin as "${input.label}". You get this because you’re an owner of ${input.site.name}. Every email a plugin sends you is listed in the Activity log.`;
+  const footer = `Sent by ${input.sentBy} on ${input.site.name}, shown in your admin as "${input.label}". You get this because you’re an owner of ${input.site.name}. Every email a plugin sends you is listed in the Activity log.`;
   const plainText = [
     input.body,
     ...(link === null ? [] : [`Open in your admin: ${link}`]),
@@ -763,6 +790,8 @@ interface CheckedCall {
   declaration: SuperAdminEmailDeclaration;
   /** The label the subject is prefixed with, the link rule applied. */
   label: string;
+  /** How the footer names the plugin, by the label's rule. */
+  sentBy: string;
   subject: string;
   body: string;
   /**
@@ -771,6 +800,20 @@ interface CheckedCall {
    */
   dedupeKey: string | undefined;
   adminPath: string | undefined;
+}
+
+/**
+ * What is wrong with the name the plugin booted under, which the footer
+ * names it by and which is its own choice: a link, or an invisible or
+ * reordering character that could reorder the footer around it.
+ */
+function pluginNameProblem(
+  name: string,
+  ownHosts: ReadonlySet<string>
+): SuperAdminEmailProblem | undefined {
+  if (hasLink(name, ownHosts)) return "plugin-name-has-link";
+  if (holdsMisleadingCharacter(name)) return "plugin-name-misleading";
+  return undefined;
 }
 
 /**
@@ -791,10 +834,9 @@ function checkedCall(
   }
   const ownHosts = deps.ownHosts();
   // The footer names the plugin by the name it booted under, which is its
-  // own choice: one that reads as a link is refused like a body that holds
-  // one.
-  if (hasLink(sender.name, ownHosts))
-    return { problem: "plugin-name-has-link" };
+  // own choice: one holding a link or a misleading character is refused.
+  const nameProblem = pluginNameProblem(sender.name, ownHosts);
+  if (nameProblem !== undefined) return { problem: nameProblem };
   // Each read once, here, and only the copies used from now on.
   const { dedupeKey, adminPath } = input;
   // Asked once per call: whether the plugin is a verified package of Nextly's
@@ -815,6 +857,7 @@ function checkedCall(
       ownHosts,
       nextlyVerified
     ),
+    sentBy: sentByWords(sender.name, ownHosts, nextlyVerified),
     subject: subject.subject,
     body: body.body,
     dedupeKey,
@@ -954,7 +997,7 @@ async function send(
   const { label } = call;
   const message = superAdminEmailMessage({
     label,
-    packageName: sender.name,
+    sentBy: call.sentBy,
     subject: call.subject,
     body: call.body,
     ...(call.adminPath === undefined ? {} : { adminPath: call.adminPath }),
