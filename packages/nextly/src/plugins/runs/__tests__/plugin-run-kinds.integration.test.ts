@@ -57,6 +57,7 @@ afterEach(async () => {
 interface Taken {
   run: string;
   as: RunAsCaller | undefined;
+  input: unknown;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
@@ -83,7 +84,11 @@ function plugins(taken: Taken[]) {
             counts: {},
           }),
           step: async context => {
-            taken.push({ run: context.runId, as: context.runAs });
+            taken.push({
+              run: context.runId,
+              as: context.runAs,
+              input: context.input,
+            });
             const i = context.position.i + 1;
             return {
               position: { i },
@@ -103,7 +108,11 @@ function plugins(taken: Taken[]) {
             counts: {},
           }),
           step: async context => {
-            taken.push({ run: context.runId, as: context.runAs });
+            taken.push({
+              run: context.runId,
+              as: context.runAs,
+              input: context.input,
+            });
             const i = context.position.i + 1;
             return i === 1
               ? {
@@ -133,7 +142,11 @@ function plugins(taken: Taken[]) {
             counts: {},
           }),
           step: async context => {
-            taken.push({ run: context.runId, as: context.runAs });
+            taken.push({
+              run: context.runId,
+              as: context.runAs,
+              input: context.input,
+            });
             return {
               position: { i: context.position.i + 1 },
               stage: "waiting an hour",
@@ -221,6 +234,10 @@ async function install(dialect: string) {
     runs: own.services.runs,
     otherRuns: other.services.runs,
     record: t.getService("dataRuns") as unknown as DataRuns,
+    /** The input each step was handed, in order. */
+    get inputs(): unknown[] {
+      return taken.map(each => each.input);
+    },
   };
 }
 
@@ -384,6 +401,38 @@ describe.each(getConfiguredTestDialects())(
           )
         ).toBe("FORBIDDEN");
         expect(await site.runs.list()).toEqual([]);
+      });
+
+      it("refuses caller input carrying the key core keeps for itself, and never shows a step that key", async () => {
+        const site = await install(dialect);
+        const key = await edsKey(site.t);
+        // A caller can't name a key the run would act with.
+        expect(
+          await codeOf(
+            site.runs.start({
+              kind: "test-runs.count",
+              input: { total: 1, "nextly:runAs": { keyId: key.id } },
+              as: ED,
+            })
+          )
+        ).toBe("INVALID_INPUT");
+        expect(await site.runs.list()).toEqual([]);
+
+        // Started on the key, the run keeps its id, and the step sees only
+        // its own input.
+        const run = await site.runs.start({
+          kind: "test-runs.count",
+          input: { total: 1 },
+          as: key.as,
+        });
+        const stored = await site.record.get(run.id);
+        expect(stored?.input).toEqual({
+          total: 1,
+          "nextly:runAs": { keyId: key.id },
+        });
+        expect(await site.runs.driveNow(run.id)).toEqual({ ran: true });
+        expect(site.inputs).toEqual([{ total: 1 }]);
+        expect((await site.runs.get(run.id))?.input).toEqual({ total: 1 });
       });
     });
 
