@@ -45,8 +45,13 @@ import { documentRequests, type Doc } from "./helpers/document-requests";
 const MAKER = "discard-maker";
 /** Holds update and publish, under a rule passing a publish of French alone. */
 const FRENCH_PUBLISHER = "discard-french-publisher";
+/** Holds update and publish, under a rule passing a publish of English alone. */
+const ENGLISH_PUBLISHER = "discard-english-publisher";
 
-/** The publish rule: for the French publisher, where every language the publish involves is French. */
+/**
+ * The publish rule: for the French publisher, where every language the publish involves is French;
+ * for the English publisher, where every one is English.
+ */
 const frenchOnlyPublish = ({
   locales,
   user,
@@ -55,10 +60,16 @@ const frenchOnlyPublish = ({
   user?: unknown;
 }) => {
   const who = String((user as { id?: unknown } | undefined)?.id ?? "");
+  const only =
+    who === FRENCH_PUBLISHER
+      ? "fr"
+      : who === ENGLISH_PUBLISHER
+        ? "en"
+        : undefined;
   return (
-    who === FRENCH_PUBLISHER &&
+    only !== undefined &&
     (locales ?? []).length > 0 &&
-    (locales ?? []).every(locale => locale === "fr")
+    (locales ?? []).every(locale => locale === only)
   );
 };
 
@@ -70,6 +81,7 @@ describeEachDialect("discarding the shared changes", dialect => {
     let t: TestNextly;
     let by: Awaited<ReturnType<typeof documentRequests>>;
     let french: Awaited<ReturnType<typeof documentRequests>>;
+    let english: Awaited<ReturnType<typeof documentRequests>>;
     let singles = 0;
     const SINGLES = 8;
 
@@ -174,15 +186,18 @@ describeEachDialect("discarding the shared changes", dialect => {
           (_, n) => `discard_home_${n + 1}`
         ),
       ];
-      await userWhoMay(t, FRENCH_PUBLISHER, "read", slugs);
-      for (const action of ["update", "publish"]) {
-        await grantTo(t, FRENCH_PUBLISHER, action, slugs);
+      for (const publisher of [FRENCH_PUBLISHER, ENGLISH_PUBLISHER]) {
+        await userWhoMay(t, publisher, "read", slugs);
+        for (const action of ["update", "publish"]) {
+          await grantTo(t, publisher, action, slugs);
+        }
       }
     }, 120_000);
 
     beforeEach(async () => {
       by = await documentRequests(t, MAKER);
       french = await documentRequests(t, FRENCH_PUBLISHER);
+      english = await documentRequests(t, ENGLISH_PUBLISHER);
     });
 
     afterAll(async () => {
@@ -450,10 +465,24 @@ describeEachDialect("discarding the shared changes", dialect => {
         );
         await by.ok(by.save(path, "fr", { title: "un", status: "published" }));
         await by.ok(by.save(path, "*", { status: "draft" }));
-        const alone = await french.save(path, "fr", { status: "published" });
+        const published = (locale: string) =>
+          by.send("GET", `${path}?locale=${locale}&fallback-locale=none`);
+        // The publish route asks the shared part, which French alone may not publish.
+        const alone = await french.publish(path, { locales: ["fr"] });
+        expect(alone.status, JSON.stringify(alone.json)).toBe(400);
+        expect(JSON.stringify(alone.json)).toContain("VALIDATION_ERROR");
+        expect(JSON.stringify(alone.json)).toContain("The shared part:");
+        // A save naming French published answers, and puts nothing live: no language reads.
+        const saved = await french.save(path, "fr", { status: "published" });
+        expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+        for (const locale of ["en", "fr"]) {
+          expect((await published(locale)).status).toBe(404);
+        }
+        // French counts as live now, so a publish of English alone is asked of every language.
+        const englishAlone = await english.publish(path, { locales: ["en"] });
         expect(
-          alone.status,
-          JSON.stringify(alone.json)
+          englishAlone.status,
+          JSON.stringify(englishAlone.json)
         ).toBeGreaterThanOrEqual(400);
       }
     );
