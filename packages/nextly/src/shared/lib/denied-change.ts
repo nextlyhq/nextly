@@ -988,22 +988,33 @@ function keyedByRowId(value: unknown): unknown {
 }
 
 /**
- * A row's key in a keyed list: `#` and its id escaped so that no `.`, `[`, `]` or `~` of the id
- * reads as a step of a path or a repeat, and, for the id's second and later rows, `~<n>`.
+ * A row's key in a keyed list: `#` and its id escaped so that no `.`, `[`, `]`, `#`, `~` or `%`
+ * of the id reads as a step of a path, a repeat or an escape, nor a lone surrogate as text (no
+ * escaper here throws), and, for the id's second and later rows, `~<n>`.
  */
 function rowKey(id: string, nth: number): string {
-  const escaped = encodeURIComponent(id).replace(
-    /[.~!*'()]/g,
-    char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
-  );
+  const escaped = id
+    .replace(/[%#~.[\]]/g, char => `%${hex(char, 2)}`)
+    .replace(LONE_SURROGATE, char => `%u${hex(char, 4)}`);
   return nth > 1 ? `#${escaped}~${String(nth)}` : `#${escaped}`;
 }
+
+/** A code unit that is half of a pair with no other half: never encoded or decoded as text. */
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** A code unit as `width` upper-case hex digits. */
+const hex = (char: string, width: number) =>
+  char.charCodeAt(0).toString(16).toUpperCase().padStart(width, "0");
 
 /** The id and the occurrence a row key (`rowKey`) names. */
 function keyedRow(step: string): { id: string; nth: number } {
   const [escaped, nth] = step.slice(1).split("~");
   return {
-    id: decodeURIComponent(escaped),
+    // Every escape in one pass, so an escaped `%` is never read again.
+    id: escaped.replace(/%u([0-9A-F]{4})|%([0-9A-F]{2})/g, (_, wide, narrow) =>
+      String.fromCharCode(parseInt((wide ?? narrow) as string, 16))
+    ),
     nth: nth === undefined ? 1 : Number(nth),
   };
 }

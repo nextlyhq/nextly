@@ -154,6 +154,11 @@ describe("resolvePromotedDocument", () => {
         ],
         2,
       ],
+      ["a hash", "#x", [], 0],
+      ["a slash", "a/b", [], 0],
+      ["text beyond ascii", "ü😀", [], 0],
+      ["what reads like an escape", "%41", [{ id: "A", secret: "1" }], 1],
+      ["half of a surrogate pair, so no id at all", "\ud800x", [], 0],
     ] as const)(
       "refuses a protected pending edit on a row whose id holds %s",
       async (_, id, before, at) => {

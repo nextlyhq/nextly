@@ -32,18 +32,23 @@ export interface RowPairs {
 export type RowKey = (row: unknown) => string | undefined;
 
 /**
- * A row's own identity, where it carries one: a non-empty string `id`. An empty `id` names no
- * row, so a row sending one is a row sent without an id.
+ * A row's own identity, where it carries one: a non-empty, well-formed string `id`. An empty `id`
+ * names no row, and neither does one holding half of a surrogate pair, which no text encoding
+ * keeps: a row sending either is a row sent without an id, and is saved under a fresh one.
  */
 export function rowId(row: unknown): string | undefined {
-  return typeof row === "object" &&
-    row !== null &&
-    !Array.isArray(row) &&
-    typeof (row as { id?: unknown }).id === "string" &&
-    (row as { id: string }).id !== ""
-    ? (row as { id: string }).id
+  if (typeof row !== "object" || row === null || Array.isArray(row)) {
+    return undefined;
+  }
+  const id = (row as { id?: unknown }).id;
+  return typeof id === "string" && id !== "" && !HALF_PAIR.test(id)
+    ? id
     : undefined;
 }
+
+/** Half of a surrogate pair with no other half. */
+const HALF_PAIR =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /**
  * The rows of `sent` paired with the rows of `stored`, by the rule in the module comment. `keyOf`

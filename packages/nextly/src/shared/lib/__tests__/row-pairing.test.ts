@@ -145,6 +145,14 @@ describe("pairRowsById, a row sent without an id", () => {
   });
 });
 
+describe("rowId", () => {
+  it("names no row by an id holding half of a surrogate pair", () => {
+    expect(rowId({ id: "\ud800x" })).toBeUndefined();
+    expect(rowId({ id: "\udc00" })).toBeUndefined();
+    expect(rowId({ id: "ü😀" })).toBe("ü😀");
+  });
+});
+
 describe("rowPairing, a view of the pairs", () => {
   it("answers where each sent row's stored row sits, and nothing for a new one", () => {
     const at = rowPairing([{ v: 0 }, b, a], [a, b]);
