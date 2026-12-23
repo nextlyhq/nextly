@@ -162,12 +162,19 @@ function suite(dialect: Exclude<TestDialect, "sqlite">): void {
       plugins: [startPass],
     });
     await shutdownServices();
-    await recordPluginLifecycle(
-      new SchemaEventsRepository(setup.getDrizzle(), dialect),
-      PLUGIN,
-      { state: "installed" }
-    );
     await setup.disconnect();
+    // A production start serves only installed plugins, as `nextly plugins
+    // install` records them.
+    const installer = await adapterFor();
+    try {
+      await recordPluginLifecycle(
+        new SchemaEventsRepository(installer.getDrizzle(), dialect),
+        PLUGIN,
+        { state: "installed" }
+      );
+    } finally {
+      await installer.disconnect();
+    }
   }, 180_000);
 
   afterEach(async () => {
@@ -219,6 +226,13 @@ function suite(dialect: Exclude<TestDialect, "sqlite">): void {
   /** The Direct API's start, begun outside any request. */
   const directStart = () => getNextly({ config: config() });
 
+  /**
+   * A first production start after the setup may still write what the setup
+   * left out; started once beforehand, the database is as every later start
+   * finds it, so both recorded starts begin alike.
+   */
+  const warmUp = () => recordStart(directStart);
+
   it("begun by a REST request, the start sends the bounds the Direct API's start sends: its pass's, and none of the request's", async () => {
     const path = ["collections", "skob", "entries"];
     // Handlers made for each recording, as a route module evaluated by the
@@ -229,6 +243,7 @@ function suite(dialect: Exclude<TestDialect, "sqlite">): void {
         { params: Promise.resolve({ params: path }) }
       );
 
+    await warmUp();
     // The reference: the Direct API's start, then the same request once it
     // has started, so both recordings carry that request's own statements.
     const reference = await recordStart(async () => {
@@ -248,6 +263,7 @@ function suite(dialect: Exclude<TestDialect, "sqlite">): void {
   }, 300_000);
 
   it("begun by a standalone handler, the start keeps its own bounds, and the handler's own transaction after it the request bounds", async () => {
+    await warmUp();
     const reference = await recordStart(directStart);
     const route = withErrorHandler(async (_request: Request) => {
       await getNextly({ config: config() });
