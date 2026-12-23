@@ -11,9 +11,9 @@
 "@nextlyhq/adapter-mysql": patch
 "@nextlyhq/adapter-sqlite": patch
 "@nextlyhq/storage-s3": patch
-"@nextlyhq/storage-uploadthing": patch
 "@nextlyhq/storage-vercel-blob": patch
 "@nextlyhq/plugin-accounts": patch
+"@nextlyhq/plugin-ai": patch
 "@nextlyhq/plugin-commerce": patch
 "@nextlyhq/plugin-form-builder": patch
 "@nextlyhq/plugin-mcp": patch
