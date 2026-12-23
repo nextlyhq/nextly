@@ -108,6 +108,21 @@ describeEachDialect("discarding the shared changes", dialect => {
       update: () => true,
       publish: frenchOnlyPublish,
     };
+    // A save that only takes the document down to a draft also stamps a shared value, as a hook
+    // keeping an archive date would.
+    const archiveHooks = {
+      beforeChange: [
+        ({ data }: { data?: unknown }): unknown => {
+          const sent = (data ?? {}) as Record<string, unknown>;
+          const statusOnly = Object.keys(sent).every(
+            key => key === "status" || key.startsWith("_")
+          );
+          return sent.status === "draft" && statusOnly
+            ? { ...sent, sharedFlag: "archived" }
+            : sent;
+        },
+      ],
+    };
 
     beforeAll(async () => {
       t = await createTestNextly({
@@ -129,15 +144,31 @@ describeEachDialect("discarding the shared changes", dialect => {
             ...shape,
             access: { create: () => true, ...access },
           }),
+          defineCollection({
+            slug: "discard_archive",
+            ...shape,
+            access: { create: () => true, ...access },
+            hooks: archiveHooks,
+          }),
         ],
-        singles: Array.from({ length: SINGLES }, (_, n) =>
-          defineSingle({ slug: `discard_home_${n + 1}`, ...shape, access })
-        ),
+        singles: [
+          ...Array.from({ length: SINGLES }, (_, n) =>
+            defineSingle({ slug: `discard_home_${n + 1}`, ...shape, access })
+          ),
+          defineSingle({
+            slug: "discard_archive_home",
+            ...shape,
+            access,
+            hooks: archiveHooks,
+          }),
+        ],
         localization: { locales: ["en", "fr"], defaultLocale: "en" },
       });
       await superAdminUser(t, MAKER);
       const slugs = [
         "discard_pages",
+        "discard_archive",
+        "discard_archive_home",
         ...Array.from(
           { length: SINGLES },
           (_, n) => `discard_home_${n + 1}`
@@ -392,6 +423,40 @@ describeEachDialect("discarding the shared changes", dialect => {
       });
       expect((await by.read(path, "en")).showtitle).toBe(true);
     });
+
+    // A guard on the rule a publish of one language follows, beside the discard it needs: every
+    // language taken down at once lets a hook's shared stamp be written, and the next publish of
+    // French alone carries it, so it is asked as a publish of every language.
+    it.each(HOLDERS)(
+      "asks every language for the next publish of French alone after %s is taken down with a shared stamp",
+      async what => {
+        let path = "singles/discard_archive_home";
+        if (what === "an entry") {
+          const created = await by.ok(
+            by.send(
+              "POST",
+              "collections/discard_archive/entries?locale=en&fallback-locale=none",
+              { title: "one", status: "published" }
+            )
+          );
+          path = `collections/discard_archive/entries/${String(created.id)}`;
+        }
+        await by.ok(
+          by.save(path, "en", {
+            title: "one",
+            sharedFlag: "live",
+            status: "published",
+          })
+        );
+        await by.ok(by.save(path, "fr", { title: "un", status: "published" }));
+        await by.ok(by.save(path, "*", { status: "draft" }));
+        const alone = await french.save(path, "fr", { status: "published" });
+        expect(
+          alone.status,
+          JSON.stringify(alone.json)
+        ).toBeGreaterThanOrEqual(400);
+      }
+    );
 
     it.each(HOLDERS)(
       "answers with nothing discarded where %s holds no shared change",
