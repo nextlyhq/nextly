@@ -2880,6 +2880,10 @@ export class SinglePublishAllService extends BaseService {
 
     // The languages whose pending text this publish has written so far.
     const promotedLocales: string[] = [];
+    // The ids the pending changes gave new instances and the ones they were
+    // stored under, for this publish's writes alone, so every language's text
+    // lands on the one instance (`givenIds`).
+    const givenIds = new Map<string, string>();
     // Whether a language's change goes live with the shared part's, giving the instances it lays
     // down their text.
     const languageGoesWith = pending.some(change => change.locale !== null);
@@ -2995,6 +2999,7 @@ export class SinglePublishAllService extends BaseService {
         components,
         { locale: draft.locale, languageGoesWith },
         access,
+        givenIds,
         // The whole pending change, published: what the instances' validators
         // are handed as the write, without the markers only a snapshot
         // carries, nested ones included.
@@ -3076,6 +3081,8 @@ export class SinglePublishAllService extends BaseService {
       languageGoesWith: boolean;
     },
     access: FieldGroupWriteAccess,
+    /** See `SaveComponentDataParams.givenIds`: this publish's writes alone. */
+    givenIds: Map<string, string>,
     payload: Record<string, unknown>
   ): Promise<void> {
     const { locale } = part;
@@ -3091,6 +3098,7 @@ export class SinglePublishAllService extends BaseService {
       // Kept by part, the change of no language is the shared part's own: it
       // holds no text, and writes none.
       sharedPartAlone: draftsKeptByPart() && locale === SHARED_DRAFT_SLOT,
+      givenIds,
       languageGoesWith: part.languageGoesWith,
       req: access.user ? { user: access.user } : {},
       access,
