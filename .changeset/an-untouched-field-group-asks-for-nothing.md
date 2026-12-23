@@ -30,3 +30,5 @@
 ---
 
 A field group that holds one instance, added to a collection or Single that already has entries, no longer blocks every save of those entries when one of its fields is required. An instance nobody filled in (each field at its declared default, or blank or unticked where it declares none, as the editor seeds it) counts as absent, so its fields' required rules apply once it holds a value, or always when the field placing the group is itself required. Every other rule still judges what it holds.
+
+Earlier releases refused to hold such an instance, so no held change holds one with a required field left empty, with one exception: a change held before a field in it became required. Kept by part, that instance carries an id, and publishing it can still be refused for the field it leaves empty. Saving the change again in its language leaves the instance out, unless another language also holds a change for the document.

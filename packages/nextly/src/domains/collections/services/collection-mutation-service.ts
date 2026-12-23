@@ -18910,6 +18910,12 @@ export class CollectionMutationService extends BaseService {
         existingDraft === undefined
           ? undefined
           : () => this.liveDocumentOf(tx, ctx),
+      // Kept by part, another language holding a change may hold text on a held instance.
+      othersMayHoldText: async () =>
+        byPart &&
+        (await draftRepo.listWorkingDraftLocales(draftRef)).some(
+          locale => locale !== SHARED_DRAFT_SLOT && locale !== draftLocale
+        ),
       fieldsOf: slug =>
         this.fieldGroupDataService?.getComponentFields(slug, tx.getDrizzle()),
     });

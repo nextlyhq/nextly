@@ -149,7 +149,7 @@ describeEachDialectAndStorage(
           }),
         ],
         // A Single of its own for each case, so no case starts from another's held change.
-        singles: [1, 2, 3, 4, 5, 6].map(n =>
+        singles: [1, 2, 3, 4, 5, 6, 7].map(n =>
           defineSingle({ slug: `untouched_home_${n}`, ...shape })
         ),
         localization: { locales: ["en", "de"], defaultLocale: "en" },
@@ -393,6 +393,59 @@ describeEachDialectAndStorage(
         });
         expect(answer.status, JSON.stringify(answer.json)).toBe(200);
         expect(one((await by.read(path, "en")).hero)?.kind).toBe("Art");
+        // The other language's change, published after, is answered as each layout answers it
+        // today, and none of those answers touches the first language's text:
+        // - kept by part, German's change holds the instance with its required text left blank,
+        //   and publishing German needs German's required text: refused, rightly;
+        // - kept whole, an entry's German change began before English published the group, the
+        //   shared value it holds is out of date: the take-the-live-values refusal;
+        // - kept whole, a Single counts the group German's form sent as an edit of its own.
+        const german = await by.publish(path, { locales: ["de"] });
+        const error = german.json.error as Doc;
+        expect(german.status, JSON.stringify(german.json)).toBe(
+          perLanguageStorage || kind === "Single" ? 400 : 409
+        );
+        if (perLanguageStorage) {
+          expect((error.data as Doc).errors).toEqual([
+            expect.objectContaining({ path: "kind", code: "REQUIRED" }),
+          ]);
+        } else if (kind === "Single") {
+          expect((error.data as Doc).errors).toEqual([
+            expect.objectContaining({
+              path: "hero",
+              code: "SHARED_EDITS_PENDING",
+            }),
+          ]);
+        } else {
+          expect(error.code).toBe("CONFLICT");
+          expect(error.data).toMatchObject({
+            reason: "shared-fields-out-of-date",
+            fields: ["hero"],
+          });
+        }
+        expect(one((await by.read(path, "en")).hero)?.kind).toBe("Art");
+      });
+    }
+
+    // Filled in while held, then emptied again before it went live: nothing goes live.
+    for (const [kind, n] of [
+      ["entry", 7],
+      ["Single", 7],
+    ] as const) {
+      it(`${kind}: a new instance filled in while held, then emptied again, publishes nothing`, async () => {
+        const path = await existing(kind, n);
+        await by.ok(
+          by.save(path, "en", { hero: { ...UNTOUCHED, kind: "Art" } })
+        );
+        const held = one((await by.read(path, "en", "&draft=1")).hero) as Doc;
+        expect(held.kind).toBe("Art");
+        await by.ok(by.save(path, "en", { hero: { ...held, ...UNTOUCHED } }));
+        const answer = await by.publish(path, {
+          locales: ["en"],
+          shared: true,
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+        expect(one((await by.read(path, "en")).hero)).toBeUndefined();
       });
     }
 

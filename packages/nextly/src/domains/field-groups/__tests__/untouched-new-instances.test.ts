@@ -24,12 +24,14 @@ const UNTOUCHED = { kind: "", tone: "plain" };
 const drop = (
   document: Record<string, unknown>,
   replaces: Record<string, unknown> = {},
-  live?: Record<string, unknown>
+  live?: Record<string, unknown>,
+  othersHold = false
 ) =>
   withoutUntouchedNewInstances(document, {
     fields,
     replaces,
     live: live ? () => Promise.resolve(live) : undefined,
+    othersMayHoldText: () => Promise.resolve(othersHold),
     fieldsOf,
   });
 
@@ -41,7 +43,7 @@ describe("withoutUntouchedNewInstances", () => {
     });
   });
 
-  it("keeps an instance the change replaces or live already holds", async () => {
+  it("keeps an instance live holds, or the change replaces where that is live", async () => {
     const held = { id: "a", ...UNTOUCHED };
     expect(await drop({ hero: UNTOUCHED }, { hero: held })).toEqual({
       hero: UNTOUCHED,
@@ -51,6 +53,23 @@ describe("withoutUntouchedNewInstances", () => {
     ).toEqual({
       hero: UNTOUCHED,
     });
+  });
+
+  it("sets an instance held but not live, emptied again, back to live", async () => {
+    const held = { id: "a", ...UNTOUCHED, kind: "Art" };
+    const emptied = { id: "a", ...UNTOUCHED };
+    expect(
+      await drop({ hero: emptied }, { hero: held }, { hero: null })
+    ).toEqual({ hero: null });
+    expect(await drop({ hero: emptied }, { hero: held }, {})).toEqual({});
+  });
+
+  it("keeps an instance held but not live where another language may hold text on it", async () => {
+    const held = { id: "a", ...UNTOUCHED, kind: "Art" };
+    const emptied = { id: "a", ...UNTOUCHED };
+    expect(
+      await drop({ hero: emptied }, { hero: held }, { hero: null }, true)
+    ).toEqual({ hero: emptied });
   });
 
   it("keeps an instance holding a value, and one its field requires", async () => {

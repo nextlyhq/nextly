@@ -5,13 +5,14 @@
  * declared default, whether or not anyone opened it. Held, such an instance would be recorded,
  * given an id and published as an instance holding nothing, kept by part, while a document kept
  * whole published none. An instance nobody filled in counts as absent
- * (`untouchedOptionalInstance`), so where the field holds no instance in the change it replaces
- * nor live, the held change leaves the field as it found it: both layouts then publish nothing.
+ * (`untouchedOptionalInstance`), so where the field holds no live instance, the held change sets
+ * the field back to what it held before: both layouts then publish nothing.
  *
- * Only a field holding no instance anywhere. Another language's text can only sit on an instance
- * the held change already holds (its structure is the shared part's), so an instance new to both
- * documents carries nobody's text, and dropping it loses none. An instance already held or live,
- * however empty, stays as it is sent, and the write judges it.
+ * New means in no stored row. One the change it replaces holds neither carries nobody's text:
+ * another language's text can only sit on an instance the held change already holds (its structure
+ * is the shared part's). One that change holds, filled in and emptied again before it went live,
+ * goes back to live where no other language holds a change of its own, kept by part; otherwise it
+ * stays, and the write judges it. An instance live, however empty, stays as it is sent.
  *
  * @module domains/field-groups/untouched-new-instances
  */
@@ -50,6 +51,12 @@ type DropArgs = {
   replaces: Record<string, unknown>;
   /** The live document; `undefined` where `replaces` is it. */
   live: (() => Promise<Record<string, unknown>>) | undefined;
+  /**
+   * Whether another language may hold text on an instance the change holds: kept by part, where
+   * another language holds a change of its own. Kept whole, each language's change is its own
+   * document, so none does.
+   */
+  othersMayHoldText: () => Promise<boolean>;
   /** A field group's own fields, by its slug. */
   fieldsOf: (
     slug: string
@@ -60,34 +67,44 @@ type DropArgs = {
     | Promise<readonly ValidatableField[] | undefined | null>;
 };
 
+/** What the held change's field is set back to: what it replaces, or what is live. */
+type SetBackTo = "replaces" | "live";
+
 /**
- * Whether the held change's instance in `field` is new and nobody filled it in, so it is left
- * out. `live` reads the live document once, and only for such a candidate.
+ * Where the held change's instance in `field` is one nobody filled in and new (in no stored row),
+ * what the field is set back to. One the change it replaces holds neither, nothing is lost by
+ * setting it back to that. One that change holds but live does not (held, then emptied again
+ * before it went live) goes back to live, where no other language may hold text on it. `live`
+ * reads the live document once, and only for such a candidate.
  */
-async function leftOut(
+async function setBackTo(
   field: FieldConfig,
   document: Record<string, unknown>,
   args: DropArgs,
   live: () => Promise<Record<string, unknown> | undefined>
-): Promise<boolean> {
+): Promise<SetBackTo | undefined> {
   const name = (field as { name?: string }).name;
-  if (name === undefined || !Object.hasOwn(document, name)) return false;
+  if (name === undefined || !Object.hasOwn(document, name)) return undefined;
   const instance = instanceHeld(document[name]);
-  if (!isPlainObject(instance) || holdsInstance(args.replaces, name)) {
-    return false;
-  }
+  if (!isPlainObject(instance)) return undefined;
   const slug = slugOf(field, instance);
   const own = slug === undefined ? undefined : await args.fieldsOf(slug);
-  if (!own || !untouchedOptionalInstance(field, instance, own)) return false;
+  if (!own || !untouchedOptionalInstance(field, instance, own))
+    return undefined;
   const current = await live();
-  return current === undefined || !holdsInstance(current, name);
+  if (current !== undefined && holdsInstance(current, name)) return undefined;
+  if (!holdsInstance(args.replaces, name)) return "replaces";
+  // Held before but not live: only where `replaces` is not live itself, and nobody else's text.
+  if (current === undefined || (await args.othersMayHoldText())) {
+    return undefined;
+  }
+  return "live";
 }
 
 /**
  * `document`, a held change after this save, with each new field-group instance nobody filled in
- * set back to what the change replaces (`replaces`) holds there. `live` is read only where the
- * change replaces a held one, which may hold less than live does. Gives `document` back where
- * nothing is left out.
+ * set back (`setBackTo`). `live` is read only where the change replaces a held one, which may hold
+ * less than live does. Gives `document` back where nothing is left out.
  */
 export async function withoutUntouchedNewInstances(
   document: Record<string, unknown>,
@@ -98,10 +115,12 @@ export async function withoutUntouchedNewInstances(
   const live = () =>
     args.live ? (read ??= args.live()) : Promise.resolve(undefined);
   for (const field of directFieldGroupFields(args.fields)) {
-    if (!(await leftOut(field, document, args, live))) continue;
+    const to = await setBackTo(field, document, args, live);
+    if (to === undefined) continue;
     const name = (field as { name: string }).name;
+    const from = to === "replaces" ? args.replaces : ((await live()) ?? {});
     if (out === document) out = { ...document };
-    if (Object.hasOwn(args.replaces, name)) out[name] = args.replaces[name];
+    if (Object.hasOwn(from, name)) out[name] = from[name];
     else delete out[name];
   }
   return out;
