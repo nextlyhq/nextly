@@ -1,0 +1,234 @@
+/**
+ * A new field-group instance written in two languages by held saves, then published in every
+ * language at once.
+ *
+ * A held change keeps its structure in the shared part and its text in each language's part,
+ * keyed by instance id (docs/localization/index.mdx). Each language's held save sends the new
+ * instance; publishing them together must make ONE instance that carries every language's text.
+ * Two ways of sending it lost a language's text, silently, with the publish answering 200:
+ *
+ * - an id another document's instance already holds, as a script copying content between
+ *   documents sends it: the instance was given a new id once per language, so only one
+ *   language's text stayed on the instance that went live;
+ * - a stored zone instance replaced by a new one, the new one carrying the same client-made id in
+ *   both languages: the default language's text is lost. NOT fixed here: a one-instance field's
+ *   held language text is kept by field name, not by instance, so a publish cannot tell text
+ *   written for the new instance from text written for the one it replaced. Its case below pins
+ *   today's result until the held text records the instance it was written for.
+ *
+ * And the id itself: a client-made id no instance uses is kept, so the answer names the instance
+ * the client sent; one that belongs to another document never attaches that document's instance
+ * to this save, which keeps its own text.
+ *
+ * A list and a zone, an entry and a Single, both storage settings.
+ */
+// Set before the harness boots: signing API keys reads it once.
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { randomUUID } from "node:crypto";
+
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+
+import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
+import {
+  defineCollection,
+  defineFieldGroup,
+  defineSingle,
+  fieldGroup,
+  text,
+} from "../../../config";
+import { describeEachDialectAndStorage } from "../../../plugins/__tests__/helpers/dialect-matrix";
+import {
+  createTestNextly,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { perLanguageStorageEnabled } from "../../i18n/per-language-storage";
+
+import { documentRequests, one, type Doc } from "./helpers/document-requests";
+
+const MAKER = "one-id-maker";
+const SINGLES = 4;
+
+type Field = "cards" | "block";
+
+/** The value a held save sends for one instance of `field`. */
+const sent = (field: Field, instance: Doc): unknown =>
+  field === "cards" ? [instance] : { _componentType: "card", ...instance };
+
+/** Each instance of `field` as a read gives it: its id and its words. */
+const instancesOf = (doc: Doc, field: Field) =>
+  (field === "cards"
+    ? ((doc.cards as Doc[] | undefined) ?? [])
+    : [one(doc.block)].filter((i): i is Doc => i !== undefined)
+  ).map(i => ({ id: i.id, words: i.words ?? null }));
+
+describeEachDialectAndStorage(
+  "a new instance keeps one id in every language",
+  (dialect, { perLanguageStorage }) => {
+    let t: TestNextly;
+    let by: Awaited<ReturnType<typeof documentRequests>>;
+    let made = 0;
+    let single = 0;
+
+    beforeAll(async () => {
+      const shape = {
+        localized: true,
+        status: true,
+        versions: { drafts: true },
+        fields: [
+          text({ name: "title" }),
+          fieldGroup({ name: "block", components: ["card", "tile"] }),
+          fieldGroup({ name: "cards", component: "card", repeatable: true }),
+        ],
+      };
+      t = await createTestNextly({
+        dialect,
+        perLanguageStorage,
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "card",
+            localized: true,
+            fields: [text({ name: "words" })],
+          }),
+          defineFieldGroup({ slug: "tile", fields: [text({ name: "words" })] }),
+        ],
+        collections: [defineCollection({ slug: "one_id_pages", ...shape })],
+        // A Single of its own for each case, so no case starts from another's held change.
+        singles: Array.from({ length: SINGLES }, (_, n) =>
+          defineSingle({ slug: `one_id_home_${n + 1}`, ...shape })
+        ),
+        localization: { locales: ["en", "de"], defaultLocale: "en" },
+      });
+      await superAdminUser(t, MAKER);
+    }, 120_000);
+
+    beforeEach(async () => {
+      by = await documentRequests(t, MAKER);
+    });
+
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    // Each leg runs the layout it names, which the integration setup puts in force for the boot.
+    it("runs the storage layout its title names", () => {
+      expect(perLanguageStorageEnabled()).toBe(perLanguageStorage);
+    });
+
+    async function createEntry(content: Doc): Promise<string> {
+      const created = await by.ok(
+        by.send(
+          "POST",
+          "collections/one_id_pages/entries?locale=en&fallback-locale=none",
+          { ...content, slug: `one-id-${++made}`, status: "published" }
+        )
+      );
+      return `collections/one_id_pages/entries/${String(created.id)}`;
+    }
+
+    /** A document published in both languages, holding `content` in English. */
+    async function published(kind: "entry" | "Single", content: Doc = {}) {
+      let path: string;
+      if (kind === "Single") {
+        path = `singles/one_id_home_${++single}`;
+        await by.ok(
+          by.save(path, "en", { title: "one", ...content, status: "published" })
+        );
+      } else {
+        path = await createEntry({ title: "one", ...content });
+      }
+      await by.ok(by.save(path, "de", { title: "eins", status: "published" }));
+      return path;
+    }
+
+    /** Both languages' held saves of one new instance, then a publish of every language. */
+    async function heldInBothThenPublished(
+      path: string,
+      field: Field,
+      id: string | undefined
+    ) {
+      for (const locale of ["en", "de"]) {
+        await by.ok(
+          by.save(path, locale, {
+            [field]: sent(field, {
+              ...(id === undefined ? {} : { id }),
+              words: `new ${locale}`,
+            }),
+          })
+        );
+      }
+      const answer = await by.publish(path, { locales: "all" });
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+    }
+
+    async function liveInBoth(path: string, field: Field) {
+      return {
+        en: instancesOf(await by.read(path, "en"), field),
+        de: instancesOf(await by.read(path, "de"), field),
+      };
+    }
+
+    for (const kind of ["entry", "Single"] as const) {
+      for (const field of ["cards", "block"] as const) {
+        it(`${kind} ${field}: an id another document's instance holds makes one new instance with every language's text`, async () => {
+          const otherPath = await createEntry({
+            title: "other",
+            [field]: sent(field, { words: "theirs" }),
+          });
+          const taken = String(
+            instancesOf(await by.read(otherPath, "en"), field)[0]?.id
+          );
+          const path = await published(kind);
+
+          await heldInBothThenPublished(path, field, taken);
+
+          const live = await liveInBoth(path, field);
+          expect(live.en).toHaveLength(1);
+          expect(live.en[0]?.words).toBe("new en");
+          expect(live.de).toEqual([{ id: live.en[0]?.id, words: "new de" }]);
+          // A new id, so the other document's instance is not this one.
+          expect(live.en[0]?.id).not.toBe(taken);
+          expect(instancesOf(await by.read(otherPath, "en"), field)).toEqual([
+            { id: taken, words: "theirs" },
+          ]);
+        });
+      }
+
+      it(`${kind} cards: a client-made id saved in both languages is kept, with every language's text`, async () => {
+        const path = await published(kind);
+        const id = randomUUID();
+
+        await heldInBothThenPublished(path, "cards", id);
+
+        expect(await liveInBoth(path, "cards")).toEqual({
+          en: [{ id, words: "new en" }],
+          de: [{ id, words: "new de" }],
+        });
+      });
+
+      it(`${kind} block: a stored instance replaced by a new one goes live with the last language's text alone, as today`, async () => {
+        const path = await published(kind, {
+          block: sent("block", { words: "stored en" }),
+        });
+        const stored = one((await by.read(path, "en")).block);
+        await by.ok(
+          by.save(path, "de", {
+            block: sent("block", { id: stored?.id, words: "stored de" }),
+            status: "published",
+          })
+        );
+        await heldInBothThenPublished(path, "block", randomUUID());
+
+        // Today's result, pinned: one new instance under an id of its own, holding the last
+        // language's text alone. The default language's text is lost. It goes once a one-instance
+        // field's held text records the instance it was written for (see the module docblock).
+        const live = await liveInBoth(path, "block");
+        expect(live.en).toEqual([{ id: live.de[0]?.id, words: null }]);
+        expect(live.de).toEqual([{ id: live.de[0]?.id, words: "new de" }]);
+        expect(live.de[0]?.id).not.toBe(stored?.id);
+      });
+    }
+  }
+);
