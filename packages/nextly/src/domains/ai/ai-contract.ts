@@ -309,6 +309,12 @@ function sameList(a: unknown, b: unknown): boolean {
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
     return false;
   }
+  // Lists of plain values are compared as multisets: relationship, many-value
+  // select and tag storage may hand a list back in another order than it was
+  // saved in. The cost is that an ORDERED list (a JSON array) whose reorder a
+  // refused rewrite lost reads as unchanged.
+  // TODO(entryWriteRefusals): judge from the save's own per-field refusals,
+  // which detect that lost reorder, and drop this comparison.
   if (a.every(isPlainLeaf) && b.every(isPlainLeaf)) return sameValues(a, b);
   return a.every((row, index) => sameValue(row, b[index]));
 }
