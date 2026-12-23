@@ -170,7 +170,6 @@ import {
   draftsKeptByPart,
   partKeysOf,
   SHARED_DRAFT_SLOT,
-  sharedChangeIn,
 } from "../../versions/part-drafts";
 import {
   judgeSharedValues,
@@ -194,6 +193,7 @@ import {
   storedLanguageOutcomes,
   withVerdictState,
 } from "../../versions/publish-all-plan";
+import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 import {
   type FieldNameReader,
   readableFieldNames,
@@ -2740,30 +2740,38 @@ export class SinglePublishAllService extends BaseService {
           movesLanguage(plan.parts, locale) ||
           args.prior.get(locale) === "published"
       );
-    for (const locale of showing) {
-      const live = await liveStoredDocument({
-        tx,
-        row: args.lockedRow,
-        locale,
-        companion,
-        companionExists: true,
-        fieldGroupDataService: this.fieldGroupDataService,
-        parentTable: plan.singleMeta.tableName,
-        fieldConfigs: plan.fieldConfigs,
-        slug: plan.slug,
-      });
-      await withRuleLanguage({ locale, locales: [locale] }, () =>
-        this.assertPendingChangesMayBePromoted(
+    // Through the one promotion gate, asked in each language with the change as it is shown it.
+    await sharedChangeRefusalsWhereShown({
+      change,
+      locales: showing,
+      keys,
+      liveIn: locale =>
+        liveStoredDocument({
           tx,
-          plan,
-          args.lockedRow,
-          [{ locale, snapshot: sharedChangeIn(change, { keys, live }) }],
-          args.options,
-          args.promoteGrants,
-          args.promoteReads
-        )
-      );
-    }
+          row: args.lockedRow,
+          locale,
+          companion,
+          companionExists: true,
+          fieldGroupDataService: this.fieldGroupDataService,
+          parentTable: plan.singleMeta.tableName,
+          fieldConfigs: plan.fieldConfigs,
+          slug: plan.slug,
+        }),
+      ask: async (locale, shown) => {
+        await withRuleLanguage({ locale, locales: [locale] }, () =>
+          this.assertPendingChangesMayBePromoted(
+            tx,
+            plan,
+            args.lockedRow,
+            [{ locale, snapshot: shown }],
+            args.options,
+            args.promoteGrants,
+            args.promoteReads
+          )
+        );
+        return [];
+      },
+    });
   }
 
   /**
