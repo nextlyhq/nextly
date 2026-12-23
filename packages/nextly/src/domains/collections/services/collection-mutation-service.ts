@@ -15141,6 +15141,47 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * Whether a language's change kept whole edits values every language shares: what a publish of
+   * that language alone is refused over (`SHARED_EDITS_PENDING`), judged by that refusal's own
+   * {@link sharedEditsOfWholeChange}, so the editor read of the language and the refusal give one
+   * answer. The entry's stored row as a publish reads it, then its live document on one
+   * transaction that writes nothing and locks nothing, as a preview reads. `false` where the entry
+   * is no longer there, since nothing of it could go live.
+   *
+   * @experimental
+   */
+  async wholeChangeEditsShared(params: {
+    collectionName: string;
+    entryId: string;
+    /** The language the change is kept for. */
+    locale: string;
+    /** The change as stored, holding the whole document. */
+    snapshot: unknown;
+  }): Promise<boolean> {
+    const collection = (await this.collectionService.getCollection(
+      params.collectionName
+    )) as { fields?: FieldDefinition[] };
+    const row = await this.storedEntry(params.collectionName, params.entryId);
+    if (row === undefined) return false;
+    const edits = await this.adapter.transaction(async tx =>
+      this.sharedEditsOfWholeChange(tx, {
+        collectionName: params.collectionName,
+        entryId: params.entryId,
+        row,
+        fields: collection.fields ?? [],
+        tableName: collectionTableName(collection, params.collectionName),
+        companion: await this.fileManager.loadCompanionSchema(
+          params.collectionName,
+          tx.getDrizzle()
+        ),
+        locale: params.locale,
+        snapshot: snapshotRecord(params.snapshot),
+      })
+    );
+    return edits.length > 0;
+  }
+
+  /**
    * The entry's counters and drafts as they stand, for a description of its parts to say what it
    * was made from. Its languages only where each moves on its own, as a move of them is judged.
    *

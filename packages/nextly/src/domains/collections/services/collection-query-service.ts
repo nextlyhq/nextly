@@ -1179,6 +1179,19 @@ export type DraftPromotionRefused = (args: {
   authenticatedScope?: AuthenticatedScope;
 }) => Promise<boolean>;
 
+/**
+ * Whether a language's change kept whole edits values every language shares:
+ * `CollectionMutationService.wholeChangeEditsShared`, handed in by the service
+ * that holds both, so the editor read asks the judgement a publish of that
+ * language alone is refused by (`SHARED_EDITS_PENDING`).
+ */
+export type WholeChangeEditsShared = (args: {
+  collectionName: string;
+  entryId: string;
+  locale: string;
+  snapshot: unknown;
+}) => Promise<boolean>;
+
 /** One reason a list read refuses a query: where, which rule, and why. */
 export type QueryRefusalProblem = ValidationPublicData["errors"][number];
 
@@ -1294,7 +1307,14 @@ export class CollectionQueryService extends BaseService {
      * a caller who may publish and not update only where this says no; absent,
      * it shows them none.
      */
-    private readonly draftPromotionRefused?: DraftPromotionRefused
+    private readonly draftPromotionRefused?: DraftPromotionRefused,
+    /**
+     * Whether a language's change kept whole edits shared values, from the
+     * service that refuses a publish of that language alone over them. The
+     * editor read of the language is told the answer; absent, it is told
+     * nothing.
+     */
+    private readonly wholeChangeEditsShared?: WholeChangeEditsShared
   ) {
     super(adapter, logger);
   }
@@ -6802,8 +6822,13 @@ export class CollectionQueryService extends BaseService {
       // one, which an explicit draft filter must not return (see the 404 below).
       let draftOverlaid = false;
       // Under per-language storage: whether the shared part holds a pending
-      // change, told on every language's editor read. Undefined elsewhere.
+      // change, told on every language's editor read. Kept whole: whether the
+      // change this read shows edits shared values. Undefined elsewhere.
       let sharedChangesPending: boolean | undefined;
+      // Set where the shared edits told above wait in the read language's own
+      // change kept whole, not in a shared draft every language saves into:
+      // discarding them resets only this language's held shared values.
+      let sharedChangesKeptWhole = false;
       // The pending change shown in place of the read's language, by top-level field: what that
       // language's field groups hold beside the read.
       let pendingChange:
@@ -6851,6 +6876,10 @@ export class CollectionQueryService extends BaseService {
         }
       }
       if (draftView) {
+        // The live entry's own status, read before a pending change is laid
+        // over it: whether anything of the entry is live for a change's shared
+        // values to differ from.
+        const liveStatus = (expandedEntry as { status?: unknown }).status;
         // The same key the store, the promote and the discard derive, from
         // the same function: an unlocalized document under the `locale IS
         // NULL` slot, a localized one under the language being read. A read
@@ -7059,6 +7088,28 @@ export class CollectionQueryService extends BaseService {
             pendingChange = { locale: draftLocale, values: shownDraft };
           }
           draftOverlaid = true;
+          // Kept whole, the language's change holds the whole entry, its
+          // shared values too, and a publish of that language alone is refused
+          // while they differ from the live ones. The editor read of the
+          // language is told so by that refusal's own judgement, asked only
+          // where it can matter: a localized entry with something live, whose
+          // change this read has just shown. A boolean, so no value of the
+          // change reaches the caller beyond what the read already showed.
+          if (
+            !draftsKeptByPart() &&
+            typeof draftLocale === "string" &&
+            (collection as { localized?: boolean }).localized === true &&
+            liveStatus === "published" &&
+            this.wholeChangeEditsShared !== undefined
+          ) {
+            sharedChangesPending = await this.wholeChangeEditsShared({
+              collectionName: params.collectionName,
+              entryId: resolvedEntryId,
+              locale: draftLocale,
+              snapshot: rawSnapshot,
+            });
+            sharedChangesKeptWhole = sharedChangesPending;
+          }
         }
       }
 
@@ -7143,6 +7194,12 @@ export class CollectionQueryService extends BaseService {
       // language's editor read says whether there is one.
       if (sharedChangesPending !== undefined) {
         finalData._sharedChangesPending = sharedChangesPending;
+      }
+      // Beside it, where those shared edits wait in this language's change
+      // kept whole, so the editor words a discard of them for this language
+      // alone rather than for a shared draft.
+      if (sharedChangesKeptWhole) {
+        finalData._sharedChangesKeptWhole = true;
       }
       // After every gate above: only a read already granted is told where
       // the entry is served and who made and changed it.

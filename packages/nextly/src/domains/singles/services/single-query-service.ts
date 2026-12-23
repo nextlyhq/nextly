@@ -672,6 +672,19 @@ export type SingleDraftPromotionRefused = (args: {
   authenticatedScope?: AuthenticatedScope;
 }) => Promise<boolean>;
 
+/**
+ * Whether a language's change kept whole edits values every language of the
+ * Single shares: `SinglePublishAllService.wholeChangeEditsShared`, handed in by
+ * the service that holds both, so the editor read asks the judgement a publish
+ * of that language alone is refused by (`SHARED_EDITS_PENDING`).
+ */
+export type SingleWholeChangeEditsShared = (args: {
+  slug: string;
+  singleMeta: DynamicSingleRecord;
+  entryId: string;
+  snapshot: unknown;
+}) => Promise<boolean>;
+
 export class SingleQueryService extends BaseService {
   /** Persists version snapshots; used when a versioned Single is auto-created. */
   private readonly versionCapture = new VersionCaptureService();
@@ -765,7 +778,14 @@ export class SingleQueryService extends BaseService {
      * change to a caller who may publish and not update only where this says
      * no; absent, it shows them none.
      */
-    private readonly draftPromotionRefused?: SingleDraftPromotionRefused
+    private readonly draftPromotionRefused?: SingleDraftPromotionRefused,
+    /**
+     * Whether a language's change kept whole edits shared values, from the
+     * service that refuses a publish of that language alone over them. The
+     * editor read of the language is told the answer; absent, it is told
+     * nothing.
+     */
+    private readonly wholeChangeEditsShared?: SingleWholeChangeEditsShared
   ) {
     super(adapter, logger);
   }
@@ -1098,12 +1118,66 @@ export class SingleQueryService extends BaseService {
       overlaid = { ...doc, ...shown };
     }
     (overlaid as Record<string, unknown>)._isWorkingDraft = true;
+    // Kept whole, whether this language's change edits shared values (`keptWholeSignal`).
+    Object.assign(
+      overlaid,
+      await this.keptWholeSignal({
+        slug,
+        singleMeta,
+        live: doc,
+        entryId,
+        draftLocale: view.draftLocale,
+        snapshot: workingDraft.snapshot,
+      })
+    );
     return {
       doc: withSharedSignal(overlaid),
       ...(typeof view.draftLocale === "string"
         ? { pending: { locale: view.draftLocale, values: shown } }
         : {}),
     };
+  }
+
+  /**
+   * What the editor read of a language is told about its change kept whole: the change holds the
+   * whole Single, its shared values too, and a publish of that language alone is refused while they
+   * differ from the live ones. Told by that refusal's own judgement (`wholeChangeEditsShared`),
+   * asked only where it can matter: a translated Single with something live, under the layout that
+   * keeps a language's change whole, for a change this read has just shown. Beside it, that the
+   * change is kept whole, so a discard is worded for this language's held shared values rather than
+   * for a shared draft every language saves into. Booleans, so no value of the change reaches the
+   * caller beyond what the read showed; nothing where the question does not arise.
+   */
+  private async keptWholeSignal(args: {
+    slug: string;
+    singleMeta: DynamicSingleRecord;
+    /** The live document the change is laid over. */
+    live: SingleDocument;
+    entryId: string;
+    draftLocale: string | null;
+    snapshot: unknown;
+  }): Promise<{
+    _sharedChangesPending?: boolean;
+    _sharedChangesKeptWhole?: true;
+  }> {
+    if (
+      draftsKeptByPart() ||
+      typeof args.draftLocale !== "string" ||
+      args.singleMeta.localized !== true ||
+      args.live.status !== "published" ||
+      this.wholeChangeEditsShared === undefined
+    ) {
+      return {};
+    }
+    const edited = await this.wholeChangeEditsShared({
+      slug: args.slug,
+      singleMeta: args.singleMeta,
+      entryId: args.entryId,
+      snapshot: args.snapshot,
+    });
+    return edited
+      ? { _sharedChangesPending: true, _sharedChangesKeptWhole: true }
+      : { _sharedChangesPending: false };
   }
 
   /**

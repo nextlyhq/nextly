@@ -398,6 +398,16 @@ interface PublishPlan {
   parts?: LifecycleParts;
 }
 
+/**
+ * What judging a language's change kept whole against the Single's live shared values reads of a
+ * plan: a publish hands its whole plan, and the editor read the same parts, derived as the plan
+ * derives them, with only the document's id.
+ */
+type SharedEditsTarget = Pick<
+  PublishPlan,
+  "singleMeta" | "companion" | "fieldConfigs"
+> & { existingDoc: Pick<SingleDocument, "id"> };
+
 /** What the committed transaction tells the caller it owes afterwards. */
 interface PublishOutcome {
   /** The row was gone by the time the lock was taken; nothing was written. */
@@ -1652,17 +1662,7 @@ export class SinglePublishAllService extends BaseService {
           translated,
           live === null
             ? undefined
-            : wholeChangeSharedEdits({
-                comparison: live,
-                fields: plan.fieldConfigs,
-                // Each container's shape read with the components it places, as the write
-                // splits it.
-                refs: await withComponentShapes(
-                  companion?.localizedFields ?? [],
-                  tx.getDrizzle()
-                ),
-                change: snapshot,
-              })
+            : await this.sharedEditsOfWholeChange(tx, plan, live, snapshot)
         )
       );
     }
@@ -1892,6 +1892,29 @@ export class SinglePublishAllService extends BaseService {
   }
 
   /**
+   * Where the Single's translatable values live, as its reads and writes find
+   * them: under per-language storage a Single keeps them per language whether
+   * or not it is translated, and has a per-language status only when it
+   * publishes each language on its own. Null where it keeps no translations.
+   * One answer for a publish's plan and for the editor read's question about a
+   * language's change kept whole (`wholeChangeEditsShared`).
+   */
+  private companionOf(
+    slug: string,
+    singleMeta: DynamicSingleRecord
+  ): CompanionSchema | null {
+    return this.localization && storesPerLanguage(singleMeta)
+      ? buildCompanionSchema({
+          slug,
+          tableName: singleMeta.tableName,
+          fields: singleMeta.fields as { name: string; type: string }[],
+          dialect: this.adapter.dialect,
+          status: publishesPerLanguage(singleMeta),
+        })
+      : null;
+  }
+
+  /**
    * Where this Single's draft/published lifecycle actually lives: the main row,
    * its per-locale companion, or neither.
    *
@@ -1911,20 +1934,7 @@ export class SinglePublishAllService extends BaseService {
     companionReady: boolean;
   }> {
     const hasMainStatus = singleMeta.status === true;
-    // Where the Single's translatable values live, as its reads and writes
-    // find them: under per-language storage a Single keeps them per language
-    // whether or not it is translated, and has a per-language status only
-    // when it publishes each language on its own.
-    const companion =
-      this.localization && storesPerLanguage(singleMeta)
-        ? buildCompanionSchema({
-            slug,
-            tableName: singleMeta.tableName,
-            fields: singleMeta.fields as { name: string; type: string }[],
-            dialect: this.adapter.dialect,
-            status: publishesPerLanguage(singleMeta),
-          })
-        : null;
+    const companion = this.companionOf(slug, singleMeta);
     // Only `ready` matters here: a companion that is not there has no
     // per-locale publish lifecycle, and why it is not there changes nothing
     // about that.
@@ -3299,11 +3309,12 @@ export class SinglePublishAllService extends BaseService {
    * The Single's shared values as they are live, with its shared components,
    * read on the caller's transaction: what the planner judges pending changes
    * against. Null for a Single with no translations, where nothing is shared
-   * between languages.
+   * between languages. Of a plan, or of the part of one the editor read's
+   * question about a language's change kept whole has (`SharedEditsTarget`).
    */
   private async liveSharedDocument(
     tx: TransactionContext,
-    plan: PublishPlan
+    plan: SharedEditsTarget
   ): Promise<LiveSharedDocument | null> {
     const { companion, singleMeta, existingDoc } = plan;
     const reader = this.queryService;
@@ -3329,6 +3340,69 @@ export class SinglePublishAllService extends BaseService {
         ).names,
       }
     );
+  }
+
+  /**
+   * The shared fields a language's change kept whole edits against the Single's live shared
+   * document (`liveSharedDocument`), as a publish of it writes them (`wholeChangeSharedEdits`):
+   * what a publish of that language alone is refused over (`SHARED_EDITS_PENDING`, through
+   * `partsStateOn`), and what the editor read of the language is told (`wholeChangeEditsShared`).
+   * Read on `tx`.
+   */
+  private async sharedEditsOfWholeChange(
+    tx: TransactionContext,
+    target: SharedEditsTarget,
+    live: LiveSharedDocument,
+    /** The language's change, holding the whole document. */
+    change: Record<string, unknown>
+  ): Promise<string[]> {
+    return wholeChangeSharedEdits({
+      comparison: live,
+      fields: target.fieldConfigs,
+      // Each container's shape read with the components it places, as the write splits it.
+      refs: await withComponentShapes(
+        target.companion?.localizedFields ?? [],
+        tx.getDrizzle()
+      ),
+      change,
+    });
+  }
+
+  /**
+   * Whether a language's change kept whole edits values every language of the Single shares: the
+   * judgement a publish of that language alone is refused by (`sharedEditsOfWholeChange`), so the
+   * editor read of the language and the refusal give one answer. Read on one transaction that
+   * writes nothing and locks nothing, as a preview reads. `false` for a Single keeping no
+   * translations, where nothing is shared between languages, as the refusal judges it.
+   *
+   * @experimental
+   */
+  async wholeChangeEditsShared(params: {
+    slug: string;
+    /** The Single as the read resolved it. */
+    singleMeta: DynamicSingleRecord;
+    entryId: string;
+    /** The change as stored, holding the whole document. */
+    snapshot: unknown;
+  }): Promise<boolean> {
+    // The parts of a publish's plan the judgement reads, each derived as the plan derives it.
+    const target: SharedEditsTarget = {
+      singleMeta: params.singleMeta,
+      existingDoc: { id: params.entryId },
+      companion: this.companionOf(params.slug, params.singleMeta),
+      fieldConfigs: params.singleMeta.fields ?? [],
+    };
+    return this.adapter.transaction(async tx => {
+      const live = await this.liveSharedDocument(tx, target);
+      if (live === null) return false;
+      const edits = await this.sharedEditsOfWholeChange(
+        tx,
+        target,
+        live,
+        snapshotRecord(params.snapshot)
+      );
+      return edits.length > 0;
+    });
   }
 
   /**
