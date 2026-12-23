@@ -57,6 +57,8 @@ expectTypeOf<OptionalKeys<OperationDefinition>>().toEqualTypeOf<
   | "personOnly"
   | "pageOnly"
   | "handsOver"
+  | "readsSiteFacts"
+  | "readsSavedSites"
   | "content"
   | "positional"
   | "plan"

@@ -168,7 +168,7 @@ describe("compareSetup", () => {
         site: "b",
         setup: {
           ...PRODUCTION,
-          roles: [...PRODUCTION.roles].reverse(),
+          roles: [...(PRODUCTION.roles ?? [])].reverse(),
           plugins: [...PRODUCTION.plugins].reverse(),
           storage: { kind: "s3", fingerprint: "sha256:cccccccccccccccccccccccccccccccc" },
         },

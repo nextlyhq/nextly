@@ -468,7 +468,7 @@ async function contentOf(
     let readable = true;
     let count = scope.count;
     for (let page: number | null = 1; page !== null; ) {
-      const answer = await resultFrom(
+      const answer: z.output<typeof SUMMARY_OUTPUT> = await resultFrom(
         site,
         SUMMARY_CALL.id,
         { collection: scope.slug, page, limit: PAGE_MOST },
