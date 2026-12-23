@@ -81,6 +81,12 @@ export interface DraftHoldDecision {
    * write values the publisher never saw.
    */
   eligible: boolean;
+  /**
+   * Whether the write is refused: it changes a shared value while a language is live, which waits
+   * for a publish of the shared part, and the document can keep no pending change to wait in.
+   * Refused rather than written live, wherever a publish could take the change instead.
+   */
+  refusesSharedEdit: boolean;
 }
 
 /**
@@ -292,5 +298,28 @@ export function resolveDraftHold(input: DraftHoldInput): DraftHoldDecision {
     (holdsEdit || holdsShared || holdsPending) &&
     // A localized document whose locale this write cannot name is not held.
     !(input.documentLocalized && draftLocale === null);
-  return { hold, draftLocale, eligible };
+  // Only where the document has a lifecycle: without one no publish could take the change, and
+  // every save is the document as it stands.
+  const refusesSharedEdit =
+    holdsShared &&
+    !eligible &&
+    input.collectionHasStatus &&
+    input.documentLocalized;
+  return { hold, draftLocale, eligible, refusesSharedEdit };
+}
+
+/**
+ * The refusal of a save that changes a shared value while a language is live, on a document that
+ * can keep no pending change for it to wait in (`DraftHoldDecision.refusesSharedEdit`): written in
+ * place, the value would go live in every language. Says what to do instead.
+ */
+export function sharedEditCannotWaitRefusal(
+  logContext: Record<string, unknown>
+): NextlyError {
+  return NextlyError.conflict({
+    reason: "state",
+    message:
+      "This save changes a shared field while a language is published, and this document can't keep a pending change for it. Publish the change instead, which needs someone allowed to publish every language, or make it while no language is published.",
+    logContext: { reason: "shared-edit-cannot-wait", ...logContext },
+  });
 }

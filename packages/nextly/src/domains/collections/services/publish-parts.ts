@@ -449,8 +449,21 @@ function goingLiveIssues(judged: Judged): Issue[] {
  */
 function sharedEditIssues(judged: Judged): Issue[] {
   if (judged.direction !== "publish" || judged.sharedPart) return [];
-  return judged.chosen.flatMap((locale): Issue[] => {
-    const edits = judged.reads.state.languages.get(locale)?.pendingSharedEdits;
+  return sharedEditsPendingIssues(judged.reads.state, judged.chosen);
+}
+
+/**
+ * The refusals of a publish of the `chosen` languages that leaves the shared part as it is, where
+ * a language's pending change also edits shared fields (`pendingSharedEdits`): publishing that
+ * change would put its shared edits live. The one judgement a publish makes before its
+ * transaction and again under the row lock, where a change saved since is what goes live.
+ */
+export function sharedEditsPendingIssues(
+  state: PartsState,
+  chosen: readonly string[]
+): ValidationPublicData["errors"] {
+  return chosen.flatMap((locale): Issue[] => {
+    const edits = state.languages.get(locale)?.pendingSharedEdits;
     if (edits === undefined || edits.length === 0) return [];
     return [
       {
