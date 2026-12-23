@@ -338,6 +338,20 @@ const RETRY = defineCollection({
   fields: [text({ name: "title" }), text({ name: "alt" })],
 });
 
+/**
+ * Drafts, read through a rule that answers a row filter: core shows such a
+ * reader the live row, never a working draft held beside it.
+ */
+const FILTERED = defineCollection({
+  slug: "aid_filtered",
+  status: true,
+  versions: { drafts: true },
+  access: {
+    read: () => ({ title: { equals: "t" } }) as unknown as boolean,
+  },
+  fields: [text({ name: "title" }), text({ name: "alt" })],
+});
+
 /** No lifecycle: every save is live. */
 const PLAIN = defineCollection({
   slug: "aid_plain",
@@ -494,6 +508,8 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         "read-aid_tags",
         "read-aid_parts",
         "update-aid_parts",
+        "read-aid_filtered",
+        "update-aid_filtered",
       ];
 
       beforeAll(async () => {
@@ -509,6 +525,7 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
             FRENCH_ONLY,
             RETRY,
             PARTS,
+            FILTERED,
           ],
           fieldGroups: [BADGE, RULED, NESTED, CREATE_RULED, OPEN_RULE, OUTER],
           localization: { locales: ["en", "fr"], defaultLocale: "en" },
@@ -1025,6 +1042,79 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         expect((await read("aid_split", quiet, true))["alt"]).toBe(
           "from the run"
         );
+      });
+
+      it("refuses a run's later save where its last save answered no version, as an update naming none", async () => {
+        const id = await entry("aid_split", "published");
+        const service = t.getService("collectionService") as unknown as {
+          updateEntry: (...args: unknown[]) => Promise<unknown>;
+        };
+        const callThrough = service.updateEntry.bind(service);
+        // The first save's answer publishes no version, as a response may.
+        const answered = vi
+          .spyOn(service, "updateEntry")
+          .mockImplementationOnce(async (...args: unknown[]) => {
+            const result = (await callThrough(...args)) as Record<
+              string,
+              unknown
+            >;
+            delete result["_rev"];
+            return result;
+          });
+        let outcome: Outcome;
+        let first: unknown;
+        try {
+          outcome = await runAs("editor", "aid_split", id, async request => {
+            const writer = writerOf(request);
+            await writer.check();
+            first = await writer.save({ alt: "first save" });
+            return writer.save({ alt: "second save" });
+          });
+        } finally {
+          answered.mockRestore();
+        }
+        expect(first).toMatchObject({ rev: null });
+        // It names no version, which core refuses.
+        expect(outcome).toEqual({ refused: "VERSION_REQUIRED" });
+        expect((await read("aid_split", id, true))["alt"]).toBe("first save");
+      });
+
+      it("refuses an AI run, before any draft writer, to an editor whose view wouldn't show a pending edit", async () => {
+        // Published, with a pending edit held as its draft, which an editor
+        // whose read rule answers a row filter isn't shown: the run is
+        // refused at admission, as the entry would be to their read, so no
+        // draft is ever written over that edit.
+        const id = await entry("aid_filtered", "published");
+        await t.nextly.update({
+          collection: "aid_filtered",
+          id,
+          overrideAccess: true,
+          data: { alt: "a pending edit", _overwrite: true },
+        } as never);
+        let wrote = false;
+        const refused = await runAs(
+          "editor",
+          "aid_filtered",
+          id,
+          async request => {
+            wrote = true;
+            return writerOf(request).save({ alt: "from the run" });
+          }
+        ).then(
+          () => "admitted",
+          (error: unknown) => (NextlyError.is(error) ? error.code : error)
+        );
+        expect(refused).toBe("NOT_FOUND");
+        expect(wrote).toBe(false);
+        expect((await read("aid_filtered", id, true))["alt"]).toBe(
+          "a pending edit"
+        );
+        // The control: an editor whose view shows the pending edit is let in.
+        const shown = await entry("aid_split", "published");
+        const allowed = await runAs("editor", "aid_split", shown, request =>
+          writerOf(request).save({ alt: "from the run" })
+        );
+        expect(allowed).toHaveProperty("saved");
       });
 
       it("refuses a draft save when there is no transaction to hold it, and writes nothing", async () => {

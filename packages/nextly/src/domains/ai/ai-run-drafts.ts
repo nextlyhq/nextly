@@ -470,6 +470,11 @@ function createRunDraftWriter(sources: RunDraftSources): AIRunDraftWriter {
       const item: unknown = (result as { item?: unknown }).item;
       const saved = savedOf(target.id, item, result.versions ?? []);
       // A later save of the same run is judged against what this one left.
+      // A response may publish no version (`savedOf` answers null, as for a
+      // row whose id a hook rewrote); the later save then sends none, and
+      // core refuses an update that names no version and no overwrite
+      // (`VERSION_REQUIRED`, `versionCheckFor`), so it is refused, never made
+      // unpinned over a save that landed in between.
       pinned = saved.rev;
       return saved;
     },
