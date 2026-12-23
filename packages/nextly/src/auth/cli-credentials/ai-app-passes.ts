@@ -72,15 +72,29 @@ export interface CheckedAiAppPass {
  */
 export interface AiAppPasses {
   /**
-   * Register an audience this plugin's door serves, such as its address,
-   * at boot (in `init`). A consent is begun only for an audience its plugin
-   * registered, and one audience belongs to one plugin: another plugin
-   * registering it is refused, which fails that plugin's boot. Registering
-   * the same audience again is harmless. At most 512 characters, an
-   * absolute http(s) address. Once every plugin's `init` has run, a call
+   * Register a door this plugin serves, by its path from the site's root as
+   * a request reaches it (`/admin/api/mcp`), at boot (in `init`), and answer
+   * the audience core made of it: the site's configured address
+   * (`NEXT_PUBLIC_APP_URL`, and only that) joined to the path, in canonical
+   * form (scheme
+   * and host in lower case, no default port). That one string is the
+   * plugin's for everything else: its protected-resource metadata's
+   * `resource`, `beginConsent`'s `audience`, its challenge's `resource`, so
+   * the three never drift.
+   *
+   * A path that is not already canonical (no leading slash, a trailing one,
+   * a query or fragment, percent-encoding, an empty, `.` or `..` segment, an
+   * absolute URL) is refused. On a site with no configured address nothing
+   * is registered and the answer is null: the door then takes no AI-app
+   * pass, and the site still starts. A request's own Host is never taken as
+   * the site's. A consent is begun
+   * only for an audience its plugin registered, and one audience belongs to
+   * one plugin: another plugin registering it is refused, which fails that
+   * plugin's boot. Registering the same door again is harmless. The audience
+   * is at most 512 UTF-8 bytes. Once every plugin's `init` has run, a call
    * throws: a door's audiences are fixed for the life of the boot.
    */
-  registerAudience(audience: string): void;
+  registerAudience(path: string): string | null;
   /**
    * The signed-in person's consent to a pass for `connectionId`, the id the
    * plugin gave the connection they just allowed, for `audience`, the
@@ -280,15 +294,75 @@ export interface AiAppPassesDeps {
   ) => Promise<{ id: string; sessionEpoch: number } | null>;
   /** The admin's own cross-site check, as `ctx.auth.verifyCsrf` makes it. */
   verifyCsrf: (request: Request) => Promise<{ valid: boolean }>;
+  /**
+   * The site's configured address (`NEXT_PUBLIC_APP_URL`), or null when it
+   * has none. Never a request's Host, nor a host platform's guess.
+   */
+  siteOrigin: () => string | null;
   /** The audiences each plugin registered at this boot. */
   audiences: () => AiAppAudiences;
+}
+
+/**
+ * The audience a door at `path` has on a site served at `origin`: the
+ * origin in canonical form (`URL` lower-cases the scheme and host and drops
+ * a default port) joined to the path, which must already be canonical, so
+ * the string the plugin reads back is the one an AI app names and the door
+ * is judged by. Throws, naming what to change, for a path that is not.
+ */
+function doorAudience(path: string, origin: string): string {
+  let audience: string | null = null;
+  try {
+    const site = new URL(origin).origin;
+    const joined = new URL(path, site);
+    // Canonical only when the URL parser keeps the path exactly as given:
+    // it resolves `.` and `..`, keeps a query or fragment apart, and an
+    // absolute address or a path without its leading slash comes out
+    // different. A trailing slash or an empty segment is refused besides.
+    if (
+      path.startsWith("/") &&
+      !path.endsWith("/") &&
+      !path.includes("//") &&
+      // Percent-encoding has more than one spelling of one path.
+      !path.includes("%") &&
+      joined.origin === site &&
+      joined.pathname === path &&
+      joined.search === "" &&
+      joined.hash === ""
+    ) {
+      audience = `${site}${path}`;
+    }
+  } catch {
+    audience = null;
+  }
+  if (audience === null || !isAbsoluteAddress(audience)) {
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "audience",
+          code: "INVALID",
+          message:
+            "An AI-app door is registered by its canonical path from the site's root, such as /admin/api/mcp: a leading slash, no trailing slash, no query, fragment, percent-encoding, empty, . or .. segment.",
+        },
+      ],
+      logContext: { reason: "ai-app-door-path-not-canonical" },
+    });
+  }
+  return audience;
 }
 
 /** `ctx.auth.aiAppPasses` over the token service. */
 export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
   return Object.freeze<AiAppPasses>({
-    registerAudience(audience) {
+    registerAudience(path) {
+      const origin = deps.siteOrigin();
+      // No configured address: the door takes no pass, and nothing fails.
+      // The path is still checked, so a bad one is found before the site
+      // has an address, not after.
+      const audience = doorAudience(path, origin ?? "https://site.invalid");
+      if (origin === null) return null;
       deps.audiences().register(deps.plugin, audience);
+      return audience;
     },
 
     async beginConsent(request, input) {
