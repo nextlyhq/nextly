@@ -16,8 +16,13 @@
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type { RequestActor } from "../../auth/request-actor";
+import { withRuleLanguage } from "../../auth/access/rule-language";
 import { isFieldGroupField } from "../../collections/fields/guards";
 import { NextlyError } from "../../errors";
+import {
+  errorFromServiceEnvelope,
+  type ServiceErrorEnvelope,
+} from "../../errors/from-service-envelope";
 import { pathsKeptFromCaller } from "../../shared/lib/denied-change";
 import type {
   FieldGroupReach,
@@ -82,6 +87,40 @@ export interface RewriteCopiesDecided {
    * stays still had its base against a live value that may move.
    */
   held: DraftSlot[];
+}
+
+/**
+ * How a rewrite of a shared field is judged under its row lock, from the languages that show the
+ * live copy: as a publish of the shared part is where a language other than the default shows it,
+ * so the refusal asked for that case before the transaction is thrown, and each copy's field
+ * rules are asked in each language that shows it (the languages answered); null where the
+ * default alone shows it, which judges it as its own language.
+ */
+export function sharedRewriteJudgedIn(args: {
+  showing: readonly string[];
+  defaultLocale: string | undefined;
+  refusal: ServiceErrorEnvelope | null;
+}): readonly string[] | null {
+  if (!args.showing.some(locale => locale !== args.defaultLocale)) {
+    return null;
+  }
+  if (args.refusal) throw errorFromServiceEnvelope(args.refusal);
+  return args.showing;
+}
+
+/**
+ * Runs a field-rule judgement of a rewritten copy once in each of `languages`, each told that
+ * language alone, as a shared change is judged in every language that shows it; once, in the
+ * language the rules are already told, where `languages` is null. Throws the first refusal.
+ */
+export async function eachLanguageJudges(
+  languages: readonly string[] | null,
+  judge: () => Promise<void>
+): Promise<void> {
+  if (languages === null) return judge();
+  for (const locale of languages) {
+    await withRuleLanguage({ locale, locales: [locale] }, judge);
+  }
 }
 
 /**

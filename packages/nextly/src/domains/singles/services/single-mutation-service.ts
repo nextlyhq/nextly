@@ -378,13 +378,15 @@ import {
 import {
   decideRewriteCopies,
   draftsBehindLive,
+  eachLanguageJudges,
   fieldRewriteEvent,
   moveRewrittenDraftBases,
   refuseRewriteKeptByFieldRules,
-  rewrittenCopies,
-  saveRewrittenDraft,
   type RewriteCopiesDecided,
   type RewriteLiveShared,
+  rewrittenCopies,
+  saveRewrittenDraft,
+  sharedRewriteJudgedIn,
 } from "../../versions/field-rewrite-copies";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { leftOverAnswered } from "../../versions/left-over-refusal";
@@ -667,6 +669,13 @@ interface SingleRewriteInTx {
   actor: RequestActor;
   /** The Single's row, once locked, for an out-of-date refusal's answer. */
   locked: { id?: string };
+  /**
+   * For a rewrite of a shared field of a translated Single, how it is judged while a language
+   * other than the default is live: the person's update and publish told every language, asked
+   * before the transaction (null where they allow it, or for the system). Absent for a translated
+   * field, or a Single that keeps no translations.
+   */
+  sharedRewrite?: { refusal: SingleResult | null };
 }
 
 /**
@@ -9862,6 +9871,19 @@ export class SingleMutationService extends BaseService {
       const target = await this.singleRewriteTarget(call, singleMeta, check);
       const denied = await this.singleRewriteRefusal(call, singleMeta);
       if (denied) return { ...denied, data: undefined };
+      // A shared field's rewrite changes what every language shows: while a language other than
+      // the default is live, it is judged as a publish of the shared part is, told every language.
+      // Asked here, off the transaction's connection; used under the row lock, where whether
+      // another language is live is read.
+      const sharedRewrite =
+        target.translatedIn === null && target.companion !== null
+          ? {
+              refusal: await withRuleLanguage(
+                writeLanguagesFor(this.localization, EVERY_LOCALE),
+                () => this.singleRewriteRefusal(call, singleMeta)
+              ),
+            }
+          : undefined;
       // Resolved before the transaction: they take a pooled connection.
       const grants =
         call.overrideAccess === true
@@ -9881,6 +9903,7 @@ export class SingleMutationService extends BaseService {
           grants,
           actor: actorForWrite(call.actor ?? null, call.user),
           locked,
+          ...(sharedRewrite === undefined ? {} : { sharedRewrite }),
         })
       );
       committed = true;
@@ -10047,6 +10070,47 @@ export class SingleMutationService extends BaseService {
       : null;
   }
 
+  /**
+   * The languages that show the Single live, as `tx` reads it under the rewrite's row lock: each
+   * whose own status is published, and the default where the Single itself is; where languages
+   * keep no status of their own, every configured language once the Single is published.
+   */
+  private async languagesShowingLiveSingle(
+    tx: TransactionContext,
+    args: SingleRewriteInTx,
+    entryId: string
+  ): Promise<string[]> {
+    const main = await tx.selectOne<{ status?: unknown }>(
+      args.singleMeta.tableName,
+      {
+        columns: ["status"],
+        where: this.whereEq("id", entryId),
+      }
+    );
+    const companion = args.companion;
+    const configured = (this.localization?.locales ?? []).map(l => l.code);
+    if (companion?.hasStatus !== true) {
+      return main?.status === "published" ? configured : [];
+    }
+    const live = await this.livePartsOn(tx, {
+      companion,
+      // Read, not resolved: a query against a missing relation on this transaction would abort it
+      // on PostgreSQL.
+      readiness: cachedCompanionReadiness(
+        this.adapter,
+        companion.companionTableName
+      ),
+      entryId,
+      mainStatus: main?.status,
+    });
+    const defaultLocale = this.localization?.defaultLocale;
+    return configured.filter(
+      locale =>
+        live.languages.includes(locale) ||
+        (locale === defaultLocale && live.shared)
+    );
+  }
+
   /** The body of {@link rewriteField}, in its transaction. */
   private async rewriteSingleFieldInTx(
     tx: TransactionContext,
@@ -10096,22 +10160,41 @@ export class SingleMutationService extends BaseService {
       args.staleWrite
     );
     const ref = { scopeKind: "single" as const, scopeSlug: slug, entryId };
+    // A shared field's rewrite while another language is live is judged as a publish of the shared
+    // part is: the person's update and publish told every language (the refusal asked before the
+    // transaction), and each live language's field rules as each copy is decided. Null where it
+    // is judged in its own language alone.
+    const judgedIn =
+      args.sharedRewrite === undefined
+        ? null
+        : sharedRewriteJudgedIn({
+            showing: await this.languagesShowingLiveSingle(tx, args, entryId),
+            defaultLocale: this.localization?.defaultLocale,
+            refusal: args.sharedRewrite.refusal,
+          });
     const liveBefore = await this.rewriteLiveSingle(tx, args, entryId);
-    const decided = await decideRewriteCopies({
-      set: call.request.set,
-      field,
-      translatedIn,
-      liveValue: liveBefore.value,
-      workingDrafts: await new VersionsRepository(tx).findAllWorkingDrafts(ref),
-      allowed: (copy, value, current) =>
-        this.assertSingleRewriteAllowed(tx, args, entryId, {
-          copy,
-          value,
-          current,
-        }),
-      // Reduced as a save reduces it: a populated reference stores its id.
-      stored: value => singleRewritePayload(singleMeta.fields, field, value),
-    });
+    const workingDrafts = await new VersionsRepository(tx).findAllWorkingDrafts(
+      ref
+    );
+    const decide = () =>
+      decideRewriteCopies({
+        set: call.request.set,
+        field,
+        translatedIn,
+        liveValue: liveBefore.value,
+        workingDrafts,
+        allowed: (copy, value, current) =>
+          eachLanguageJudges(judgedIn, () =>
+            this.assertSingleRewriteAllowed(tx, args, entryId, {
+              copy,
+              value,
+              current,
+            })
+          ),
+        // Reduced as a save reduces it: a populated reference stores its id.
+        stored: value => singleRewritePayload(singleMeta.fields, field, value),
+      });
+    const decided = await decide();
     const localized = companion !== null;
     // Read before the live copy moves: a language change already behind on
     // another field keeps its base (`moveRewrittenDraftBases`).
