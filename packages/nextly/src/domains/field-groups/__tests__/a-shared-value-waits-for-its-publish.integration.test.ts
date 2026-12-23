@@ -214,10 +214,51 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         }),
         // A field group over a component not translated: its caption is every language's where
         // components are kept as declared.
+        // Its rule reads the document written: in English, the card's caption may not become
+        // "held", for one the rule does not let change it in every language.
         fieldGroup({
           name: "card",
           component: "wait_plain_card",
-          access: { update: ruledUpdate },
+          access: {
+            update: ({
+              locale,
+              user,
+              data,
+            }: {
+              locale?: string;
+              user?: { id?: unknown } | null;
+              data?: unknown;
+            }) =>
+              user?.id === RULED_EVERYWHERE ||
+              locale !== "en" ||
+              (data as { card?: { caption?: unknown } } | undefined)?.card
+                ?.caption !== "held",
+          },
+        }),
+        // A shared field no rule guards.
+        text({ name: "plainShared", localized: false }),
+      ],
+    };
+    // A shared field the rule lets change in every language but French, for one it does not let
+    // change it everywhere.
+    const pricedShape = {
+      localized: true,
+      status: true,
+      versions: { drafts: true, maxPerDoc: false as const },
+      fields: [
+        text({ name: "title" }),
+        text({
+          name: "priced",
+          localized: false,
+          access: {
+            update: ({
+              locale,
+              user,
+            }: {
+              locale?: string;
+              user?: { id?: unknown } | null;
+            }) => user?.id === RULED_EVERYWHERE || locale !== "fr",
+          },
         }),
       ],
     };
@@ -300,7 +341,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           }),
           defineFieldGroup({
             slug: "wait_plain_card",
-            fields: [text({ name: "caption" })],
+            fields: [text({ name: "caption" }), text({ name: "label" })],
           }),
           defineFieldGroup({
             slug: "wait_card",
@@ -342,6 +383,11 @@ describeEachDialect("a shared value waits for its publish", dialect => {
             ...shape,
             access: { create: () => true, ...access },
             hooks: draftingHooks,
+          }),
+          defineCollection({
+            slug: "wait_priced",
+            ...pricedShape,
+            access: { create: () => true, ...ruledAccess },
           }),
           defineCollection({
             slug: "wait_ruled",
@@ -414,7 +460,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         }
       }
       for (const person of [RULED_PUBLISHER, RULED_EVERYWHERE]) {
-        const ruled = ["wait_ruled", "wait_ruled_home"];
+        const ruled = ["wait_ruled", "wait_ruled_home", "wait_priced"];
         await userWhoMay(t, person, "read", ruled);
         for (const action of ["create", "update", "publish"]) {
           await grantTo(t, person, action, ruled);
@@ -2865,6 +2911,133 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           expect(all.status, JSON.stringify(all.json)).toBeLessThan(300);
           expect(await guarded()).toBe("everywhere");
         }
+      }
+    );
+
+    // A status publish of French sending part of a field group whose held change changes another
+    // part: the change judged in English is the field group as the promotion merges it, never the
+    // part sent laid over it whole.
+    it.each(HOLDERS)(
+      "asks English's field rule of %s's held field-group part a French status publish of another part promotes",
+      async what => {
+        const { path, everywhere } = await ruledPath(what);
+        for (const locale of ["en", "fr"]) {
+          await everywhere.ok(
+            everywhere.save(path, locale, {
+              title: locale === "en" ? "one" : "un",
+              card: { caption: "live", label: "a" },
+              status: "published",
+            })
+          );
+        }
+        const publisher = await documentRequests(t, RULED_PUBLISHER);
+        await publisher.ok(
+          publisher.save(path, "fr", { card: { caption: "held", label: "a" } })
+        );
+        const french = await publisher.save(path, "fr", {
+          card: { label: "b" },
+          status: "published",
+        });
+        const caption = async () =>
+          (
+            (await by.read(path, "en")).card as
+              | { caption?: unknown }
+              | undefined
+          )?.caption;
+        expect(await caption()).toBe("live");
+        if (!perLanguageStorage) {
+          // Kept as declared, the field group is every language's: refused in English.
+          expect(
+            french.status,
+            JSON.stringify(french.json)
+          ).toBeGreaterThanOrEqual(400);
+        }
+      }
+    );
+
+    // A shared change English's rules allow, put live by a French status publish, is judged on
+    // English's whole document: a field it leaves out that English's rule guards is not read as
+    // removed.
+    it.each(HOLDERS)(
+      "publishes %s's French status publish of a shared change English allows, beside a guarded field it leaves out",
+      async what => {
+        const { path, everywhere } = await ruledPath(what);
+        for (const locale of ["en", "fr"]) {
+          await everywhere.ok(
+            everywhere.save(path, locale, {
+              title: locale === "en" ? "one" : "un",
+              guarded: "live",
+              plainShared: "live",
+              status: "published",
+            })
+          );
+        }
+        const publisher = await documentRequests(t, RULED_PUBLISHER);
+        const french = await publisher.save(path, "fr", {
+          plainShared: "brought",
+          status: "published",
+        });
+        expect(french.status, JSON.stringify(french.json)).toBeLessThan(300);
+        const english = await by.read(path, "en");
+        expect(english.plainShared).toBe("brought");
+        expect(english.guarded).toBe("live");
+      }
+    );
+
+    // A publish by a batch save, or a save on a transaction its caller holds, writes the default
+    // language: a shared change it puts live is asked each other live language's field rules too.
+    it.each(
+      (["a batch save", "a save on a held transaction"] as const).flatMap(way =>
+        ([RULED_PUBLISHER, RULED_EVERYWHERE] as const).map(caller => ({
+          way,
+          caller,
+        }))
+      )
+    )(
+      "asks French's field rule of a shared change $way by $caller publishes in English while French is live",
+      async ({ way, caller }) => {
+        const everywhere = await documentRequests(t, RULED_EVERYWHERE);
+        const created = await everywhere.ok(
+          everywhere.send(
+            "POST",
+            "collections/wait_priced/entries?locale=en&fallback-locale=none",
+            { title: "one", priced: "live", status: "published" }
+          )
+        );
+        const id = String(created.id);
+        const path = `collections/wait_priced/entries/${id}`;
+        await everywhere.ok(
+          everywhere.save(path, "fr", { title: "un", status: "published" })
+        );
+        const context = {
+          user: { id: caller, email: `${caller}@example.test` },
+        } as never;
+        const data = {
+          priced: "brought",
+          status: "published",
+          _overwrite: true,
+        };
+        const service = t.getService("collectionService");
+        try {
+          if (way === "a batch save") {
+            await service.updateMany("wait_priced", [{ id, data }], context);
+          } else {
+            await service.withTransaction(tx =>
+              service.updateEntryInTransaction(
+                tx,
+                "wait_priced",
+                id,
+                data,
+                context
+              )
+            );
+          }
+        } catch {
+          // A refusal is read off what French shows below.
+        }
+        expect((await by.read(path, "fr")).priced).toBe(
+          caller === RULED_PUBLISHER ? "live" : "brought"
+        );
       }
     );
   });

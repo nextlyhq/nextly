@@ -24,7 +24,7 @@ import {
   grantTo,
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
-import { defineCollection, defineSingle, text } from "../../../config";
+import { defineCollection, defineSingle, group, text } from "../../../config";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -37,7 +37,7 @@ type Doc = Record<string, unknown>;
 /** Table names of this file's own, so files sharing these slugs never share a table. */
 const PAGES = "sr_pages";
 /** Singles are one document each, so every case gets a Single of its own. */
-const SINGLE_CASES = 8;
+const SINGLE_CASES = 9;
 const singleSlug = (slot: number) => `sr_home${slot}`;
 const SINGLES = Array.from({ length: SINGLE_CASES }, (_, slot) =>
   singleSlug(slot)
@@ -83,6 +83,15 @@ const shape = {
           args.user?.id !== FIELD_BOUND || !(args.locales ?? []).includes("de"),
       },
     }),
+    // One structure in every language with text inside: its rows and shared values are every
+    // language's, its text the language's.
+    group({
+      name: "banner",
+      fields: [
+        text({ name: "caption" }),
+        text({ name: "tone", localized: false }),
+      ],
+    }),
   ],
   access: { read: () => true, update: () => true, publish: publishRule },
 } as const;
@@ -109,7 +118,9 @@ describe.each(
             access: { ...shape.access, create: () => true },
           }),
         ],
-        singles: SINGLES.map(slug => defineSingle({ slug, ...shape })),
+        singles: SINGLES.map(slug =>
+          defineSingle({ slug, ...shape, fields: [...shape.fields] })
+        ),
       });
       // A PostgreSQL or MySQL leg that silently booted SQLite would prove nothing about it.
       expect(t.adapter.dialect).toBe(dialect);
@@ -228,10 +239,10 @@ describe.each(
     async function rewrite(
       doc: Live,
       who: string,
-      field: "code" | "title",
-      value: string
+      field: "code" | "title" | "banner",
+      value: unknown
     ) {
-      const locale = field === "title" ? "en" : undefined;
+      const locale = field === "code" ? undefined : "en";
       return t.nextly.rewriteField({
         ...(doc.kind === "collection"
           ? { collection: doc.slug as never, id: doc.id }
@@ -301,6 +312,40 @@ describe.each(
         const doc = await liveDocument(kind, false);
         await rewrite(doc, EN_ONLY, "code", "rewritten-code");
         expect((await liveIn(doc, "en")).code).toBe("rewritten-code");
+      });
+
+      it("the English-only publisher may not rewrite a container's shared value in English while German is live", async () => {
+        const doc = await liveDocument(kind, true);
+        await publishIn(doc, "en", {
+          banner: { caption: "en caption", tone: "live" },
+        });
+        await publishIn(doc, "de", {
+          banner: { caption: "de caption", tone: "live" },
+        });
+        const tone = async (locale: string) =>
+          (
+            (
+              (await (doc.kind === "collection"
+                ? t.nextly.findByID({
+                    collection: doc.slug as never,
+                    id: doc.id,
+                    locale,
+                    fallbackLocale: false,
+                  } as never)
+                : t.nextly.findSingle({
+                    slug: doc.slug as never,
+                    locale,
+                    fallbackLocale: false,
+                  } as never))) as Doc
+            ).banner as { tone?: unknown } | undefined
+          )?.tone;
+        await expect(
+          rewrite(doc, EN_ONLY, "banner", {
+            caption: "en caption",
+            tone: "changed",
+          })
+        ).rejects.toMatchObject({ code: "FORBIDDEN" });
+        expect(await tone("de")).toBe("live");
       });
     });
   }

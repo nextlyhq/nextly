@@ -5199,6 +5199,23 @@ export class SingleMutationService extends BaseService {
               (await sharedChangedOver(document)).length > 0
             );
           };
+          // The field groups a promotion of `snapshot` writes: this write's patches merged onto the
+          // held change's, a patch winning per sub-field. The one merge the promotion and the check
+          // of what it puts live in another language both read.
+          const promotedComponentsOver = (
+            snapshot: Record<string, unknown>
+          ): Record<string, unknown> =>
+            mergeComponentPatches(
+              draftComponentValues(snapshot, fieldConfigs),
+              tagComponentTypes(
+                attemptComponentFields,
+                fieldConfigs,
+                componentSlug =>
+                  singleComponentSchemas?.get(componentSlug)?.fields
+              ),
+              fieldConfigs,
+              singleComponentSchemas
+            );
           // The shared values a status publish puts live, by field: its own values' and links', and
           // the held change's it promotes, the publish's own winning. None where none changes.
           const sharedChangeGoingLive = async (
@@ -5218,10 +5235,12 @@ export class SingleMutationService extends BaseService {
             });
             const names = [...(await sharedChangedOver(document)), ...links];
             if (names.length === 0) return undefined;
+            // The document the promotion writes: its scalars over the held change's, its field
+            // groups merged as the promotion merges them, never a patch laid over one whole.
             const values: Record<string, unknown> = {
               ...document,
               ...inFieldShape(namedFieldShapes(fieldConfigs), mainPayload),
-              ...attemptComponentFields,
+              ...promotedComponentsOver(document),
               ...manyToManyLinks,
             };
             return Object.fromEntries(names.map(name => [name, values[name]]));
@@ -5511,19 +5530,8 @@ export class SingleMutationService extends BaseService {
               // the publish's own merged over them sub-field by sub-field,
               // tagged as a draft holds them. Built once, so the gate judges
               // exactly the values the component save below persists.
-              const promotedComponents = mergeComponentPatches(
-                draftComponentValues(
-                  pendingDraft.snapshot as Record<string, unknown>,
-                  fieldConfigs
-                ),
-                tagComponentTypes(
-                  attemptComponentFields,
-                  fieldConfigs,
-                  componentSlug =>
-                    singleComponentSchemas?.get(componentSlug)?.fields
-                ),
-                fieldConfigs,
-                singleComponentSchemas
+              const promotedComponents = promotedComponentsOver(
+                pendingDraft.snapshot as Record<string, unknown>
               );
               // Judged here, on the draft this transaction has LOCKED, and
               // after the hooks that decide the status. Before the
@@ -9968,7 +9976,7 @@ export class SingleMutationService extends BaseService {
       // Asked here, off the transaction's connection; used under the row lock, where whether
       // another language is live is read.
       const sharedRewrite =
-        target.translatedIn === null && target.companion !== null
+        target.judgedShared && target.companion !== null
           ? {
               refusal: await withRuleLanguage(
                 writeLanguagesFor(this.localization, EVERY_LOCALE),
@@ -10077,6 +10085,12 @@ export class SingleMutationService extends BaseService {
     field: string;
     companion: CompanionSchema | null;
     translatedIn: string | null;
+    /**
+     * Whether its rewrite changes a value every language shows: a field the storage does not keep
+     * translated whole (`translatedAsStored`), a group or repeater keeping text inside included,
+     * whose rows and shared values are every language's though its text is written in one.
+     */
+    judgedShared: boolean;
   }> {
     // Looked up among the fields stored at the document's top level, and
     // refused where storage keeps it in tables of its own, by storage's own
@@ -10129,6 +10143,10 @@ export class SingleMutationService extends BaseService {
       field: field.name ?? call.request.field,
       companion: ready ? companion : null,
       translatedIn: translated ? (locale ?? null) : null,
+      judgedShared: !translatedAsStored(
+        companion?.localizedFields,
+        singleMeta.fields
+      ).whole.has(field.name ?? call.request.field),
     };
   }
 
