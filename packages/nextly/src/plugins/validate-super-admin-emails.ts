@@ -192,7 +192,46 @@ let published: SuperAdminEmailDeclarations = new Map();
 export function publishSuperAdminEmails(
   declarations: SuperAdminEmailDeclarations
 ): void {
+  // Held while a dev reload runs (`stageSuperAdminEmails`): installed only
+  // when it commits, so a reload that is refused leaves them as they were.
+  if (stage !== null) {
+    stage.next = declarations;
+    return;
+  }
   published = declarations;
+}
+
+/** The declarations a running dev reload has read, held until it commits. */
+let stage: { next?: SuperAdminEmailDeclarations } | null = null;
+
+/**
+ * Hold publication for the length of a dev reload, as the plugins' Inbox
+ * kinds are held: `commit` installs what the reload published, `abandon`
+ * keeps what ran before. Each settles once; whichever comes second does
+ * nothing.
+ */
+export function stageSuperAdminEmails(): {
+  commit: () => void;
+  abandon: () => void;
+} {
+  const held: { next?: SuperAdminEmailDeclarations } = {};
+  stage = held;
+  let open = true;
+  // Ends the hold; says whether this call was the one that ended it.
+  const close = (): boolean => {
+    const first = open;
+    open = false;
+    if (stage === held) stage = null;
+    return first;
+  };
+  return {
+    commit: () => {
+      if (close() && held.next !== undefined) published = held.next;
+    },
+    abandon: () => {
+      close();
+    },
+  };
 }
 
 /** The checked declarations of every enabled plugin, by boot name. */

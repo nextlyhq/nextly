@@ -127,11 +127,13 @@ const ACCESS_KINDS: readonly AccessKind[] = [
   yesOrNo(({ access }) => access?.rawSql, "reaches the database directly"),
   yesOrNo(({ access }) => access?.login, "decides who is signed in"),
   {
-    // Each email by what happened and why the owners must know, so the
-    // person adding the plugin reads every one before it can be sent.
+    // Each email by its event, what happened and why the owners must know,
+    // so the person adding the plugin reads every one before it can be sent.
+    // The event is part of each value: two emails in the same words are still
+    // two, and a comparison of two declarations tells them apart.
     values: ({ access }) =>
       (access?.superAdminEmails ?? []).map(
-        email => `"${email.label}" (${email.why})`
+        email => `"${email.label}" (${email.why}; event ${email.event})`
       ),
     phrase: values => `emails the site's owners about ${allOf(values)}`,
   },

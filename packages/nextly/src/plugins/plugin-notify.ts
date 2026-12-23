@@ -169,10 +169,13 @@ function siteSuperAdminEmailDeps(
       );
       // Core's own scope for this plugin's owner emails, never the plugin's:
       // its queued-email reads and observers never see the owners reached.
-      await scopedSender(
+      const queued = await scopedSender(
         getService("emailService"),
         pluginOwnerEmailScope(owner)
       ).queueInCoreTransaction(tx, email);
+      // An email to an account erased since the owners were read is stored
+      // cancelled, and never goes.
+      return queued.state !== "cancelled";
     },
     // The admin's public origin and the deploy's production addresses: read
     // from the deploy and the config, never the database.

@@ -87,6 +87,7 @@ function site(overrides: Partial<PluginSuperAdminEmailDeps> = {}) {
     }),
     queue: vi.fn(async (_tx, email) => {
       queued.push(email);
+      return true;
     }),
     ownHosts: () => new Set(["acme.example"]),
     site: vi.fn(async () => ({ name: "Acme", origin: "https://acme.example" })),
@@ -395,10 +396,11 @@ describe("a plugin's email to the site's owners", () => {
       deps.queue = vi.fn(async (tx, email) => {
         expect(tx).toBe(TX);
         order.push("email");
-        await queue(tx, email);
+        return queue(tx, email);
       });
       await sendPluginSuperAdminEmail(deps, SENDER, INPUT);
-      expect(order).toEqual(["open", "row", "email", "email", "commit"]);
+      // The emails first, so the row records how many will be sent.
+      expect(order).toEqual(["open", "email", "email", "row", "commit"]);
       expect(rows).toHaveLength(1);
       expect(rows[0].metadata).toEqual({
         plugin: "@acme/ai",
@@ -428,16 +430,36 @@ describe("a plugin's email to the site's owners", () => {
       ).not.toEqual(expect.arrayContaining(["body"]));
     });
 
-    it("queues nothing and gives the count back when the row can't be written", async () => {
+    it("counts only the owners whose email will be sent, in the result and the row", async () => {
+      const { deps, rows } = site({
+        // One owner's account was erased between the read and the queue:
+        // core stores that email cancelled, and it never goes.
+        queue: vi.fn(async (_tx, email) => email.person.id !== "owner-2"),
+      });
+      expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+        status: "queued",
+        recipients: 1,
+      });
+      expect(rows[0].metadata.recipients).toBe(1);
+    });
+
+    it("commits nothing and gives the count back when the row can't be written", async () => {
+      let committed = false;
       const { deps } = site({
         recordActivity: vi.fn(async () => {
           throw new Error("activity log down");
+        }),
+        transaction: vi.fn(async work => {
+          const done = await work(TX);
+          committed = true;
+          return done;
         }),
       });
       expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
         status: "unavailable",
       });
-      expect(deps.queue).not.toHaveBeenCalled();
+      // The queued emails were in the transaction the failed row rolled back.
+      expect(committed).toBe(false);
       expect(deps.release).toHaveBeenCalledTimes(1);
     });
 
@@ -644,6 +666,10 @@ describe("a plugin's email to the site's owners", () => {
       "/settings",
       "/admin//evil.example",
       "/admin/x\\y",
+      "/admin/%2e%2e/login",
+      "/admin/%2E%2E/login",
+      "/admin/.%2e/login",
+      "/admin/%2fevil",
       `/admin/${"p".repeat(200)}`,
     ])("refuses the admin path %j", async adminPath => {
       const { deps } = site();
@@ -726,6 +752,20 @@ describe("a plugin's email to the site's owners", () => {
       await expect(
         sendPluginSuperAdminEmail(deps, SENDER, INPUT)
       ).resolves.toEqual({ status: "unavailable" });
+    });
+
+    it("answers unavailable when reading the input throws", async () => {
+      const { deps } = site();
+      const input = {
+        ...INPUT,
+        get event(): never {
+          throw new Error("a getter that throws");
+        },
+      };
+      await expect(
+        sendPluginSuperAdminEmail(deps, SENDER, input)
+      ).resolves.toEqual({ status: "unavailable" });
+      expectNothingDone(deps);
     });
 
     it("answers a call from plain JavaScript with no input at all", async () => {

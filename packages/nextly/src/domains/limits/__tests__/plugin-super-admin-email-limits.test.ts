@@ -83,6 +83,27 @@ describe("how often a plugin may email the owners", () => {
     );
   });
 
+  it("keeps every send in each allowance's 24 hours, so a lowered allowance counts them", async () => {
+    const { limits, advance } = setup();
+    // Three sends under perDay 3, two hours apart.
+    for (let at = 0; at < 3; at += 1) {
+      expect((await limits.reserve("@acme/ai", "changed", 3)).status).toBe(
+        "admitted"
+      );
+      advance(2 * HOUR);
+    }
+    // The first has left the 24 hours; the last two have not. Lowered to
+    // perDay 1, the event has sent within the 24 hours, so it is refused.
+    advance(19 * HOUR);
+    expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+      "refused"
+    );
+    // At perDay 2, both later sends still count.
+    expect((await limits.reserve("@acme/ai", "changed", 2)).status).toBe(
+      "refused"
+    );
+  });
+
   it("admits up to 3 of an event that declares 3", async () => {
     const { limits } = setup();
     const statuses = [];
@@ -94,16 +115,23 @@ describe("how often a plugin may email the owners", () => {
 
   it("admits at most 5 across one plugin's events, and the refused one spends no event's allowance", async () => {
     const { limits } = setup();
-    const statuses = [];
+    const results = [];
     for (let at = 0; at < 6; at += 1) {
-      statuses.push(
-        (await limits.reserve("@acme/ai", `event-${at}`, 1)).status
-      );
+      results.push(await limits.reserve("@acme/ai", `event-${at}`, 1));
     }
+    const statuses = results.map(result => result.status);
     expect(statuses.filter(status => status === "admitted")).toHaveLength(
       SUPER_ADMIN_EMAILS_PER_PLUGIN_PER_DAY
     );
     expect(statuses[5]).toBe("refused");
+    // Free one of the plugin's 5: event-5, refused by the plugin's allowance,
+    // still has its own one, so it is admitted now.
+    const first = results[0];
+    if (first.status !== "admitted") throw new Error("not admitted");
+    await limits.release(first.reservation);
+    expect((await limits.reserve("@acme/ai", "event-5", 1)).status).toBe(
+      "admitted"
+    );
     // Another plugin counts on its own.
     expect((await limits.reserve("@acme/other", "event-0", 1)).status).toBe(
       "admitted"
@@ -149,6 +177,17 @@ describe("how often a plugin may email the owners", () => {
     expect(
       (await limits.reserve("@acme/other", "changed", 3, "generation-7")).status
     ).toBe("admitted");
+  });
+
+  it("gives back every allowance's count on release, not only the declared one", async () => {
+    const { limits } = setup();
+    const sent = await limits.reserve("@acme/ai", "changed", 3);
+    if (sent.status !== "admitted") throw new Error("not admitted");
+    await limits.release(sent.reservation);
+    // The email never went, so a lowered allowance has nothing against it.
+    expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+      "admitted"
+    );
   });
 
   it("frees a dedupe key on release, so a send that never went can be tried again", async () => {

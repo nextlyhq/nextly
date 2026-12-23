@@ -11,6 +11,9 @@ import { NextlyError } from "../errors/nextly-error";
 import type { PluginDefinition } from "./plugin-context";
 import {
   collectSuperAdminEmails,
+  publishedSuperAdminEmails,
+  publishSuperAdminEmails,
+  stageSuperAdminEmails,
   SUPER_ADMIN_EMAILS_MAX,
 } from "./validate-super-admin-emails";
 
@@ -190,5 +193,39 @@ describe("the startup check on a plugin's emails to the owners", () => {
       ),
     ]);
     expect(declared.get(PLUGIN)?.size).toBe(SUPER_ADMIN_EMAILS_MAX);
+  });
+});
+
+describe("the declarations a dev reload publishes", () => {
+  const before = () => collectSuperAdminEmails([plugin([email()])]);
+  const after = () =>
+    collectSuperAdminEmails([plugin([email({ event: "key-rotated" })])]);
+  const events = () => [
+    ...(publishedSuperAdminEmails().get(PLUGIN)?.keys() ?? []),
+  ];
+
+  it("are held until the reload commits, then installed", () => {
+    publishSuperAdminEmails(before());
+    const stage = stageSuperAdminEmails();
+    publishSuperAdminEmails(after());
+    expect(events()).toEqual(["providers-changed"]);
+    stage.commit();
+    expect(events()).toEqual(["key-rotated"]);
+    publishSuperAdminEmails(new Map());
+  });
+
+  it("are dropped when the reload is refused, keeping what ran before", () => {
+    publishSuperAdminEmails(before());
+    const stage = stageSuperAdminEmails();
+    publishSuperAdminEmails(after());
+    stage.abandon();
+    expect(events()).toEqual(["providers-changed"]);
+    // Settled once: a commit after the abandon installs nothing.
+    stage.commit();
+    expect(events()).toEqual(["providers-changed"]);
+    // And publishing is direct again once the stage is settled.
+    publishSuperAdminEmails(after());
+    expect(events()).toEqual(["key-rotated"]);
+    publishSuperAdminEmails(new Map());
   });
 });

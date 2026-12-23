@@ -298,8 +298,23 @@ function adminPathProblem(path: unknown): boolean {
     path.length > ADMIN_PATH_MAX ||
     !/^\/admin\/[A-Za-z0-9\-._~/?=&%+#]*$/.test(path) ||
     path.includes("//") ||
-    path.includes("..")
+    path.includes("..") ||
+    // An encoded dot, slash or backslash would resolve outside `/admin/`
+    // once a browser reads the link, however the raw path reads.
+    /%(?:2e|2f|5c)/i.test(path) ||
+    !resolvesUnderAdmin(path)
   );
+}
+
+/** Whether `path`, resolved as a browser resolves a link, stays under `/admin/`. */
+function resolvesUnderAdmin(path: string): boolean {
+  const base = "https://site.invalid";
+  try {
+    const resolved = new URL(path, base);
+    return resolved.origin === base && resolved.pathname.startsWith("/admin/");
+  } catch {
+    return false;
+  }
 }
 
 /** A dedupe key: 1 to 128 characters, no control characters. */
@@ -471,8 +486,15 @@ export interface PluginSuperAdminEmailDeps {
     tx: TransactionContext,
     activity: SuperAdminEmailActivity
   ): Promise<void>;
-  /** Queue one email in `tx`, scoped to the plugin. */
-  queue(tx: TransactionContext, email: SuperAdminEmailToQueue): Promise<void>;
+  /**
+   * Queue one email in `tx`, in core's own scope for the plugin. True when it
+   * will be sent: false for one stored cancelled, as an email to an account
+   * erased since the owners were read is.
+   */
+  queue(
+    tx: TransactionContext,
+    email: SuperAdminEmailToQueue
+  ): Promise<boolean>;
   /**
    * The hosts that are the site's own, read from the deploy alone (no
    * database), so a call made inside a transaction is judged before anything
@@ -515,7 +537,9 @@ export async function sendPluginSuperAdminEmail(
   sender: SuperAdminEmailSender,
   input: SuperAdminEmailInput
 ): Promise<SuperAdminEmailResult> {
-  const event = eventOf((input as { event?: unknown } | undefined)?.event);
+  // Read inside the try below: a call from plain JavaScript may hand an input
+  // whose reading throws, and this never throws into its caller.
+  let event: string | undefined;
   const line: OutcomeLine = (level, result) => {
     deps.log[level]({
       kind: "plugin-super-admin-email",
@@ -531,6 +555,7 @@ export async function sendPluginSuperAdminEmail(
     return result;
   };
   try {
+    event = eventOf((input as { event?: unknown } | undefined)?.event);
     return await send(deps, sender, input, event, line);
   } catch (error) {
     // Never into the caller: its name and code only, never its message,
@@ -667,13 +692,24 @@ async function skipReason(
 async function queueAll(
   deps: PluginSuperAdminEmailDeps,
   reservation: AdmittedReservation,
-  activity: SuperAdminEmailActivity,
+  activity: Omit<SuperAdminEmailActivity, "metadata"> & {
+    metadata: Omit<SuperAdminEmailActivity["metadata"], "recipients">;
+  },
   emails: SuperAdminEmailToQueue[]
-): Promise<void> {
+): Promise<number> {
   try {
-    await deps.transaction(async tx => {
-      await deps.recordActivity(tx, activity);
-      for (const email of emails) await deps.queue(tx, email);
+    return await deps.transaction(async tx => {
+      // The emails first, then the row, so the row says how many will go:
+      // still one transaction, so neither stands without the other.
+      let sending = 0;
+      for (const email of emails) {
+        if (await deps.queue(tx, email)) sending += 1;
+      }
+      await deps.recordActivity(tx, {
+        ...activity,
+        metadata: { ...activity.metadata, recipients: sending },
+      });
+      return sending;
     });
   } catch (error) {
     await deps.release(reservation).catch(() => undefined);
@@ -750,17 +786,13 @@ async function send(
     ...(call.adminPath === undefined ? {} : { adminPath: call.adminPath }),
     site,
   });
-  await queueAll(
+  const recipients = await queueAll(
     deps,
     reservation.reservation,
     {
       entityId: ready.entityId,
       entityTitle: `${label}: ${call.declaration.label}`,
-      metadata: {
-        plugin: sender.name,
-        event: call.event,
-        recipients: ready.owners.length,
-      },
+      metadata: { plugin: sender.name, event: call.event },
     },
     ready.owners.map(owner => ({
       to: owner.email,
@@ -775,5 +807,5 @@ async function send(
           }),
     }))
   );
-  return line("info", { status: "queued", recipients: ready.owners.length });
+  return line("info", { status: "queued", recipients });
 }

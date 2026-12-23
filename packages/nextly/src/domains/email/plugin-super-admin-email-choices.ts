@@ -7,7 +7,7 @@
  * @module domains/email/plugin-super-admin-email-choices
  * @experimental
  */
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import type { MetaService } from "../meta/services/meta-service";
 
@@ -39,26 +39,31 @@ export async function superAdminEmailTurnedOff(
 
 /**
  * Turn `plugin`'s `event` on or off, in `executor` (a transaction's Drizzle
- * handle) where given. Says whether anything changed.
+ * handle) where given. Says whether this call changed it: decided by the
+ * database, so of two owners making the same choice at once, exactly one is
+ * told it changed.
  *
  * @experimental
  */
 export async function setSuperAdminEmailEnabled(
-  meta: Pick<MetaService, "getEntry" | "upsert" | "delete">,
+  meta: Pick<MetaService, "getEntry" | "insertIfAbsent" | "deleteIfEquals">,
   choice: { plugin: string; event: string; enabled: boolean },
   executor?: unknown
 ): Promise<boolean> {
   const key = turnedOffKey(choice.plugin, choice.event);
-  const wasOff = (await meta.getEntry(key, executor, { lock: true })).present;
-  if (wasOff === !choice.enabled) return false;
   if (choice.enabled) {
-    await meta.delete(key, executor);
-  } else {
-    await meta.upsert(
-      key,
-      { plugin: choice.plugin, event: choice.event },
-      executor
-    );
+    // On: remove the key, and only the delete that matched it changed it.
+    const entry = await meta.getEntry(key, executor);
+    return entry.present
+      ? meta.deleteIfEquals(key, entry.value, executor)
+      : false;
   }
-  return true;
+  // Off: write a key that is this call's own, and only the call whose key
+  // landed changed it; any other found it off already.
+  const mine = { plugin: choice.plugin, event: choice.event, by: randomUUID() };
+  await meta.insertIfAbsent(key, mine, executor);
+  const landed = await meta.getEntry<{ by?: unknown }>(key, executor, {
+    lock: true,
+  });
+  return landed.present && landed.value?.by === mine.by;
 }

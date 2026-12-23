@@ -87,9 +87,12 @@ const KEY_SEPARATOR = "\u241f";
 export interface PluginSuperAdminEmailLimits {
   /**
    * Count one email of `event` by the plugin booted as `plugin`, against the
-   * event's allowance and the plugin's, and claim `dedupeKey` where given:
-   * admitted only when every one has room, and counted on every one then,
-   * in one update. Throws inside an open transaction.
+   * event's declared allowance and the plugin's, and claim `dedupeKey` where
+   * given: decided in one update, admitted only when every one has room and
+   * counted on every one then. An admitted email is then counted in the
+   * event's other allowances too, so a changed `perDay` judges by every send;
+   * a store that cannot record that answers `unavailable`. Throws inside an
+   * open transaction.
    */
   reserve(
     plugin: string,
@@ -117,23 +120,18 @@ export function createPluginSuperAdminEmailLimits(
     rules: RULES,
     keyUse: "nextly plugin super-admin email keys",
   });
+  // The history step each admitted reservation took, given back with it.
+  const histories = new WeakMap<AdmittedReservation, AdmittedReservation>();
   return {
-    reserve: (plugin, event, perDay, dedupeKey) => {
+    reserve: async (plugin, event, perDay, dedupeKey) => {
       const eventKey = `${plugin}${KEY_SEPARATOR}${event}`;
-      return limiter.reserve([
-        // Every allowance's rule counts the event, and only the declared one
-        // refuses: each rule N holds the event's sends up to N, so a plugin
-        // update that changes `perDay` keeps the 24 hours already counted.
-        // Nothing is counted unless the reservation is admitted, so a
-        // refusal spends nothing.
-        ...PER_DAY_ALLOWANCES.map(allowance => ({
-          rule: eventRule(allowance),
-          key: eventKey,
-          enforce: allowance === perDay,
-        })),
+      // The decision, in one update: the declared allowance, the plugin's,
+      // and the dedupe key's claim. Nothing is counted unless all have room,
+      // so a refusal spends nothing; of two calls with one dedupe key, the
+      // store admits one, and the other is refused by that rule alone.
+      const decided = await limiter.reserve([
+        { rule: eventRule(perDay), key: eventKey },
         { rule: "plugin", key: plugin },
-        // Claimed with the allowances, atomically: of two calls with one key,
-        // the store admits one, and the other is refused by this rule alone.
         ...(dedupeKey === undefined
           ? []
           : [
@@ -143,8 +141,36 @@ export function createPluginSuperAdminEmailLimits(
               },
             ]),
       ]);
+      if (decided.status !== "admitted") return decided;
+      // The admitted send in every other allowance's 24 hours too, room or
+      // none, so a plugin update that changes `perDay` judges by every send
+      // already made. Refusing nothing, this answers only when the store
+      // does not, and then the send is not made: no send goes uncounted.
+      const history = await limiter.reserve(
+        PER_DAY_ALLOWANCES.filter(allowance => allowance !== perDay).map(
+          allowance => ({
+            rule: eventRule(allowance),
+            key: eventKey,
+            enforce: false,
+            count: "always" as const,
+          })
+        )
+      );
+      if (history.status !== "admitted") {
+        await limiter.release(decided.reservation);
+        return { status: "unavailable" };
+      }
+      histories.set(decided.reservation, history.reservation);
+      return decided;
     },
-    release: reservation => limiter.release(reservation),
+    release: async reservation => {
+      const history = histories.get(reservation);
+      if (history !== undefined) {
+        histories.delete(reservation);
+        await limiter.release(history);
+      }
+      return limiter.release(reservation);
+    },
     get shared() {
       return limiter.store.shared;
     },
