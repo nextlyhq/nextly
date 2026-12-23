@@ -179,12 +179,15 @@ export async function withoutUntouchedNewInstances(
   return absent.size === 0 ? document : out;
 }
 
+/** A step of a path naming an instance's place in a list rather than a field. */
+const INSTANCE_PLACE = /^\d+$/;
+
 /**
- * Leaves out of a held change, in place, each field group placed directly in a field's one
- * instance that the instance write left absent (`SaveComponentDataParams.absent`, a path such as
- * `card.badge`): the instance holding it is written without it, so going live the held change is
- * judged as the direct write stored it. A path through anything but one instance names nothing
- * here and is passed over.
+ * Leaves out of a held change, in place, each field group placed directly in an instance that the
+ * instance write left absent (`SaveComponentDataParams.absent`, a path such as `card.badge`, or
+ * `cards.1.badge` for the second instance of a field holding a list): the instance holding it is
+ * written without it, so going live the held change is judged as the direct write stored it. A
+ * path through anything but those instances names nothing here and is passed over.
  */
 export function leaveOutAbsentNested(
   document: Record<string, unknown>,
@@ -202,9 +205,19 @@ export function leaveOutAbsentNested(
       copied.add(top);
     }
     let holder: unknown = document;
-    for (const step of steps) {
-      holder = isPlainObject(holder) ? instanceHeld(holder[step]) : undefined;
-    }
+    steps.forEach((step, at) => {
+      if (Array.isArray(holder)) {
+        // A place in a list, as the write numbered its instances.
+        holder = INSTANCE_PLACE.test(step) ? holder[Number(step)] : undefined;
+        return;
+      }
+      const value = isPlainObject(holder) ? holder[step] : undefined;
+      // A list keeps its shape where a place in it comes next; a field's one instance is read in
+      // either shape it is held in.
+      holder = INSTANCE_PLACE.test(steps[at + 1] ?? "")
+        ? value
+        : instanceHeld(value);
+    });
     if (isPlainObject(holder)) delete holder[last];
   }
 }

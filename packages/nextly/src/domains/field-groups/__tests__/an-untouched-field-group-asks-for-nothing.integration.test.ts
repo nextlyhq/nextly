@@ -106,11 +106,21 @@ describeEachDialectAndStorage(
           // Required fields with no text to blank: a number and a choice, seeded empty.
           fieldGroup({ name: "stats", component: "tally" }),
           // A field offering several field groups, holding one instance.
-          fieldGroup({ name: "lead", components: ["blurb", "tally"] }),
+          fieldGroup({
+            name: "lead",
+            components: ["blurb", "tally", "framed"],
+          }),
           // Its required field filled by its own default: nothing refuses it untouched.
           fieldGroup({ name: "preset", component: "settled" }),
           // A field group holding another directly in its fields.
           fieldGroup({ name: "frame", component: "framed" }),
+          // Lists of instances, of one field group and of several, each able to hold another.
+          fieldGroup({ name: "frames", component: "framed", repeatable: true }),
+          fieldGroup({
+            name: "leads",
+            components: ["framed", "blurb"],
+            repeatable: true,
+          }),
           // A list field with a default the form seeds as a list.
           fieldGroup({ name: "tagset", component: "tagged" }),
         ],
@@ -210,7 +220,7 @@ describeEachDialectAndStorage(
           }),
         ],
         // A Single of its own for each case, so no case starts from another's held change.
-        singles: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(n =>
+        singles: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(n =>
           defineSingle({ slug: `untouched_home_${n}`, ...shape })
         ),
         localization: { locales: ["en", "de"], defaultLocale: "en" },
@@ -456,6 +466,53 @@ describeEachDialectAndStorage(
         const frame = one((await by.read(path, "en")).frame);
         expect(frame?.heading).toBe("Framed");
         expect(one(frame?.badge)).toBeUndefined();
+      });
+    }
+
+    // The same inside an instance of a field offering several field groups, and inside each
+    // instance of a list: only the untouched field groups are left out, each in its own place.
+    for (const [kind, n] of [
+      ["entry", 12],
+      ["Single", 12],
+    ] as const) {
+      it(`${kind}: a field group nobody filled in, inside an instance of several kinds or of a list, held then published, is left out`, async () => {
+        const path = await existing(kind, n);
+        const framed = (heading: string, label: string) => ({
+          heading,
+          badge: { label },
+        });
+        await by.ok(
+          by.save(path, "en", {
+            lead: { _componentType: "framed", ...framed("Lead", "") },
+            frames: [framed("First", ""), framed("Second", "Kept")],
+            leads: [
+              { _componentType: "framed", ...framed("One", "Kept too") },
+              { _componentType: "framed", ...framed("Two", "") },
+            ],
+          })
+        );
+        const answer = await by.publish(path, {
+          locales: ["en"],
+          shared: true,
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+        const live = await by.read(path, "en");
+        const lead = one(live.lead);
+        expect(lead?.heading).toBe("Lead");
+        expect(one(lead?.badge)).toBeUndefined();
+        const badges = (list: unknown) =>
+          (list as Doc[]).map(item => [
+            item.heading,
+            (one(item.badge) as Doc | undefined)?.label,
+          ]);
+        expect(badges(live.frames)).toEqual([
+          ["First", undefined],
+          ["Second", "Kept"],
+        ]);
+        expect(badges(live.leads)).toEqual([
+          ["One", "Kept too"],
+          ["Two", undefined],
+        ]);
       });
     }
 

@@ -159,4 +159,30 @@ describe("leaveOutAbsentNested", () => {
     // The instance another document may share is left as it was.
     expect(card).toEqual({ title: "T", badge: { label: "" } });
   });
+
+  it("leaves out a field group placed in one instance of a list, by its place, and no other", () => {
+    const cards = [
+      { title: "A", badge: { label: "" } },
+      { title: "B", badge: { label: "Kept" } },
+    ];
+    const document: Record<string, unknown> = {
+      cards,
+      one: [{ badge: { label: "" } }],
+    };
+    leaveOutAbsentNested(
+      document,
+      new Set([
+        "cards.0.badge",
+        "cards.7.badge",
+        "cards.x.badge",
+        "one.0.badge",
+      ])
+    );
+    expect(document).toEqual({
+      cards: [{ title: "A" }, { title: "B", badge: { label: "Kept" } }],
+      // A list of one, named by its place, is a list all the same.
+      one: [{}],
+    });
+    expect(cards[0]).toEqual({ title: "A", badge: { label: "" } });
+  });
 });

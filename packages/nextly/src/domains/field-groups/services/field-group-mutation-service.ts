@@ -1565,6 +1565,7 @@ export class FieldGroupMutationService extends BaseService {
                 req,
                 write,
                 assembledFromStorage,
+                absent,
               },
               validateOnly
             );
@@ -2086,22 +2087,12 @@ export class FieldGroupMutationService extends BaseService {
       // Validation only: the instance, and the field groups placed directly in it, have been
       // judged as the write would judge them, and nothing is stored.
       if (validateOnly) {
-        // The field groups placed directly in it that it leaves absent, named under this field.
-        const inner = params.absent ? new Set<string>() : undefined;
-        await this.writeNestedInTx(
+        await this.judgeNestedInTx(
           tx,
           { ...nested, id: existing[0]?.id },
-          {
-            locale,
-            req,
-            write: params.write,
-            assembledFromStorage,
-            absent: inner,
-          },
-          true
+          { locale, req, write: params.write, assembledFromStorage },
+          { absent: params.absent, under: fieldName }
         );
-        for (const path of inner ?? [])
-          params.absent?.add(`${fieldName}.${path}`);
         return;
       }
 
@@ -2298,6 +2289,8 @@ export class FieldGroupMutationService extends BaseService {
       write: EntryWriteContext | NotAnEntryWrite;
       /** See {@link SaveComponentDataParams.assembledFromStorage}. */
       assembledFromStorage?: boolean;
+      /** See {@link SaveComponentDataParams.absent}. */
+      absent?: Set<string>;
     },
     /** Prepare and validate only; write nothing. */
     validateOnly = false
@@ -2374,7 +2367,7 @@ export class FieldGroupMutationService extends BaseService {
         // Validation only: judge every instance, and the field groups placed directly in it, store
         // none.
         if (validateOnly) {
-          await this.writeNestedInTx(
+          await this.judgeNestedInTx(
             tx,
             {
               ...nested,
@@ -2384,7 +2377,8 @@ export class FieldGroupMutationService extends BaseService {
                   : undefined,
             },
             carried,
-            true
+            // Each instance of the list named by its place.
+            { absent: params.absent, under: `${fieldName}.${i}` }
           );
           continue;
         }
@@ -2736,11 +2730,15 @@ export class FieldGroupMutationService extends BaseService {
         // none.
         if (validateOnly) {
           await asUnderReplacement(prepared.replacesTheOne, () =>
-            this.writeNestedInTx(
+            this.judgeNestedInTx(
               tx,
               { ...nested, id: existingEntry ? instanceId : undefined },
               carried,
-              true
+              // A list's instance is named by its place, a field's one instance by the field.
+              {
+                absent: params.absent,
+                under: field.repeatable ? `${fieldName}.${i}` : fieldName,
+              }
             )
           );
           continue;
@@ -4093,6 +4091,29 @@ export class FieldGroupMutationService extends BaseService {
       },
       validateOnly
     );
+  }
+
+  /**
+   * The field groups placed directly in an instance, judged and not written, with each one the
+   * write leaves absent named in `absent` under `under`: the field holding the instance, and its
+   * place where the field holds a list (`cards.1`), so `leaveOutAbsentNested` finds the instance
+   * the held change carries. Every kind of field's instance is judged through this, so the held
+   * change leaves out what any direct write leaves out.
+   */
+  private async judgeNestedInTx(
+    tx: TransactionContext,
+    instance: NestedParent,
+    params: Omit<NestedWriteParams, "absent">,
+    named: { absent: Set<string> | undefined; under: string }
+  ): Promise<void> {
+    const inner = named.absent ? new Set<string>() : undefined;
+    await this.writeNestedInTx(
+      tx,
+      instance,
+      { ...params, absent: inner },
+      true
+    );
+    for (const path of inner ?? []) named.absent?.add(`${named.under}.${path}`);
   }
 
   /** {@link writeNestedInTx} for the pooled write. */
