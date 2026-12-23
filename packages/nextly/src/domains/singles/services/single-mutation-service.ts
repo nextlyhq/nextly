@@ -376,12 +376,14 @@ import {
   type SingleFieldRewriteRequest,
 } from "../../versions/field-rewrite";
 import {
-  decideRewriteCopies,
   draftsBehindLive,
   eachLanguageJudges,
   fieldRewriteEvent,
+  judgeRewriteCopies,
   moveRewrittenDraftBases,
+  proposeRewriteCopies,
   refuseRewriteKeptByFieldRules,
+  rewriteChangesShared,
   type RewriteCopiesDecided,
   type RewriteLiveShared,
   rewrittenCopies,
@@ -10143,41 +10145,54 @@ export class SingleMutationService extends BaseService {
       args.staleWrite
     );
     const ref = { scopeKind: "single" as const, scopeSlug: slug, entryId };
-    // A shared field's rewrite while another language is live is judged as a publish of the shared
-    // part is: the person's update and publish told every language (the refusal asked before the
-    // transaction), and each live language's field rules as each copy is decided. Null where it
-    // is judged in its own language alone.
-    const judgedIn =
-      args.sharedRewrite === undefined
-        ? null
-        : sharedRewriteJudgedIn({
-            showing: await this.languagesShowingLiveSingle(tx, args, entryId),
-            defaultLocale: this.localization?.defaultLocale,
-            refusal: args.sharedRewrite.refusal,
-          });
     const liveBefore = await this.rewriteLiveSingle(tx, args, entryId);
     const workingDrafts = await new VersionsRepository(tx).findAllWorkingDrafts(
       ref
     );
-    const decide = () =>
-      decideRewriteCopies({
-        set: call.request.set,
-        field,
-        translatedIn,
-        liveValue: liveBefore.value,
-        workingDrafts,
-        allowed: (copy, value, current) =>
-          eachLanguageJudges(judgedIn, () =>
-            this.assertSingleRewriteAllowed(tx, args, entryId, {
-              copy,
-              value,
-              current,
-            })
-          ),
-        // Reduced as a save reduces it: a populated reference stores its id.
-        stored: value => singleRewritePayload(singleMeta.fields, field, value),
-      });
-    const decided = await decide();
+    const decided = await proposeRewriteCopies({
+      set: call.request.set,
+      field,
+      translatedIn,
+      liveValue: liveBefore.value,
+      workingDrafts,
+      // Reduced as a save reduces it: a populated reference stores its id.
+      stored: value => singleRewritePayload(singleMeta.fields, field, value),
+    });
+    // A rewrite of a field kept on the shared row, or one whose copies change a container's
+    // structure or shared values, changes what every language shows: while another language is
+    // live it is judged as a publish of the shared part is, the person's update and publish told
+    // every language (the refusal asked before the transaction), and each live language's field
+    // rules as each copy is judged. One changing only a container's text in its own language is
+    // judged in that language alone (`rewriteChangesShared`), read off the copies decided under
+    // the lock.
+    const judgedIn =
+      args.sharedRewrite !== undefined &&
+      rewriteChangesShared(
+        decided,
+        companion === null
+          ? undefined
+          : (
+              await withComponentShapes(
+                companion.localizedFields,
+                tx.getDrizzle()
+              )
+            ).find(ref => ref.name === field)
+      )
+        ? sharedRewriteJudgedIn({
+            showing: await this.languagesShowingLiveSingle(tx, args, entryId),
+            defaultLocale: this.localization?.defaultLocale,
+            refusal: args.sharedRewrite.refusal,
+          })
+        : null;
+    await judgeRewriteCopies(decided, (copy, value, current) =>
+      eachLanguageJudges(judgedIn, () =>
+        this.assertSingleRewriteAllowed(tx, args, entryId, {
+          copy,
+          value,
+          current,
+        })
+      )
+    );
     const localized = companion !== null;
     // Read before the live copy moves: a language change already behind on
     // another field keeps its base (`moveRewrittenDraftBases`).
