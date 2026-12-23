@@ -3197,6 +3197,28 @@ export class FieldGroupMutationService extends BaseService {
   }
 
   /**
+   * After an instance is judged: true where it stays absent (`absentWhenOnlyRequired`, and required
+   * fields it leaves empty are all that refuse it), a refusal where anything else does, and false
+   * where nothing does. Absence is decided from the issues as judged; only a refusal's issues pass
+   * through what the writer may see.
+   */
+  private async absentOrRefused(
+    issues: ValidationIssue[],
+    absentWhenOnlyRequired: boolean | undefined,
+    seen: Parameters<
+      FieldGroupMutationService["instanceIssuesTheWriterMaySee"]
+    >[1]
+  ): Promise<boolean> {
+    if (issues.length === 0) return false;
+    if (absentWhenOnlyRequired === true && refusedOnlyForRequired(issues)) {
+      return true;
+    }
+    throw NextlyError.validation({
+      errors: await this.instanceIssuesTheWriterMaySee(issues, seen),
+    });
+  }
+
+  /**
    * Enforce the component schema on an instance before it is persisted.
    * Component instances live in their own tables, so the parent entry's
    * validate/hash pass never reaches them; without this, required / length /
@@ -3323,18 +3345,15 @@ export class FieldGroupMutationService extends BaseService {
         ...textLeft,
       }
     );
-    if (absentWhenOnlyRequired === true && refusedOnlyForRequired(issues)) {
+    if (
+      await this.absentOrRefused(issues, absentWhenOnlyRequired, {
+        instance,
+        componentFields,
+        slug,
+        storedId: judgedStoredId,
+      })
+    ) {
       return "absent";
-    }
-    if (issues.length > 0) {
-      throw NextlyError.validation({
-        errors: await this.instanceIssuesTheWriterMaySee(issues, {
-          instance,
-          componentFields,
-          slug,
-          storedId: judgedStoredId,
-        }),
-      });
     }
     // After validation, which judges what the writer sent: each password an
     // update left out of a container keeps its stored hash, whoever writes.

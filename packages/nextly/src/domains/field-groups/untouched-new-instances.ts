@@ -48,12 +48,7 @@ function slugOf(field: FieldConfig, instance: object): string | undefined {
 const holdsInstance = (document: Record<string, unknown>, name: string) =>
   isPlainObject(instanceHeld(document[name]));
 
-/**
- * `document`, a held change after this save, with each new field-group instance nobody filled in
- * set back to what the change replaces (`replaces`) holds there. `live` is read only where the
- * change replaces a held one, which may hold less than live does. Gives `document` back where
- * nothing is left out.
- */
+/** What the step is handed: the documents it compares, and how to read what it judges by. */
 type DropArgs = {
   fields: readonly FieldConfig[];
   replaces: Record<string, unknown>;
@@ -101,6 +96,28 @@ async function refusedForRequiredOnly(
 type SetBackTo = "replaces" | "live";
 
 /**
+ * The field's name where the held change's instance there is one nobody filled in that only its
+ * required fields refuse (`refusedForRequiredOnly`); `undefined` for any other.
+ */
+async function untouchedCandidate(
+  field: FieldConfig,
+  document: Record<string, unknown>,
+  args: DropArgs
+): Promise<string | undefined> {
+  const name = (field as { name?: string }).name;
+  if (name === undefined || !Object.hasOwn(document, name)) return undefined;
+  const instance = instanceHeld(document[name]);
+  if (!isPlainObject(instance)) return undefined;
+  const slug = slugOf(field, instance);
+  if (slug === undefined) return undefined;
+  const own = await args.fieldsOf(slug);
+  if (!own || !untouchedOptionalInstance(field, instance, own)) {
+    return undefined;
+  }
+  return (await refusedForRequiredOnly(instance, slug, own)) ? name : undefined;
+}
+
+/**
  * Where the held change's instance in `field` is one nobody filled in and new (in no stored row),
  * what the field is set back to. One the change it replaces holds neither, nothing is lost by
  * setting it back to that. One that change holds but live does not (held, then emptied again
@@ -113,17 +130,8 @@ async function setBackTo(
   args: DropArgs,
   live: () => Promise<Record<string, unknown> | undefined>
 ): Promise<SetBackTo | undefined> {
-  const name = (field as { name?: string }).name;
-  if (name === undefined || !Object.hasOwn(document, name)) return undefined;
-  const instance = instanceHeld(document[name]);
-  if (!isPlainObject(instance)) return undefined;
-  const slug = slugOf(field, instance);
-  if (slug === undefined) return undefined;
-  const own = await args.fieldsOf(slug);
-  if (!own || !untouchedOptionalInstance(field, instance, own)) {
-    return undefined;
-  }
-  if (!(await refusedForRequiredOnly(instance, slug, own))) return undefined;
+  const name = await untouchedCandidate(field, document, args);
+  if (name === undefined) return undefined;
   const current = await live();
   if (current !== undefined && holdsInstance(current, name)) return undefined;
   if (!holdsInstance(args.replaces, name)) return "replaces";
