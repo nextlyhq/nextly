@@ -134,6 +134,18 @@ describeEachDialect("lists pair by id", dialect => {
       fieldGroup({ name: "locker", component: "locker" }),
       // A field group whose list of instances its rule lets change only while it holds several.
       fieldGroup({ name: "drawer", component: "drawer" }),
+      // A list whose instances' value only the maker may set on a new one, which the entity's rule
+      // lets change only while the cards list holds an instance.
+      fieldGroup({
+        name: "tiles",
+        component: "tile",
+        repeatable: true,
+        access: {
+          update: ({ data }) =>
+            ((data as { cards?: unknown[] } | undefined)?.cards?.length ?? 0) >
+            0,
+        },
+      }),
     ];
 
     beforeAll(async () => {
@@ -222,6 +234,13 @@ describeEachDialect("lists pair by id", dialect => {
                       ?.length ?? 0) > 1,
                 },
               }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "tile",
+            fields: [
+              text({ name: "words" }),
+              text({ name: "secret", access: { create: notTheWriter } }),
             ],
           }),
           defineFieldGroup({
@@ -559,6 +578,30 @@ describeEachDialect("lists pair by id", dialect => {
         const [after] = await live(path, "vaults");
         expect(after.label).toBe("edited");
         expect(after.badges).toEqual(before[0]?.badges);
+      });
+
+      it("refuses a list resent without ids whose new instances would land blank, its rule judged as the document is written", async () => {
+        // Sent, the cards list is empty, so the rule keeps the tiles from the writer and the create
+        // rules' guard would stand aside; written, the protected card is put back and the rule
+        // lets the tiles change, so the copy would land without the value only the maker may set.
+        // The guard asks the rule of the document as written, as the save does: refused.
+        const path = await made(entity, {
+          cards: [{ words: "c", secret: "s" }],
+          tiles: [{ words: "t", secret: "S" }],
+        });
+        const writer = await documentRequests(t, WRITER);
+        const read = await writer.read(path, "en", "&draft=1");
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          cards: [],
+          tiles: (read.tiles as Doc[]).map(({ id: _id, ...row }) => row),
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("values you can't set");
+        expect(await live(path, "tiles")).toEqual([
+          expect.objectContaining({ words: "t", secret: "S" }),
+        ]);
       });
 
       it("refuses a field group's own list resent without ids beside a protected stored instance", async () => {
