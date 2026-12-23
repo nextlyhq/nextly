@@ -206,8 +206,8 @@ import {
 } from "../../../shared/lib/password-fields";
 import {
   assignRepeaterRowIds,
-  malformedIdsOf,
   reachesRepeaterField,
+  restorePolicyOf,
 } from "../../../shared/lib/repeater-row-ids";
 import { issuesTheReaderMaySee } from "../../../shared/lib/unreadable-field-issues";
 import { recordWriteReceipt } from "../../../shared/lib/write-receipt";
@@ -18696,6 +18696,8 @@ export class CollectionMutationService extends BaseService {
                 tableName,
                 fields,
                 params,
+                // A version restore writes what the version holds: never refused for rows without ids.
+                idlessCopies: restorePolicyOf(params.sourceVersionNo),
               })
           )
       );
@@ -18951,7 +18953,7 @@ export class CollectionMutationService extends BaseService {
             locale: params.locale,
           }),
           // A restore writes what a version holds: never refused for a row id it carries.
-          malformedIds: malformedIdsOf(params.sourceVersionNo),
+          malformedIds: restorePolicyOf(params.sourceVersionNo),
         }
       );
 

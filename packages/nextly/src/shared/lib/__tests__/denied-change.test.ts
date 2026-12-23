@@ -222,6 +222,60 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
     });
   });
 
+  it("refuses a nested list of a row named by id, whose new rows the rules would blank", async () => {
+    // The parent row is named, so its own list is no resend; the list inside it is, and is judged
+    // as one on the document is.
+    const denySecretOnNewKids = (document: Record<string, unknown>) => {
+      for (const parent of (document.parents ?? []) as Record<
+        string,
+        unknown
+      >[]) {
+        for (const kid of (parent.kids ?? []) as Record<string, unknown>[]) {
+          if (kid.id === undefined) delete kid.secret;
+        }
+      }
+      return Promise.resolve();
+    };
+    await expect(
+      keepDeniedAtStored({
+        update: { parents: [{ id: "p", kids: [{ secret: "S" }] }] },
+        stored: { parents: [{ id: "p", kids: [{ id: "c" }] }] },
+        applyRules: denySecretOnNewKids,
+      })
+    ).rejects.toMatchObject({
+      publicData: {
+        errors: [{ code: "ROW_ID_REQUIRED", path: "parents[0].kids" }],
+      },
+    });
+  });
+
+  it("refuses id-less copies beside kept rows in a list under parents stored without ids", async () => {
+    // Parents stored without ids pair by place, as the restoration pairs them, so the list inside
+    // each is judged against its own.
+    const denyKidSecret = (document: Record<string, unknown>) => {
+      for (const parent of (document.parents ?? []) as Record<
+        string,
+        unknown
+      >[]) {
+        for (const kid of (parent.kids ?? []) as Record<string, unknown>[]) {
+          delete kid.secret;
+        }
+      }
+      return Promise.resolve();
+    };
+    await expect(
+      keepDeniedAtStored({
+        update: { parents: [{ kids: [{ words: "copy" }] }] },
+        stored: { parents: [{ kids: [{ id: "c", secret: "S" }] }] },
+        applyRules: denyKidSecret,
+      })
+    ).rejects.toMatchObject({
+      publicData: {
+        errors: [{ code: "ROW_ID_REQUIRED", path: "parents[0].kids" }],
+      },
+    });
+  });
+
   it("never refuses a list the rules restore whole, saving the rest", async () => {
     const { kept } = await keepDeniedAtStored({
       update: { box: { title: "new", lines: [{ words: "x" }] } },
@@ -539,6 +593,45 @@ describe("resolvePromotedDocument", () => {
           applyRules: denies("payload"),
         })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("refuses a row added or removed anywhere in a denied list, an empty one included", async () => {
+      // At the front, in the middle and at the end alike: an empty row holds no value a leaf could
+      // name, so the list's length tells it.
+      const a = { id: "a", text: "A" };
+      const b = { id: "b", text: "B" };
+      for (const sent of [
+        [null, a, b],
+        [a, null, b],
+        [a, b, null],
+        [a, b, {}],
+        [a],
+        [b],
+      ]) {
+        await expect(
+          resolve({
+            before: { payload: sent },
+            live: { payload: [a, b] },
+            applyRules: denies("payload"),
+          })
+        ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      }
+      // In a denied list of rows without ids, too.
+      await expect(
+        resolve({
+          before: { payload: [{ text: "A" }, null] },
+          live: { payload: [{ text: "A" }] },
+          applyRules: denies("payload"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      // And the list unchanged publishes.
+      await expect(
+        resolve({
+          before: { payload: [a, b] },
+          live: { payload: [a, b] },
+          applyRules: denies("payload"),
+        })
+      ).resolves.toEqual({ payload: [a, b] });
     });
 
     it("refuses slots without ids whose values were swapped, under a denied list", async () => {

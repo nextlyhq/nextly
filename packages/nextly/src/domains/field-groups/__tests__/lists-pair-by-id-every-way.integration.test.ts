@@ -9,7 +9,10 @@
  * - a field's one instance of several, published without its id, is the stored one: written once,
  *   its protected value kept, never two instances in a field that holds one;
  * - a field-group list the entity's own rules keep from the writer is never refused for its ids:
- *   it is not written, and the rest of the save is.
+ *   it is not written, and the rest of the save is;
+ * - a field-group list inside a field group's instance, resent without ids beside a protected
+ *   stored instance, is refused for the ids as one on the document is;
+ * - a version restore of rows saved without ids is never refused for them.
  */
 // Set before the harness boots: signing API keys reads it once.
 process.env.NEXTLY_SECRET =
@@ -18,6 +21,7 @@ process.env.NEXTLY_SECRET =
 
 import { randomUUID } from "node:crypto";
 
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { superAdminUser } from "../../../__tests__/fixtures/permission-holders";
@@ -38,6 +42,9 @@ import {
   createTestNextly,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { versionsTables } from "../../../schemas/versions";
+import type { VersionsDbApi } from "../../versions/db-api";
+import { VersionsRepository } from "../../versions/versions-repository";
 
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
@@ -87,6 +94,8 @@ describeEachDialect("lists pair by id", dialect => {
         repeatable: true,
         access: { update: notTheWriter },
       }),
+      // A field group whose instance holds a list of instances with a protected value.
+      fieldGroup({ name: "shelf", component: "shelf" }),
     ];
 
     beforeAll(async () => {
@@ -111,6 +120,16 @@ describeEachDialect("lists pair by id", dialect => {
           defineFieldGroup({
             slug: "pearl",
             fields: [text({ name: "words" })],
+          }),
+          defineFieldGroup({
+            slug: "shelf",
+            fields: [
+              fieldGroup({
+                name: "items",
+                component: "card",
+                repeatable: true,
+              }),
+            ],
           }),
           defineFieldGroup({
             slug: "badge",
@@ -194,9 +213,8 @@ describeEachDialect("lists pair by id", dialect => {
         expect(answer.status, JSON.stringify(answer.json)).toBe(400);
         expect(JSON.stringify(answer.json)).toContain("ROW_ID_REQUIRED");
         // Nothing held: a publish by the maker puts nothing new live, and no value moves.
-        await (
-          await documentRequests(t, MAKER)
-        ).save(path, "en", { status: "published" });
+        const maker = await documentRequests(t, MAKER);
+        await maker.ok(maker.save(path, "en", { status: "published" }));
         expect(await live(path, "lines")).toEqual(before);
       });
 
@@ -304,6 +322,106 @@ describeEachDialect("lists pair by id", dialect => {
         expect(after.title).toBe("two");
         expect(after.badges).toEqual(before);
       });
+
+      it("refuses a field group's own list resent without ids beside a protected stored instance", async () => {
+        const path = await made(entity, {
+          shelf: { items: [{ words: "x", secret: "s" }] },
+        });
+        const writer = await documentRequests(t, WRITER);
+        const read = (await writer.read(path, "en", "&draft=1")).shelf as Doc;
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          shelf: {
+            ...read,
+            items: (read.items as Doc[]).map(({ id: _id, ...row }) => row),
+          },
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("ROW_ID_REQUIRED");
+        const after = (
+          await (await documentRequests(t, MAKER)).read(path, "en")
+        ).shelf as Doc;
+        expect(after.items).toHaveLength(1);
+      });
+    });
+
+    /** The newest recorded version of an entry, with each row of `field` stripped of its id. */
+    async function versionWithoutRowIds(entryId: string, field: string) {
+      const ref = {
+        scopeKind: "collection" as const,
+        scopeSlug: "paired_pages",
+        entryId,
+      };
+      const repository = new VersionsRepository(
+        t.adapter as unknown as VersionsDbApi
+      );
+      const maker = await documentRequests(t, MAKER);
+      const { json } = await maker.send(
+        "GET",
+        `collections/paired_pages/entries/${entryId}/versions?limit=50`
+      );
+      const versionNo = Math.max(
+        ...((json.items ?? json.data) as Doc[])
+          .map(version => Number(version.versionNo))
+          .filter(Number.isFinite)
+      );
+      const row = await repository.findByVersionNo(ref, versionNo);
+      const snapshot = row?.snapshot as Doc;
+      const rows = snapshot[field] as Doc[];
+      const { nextlyVersions } = versionsTables(t.adapter.dialect);
+      const db = t.adapter.getDrizzle() as unknown as {
+        update: (table: unknown) => {
+          set: (values: unknown) => {
+            where: (condition: unknown) => Promise<unknown>;
+          };
+        };
+      };
+      // As a version saved before rows were given ids holds them.
+      await db
+        .update(nextlyVersions)
+        .set({
+          snapshot: {
+            ...snapshot,
+            [field]: rows.map(({ id: _id, ...rest }) => rest),
+          },
+        })
+        .where(
+          and(
+            eq(nextlyVersions.scopeSlug, ref.scopeSlug),
+            eq(nextlyVersions.entryId, entryId),
+            eq(nextlyVersions.versionNo, versionNo)
+          )
+        );
+      return versionNo;
+    }
+
+    it("restores an entry's version whose rows carry no ids, beside a row its writer may not change", async () => {
+      const path = await made("entry", { lines: [{ words: "a", mark: "A" }] });
+      const entryId = path.split("/").pop() as string;
+      const versionNo = await versionWithoutRowIds(entryId, "lines");
+      // The fixture holds: the version's rows carry no ids now.
+      const version = await (
+        await documentRequests(t, MAKER)
+      ).ok(
+        (await documentRequests(t, MAKER)).send(
+          "GET",
+          `${path}/versions/${String(versionNo)}`
+        )
+      );
+      expect(
+        ((version.snapshot as Doc).lines as Doc[]).map(row => row.id)
+      ).toEqual([undefined]);
+      const writer = await documentRequests(t, WRITER);
+      const answer = await writer.send(
+        "POST",
+        `${path}/versions/${String(versionNo)}/restore`,
+        { _overwrite: true }
+      );
+      expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+      expect(await live(path, "lines")).toContainEqual(
+        expect.objectContaining({ mark: "A" })
+      );
     });
   });
 });

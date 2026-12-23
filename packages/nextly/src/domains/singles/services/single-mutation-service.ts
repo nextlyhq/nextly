@@ -126,8 +126,8 @@ import {
 } from "../../../shared/lib/password-fields";
 import {
   assignRepeaterRowIds,
-  malformedIdsOf,
   reachesRepeaterField,
+  restorePolicyOf,
 } from "../../../shared/lib/repeater-row-ids";
 import {
   issuesTheReaderMaySee,
@@ -3695,6 +3695,8 @@ export class SingleMutationService extends BaseService {
               source: this.fieldGroupDataService,
               access: singleWriteAccess,
               unread,
+              // A version restore writes what the version holds: never refused for rows without ids.
+              idlessCopies: restorePolicyOf(options.sourceVersionNo),
               ownRules: document =>
                 applyFieldWriteAccess({
                   kind: "single",
@@ -4125,7 +4127,7 @@ export class SingleMutationService extends BaseService {
         fieldConfigs,
         passwordReach,
         // A restore writes what a version holds: never refused for a row id it carries.
-        { malformedIds: malformedIdsOf(options.sourceVersionNo) }
+        { malformedIds: restorePolicyOf(options.sourceVersionNo) }
       );
 
       // 6.6. Coerce date-field strings into `Date` objects so Drizzle can

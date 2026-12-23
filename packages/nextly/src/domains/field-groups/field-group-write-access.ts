@@ -1190,6 +1190,9 @@ async function keepProtectedNestedInstances(
       stored: storedRow,
       heldIn: field.heldOf(storedRow),
       fields: inner,
+      // `written` names the entity's own fields: inside an instance of one it writes, every field
+      // is written, and judged so.
+      written: undefined,
     });
   }
 }

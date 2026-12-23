@@ -422,7 +422,7 @@ function idlessBesideKept(
   return undefined;
 }
 
-/** {@link idlessBesideKept} for one list, then the rows it names, by id. */
+/** {@link idlessBesideKept} for one list, then each of its rows with a kept and a stored row. */
 function listIdlessBesideKept(
   update: readonly unknown[],
   kept: readonly unknown[],
@@ -447,17 +447,18 @@ function listIdlessBesideKept(
   ) {
     return path;
   }
-  // Each named row against its own stored and kept row: a repeated id's rows in order.
-  const keptAt = rowIndexByKey(kept);
-  const storedAt = rowIndexByKey(stored);
-  const keys = rowKeys(update);
+  // Each row against its own kept and stored row (`rowPairing`): by id, a repeated id's rows in
+  // order, or by place in a list stored without ids, as the restoration pairs them.
+  const keptAt = rowPairing(update, kept);
+  const storedAt = rowPairing(update, stored);
   for (const [index, row] of update.entries()) {
-    const key = keys[index];
-    if (!key.startsWith("#")) continue;
+    const keptIndex = keptAt(index);
+    const storedIndex = storedAt(index);
+    if (keptIndex === undefined || storedIndex === undefined) continue;
     const inner = idlessBesideKept(
       row,
-      kept[keptAt.get(key) ?? -1],
-      stored[storedAt.get(key) ?? -1],
+      kept[keptIndex],
+      stored[storedIndex],
       `${path}[${index}]`
     );
     if (inner !== undefined) return inner;
@@ -477,7 +478,8 @@ function idlessBlanked(
   path: string
 ): string | undefined {
   if (Array.isArray(update) && Array.isArray(stored)) {
-    return listBlanked(update, permitted, stored) ? path : undefined;
+    if (listBlanked(update, permitted, stored)) return path;
+    return rowsBlanked(update, permitted, stored, path);
   }
   if (!isRecord(update) || !isRecord(stored)) return undefined;
   for (const key of Object.keys(update)) {
@@ -486,6 +488,33 @@ function idlessBlanked(
       isRecord(permitted) ? permitted[key] : undefined,
       stored[key],
       path ? `${path}.${key}` : key
+    );
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
+
+/**
+ * {@link idlessBlanked} through each row of a list with a stored row (`rowPairing`: by id, or by
+ * place in a list stored without ids), so a list inside a row is judged as one on the document is.
+ * A list the rules remove whole is restored whole, and nothing in it is judged.
+ */
+function rowsBlanked(
+  update: readonly unknown[],
+  permitted: unknown,
+  stored: readonly unknown[],
+  path: string
+): string | undefined {
+  if (!Array.isArray(permitted)) return undefined;
+  const storedAt = rowPairing(update, stored);
+  for (const [index, row] of update.entries()) {
+    const storedIndex = storedAt(index);
+    if (storedIndex === undefined) continue;
+    const inner = idlessBlanked(
+      row,
+      permitted[index],
+      stored[storedIndex],
+      `${path}[${index}]`
     );
     if (inner !== undefined) return inner;
   }
@@ -1052,8 +1081,9 @@ function refusedLeaves(
 }
 
 /**
- * Whether a list whose kept rows changed order (`liveLinedUp`) sits at `path` or below it: a
- * container the rules deny whole may not have its rows reordered either.
+ * Whether a list whose rows moved, or gained or lost a row (`listsReordered`), sits at `path` or
+ * below it: a container the rules deny whole may have its rows neither reordered, added nor
+ * removed, an empty one among them.
  */
 function reorderedUnder(path: string, reordered: ReadonlySet<string>): boolean {
   for (const list of reordered) {
@@ -1273,8 +1303,9 @@ function rowIndexesOnce(): (rows: readonly unknown[]) => Map<string, number> {
 }
 
 /**
- * Record in `reordered`, by its keyed path (`keyedByRowId`), each list whose rows `live` and
- * `other` both hold sit in another order in each, at every depth.
+ * Record in `reordered`, by its keyed path (`keyedByRowId`), each list whose rows sit in another
+ * order in `live` and `other`, or which one of them holds a row more or less than the other, at
+ * every depth.
  */
 function listsReordered(
   live: unknown,
@@ -1305,6 +1336,9 @@ function listReordered(
   path: string,
   reordered: Set<string>
 ): void {
+  // A row added or removed changes the list as a moved one does, wherever it sits: an empty one
+  // holds no value a leaf could name, so it is told here, at the front, the middle or the end.
+  if (live.length !== other.length) reordered.add(path);
   // Rows without ids anywhere are told by place, and a list inside one is walked there.
   if (!live.some(row => rowId(row) !== undefined)) {
     live.forEach((row, index) =>
@@ -1312,16 +1346,14 @@ function listReordered(
     );
     return;
   }
-  // A row with an id that sits at another index in `other` moved, against the other rows with
-  // ids or across rows without one (an empty slot among them), and keying hides both. Told by
-  // index, through one lookup of `other`, never by ids joined into one text. A row added or removed
-  // shifts the rest too: under a path its publisher may not change, that is a change refused anyway.
+  // A row with an id that sits at another index in `other`, or not at all, moved or went: against
+  // the other rows with ids or across rows without one (an empty slot among them), and keying
+  // hides both. Told by index, through one lookup of `other`, never by ids joined into one text.
   const otherAt = rowIndexByKey(other);
   const keys = rowKeys(live);
-  const moved = keys.some((key, index) => {
-    const at = otherAt.get(key);
-    return key.startsWith("#") && at !== undefined && at !== index;
-  });
+  const moved = keys.some(
+    (key, index) => key.startsWith("#") && otherAt.get(key) !== index
+  );
   if (moved) reordered.add(path);
   // Every row by the key `keyedByRowId` gives it: a repeated id's rows in order, and a row without
   // an id (`~<index>`) by its place, since a list inside it is keyed too and its order hidden alike.
