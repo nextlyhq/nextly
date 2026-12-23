@@ -1362,5 +1362,32 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         expect((await by.read(path, "fr")).title).toBe("un");
       }
     );
+
+    // A later save setting a held shared value back to the live one goes on into the held change,
+    // so it no longer holds the older value: kept by part, a change holding only shared values
+    // is the shared draft alone.
+    it.each(HOLDERS)(
+      "keeps a later French save that sets %s's held shared value back, in the held change",
+      async what => {
+        const path = await publishedInEnglish(what);
+        await by.ok(
+          by.save(path, "fr", { sharedFlag: "held", status: "draft" })
+        );
+        await by.ok(
+          by.save(path, "fr", { sharedFlag: "live", status: "draft" })
+        );
+        expect(
+          (await by.read(path, "fr", "&status=all&draft=1")).sharedFlag
+        ).toBe("live");
+        const published = await by.publish(path, {
+          locales: ["fr"],
+          shared: true,
+        });
+        expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+          300
+        );
+        expect(await liveFlag(path)).toBe("live");
+      }
+    );
   });
 });

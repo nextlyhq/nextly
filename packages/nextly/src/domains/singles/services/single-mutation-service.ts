@@ -5076,6 +5076,38 @@ export class SingleMutationService extends BaseService {
               ).length > 0
             );
           };
+          // Whether this save continues work held for its language: the language holds a working
+          // draft, or, kept by part, a shared draft waits and the save sends a value that may be
+          // shared, which goes on into that draft rather than onto the row.
+          const continuesHeldWork = async (): Promise<boolean> => {
+            const repo = new VersionsRepository(tx);
+            const ref = {
+              scopeKind: "single" as const,
+              scopeSlug: slug,
+              entryId: lockedSingleId,
+            };
+            if (
+              (await repo.findWorkingDraft(
+                ref,
+                singleLanguageWritten ?? null
+              )) !== undefined
+            ) {
+              return true;
+            }
+            const sent = new Set([
+              ...Object.keys(
+                inFieldShape(namedFieldShapes(fieldConfigs), mainPayload)
+              ),
+              ...Object.keys(attemptComponentFields),
+              ...Object.keys(manyToManyLinks),
+            ]);
+            return (
+              draftsKeptByPart() &&
+              mayChangeShared(fieldConfigs, sent) &&
+              (await repo.findWorkingDraft(ref, SHARED_DRAFT_SLOT)) !==
+                undefined
+            );
+          };
           const writesDefaultLanguage =
             singleLanguageWritten === this.localization?.defaultLocale;
           if (
@@ -5109,14 +5141,7 @@ export class SingleMutationService extends BaseService {
               !takesLanguageDown &&
               namedSingleStatus !== "published" &&
               !changesLiveShared &&
-              (await new VersionsRepository(tx).findWorkingDraft(
-                {
-                  scopeKind: "single",
-                  scopeSlug: slug,
-                  entryId: lockedSingleId,
-                },
-                singleLanguageWritten ?? null
-              )) !== undefined,
+              (await continuesHeldWork()),
             // Under per-language storage a component is kept per language
             // even on a Single with no translations of its own, so its held
             // edit is the request's language's, as the editor reads it.
