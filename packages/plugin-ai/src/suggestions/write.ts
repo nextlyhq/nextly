@@ -15,6 +15,16 @@ import { keepSuggestion } from "./store";
 /** The longest agent name kept, as the suggestions table holds it. */
 const AGENT_NAME_MAX = 191;
 
+/**
+ * Each suggestion run's baseline: the content hash of its target field as
+ * its caller could edit it when the run was admitted, before a model was
+ * asked. A suggestion is kept against this, not against the field as it
+ * stands once the answer arrives, so an edit made while the model answers is
+ * newer than the suggestion: it is kept outdated, and accepting it asks for
+ * the value the person was shown. Held per run, and gone with it.
+ */
+const baselines = new WeakMap<PipelineRun, string>();
+
 /** Field names no AI result is ever written to: the entry's own bookkeeping. */
 const SYSTEM_FIELDS: ReadonlySet<string> = new Set([
   "id",
@@ -124,6 +134,12 @@ export async function checkResultPlace(
     target.id
   );
   if (entry === null) throw targetNotFound(task, target.collection);
+  if (run.task.resultGoesTo === "suggestion") {
+    // The baseline is taken here, before anything is sent or paid for, from
+    // the same editor's view a review reads.
+    const view = await editorViewOf(run, target, task);
+    baselines.set(run, contentHashOf(view[target.field]));
+  }
   if (run.task.resultGoesTo === "draft") {
     const drafts = run.request.drafts;
     if (drafts === undefined) {
@@ -209,10 +225,13 @@ function placeOf(
 
 /**
  * Keeps a run's checked answer as a suggestion beside its target's field:
- * the proposed value, the field's content hash as the run's caller reads it
- * now (in the run's language), the run, and what made it. A waiting one for
- * the same field and language is replaced, its run marked discarded. Writes
- * nothing to the entry. One activity row says a suggestion was made.
+ * the proposed value, the field's content hash as the run's caller could
+ * edit it before the model was asked (in the run's language, its
+ * {@link baselines} entry), the run, and what made it. The entry is read
+ * again first, so a result for an entry that has gone is refused. A waiting
+ * one for the same field and language is replaced, its run marked
+ * discarded. Writes nothing to the entry. One activity row says a suggestion
+ * was made.
  */
 export async function keepRunSuggestion(
   run: PipelineRun,
@@ -221,7 +240,16 @@ export async function keepRunSuggestion(
   deps: StepDeps
 ): Promise<string> {
   const { site, task, target } = placeOf(run, deps);
-  const entry = await editorViewOf(run, target, task);
+  await editorViewOf(run, target, task);
+  const baseline = baselines.get(run);
+  if (baseline === undefined) {
+    // Only a run whose result place was never checked has none. Kept against
+    // the field as it stands now, it could pass for current over an edit it
+    // never saw, so it is refused instead.
+    throw NextlyError.internal({
+      logContext: { reason: "ai-suggestion-no-baseline", task },
+    });
+  }
   const columns = attributionColumnsOf(run, answeredBy);
   // The runs of the suggestions it replaces are settled as it keeps this one.
   const { kept } = await keepSuggestion(site.db, site.dialect, {
@@ -231,7 +259,7 @@ export async function keepRunSuggestion(
     language: target.locale,
     // Wrapped, so null and plain text read back alike on every database.
     proposedValue: { value: handed.answer },
-    contentHash: contentHashOf(entry[target.field]),
+    contentHash: baseline,
     ...columns,
   });
   await writeActivity(

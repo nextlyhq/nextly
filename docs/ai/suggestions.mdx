@@ -47,7 +47,7 @@ A suggestion keeps:
 
 - where it goes: the collection, the entry, the field and the language;
 - the value proposed;
-- the field's **content hash** when the suggestion was made: a SHA-256 of the field's value as the run's caller read it, so an edit to another field never affects it;
+- the field's **content hash** when the run started, before a model was asked: a SHA-256 of the field's value as the run's caller could edit it, so an edit to another field never affects it, and an edit made while the model was answering leaves the suggestion outdated;
 - the run, by its usage ledger id;
 - its state: `waiting`, `outdated` once the field changed since (`waiting` again if it changes back), `accepting` while a person's accept is saving it, `accepted` once that save is done, or dismissed, which removes it;
 - what made it (below).
@@ -66,7 +66,7 @@ The save and the accept stand or fall together: the person's save, the suggestio
 
 ### When the field changed
 
-When the field changed after the suggestion was made, the suggestion is **outdated**, and is accepted only once the person has seen the field's current value beside it. `GET /suggestions/:id` answers the suggestion with the field's current value and that value's hash (`currentHash`); the accept then hands back the hash the person was shown:
+When the field changed after the run started, including while the model was answering, the suggestion is **outdated**, and is accepted only once the person has seen the field's current value beside it. `GET /suggestions/:id` answers the suggestion with the field's current value and that value's hash (`currentHash`); the accept then hands back the hash the person was shown:
 
 ```http
 POST /admin/api/plugins/@nextlyhq/plugin-ai/suggestions/<id>/accept

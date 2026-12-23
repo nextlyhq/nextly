@@ -36,6 +36,7 @@ import { updateRunResult } from "../ledger/record";
 import { newRunId } from "../ledger/run-id";
 import { noteRunStart } from "../ledger/started-by";
 import { usageTable } from "../ledger/tables";
+import * as pipelineCall from "../pipeline/call";
 import { pipelineSiteOf } from "../pipeline/register";
 import { pipelineRunner } from "../pipeline/runner";
 import { recordUsage } from "../pipeline/steps/usage";
@@ -694,6 +695,91 @@ function describeSuggestions(dialect: TestDialect): void {
           );
           expect(seen.status, JSON.stringify(seen.json)).toBe(200);
           expect((await read("notes", id))["alt"]).toBe(ANSWER);
+        },
+        SLOW
+      );
+
+      it(
+        "keeps a suggestion outdated when its field was edited while the model answered, so accepting it asks for the value the person was shown",
+        async () => {
+          // A suggestion's baseline is the field as it stood before the model
+          // was asked. An edit made while the model answers is one the
+          // suggestion never saw: accepting it without the value the person
+          // was shown would overwrite that edit.
+          const editedMidRun = "edited while the model answered";
+          const id = await entry("notes", "before the run");
+          const callThrough = pipelineCall.callModel;
+          const call = vi
+            .spyOn(pipelineCall, "callModel")
+            .mockImplementationOnce(async (...args) => {
+              await site.t.nextly.update({
+                collection: "notes",
+                id,
+                overrideAccess: true,
+                data: { alt: editedMidRun, _overwrite: true },
+              } as never);
+              return callThrough(...args);
+            });
+          let ran: Awaited<ReturnType<typeof run>>;
+          let calls: number;
+          try {
+            ran = await run("alt-suggestion", "notes", id, {
+              user: site.ids.editor ?? "",
+            });
+            calls = call.mock.calls.length;
+          } finally {
+            call.mockRestore();
+          }
+          // The edit happened inside the model's call, after the run was admitted.
+          expect(calls).toBe(1);
+          expect(ran).toEqual({ code: null, status: null });
+          const suggestion = await openOne("notes", id);
+          const path = `suggestions/${String(suggestion["id"])}`;
+
+          const reviewed = await route("GET", path, {
+            cookie: site.cookies.editor,
+          });
+          expect(reviewed.status).toBe(200);
+          expect(reviewed.json).toMatchObject({
+            state: "outdated",
+            currentValue: editedMidRun,
+            currentHash: hashOf(editedMidRun),
+            proposedValue: ANSWER,
+          });
+
+          const missing = await route("POST", `${path}/accept`, {
+            cookie: site.cookies.editor,
+          });
+          expect(missing.status).toBe(409);
+          expect((await read("notes", id))["alt"]).toBe(editedMidRun);
+
+          // Shown the edit, the person may still take the suggestion.
+          const seen = await route(
+            "POST",
+            `${path}/accept`,
+            { cookie: site.cookies.editor },
+            { seenHash: reviewed.json["currentHash"] }
+          );
+          expect(seen.status, JSON.stringify(seen.json)).toBe(200);
+          expect((await read("notes", id))["alt"]).toBe(ANSWER);
+
+          // The control: with no edit while the model answers, the suggestion
+          // is current and is accepted as it is.
+          const quiet = await entry("notes", "nobody edits this one");
+          await run("alt-suggestion", "notes", quiet, {
+            user: site.ids.editor ?? "",
+          });
+          const current = await openOne("notes", quiet);
+          const currentPath = `suggestions/${String(current["id"])}`;
+          const shown = await route("GET", currentPath, {
+            cookie: site.cookies.editor,
+          });
+          expect(shown.json).toMatchObject({ state: "waiting" });
+          const taken = await route("POST", `${currentPath}/accept`, {
+            cookie: site.cookies.editor,
+          });
+          expect(taken.status, JSON.stringify(taken.json)).toBe(200);
+          expect((await read("notes", quiet))["alt"]).toBe(ANSWER);
         },
         SLOW
       );
