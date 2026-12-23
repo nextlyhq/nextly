@@ -64,6 +64,11 @@ export interface StatusSave {
    * live with no change, stays as it is and is not asked about. Every configured one where absent.
    */
   languagesMoved?: readonly string[];
+  /**
+   * The keys of the values the save writes beside its status (`valueKeysOf`), told to the gate so
+   * a save that publishes new values is judged as putting them live. None where absent.
+   */
+  writtenKeys?: readonly string[];
 }
 
 /** The parts a status save moves, and which way. */
@@ -149,6 +154,11 @@ function questionOf(
     ...(save.withoutReview === undefined
       ? {}
       : { withoutReview: save.withoutReview }),
+    // The values the save writes beside its status: a gate judges the parts they belong to as
+    // receiving something new, whatever they held before.
+    ...(save.writtenKeys === undefined || save.writtenKeys.length === 0
+      ? {}
+      : { writtenKeys: save.writtenKeys }),
   };
 }
 

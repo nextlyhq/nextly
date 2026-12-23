@@ -6,7 +6,9 @@
  * approval: one given under the definition attached now, whose digest still matches the content
  * going live (the stage's exempt fields left out). The stage is the part's review state's, or for
  * a part with none, where its content puts it (`partStage`). The decision never reads a status's
- * name. A part already live with nothing pending puts nothing new live, and is let through. An
+ * name. A part already live with nothing pending puts nothing new live, and is let through, unless
+ * the move itself writes values to it (`writtenKeys`): those are new content, judged as a pending
+ * draft is, and a part let through on its approval is judged again on what the move wrote. An
  * unpublish is never held.
  *
  * "Publish without review" lets a person who holds `publish-without-review-<slug>`, or trusted
@@ -28,6 +30,8 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 import { decidePermission } from "../../auth/access/decide";
 import { actorForUser } from "../../auth/access/resolve-actor";
 import { webhookActorOf, type RequestActor } from "../../auth/request-actor";
+import { NextlyError } from "../../errors/nextly-error";
+import type { ValidationPublicData } from "../../errors/public-data";
 import type {
   PublishCaller,
   PublishGate,
@@ -44,6 +48,7 @@ import { partStage, pendingPartsOn } from "./implicit-stage";
 import {
   documentTableOn,
   shownContentOn,
+  type DocumentTable,
   type HistoryRead,
 } from "./part-versions";
 import { PUBLISH_WITHOUT_REVIEW } from "./permissions";
@@ -73,21 +78,74 @@ const partKey = (part: PublishPart, localized: boolean): string | null =>
   part.kind === "shared" || !localized ? null : part.locale;
 
 /**
+ * The review parts the move writes values to (`question.writtenKeys`): the language it writes in,
+ * for a value its document keeps per language, and the shared part for any other. A document that
+ * keeps no translations has its shared part alone. Judged by key, as a write's own gate judges an
+ * edit, so a value sent at its stored value counts too: what it holds afterwards is new content
+ * all the same, and only an approval says it may go live.
+ */
+function writtenParts(
+  question: PublishGateQuestion,
+  table: Pick<DocumentTable, "localized" | "translated">
+): ReadonlySet<string | null> {
+  const keys = question.writtenKeys ?? [];
+  const written = new Set<string | null>();
+  if (keys.length === 0) return written;
+  if (!table.localized) return written.add(null);
+  const translated = new Set(table.translated ?? []);
+  // A key the document does not keep per language, a field inside a group with no name among
+  // them, is judged as shared: the stricter answer for a value whose part is unknown.
+  if (keys.some(key => !translated.has(key))) written.add(null);
+  if (keys.some(key => translated.has(key))) {
+    for (const part of question.parts) {
+      if (part.kind === "language") written.add(part.locale);
+    }
+  }
+  return written;
+}
+
+/**
  * Each review part the question moves, once, with the first publish part that names it: the one a
- * refusal of it is reported against.
+ * refusal of it is reported against, and whether the move writes values to it (`writtenParts`).
+ * A part the move writes values to is judged too where the question does not name it already: a
+ * save that publishes one language while writing a shared value puts that value live for every
+ * language, so the shared part must allow it.
  */
 function reviewParts(
   question: PublishGateQuestion,
-  localized: boolean
-): { key: string | null; part: PublishPart }[] {
+  table: Pick<DocumentTable, "localized" | "translated">
+): { key: string | null; part: PublishPart; written: boolean }[] {
+  const written = writtenParts(question, table);
   const seen = new Map<string | null, PublishPart>();
   for (const part of question.parts) {
-    const key = partKey(part, localized);
+    const key = partKey(part, table.localized);
     // The shared part is reported as itself where the question names it, rather than as the
     // first language a document with no translations was asked about.
     if (!seen.has(key) || part.kind === "shared") seen.set(key, part);
   }
-  return [...seen].map(([key, part]) => ({ key, part }));
+  if (written.has(null) && !seen.has(null)) seen.set(null, { kind: "shared" });
+  return [...seen].map(([key, part]) => ({
+    key,
+    part,
+    written: written.has(key),
+  }));
+}
+
+/** Each review part the question moves (`reviewParts`), with its review state, or none. */
+function judgedParts(
+  question: PublishGateQuestion,
+  table: Pick<DocumentTable, "localized" | "translated">,
+  states: readonly ReviewState[]
+): {
+  key: string | null;
+  part: PublishPart;
+  written: boolean;
+  state: ReviewState | null;
+}[] {
+  return reviewParts(question, table).map(entry => ({
+    ...entry,
+    state: states.find(candidate => candidate.part === entry.key) ?? null,
+  }));
 }
 
 /** A part named for a person. */
@@ -290,6 +348,8 @@ interface JudgedPart {
    * records it as published without review. Null where the part may go live as it stands.
    */
   held: string | null;
+  /** Whether the move writes values to the part (`writtenParts`). */
+  written: boolean;
 }
 
 /**
@@ -319,18 +379,21 @@ async function earlyRefusals(
   if (bypass.kind === "refused") return refuseEvery(question, bypass.message);
   if (bypass.kind === "allowed") return [];
   const document = documentOf(question);
-  const { localized } = await documentTableOn(document);
+  const table = await documentTableOn(document);
   const states = await readDocumentReviewStates(adapter, document);
   const refusals: PublishGateRefusal[] = [];
-  for (const { key, part } of reviewParts(question, localized)) {
-    const state = states.find(candidate => candidate.part === key) ?? null;
+  for (const { key, part, written, state } of judgedParts(
+    question,
+    table,
+    states
+  )) {
     // Whether a live part holds a pending draft is read under the lock; here a live part with no
-    // review state is let through, and `judge` decides it.
+    // review state is let through unless the move writes values to it, and `judge` decides it.
     const message = holdReason(
       registered,
       key,
       state,
-      { live: wasLive(question, key), pending: false },
+      { live: wasLive(question, key), pending: written },
       undefined
     );
     if (message !== null) {
@@ -383,25 +446,30 @@ async function judgeOnLock(
   const document = documentOf(question);
   const table = await documentTableOn(document, executor);
   const states = await readDocumentReviewStates(tx, document);
-  const pending = await pendingPartsOn(tx, document);
+  const pending = await pendingPartsOn(tx, document, table.localized);
   const judged: JudgedPart[] = [];
   const refusals: PublishGateRefusal[] = [];
-  for (const { key, part } of reviewParts(question, table.localized)) {
-    const state = states.find(candidate => candidate.part === key) ?? null;
+  for (const { key, part, written, state } of judgedParts(
+    question,
+    table,
+    states
+  )) {
     // Judged under a publish without review too: the parts it goes past are the ones it records,
     // and a part that may go live as it stands is published as any publish would put it.
     const approvedNow =
       state?.approval == null
         ? undefined
         : await stillApprovedOn(tx, registered, document, table, key, state);
+    // A part the move writes values to holds something new whatever it held before: a live part
+    // with no pending draft is judged as one with a draft, not let through as unchanged.
     const message = holdReason(
       registered,
       key,
       state,
-      { live: wasLive(question, key), pending: pending(key) },
+      { live: wasLive(question, key), pending: pending(key) || written },
       approvedNow
     );
-    judged.push({ part: key, state, held: message });
+    judged.push({ part: key, state, held: message, written });
     // Let through without review: a part held is gone past, not refused.
     if (message !== null && bypass.kind !== "allowed") {
       refusals.push({ part, code: "NOT_APPROVED", message });
@@ -412,8 +480,49 @@ async function judgeOnLock(
   }
   return {
     refusals: [],
-    settle: () => settle(adapter, tx, question, registered, judged, bypass),
+    settle: async () => {
+      // Judged on what the move wrote before its parts' review cycles close: a refusal rolls the
+      // whole move back, the cycles with it.
+      if (bypass.kind !== "allowed") {
+        await refuseChangedSinceApproval(
+          tx,
+          registered,
+          document,
+          table,
+          judged
+        );
+      }
+      await settle(adapter, tx, question, registered, judged, bypass);
+    },
   };
+}
+
+/**
+ * Refuses a move that wrote values to a part let through on its approval, where what the part
+ * shows now is no longer what was approved. The approval named the content stored before the
+ * move, and the values sent beside the status were never shown to a reviewer. Compared as `judge`
+ * compares an approval, on the part's newest recorded version, which is now the one the move
+ * recorded, so values sent exactly as they were approved still match. Asked on the move's own
+ * transaction, after its parts are written; never of a publish let through without review, which
+ * goes past every hold.
+ */
+async function refuseChangedSinceApproval(
+  tx: TransactionContext,
+  registered: RegisteredWorkflow,
+  document: ReviewDocument,
+  table: DocumentTable,
+  judged: readonly JudgedPart[]
+): Promise<void> {
+  const changed: (string | null)[] = [];
+  for (const { part, state, written } of judged) {
+    if (!written || state?.approval == null) continue;
+    if (
+      !(await stillApprovedOn(tx, registered, document, table, part, state))
+    ) {
+      changed.push(part);
+    }
+  }
+  if (changed.length > 0) throw changedSinceApprovalRefusal(changed);
 }
 
 /**
@@ -445,6 +554,23 @@ export async function stillApprovedOn(
       table.translated
     )
   );
+}
+
+/**
+ * The refusal of a move whose written values changed a part away from what its approval approved:
+ * one issue per part, shaped as the gate's refusals reach a caller (`NOT_APPROVED`, the shared
+ * part by its own path, a language by its code).
+ */
+function changedSinceApprovalRefusal(
+  parts: readonly (string | null)[]
+): NextlyError {
+  const errors: ValidationPublicData["errors"] = parts.map(part => {
+    const message = `${partName(part)} changed since it was approved.`;
+    return part === null
+      ? { path: "shared", code: "NOT_APPROVED", message }
+      : { path: part, code: "NOT_APPROVED", locale: part, message };
+  });
+  return NextlyError.validation({ errors });
 }
 
 /**

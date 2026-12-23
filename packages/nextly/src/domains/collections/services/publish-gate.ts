@@ -84,6 +84,14 @@ export interface PublishGateQuestion {
    * never asks for it.
    */
   withoutReview?: { reason: string };
+  /**
+   * The keys of the values the move writes beside its status, as the request names them
+   * (`valueKeysOf`): none for a move that only publishes what is stored. Named by key, as a write's
+   * own gate judges an edit (`isStatusOnlyWrite`), so a value sent at its stored value counts too.
+   * A gate tells from them which parts the move puts something new into, even a part that holds
+   * no pending draft.
+   */
+  writtenKeys?: readonly string[];
 }
 
 /** Why a gate holds a part back. */

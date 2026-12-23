@@ -62,6 +62,7 @@ import {
   isStatusOnlyWrite,
   restorableRowOf,
   stripImmutableSystemFields,
+  valueKeysOf,
   withoutContributedColumns,
   writableBodyOf,
   writeGateFor,
@@ -1213,6 +1214,8 @@ export class SingleMutationService extends BaseService {
       sharedDraftPending: boolean;
       /** For a save of every language that publishes, the languages it moves. */
       languagesMoved?: readonly string[] | undefined;
+      /** The keys of the values the save writes beside its status (`valueKeysOf`). */
+      writtenKeys?: readonly string[];
       options: UpdateSingleOptions;
     }
   ): StatusSave | null {
@@ -1224,6 +1227,8 @@ export class SingleMutationService extends BaseService {
       status: save.status,
       locale: save.locale,
       everyLanguage: save.everyLanguage,
+      // What the save writes beside its status, so the gate judges the parts it puts new values in.
+      writtenKeys: save.writtenKeys ?? [],
       // Its languages move one by one only where each keeps a status of its own; otherwise the
       // Single publishes as one document, its shared part.
       translated: this.translationsOf(singleMeta)?.hasStatus === true,
@@ -3289,6 +3294,10 @@ export class SingleMutationService extends BaseService {
         singleMeta.fields,
         singleMeta.tableName
       );
+      // The values the save writes beside its status, as the request names them, before any hook:
+      // told to the publish gate early and under the lock alike, so a save that publishes new
+      // values is judged as putting them live even where the Single holds no pending draft.
+      const gateWrittenKeys = valueKeysOf(data, "single");
       // A language the body says a value was translated from must be one it may be, as the caller
       // may know of it: asked once they may update the Single, and before any hook.
       const claimed = {
@@ -3482,6 +3491,7 @@ export class SingleMutationService extends BaseService {
         locale: options.locale,
         everyLanguage: sweepAllLocales,
         withoutReview,
+        writtenKeys: gateWrittenKeys,
         sharedDraftPending: await this.publishedSaveCarriesSharedDraft(
           this.adapter,
           singleMeta,
@@ -3502,7 +3512,28 @@ export class SingleMutationService extends BaseService {
         ),
         options,
       });
-      if (earlySave) {
+      // A caller who may not make the move a save naming a status makes is told only that, by the
+      // move's own guard under the lock: the gate's answer names a workflow's stages and approvals,
+      // so it is not asked, as a collection entry's save does not ask it. A status alone was judged
+      // already, by the move's own gate (`gate`).
+      const moveRefused =
+        earlySave?.status === "published" &&
+        gate === "update" &&
+        options.overrideAccess !== true &&
+        (await checkSingleAccess({
+          slug,
+          operation: "publish",
+          user: options.user,
+          overrideAccess: options.overrideAccess,
+          trusted: options.trusted,
+          // The route authorizes a Single write as `update`, never as `publish`.
+          routeAuthorized: false,
+          rbacAccessControlService: this.rbacAccessControlService,
+          visitor: this.fieldRuleVisitor,
+          authenticatedScope: options.authenticatedScope,
+          logger: this.logger,
+        })) !== null;
+      if (earlySave && !moveRefused) {
         await refuseStatusSaveEarly(
           earlySave,
           await this.livePartsOn(this.adapter, {
@@ -4639,6 +4670,7 @@ export class SingleMutationService extends BaseService {
             locale: options.locale,
             everyLanguage: sweepAllLocales,
             withoutReview,
+            writtenKeys: gateWrittenKeys,
             sharedDraftPending: await this.publishedSaveCarriesSharedDraft(
               tx,
               singleMeta,

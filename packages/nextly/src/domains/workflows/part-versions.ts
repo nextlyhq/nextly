@@ -136,9 +136,13 @@ export async function partVersionOn(
 ): Promise<string | undefined> {
   const localization = appLocalization();
   let languagesTable: string | null = null;
-  if (document.localized && localization) {
-    // A translated collection's translation table, when it is there to read: one with no
-    // translated field has none, and keeps its values on its own row.
+  // Looked for whether or not the document is translated: under per-language storage a document
+  // that keeps no translations still keeps a language's row beside its own, and a read names its
+  // version from that row too. Asked as the read asks it, a step compares the version its caller
+  // was shown; asked of translated documents alone, it never matched one of these.
+  if (localization) {
+    // The translation table, when it is there to read: a document with no translated field and
+    // no per-language storage has none, and keeps its values on its own row.
     const candidate = `${document.table}_locales`;
     const live = await liveColumnNames(tx.getDrizzle(), dialect, [candidate]);
     languagesTable = live.has(candidate.toLowerCase()) ? candidate : null;

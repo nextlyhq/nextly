@@ -114,6 +114,7 @@ import { toSnakeCase } from "../../../lib/case-conversion";
 import {
   isStatusOnlyWrite,
   stripImmutableSystemFields,
+  valueKeysOf,
   withoutContributedColumns,
   writableBodyOf,
   writeGateFor,
@@ -13425,6 +13426,8 @@ export class CollectionMutationService extends BaseService {
       sharedDraftPending: boolean;
       /** For a save of every language that publishes, the languages it moves. */
       languagesMoved?: readonly string[] | undefined;
+      /** The keys of the values the save writes beside its status (`valueKeysOf`). */
+      writtenKeys?: readonly string[];
     },
     /** The collection, as its caller resolved it before any row lock: never read here. */
     collection: unknown
@@ -13438,6 +13441,8 @@ export class CollectionMutationService extends BaseService {
       status: save.status,
       locale: save.locale,
       everyLanguage: save.everyLanguage,
+      // What the save writes beside its status, so the gate judges the parts it puts new values in.
+      writtenKeys: save.writtenKeys ?? [],
       translated: shape.localized === true && !!this.localization,
       configured: (this.localization?.locales ?? []).map(l => l.code),
       defaultLocale: this.localization?.defaultLocale,
@@ -18507,6 +18512,10 @@ export class CollectionMutationService extends BaseService {
       const gateCompanion = await this.fileManager.loadCompanionSchema(
         params.collectionName
       );
+      // The values the save writes beside its status, as the request names them: told to the gate
+      // early and under the lock alike, so a save that publishes new values is judged as putting
+      // them live even where the entry holds no pending draft.
+      const gateWrittenKeys = valueKeysOf(body, "collection");
       const earlySave = this.statusSaveOf(
         params,
         {
@@ -18514,6 +18523,7 @@ export class CollectionMutationService extends BaseService {
           locale: params.locale,
           everyLanguage: sweepAllLocales,
           withoutReview,
+          writtenKeys: gateWrittenKeys,
           sharedDraftPending: await this.publishedSaveCarriesSharedDraft(
             this.adapter,
             params.collectionName,
@@ -19545,6 +19555,7 @@ export class CollectionMutationService extends BaseService {
               locale: params.locale,
               everyLanguage: sweepAllLocales,
               withoutReview,
+              writtenKeys: gateWrittenKeys,
               sharedDraftPending: await this.publishedSaveCarriesSharedDraft(
                 tx,
                 params.collectionName,
@@ -26850,6 +26861,10 @@ export class CollectionMutationService extends BaseService {
         );
       }
 
+      // The values this item writes beside its status, as the request names them, before any hook:
+      // told to the publish gate so an item that publishes new values is judged as putting them
+      // live. See updateEntry.
+      const gateWrittenKeys = valueKeysOf(body, "collection");
       let currentData: Record<string, unknown> = { ...body };
 
       // The entry as its hooks are handed it, as an update outside a
@@ -27340,6 +27355,7 @@ export class CollectionMutationService extends BaseService {
           withoutReview,
           // A write on a handed transaction promotes no pending draft.
           sharedDraftPending: false,
+          writtenKeys: gateWrittenKeys,
         },
         collection
       );
