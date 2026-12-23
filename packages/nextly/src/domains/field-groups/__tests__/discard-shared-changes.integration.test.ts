@@ -24,7 +24,9 @@ import {
 } from "../../../__tests__/fixtures/permission-holders";
 import {
   defineCollection,
+  defineFieldGroup,
   defineSingle,
+  fieldGroup,
   repeater,
   text,
 } from "../../../config";
@@ -32,6 +34,7 @@ import {
   describeEachDialect,
   STORAGE_MODES,
 } from "../../../plugins/__tests__/helpers/dialect-matrix";
+import { seedBuilderSingle } from "../../../plugins/__tests__/seed-builder-entity";
 import {
   createTestNextly,
   type TestNextly,
@@ -95,6 +98,9 @@ describeEachDialect("discarding the shared changes", dialect => {
             text({ name: "tone", localized: false }),
           ],
         }),
+        // A field group kept per language, with a shared stamp: its instances can't be matched to
+        // the live ones safely, so a discard leaves it.
+        fieldGroup({ name: "hero", component: "discard_hero" }),
       ],
     };
     const access = {
@@ -107,6 +113,16 @@ describeEachDialect("discarding the shared changes", dialect => {
       t = await createTestNextly({
         dialect,
         perLanguageStorage,
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "discard_hero",
+            localized: true,
+            fields: [
+              text({ name: "heading" }),
+              text({ name: "stamp", localized: false }),
+            ],
+          }),
+        ],
         collections: [
           defineCollection({
             slug: "discard_pages",
@@ -292,6 +308,90 @@ describeEachDialect("discarding the shared changes", dialect => {
         expect(lines[0]?.caption).toBe("ligne fr, held");
       }
     );
+
+    // Broken by resetting a field group kept per language, whose instances can't be matched to
+    // the live ones safely: it is named as kept, to copy by hand.
+    it.each(HOLDERS)(
+      "keeps %s's field group kept per language, to copy by hand",
+      async what => {
+        const path = await liveInBoth(what);
+        await by.ok(
+          by.save(path, "en", {
+            hero: { heading: "Head", stamp: "first" },
+            status: "published",
+          })
+        );
+        const hero = (await by.read(path, "en")).hero as Doc;
+        await by.ok(
+          by.save(path, "fr", {
+            hero: { id: hero.id, heading: "Tête", stamp: "first" },
+            status: "published",
+          })
+        );
+        await by.ok(
+          by.save(path, "fr", {
+            sharedFlag: "held",
+            hero: { id: hero.id, heading: "Tête", stamp: "second" },
+          })
+        );
+        const discarded = await discard(french, path);
+        expect(discarded.status, JSON.stringify(discarded.json)).toBe(200);
+        expect(discarded.doc).toMatchObject({
+          discarded: ["sharedFlag"],
+          kept: [{ field: "hero", reason: "copy-by-hand" }],
+        });
+        expect((await frenchDraft(path)).hero).toMatchObject({
+          stamp: "second",
+        });
+      }
+    );
+
+    // A Schema Builder Single laid out with a group with no name keeps its shared value at its own
+    // level: the discard finds it there.
+    it("puts back a builder Single's shared value laid out in a group with no name", async () => {
+      const slug = `discard_display_${perLanguageStorage ? "parts" : "whole"}`;
+      await seedBuilderSingle(t.adapter, {
+        slug,
+        status: true,
+        localized: true,
+        versions: {
+          enabled: true,
+          drafts: {
+            enabled: true,
+            autosave: { enabled: false, intervalMs: 2000 },
+          },
+          maxPerDoc: false,
+        },
+        fields: [
+          { name: "headline", type: "text", localized: true },
+          {
+            type: "group",
+            label: "Display",
+            fields: [{ name: "showtitle", type: "checkbox", localized: false }],
+          },
+        ],
+      });
+      const path = `singles/${slug}`;
+      await by.ok(
+        by.save(path, "en", {
+          headline: "one",
+          showtitle: true,
+          status: "published",
+        })
+      );
+      await by.ok(
+        by.save(path, "fr", { headline: "un", status: "published" })
+      );
+      await by.ok(by.save(path, "fr", { headline: "deux", showtitle: false }));
+      const discarded = await discard(by, path);
+      expect(discarded.status, JSON.stringify(discarded.json)).toBe(200);
+      expect(discarded.doc).toMatchObject({ discarded: ["showtitle"] });
+      expect(await frenchDraft(path)).toMatchObject({
+        headline: "deux",
+        showtitle: true,
+      });
+      expect((await by.read(path, "en")).showtitle).toBe(true);
+    });
 
     it.each(HOLDERS)(
       "answers with nothing discarded where %s holds no shared change",

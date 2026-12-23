@@ -719,6 +719,26 @@ export function sharedEditsAgainstLive(args: {
   ];
 }
 
+/**
+ * The field groups kept per language (`byHand`) whose shared part a language's own pending change
+ * edits against live: kept by part they wait there, shared sub-fields and instances with the
+ * language's text, where no reset of the shared part reaches them.
+ */
+export function byHandEditsIn(
+  draft: Record<string, unknown> | undefined,
+  byHand: ReadonlySet<string>,
+  live: Record<string, unknown>,
+  views?: SharedViews
+): string[] {
+  if (draft === undefined) return [];
+  return differingFields(
+    [...byHand].filter(name => name in draft),
+    draft,
+    live,
+    views
+  );
+}
+
 /** Why a shared field a discard leaves stays, as {@link TakenLiveValues.copyByHand} says it. */
 export type KeptSharedReason = "may-not-write" | "copy-by-hand";
 

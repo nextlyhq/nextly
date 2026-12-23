@@ -605,6 +605,7 @@ import {
   recordSharedBase,
   releaseSharedBase,
   snapshotRecord,
+  byHandEditsIn,
   discardedSharedChanges,
   type DiscardedSharedChanges,
   type KeptSharedReason,
@@ -6330,17 +6331,19 @@ export class CollectionMutationService extends BaseService {
       params.locale ?? undefined
     );
     if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
-    const stored = await new VersionsRepository(tx).findWorkingDraft(
-      ref,
-      slot
-    );
+    const versions = new VersionsRepository(tx);
+    const stored = await versions.findWorkingDraft(ref, slot);
+    // Kept by part, a field group kept per language waits in the language's own draft.
+    const own = byPart
+      ? await versions.findWorkingDraft(ref, draftLocale)
+      : undefined;
     const [row] = await tx
       .getDrizzle<typeof this.db>()
       .select()
       .from(schema)
       .where(eq(schema.id, params.entryId))
       .limit(1);
-    if (!stored || !row) return null;
+    if ((!stored && !own) || !row) return null;
     const before = await this.refuseIfPendingChangeMoved(
       tx,
       version.judging,
@@ -6357,6 +6360,14 @@ export class CollectionMutationService extends BaseService {
       ),
       locale: draftLocale,
     });
+    // Named as kept: a field group kept per language can't be reset safely.
+    const ownByHand = byHandEditsIn(
+      own ? snapshotRecord(own.snapshot) : undefined,
+      byHand,
+      live,
+      views
+    ).map(field => ({ field, reason: "copy-by-hand" as const }));
+    if (!stored) return { discarded: [], kept: ownByHand, live };
     const pending = snapshotRecord(stored.snapshot);
     const companion = await this.fileManager.loadCompanionSchema(
       params.collectionName,
@@ -6428,7 +6439,8 @@ export class CollectionMutationService extends BaseService {
           }
         : {}),
     });
-    if (did.discarded.length === 0) return { ...did, live };
+    const kept = [...did.kept, ...ownByHand];
+    if (did.discarded.length === 0) return { discarded: [], kept, live };
     // What a reader of the pending work sees moved, so its version moves.
     await bumpDocumentRevision(
       tx,
@@ -6466,7 +6478,7 @@ export class CollectionMutationService extends BaseService {
         versionNo: did.versionNo,
       });
     }
-    return { discarded: did.discarded, kept: did.kept, live };
+    return { discarded: did.discarded, kept, live };
   }
 
   /**

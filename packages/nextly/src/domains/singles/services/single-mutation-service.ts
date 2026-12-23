@@ -426,6 +426,7 @@ import {
   releaseSharedBase,
   sharedValuesConflict,
   snapshotRecord,
+  byHandEditsIn,
   discardedSharedChanges,
   type DiscardedSharedChanges,
   type KeptSharedReason,
@@ -1893,8 +1894,11 @@ export class SingleMutationService extends BaseService {
     // language's own pending change.
     const byPart = draftsKeptByPart();
     const slot = byPart ? SHARED_DRAFT_SLOT : locale;
-    const stored = await new VersionsRepository(tx).findWorkingDraft(ref, slot);
-    if (!stored) return null;
+    const versions = new VersionsRepository(tx);
+    const stored = await versions.findWorkingDraft(ref, slot);
+    // Kept by part, a field group kept per language waits in the language's own draft.
+    const own = byPart ? await versions.findWorkingDraft(ref, locale) : undefined;
+    if (!stored && !own) return null;
     // Judged under the lock, before the pending work is written.
     const before = await this.refuseIfPendingChangeMoved(
       tx,
@@ -1909,6 +1913,14 @@ export class SingleMutationService extends BaseService {
       companion,
       locale
     );
+    // Named as kept: a field group kept per language can't be reset safely.
+    const ownByHand = byHandEditsIn(
+      own ? snapshotRecord(own.snapshot) : undefined,
+      byHand,
+      live,
+      views
+    ).map(field => ({ field, reason: "copy-by-hand" as const }));
+    if (!stored) return { discarded: [], kept: ownByHand, live };
     const pending = snapshotRecord(stored.snapshot);
     // Each container's shape read with the components it places, as a save splits it.
     const refs = await withComponentShapes(
@@ -1974,7 +1986,8 @@ export class SingleMutationService extends BaseService {
           }
         : {}),
     });
-    if (did.discarded.length === 0) return { ...did, live };
+    const kept = [...did.kept, ...ownByHand];
+    if (did.discarded.length === 0) return { discarded: [], kept, live };
     // What a reader of the pending work sees moved, so its version moves.
     await bumpDocumentRevision(
       tx,
@@ -2016,7 +2029,7 @@ export class SingleMutationService extends BaseService {
         { locale: slot, toState: "draft", versionNo: did.versionNo }
       );
     }
-    return { discarded: did.discarded, kept: did.kept, live };
+    return { discarded: did.discarded, kept, live };
   }
 
   /**
