@@ -60,7 +60,7 @@ const FILTERED = "filtered";
 function updateRule(args: {
   user?: { id?: unknown } | null;
   locales?: readonly string[];
-}): boolean | { audience: { equals: string } } {
+}): boolean {
   const id = args.user?.id;
   const locales = args.locales ?? [];
   if (id === EVERYWHERE || id === FIELD_BOUND) return true;
@@ -68,7 +68,10 @@ function updateRule(args: {
     return locales.length > 0 && locales.every(locale => locale === "en");
   }
   if (id === FILTERED) {
-    return locales.includes("de") ? { audience: { equals: "public" } } : true;
+    // A filter in place of a yes, passed through the rule's boolean type.
+    return locales.includes("de")
+      ? ({ audience: { equals: "public" } } as unknown as boolean)
+      : true;
   }
   return false;
 }
