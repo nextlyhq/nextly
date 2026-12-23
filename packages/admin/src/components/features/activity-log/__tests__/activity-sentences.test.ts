@@ -255,6 +255,44 @@ describe("a phrase for every kind core declares", () => {
     );
   });
 
+  it("says a plugin's email to the owners, and an owner turning one off or on", () => {
+    const row = (
+      action: "run" | "update",
+      facts: Record<string, unknown>,
+      label?: string
+    ) =>
+      said(
+        sentenceOf(
+          item({
+            type: { id: "settings", label: "Settings" },
+            kind: {
+              id: "plugin-super-admin-emails",
+              label: "Plugin emails to owners",
+            },
+            what: { action },
+            target: {
+              kind: "settings",
+              slug: "plugin-super-admin-emails",
+              ...(label === undefined ? {} : { label }),
+            },
+            facts,
+          }),
+          names
+        )
+      );
+    const title = "AI tools: AI providers changed";
+    expect(row("run", { plugin: "@acme/ai", recipients: 2 }, title)).toBe(
+      `emailed 2 owners: ${title}`
+    );
+    expect(row("run", { recipients: 1 }, title)).toBe(
+      `emailed 1 owner: ${title}`
+    );
+    expect(row("update", { enabled: false }, title)).toBe(
+      `turned off the owners' email ${title}`
+    );
+    expect(row("update", { enabled: true })).toBe("turned on an owners' email");
+  });
+
   it("names every AI access level by core's own label", () => {
     const levels = Object.entries(AI_ACCESS_LEVEL_LABELS);
     expect(levels.length).toBeGreaterThan(3);

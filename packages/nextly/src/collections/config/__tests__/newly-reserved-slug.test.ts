@@ -91,6 +91,7 @@ describe("a slug that became reserved in this version", () => {
       "email-deliveries",
       "activity-log",
       "ai-access",
+      "system-alerts",
     ]);
   });
 

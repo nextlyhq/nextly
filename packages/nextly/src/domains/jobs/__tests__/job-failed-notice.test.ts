@@ -40,11 +40,18 @@ describe("the failed job alert as declared", () => {
     });
   });
 
-  it("goes to everyone who may manage background jobs", () => {
+  it("is a system alert: addressed to Receive system alerts, shown only to those who may open the jobs screen, under the site's email switch", () => {
     expect(JOB_FAILED_NOTICE.audience).toEqual({
+      action: "receive",
+      resource: "system-alerts",
+    });
+    expect(JOB_FAILED_NOTICE.alsoHolding).toEqual({
       action: "manage",
       resource: "background-jobs",
     });
+    expect(typeof JOB_FAILED_NOTICE.siteEmail).toBe("function");
+    // Who each of these reaches, with the screen check answered: the
+    // recording tests in `notices/__tests__/system-alerts.test.ts`.
   });
 
   it("is about a job, closes by its own rule, and links each subject", () => {

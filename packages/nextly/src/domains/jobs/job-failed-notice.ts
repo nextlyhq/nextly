@@ -1,7 +1,9 @@
 /**
- * The alert a background job that failed for good raises: to every super
- * admin and everyone who may manage background jobs, naming the job and its
- * last error, and linked to the jobs screen filtered to that job's kind.
+ * The alert a background job that failed for good raises: a system alert,
+ * to everyone who receives system alerts and may manage background jobs
+ * (`notices/system-alerts`; super admins by default), naming the job and its
+ * last error, and linked to the jobs screen filtered to that job's kind. Its
+ * hourly email follows the site's "Email system alerts" setting.
  *
  * One open item per failed job, grouped by the job's slug, so five failed jobs
  * of one kind read as one row: "5 'email:send' jobs failed".
@@ -58,6 +60,11 @@ import {
   type OperationalNoticeKind,
 } from "../notices/notice-kinds";
 import type { NoticesService } from "../notices/notices-service";
+import {
+  JOBS_SCREEN,
+  SYSTEM_ALERTS_AUDIENCE,
+  systemAlertSiteEmail,
+} from "../notices/system-alerts";
 
 /**
  * The reads this alert makes, with the adapter's own select options: a
@@ -431,9 +438,13 @@ export const JOB_FAILED_NOTICE: OperationalNoticeKind<FailedJobNoticeData> =
     data: failedJobData,
     render: (data, { grouped }) => failedJobWords(data, grouped ?? 1),
     link: failedWorkLinks,
-    // Every super admin, and everyone who may manage background jobs: the
-    // people who can already read a job's error on the jobs screen.
-    audience: { action: "manage", resource: "background-jobs" },
+    // A system alert: the people given "Receive system alerts" (super admins
+    // by default), and of them only those who can open the jobs screen it
+    // links to, where a job's error is already theirs to read.
+    audience: SYSTEM_ALERTS_AUDIENCE,
+    alsoHolding: JOBS_SCREEN,
+    // Its email goes only while the site's "Email system alerts" is on.
+    siteEmail: systemAlertSiteEmail,
     // Five failures of one kind are one row.
     group: data => data.slug,
     // Fixed once none of the work's failed jobs remains. Without a database

@@ -179,8 +179,8 @@ export const richText: BlockDefinition<RichTextBlockProps, PageContext> =
       effects: true,
       position: true,
     },
-    // A passage drawing a link or a button is interactive while it does,
-    // decided the way the renderer decides what it draws.
+    // A passage drawing a link, a button or a video's player is interactive
+    // while it does, decided the way the renderer decides what it draws.
     contentModel: props =>
       isRichTextValue(props.content) &&
       drawsInteractive(props.content.root.children)
