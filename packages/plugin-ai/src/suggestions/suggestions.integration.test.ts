@@ -1988,12 +1988,13 @@ function describeSuggestions(dialect: TestDialect): void {
             user: site.ids.editor ?? "",
           });
           const suggestion = await openOne("articles", id);
+          const before = await versionsOf("articles", id);
           // Paused between the accept's save and its origin being written:
           // when the accept settles the run's ledger row (the step just
           // before, in the accept's own transaction), the same person saves
-          // the entry again.
+          // the entry again, in that transaction, so after the accept's save.
           const keep = ledgerRecord.updateRunResult;
-          let competing: number | null | undefined;
+          let competed = false;
           const pausing = vi
             .spyOn(ledgerRecord, "updateRunResult")
             .mockImplementationOnce(async (db, runId, result) => {
@@ -2004,8 +2005,7 @@ function describeSuggestions(dialect: TestDialect): void {
                 user: { id: site.ids.editor },
                 data: { title: "Edited meanwhile", _overwrite: true },
               } as never);
-              competing =
-                (await versionsOf("articles", id))[0]?.versionNo ?? null;
+              competed = true;
               return keep(db, runId, result);
             });
           let accepted: Answer;
@@ -2019,9 +2019,13 @@ function describeSuggestions(dialect: TestDialect): void {
             pausing.mockRestore();
           }
           expect(accepted.status).toBe(200);
+          expect(competed).toBe(true);
+          // Two new versions by the same person: the accept's, then the
+          // competing save's, the newest.
           const versions = await versionsOf("articles", id);
-          // The competing save is the newest version, by the same person.
-          expect(competing).toBe(versions[0]?.versionNo);
+          expect(versions).toHaveLength(before.length + 2);
+          expect(versions[0]?.createdBy).toBe(site.ids.editor);
+          expect(versions[1]?.createdBy).toBe(site.ids.editor);
           const acceptedVersion = versions[1]?.versionNo;
           const origins = await route(
             "GET",
@@ -2240,7 +2244,7 @@ function describeSuggestions(dialect: TestDialect): void {
       it(
         "ends only its own claim: an accept whose claim lapsed and was taken again saves nothing, and leaves the suggestion to decide once, on every dialect",
         async () => {
-          const db = site.suggestions().db;
+          const db = (await startedSuggestions()).db;
           const table = db.table(suggestionsTable);
           /**
            * The end every dialect shares once the first accept has ended:
