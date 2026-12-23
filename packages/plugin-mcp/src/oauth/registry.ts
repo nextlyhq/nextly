@@ -17,7 +17,8 @@
  * passed. A fetch that fails for a reason that may pass (a timeout, no
  * connection, a 5xx) lets a copy fetched within the last 7 days stand in; a
  * refusal (a redirect, another status, an address the fetcher would not
- * reach, an invalid document) never does, and is never kept.
+ * reach, an invalid document) never does, is never kept, and takes the copy
+ * out of use until a fetch succeeds again.
  *
  * Fetches are limited before they are made: one a minute per client, and per
  * person and for the whole site by {@link CLIENT_DOCUMENT_LIMIT_RULES}. A
@@ -29,7 +30,7 @@ import { createHash } from "node:crypto";
 
 import type { LimitRule, PluginContext } from "@nextlyhq/plugin-sdk";
 import { and, eq, isNull } from "@nextlyhq/plugin-sdk/db";
-import { isUniqueViolation } from "@nextlyhq/plugin-sdk/schema";
+import { isUniqueViolation, type InferRow } from "@nextlyhq/plugin-sdk/schema";
 
 import { apps } from "../schema/tables";
 
@@ -217,21 +218,15 @@ export async function resolveClient(
   clientId: string,
   person: { readonly userId: string }
 ): Promise<ResolvedClient> {
-  const { db } = deps.ctx;
   const read = readClientId(clientId, deps.siteHosts);
   if (read.kind === "refused") {
     return { ok: false, temporary: false, reason: read.reason };
   }
 
-  const row = await liveRow(db, clientId);
+  const row = await liveRow(deps.ctx.db, clientId);
   if (read.kind === "by-hand") {
     return row !== null && row.kind === "by-hand"
-      ? {
-          ok: true,
-          app: knownAppOf(row),
-          from: "by-hand",
-          detailsChanged: false,
-        }
+      ? resolved(row, "by-hand")
       : { ok: false, temporary: false, reason: "unknown" };
   }
   // A document address never names an app added by hand; a row of that kind
@@ -240,42 +235,76 @@ export async function resolveClient(
 
   const now = (deps.now ?? (() => new Date()))();
   if (kept !== null && isAfter(kept.metadataExpiresAt, now)) {
-    return {
-      ok: true,
-      app: knownAppOf(kept),
-      from: "kept",
-      detailsChanged: false,
-    };
+    return resolved(kept, "kept");
   }
+  return refreshDocument(
+    deps,
+    { clientId, host: read.host },
+    kept,
+    now,
+    person
+  );
+}
 
-  // A copy fetched within the stale limit, for a fetch that fails for a while.
-  const standIn = (failure: ClientRefusal): ResolvedClient =>
-    failure.temporary &&
+/** A stored row of `mcp__apps`. */
+type AppRow = InferRow<typeof apps>;
+
+/** A resolved app, from a row, where its details came from as given. */
+function resolved(row: AppRow, from: ResolvedFrom): ResolvedClient {
+  return { ok: true, app: knownAppOf(row), from, detailsChanged: false };
+}
+
+/**
+ * What a failure to fetch answers: the kept copy, when the failure may pass
+ * and the copy was fetched within the stale limit, otherwise the failure.
+ */
+function standIn(
+  kept: AppRow | null,
+  now: Date,
+  failure: ClientRefusal
+): ResolvedClient {
+  const fetchedAt = kept?.metadataFetchedAt;
+  return failure.temporary &&
     kept !== null &&
-    kept.metadataFetchedAt instanceof Date &&
-    now.getTime() - kept.metadataFetchedAt.getTime() < DOCUMENT_STALE_LIMIT_MS
-      ? {
-          ok: true,
-          app: knownAppOf(kept),
-          from: "kept-past-expiry",
-          detailsChanged: false,
-        }
-      : { ok: false, ...failure };
+    fetchedAt instanceof Date &&
+    now.getTime() - fetchedAt.getTime() < DOCUMENT_STALE_LIMIT_MS
+    ? resolved(kept, "kept-past-expiry")
+    : { ok: false, ...failure };
+}
 
+/**
+ * Fetch a document no current copy answers for, within the limits, and keep
+ * what it says.
+ */
+async function refreshDocument(
+  deps: ClientResolverDeps,
+  document: { readonly clientId: string; readonly host: string },
+  kept: AppRow | null,
+  now: Date,
+  person: { readonly userId: string }
+): Promise<ResolvedClient> {
+  const { clientId } = document;
   const clientKey = clientKeyOf(clientId);
   const admitted = await reserveFetch(
     deps.ctx.limits,
     clientKey,
     person.userId
   );
-  if (admitted !== true) return standIn(admitted);
+  if (admitted !== true) return standIn(kept, now, admitted);
 
   const fetched = await fetchClientDocument(deps.fetchDocument, clientId);
-  if (!fetched.ok) return standIn(fetched.failure);
+  if (!fetched.ok) {
+    // A refusal ends what the kept copy may do: it stands in for no later
+    // request, a retry the limits turn away included, until a fetch succeeds.
+    if (!fetched.failure.temporary && kept !== null) {
+      await forgetKeptCopy(deps.ctx.db, kept.id);
+    }
+    return standIn(kept, now, fetched.failure);
+  }
 
   const values = {
     name: fetched.document.name,
-    host: read.host,
+    host: document.host,
     redirectUris: JSON.stringify(fetched.document.redirectUris),
     metadataHash: fetched.document.hash,
     metadataFetchedAt: now,
@@ -302,6 +331,21 @@ export async function resolveClient(
     detailsChanged:
       kept !== null && kept.metadataHash !== fetched.document.hash,
   };
+}
+
+/**
+ * Take a kept document out of use: with no fetch time and no expiry it is
+ * neither current nor able to stand in. Its details stay, so the next good
+ * fetch can still tell whether they changed.
+ */
+async function forgetKeptCopy(
+  db: PluginContext["db"],
+  id: string
+): Promise<void> {
+  const table = db.table(apps);
+  await db
+    .update(apps, { metadataFetchedAt: null, metadataExpiresAt: null })
+    .where(eq(table.id, id));
 }
 
 /** Whether `value` is a date after `now`. */

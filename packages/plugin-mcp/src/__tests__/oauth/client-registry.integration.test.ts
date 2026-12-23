@@ -260,7 +260,7 @@ describe.each(getConfiguredTestDialects())(
       expect(down).toHaveBeenCalledTimes(2);
     });
 
-    it("lets no copy stand in when the document is now refused", async () => {
+    it("lets no copy stand in once the document is refused, not even for a retry the limits turn away", async () => {
       const ctx = await boot();
       const start = Date.now();
       await resolveClient(
@@ -282,6 +282,27 @@ describe.each(getConfiguredTestDialects())(
           person
         )
       ).toEqual({ ok: false, temporary: false, reason: "redirect" });
+
+      // A retry at once is turned away by the one-a-minute limit, and the
+      // copy the refusal took out of use does not stand in for it.
+      expect(
+        await resolveClient(
+          deps(ctx, moved, () => new Date(start + 2 * HOUR)),
+          CLIENT_ID,
+          person
+        )
+      ).toMatchObject({ ok: false, temporary: true, reason: "limited" });
+      expect(moved).toHaveBeenCalledTimes(1);
+
+      // A good fetch later puts it back in use.
+      await allowAnotherFetch(ctx, CLIENT_ID);
+      expect(
+        await resolveClient(
+          deps(ctx, fetcherOfDocuments(), () => new Date(start + 3 * HOUR)),
+          CLIENT_ID,
+          person
+        )
+      ).toMatchObject({ ok: true, from: "fetched", detailsChanged: false });
     });
 
     it("fetches one client at most once a minute, the kept copy standing in", async () => {
