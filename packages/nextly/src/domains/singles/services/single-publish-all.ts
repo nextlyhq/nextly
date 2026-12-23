@@ -85,6 +85,7 @@ import {
   type PartsReads,
   type PartsState,
   publishValueIssues,
+  sharedEditsPendingIssues,
 } from "../../collections/services/publish-parts";
 import { refusePublishEarly } from "../../collections/services/save-door-gate";
 import { entryWriteContext } from "../../collections/services/stored-field-read";
@@ -1547,8 +1548,10 @@ export class SinglePublishAllService extends BaseService {
 
   /**
    * Refuse a publish of chosen parts, by throwing, where the value rules refuse the languages it
-   * puts live as this transaction locked the Single: judged before the transaction too, and again
-   * here since a change saved since is what goes live. Only for a move of chosen parts.
+   * puts live as this transaction locked the Single, or where a change it puts live, leaving the
+   * shared part as it is, also edits shared fields (`sharedEditsPendingIssues`): judged before the
+   * transaction too, and again here since a change saved since is what goes live. Only for a move
+   * of chosen parts.
    */
   private async refuseValueRulesUnderLock(
     tx: TransactionContext,
@@ -1557,13 +1560,27 @@ export class SinglePublishAllService extends BaseService {
     lockedRow: Record<string, unknown>,
     refused: { denied?: SingleResult<PublishAllSingleResult> }
   ): Promise<void> {
-    if (options.partsMove === undefined || !this.valueRulesCanRefuse(plan)) {
-      return;
-    }
-    const issues = publishValueIssues(
-      await this.partsStateOn(tx, plan, lockedRow),
-      plan.parts === undefined ? "all" : [...plan.parts.locales]
-    );
+    if (options.partsMove === undefined) return;
+    const judgesValues = this.valueRulesCanRefuse(plan);
+    // Kept whole, a language's change holds the shared values too.
+    const sharedLeft =
+      plan.parts !== undefined && !movesShared(plan.parts)
+        ? [...plan.parts.locales]
+        : undefined;
+    const judgesSharedEdits = sharedLeft !== undefined && !draftsKeptByPart();
+    if (!judgesValues && !judgesSharedEdits) return;
+    const state = await this.partsStateOn(tx, plan, lockedRow);
+    const issues = [
+      ...(judgesValues
+        ? publishValueIssues(
+            state,
+            plan.parts === undefined ? "all" : [...plan.parts.locales]
+          )
+        : []),
+      ...(judgesSharedEdits && sharedLeft !== undefined
+        ? sharedEditsPendingIssues(state, sharedLeft)
+        : []),
+    ];
     if (issues.length === 0) return;
     throw this.refuseWith(NextlyError.validation({ errors: issues }), refused);
   }

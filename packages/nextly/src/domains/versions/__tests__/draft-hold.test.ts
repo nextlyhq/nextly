@@ -32,6 +32,7 @@ describe("resolveDraftHold", () => {
       hold: true,
       draftLocale: null,
       eligible: true,
+      refusesSharedEdit: false,
     });
   });
 
@@ -66,7 +67,12 @@ describe("resolveDraftHold", () => {
         documentLocalized: true,
         requestLocale: "es",
       })
-    ).toEqual({ hold: true, draftLocale: "es", eligible: true });
+    ).toEqual({
+      hold: true,
+      draftLocale: "es",
+      eligible: true,
+      refusesSharedEdit: false,
+    });
   });
 
   it("refuses to hold a localized edit whose locale it cannot name", () => {
@@ -82,6 +88,7 @@ describe("resolveDraftHold", () => {
       hold: false,
       draftLocale: null,
       eligible: true,
+      refusesSharedEdit: false,
     });
   });
 
@@ -93,6 +100,7 @@ describe("resolveDraftHold", () => {
       hold: true,
       draftLocale: null,
       eligible: true,
+      refusesSharedEdit: false,
     });
   });
 
@@ -163,5 +171,53 @@ describe("inFieldShape", () => {
         constructor: "held",
       })
     ).toEqual({ constructor: "held" });
+  });
+});
+
+// A shared change that would wait, on a document that can keep no pending change for it.
+describe("resolveDraftHold refusing a shared change that cannot wait", () => {
+  const localized = (): DraftHoldInput => ({
+    ...base(),
+    documentLocalized: true,
+    requestLocale: "fr",
+    defaultLocale: "en",
+    namedStatus: "draft",
+    changesLiveShared: true,
+  });
+
+  it("refuses it where the document cannot keep drafts, and holds it where it can", () => {
+    expect(
+      resolveDraftHold({ ...localized(), draftsVersioningEnabled: false })
+    ).toMatchObject({ hold: false, eligible: false, refusesSharedEdit: true });
+    expect(resolveDraftHold(localized())).toMatchObject({
+      hold: true,
+      eligible: true,
+      refusesSharedEdit: false,
+    });
+  });
+
+  it("refuses nothing where no publish could take the change, or nothing shared changes", () => {
+    expect(
+      resolveDraftHold({
+        ...localized(),
+        collectionHasStatus: false,
+        draftsVersioningEnabled: false,
+      }).refusesSharedEdit
+    ).toBe(false);
+    expect(
+      resolveDraftHold({
+        ...localized(),
+        draftsVersioningEnabled: false,
+        changesLiveShared: false,
+      }).refusesSharedEdit
+    ).toBe(false);
+    // A publish carrying it is asked as a publish of the shared part instead.
+    expect(
+      resolveDraftHold({
+        ...localized(),
+        draftsVersioningEnabled: false,
+        namedStatus: "published",
+      }).refusesSharedEdit
+    ).toBe(false);
   });
 });
