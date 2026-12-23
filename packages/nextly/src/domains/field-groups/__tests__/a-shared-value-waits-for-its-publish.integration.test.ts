@@ -42,7 +42,10 @@ import {
   createTestNextly,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import { seedBuilderCollection } from "../../../plugins/__tests__/seed-builder-entity";
+import {
+  seedBuilderCollection,
+  seedBuilderSingle,
+} from "../../../plugins/__tests__/seed-builder-entity";
 import { NextCacheRevalidator } from "../../../runtime/cache/next-cache-revalidator";
 
 import { documentRequests } from "./helpers/document-requests";
@@ -661,6 +664,44 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       }
     );
 
+    // A later save naming only a status folds nothing held into the live document: French's held
+    // shared change stays pending, and taking French down with it waiting is refused.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["French unpublished", "French live"] as const).map(french => ({
+          what,
+          french,
+        }))
+      )
+    )(
+      "keeps $what's held shared change when a later save names only a status, $french",
+      async ({ what, french }) => {
+        const path =
+          french === "French live"
+            ? await liveInEnglishAndFrench(what)
+            : await publishedInEnglish(what);
+        await by.ok(
+          by.save(path, "fr", {
+            sharedFlag: "held",
+            ...(french === "French live" ? {} : { status: "draft" }),
+          })
+        );
+        const answer = await by.save(path, "fr", { status: "draft" });
+        // Kept whole, taking French down would fold its change, shared values and all, into the
+        // live row, so it is refused; kept by part, the shared draft stays waiting and French goes
+        // down alone.
+        if (french === "French live" && what === "an entry") {
+          expect(answer.status, JSON.stringify(answer.json)).toBe(
+            perLanguageStorage ? 200 : 409
+          );
+        }
+        expect(await liveFlag(path)).toBe("live");
+        expect(
+          (await by.read(path, "fr", "&status=all&draft=1")).sharedFlag
+        ).toBe("held");
+      }
+    );
+
     // A shared JSON value sent as it is stored changes nothing, however each side carries it.
     it.each(HOLDERS)(
       "takes French down when %s's unchanged shared JSON value comes with it",
@@ -908,6 +949,138 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         300
       );
       expect(await links()).toEqual([second]);
+    });
+
+    // A batch save, and a save on a transaction its caller holds, write the default language: an
+    // English-only publisher's publish of a shared value French shows is asked as a publish of the
+    // shared part there too.
+    it.each(["a batch save", "a save on a held transaction"] as const)(
+      "asks the shared part's permission of an English-only publisher's %s while French is live",
+      async way => {
+        const path = await liveInEnglishAndFrench("an entry");
+        const id = path.split("/").pop() as string;
+        const data = { sharedFlag: "brought", status: "published" };
+        if (way === "a batch save") {
+          const englishPublisher = await documentRequests(t, ENGLISH_PUBLISHER);
+          const batch = await englishPublisher.send(
+            "POST",
+            "collections/wait_pages/entries/bulk-update",
+            { ids: [id], data: { ...data, _overwrite: true } }
+          );
+          // Refused for this entry, whichever way the batch reports its items.
+          expect(JSON.stringify(batch.json)).not.toContain('"brought"');
+        } else {
+          const service = t.getService("collectionService");
+          const answer = await service
+            .withTransaction(tx =>
+              service.updateEntryInTransaction(
+                tx,
+                "wait_pages",
+                id,
+                { ...data, _overwrite: true },
+                {
+                  user: { id: ENGLISH_PUBLISHER },
+                  overrideAccess: false,
+                } as never
+              )
+            )
+            .then(
+              () => "written",
+              () => "refused"
+            );
+          expect(answer).toBe("refused");
+        }
+        expect((await by.read(path, "fr")).sharedFlag).toBe("live");
+      }
+    );
+
+    // A Single's pending change keeps no junction links, so a held save changing them is refused
+    // with what to do instead, and a publish makes the change. Shown on a Schema Builder Single
+    // with drafts and no languages, where an ordinary save of a published Single is held.
+    it("refuses a held Single save that changes its links, and says to publish it", async () => {
+      if (perLanguageStorage) return;
+      await seedBuilderCollection(t.adapter, {
+        slug: "board_topics",
+        fields: [{ name: "name", type: "text" }],
+      });
+      await seedBuilderSingle(t.adapter, {
+        slug: "wait_board",
+        status: true,
+        versions: {
+          enabled: true,
+          drafts: {
+            enabled: true,
+            autosave: { enabled: false, intervalMs: 2000 },
+          },
+          maxPerDoc: false,
+        },
+        fields: [
+          { name: "label", type: "text" },
+          {
+            name: "topics",
+            type: "relationship",
+            options: { relationType: "manyToMany", target: "board_topics" },
+          },
+        ],
+      });
+      const topic = async (name: string) =>
+        String(
+          (
+            await by.ok(
+              by.send("POST", "collections/board_topics/entries", {
+                title: name,
+                name,
+              })
+            )
+          ).id
+        );
+      const [first, second] = [await topic("first"), await topic("second")];
+      const board = async () => {
+        const answer = await by.send("GET", "singles/wait_board");
+        const doc = answer.doc;
+        return {
+          label: doc.label,
+          topics: ((doc.topics ?? []) as unknown[]).map(item =>
+            typeof item === "object" && item !== null
+              ? String((item as { id: unknown }).id)
+              : String(item)
+          ),
+        };
+      };
+      await by.ok(
+        by.send("PATCH", "singles/wait_board", {
+          label: "one",
+          topics: [first],
+          status: "published",
+          _overwrite: true,
+        })
+      );
+      // A held save that changes nothing linked is held as before.
+      await by.ok(
+        by.send("PATCH", "singles/wait_board", {
+          label: "two",
+          _overwrite: true,
+        })
+      );
+      expect(await board()).toEqual({ label: "one", topics: [first] });
+      const refused = await by.send("PATCH", "singles/wait_board", {
+        label: "two",
+        topics: [second],
+        _overwrite: true,
+      });
+      expect(refused.status, JSON.stringify(refused.json)).toBe(409);
+      expect(JSON.stringify(refused.json)).toContain(
+        "Publish the change directly"
+      );
+      expect(await board()).toEqual({ label: "one", topics: [first] });
+      await by.ok(
+        by.send("PATCH", "singles/wait_board", {
+          topics: [second],
+          status: "published",
+          _overwrite: true,
+        })
+      );
+      expect(await board()).toEqual({ label: "two", topics: [second] });
     });
   });
 });

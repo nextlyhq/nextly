@@ -344,6 +344,7 @@ import {
 import {
   comparedSharedFields,
   inFieldShape,
+  mayChangeShared,
   namedFieldShapes,
   resolveDraftHold,
   sharedEditTakingLanguageDownRefusal,
@@ -892,15 +893,12 @@ export class SingleMutationService extends BaseService {
         components: Record<string, unknown>;
         links: Record<string, string[]>;
       };
+      /** The live document's read, shared by every check of one save; read here if not given. */
+      liveShared?: () => Promise<
+        SharedComparison & { live: Record<string, unknown> }
+      >;
     }
   ): Promise<string[]> {
-    const { live, shared, views } = await this.liveSharedDocument(
-      tx,
-      args.singleMeta,
-      args.entryId,
-      args.companion,
-      args.locale
-    );
     // The payload spells columns and keeps JSON as text: read by field name, decoded.
     const values = inFieldShape(
       namedFieldShapes(args.fieldConfigs),
@@ -910,24 +908,9 @@ export class SingleMutationService extends BaseService {
       ...Object.keys(values),
       ...Object.keys(args.save.components),
     ]);
-    const intended = mergeComponentPatches(
-      { ...live, ...values },
-      tagComponentTypes(
-        args.save.components,
-        args.fieldConfigs,
-        slug => args.componentSchemas?.get(slug)?.fields
-      ),
-      args.fieldConfigs,
-      args.componentSchemas
-    );
-    const edited = differingFields(
-      comparedSharedFields(shared, args.fieldConfigs).filter(name =>
-        touched.has(name)
-      ),
-      intended,
-      live,
-      views
-    );
+    const edited = mayChangeShared(args.fieldConfigs, touched)
+      ? await this.sharedValuesSaveChanges(tx, { ...args, values, touched })
+      : [];
     const translated = new Set(
       (args.companion?.localizedFields ?? []).map(field => field.name)
     );
@@ -938,6 +921,44 @@ export class SingleMutationService extends BaseService {
       links: args.save.links,
     });
     return [...edited, ...links.filter(name => !translated.has(name))];
+  }
+
+  /** {@link sharedFieldsSaveChanges} of the values and field groups a save sets, not its links. */
+  private async sharedValuesSaveChanges(
+    tx: TransactionContext,
+    args: Parameters<SingleMutationService["sharedFieldsSaveChanges"]>[1] & {
+      values: Record<string, unknown>;
+      touched: ReadonlySet<string>;
+    }
+  ): Promise<string[]> {
+    const { values, touched } = args;
+    const { live, shared, views } = args.liveShared
+      ? await args.liveShared()
+      : await this.liveSharedDocument(
+          tx,
+          args.singleMeta,
+          args.entryId,
+          args.companion,
+          args.locale
+        );
+    const intended = mergeComponentPatches(
+      { ...live, ...values },
+      tagComponentTypes(
+        args.save.components,
+        args.fieldConfigs,
+        slug => args.componentSchemas?.get(slug)?.fields
+      ),
+      args.fieldConfigs,
+      args.componentSchemas
+    );
+    return differingFields(
+      comparedSharedFields(shared, args.fieldConfigs).filter(name =>
+        touched.has(name)
+      ),
+      intended,
+      live,
+      views
+    );
   }
 
   /**
@@ -5018,6 +5039,19 @@ export class SingleMutationService extends BaseService {
             [...liveTranslations.values()].includes("published");
           // The locked document's id, held for the checks below, which run later.
           const lockedSingleId = existingDoc.id;
+          // One read of the live document for every shared check of this save, made only where
+          // one needs it.
+          let liveSharedRead:
+            | Promise<SharedComparison & { live: Record<string, unknown> }>
+            | undefined;
+          const liveShared = () =>
+            (liveSharedRead ??= this.liveSharedDocument(
+              tx,
+              singleMeta,
+              lockedSingleId,
+              companionPhysicallyExists ? companion : null,
+              singleLanguageWritten ?? null
+            ));
           // Judged on the whole document, its field groups and links included, and only where a
           // live language would show the change: the check reads the live document.
           const sharedChangeOfSave = async (): Promise<boolean> =>
@@ -5034,6 +5068,7 @@ export class SingleMutationService extends BaseService {
                   components: attemptComponentFields,
                   links: manyToManyLinks,
                 },
+                liveShared,
               })
             ).length > 0;
           const sharedEdited =
@@ -5060,13 +5095,7 @@ export class SingleMutationService extends BaseService {
             );
             if (draft === undefined) return false;
             const document = snapshotRecord(draft.snapshot);
-            const { live, shared, views } = await this.liveSharedDocument(
-              tx,
-              singleMeta,
-              lockedSingleId,
-              companionPhysicallyExists ? companion : null,
-              singleLanguageWritten ?? null
-            );
+            const { live, shared, views } = await liveShared();
             return (
               differingFields(
                 comparedSharedFields(shared, fieldConfigs).filter(
@@ -5128,7 +5157,7 @@ export class SingleMutationService extends BaseService {
             if (linksHeld.length > 0) {
               throw NextlyError.conflict({
                 reason: "state",
-                message: `This save changes ${linksHeld.join(", ")}, which a pending change on this Single can't keep. Save the change with a publish, or leave those links out of this save.`,
+                message: `This save changes ${linksHeld.join(", ")}, which a pending change on this Single can't keep yet. Publish the change directly, or make the link change in a publish.`,
                 logContext: {
                   reason: "held-save-changes-links",
                   single: slug,

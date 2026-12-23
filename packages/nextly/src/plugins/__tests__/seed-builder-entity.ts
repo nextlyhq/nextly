@@ -244,6 +244,9 @@ export async function seedBuilderSingle(
     fields: userFields as unknown as FieldConfig[],
     source: "ui",
     status: opts.status === true,
+    // Versioning as the registry stores it once resolved, where the seed names one: a Single
+    // keeps working drafts only where its drafts are on.
+    ...(opts.versions === undefined ? {} : { versions: opts.versions }),
     schemaHash: `seed_${slug}`,
   });
 
