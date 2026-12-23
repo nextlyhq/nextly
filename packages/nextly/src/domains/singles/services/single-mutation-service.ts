@@ -126,6 +126,7 @@ import {
 } from "../../../shared/lib/password-fields";
 import {
   assignRepeaterRowIds,
+  heldRowIdsOf,
   reachesRepeaterField,
   restorePolicyOf,
 } from "../../../shared/lib/repeater-row-ids";
@@ -4349,6 +4350,9 @@ export class SingleMutationService extends BaseService {
           const attemptComponentFields: Record<string, unknown> = {
             ...componentFieldData,
           };
+          // The row ids a held change this attempt publishes carries, its instances' included,
+          // which their write keeps as the system's own: none where nothing is published.
+          let heldRowIds: (() => ReadonlySet<string>) | undefined;
           // Whether THIS transaction inserted the row, and whether it also
           // seeded the default-locale companion with the localized defaults.
           // Not `autoCreated`: two first writes can race so that this request
@@ -5026,6 +5030,12 @@ export class SingleMutationService extends BaseService {
                   singleDraftLocale
                 );
             if (pendingDraft) {
+              heldRowIds = heldRowIdsOf(
+                snapshotRecord(pendingDraft.snapshot),
+                fieldConfigs,
+                componentSlug =>
+                  singleComponentSchemas?.get(componentSlug)?.fields
+              );
               // The component values this publish writes: the draft's, with
               // the publish's own merged over them sub-field by sub-field,
               // tagged as a draft holds them. Built once, so the gate judges
@@ -5778,6 +5788,7 @@ export class SingleMutationService extends BaseService {
             // A version restore writes the row ids the version holds, inside instances as on the
             // Single's own rows: never refused for one (`restorePolicyOf`).
             malformedIds: restorePolicyOf(options.sourceVersionNo),
+            heldRowIds,
             // The Single's write, on its transaction, so a field inside an
             // instance that reads the library judges it as the Single's own.
             // Its language and top-level payload go with it, so such a field

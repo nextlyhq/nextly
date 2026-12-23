@@ -38,7 +38,6 @@ import type { Logger } from "../../../services/shared";
 import { BaseService } from "../../../shared/base-service";
 import { assertFilterableFields } from "../../../shared/lib/filterable-fields";
 import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
-import { isMalformedRowId } from "../../../shared/lib/row-pairing";
 import { PAGINATION_DEFAULTS } from "../../../types/pagination";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
 import { DOCUMENT_VERSION_KEY } from "../../versions/document-revision";
@@ -731,12 +730,10 @@ function duplicateDataOf(
     "slug", // Unique field - should be cleared
   ]);
 
-  // Copy all fields from source entry, without a row id no text keeps, which the source may
-  // hold from before such ids were refused: the copy's rows are new, so its create gives them
-  // fresh ids rather than refuse the stored one as the caller's.
+  // Copy all fields from source entry
   for (const [key, value] of Object.entries(sourceEntry)) {
     if (!excludedFields.has(key)) {
-      duplicateData[key] = withoutMalformedRowIds(value);
+      duplicateData[key] = value;
     }
   }
 
@@ -753,30 +750,6 @@ function duplicateDataOf(
     Object.assign(duplicateData, overrides);
   }
   return duplicateData;
-}
-
-/**
- * `value` with each row of a list, at any depth, that carries an id holding a control character or
- * half of a character pair (`isMalformedRowId`) copied without that id; anything else as it is.
- */
-function withoutMalformedRowIds(value: unknown): unknown {
-  if (Array.isArray(value)) {
-    return value.map(row => {
-      const copied = withoutMalformedRowIds(row);
-      const id = (copied as { id?: unknown } | null)?.id;
-      if (typeof id !== "string" || !isMalformedRowId(id)) return copied;
-      const { id: _malformed, ...rest } = copied as Record<string, unknown>;
-      return rest;
-    });
-  }
-  if (typeof value !== "object" || value === null || value instanceof Date) {
-    return value;
-  }
-  const out: Record<string, unknown> = {};
-  for (const [key, held] of Object.entries(value)) {
-    out[key] = withoutMalformedRowIds(held);
-  }
-  return out;
 }
 
 /** What {@link CollectionBulkService.createFromSource} is asked. */

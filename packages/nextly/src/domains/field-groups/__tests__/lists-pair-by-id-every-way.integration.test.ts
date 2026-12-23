@@ -11,7 +11,9 @@
  * - a field-group list the entity's own rules keep from the writer is never refused for its ids:
  *   it is not written, and the rest of the save is;
  * - a field-group list inside a field group's instance, resent without ids beside a protected
- *   stored instance, is refused for the ids as one on the document is;
+ *   stored instance, is refused for the ids as one on the document is, its instance sent without
+ *   its own id and its rule reading the id included;
+ * - a copy of an instance sent under a repeat of its id is refused, and takes nothing;
  * - a version restore of rows saved without ids is never refused for them.
  */
 // Set before the harness boots: signing API keys reads it once.
@@ -127,6 +129,8 @@ describeEachDialect("lists pair by id", dialect => {
       // holding field group's own rule keeps from the writer.
       fieldGroup({ name: "decks", component: "deck", repeatable: true }),
       fieldGroup({ name: "vaults", component: "vault", repeatable: true }),
+      // A field group whose list of instances its rule lets change only on a stored instance.
+      fieldGroup({ name: "locker", component: "locker" }),
     ];
 
     beforeAll(async () => {
@@ -188,6 +192,17 @@ describeEachDialect("lists pair by id", dialect => {
                 name: "items",
                 component: "card",
                 repeatable: true,
+              }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "locker",
+            fields: [
+              fieldGroup({
+                name: "items",
+                component: "card",
+                repeatable: true,
+                access: { update: ({ id }) => typeof id === "string" },
               }),
             ],
           }),
@@ -484,10 +499,11 @@ describeEachDialect("lists pair by id", dialect => {
         }
       );
 
-      it("gives a copy of an instance, sent under a repeat of its id, nothing of the stored one's protected values", async () => {
+      it("refuses a copy of an instance sent under a repeat of its id, which takes nothing of the stored one", async () => {
         const path = await made(entity, {
           decks: [{ label: "one", badges: [{ words: "b", secret: "S" }] }],
         });
+        const before = await live(path, "decks");
         const writer = await documentRequests(t, WRITER);
         const [deck] = (await writer.read(path, "en", "&draft=1"))
           .decks as Doc[];
@@ -496,10 +512,10 @@ describeEachDialect("lists pair by id", dialect => {
           decks: [deck, { ...deck, label: "copy", badges: [] }],
           status: "published",
         });
-        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
-        const after = await live(path, "decks");
-        const copy = after.find(row => row.label === "copy");
-        expect(copy?.badges ?? []).toEqual([]);
+        // One id names one instance: the repeat is refused before any instance pairs.
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("ROW_ID_REPEATED");
+        expect(await live(path, "decks")).toEqual(before);
       });
 
       it("saves the rest where an instance's own rule keeps a list of it, sent without ids, from the writer", async () => {
@@ -546,6 +562,31 @@ describeEachDialect("lists pair by id", dialect => {
         const after = (
           await (await documentRequests(t, MAKER)).read(path, "en")
         ).shelf as Doc;
+        expect(after.items).toHaveLength(1);
+      });
+
+      it("refuses the same where the instance is sent without its id and its list's rule reads the id", async () => {
+        // A field's one instance is the stored one whatever id it is sent with: its rules are told
+        // the stored id, as the save tells them, so the list is written and refused for its ids.
+        const path = await made(entity, {
+          locker: { items: [{ words: "x", secret: "s" }] },
+        });
+        const writer = await documentRequests(t, WRITER);
+        const { id: _id, ...read } = (await writer.read(path, "en", "&draft=1"))
+          .locker as Doc;
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          locker: {
+            ...read,
+            items: (read.items as Doc[]).map(({ id: _row, ...row }) => row),
+          },
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("ROW_ID_REQUIRED");
+        const after = (
+          await (await documentRequests(t, MAKER)).read(path, "en")
+        ).locker as Doc;
         expect(after.items).toHaveLength(1);
       });
     });

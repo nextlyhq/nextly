@@ -1208,18 +1208,21 @@ async function keepProtectedNestedInstances(
       written:
         params.idlessCopies === "keep"
           ? undefined
-          : await writtenByOwnRules(sentRow, slug, params.access),
+          : await writtenByOwnRules(sentRow, storedRow, slug, params.access),
     });
   }
 }
 
 /**
- * The fields of `instance`, an instance of the field group `slug`, its own update rules leave in
- * it: the instance's counterpart of the entity's own rules, which `keepDeniedAtStoredOnUpdate`
- * asks of the document before any refusal for ids.
+ * The fields of `instance`, an instance of the field group `slug` sent for the stored instance
+ * `stored`, its own update rules leave in it: the instance's counterpart of the entity's own rules,
+ * which `keepDeniedAtStoredOnUpdate` asks of the document before any refusal for ids. Told the
+ * stored instance's id, as the save judges it (`applyInstanceWriteRules`): a field's one instance
+ * pairs with the stored one whatever id it is sent with, or none.
  */
 async function writtenByOwnRules(
   instance: Record<string, unknown>,
+  stored: Record<string, unknown>,
   slug: string,
   access: FieldGroupWriteAccess
 ): Promise<ReadonlySet<string>> {
@@ -1232,7 +1235,7 @@ async function writtenByOwnRules(
     user: access.user,
     authenticatedScope: access.authenticatedScope,
     overrideAccess: false,
-    id: typeof instance.id === "string" ? instance.id : undefined,
+    id: typeof stored.id === "string" ? stored.id : undefined,
     grants: access.grants,
   });
   return new Set(Object.keys(left));
@@ -1241,9 +1244,11 @@ async function writtenByOwnRules(
 /**
  * Each instance a write sends paired with the stored instance it updates in place: in a list by
  * id; the one value of a field holding one, which a single field group updates whatever id it is
- * sent with, and a single zone only when it names the stored block.
+ * sent with, and a single zone only when it names the stored block. Exported so a test can hold
+ * the pairing of a repeated id, which every write's refusal of one (`refuseRepeatedInstanceIds`)
+ * now stands in front of.
  */
-function keptPairs(
+export function keptPairs(
   value: unknown,
   storedRows: Record<string, unknown>[],
   shape: {

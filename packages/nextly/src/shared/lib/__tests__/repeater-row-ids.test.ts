@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 import { NO_FIELD_GROUPS, type FieldGroupReach } from "../password-fields";
 import {
   assignRepeaterRowIds,
+  heldRowIdsOf,
   reachesRepeaterField,
 } from "../repeater-row-ids";
 
@@ -384,13 +385,81 @@ describe("assignRepeaterRowIds", () => {
     ).toBe("bad\u0001");
   });
 
-  it("keeps such an id another document the system holds carries (`alsoStored`)", () => {
-    const data = { lines: [{ id: "x\u0007", label: "held" }] };
+  it("keeps such an id a held change being published carries (`alsoHeld`), its field groups' rows too", () => {
+    // A field group placed on the document is held inline in the held change: its rows count.
+    const box = [
+      {
+        name: "lines",
+        type: "repeater",
+        fields: [{ name: "label", type: "text" }],
+      },
+    ];
+    const fields = [
+      ...LINES,
+      { name: "box", type: "component", component: "box" },
+    ];
+    const held = heldRowIdsOf(
+      { lines: [], box: { id: "instance", lines: [{ id: "y\u0007" }] } },
+      fields,
+      slug => (slug === "box" ? box : undefined)
+    );
+    const data = { lines: [{ id: "y\u0007", label: "held" }] };
     assignRepeaterRowIds(data, { lines: [] }, LINES, NO_FIELD_GROUPS, {
       newId: counter(),
-      alsoStored: [{ lines: [{ id: "x\u0007", label: "held" }] }],
+      alsoHeld: held,
     });
-    expect(rowsOf(data)[0]?.id).toBe("x\u0007");
+    expect(rowsOf(data)[0]?.id).toBe("y\u0007");
+  });
+
+  it("refuses such an id a JSON value or a text holds, which no row of the stored value carries", () => {
+    // Content, not a row: a writer may put any `id` in it, so it vouches for no row's id.
+    const fields = [
+      ...LINES,
+      { name: "payload", type: "json" },
+      { name: "note", type: "text" },
+    ];
+    for (const stored of [
+      { lines: [], payload: { rows: [{ id: "x\u0007" }] } },
+      { lines: [], note: JSON.stringify({ id: "x\u0007" }) },
+    ]) {
+      expect(() =>
+        assignRepeaterRowIds(
+          { lines: [{ id: "x\u0007", label: "new" }] },
+          stored,
+          fields,
+          NO_FIELD_GROUPS,
+          { newId: counter() }
+        )
+      ).toThrow(
+        expect.objectContaining({
+          publicData: {
+            errors: [
+              expect.objectContaining({
+                code: "ROW_ID_INVALID",
+                path: "lines[0]",
+              }),
+            ],
+          },
+        })
+      );
+    }
+  });
+
+  it("gives such an id a fresh one in a copy (`renew`), and leaves a JSON value's as it is", () => {
+    const fields = [...LINES, { name: "payload", type: "json" }];
+    const data = {
+      lines: [
+        { id: "x\u0007", label: "copied" },
+        { id: "ok", label: "kept" },
+      ],
+      payload: [{ id: "x\u0007" }],
+    };
+    assignRepeaterRowIds(data, undefined, fields, NO_FIELD_GROUPS, {
+      newId: counter(),
+      malformedIds: "renew",
+    });
+    expect(rowsOf(data).map(row => row.id)).toEqual(["new-1", "ok"]);
+    expect(data.payload).toEqual([{ id: "x\u0007" }]);
   });
 
   it("keeps every such id on a restore or a field rewrite", () => {

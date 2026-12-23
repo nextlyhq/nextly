@@ -1,11 +1,24 @@
 /**
  * A row id no text keeps (a control character or half of a character pair), saved before such
  * ids were refused: the system's own, so a duplicate of its entry gives the copy's row a fresh
- * id, and a restore from the trash puts it back as it was, neither refused as a writer's own.
+ * id, and a restore from the trash puts it back as it was, neither refused as a writer's own. A
+ * held change holding one, in its field group's rows too, publishes with it, on an entry and on a
+ * Single. A version restore holds one a version holds, in a field group's rows too, and its publish
+ * puts it live. What is not a
+ * row is content: a duplicate leaves JSON content, and an id its rows author, as written, and an id
+ * in JSON content vouches for no row's.
  */
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { defineCollection, repeater, text } from "../../../config";
+import {
+  defineCollection,
+  defineFieldGroup,
+  defineSingle,
+  fieldGroup,
+  json,
+  repeater,
+  text,
+} from "../../../config";
 import { container } from "../../../di/container";
 import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
 import {
@@ -15,9 +28,21 @@ import {
 import { isMalformedRowId } from "../../../shared/lib/row-pairing";
 
 const SLUG = "odd_rows";
+const HELD = "odd_held";
+const PAGE = "odd_page";
 const ODD = "bell\u0007";
+/** Another, for a field group's row, so neither list's id vouches for the other's. */
+const BOX_ODD = "box\u0007";
 
 type Row = { id?: unknown; caption?: unknown };
+type Held = { title?: unknown; lines: Row[]; box: { lines: Row[] } };
+
+/** A document with a held change: its own rows, and a field group's placed on it. */
+const heldFields = () => [
+  text({ name: "title" }),
+  repeater({ name: "lines", fields: [text({ name: "caption" })] }),
+  fieldGroup({ name: "box", component: "odd_box" }),
+];
 
 describeEachDialect(
   "a row id no text keeps, saved before such ids were refused",
@@ -27,13 +52,41 @@ describeEachDialect(
     beforeAll(async () => {
       t = await createTestNextly({
         dialect,
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "odd_box",
+            fields: [
+              repeater({ name: "lines", fields: [text({ name: "caption" })] }),
+            ],
+          }),
+        ],
         collections: [
           defineCollection({
             slug: SLUG,
             fields: [
               text({ name: "title" }),
               repeater({ name: "lines", fields: [text({ name: "caption" })] }),
+              json({ name: "payload" }),
+              // Rows that author their own `id`.
+              repeater({
+                name: "codes",
+                fields: [text({ name: "id" }), text({ name: "caption" })],
+              }),
             ],
+          }),
+          defineCollection({
+            slug: HELD,
+            status: true,
+            versions: { drafts: true },
+            fields: heldFields(),
+          }),
+        ],
+        singles: [
+          defineSingle({
+            slug: PAGE,
+            status: true,
+            versions: { drafts: true },
+            fields: heldFields(),
           }),
         ],
       });
@@ -107,6 +160,239 @@ describeEachDialect(
         })
       ).item as { lines: Row[] };
       expect(updated.lines).toEqual([{ id: ODD, caption: "edited" }]);
+    });
+
+    it("duplicates its entry with JSON content and an id its rows author as they are", async () => {
+      // An `id` in JSON content, or one a row authors, is content: a copy holds it as written.
+      // Parsed, so `__proto__` is a key of the value rather than its prototype.
+      const payload = JSON.parse(
+        '{"__proto__":{"polluted":true},"rows":[{"id":"bell\\u0007","n":1}]}'
+      ) as Record<string, unknown>;
+      const made = await t.nextly.create({
+        collection: SLUG,
+        data: { title: "one", payload, codes: [{ id: ODD, caption: "own" }] },
+      });
+      const copy = (
+        await t.nextly.duplicate({ collection: SLUG, id: String(made.item.id) })
+      ).item as { payload: Record<string, unknown>; codes: Row[] };
+      expect(copy.codes).toEqual([{ id: ODD, caption: "own" }]);
+      expect(copy.payload.rows).toEqual([{ id: ODD, n: 1 }]);
+      expect(Object.hasOwn(copy.payload, "__proto__")).toBe(true);
+      expect(Object.getPrototypeOf(copy.payload)).toBe(Object.prototype);
+    });
+
+    it("refuses a row given such an id that only the entry's JSON content holds", async () => {
+      // A writer may put any `id` in JSON content: it vouches for no row's id.
+      const made = await t.nextly.create({
+        collection: SLUG,
+        data: { title: "one", payload: { rows: [{ id: ODD }] } },
+      });
+      await expect(
+        t.nextly.update({
+          collection: SLUG,
+          id: String(made.item.id),
+          data: { lines: [{ id: ODD, caption: "new" }], _overwrite: true },
+        })
+      ).rejects.toMatchObject({
+        publicData: {
+          errors: expect.arrayContaining([
+            expect.objectContaining({ code: "ROW_ID_INVALID" }),
+          ]),
+        },
+      });
+    });
+
+    /**
+     * The held change of a document whose live rows hold none such: its own row and its field
+     * group's row each put under one in the change as stored, as an earlier release could hold
+     * them; `read` reads the document, live or held.
+     */
+    async function heldWithOddRows(
+      scope: { kind: "collection" | "single"; slug: string; entryId?: string },
+      read: (held: boolean) => Promise<Held>
+    ): Promise<void> {
+      const [draft] = await t.adapter.select<{ id: string; snapshot: unknown }>(
+        "nextly_versions",
+        {
+          where: {
+            and: [
+              { column: "scopeKind", op: "=", value: scope.kind },
+              { column: "scopeSlug", op: "=", value: scope.slug },
+              ...(scope.entryId === undefined
+                ? []
+                : [
+                    {
+                      column: "entryId",
+                      op: "=" as const,
+                      value: scope.entryId,
+                    },
+                  ]),
+              { column: "isAutosave", op: "=", value: false },
+              { column: "versionNo", op: "IS NULL" },
+            ],
+          },
+        }
+      );
+      if (draft === undefined) throw new Error("no held change");
+      const snapshot = (
+        typeof draft.snapshot === "string"
+          ? JSON.parse(draft.snapshot)
+          : structuredClone(draft.snapshot)
+      ) as Held;
+      snapshot.lines[0]!.id = ODD;
+      snapshot.box.lines[0]!.id = BOX_ODD;
+      await t.adapter.update(
+        "nextly_versions",
+        { snapshot: JSON.stringify(snapshot) },
+        { and: [{ column: "id", op: "=", value: draft.id }] }
+      );
+      // The fixture holds: the change's rows carry the ids no text keeps, live's do not.
+      const held = await read(true);
+      expect(held.lines).toEqual([{ id: ODD, caption: "held" }]);
+      expect(held.box.lines).toEqual([{ id: BOX_ODD, caption: "held" }]);
+      const live = await read(false);
+      const liveIds = [...live.lines, ...live.box.lines].map(row => row.id);
+      expect(liveIds).not.toContain(ODD);
+      expect(liveIds).not.toContain(BOX_ODD);
+    }
+
+    /** A document's content: a title, its own row, and its field group's row. */
+    const content = (words: string) => ({
+      title: words,
+      lines: [{ caption: words }],
+      box: { lines: [{ caption: words }] },
+    });
+
+    it("restores a version whose rows, its field group's too, hold one, as the draft it publishes", async () => {
+      const made = await t.nextly.create({
+        collection: HELD,
+        data: { ...content("one"), status: "published" },
+      });
+      const id = String(made.item.id);
+      await t.nextly.update({
+        collection: HELD,
+        id,
+        data: { ...content("two"), status: "published", _overwrite: true },
+      });
+      const versions = await t.nextly.versions.list({
+        collection: HELD,
+        id,
+        overrideAccess: true,
+      });
+      const versionNo = Math.min(
+        ...versions.items
+          .map(version => Number(version.versionNo))
+          .filter(Number.isFinite)
+      );
+      const where = {
+        and: [
+          { column: "scopeSlug", op: "=" as const, value: HELD },
+          { column: "entryId", op: "=" as const, value: id },
+          { column: "versionNo", op: "=" as const, value: versionNo },
+        ],
+      };
+      const [version] = await t.adapter.select<{ snapshot: unknown }>(
+        "nextly_versions",
+        { where }
+      );
+      const snapshot = (
+        typeof version?.snapshot === "string"
+          ? JSON.parse(version.snapshot)
+          : structuredClone(version?.snapshot)
+      ) as Held;
+      // As a version saved before such ids were refused holds them.
+      snapshot.lines[0]!.id = ODD;
+      snapshot.box.lines[0]!.id = BOX_ODD;
+      await t.adapter.update(
+        "nextly_versions",
+        { snapshot: JSON.stringify(snapshot) },
+        where
+      );
+      const read = async (held: boolean) =>
+        (await t.nextly.findByID({
+          collection: HELD,
+          id,
+          ...(held ? { draft: true, status: "all" } : {}),
+        })) as unknown as Held;
+
+      // A restore holds the version as a draft, and its publish puts the draft live.
+      await t.nextly.versions.restore({
+        collection: HELD,
+        id,
+        versionNo,
+        overrideAccess: true,
+        _overwrite: true,
+      });
+      const draft = await read(true);
+      expect(draft.lines).toEqual([{ id: ODD, caption: "one" }]);
+      expect(draft.box.lines).toEqual([{ id: BOX_ODD, caption: "one" }]);
+      await t.nextly.update({
+        collection: HELD,
+        id,
+        data: { status: "published", _overwrite: true },
+      });
+
+      const after = await read(false);
+      expect(after.title).toBe("one");
+      expect(after.lines).toEqual([{ id: ODD, caption: "one" }]);
+      expect(after.box.lines).toEqual([{ id: BOX_ODD, caption: "one" }]);
+    });
+
+    it("publishes an entry's held change whose rows, its field group's too, hold one, each kept", async () => {
+      const made = await t.nextly.create({
+        collection: HELD,
+        data: { ...content("live"), status: "published" },
+      });
+      const id = String(made.item.id);
+      await t.nextly.update({
+        collection: HELD,
+        id,
+        data: { ...content("held"), _overwrite: true },
+      });
+      const read = async (held: boolean) =>
+        (await t.nextly.findByID({
+          collection: HELD,
+          id,
+          ...(held ? { draft: true, status: "all" } : {}),
+        })) as unknown as Held;
+      await heldWithOddRows(
+        { kind: "collection", slug: HELD, entryId: id },
+        read
+      );
+
+      await t.nextly.update({
+        collection: HELD,
+        id,
+        data: { status: "published", _overwrite: true },
+      });
+
+      const after = await read(false);
+      expect(after.title).toBe("held");
+      expect(after.lines).toEqual([{ id: ODD, caption: "held" }]);
+      expect(after.box.lines).toEqual([{ id: BOX_ODD, caption: "held" }]);
+    });
+
+    it("publishes a Single's held change whose rows, its field group's too, hold one, each kept", async () => {
+      const save = (data: Record<string, unknown>) =>
+        t.nextly.updateSingle({
+          slug: PAGE,
+          data: { ...data, _overwrite: true },
+        });
+      await save({ ...content("live"), status: "published" });
+      await save(content("held"));
+      const read = async (held: boolean) =>
+        (await t.nextly.findSingle({
+          slug: PAGE,
+          ...(held ? { draft: true, status: "all" } : {}),
+        })) as unknown as Held;
+      await heldWithOddRows({ kind: "single", slug: PAGE }, read);
+
+      await save({ status: "published" });
+
+      const after = await read(false);
+      expect(after.title).toBe("held");
+      expect(after.lines).toEqual([{ id: ODD, caption: "held" }]);
+      expect(after.box.lines).toEqual([{ id: BOX_ODD, caption: "held" }]);
     });
   }
 );
