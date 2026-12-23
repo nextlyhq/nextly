@@ -123,6 +123,7 @@ import {
   refuseNonObjects,
   typeWritten,
 } from "../one-instance";
+import { refuseRepeatedInstanceIds } from "../repeated-instance-ids";
 import {
   isFieldGroupFieldType,
   withResolvedFieldGroupReferences,
@@ -283,6 +284,18 @@ export interface SaveComponentDataParams {
    * write, in which a text left out of a group or a row it sends is emptied.
    */
   sharedPartAlone?: boolean;
+
+  /**
+   * A publish's record of the ids its pending changes gave new instances and the ids those
+   * instances were stored under, shared by each write the publish makes (the shared part's and
+   * every language's) and by nothing else. Each language's held change names a new instance by
+   * the id it was given; where that id cannot be kept (another document's instance holds it, or
+   * the instance replaces a field's one stored instance), the first write stores the instance
+   * under a new id and records it here, and every later write of the publish finds it under that
+   * id, so the instance is one, carrying every language's text. Held in memory for the one
+   * publish: never stored.
+   */
+  givenIds?: Map<string, string>;
   /**
    * With {@link sharedPartAlone}: whether a language's change goes live in the same publish,
    * carrying the text of the instances the shared part lays down. Left out, it is taken to; `false`
@@ -427,6 +440,8 @@ interface WriteScope {
   malformedIds?: "refuse" | "keep";
   /** See {@link SaveComponentDataParams.sharedPartAlone}. */
   sharedPartAlone?: boolean;
+  /** See {@link SaveComponentDataParams.givenIds}. */
+  givenIds?: Map<string, string>;
   /** See {@link SaveComponentDataParams.languageGoesWith}. */
   languageGoesWith?: boolean;
   /**
@@ -622,6 +637,46 @@ function keptInstanceId(given: unknown): string | undefined {
     : undefined;
 }
 
+/** The field an instance is placed in: its parent's row and table, and the field's name. */
+interface InstanceOwner {
+  parentId: string;
+  parentTable: string;
+  fieldName: string;
+}
+
+/**
+ * The key a publish records a given id under (`givenIds`): with the field it was given in, so the
+ * same id copied into two fields stands for two instances, each with its own stored id.
+ */
+function givenIdKey(owner: InstanceOwner, given: string): string {
+  return JSON.stringify([
+    owner.parentTable,
+    owner.parentId,
+    owner.fieldName,
+    given,
+  ]);
+}
+
+/**
+ * `instance`'s id, made the one an earlier write of the same publish stored it under where it
+ * recorded one for the id given (`givenIds`), so this write finds that instance rather than making
+ * another. Only a field group instance's own id is read here: an `id` inside its values (a JSON
+ * field's, a repeater row's) is the content's and stays as sent.
+ */
+function withRecordedId(
+  instance: ComponentInstanceData,
+  owner: InstanceOwner
+): string | undefined {
+  const given = instance.id;
+  if (typeof given !== "string") return given ?? undefined;
+  const recorded = writeScope
+    .getStore()
+    ?.givenIds?.get(givenIdKey(owner, given));
+  if (recorded === undefined) return given;
+  instance.id = recorded;
+  return recorded;
+}
+
 function newWriteScope(
   executor: unknown,
   access: FieldGroupWriteAccess,
@@ -632,6 +687,7 @@ function newWriteScope(
     | "exact"
     | "malformedIds"
     | "sharedPartAlone"
+    | "givenIds"
     | "languageGoesWith"
   >
 ): WriteScope {
@@ -1523,6 +1579,7 @@ export class FieldGroupMutationService extends BaseService {
       exact: params.exact === true,
       malformedIds: params.malformedIds,
       sharedPartAlone: params.sharedPartAlone === true,
+      ...(params.givenIds === undefined ? {} : { givenIds: params.givenIds }),
       languageGoesWith: params.languageGoesWith !== false,
     };
     await writeScope.run(
@@ -2151,7 +2208,9 @@ export class FieldGroupMutationService extends BaseService {
       } else {
         const row = this.buildInsertRow({
           data: main,
-          id: await this.newInstanceId(tx, tableName, data.id),
+          id: await this.newInstanceId(tx, tableName, data.id, {
+            owner: { parentId, parentTable, fieldName },
+          }),
           componentFields,
           tableName,
           parentId,
@@ -2238,9 +2297,14 @@ export class FieldGroupMutationService extends BaseService {
       const incomingIds = new Set<string>();
 
       const instances = data as ComponentInstanceData[];
+      refuseRepeatedInstanceIds(instances, fieldName);
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
-        const instanceId = instance.id;
+        const instanceId = withRecordedId(instance, {
+          parentId,
+          parentTable,
+          fieldName,
+        });
         // Prepare BEFORE splitting: splitLocalizedComponent copies `main` and
         // `companion` out of the instance by value when the field group is
         // localized, so a default filled in, a relationship normalized or a
@@ -2362,9 +2426,14 @@ export class FieldGroupMutationService extends BaseService {
       const incomingIds = new Set<string>();
 
       const instances = data as ComponentInstanceData[];
+      refuseRepeatedInstanceIds(instances, fieldName);
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
-        const instanceId = instance.id;
+        const instanceId = withRecordedId(instance, {
+          parentId,
+          parentTable,
+          fieldName,
+        });
         // Prepare BEFORE splitting: splitLocalizedComponent copies `main` and
         // `companion` out of the instance by value when the field group is
         // localized, so a default filled in, a relationship normalized or a
@@ -2502,6 +2571,7 @@ export class FieldGroupMutationService extends BaseService {
     // Shared with the pre-transaction check, so the two cannot disagree about which
     // instances this payload holds.
     const instances = resolveZoneInstances(field, data);
+    refuseRepeatedInstanceIds(instances, fieldName);
 
     if (instances.length === 0 && data !== null && data !== undefined) {
       this.logger.warn("Multi-component data is not an array", { fieldName });
@@ -2561,6 +2631,7 @@ export class FieldGroupMutationService extends BaseService {
 
         const prepared = await this.prepareZoneBlock({
           field,
+          owner: { parentId, parentTable, fieldName },
           // The host write, as the write in a transaction hands it.
           write: params.write,
           instance,
@@ -2656,6 +2727,7 @@ export class FieldGroupMutationService extends BaseService {
     // Shared with the pre-transaction check, so the two cannot disagree about which
     // instances this payload holds.
     const instances = resolveZoneInstances(field, data);
+    refuseRepeatedInstanceIds(instances, fieldName);
 
     if (instances.length === 0 && data !== null && data !== undefined) {
       this.logger.warn("Multi-component data is not an array", { fieldName });
@@ -2732,6 +2804,7 @@ export class FieldGroupMutationService extends BaseService {
 
         const prepared = await this.prepareZoneBlock({
           field,
+          owner: { parentId, parentTable, fieldName },
           instance,
           componentType,
           metaCache,
@@ -3092,6 +3165,7 @@ export class FieldGroupMutationService extends BaseService {
         data: split.main,
         id: await this.newInstanceId(store, params.tableName, params.givenId, {
           replacesTheOne: params.replacesTheOne === true,
+          owner: params.parent,
         }),
         componentFields,
         tableName: params.tableName,
@@ -3126,13 +3200,43 @@ export class FieldGroupMutationService extends BaseService {
    * instance: the languages' held text there is the stored instance's, and under the id the held
    * change gave the new one each language's change would lay that text onto it. A fresh id
    * otherwise.
+   *
+   * In a publish (`givenIds`), every write keeps a given UUID by the same rule, stores an instance
+   * given any other id under a new UUID, and records the id the instance went under where it is not
+   * the given one, so each later write of the publish names the same instance (`withRecordedId`).
+   * Two documents published at the same moment, each giving the same never-stored UUID, both find
+   * it free: the second insert is refused by the table's primary key, and that publish fails and
+   * rolls back, its records with it (they live only in its memory). Nothing is lost, and publishing
+   * again stores the instance under a new id.
+   *
+   * Not for an instance put in place of the field's one stored
+   * instance, which keeps the rule above: a language's held text there is kept by field name, not
+   * by instance, so it may be the stored instance's, and recorded, every language's text would be
+   * laid on the new instance.
    */
   private async newInstanceId(
     store: Pick<TransactionContext, "selectOne">,
     tableName: string,
     given: unknown,
-    options: { replacesTheOne?: boolean } = {}
+    options: { replacesTheOne?: boolean; owner?: InstanceOwner } = {}
   ): Promise<string> {
+    const scope = writeScope.getStore();
+    const givenIds = scope?.givenIds;
+    // Any id the held change gave, a UUID or not: one that is no UUID is stored under a new one,
+    // recorded so each later write of the publish names the same instance.
+    if (
+      givenIds !== undefined &&
+      options.owner !== undefined &&
+      scope?.exact !== true &&
+      options.replacesTheOne !== true &&
+      typeof given === "string" &&
+      given !== ""
+    ) {
+      const stored = await usableGivenInstanceId(store, tableName, given);
+      if (stored !== given)
+        givenIds.set(givenIdKey(options.owner, given), stored);
+      return stored;
+    }
     const kept = keptInstanceId(given);
     if (kept === undefined) return crypto.randomUUID();
     if (writeScope.getStore()?.exact === true) return kept;
@@ -3941,6 +4045,8 @@ export class FieldGroupMutationService extends BaseService {
    */
   private async prepareZoneBlock(args: {
     field: FieldGroupFieldConfig;
+    /** The field the instance is placed in, which a publish's recorded ids are kept by. */
+    owner: InstanceOwner;
     /** The host write's context; see `SaveComponentDataParams.write`. */
     write: EntryWriteContext | NotAnEntryWrite;
     instance: ComponentInstanceData;
@@ -3962,6 +4068,7 @@ export class FieldGroupMutationService extends BaseService {
     const meta = args.metaCache.get(args.componentType);
     if (!meta) return null;
     const componentFields = meta.fields;
+    withRecordedId(args.instance, args.owner);
     nameStoredInstance(
       args.field,
       args.instance,

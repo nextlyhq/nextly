@@ -12068,6 +12068,10 @@ export class CollectionMutationService extends BaseService {
           // in: that language, or every one for a language the app no longer
           // configures.
           const translated = new Set<string>();
+          // The ids the pending changes gave new instances and the ones they
+          // were stored under, for this publish's writes alone, so every
+          // language's text lands on the one instance (`givenIds`).
+          const givenIds = new Map<string, string>();
           for (const promoted of promotions) {
             await withRuleLanguage(
               writeAsNamedLanguagesFor(
@@ -12099,6 +12103,7 @@ export class CollectionMutationService extends BaseService {
                   componentFieldData: promoted.componentFieldData,
                   componentLocale: promoted.locale ?? undefined,
                   sharedPartAlone: promoted.structuresFrom !== undefined,
+                  givenIds,
                   manyToManyData: promoted.manyToManyData,
                   caller: params,
                   // The publish's write in this language, on its transaction.
@@ -15971,6 +15976,8 @@ export class CollectionMutationService extends BaseService {
       sharedPartAlone?: boolean;
       /** See `SaveComponentDataParams.malformedIds`: `"keep"` for a version restore. */
       malformedIds?: "refuse" | "keep";
+      /** See `SaveComponentDataParams.givenIds`: a publish's writes alone. */
+      givenIds?: Map<string, string>;
       manyToManyData: Record<string, string[]>;
       /** Who the write is made as, for each instance's own field rules. */
       caller: {
@@ -15999,6 +16006,7 @@ export class CollectionMutationService extends BaseService {
         locale: args.componentLocale,
         ...(args.sharedPartAlone ? { sharedPartAlone: true } : {}),
         malformedIds: args.malformedIds,
+        ...(args.givenIds === undefined ? {} : { givenIds: args.givenIds }),
         // A component instance is validated by its own pass inside the
         // field-group service, so the request has to travel with it for a
         // field rule nested in a field group to see the same `user` a

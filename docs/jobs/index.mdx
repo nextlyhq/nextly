@@ -49,8 +49,13 @@ export default defineConfig({
 
 ## Retries and backoff
 
-A failed job is retried with exponential backoff, starting at **1 second** and capped at
-**1 hour**, with jitter so a batch of simultaneous failures does not retry in lockstep.
+A failed job is retried with exponential backoff, starting at **30 seconds** and capped at
+**1 hour**, with jitter so a batch of simultaneous failures does not retry in lockstep: each
+wait is half the doubled delay plus a random part of the other half. With the default of
+**5 attempts**, the four waits are 15–30 seconds, 30–60 seconds, 1–2 minutes and 2–4 minutes,
+so a job gives up after 3.75 to 7.5 minutes of waiting, long enough to ride out a restart or a
+short outage. On a scheduler that calls the jobs route every minute, a wait shorter than a
+minute runs on the next call.
 
 `attemptCount` counts the attempt that just failed, so a job with a budget of three
 attempts gives up when the third fails — not after a fourth. That boundary is the usual
@@ -75,7 +80,63 @@ declare function findReport(id: unknown): Promise<object | null>;
 ```
 
 The job shows as **Failed** with that code, and the failed-job alert goes out once. Only the code
-is kept, so log anything else an operator needs. Every other error is still retried.
+is kept, so log anything else an operator needs. Every other error is still retried. A job that
+keeps trying (below) goes straight to **Stuck** instead, since ending it would only have the
+next pass queue it again.
+
+### A job type's own retry policy
+
+Each setting under `retry` is optional, and the defaults are as above:
+
+```ts
+import { defineJob } from "nextly";
+
+export const syncInventory = defineJob({
+  slug: "sync-inventory",
+  retry: {
+    maxAttempts: 8, // 1 to 25; 5 by default
+    baseMs: 60_000, // the first wait, doubled after; at least 1000 (one second), 30 s by default
+    capMs: 30 * 60_000, // the longest wait; at least baseMs, at most a day, 1 hour by default
+    whenExhausted: "keepTrying", // "fail" or "keepTrying"; see below
+    keepTryingEveryMs: 15 * 60_000, // 5 minutes to a day; 1 hour by default
+  },
+  handler: async () => {},
+});
+```
+
+`defineJob` refuses a value outside its bounds when the job type is defined, with a message
+naming the setting, so a mistake shows when your app starts rather than on a scheduler tick.
+
+### Recurring work that keeps failing: Stuck
+
+What happens once a job runs out of attempts is `whenExhausted`:
+
+- `"fail"` (the default for a job someone queued): it ends as **Failed** and waits for a person
+  to retry or discard it. Each failure for good is reported.
+- `"keepTrying"` (the default for a recurring sweep, `sweep: true`, and for the job a plugin
+  schedule runs): it becomes **Stuck**. It stays queued, as the same row under the same dedupe
+  key, so the next pass does not queue a fresh copy with a fresh set of attempts. It is tried
+  again about once an hour (`keepTryingEveryMs`, give or take a tenth), so it heals itself once
+  the cause clears.
+
+A Stuck job is reported **once**, when it becomes Stuck. After that it is reported again only
+when its error changes, at most once a day, or when it fails after a person's **Retry now**.
+"The same error" means the same job type, the same error code and the same first line of the
+message once ids, numbers, dates and quoted values are taken out, so a message that names a
+different entry each time is still one error. A success clears **Stuck** and closes its alert.
+
+While the job a plugin schedule last queued is still failing (retrying, or Stuck), each new
+window is recorded without a job, so a schedule that keeps failing is one Stuck job rather than
+one more failing job, and one more alert, per window.
+
+A sweep run on demand (`runSweepNow`, which a plugin may call after its own writes) does not
+run a Stuck sweep early: it finds the Stuck row, queues nothing and runs nothing, and the next
+hourly try, or a person's Retry now, runs it.
+
+A job whose type no running instance knows, such as one queued by a newer version during a
+rolling deploy, or whose job type was removed while rows were queued, is tried again every
+10 minutes and never charged an attempt. Still unknown the next time, it becomes **Stuck**
+and is reported once.
 
 The failed-job alert, and the alert raised when scheduled work stops, are system alerts: they reach
 only people who hold **Receive system alerts** and may manage background jobs, which by default is
@@ -457,8 +518,8 @@ Retry is refused, with the reason, when:
   earlier Retry already queued again, and that has not finished since, answers with the job
   as it is and changes nothing, so a client that lost a response can send the Retry again;
 - the user it runs as has been deleted or deactivated, since it would only fail again;
-- it is one of the site's recurring sweeps, which run automatically on every pass, so the
-  next pass queues one anyway;
+- it is one of the site's recurring sweeps that is not Stuck, which run automatically on every
+  pass, so the next pass queues one anyway;
 - a newer run of the same work is already queued: the job was queued with a dedupe key, and
   another job holding that key is still waiting or running.
 
@@ -471,15 +532,26 @@ queues it without one: it is not reported as a duplicate of work queued under th
 and both can run. Before retrying such a job, check the jobs list for a newer run of the same
 work, and cancel the old job instead if there is one.
 
+### Retry now, on a Stuck job
+
+Retry on a **Stuck** job is **Retry now**: the same job is made due at once and runs on the
+next pass, keeping its attempts and its dedupe key. If it fails, you get an alert again even
+when the error is the same; if it succeeds, it is no longer Stuck. It is offered on a Stuck
+sweep too, since the Stuck row is the sweep's one queued copy. Retry now is refused while a
+runner is trying the job at that moment (`running`). A Retry now of a job its slow schedule
+has already made due still counts: a failure of that try is reported. A second Retry now
+before the pass runs it changes nothing.
+
 ### What Cancel does
 
-| The job is                                                                           | Cancel                                                                                                                                                                                                     |
-| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Waiting, or retrying after a failed attempt                                          | Ends it as **Cancelled**. It never runs                                                                                                                                                                    |
-| Running                                                                              | Starts no further attempt. The attempt running now finishes: if it succeeds, the job is **Succeeded**; if it fails, the job ends as **Cancelled** instead of being retried. The handler is not interrupted |
-| Failed                                                                               | Ends it as **Cancelled**, which closes its failure alert                                                                                                                                                   |
-| A recurring sweep (releases, webhooks, email, plugin events, retention and the like) | Refused: it runs automatically on every pass, so the next pass would queue it again                                                                                                                        |
-| Succeeded                                                                            | Refused: there is nothing left to cancel                                                                                                                                                                   |
+| The job is                                                                                         | Cancel                                                                                                                                                                                                     |
+| -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Waiting, or retrying after a failed attempt                                                        | Ends it as **Cancelled**. It never runs                                                                                                                                                                    |
+| Running                                                                                            | Starts no further attempt. The attempt running now finishes: if it succeeds, the job is **Succeeded**; if it fails, the job ends as **Cancelled** instead of being retried. The handler is not interrupted |
+| Failed                                                                                             | Ends it as **Cancelled**, which closes its failure alert. The jobs screen calls this **Discard**                                                                                                           |
+| Stuck, and not a sweep                                                                             | Ends it as **Cancelled**, which closes its alert. The jobs screen calls this **Discard**                                                                                                                   |
+| A recurring sweep (releases, webhooks, email, plugin events, retention and the like), Stuck or not | Refused: it runs automatically on every pass, so the next pass would queue it again. Use Retry now on a Stuck one                                                                                          |
+| Succeeded                                                                                          | Refused: there is nothing left to cancel                                                                                                                                                                   |
 
 A cancelled job is kept, with its last error, and pruned on the same window as finished
 jobs. Nothing moves a job out of **Cancelled**.
@@ -494,13 +566,20 @@ as the first did.
 
 ### On the Background Jobs screen
 
-In **Settings › Background Jobs**, each job's row has a **…** menu: **Retry** on a failed
-job, and **Cancel…** on a job that is waiting, retrying, running or failed. There is no
-separate page for a job. A recurring sweep's row has no menu, and says "Runs automatically,
-every round". A running job whose cancel is already requested has no menu either.
+In **Settings › Background Jobs**, each job's row has a **…** menu: **Retry** and
+**Discard…** on a failed job, **Retry now** and **Discard…** on a Stuck one, and **Cancel…**
+on a job that is waiting, retrying or running. Discard and Cancel are the same request (the
+API's `cancel`), named for what it does: Discard drops a job that already stopped working.
+There is no separate page for a job. A recurring sweep's row has no menu unless it is Stuck,
+when it offers **Retry now** alone, and otherwise says "Runs automatically, every round". A
+running job whose cancel is already requested has no menu either.
 
-Cancel asks once before it does anything, in one line that says what it does for that job's
-status. Retry doesn't ask, since a failed job only runs again.
+Discard and Cancel ask once before they do anything, in one line that says what they do for
+that job's status ("Discard this job? It won't run again…"). Retry and Retry now don't ask.
+
+A **Stuck** job shows a red **Stuck** badge, and the **Status** filter has a **Stuck** choice;
+the alert for a Stuck job links there. When any job is Stuck, a notice above the list names
+it and quotes its last error.
 
 Under the job's name, a row says who last retried or cancelled it and when, such as "Retried
 by Ada Lovelace · 2 minutes ago" or "Cancel requested by Ada Lovelace · just now · no further
@@ -525,7 +604,8 @@ is `JobActionRefusalReason`):
 
 | `reason`          | Refused because                                                                                  |
 | ----------------- | ------------------------------------------------------------------------------------------------ |
-| `sweep`           | the job is one of the site's recurring sweeps (Retry or Cancel)                                  |
+| `sweep`           | the job is one of the site's recurring sweeps (Cancel, or Retry of one that isn't Stuck)         |
+| `running`         | Retry now of a Stuck job a runner is trying at that moment                                       |
 | `not-failed`      | Retry of a job that is not failed                                                                |
 | `run-as-inactive` | Retry of a job whose run-as user is deactivated                                                  |
 | `run-as-missing`  | Retry of a job whose run-as user no longer exists                                                |
