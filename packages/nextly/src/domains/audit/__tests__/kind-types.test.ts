@@ -13,6 +13,7 @@ import { describe, expect, it } from "vitest";
 import { OPERATION_RUN_ACTIVITY_COLLECTION } from "../../../operations/run/activity";
 import { AI_ACCESS_ACTIVITY_COLLECTION } from "../../command-door/ai-access-activity";
 import { EMAIL_DELIVERY_ACTIVITY_COLLECTION } from "../../email/address-search-activity";
+import { PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION } from "../../email/plugin-super-admin-email";
 import { EMAIL_PROVIDER_ACTIVITY_COLLECTION } from "../../email/provider-activity";
 import { EMAIL_TEMPLATE_ACTIVITY_COLLECTION } from "../../email/template-activity";
 import { PLUGIN_SETTINGS_ACTIVITY_COLLECTION } from "../../plugins/settings-activity";
@@ -142,6 +143,7 @@ describe("the lists read from the declarations", () => {
       BACKGROUND_JOB_ACTIVITY_COLLECTION,
       OPERATION_RUN_ACTIVITY_COLLECTION,
       AI_ACCESS_ACTIVITY_COLLECTION,
+      PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION,
     ]);
     expect([...SETTINGS_ACTIVITY_NAMESPACES].sort()).toEqual(
       [...writers].sort()

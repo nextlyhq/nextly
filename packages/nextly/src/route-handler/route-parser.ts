@@ -652,6 +652,23 @@ export function parseRestRoute(
     return { service: "aiAccess", operation, method, routeParams };
   }
 
+  // The emails plugins may send the site's owners, for Settings (@experimental). Only the bare
+  // path, as for the AI access setting; named whatever the verb, so the handler answers a verb it
+  // does not serve as not allowed.
+  if (resource === "plugin-super-admin-emails" && id === undefined) {
+    const method =
+      httpMethod === "GET"
+        ? "getPluginSuperAdminEmails"
+        : "updatePluginSuperAdminEmail";
+    const operation = httpMethod === "GET" ? "list" : "update";
+    return {
+      service: "pluginSuperAdminEmails",
+      operation,
+      method,
+      routeParams,
+    };
+  }
+
   // The usage data notice for the person asking (@experimental): `/notice` reads it and
   // `/notice/dismiss` keeps their dismissal. Named by path, whatever the verb, so the handler
   // answers a verb it does not serve as not allowed; any other tail is an unknown route.

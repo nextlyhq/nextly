@@ -1728,6 +1728,37 @@ export {
 } from "nextly";
 
 /**
+ * @experimental `defineSuperAdminEmail(declaration)` — declare one email the
+ * plugin may send the site's owners (its super admins), and list it in
+ * `contributes.superAdminEmails`: its `event`, what happened (`label`), why
+ * owners must know (`why`) and how many may go in 24 hours (`perDay`, 1 to 3).
+ * Declaring one is what creates `ctx.notify` (`PluginNotifyApi`), whose
+ * `superAdmins` takes the declaration as its `event` (a bare event name does
+ * not compile; a declaration left out of `contributes.superAdminEmails` is
+ * refused when sent, as `invalid: undeclared-event`), with a plain-text
+ * `subject` and `body`, an
+ * optional `dedupeKey` and an optional `adminPath` (`SuperAdminEmailInput`).
+ * Core sends it to the owners only, in production only, never while the site
+ * is held; at most `perDay` per event and 5 per plugin in 24 hours; prefixed
+ * with the plugin's label; with no link but core's own admin link; and with
+ * one Activity log row per email. It never throws: every outcome is a
+ * `SuperAdminEmailResult`, `SuperAdminEmailSkipReason` and
+ * `SuperAdminEmailProblem` naming why nothing went. Owners can turn each
+ * event off through `/api/plugin-super-admin-emails`; its Settings screen
+ * follows in a later release. Held experimental until a first-party plugin uses it
+ * in production (see STABILITY.md).
+ */
+export {
+  defineSuperAdminEmail,
+  type PluginNotifyApi,
+  type SuperAdminEmailDeclaration,
+  type SuperAdminEmailInput,
+  type SuperAdminEmailProblem,
+  type SuperAdminEmailResult,
+  type SuperAdminEmailSkipReason,
+} from "nextly";
+
+/**
  * Event bus (D8/D51) — `ctx.events` surface + types. A plugin's `ctx.events`
  * is `PluginEvents`: the bus's methods, with an `emit` that waits for the
  * work that emitted it to commit (`PluginEmitOptions` names its transaction).

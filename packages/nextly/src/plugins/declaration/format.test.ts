@@ -610,6 +610,34 @@ describe("that the plugin sends email", () => {
   });
 });
 
+describe("the emails the plugin may send the site's owners", () => {
+  const email = {
+    event: "providers-changed",
+    label: "AI providers changed",
+    why: "Content may go to a new provider.",
+  };
+
+  it("is read in format 1 under access, and a declaration without it is read as before", () => {
+    expect(read({ access: { superAdminEmails: [email] } })).toEqual({
+      kind: "declared",
+      declaration: { ...BASE, access: { superAdminEmails: [email] } },
+    });
+  });
+
+  it.each<[string, unknown]>([
+    ["an event with capitals", [{ ...email, event: "Changed" }]],
+    ["no reason", [{ event: "e", label: "L" }]],
+    ["an empty label", [{ ...email, label: " " }]],
+    ["an event twice", [email, email]],
+    [
+      "six of them",
+      Array.from({ length: 6 }, (_, at) => ({ ...email, event: `e-${at}` })),
+    ],
+  ])("refuses %s", (_name, superAdminEmails) => {
+    expect(read({ access: { superAdminEmails } }).kind).toBe("invalid");
+  });
+});
+
 describe("where the plugin shows in the admin", () => {
   /**
    * Added after format 1 as an optional key, so it keeps the format: a
