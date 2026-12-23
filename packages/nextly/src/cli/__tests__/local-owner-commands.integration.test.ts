@@ -26,6 +26,7 @@ import { defineCollection, text } from "../../config";
 import { createAdapter } from "../../database/factory";
 import { ensureI18nArchive } from "../../domains/i18n/migration/ensure-archive";
 import { companionHasColumn } from "../../domains/i18n/runtime/companion-io";
+import { ACCEPT_DATA_LOSS_ENV } from "../../domains/schema/migrate/data-loss-consent";
 import { buildEnvelope } from "../../domains/webhooks/envelope";
 import { recordEvent } from "../../domains/webhooks/record-event";
 import { defineWorkflow } from "../../domains/workflows/define-workflow";
@@ -185,6 +186,7 @@ let t: TestNextly | undefined;
 let home = "";
 let previousUrl: string | undefined;
 let previousDialect: string | undefined;
+let previousConsent: string | undefined;
 
 beforeEach(() => {
   terminal.present = false;
@@ -193,6 +195,11 @@ beforeEach(() => {
   record.folder = join(home, "settings", "local-owners");
   previousUrl = process.env.DATABASE_URL;
   previousDialect = process.env.DB_DIALECT;
+  // `db:sync --accept-data-loss` hands its consent on as NEXTLY_ACCEPT_DATA_LOSS for the rest of
+  // the process, which in a shell ends with the command. Each test here is a run of its own, so
+  // neither a consent an earlier test gave nor one set where the tests were started covers it.
+  previousConsent = process.env[ACCEPT_DATA_LOSS_ENV];
+  delete process.env[ACCEPT_DATA_LOSS_ENV];
 });
 
 afterEach(async () => {
@@ -203,6 +210,8 @@ afterEach(async () => {
   else process.env.DATABASE_URL = previousUrl;
   if (previousDialect === undefined) delete process.env.DB_DIALECT;
   else process.env.DB_DIALECT = previousDialect;
+  if (previousConsent === undefined) delete process.env[ACCEPT_DATA_LOSS_ENV];
+  else process.env[ACCEPT_DATA_LOSS_ENV] = previousConsent;
   _resetEnvCache();
   rmSync(home, { recursive: true, force: true });
 });
