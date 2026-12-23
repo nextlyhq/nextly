@@ -47,6 +47,8 @@ const MAKER = "discard-maker";
 const FRENCH_PUBLISHER = "discard-french-publisher";
 /** Holds update and publish, under a rule passing a publish of English alone. */
 const ENGLISH_PUBLISHER = "discard-english-publisher";
+/** May read the documents, and neither update nor publish them. */
+const READER = "discard-reader";
 
 /**
  * The publish rule: for the French publisher, where every language the publish involves is French;
@@ -82,8 +84,9 @@ describeEachDialect("discarding the shared changes", dialect => {
     let by: Awaited<ReturnType<typeof documentRequests>>;
     let french: Awaited<ReturnType<typeof documentRequests>>;
     let english: Awaited<ReturnType<typeof documentRequests>>;
+    let reader: Awaited<ReturnType<typeof documentRequests>>;
     let singles = 0;
-    const SINGLES = 8;
+    const SINGLES = 11;
 
     const shape = {
       localized: true,
@@ -201,6 +204,7 @@ describeEachDialect("discarding the shared changes", dialect => {
         "discard_guarded_home",
         ...Array.from({ length: SINGLES }, (_, n) => `discard_home_${n + 1}`),
       ];
+      await userWhoMay(t, READER, "read", slugs);
       for (const publisher of [FRENCH_PUBLISHER, ENGLISH_PUBLISHER]) {
         await userWhoMay(t, publisher, "read", slugs);
         for (const action of ["update", "publish"]) {
@@ -213,6 +217,7 @@ describeEachDialect("discarding the shared changes", dialect => {
       by = await documentRequests(t, MAKER);
       french = await documentRequests(t, FRENCH_PUBLISHER);
       english = await documentRequests(t, ENGLISH_PUBLISHER);
+      reader = await documentRequests(t, READER);
     });
 
     afterAll(async () => {
@@ -502,6 +507,92 @@ describeEachDialect("discarding the shared changes", dialect => {
           englishAlone.status,
           JSON.stringify(englishAlone.json)
         ).toBeGreaterThanOrEqual(400);
+      }
+    );
+
+    // Broken by authorizing the discard as a read: it rewrites pending work, so it asks for the
+    // update a save of that work asks for.
+    it.each(HOLDERS)(
+      "refuses a discard on %s to one who may not update it, and changes nothing",
+      async what => {
+        const path = await liveInBoth(what);
+        await by.ok(by.save(path, "fr", { title: "deux", sharedFlag: "held" }));
+        const refused = await discard(reader, path);
+        expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+        expect(await frenchDraft(path)).toMatchObject({
+          title: "deux",
+          sharedFlag: "held",
+        });
+      }
+    );
+
+    // A shared change saved from English. Kept by part it waits in the one shared draft every
+    // language shares, so French's discard takes it out too (as the editor's confirmation says),
+    // and English's own text stays. Kept whole it waits in English's own pending change, which
+    // French's discard never touches.
+    it.each(HOLDERS)(
+      "on %s, discards a shared change saved from English only where it waits in the shared part",
+      async what => {
+        const path = await liveInBoth(what);
+        await by.ok(
+          by.save(path, "en", { title: "one, held", sharedFlag: "from en" })
+        );
+        await by.ok(by.save(path, "fr", { title: "deux" }));
+        const discarded = await discard(french, path);
+        expect(discarded.status, JSON.stringify(discarded.json)).toBe(200);
+        expect(discarded.doc).toMatchObject({
+          discarded: perLanguageStorage ? ["sharedFlag"] : [],
+          kept: [],
+        });
+        expect(await by.read(path, "en", "&status=all&draft=1")).toMatchObject({
+          title: "one, held",
+          sharedFlag: perLanguageStorage ? "live" : "from en",
+        });
+        expect(await frenchDraft(path)).toMatchObject({
+          title: "deux",
+          sharedFlag: "live",
+        });
+        expect(await by.read(path, "en")).toMatchObject({
+          title: "one",
+          sharedFlag: "live",
+        });
+      }
+    );
+
+    // Broken by laying the live list back whole, or by rewriting another language's draft: the
+    // text English holds on a row stays English's while French's discard puts the row back.
+    it.each(HOLDERS)(
+      "keeps the text English holds on %s's list row when French's discard puts the list back",
+      async what => {
+        const path = await liveInBoth(what);
+        const [row] = (await by.read(path, "en")).lines as Doc[];
+        await by.ok(
+          by.save(path, "en", {
+            lines: [{ id: row?.id, caption: "line en, held", tone: "calm" }],
+          })
+        );
+        await by.ok(
+          by.save(path, "fr", {
+            lines: [{ id: row?.id, caption: "ligne fr, held", tone: "loud" }],
+          })
+        );
+        const discarded = await discard(french, path);
+        expect(discarded.status, JSON.stringify(discarded.json)).toBe(200);
+        expect(discarded.doc).toMatchObject({ discarded: ["lines"] });
+        const enLines = (await by.read(path, "en", "&status=all&draft=1"))
+          .lines as Doc[];
+        expect(enLines).toHaveLength(1);
+        expect(enLines[0]).toMatchObject({
+          id: row?.id,
+          caption: "line en, held",
+          tone: "calm",
+        });
+        const frLines = (await frenchDraft(path)).lines as Doc[];
+        expect(frLines[0]).toMatchObject({
+          id: row?.id,
+          caption: "ligne fr, held",
+          tone: "calm",
+        });
       }
     );
 
