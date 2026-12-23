@@ -280,6 +280,46 @@ describe("assignRepeaterRowIds", () => {
     );
   });
 
+  it("refuses a new id holding a control character, and keeps a stored one", () => {
+    for (const id of [
+      "a\u0000a",
+      "tab\there",
+      "bell\u0007",
+      "del\u007F",
+      "c1\u0085",
+    ]) {
+      expect(() =>
+        assignRepeaterRowIds(
+          { lines: [{ id, label: "x" }] },
+          { lines: [{ id: "other", label: "x" }] },
+          LINES,
+          NO_FIELD_GROUPS,
+          { newId: counter() }
+        )
+      ).toThrow(
+        expect.objectContaining({
+          publicData: {
+            errors: [
+              expect.objectContaining({
+                code: "ROW_ID_INVALID",
+                path: "lines[0]",
+              }),
+            ],
+          },
+        })
+      );
+      const kept = { lines: [{ id, label: "edited" }] };
+      assignRepeaterRowIds(
+        kept,
+        { lines: [{ id, label: "x" }] },
+        LINES,
+        NO_FIELD_GROUPS,
+        { newId: counter() }
+      );
+      expect(rowsOf(kept)[0]?.id).toBe(id);
+    }
+  });
+
   it("keeps every such id on a restore or a field rewrite", () => {
     const data = { lines: [{ id: "\ud800x", label: "x" }] };
     assignRepeaterRowIds(data, undefined, LINES, NO_FIELD_GROUPS, {

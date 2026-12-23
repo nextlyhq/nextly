@@ -50,11 +50,17 @@ const HALF_PAIR =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /**
- * Whether a row id holds half of a surrogate pair: no text encoding keeps it. Asked of the rows a
- * write gives ids (`assignRepeaterRowIds`), which refuses one its writer introduced rather than
- * give the row another id behind its sender's back, which a later resend of it would double.
+ * Whether a row id holds a control character (C0, DEL or C1), which some stores refuse in a JSON
+ * value and which makes an id unreadable, or half of a surrogate pair, which no text encoding
+ * keeps. Asked of the rows a write gives ids (`assignRepeaterRowIds`), which refuses one its writer
+ * introduced rather than give the row another id behind its sender's back, which a later resend of
+ * it would double.
  */
 export function isMalformedRowId(id: string): boolean {
+  for (let index = 0; index < id.length; index += 1) {
+    const code = id.charCodeAt(index);
+    if (code <= 0x1f || (code >= 0x7f && code <= 0x9f)) return true;
+  }
   return HALF_PAIR.test(id);
 }
 
@@ -103,7 +109,17 @@ function storedClaims(
     indices.push(index);
     byKey.set(key, indices);
   }
-  return key => (key === undefined ? undefined : byKey.get(key)?.shift());
+  // A cursor per key rather than taking the first index off its list, which would move the rest
+  // and make a list of many repeats of one id quadratic.
+  const claimed = new Map<string, number>();
+  return key => {
+    if (key === undefined) return undefined;
+    const indices = byKey.get(key);
+    if (indices === undefined) return undefined;
+    const next = claimed.get(key) ?? 0;
+    claimed.set(key, next + 1);
+    return indices[next];
+  };
 }
 
 /**
