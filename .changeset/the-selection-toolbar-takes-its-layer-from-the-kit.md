@@ -32,3 +32,5 @@
 `@nextlyhq/ui` exports `DismissableLayer` (`@experimental`): a layer that closes on Escape or a press outside it, stacked with the kit's popovers, menus and dialogs. The admin's rich-text selection toolbar now takes it from `@nextlyhq/ui` rather than depending on `@radix-ui/react-dismissable-layer` itself, so the app installs one copy of the layer stack, at the range `@nextlyhq/ui` declares.
 
 The plugin catalogue describes the AI plugin as its package does again: its provider option, the email its site owners get when the config changes providers, and its instructions collection. The rich-text toolbar's image button says Add image, as the Add menu beside it does.
+
+The ESLint plugin's record of the SDK's surface includes the plugin email to site owners (`notify`, `defineSuperAdminEmail` and their types), so its stability rule knows them.
