@@ -152,11 +152,8 @@ function peopleIds(req: Request): string[] {
   return ids;
 }
 
-/** Collections are listed this many at a time, until the registry has no more. */
-const COLLECTIONS_PER_READ = 100;
-
-/** At most this many Singles are listed: far more than a site declares. */
-const MOST_SINGLES = 500;
+/** Collections and Singles are listed this many at a time, until the registry has no more. */
+const TYPES_PER_READ = 100;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -206,7 +203,7 @@ async function collectionViews(
   const views: ContentTypeView[] = [];
   for (let page = 1; ; page += 1) {
     const listed = await ctx.services.collections.listCollections(
-      { page, limit: COLLECTIONS_PER_READ, sortBy: "slug", sortOrder: "asc" },
+      { page, limit: TYPES_PER_READ, sortBy: "slug", sortOrder: "asc" },
       {}
     );
     const data: unknown[] = Array.isArray(listed.data) ? listed.data : [];
@@ -218,21 +215,32 @@ async function collectionViews(
   }
 }
 
-/** The site's Singles with their top-level fields' names, the package's own left out. */
+/**
+ * The site's Singles with their top-level fields' names, the package's own
+ * left out. Read a page at a time until the registry's total is reached, and
+ * stopped on an empty page too, so it can't loop.
+ */
 async function singleViews(
   ctx: PluginRouteContext
 ): Promise<ContentTypeView[]> {
-  const singles = await ctx.services.singles.list({ limit: MOST_SINGLES });
-  return singles.data
-    .filter(single => single.source !== `plugin:${AI_PLUGIN_NAME}`)
-    .map(
-      (single): ContentTypeView => ({
+  const views: ContentTypeView[] = [];
+  for (let offset = 0; ; ) {
+    const listed = await ctx.services.singles.list({
+      limit: TYPES_PER_READ,
+      offset,
+    });
+    for (const single of listed.data) {
+      if (single.source === `plugin:${AI_PLUGIN_NAME}`) continue;
+      views.push({
         slug: single.slug,
         label: nonEmpty(single.label) ?? single.slug,
         kind: "single",
         fields: fieldNamesOf(single.fields),
-      })
-    );
+      });
+    }
+    offset += listed.data.length;
+    if (listed.data.length === 0 || offset >= listed.total) return views;
+  }
 }
 
 /** The site's collections, then its Singles, as the Instructions page's pickers offer them. */

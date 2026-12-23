@@ -238,7 +238,14 @@ function contentContext(
         },
       },
       singles: {
-        list: () => Promise.resolve({ data: singles, total: singles.length }),
+        // The registry's own paging: `limit` from `offset`, with the total.
+        list: ({ limit, offset }: { limit: number; offset: number }) => {
+          asked.push({ singles: { limit, offset } });
+          return Promise.resolve({
+            data: singles.slice(offset, offset + limit),
+            total: singles.length,
+          });
+        },
       },
     },
   } as unknown as PluginRouteContext;
@@ -296,8 +303,30 @@ describe("GET /admin-view/content", () => {
       },
     ]);
     // Configuration, read as no one in particular, one page at a time.
-    expect(asked).toHaveLength(2);
+    expect(asked.filter(each => "page" in (each as object))).toHaveLength(2);
     expect(asked[0]).toMatchObject({ page: 1, context: {} });
+  });
+
+  it("lists every Single, page after page, up to the registry's total", async () => {
+    const singles = Array.from({ length: 150 }, (_, index) => ({
+      slug: `single-${String(index).padStart(3, "0")}`,
+      label: `Single ${String(index)}`,
+      source: "code",
+      fields: [],
+    }));
+    const asked: unknown[] = [];
+    const view = await answer<ContentView>(
+      "/admin-view/content",
+      "http://site.test/x",
+      contentContext([[]], singles, asked)
+    );
+    expect(view.types.map(type => type.slug)).toEqual(
+      singles.map(single => single.slug)
+    );
+    expect(asked.filter(each => "singles" in (each as object))).toEqual([
+      { singles: { limit: 100, offset: 0 } },
+      { singles: { limit: 100, offset: 100 } },
+    ]);
   });
 
   it("leaves out the package's own collections and Singles, which hold its settings", async () => {
