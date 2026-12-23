@@ -104,10 +104,12 @@ export function assignRepeaterRowIds(
 }
 
 /**
- * {@link RowIdOptions.malformedIds} for a write restoring the version `sourceVersionNo`, or none
- * (`null` or `undefined`): a restore writes what a version holds, and keeps every row id in it.
+ * How a write treats the rows it carries, by whether it restores the version `sourceVersionNo` or
+ * none (`null` or `undefined`): a restore writes what a version holds, so it keeps every row id in
+ * it (`malformedIds`) and rows without ids beside the stored ones (`keepDeniedAtStored`'s
+ * `idlessCopies`), `"keep"`; any other write `"refuse"`s both.
  */
-export function malformedIdsOf(
+export function restorePolicyOf(
   sourceVersionNo: number | null | undefined
 ): "refuse" | "keep" {
   return sourceVersionNo === undefined || sourceVersionNo === null

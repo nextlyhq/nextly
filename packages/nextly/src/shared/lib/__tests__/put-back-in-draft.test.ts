@@ -25,7 +25,11 @@ async function heldOver(live: Row[], pending: Row[], sent: Row[]) {
     stored: { rows: live },
     applyRules,
   });
-  const { paths, values } = storedProvenance(first.kept, first.permitted);
+  const { paths, values } = storedProvenance(
+    first.kept,
+    first.permitted,
+    first.restoredRows
+  );
   const draft = {
     rows: (first.kept.rows as Row[]).map((row, at) => ({
       ...row,

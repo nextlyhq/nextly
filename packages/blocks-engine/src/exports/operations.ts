@@ -160,6 +160,12 @@ export {
   type RichTextValue,
 } from "../rich-text";
 export { isFollowedLink } from "../rich-text-link";
+// The video-id rule the format entry carries too: which ids a provider plays.
+export {
+  isVideoId,
+  isVimeoVideoId,
+  isYouTubeVideoId,
+} from "../rich-text-video";
 
 /**
  * Emitting a page's breakpoints for a surface that is not the published page.
