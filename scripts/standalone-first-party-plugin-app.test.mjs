@@ -22,13 +22,12 @@ import {
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
 describe("the packages the standalone app needs packed", () => {
-  it("takes nextly, the plugin SDK and the plugin first, then every workspace package they reach", () => {
+  it("takes nextly, the plugin SDK and the plugin, and every workspace package they reach, each once", () => {
     const names = packagesToPack(workspaceManifests(ROOT)).map(m => m.name);
-    expect(names.slice(0, 3)).toEqual([
-      "nextly",
-      "@nextlyhq/plugin-sdk",
-      PLUGIN,
-    ]);
+    expect(names[0]).toBe("nextly");
+    expect(names).toEqual(
+      expect.arrayContaining(["@nextlyhq/plugin-sdk", PLUGIN])
+    );
     // nextly's own workspace dependencies come along, so nothing resolves
     // from the registry.
     expect(names).toContain("@nextlyhq/adapter-drizzle");

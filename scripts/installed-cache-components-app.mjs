@@ -66,8 +66,8 @@ export const PRERENDER_REFUSALS = [
 /**
  * The packages named in `roots` and every workspace package they depend on,
  * directly or through another: what an install outside the workspace cannot
- * resolve, and so must come from a pack, the roots first in the order given.
- * Peers are left out.
+ * resolve, and so must come from a pack, each once, in the order a walk from
+ * each root in turn reaches it. Peers are left out.
  *
  * @param {ReturnType<typeof workspaceManifests>} manifests
  * @param {readonly string[]} roots

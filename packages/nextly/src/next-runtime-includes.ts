@@ -167,6 +167,12 @@ const DATABASE_TRACING_INCLUDES = [
   // pool-attaching files from the adapter's own resolution. A glob here would
   // copy the whole package into every function, and gave an app that is not
   // wrapped in `withNextly` nothing (scripts/adapter-vercel-trace-app.mjs).
+  // Each installed `@nextlyhq/` package's manifest, and nothing else of it: a
+  // build bundles a first-party plugin's code, so core tells it is one of
+  // Nextly's own from this file, which no trace otherwise copies, and a
+  // deployment without it names the plugin "a plugin" in its owners' emails
+  // (scripts/standalone-first-party-plugin-app.mjs).
+  "./node_modules/@nextlyhq/*/package.json",
 ];
 
 /**
