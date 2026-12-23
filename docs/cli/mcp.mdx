@@ -48,9 +48,11 @@ Against a database on this machine, the server acts as the project's local owner
 
 - it is held to that person's permissions, so a call the person may not make is refused, naming the permission;
 - it follows the command line's approval rules on this machine, so a write runs without asking; only on a database stamped as production does a critical run, or one that removes data for good, need a person's leave, which the server can't give, so it is refused;
-- each run that changes something is recorded in the Activity log as an agent's action for the person, on their own machine: the agent's name, as the coding tool names itself when it connects, and the connection's session.
+- each run that changes something is recorded in the Activity log as an agent's action for the person, on their own machine: the agent's name, as the coding tool names itself when it connects, and the connection's session. That name is the coding tool's own label, not a verified identity: it tells sessions apart and decides nothing.
 
-The server keeps one connection to the database open while the coding tool is connected, and closes it when the tool closes its end.
+The person is checked again on every call: once they are deactivated or deleted, every call from then on is refused with [`LOCAL_OWNER_GONE`](/docs/cli/errors/local-owner-gone) until you choose an active person and restart the coding tool.
+
+The server keeps one connection to the database open while the coding tool is connected, and closes it when the tool closes its end. The site starts on it as the database stores it: starting the server never syncs your configuration into the database or runs migrations, so a coding tool started from another worktree of the project doesn't push that worktree's configuration into a database the worktrees share. `nextly migrate` and `next dev` still do that.
 
 ### Before the first administrator
 

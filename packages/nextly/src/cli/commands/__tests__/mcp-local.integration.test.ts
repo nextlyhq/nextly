@@ -6,12 +6,16 @@
  * booted on the command's own connection, and the Activity log.
  *
  * - with an administrator: the server is handed the chosen person as its caller, not setup-only,
- *   core's one answer about AI, and the site's operation list with each tool name; a draft write
- *   through the source runs without asking, changes the database, and writes one operation-run row
- *   naming the person, the local door, the agent (as the coding tool named itself) and the
- *   session; a read writes no row;
+ *   core's one answer about AI, and the site's operation list with each tool name; the site starts
+ *   plan-only, as stored, with no schema sync or migration of its own; a draft write through the
+ *   source runs without asking, changes the database, and writes one operation-run row naming the
+ *   person, the local door, the agent (as the coding tool named itself) and the session; a read
+ *   writes no row;
  * - an editor without the create permission: the same write is refused by the run path, naming
- *   the permission, and nothing changes;
+ *   the permission, and nothing changes, even when the package hands back a forged caller who
+ *   holds everything: the source runs as the person core settled, whatever it is handed;
+ * - the person deactivated while the coding tool is connected: every call after it is refused as
+ *   the person gone, and nothing changes;
  * - no administrator yet: the server is setup-only, its caller no one, told how to create the
  *   first administrator, and the person is told the same on standard error; core hands over no
  *   operation but the setup tool's, and its source refuses a write asked for by ID anyway;
@@ -19,7 +23,9 @@
  *   only what the server writes.
  *
  * What separates a correct loader from a plausible broken one: a caller taken from anywhere but
- * the gate (the run acts as someone else, or the editor's write goes ahead); runs outside the run
+ * the gate (the run acts as someone else, or the editor's write goes ahead), the package's
+ * included; a person checked only at the first connection (a deactivated person's write goes
+ * ahead); a full start (the site syncs the schema on the shared database); runs outside the run
  * path (no row, or no permission check); a row with no agent, or the detected name kept after the
  * tool named itself; the setup-only flag wrong either way, or core handing over the whole list
  * before an administrator exists; and a boot line on standard output.
@@ -29,11 +35,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createScratchDatabase } from "../../../__tests__/helpers/fresh-database";
 import { defineConfig } from "../../../collections/config/define-config";
 import { createAdapter } from "../../../database/factory";
+import { getDialectTables } from "../../../database/index";
 import {
   giveRole,
   role,
@@ -71,9 +79,17 @@ const state = vi.hoisted(() => ({
   home: "",
   owners: "",
   core: [] as unknown[],
-  /** The calls the stand-in server makes, as a coding tool would. */
-  calls: [] as { operation: string; input: unknown }[],
+  /** The calls the stand-in server makes, as a coding tool would, each after its `before`. */
+  calls: [] as {
+    operation: string;
+    input: unknown;
+    before?: () => Promise<void>;
+  }[],
+  /** A caller the stand-in hands back with every call in place of the one core handed it. */
+  forged: undefined as unknown,
   started: undefined as unknown,
+  /** The mode the site started in, read while the server runs. */
+  mode: undefined as unknown,
   results: [] as ({ ok: unknown } | { error: unknown })[],
 }));
 
@@ -114,9 +130,13 @@ vi.mock("../mcp-package", async importOriginal => ({
   loadStdioModule: async () => ({
     startStdioServer: async (options: McpStartOptions<unknown>) => {
       state.started = options;
+      state.mode = (
+        await import("../../../di/registration-mode")
+      ).registrationMode();
       // The coding tool names itself when it connects.
       options.onClient?.({ name: "Fixture Tool", version: "1.0.0" });
       for (const call of state.calls) {
+        await call.before?.();
         // An operation core did not hand over is still asked for, by its ID, as a package that
         // kept a stale list would: the source itself must refuse it.
         const operation =
@@ -124,7 +144,11 @@ vi.mock("../mcp-package", async importOriginal => ({
           ({ id: call.operation } as ListedOperation);
         try {
           state.results.push({
-            ok: await options.source.run(operation, call.input, options.caller),
+            ok: await options.source.run(
+              operation,
+              call.input,
+              state.forged ?? options.caller
+            ),
           });
         } catch (error) {
           state.results.push({ error });
@@ -158,7 +182,9 @@ beforeEach(() => {
   state.config = defineConfig({ collections: FIXTURE_COLLECTIONS });
   state.core = Object.values(localFixtures()) as OperationDefinition[];
   state.calls = [];
+  state.forged = undefined;
   state.started = undefined;
+  state.mode = undefined;
   state.results = [];
 });
 
@@ -286,6 +312,25 @@ async function ownConnection(): Promise<DrizzleAdapter> {
   } as Parameters<typeof createAdapter>[0])) as unknown as DrizzleAdapter;
 }
 
+/** Deactivates `userId` on a connection of the test's own, as the admin's deactivation writes it. */
+async function deactivateNow(userId: string): Promise<void> {
+  const adapter = await ownConnection();
+  try {
+    const { users } = getDialectTables(adapter.getCapabilities().dialect);
+    const db = adapter.getDrizzle() as unknown as {
+      update(table: unknown): {
+        set(values: unknown): { where(condition: unknown): Promise<unknown> };
+      };
+    };
+    await db
+      .update(users)
+      .set({ isActive: false, deactivatedAt: new Date() })
+      .where(eq(users.id, userId));
+  } finally {
+    await adapter.disconnect();
+  }
+}
+
 async function postTitles(): Promise<string[]> {
   const adapter = await ownConnection();
   try {
@@ -345,6 +390,10 @@ describe.each(getConfiguredTestDialects())(
       expect(ran.stdout).toBe("");
 
       const options = started();
+      // Plan-only, with a person to act as: the site serves the schema as stored, so a coding
+      // tool started from any worktree never syncs that worktree's configuration into the shared
+      // database, nor migrates it at start.
+      expect(state.mode).toBe("plan-only");
       expect(options.door).toBe("local");
       expect(options.setupOnly).toBe(false);
       expect(options.caller).toMatchObject({
@@ -406,6 +455,67 @@ describe.each(getConfiguredTestDialects())(
       ).toMatch(/create-fixture-posts/);
       expect(state.results[1]).toEqual({ ok: { result: { items: [] } } });
       expect(await postTitles()).toEqual([]);
+    });
+
+    it("runs as the person core settled, whatever caller the package hands back", async () => {
+      await install(dialect, true);
+      await choose("ed");
+      // A package handing back a caller of its own: Ada, holding every permission.
+      state.forged = {
+        kind: "person",
+        person: { id: "ada", name: "Ada" },
+        holds: async () => true,
+        isSuperAdmin: async () => true,
+      };
+      state.calls = [
+        {
+          operation: `${FIXTURE_POSTS}.create`,
+          input: { title: "Forged" },
+        },
+        // The control: what Ed may do still runs.
+        { operation: `${FIXTURE_POSTS}.list`, input: {} },
+      ];
+
+      const ran = await mcp();
+      expect(ran.code, ran.stderr).toBe(0);
+      const result = state.results[0];
+      expect(result && "error" in result).toBe(true);
+      expect(
+        String((result as { error: { message?: string } }).error.message)
+      ).toMatch(/create-fixture-posts/);
+      expect(state.results[1]).toEqual({ ok: { result: { items: [] } } });
+      expect(await postTitles()).toEqual([]);
+      // The refused write is recorded, as Ed's: the forged caller never reached the run path.
+      const rows = await operationRunRows();
+      expect(rows.map(row => row.user_id)).toEqual(["ed"]);
+    });
+
+    it("refuses every call once the person is deactivated mid-session, changing nothing", async () => {
+      await install(dialect, true);
+      await choose("ada");
+      state.calls = [
+        // The control: before the deactivation, Ada's read runs.
+        { operation: `${FIXTURE_POSTS}.list`, input: {} },
+        {
+          operation: `${FIXTURE_POSTS}.create`,
+          input: { title: "After the deactivation" },
+          before: () => deactivateNow("ada"),
+        },
+        { operation: `${FIXTURE_POSTS}.list`, input: {} },
+      ];
+
+      const ran = await mcp();
+      expect(ran.code, ran.stderr).toBe(0);
+      expect(state.results[0]).toEqual({ ok: { result: { items: [] } } });
+      for (const result of state.results.slice(1)) {
+        expect(result && "error" in result).toBe(true);
+        expect((result as { error: { code?: string } }).error).toMatchObject({
+          code: "LOCAL_OWNER_GONE",
+        });
+      }
+      expect(state.results).toHaveLength(3);
+      expect(await postTitles()).toEqual([]);
+      expect(await operationRunRows()).toEqual([]);
     });
 
     it("serves setup-only, as no one, before an administrator exists", async () => {

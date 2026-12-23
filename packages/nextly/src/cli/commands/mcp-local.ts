@@ -5,14 +5,20 @@
  * uses on this machine (`operations/run/cli.ts`): the command line's gate settles who the server
  * acts as at its first connection, the run path checks that person's permission and plans each
  * call, the approval rules weigh the database's stamp, and the site's data is reached through the
- * Direct API booted on the same connection. Two things differ, both because an agent asks rather
- * than the person: each run that changes something is recorded with the agent and its session
- * beside the person (`sessionActivity`), and the site stays booted for the connection's life,
- * since a coding tool sends many calls on one connection.
+ * Direct API booted on the same connection. Some things differ, because an agent asks rather
+ * than the person, and keeps asking for as long as it stays connected:
+ * - each run that changes something is recorded with the agent and its session beside the person
+ *   (`sessionActivity`);
+ * - the site stays booted for the connection's life, since a coding tool sends many calls on one
+ *   connection, and it starts plan-only, as stored: a coding tool starts this command by itself,
+ *   from any worktree of the project, often several against one database on this machine, so it
+ *   never syncs the configuration it was started with into that database, nor migrates it;
+ * - every call runs as the person the gate settled, whatever caller the package hands back, and
+ *   only while that person can still act: one deactivated or deleted after the first connection
+ *   is refused from the next call on, as the gate would refuse them.
  *
  * Before the site has an administrator the gate answers that there is no one to act as: the
- * server is then setup-only, serving the one tool that says where things stand, and the site
- * starts as stored, writing nothing of its own.
+ * server is then setup-only, serving the one tool that says where things stand.
  *
  * @module cli/commands/mcp-local
  * @experimental
@@ -34,6 +40,10 @@ import type {
 } from "../../operations/run/request";
 import type { GlobalOptions } from "../context";
 import { createContext } from "../context";
+import { localOwnerGone } from "../errors/areas/local-owner";
+import type { CliError } from "../errors/cli-error";
+import type { ResolvedPerson } from "../local-owner/person";
+import { localPeopleOn } from "../local-owner/read-users";
 import { runGateAnswer, throwGateRefusals } from "../local-owner/setup-only";
 import { createCliAdapter } from "../utils/adapter";
 import { databaseEnvOrThrow } from "../utils/command-prerequisites";
@@ -83,6 +93,26 @@ function outcomeForAgent(outcome: OperationRunOutcome): McpOutcome {
           status: outcome.status,
         },
       });
+}
+
+/**
+ * The refusal of a call once `person`, settled by the gate at the first connection, can no longer
+ * act, read again from the database: deleted, deactivated, or back to an invitation not accepted.
+ * A coding tool can stay connected for days, so the gate's one answer at the start is not enough.
+ */
+async function personGone(
+  adapter: DrizzleAdapter,
+  person: ResolvedPerson
+): Promise<CliError | undefined> {
+  const now = await localPeopleOn(adapter).personById(person.userId);
+  if (now === undefined) return localOwnerGone(person.email, "deleted");
+  if (now.isActive) return undefined;
+  // Inactive because the account was deactivated, which stamps the time, or because its
+  // invitation was never accepted, which leaves the stamp empty (`resolve.ts`).
+  return localOwnerGone(
+    person.email,
+    now.deactivatedAt !== null ? "deactivated" : "not-finished-sign-up"
+  );
 }
 
 /** What opening the local door needs beyond the configuration, replaceable in a test. */
@@ -140,8 +170,10 @@ export async function withLocalDoor<T>(
         adapter,
         logger,
         projectRoot: loaded.projectRoot,
-        // Before an administrator exists, the site starts as stored and writes nothing of its own.
-        mode: setupOnly ? "plan-only" : "full",
+        // As stored, with or without a person: no schema lock, code-first sync, Builder
+        // reconcile or migration at start (the module comment says why). A run still makes its
+        // own writes on the schema as stored, as the command line's plan-only runs do.
+        mode: "plan-only",
         running: { name: "`nextly mcp`", logContext: { command: "mcp" } },
       },
       cause,
@@ -160,18 +192,22 @@ export async function withLocalDoor<T>(
         const source: McpOperationSource<RunCaller> = {
           operations,
           toolNameOf,
-          run: (operation, input, runAs) => {
+          // The caller the package hands back is not read: every call acts as the person core
+          // settled, as `mcp-site.ts` acts as the site's agent pass.
+          run: async (operation, input) => {
             if (!handed.has(operation.id)) {
               // Only an operation handed over runs: the source is the door, whatever asks it. The
               // package asks only for what it was handed, so anything else is core's internal error.
-              return Promise.reject(
-                NextlyError.internal({
-                  logContext: {
-                    reason: "mcp-operation-not-handed",
-                    operation: operation.id,
-                  },
-                })
-              );
+              throw NextlyError.internal({
+                logContext: {
+                  reason: "mcp-operation-not-handed",
+                  operation: operation.id,
+                },
+              });
+            }
+            if (gate.kind === "person") {
+              const gone = await personGone(adapter, gate.person);
+              if (gone !== undefined) throw gone;
             }
             return getEventBus()
               .runCaused(cause, () =>
@@ -180,7 +216,7 @@ export async function withLocalDoor<T>(
                     operation: operation.id,
                     input,
                     door: "local",
-                    caller: runAs,
+                    caller,
                   },
                   {
                     approval,
