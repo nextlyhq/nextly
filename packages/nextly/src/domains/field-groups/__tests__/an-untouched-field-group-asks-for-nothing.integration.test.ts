@@ -40,6 +40,7 @@ import {
   createTestNextly,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { seededShapeOf } from "../../../shared/lib/entry-validation";
 import { perLanguageStorageEnabled } from "../../i18n/per-language-storage";
 
 import { writeFieldGroupType } from "../storage/field-group-type-key";
@@ -108,6 +109,10 @@ describeEachDialectAndStorage(
           fieldGroup({ name: "lead", components: ["blurb", "tally"] }),
           // Its required field filled by its own default: nothing refuses it untouched.
           fieldGroup({ name: "preset", component: "settled" }),
+          // A field group holding another directly in its fields.
+          fieldGroup({ name: "frame", component: "framed" }),
+          // A list field with a default the form seeds as a list.
+          fieldGroup({ name: "tagset", component: "tagged" }),
         ],
       };
       t = await createTestNextly({
@@ -136,6 +141,35 @@ describeEachDialectAndStorage(
               }),
               checkbox({ name: "shown" }),
               checkbox({ name: "featured", defaultValue: true }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "framed",
+            localized: true,
+            fields: [
+              text({ name: "heading" }),
+              fieldGroup({ name: "badge", component: "seal" }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "seal",
+            localized: true,
+            fields: [text({ name: "label", required: true })],
+          }),
+          defineFieldGroup({
+            slug: "tagged",
+            localized: true,
+            fields: [
+              text({ name: "label", required: true }),
+              select({
+                name: "tags",
+                hasMany: true,
+                defaultValue: "x",
+                options: [
+                  { label: "X", value: "x" },
+                  { label: "Y", value: "y" },
+                ],
+              }),
             ],
           }),
           defineFieldGroup({
@@ -176,7 +210,7 @@ describeEachDialectAndStorage(
           }),
         ],
         // A Single of its own for each case, so no case starts from another's held change.
-        singles: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n =>
+        singles: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(n =>
           defineSingle({ slug: `untouched_home_${n}`, ...shape })
         ),
         localization: { locales: ["en", "de"], defaultLocale: "en" },
@@ -399,6 +433,77 @@ describeEachDialectAndStorage(
       });
       expect(answer.status, JSON.stringify(answer.json)).toBe(400);
       expect(JSON.stringify(answer.json)).toContain("kind");
+    });
+
+    // A field group placed directly in a filled-in instance, untouched: the write leaves it absent,
+    // and so does the held change, so it publishes as the direct write stores it.
+    for (const [kind, n] of [
+      ["entry", 11],
+      ["Single", 11],
+    ] as const) {
+      it(`${kind}: a field group nobody filled in, inside a filled-in one, held then published, is left out`, async () => {
+        const path = await existing(kind, n);
+        await by.ok(
+          by.save(path, "en", {
+            frame: { heading: "Framed", badge: { label: "" } },
+          })
+        );
+        const answer = await by.publish(path, {
+          locales: ["en"],
+          shared: true,
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+        const frame = one((await by.read(path, "en")).frame);
+        expect(frame?.heading).toBe("Framed");
+        expect(one(frame?.badge)).toBeUndefined();
+      });
+    }
+
+    // A default the form seeds as a list (a select holding many, declared as one value).
+    it("entry: a group whose list default the form seeds as a list, untouched, saves", async () => {
+      const path = await existing("entry", 0);
+      await by.ok(
+        by.save(path, "en", {
+          tagset: { label: "", tags: ["x"] },
+          status: "published",
+        })
+      );
+      expect(one((await by.read(path, "en")).tagset)).toBeUndefined();
+      await by.ok(by.save(path, "en", { tagset: { label: "", tags: ["x"] } }));
+      const answer = await by.publish(path, { locales: ["en"], shared: true });
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+      expect(one((await by.read(path, "en")).tagset)).toBeUndefined();
+    });
+
+    // The shape a declared default is compared in is the one the admin's form seeds.
+    it("compares a declared default in the shape the admin's form seeds it", async () => {
+      const seed = await formSeed();
+      const fieldsSeeded = [
+        { type: "select", name: "many", hasMany: true, defaultValue: "x" },
+        {
+          type: "select",
+          name: "list",
+          hasMany: true,
+          defaultValue: ["x", "y"],
+        },
+        { type: "select", name: "one", defaultValue: ["a", "b"] },
+        { type: "radio", name: "pick", defaultValue: "a" },
+        {
+          type: "relationship",
+          name: "refs",
+          hasMany: true,
+          defaultValue: "r1",
+        },
+        { type: "upload", name: "files", hasMany: true, defaultValue: "m1" },
+        { type: "text", name: "words", hasMany: true, defaultValue: "w" },
+        { type: "text", name: "line", defaultValue: "l" },
+      ];
+      const seeded = seed(fieldsSeeded);
+      for (const field of fieldsSeeded) {
+        expect(seededShapeOf(field, field.defaultValue), field.name).toEqual(
+          seeded[field.name]
+        );
+      }
     });
 
     // An id of its own is a part of a held change, or a client naming the instance: it is judged.

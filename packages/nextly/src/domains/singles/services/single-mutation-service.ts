@@ -221,7 +221,10 @@ import { readComponentSubtrees } from "../../field-groups/read-component-subtree
 import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group-mutation-service";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
-import { withoutUntouchedNewInstances } from "../../field-groups/untouched-new-instances";
+import {
+  leaveOutAbsentNested,
+  withoutUntouchedNewInstances,
+} from "../../field-groups/untouched-new-instances";
 import { resolveLocalizedFieldNames } from "../../i18n/classify-fields";
 import {
   COMPANION_LOCALE_COLUMN,
@@ -6485,21 +6488,28 @@ export class SingleMutationService extends BaseService {
               this.fieldGroupDataService &&
               Object.keys(attemptComponentFields).length > 0
             ) {
+              // A field group placed directly in an instance that the write leaves absent is left
+              // out of the held change too, so it goes live as the direct write stores it.
+              const nestedAbsent = new Set<string>();
               await this.fieldGroupDataService.validateComponentDataInTransaction(
                 tx,
-                componentWrite(
-                  stripSingleComponentTags(
-                    Object.fromEntries(
-                      Object.keys(attemptComponentFields).map(name => [
-                        name,
-                        pending[name],
-                      ])
-                    ),
-                    fieldConfigs,
-                    componentResolver
-                  )
-                )
+                {
+                  ...componentWrite(
+                    stripSingleComponentTags(
+                      Object.fromEntries(
+                        Object.keys(attemptComponentFields).map(name => [
+                          name,
+                          pending[name],
+                        ])
+                      ),
+                      fieldConfigs,
+                      componentResolver
+                    )
+                  ),
+                  absent: nestedAbsent,
+                }
               );
+              leaveOutAbsentNested(pending, nestedAbsent);
             }
             // Where the held values came from, recorded as the language's
             // draft: what is live keeps its own record until a publish. A held

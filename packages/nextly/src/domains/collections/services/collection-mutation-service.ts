@@ -320,7 +320,10 @@ import {
   type SaveComponentDataParams,
 } from "../../field-groups/services/field-group-mutation-service";
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
-import { withoutUntouchedNewInstances } from "../../field-groups/untouched-new-instances";
+import {
+  leaveOutAbsentNested,
+  withoutUntouchedNewInstances,
+} from "../../field-groups/untouched-new-instances";
 import {
   isFieldLocalized,
   resolveLocalizedFieldNames,
@@ -18711,20 +18714,22 @@ export class CollectionMutationService extends BaseService {
   private async validateHeldComponents(
     tx: TransactionContext,
     ctx: WorkingDraftWriteContext,
-    draftDocument: Record<string, unknown>
+    draftDocument: Record<string, unknown>,
+    /** Filled with what the write leaves absent; see `SaveComponentDataParams.absent`. */
+    absent?: Set<string>
   ): Promise<void> {
     const heldComponentNames = Object.keys(ctx.componentFieldData ?? {});
     if (!this.fieldGroupDataService || heldComponentNames.length === 0) return;
-    await this.fieldGroupDataService.validateComponentDataInTransaction(
-      tx,
-      this.heldComponentWrite(
+    await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+      ...this.heldComponentWrite(
         tx,
         ctx,
         Object.fromEntries(
           heldComponentNames.map(name => [name, draftDocument[name]])
         )
-      )
-    );
+      ),
+      ...(absent ? { absent } : {}),
+    });
   }
 
   /**
@@ -18975,7 +18980,11 @@ export class CollectionMutationService extends BaseService {
     );
     if (refusedBy) return { refusedBy };
     await this.judgeHeldFieldGroups(tx, ctx, draftDocument, replaces);
-    await this.validateHeldComponents(tx, ctx, draftDocument);
+    // Judged as the publish will write it: a field group placed directly in an instance that the
+    // write leaves absent is left out of the held change too.
+    const nestedAbsent = new Set<string>();
+    await this.validateHeldComponents(tx, ctx, draftDocument, nestedAbsent);
+    leaveOutAbsentNested(draftDocument, nestedAbsent);
     // The response and hooks see the draft as an ordinary read, so
     // shape the accumulated snapshot through the current schema the
     // same way the read overlay does. The persisted `draftDocument`

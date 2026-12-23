@@ -178,3 +178,33 @@ export async function withoutUntouchedNewInstances(
   }
   return absent.size === 0 ? document : out;
 }
+
+/**
+ * Leaves out of a held change, in place, each field group placed directly in a field's one
+ * instance that the instance write left absent (`SaveComponentDataParams.absent`, a path such as
+ * `card.badge`): the instance holding it is written without it, so going live the held change is
+ * judged as the direct write stored it. A path through anything but one instance names nothing
+ * here and is passed over.
+ */
+export function leaveOutAbsentNested(
+  document: Record<string, unknown>,
+  paths: ReadonlySet<string>
+): void {
+  // Each field changed is copied whole first, so no other document sharing its values changes.
+  const copied = new Set<string>();
+  for (const path of paths) {
+    const steps = path.split(".");
+    if (steps.length < 2) continue;
+    const last = steps.pop() as string;
+    const top = steps[0];
+    if (!copied.has(top) && Object.hasOwn(document, top)) {
+      document[top] = structuredClone(document[top]);
+      copied.add(top);
+    }
+    let holder: unknown = document;
+    for (const step of steps) {
+      holder = isPlainObject(holder) ? instanceHeld(holder[step]) : undefined;
+    }
+    if (isPlainObject(holder)) delete holder[last];
+  }
+}

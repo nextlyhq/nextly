@@ -7,7 +7,10 @@ import { describe, expect, it } from "vitest";
 
 import type { FieldConfig } from "../../../collections/fields/types";
 import { writeFieldGroupType } from "../storage/field-group-type-key";
-import { withoutUntouchedNewInstances } from "../untouched-new-instances";
+import {
+  leaveOutAbsentNested,
+  withoutUntouchedNewInstances,
+} from "../untouched-new-instances";
 
 const fields = [
   { type: "text", name: "title" },
@@ -144,5 +147,16 @@ describe("withoutUntouchedNewInstances", () => {
   it("gives the same document back where nothing is left out", async () => {
     const document = { title: "t" };
     expect(await drop(document)).toBe(document);
+  });
+});
+
+describe("leaveOutAbsentNested", () => {
+  it("leaves out a field group placed in a field's one instance, in either shape, copying the field", () => {
+    const card = { title: "T", badge: { label: "" } };
+    const document: Record<string, unknown> = { card, lone: [{ seal: {} }] };
+    leaveOutAbsentNested(document, new Set(["card.badge", "lone.seal", "top"]));
+    expect(document).toEqual({ card: { title: "T" }, lone: [{}] });
+    // The instance another document may share is left as it was.
+    expect(card).toEqual({ title: "T", badge: { label: "" } });
   });
 });

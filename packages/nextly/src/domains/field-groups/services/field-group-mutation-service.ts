@@ -245,10 +245,12 @@ export interface SaveComponentDataParams {
   assembledFromStorage?: boolean;
 
   /**
-   * Filled with the name of each field (of this level's) whose new instance nobody filled in was
-   * left absent: required fields it leaves empty were all that refused it
-   * (`judgeOneInstance`). A held change asks the validate-only write for these, judged with the
-   * held write's own caller, language and context, and leaves exactly them out.
+   * Filled with the path of each field whose new instance nobody filled in was left absent:
+   * required fields it leaves empty were all that refused it (`judgeOneInstance`). A field of this
+   * level by its name; one placed directly in a field's one instance, a level down, as
+   * `field.inner` (the validate-only write only). A held change asks the validate-only write for
+   * these, judged with the held write's own caller, language and context, and leaves exactly them
+   * out.
    */
   absent?: Set<string>;
 
@@ -319,7 +321,7 @@ interface NestedParent {
 /** What a write carries down unchanged from one level to the next. */
 type NestedWriteParams = Pick<
   SaveComponentDataParams,
-  "locale" | "req" | "write" | "assembledFromStorage"
+  "locale" | "req" | "write" | "assembledFromStorage" | "absent"
 >;
 
 /** What the cascading delete reads and deletes through: the transaction, or the pooled adapter. */
@@ -2093,12 +2095,22 @@ export class FieldGroupMutationService extends BaseService {
       // Validation only: the instance, and the field groups placed directly in it, have been
       // judged as the write would judge them, and nothing is stored.
       if (validateOnly) {
+        // The field groups placed directly in it that it leaves absent, named under this field.
+        const inner = params.absent ? new Set<string>() : undefined;
         await this.writeNestedInTx(
           tx,
           { ...nested, id: existing[0]?.id },
-          { locale, req, write: params.write, assembledFromStorage },
+          {
+            locale,
+            req,
+            write: params.write,
+            assembledFromStorage,
+            absent: inner,
+          },
           true
         );
+        for (const path of inner ?? [])
+          params.absent?.add(`${fieldName}.${path}`);
         return;
       }
 

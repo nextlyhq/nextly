@@ -907,8 +907,46 @@ function leftAsSeeded(
   // Left out, it holds nothing; an explicit null is a value judged against its default below.
   if (value === undefined) return true;
   const declared = declaredDefault(field);
-  if (declared !== undefined) return isDeepStrictEqual(value, declared);
+  if (declared !== undefined) {
+    // As the form seeds it (a list for a field holding many), or as declared, as a script sends it.
+    return (
+      isDeepStrictEqual(value, seededShapeOf(field, declared)) ||
+      isDeepStrictEqual(value, declared)
+    );
+  }
   return blankForItsType(field, value);
+}
+
+/** The field types whose one value or list of values `hasMany` decides. */
+const HOLDS_ONE_OR_MANY = new Set([
+  "select",
+  "radio",
+  "relationship",
+  "upload",
+]);
+
+/**
+ * A declared default in the shape the editor's form seeds it, as the admin's form defaults do
+ * (`fromMultiplicityDefault` and `fromTextDefault`): a field holding many takes a list, a scalar
+ * default wrapped in one; a select, radio, relationship or upload holding one takes a list
+ * default's first entry. Any other field takes its default as declared. Exported so a test can hold
+ * it to the admin's seeding, which this package cannot import.
+ */
+export function seededShapeOf(
+  field: ValidatableField,
+  declared: unknown
+): unknown {
+  const many = field.hasMany === true;
+  if (field.type === "text" || HOLDS_ONE_OR_MANY.has(field.type)) {
+    if (many) {
+      if (Array.isArray(declared)) return declared;
+      return declared === "" ? [] : [declared];
+    }
+    if (field.type !== "text" && Array.isArray(declared)) {
+      return declared[0] ?? null;
+    }
+  }
+  return declared;
 }
 
 /**
