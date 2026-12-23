@@ -54,6 +54,72 @@ describe("a part the proposal changed, stored as it was before", () => {
     expect(savedKeptBack(["new"], ["a", "b"], ["b", "a"])).toBe(true);
   });
 
+  it("is kept back where the proposal leaves a key out and the save put it back, beside a sibling it did change", () => {
+    expect(
+      savedKeptBack(
+        { title: "new" },
+        { title: "old", guarded: "keep" },
+        { title: "new", guarded: "keep" }
+      )
+    ).toBe(true);
+    // In a list row's group too.
+    expect(
+      savedKeptBack(
+        [{ id: 1, part: { title: "new" } }],
+        [{ id: 1, part: { title: "old", guarded: "keep" } }],
+        [{ id: 1, part: { title: "new", guarded: "keep" } }]
+      )
+    ).toBe(true);
+    // A key left out that the save cleared, as it stores a group as sent.
+    expect(
+      savedKeptBack(
+        { title: "new" },
+        { title: "old", note: "x" },
+        { title: "new" }
+      )
+    ).toBe(false);
+  });
+
+  it("pairs rows sharing an id occurrence by occurrence", () => {
+    // Stored exactly as proposed: nothing kept back.
+    expect(
+      savedKeptBack(
+        [
+          { id: 7, label: "old" },
+          { id: 7, label: "new" },
+        ],
+        [
+          { id: 7, label: "old" },
+          { id: 7, label: "second" },
+        ],
+        [
+          { id: 7, label: "old" },
+          { id: 7, label: "new" },
+        ]
+      )
+    ).toBe(false);
+    // The second row's change put back, beside another row's change kept.
+    expect(
+      savedKeptBack(
+        [
+          { id: 7, label: "a" },
+          { id: 7, label: "b2" },
+          { id: 8, label: "c2" },
+        ],
+        [
+          { id: 7, label: "a" },
+          { id: 7, label: "b" },
+          { id: 8, label: "c" },
+        ],
+        [
+          { id: 7, label: "a" },
+          { id: 7, label: "b" },
+          { id: 8, label: "c2" },
+        ]
+      )
+    ).toBe(true);
+  });
+
   it("is not kept back where the save stored the proposal, or a value of a hook's own", () => {
     expect(savedKeptBack("new", "old", "new")).toBe(false);
     expect(savedKeptBack("  new  ", "old", "new")).toBe(false);

@@ -242,6 +242,20 @@ const PARTS = defineCollection({
           true,
       },
     }),
+    // A group with no rules of its own, and a list whose rows hold one.
+    group({
+      name: "box",
+      fields: [text({ name: "heading" }), text({ name: "note" })],
+    }),
+    repeater({
+      name: "boxRows",
+      fields: [
+        group({
+          name: "part",
+          fields: [text({ name: "heading" }), text({ name: "note" })],
+        }),
+      ],
+    }),
     // Open until the stub plugin's `beforeUpdate` hook closes it, mid-save.
     text({ name: "guarded", access: { update: () => !guardFlip.closed } }),
     fieldGroup({ name: "ruled", component: "aid_ruled" } as never),
@@ -882,6 +896,63 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         );
         expect(saved).toHaveProperty("saved");
         expect((await read("aid_parts", id, true))["settings"]).toEqual({});
+      });
+
+      it("stores a group, and a list row's group, as sent: a child the save is sent without is cleared", async () => {
+        const made = (await t.nextly.create({
+          overrideAccess: true,
+          collection: "aid_parts",
+          data: {
+            title: "t",
+            alt: "before",
+            box: { heading: "old", note: "x" },
+            boxRows: [{ part: { heading: "old", note: "x" } }],
+            status: "published",
+          },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        const rowsBefore = (await read("aid_parts", id, true))["boxRows"] as {
+          id?: unknown;
+        }[];
+        // Through the save every AI draft and accept is made with.
+        const outcome = await runAs("editor", "aid_parts", id, request =>
+          writerOf(request).save({
+            box: { heading: "new" },
+            boxRows: [{ id: rowsBefore[0]?.id, part: { heading: "new" } }],
+          })
+        );
+        expect(outcome).toHaveProperty("saved");
+        const draft = await read("aid_parts", id, true);
+        expect(draft["box"]).toEqual({ heading: "new" });
+        expect(
+          (draft["boxRows"] as { part?: unknown }[]).map(row => row.part)
+        ).toEqual([{ heading: "new" }]);
+      });
+
+      it("undoes a draft save whose group left out a child the rules keep, beside a sibling it did change", async () => {
+        // Published with the group, no draft beside it: the save puts a
+        // refused value back from this copy.
+        const made = (await t.nextly.create({
+          overrideAccess: true,
+          collection: "aid_split",
+          data: {
+            title: "t",
+            alt: "before",
+            seo: { caption: "old", secret: "keep" },
+            status: "published",
+          },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        // The secret is left out, a removal its rule refuses; the caption is
+        // changed, as the editor may.
+        const outcome = await runAs("editor", "aid_split", id, request =>
+          writerOf(request).save({ seo: { caption: "new" } })
+        );
+        expect(outcome).toEqual({ refused: "FORBIDDEN" });
+        expect((await read("aid_split", id, true))["seo"]).toMatchObject({
+          caption: "old",
+          secret: "keep",
+        });
       });
 
       it("refuses a draft save when there is no transaction to hold it, and writes nothing", async () => {

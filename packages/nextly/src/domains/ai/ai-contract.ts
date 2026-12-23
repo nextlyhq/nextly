@@ -174,8 +174,11 @@ export const AI_RUN_TARGET_FIELD_MAX = 200;
  * exactly. A save's field rules put a value they refuse back at its stored
  * value, while a hook that normalises a value (trims it, say) leaves one of
  * its own, so a leaf the proposal changed that comes back unchanged is
- * judged refused. Compared at every depth: an object's keys, and a list's
- * rows of objects matched by their `id` (by position where a row has none);
+ * judged refused. Compared at every depth: an object's keys (a key the
+ * previous value held that the proposal leaves out is a removal, as a save
+ * stores a group as sent), and a list's rows of objects matched by their
+ * `id`, occurrence by occurrence where rows share one (by position where a
+ * row has none);
  * and at every container, as a whole, so a container the proposal changes
  * (a key or a row removed, or cleared) that comes back exactly as it was is
  * judged refused too. A list of plain values (tags, ids) is judged only as
@@ -194,6 +197,8 @@ export function savedKeptBack(
   previous: unknown,
   stored: unknown
 ): boolean {
+  // Stored exactly as proposed: nothing kept back.
+  if (sameValue(stored, proposed)) return false;
   // Changed, and stored exactly as it was: a leaf, or a container whole.
   if (!sameValue(proposed, previous) && sameValue(stored, previous)) {
     return true;
@@ -219,8 +224,8 @@ function rowKeptBack(
   return proposed.some((row, index) =>
     savedKeptBack(
       row,
-      rowMatching(row, before, index),
-      rowMatching(row, after, index)
+      rowMatching(row, proposed, index, before),
+      rowMatching(row, proposed, index, after)
     )
   );
 }
@@ -233,22 +238,38 @@ function keyKeptBack(
 ): boolean {
   const before = isPlainRecord(previous) ? previous : {};
   const after = isPlainRecord(stored) ? stored : {};
-  return Object.keys(proposed).some(key =>
+  // The keys proposed, and those the previous value held that the proposal
+  // leaves out, each a removal: a save stores a group as sent, and puts a
+  // refused removal back as it was. A row's id and a system key (`_`) are
+  // the store's own, never a proposal's to remove.
+  const removed = Object.keys(before).filter(
+    key => !Object.hasOwn(proposed, key) && key !== "id" && !key.startsWith("_")
+  );
+  return [...Object.keys(proposed), ...removed].some(key =>
     savedKeptBack(proposed[key], before[key], after[key])
   );
 }
 
-/** The row of `rows` that `row` stands for: the one with its id, else the one at its place. */
+/**
+ * The row of `rows` that the proposal's row at `index` stands for: the one
+ * with its id, occurrence by occurrence where rows share an id (the second
+ * proposed row with an id against the second row holding it), else the one
+ * at its place.
+ */
 function rowMatching(
   row: unknown,
-  rows: readonly unknown[],
-  index: number
+  proposedRows: readonly unknown[],
+  index: number,
+  rows: readonly unknown[]
 ): unknown {
   const id = isPlainRecord(row) ? row["id"] : undefined;
-  if (typeof id === "string" || typeof id === "number") {
-    return rows.find(each => isPlainRecord(each) && each["id"] === id);
-  }
-  return rows[index];
+  if (typeof id !== "string" && typeof id !== "number") return rows[index];
+  const occurrence = proposedRows
+    .slice(0, index)
+    .filter(each => isPlainRecord(each) && each["id"] === id).length;
+  return rows.filter(each => isPlainRecord(each) && each["id"] === id)[
+    occurrence
+  ];
 }
 
 /** `value` as an object with keys, or undefined. */
