@@ -1,12 +1,10 @@
 import {
   AI_SETTINGS_SUMMARY_SCHEMA,
   defineOperation,
-  type PluginContext,
   NextlyError,
   type OperationDefinition,
   type OperationEffects,
 } from "@nextlyhq/plugin-sdk";
-import { eq } from "@nextlyhq/plugin-sdk/db";
 import {
   AI_KEY_INPUT_VARIABLE,
   AI_MODEL_ROLES,
@@ -21,17 +19,12 @@ import { z } from "zod";
 
 import { microToUsd, usdToMicro } from "../../budgets/money";
 import { alertBudgetsSaved } from "../../budgets/notices";
-import { NO_BUDGETS } from "../../budgets/rules";
-import {
-  BUDGETS_KEY,
-  budgetsToReplace,
-  saveBudgets,
-} from "../../budgets/store";
+import { saveBudgetsBy } from "../../budgets/save";
+import { budgetsToReplace } from "../../budgets/store";
 import { MANAGE_AI_SETTINGS } from "../../keys/routes";
 import { monthOf } from "../../ledger/month";
 import { ledgerOf } from "../../ledger/started";
 import type { AIRuntime } from "../../runtime";
-import { settings } from "../../schema/tables";
 
 import { settingsSiteOf } from "./started";
 import { settingsSummary } from "./summary";
@@ -153,28 +146,6 @@ async function keyNow(runtime: AIRuntime, provider: string) {
     source: view?.source ?? "none",
     revision: view?.saved?.revision ?? null,
   };
-}
-
-/**
- * Makes sure the budgets row exists, holding no budgets where there was
- * none (which reads as none set, as before), so a change can lock it.
- */
-async function ensureBudgetsRow(db: PluginContext["db"]): Promise<void> {
-  const table = db.table(settings);
-  const row = await db
-    .select(settings)
-    .where(eq(table.key, BUDGETS_KEY))
-    .first();
-  if (row !== null) return;
-  try {
-    await db.insert(settings, {
-      key: BUDGETS_KEY,
-      value: NO_BUDGETS,
-      updatedBy: null,
-    });
-  } catch {
-    // Another change made it first: there is a row to lock either way.
-  }
 }
 
 /** A budget in micro-dollars as a person reads it: dollars, or null for none. */
@@ -384,35 +355,21 @@ export function settingsOperations(runtime: AIRuntime): OperationDefinition[] {
       const site = settingsSiteOf(runtime);
       const next = (given: string | undefined, kept: number | null) =>
         given === undefined ? usdOf(kept) : given === "none" ? null : given;
-      // The row exists before it is locked: a lock on a row that isn't there
-      // locks nothing, and two first saves would each write over the other.
-      await ensureBudgetsRow(site.db);
-      // Read and written in one transaction, the row locked at the read, so
-      // two changes at once each keep what the other set.
-      const { before, after } = await site.db.transaction(async tx => {
-        await tx
-          .select(settings)
-          .where(eq(tx.table(settings).key, BUDGETS_KEY))
-          .lock("update")
-          .first();
-        const read = await budgetsToReplace(tx);
-        const saved = await saveBudgets(
-          tx,
-          {
-            site: next(input.siteUsd, read.site),
-            perPerson: next(input.perPersonUsd, read.perPerson),
-            // Every task's budget kept as it is.
-            tasks: read.tasks.map(task => ({
-              owner: task.owner,
-              name: task.name,
-              limitUsd: microToUsd(task.limitMicroUsd),
-            })),
-          },
-          actorOf(context.access),
-          read
-        );
-        return { before: read, after: saved };
-      });
+      // Through the one save path every door takes, which records it.
+      const { before, after } = await saveBudgetsBy(
+        site.budgetsDeps,
+        read => ({
+          site: next(input.siteUsd, read.site),
+          perPerson: next(input.perPersonUsd, read.perPerson),
+          // Every task's budget kept as it is.
+          tasks: read.tasks.map(task => ({
+            owner: task.owner,
+            name: task.name,
+            limitUsd: microToUsd(task.limitMicroUsd),
+          })),
+        }),
+        { actorUserId: actorOf(context.access), via: "cli" }
+      );
       // This month's budget alerts brought in line, as the settings' save does.
       const ledger = ledgerOf(runtime);
       if (ledger !== undefined) {

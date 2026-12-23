@@ -16,9 +16,10 @@ export const BUDGET_AUDIT_KINDS = {
 } as const;
 
 /**
- * The kinds the budgets' routes write, with the metadata each may carry:
- * what the budgets or prices were saved as, in US dollars, and through which
- * door (`settings`, `api`). Core drops any key not listed.
+ * The kinds a budget or price save writes, from any door, with the metadata
+ * each may carry: what the budgets or prices were saved as, in US dollars,
+ * and through which door (`settings`, `api`, `cli`), which the one recorder
+ * adds. Core drops any key not listed.
  */
 export const BUDGET_AUDIT_KIND_DECLARATIONS: PluginAuditKindDeclaration[] = [
   {
@@ -42,24 +43,22 @@ function limitWords(micro: number | null): string {
 
 /**
  * What a budgets save records: the site's and each person's limit in dollars
- * (`none` where none is set), and how many tasks have a budget.
+ * (`none` where none is set), and how many tasks have a budget. The door is
+ * added by the recorder.
  */
 export function budgetsSavedMetadata(
-  budgets: Budgets,
-  via: string
+  budgets: Budgets
 ): Record<string, string | number> {
   return {
     siteUsd: limitWords(budgets.site),
     perPersonUsd: limitWords(budgets.perPerson),
     taskBudgets: budgets.tasks.length,
-    via,
   };
 }
 
 /** What a prices save records: how many models the owner priced. */
 export function pricesSavedMetadata(
-  overrides: readonly PriceOverride[],
-  via: string
+  overrides: readonly PriceOverride[]
 ): Record<string, string | number> {
-  return { prices: overrides.length, via };
+  return { prices: overrides.length };
 }
