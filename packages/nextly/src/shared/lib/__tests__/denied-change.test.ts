@@ -188,7 +188,7 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
         update: zoneUpdate,
         stored: zoneStored,
         applyRules: denyLeadSecret,
-        holdsOneInstance: key => key === "lead",
+        definitions: severalAt([undefined, "lead"]),
       });
       expect(kept).toEqual({
         lead: [{ id: "X", _componentType: "gem", secret: "s", words: "new" }],
@@ -202,10 +202,71 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
           update: { lead: [{ _componentType: "pearl", words: "new" }] },
           stored: zoneStored,
           applyRules: denyLeadSecret,
-          holdsOneInstance: key => key === "lead",
+          definitions: severalAt([undefined, "lead"]),
         })
       ).rejects.toMatchObject({
         publicData: { errors: [{ code: "ROW_ID_REQUIRED", path: "lead" }] },
+      });
+    });
+
+    it("saves one sent without its id as the stored instance in a named group", async () => {
+      const denyBoxLeadSecret = (document: Record<string, unknown>) => {
+        const box = document.box as Record<string, unknown> | undefined;
+        for (const row of (box?.lead ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const { kept } = await keepDeniedAtStored({
+        update: { box: { lead: [{ _componentType: "gem", words: "new" }] } },
+        stored: {
+          box: { lead: [{ id: "X", _componentType: "gem", secret: "s" }] },
+        },
+        applyRules: denyBoxLeadSecret,
+        definitions: severalAt([undefined, "box.lead"]),
+      });
+      expect(kept).toEqual({
+        box: {
+          lead: [{ id: "X", _componentType: "gem", secret: "s", words: "new" }],
+        },
+      });
+    });
+
+    it("saves one sent without its id as the stored instance inside a field group's instance", async () => {
+      const definitions: ShapeDefinitions = {
+        oneOfSeveral: (owner, path) =>
+          owner === "stand" && path.join(".") === "lead",
+        holdsGroups: (owner, path) =>
+          (owner === undefined && path.join(".") === "stand") ||
+          (owner === "stand" && path.join(".") === "lead"),
+      };
+      const denyStandLeadSecret = (document: Record<string, unknown>) => {
+        const stand = document.stand as Record<string, unknown> | undefined;
+        for (const row of (stand?.lead ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const stand = (lead: Record<string, unknown>) => ({
+        id: "S1",
+        _componentType: "stand",
+        lead: [lead],
+      });
+      const { kept } = await keepDeniedAtStored({
+        update: { stand: stand({ _componentType: "gem", words: "new" }) },
+        stored: {
+          stand: stand({ id: "X", _componentType: "gem", secret: "s" }),
+        },
+        applyRules: denyStandLeadSecret,
+        definitions,
+      });
+      expect(kept).toEqual({
+        stand: stand({
+          id: "X",
+          _componentType: "gem",
+          secret: "s",
+          words: "new",
+        }),
       });
     });
 
@@ -220,6 +281,79 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
         publicData: { errors: [{ code: "ROW_ID_REQUIRED", path: "lead" }] },
       });
     });
+  });
+
+  it("refuses a nested list of a row named by id, whose new rows the rules would blank", async () => {
+    // The parent row is named, so its own list is no resend; the list inside it is, and is judged
+    // as one on the document is.
+    const denySecretOnNewKids = (document: Record<string, unknown>) => {
+      for (const parent of (document.parents ?? []) as Record<
+        string,
+        unknown
+      >[]) {
+        for (const kid of (parent.kids ?? []) as Record<string, unknown>[]) {
+          if (kid.id === undefined) delete kid.secret;
+        }
+      }
+      return Promise.resolve();
+    };
+    await expect(
+      keepDeniedAtStored({
+        update: { parents: [{ id: "p", kids: [{ secret: "S" }] }] },
+        stored: { parents: [{ id: "p", kids: [{ id: "c" }] }] },
+        applyRules: denySecretOnNewKids,
+      })
+    ).rejects.toMatchObject({
+      publicData: {
+        errors: [{ code: "ROW_ID_REQUIRED", path: "parents[0].kids" }],
+      },
+    });
+  });
+
+  it("refuses id-less copies beside kept rows in a list under parents stored without ids", async () => {
+    // Parents stored without ids pair by place, as the restoration pairs them, so the list inside
+    // each is judged against its own.
+    const denyKidSecret = (document: Record<string, unknown>) => {
+      for (const parent of (document.parents ?? []) as Record<
+        string,
+        unknown
+      >[]) {
+        for (const kid of (parent.kids ?? []) as Record<string, unknown>[]) {
+          delete kid.secret;
+        }
+      }
+      return Promise.resolve();
+    };
+    await expect(
+      keepDeniedAtStored({
+        update: { parents: [{ kids: [{ words: "copy" }] }] },
+        stored: { parents: [{ kids: [{ id: "c", secret: "S" }] }] },
+        applyRules: denyKidSecret,
+      })
+    ).rejects.toMatchObject({
+      publicData: {
+        errors: [{ code: "ROW_ID_REQUIRED", path: "parents[0].kids" }],
+      },
+    });
+  });
+
+  it("judges a row's stored siblings as the update leaves them, though the rules strip its own id", async () => {
+    // A repeater's own `id` field, protected, and a `secret` its writer may not change once the
+    // row is private: the update makes the row private, so the stored secret is judged under the
+    // update's `kind` and kept, not deleted as if the row were still public.
+    const rules = (document: Record<string, unknown>) => {
+      for (const row of (document.rows ?? []) as Record<string, unknown>[]) {
+        delete row.id;
+        if (row.kind === "private") delete row.secret;
+      }
+      return Promise.resolve();
+    };
+    const { kept } = await keepDeniedAtStored({
+      update: { rows: [{ id: "a", kind: "private" }] },
+      stored: { rows: [{ id: "a", kind: "public", secret: "S" }] },
+      applyRules: rules,
+    });
+    expect(kept.rows).toEqual([{ id: "a", kind: "private", secret: "S" }]);
   });
 
   it("never refuses a list the rules restore whole, saving the rest", async () => {
@@ -374,13 +508,52 @@ describe("keepDeniedAtStored, a resend inside rows that repeat an id", () => {
   });
 });
 
-describe("storedProvenance of a list with a row the caller adds without an id", () => {
-  it("records only the stored row put back, never the caller's new row", () => {
-    const putBack = { id: "s", secret: "kept" };
-    const kept = { lines: [putBack, { id: "a" }, { words: "new" }] };
-    const permitted = { lines: [{ id: "a" }, { words: "new" }] };
-    expect([...storedProvenance(kept, permitted).paths]).toEqual(["lines[0]"]);
+describe("storedProvenance: the rows the restoration put back, and the update's own", () => {
+  const denyRowsField = (field: string) => deniesInRowsOf("rows", field);
+
+  it("records only the stored row put back, never the caller's new row", async () => {
+    const { kept, permitted, restoredRows } = await keepDeniedAtStored({
+      update: { rows: [{ id: "a" }, { words: "new" }] },
+      stored: { rows: [{ id: "s", secret: "kept" }, { id: "a" }] },
+      applyRules: denyRowsField("secret"),
+      idlessCopies: "keep",
+    });
+    expect(kept.rows).toEqual([
+      { id: "s", secret: "kept" },
+      { id: "a" },
+      { words: "new" },
+    ]);
+    expect([...storedProvenance(kept, permitted, restoredRows).paths]).toEqual([
+      "rows[0]",
+    ]);
   });
+
+  // A repeater's own `id` field, protected: the rules strip it from every row, and a caller may send
+  // a new row under an id of its own, or repeat a stored one. None of it is taken for stored content.
+  it.each([
+    ["sent without an id", { quantity: 2.5 }],
+    ["sent under a new id of its own", { id: "c", quantity: 2.5 }],
+    ["sent repeating a stored id", { id: "a", quantity: 2.5 }],
+  ])(
+    "records the protected id and the stored row kept, never a new row %s",
+    async (_, added) => {
+      const { kept, permitted, restoredRows } = await keepDeniedAtStored({
+        update: { rows: [{ id: "a", quantity: 1 }, added] },
+        stored: {
+          rows: [
+            { id: "a", quantity: 1 },
+            { id: "b", quantity: 1 },
+          ],
+        },
+        applyRules: denyRowsField("id"),
+        idlessCopies: "keep",
+      });
+      const paths = [...storedProvenance(kept, permitted, restoredRows).paths];
+      expect(paths).not.toContain("rows[2]");
+      expect(paths).not.toContain("rows[2].quantity");
+      expect(paths).toContain("rows[1]");
+    }
+  );
 });
 
 describe("resolvePromotedDocument", () => {
@@ -469,6 +642,112 @@ describe("resolvePromotedDocument", () => {
       });
     });
 
+    it("takes a one-of-several field's instance sent without its id for the live one in a named group", async () => {
+      const denyLeadSecret = (document: Record<string, unknown>) => {
+        const box = document.box as Record<string, unknown> | undefined;
+        for (const row of (box?.lead ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const promoted = await resolve({
+        before: {
+          box: { lead: [{ _componentType: "gem", secret: "s", words: "new" }] },
+        },
+        live: {
+          box: {
+            lead: [
+              { id: "X", _componentType: "gem", secret: "s", words: "old" },
+            ],
+          },
+        },
+        applyRules: denyLeadSecret,
+        definitions: severalAt([undefined, "box.lead"]),
+      });
+      expect(promoted).toEqual({
+        box: {
+          lead: [{ id: "X", _componentType: "gem", secret: "s", words: "new" }],
+        },
+      });
+    });
+
+    it("takes a one-of-several field's instance sent without its id for the live one in a field group's instance", async () => {
+      // `cards` holds instances of `card`, whose own `lead` offers several field groups.
+      const definitions: ShapeDefinitions = {
+        oneOfSeveral: (owner, path) =>
+          owner === "card" && path.join(".") === "lead",
+        holdsGroups: (owner, path) =>
+          (owner === undefined && path.join(".") === "cards") ||
+          (owner === "card" && path.join(".") === "lead"),
+      };
+      const denyLeadSecret = (document: Record<string, unknown>) => {
+        for (const card of (document.cards ?? []) as Record<
+          string,
+          unknown
+        >[]) {
+          for (const row of (card.lead ?? []) as Record<string, unknown>[]) {
+            delete row.secret;
+          }
+        }
+        return Promise.resolve();
+      };
+      const card = (lead: Record<string, unknown>) => ({
+        id: "c1",
+        _componentType: "card",
+        lead: [lead],
+      });
+      const promoted = await resolve({
+        before: {
+          cards: [card({ _componentType: "gem", secret: "s", words: "new" })],
+        },
+        live: {
+          cards: [
+            card({ id: "X", _componentType: "gem", secret: "s", words: "old" }),
+          ],
+        },
+        applyRules: denyLeadSecret,
+        definitions,
+      });
+      expect(promoted).toEqual({
+        cards: [
+          card({ id: "X", _componentType: "gem", secret: "s", words: "new" }),
+        ],
+      });
+    });
+
+    it("refuses a protected value changed into a container of another kind whose values are empty", async () => {
+      await expect(
+        resolve({
+          before: { payload: { v: null } },
+          live: { payload: [null] },
+          applyRules: denies("payload"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      await expect(
+        resolve({
+          before: { box: { inner: { v: null } } },
+          live: { box: { inner: [null] } },
+          applyRules: denies("box"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      // A list whose rows carry ids, keyed by them, is a list still.
+      await expect(
+        resolve({
+          before: { payload: { v: null } },
+          live: { payload: [{ id: "a", secret: null }] },
+          applyRules: denies("payload"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      // And the same list unchanged publishes.
+      await expect(
+        resolve({
+          before: { payload: [{ id: "a", secret: null }] },
+          live: { payload: [{ id: "a", secret: null }] },
+          applyRules: denies("payload"),
+        })
+      ).resolves.toEqual({ payload: [{ id: "a", secret: null }] });
+    });
+
     it("refuses a reorder of a list its publisher may not change at all", async () => {
       await expect(
         resolve({
@@ -541,6 +820,45 @@ describe("resolvePromotedDocument", () => {
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     });
 
+    it("refuses a row added or removed anywhere in a denied list, an empty one included", async () => {
+      // At the front, in the middle and at the end alike: an empty row holds no value a leaf could
+      // name, so the list's length tells it.
+      const a = { id: "a", text: "A" };
+      const b = { id: "b", text: "B" };
+      for (const sent of [
+        [null, a, b],
+        [a, null, b],
+        [a, b, null],
+        [a, b, {}],
+        [a],
+        [b],
+      ]) {
+        await expect(
+          resolve({
+            before: { payload: sent },
+            live: { payload: [a, b] },
+            applyRules: denies("payload"),
+          })
+        ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      }
+      // In a denied list of rows without ids, too.
+      await expect(
+        resolve({
+          before: { payload: [{ text: "A" }, null] },
+          live: { payload: [{ text: "A" }] },
+          applyRules: denies("payload"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      // And the list unchanged publishes.
+      await expect(
+        resolve({
+          before: { payload: [a, b] },
+          live: { payload: [a, b] },
+          applyRules: denies("payload"),
+        })
+      ).resolves.toEqual({ payload: [a, b] });
+    });
+
     it("refuses slots without ids whose values were swapped, under a denied list", async () => {
       // Each slot without an id is a slot, compared by place, beside rows with ids or alone.
       await expect(
@@ -557,6 +875,58 @@ describe("resolvePromotedDocument", () => {
           applyRules: denies("payload"),
         })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("publishes many rows each swapping an inner list beside an unchanged protected value", async () => {
+      // Each denied path is looked up once among the moved lists and what holds them, not checked
+      // against every moved list.
+      const count = 2_000;
+      const live = Array.from({ length: count }, (_, i) => ({
+        id: `r${String(i)}`,
+        secret: "kept",
+        inner: [
+          { id: "a", text: "A" },
+          { id: "b", text: "B" },
+        ],
+      }));
+      const before = live.map(row => ({
+        ...row,
+        inner: [...row.inner].reverse(),
+      }));
+      const promoted = await resolve({
+        before: { lines: before },
+        live: { lines: live },
+        applyRules: deniesInRowsOf("lines", "secret"),
+      });
+      expect((promoted.lines as Array<{ inner: unknown }>)[0]?.inner).toEqual(
+        before[0]?.inner
+      );
+    });
+
+    it("names a row of a list inside a row stored without an id by both places", async () => {
+      // `outer` keeps no ids, so its rows stay a list in the keyed document: the path holds a place
+      // and a row key, and both are named as places.
+      const denyInnerSecret = (document: Record<string, unknown>) => {
+        for (const row of (document.outer ?? []) as Record<string, unknown>[]) {
+          for (const inner of (row.rows ?? []) as Record<string, unknown>[]) {
+            delete inner.secret;
+          }
+        }
+        return Promise.resolve();
+      };
+      await expect(
+        resolve({
+          before: { outer: [{ rows: [{ id: "a", secret: "B" }] }] },
+          live: { outer: [{ rows: [{ id: "a", secret: "A" }] }] },
+          applyRules: denyInnerSecret,
+        })
+      ).rejects.toMatchObject({
+        publicData: {
+          errors: [
+            expect.objectContaining({ path: "outer[0].rows[0].secret" }),
+          ],
+        },
+      });
     });
 
     it("refuses each of many denied row changes, naming each row by its place", async () => {
@@ -1493,7 +1863,7 @@ describe("keepDeniedAtStored", () => {
 });
 
 it("storedProvenance marks the restored paths, with the values the row holds", async () => {
-  const { kept, permitted } = await keepDeniedAtStored({
+  const { kept, permitted, restoredRows } = await keepDeniedAtStored({
     update: { meta: { label: "edited" }, rows: [{ id: "b", n: 2 }] },
     stored: {
       meta: { label: "kept", rating: 2.5 },
@@ -1512,7 +1882,7 @@ it("storedProvenance marks the restored paths, with the values the row holds", a
       return Promise.resolve();
     },
   });
-  const { paths, values } = storedProvenance(kept, permitted);
+  const { paths, values } = storedProvenance(kept, permitted, restoredRows);
   expect(paths.has("meta.rating")).toBe(true);
   expect(values.get("meta.rating")).toBe(2.5);
   // The restored row among kept ones is its own path; the kept row is
@@ -1528,7 +1898,7 @@ it("pathsKeptFromCaller names the values kept over a different one, or over none
     card: { label: "new", locked: "taken" },
     other: { label: "new", sealed: "same" },
   };
-  const { kept, permitted } = await keepDeniedAtStored({
+  const { kept, permitted, restoredRows } = await keepDeniedAtStored({
     update,
     stored: {
       card: { label: "old", locked: "keep", hidden: "keep" },
@@ -1546,7 +1916,7 @@ it("pathsKeptFromCaller names the values kept over a different one, or over none
     },
   });
   // POPULATION CONTROL: every denied path holds the row's own value.
-  const { paths, values } = storedProvenance(kept, permitted);
+  const { paths, values } = storedProvenance(kept, permitted, restoredRows);
   expect([...paths].sort()).toEqual([
     "card.hidden",
     "card.locked",
@@ -2104,7 +2474,7 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
 
   it("names what it kept as the row's own", async () => {
     const stored = { meta: { note: "n", secret: "s" } };
-    const { kept, permitted } = await keepDeniedAtStored({
+    const { kept, permitted, restoredRows } = await keepDeniedAtStored({
       update: { meta: { note: "m" } },
       stored,
       applyRules: allow,
@@ -2114,7 +2484,7 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
         openStored: openStoredAsRead(new Set(["meta"])),
       },
     });
-    expect([...storedProvenance(kept, permitted).paths]).toEqual([
+    expect([...storedProvenance(kept, permitted, restoredRows).paths]).toEqual([
       "meta.secret",
     ]);
   });

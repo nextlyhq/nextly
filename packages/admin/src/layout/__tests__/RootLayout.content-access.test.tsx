@@ -141,3 +141,19 @@ describe("RootLayout and what the user may do with content", () => {
     );
   });
 });
+
+describe("RootLayout and an owners-only route", () => {
+  it("guards a route that asks for an owner and names no grant, telling the guard so", () => {
+    renderAt({ routeType: "private", superAdminOnly: true });
+    expect(guardProps).toHaveBeenCalledWith(
+      expect.objectContaining({ superAdminOnly: true })
+    );
+  });
+
+  it("leaves a route asking neither unguarded, as before", () => {
+    // The control: the guard above is there for the owner rule, not for
+    // every private route.
+    renderAt({ routeType: "private" });
+    expect(guardProps).not.toHaveBeenCalled();
+  });
+});

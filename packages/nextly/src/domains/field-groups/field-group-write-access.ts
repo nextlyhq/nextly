@@ -43,6 +43,7 @@ import {
   type PutBackFromLive,
 } from "../../shared/lib/put-back-in-draft";
 import { getFieldType } from "../schema/field-types/field-type-registry";
+import { shapeDefinitionsIn } from "../versions/draft-save";
 import { resolveComponentFieldMap } from "../versions/tag-component-types";
 
 import {
@@ -58,12 +59,7 @@ import {
   lookupOncePerFieldGroup,
   type FieldGroupFieldsSource,
 } from "./live-read-access";
-import {
-  holdsOneOfSeveral,
-  instanceHeld,
-  isStoredOne,
-  namesNoInstance,
-} from "./one-instance";
+import { instanceHeld, isStoredOne, namesNoInstance } from "./one-instance";
 import {
   instanceKey,
   oneInstanceKey,
@@ -162,7 +158,17 @@ export async function keepDeniedAtStoredOnUpdate(params: {
         : undefined,
     });
   }
-  const { kept, permitted } = await keepDeniedAtStored({
+  // The field groups the entity reaches, read only where the update sends an instance in a list of
+  // one without its id, inside a field group's own fields possibly: nothing else is asked of them.
+  const groups: FieldGroupFieldsBySlug =
+    holdsUnnamedInstance(params.data) && reachesFieldGroup(params.fields)
+      ? await resolveFieldGroupFields(
+          params.fields,
+          params.source,
+          params.executor
+        )
+      : new Map();
+  const { kept, permitted, restoredRows } = await keepDeniedAtStored({
     update: params.data,
     stored: params.stored,
     applyRules: async document => {
@@ -179,7 +185,9 @@ export async function keepDeniedAtStoredOnUpdate(params: {
     },
     unread: params.unread,
     idlessCopies: params.idlessCopies,
-    holdsOneInstance: holdsOneInstanceIn(params.fields),
+    // What the definitions say of each field, a field group's own included, so a field's one
+    // instance sent without its id is the stored one at any depth.
+    definitions: shapeDefinitionsIn(params.fields, slug => groups.get(slug)),
   });
   // The paths that now hold the row's own value, for the whole-number rule
   // to leave to the row: the write is judged after this, and a legacy
@@ -189,7 +197,8 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   // reading a denied sibling answers as it answered for the restore.
   const { paths: storedPaths, values: storedValues } = storedProvenance(
     kept,
-    permitted
+    permitted,
+    restoredRows
   );
   // In place: the caller holds this object, and so may what it was handed to.
   for (const key of Object.keys(params.data)) delete params.data[key];
@@ -198,22 +207,25 @@ export async function keepDeniedAtStoredOnUpdate(params: {
 }
 
 /**
- * Whether the field of `fields` named `key`, directly on the entity, holds one instance of several
- * field groups (`holdsOneOfSeveral`): one sent back without its id is the stored one, which
- * `keepDeniedAtStored` pairs it with rather than keep the stored one beside it or refuse the save.
+ * Whether `value` holds, at any depth, a list of one whose instance names a field group and no id
+ * (`namesNoInstance`): the only value `keepDeniedAtStored`'s definitions name as a stored instance.
  */
-export function holdsOneInstanceIn(
-  fields: readonly FieldConfig[]
-): (key: string) => boolean {
-  const names = new Set(
-    directFieldGroupFields(fields)
-      .filter(holdsOneOfSeveral)
-      .flatMap(field => {
-        const name = nameOf(field);
-        return name === undefined ? [] : [name];
-      })
-  );
-  return key => names.has(key);
+function holdsUnnamedInstance(value: unknown): boolean {
+  if (Array.isArray(value)) {
+    const [one] = value as unknown[];
+    if (
+      value.length === 1 &&
+      typeof one === "object" &&
+      one !== null &&
+      readFieldGroupType(one) !== undefined &&
+      namesNoInstance(one)
+    ) {
+      return true;
+    }
+    return value.some(holdsUnnamedInstance);
+  }
+  if (typeof value !== "object" || value === null) return false;
+  return Object.values(value).some(holdsUnnamedInstance);
 }
 
 /**
@@ -1190,6 +1202,9 @@ async function keepProtectedNestedInstances(
       stored: storedRow,
       heldIn: field.heldOf(storedRow),
       fields: inner,
+      // `written` names the entity's own fields: inside an instance of one it writes, every field
+      // is written, and judged so.
+      written: undefined,
     });
   }
 }

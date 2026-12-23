@@ -175,12 +175,13 @@ export async function resolvePromotedDocument(
   // so once, here, so the judge and the document this publish writes (`restoreDenied`) both pair it
   // with the live one: written from an unnamed copy, the live instance kept for a value its
   // publisher may not change would sit beside a new one, two instances in a field holding one.
-  const holdsOne =
-    definitions === undefined
-      ? undefined
-      : (key: string) => definitions.oneOfSeveral(undefined, [key]);
   const named = (document: Record<string, unknown>) =>
-    oneInstanceNamedAsLive(document, live, holdsOne);
+    definitions === undefined
+      ? document
+      : (instancesNamedAsLive(document, live, definitions) as Record<
+          string,
+          unknown
+        >);
   const input: PromotionAccessInput = {
     ...asked,
     before: named(asked.before),
@@ -270,12 +271,20 @@ export async function resolvePromotedDocument(
     );
   }
   const indexesOf = rowIndexesOnce();
+  const underReordered = reorderedAndAbove(reordered);
+  // A path denied whole is refused whole where a list under it moved, gained or lost a row, or a
+  // container under it changed kind: changes no leaf of it can name, whose values may all be empty.
+  const changedWhole = (path: string) =>
+    (underReordered.has(path) ||
+      containerKindChanged(
+        valueAt(judged.pending ?? judged.before, path),
+        valueAt(judged.live, path)
+      )) &&
+    !pathExists(keyedCredited, path);
   const refusals = [...denied]
     .flatMap(path => [
       ...refusedLeaves(judged, path, keyedCredited),
-      ...(reorderedUnder(path, reordered) && !pathExists(keyedCredited, path)
-        ? [path]
-        : []),
+      ...(changedWhole(path) ? [path] : []),
     ])
     .map(path =>
       placedPath(
@@ -330,11 +339,12 @@ export async function keepDeniedAtStored(input: {
    */
   idlessCopies?: "refuse" | "keep";
   /**
-   * Whether a field directly on the update, by name, holds one instance of several field groups
-   * (`holdsOneOfSeveral`): one sent back in a list of one without its id is the stored one, as the
-   * save stores it, so it is paired with it here too rather than kept beside it or refused.
+   * What the definitions say of each field (`shapeDefinitionsIn`): a field's one instance of
+   * several field groups, sent back in a list of one without its id, is the stored one, as the
+   * save stores it, at any depth they place such a field, so it is paired with it here too rather
+   * than kept beside it or refused.
    */
-  holdsOneInstance?: (key: string) => boolean;
+  definitions?: ShapeDefinitions;
 }): Promise<{
   /** The document to write: the update, with denied values kept from the row. */
   kept: Record<string, unknown>;
@@ -344,6 +354,11 @@ export async function keepDeniedAtStored(input: {
    * the restored document's own values from the caller's.
    */
   permitted: Record<string, unknown>;
+  /**
+   * The paths in `kept` of the stored rows this restoration put back, which
+   * {@link storedProvenance} tells from the update's own rows by.
+   */
+  restoredRows: ReadonlySet<string>;
 }> {
   const stored: Record<string, unknown> = {};
   for (const key of Object.keys(input.update)) {
@@ -353,11 +368,14 @@ export async function keepDeniedAtStored(input: {
   }
   // A field's one instance sent without its id is the stored one: named so before the rules run,
   // so the rules, the restoration and the refusals below all take it for the instance it is.
-  const update = oneInstanceNamedAsLive(
-    input.update,
-    stored,
-    input.holdsOneInstance
-  );
+  const update =
+    input.definitions === undefined
+      ? input.update
+      : (instancesNamedAsLive(
+          input.update,
+          stored,
+          input.definitions
+        ) as Record<string, unknown>);
   const permitted = detachData(update);
   await input.applyRules(permitted);
   // Judged too, so a denied child the update omits is told from an allowed
@@ -368,19 +386,24 @@ export async function keepDeniedAtStored(input: {
   // the same update changes would be judged against that sibling's old value:
   // the stale verdict allows it, the restoration leaves it out, and the
   // whole-column write deletes a value the final document protects.
-  const asLeft = overlay(stored, permitted);
+  const asLeft = overlay(stored, permitted, update);
   const permittedStored = detachData(isRecord(asLeft) ? asLeft : stored);
   await input.applyRules(permittedStored);
+  const putBack: RowsPutBack = new WeakMap();
   const out = restoreDenied(
     update,
     permitted,
     stored,
     permittedStored,
-    input.settled
+    input.settled,
+    putBack
   ) as Record<string, unknown>;
   for (const key of Object.keys(update)) {
     if (!hasOwn(permitted, key)) delete out[key];
   }
+  // By path, since the hidden values kept below are put into a copy of `out`.
+  const restoredRows = new Set<string>();
+  putBackPaths(out, putBack, "", restoredRows);
   // Rows sent without ids are new: where the rules keep stored rows the update leaves out beside
   // them, the list would hold both, so the save is refused and asked for the rows' ids instead.
   // And where the rules would strip a value from those rows: refused rather than blanked.
@@ -393,6 +416,7 @@ export async function keepDeniedAtStored(input: {
   return {
     kept: input.unread ? await withUnread(out, input.unread) : out,
     permitted,
+    restoredRows,
   };
 }
 
@@ -422,7 +446,7 @@ function idlessBesideKept(
   return undefined;
 }
 
-/** {@link idlessBesideKept} for one list, then the rows it names, by id. */
+/** {@link idlessBesideKept} for one list, then each of its rows with a kept and a stored row. */
 function listIdlessBesideKept(
   update: readonly unknown[],
   kept: readonly unknown[],
@@ -447,17 +471,18 @@ function listIdlessBesideKept(
   ) {
     return path;
   }
-  // Each named row against its own stored and kept row: a repeated id's rows in order.
-  const keptAt = rowIndexByKey(kept);
-  const storedAt = rowIndexByKey(stored);
-  const keys = rowKeys(update);
+  // Each row against its own kept and stored row (`rowPairing`): by id, a repeated id's rows in
+  // order, or by place in a list stored without ids, as the restoration pairs them.
+  const keptAt = rowPairing(update, kept);
+  const storedAt = rowPairing(update, stored);
   for (const [index, row] of update.entries()) {
-    const key = keys[index];
-    if (!key.startsWith("#")) continue;
+    const keptIndex = keptAt(index);
+    const storedIndex = storedAt(index);
+    if (keptIndex === undefined || storedIndex === undefined) continue;
     const inner = idlessBesideKept(
       row,
-      kept[keptAt.get(key) ?? -1],
-      stored[storedAt.get(key) ?? -1],
+      kept[keptIndex],
+      stored[storedIndex],
       `${path}[${index}]`
     );
     if (inner !== undefined) return inner;
@@ -477,7 +502,8 @@ function idlessBlanked(
   path: string
 ): string | undefined {
   if (Array.isArray(update) && Array.isArray(stored)) {
-    return listBlanked(update, permitted, stored) ? path : undefined;
+    if (listBlanked(update, permitted, stored)) return path;
+    return rowsBlanked(update, permitted, stored, path);
   }
   if (!isRecord(update) || !isRecord(stored)) return undefined;
   for (const key of Object.keys(update)) {
@@ -486,6 +512,33 @@ function idlessBlanked(
       isRecord(permitted) ? permitted[key] : undefined,
       stored[key],
       path ? `${path}.${key}` : key
+    );
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
+
+/**
+ * {@link idlessBlanked} through each row of a list with a stored row (`rowPairing`: by id, or by
+ * place in a list stored without ids), so a list inside a row is judged as one on the document is.
+ * A list the rules remove whole is restored whole, and nothing in it is judged.
+ */
+function rowsBlanked(
+  update: readonly unknown[],
+  permitted: unknown,
+  stored: readonly unknown[],
+  path: string
+): string | undefined {
+  if (!Array.isArray(permitted)) return undefined;
+  const storedAt = rowPairing(update, stored);
+  for (const [index, row] of update.entries()) {
+    const storedIndex = storedAt(index);
+    if (storedIndex === undefined) continue;
+    const inner = idlessBlanked(
+      row,
+      permitted[index],
+      stored[storedIndex],
+      `${path}[${index}]`
     );
     if (inner !== undefined) return inner;
   }
@@ -850,22 +903,66 @@ function setRecordPath(
  * authorization over the restored document would see the restored sibling
  * and could mark a value the caller sent.
  *
- * Lists pair by the same row identity the restore pairs by, so a restored
- * row among kept ones is its own path and the rows its removal would shift
- * keep their own paths. Rows without ids still fall back to position, as
- * the restore itself does for them.
+ * In a list, the rows the restoration put back are named by the restoration
+ * itself (`restoredRows`), and every other row is the update's own, paired
+ * with `permitted`'s in order: never by an id, which a caller can send for a
+ * new row or repeat, and a rule can strip.
  */
 export function storedProvenance(
   restored: Record<string, unknown>,
-  permitted: Record<string, unknown>
+  permitted: Record<string, unknown>,
+  /**
+   * The paths in `restored` of the stored rows the restoration put back (`keepDeniedAtStored`'s
+   * `restoredRows`): every other row of a list is the update's own, in the update's order, so it
+   * is paired with `permitted`'s by order alone, never by an id a caller sends or a rule strips.
+   */
+  restoredRows: ReadonlySet<string> = new Set()
 ): {
   paths: Set<string>;
   values: Map<string, unknown>;
 } {
   const paths = new Set<string>();
   const values = new Map<string, unknown>();
-  storedPaths(restored, permitted, "", paths, values);
+  storedPaths(restored, permitted, "", { paths, values, restoredRows });
   return { paths, values };
+}
+
+/** What one stored-provenance walk records into, and the rows a restoration put back. */
+interface ProvenanceWalk {
+  readonly paths: Set<string>;
+  readonly values: Map<string, unknown>;
+  readonly restoredRows: ReadonlySet<string>;
+}
+
+/** A path recorded as the row's own, with the value it holds there. */
+function recordStored(walk: ProvenanceWalk, path: string, value: unknown) {
+  walk.paths.add(path);
+  walk.values.set(path, storedSnapshot(value));
+}
+
+/**
+ * The paths, at every depth of `value`, of the rows a restoration put back (`RowsPutBack`), by
+ * their places in the lists it wrote.
+ */
+function putBackPaths(
+  value: unknown,
+  putBack: RowsPutBack,
+  path: string,
+  out: Set<string>
+): void {
+  if (Array.isArray(value)) {
+    const places = putBack.get(value);
+    value.forEach((row, index) => {
+      const at = `${path}[${index}]`;
+      if (places?.has(index)) out.add(at);
+      else putBackPaths(row, putBack, at, out);
+    });
+    return;
+  }
+  if (!isRecord(value)) return;
+  for (const key of Object.keys(value)) {
+    putBackPaths(value[key], putBack, path ? `${path}.${key}` : key, out);
+  }
 }
 
 /**
@@ -903,72 +1000,38 @@ function storedPaths(
   before: unknown,
   after: unknown,
   prefix: string,
-  paths: Set<string>,
-  values: Map<string, unknown>
+  walk: ProvenanceWalk
 ): void {
   if (Array.isArray(before)) {
-    storedListPaths(before, after, prefix, paths, values);
+    storedListPaths(before, after, prefix, walk);
     return;
   }
-  storedRecordPaths(before, after, prefix, paths, values);
+  storedRecordPaths(before, after, prefix, walk);
 }
 
-/** The stored paths under one list, its rows paired by identity. */
+/**
+ * The stored paths under one list: each row the restoration put back is the row's own, and every
+ * other row is the update's, paired with `permitted`'s rows in order, as the restoration wrote it.
+ */
 function storedListPaths(
   before: readonly unknown[],
   after: unknown,
   prefix: string,
-  paths: Set<string>,
-  values: Map<string, unknown>
+  walk: ProvenanceWalk
 ): void {
   if (!Array.isArray(after)) {
-    if (prefix !== "") {
-      paths.add(prefix);
-      values.set(prefix, storedSnapshot(before));
-    }
+    if (prefix !== "") recordStored(walk, prefix, before);
     return;
   }
-  const pairing = provenancePairing(before, after);
+  let next = 0;
   before.forEach((row, index) => {
     const at = `${prefix}[${index}]`;
-    const paired = pairing(index);
-    if (paired === undefined) {
-      paths.add(at);
-      values.set(at, storedSnapshot(row));
+    if (walk.restoredRows.has(at) || next >= after.length) {
+      recordStored(walk, at, row);
       return;
     }
-    storedPaths(row, after[paired], at, paths, values);
+    storedPaths(row, after[next++], at, walk);
   });
-}
-
-/**
- * Where each row of `restored` sits in `permitted`, the same list before the rules put stored rows
- * back: a row with an id by it (`rowPairing`), and a row without one, which only the caller sends,
- * as the next row without one, since both lists hold the caller's rows in the caller's order. A
- * row put back always carries its stored id, so a new row the caller adds is never taken for one.
- */
-function provenancePairing(
-  restored: readonly unknown[],
-  permitted: readonly unknown[]
-): (index: number) => number | undefined {
-  const byId = rowPairing(restored, permitted);
-  if (!permitted.some(row => rowId(row) !== undefined)) return byId;
-  const idless = [...permitted.keys()].filter(
-    index => rowId(permitted[index]) === undefined
-  );
-  // Only where every row without an id is the caller's: a stored row put back without one (an
-  // own-id row with a blank id, or one saved before rows had ids) would take a caller's place.
-  const restoredIdless = restored.filter(row => rowId(row) === undefined);
-  if (restoredIdless.length !== idless.length) return byId;
-  const idlessAt = new Map<number, number>();
-  let next = 0;
-  restored.forEach((row, index) => {
-    if (rowId(row) !== undefined) return;
-    const at = idless[next++];
-    if (at !== undefined) idlessAt.set(index, at);
-  });
-  return index =>
-    rowId(restored[index]) === undefined ? idlessAt.get(index) : byId(index);
 }
 
 /** The stored paths under one record: the keys `permitted` does not hold. */
@@ -976,25 +1039,20 @@ function storedRecordPaths(
   before: unknown,
   after: unknown,
   prefix: string,
-  paths: Set<string>,
-  values: Map<string, unknown>
+  walk: ProvenanceWalk
 ): void {
   if (!isRecord(before)) return;
   if (!isRecord(after)) {
-    if (prefix !== "") {
-      paths.add(prefix);
-      values.set(prefix, storedSnapshot(before));
-    }
+    if (prefix !== "") recordStored(walk, prefix, before);
     return;
   }
   for (const key of Object.keys(before)) {
     const path = prefix ? `${prefix}.${key}` : key;
     if (!hasOwn(after, key)) {
-      paths.add(path);
-      values.set(path, storedSnapshot(before[key]));
+      recordStored(walk, path, before[key]);
       continue;
     }
-    storedPaths(before[key], after[key], path, paths, values);
+    storedPaths(before[key], after[key], path, walk);
   }
 }
 
@@ -1052,20 +1110,51 @@ function refusedLeaves(
 }
 
 /**
- * Whether a list whose kept rows changed order (`liveLinedUp`) sits at `path` or below it: a
- * container the rules deny whole may not have its rows reordered either.
+ * Whether `a` and `b` hold containers of another kind at one place, at any depth: a list in one
+ * where the other holds a record. Told before a value counts as none (`isRefusal` takes an absent
+ * value and `null` alike), so a container changed into another whose values are all empty is
+ * still a change. Where either holds no container, there is nothing to tell here.
  */
-function reorderedUnder(path: string, reordered: ReadonlySet<string>): boolean {
+function containerKindChanged(a: unknown, b: unknown): boolean {
+  // A list keyed by its rows' ids (`keyedFromList`) is a list still.
+  const kindOf = (value: unknown) =>
+    Array.isArray(value) || (isRecord(value) && keyedFromList.has(value))
+      ? "list"
+      : isRecord(value)
+        ? "record"
+        : undefined;
+  const kind = kindOf(a);
+  const other = kindOf(b);
+  if (kind === undefined || other === undefined) return false;
+  if (kind !== other) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.some(
+      (item, index) => index < b.length && containerKindChanged(item, b[index])
+    );
+  }
+  // A list kept as a list beside one keyed by ids is told apart too, though no current keying
+  // makes the two sides differ so.
+  if (!isRecord(a) || !isRecord(b)) return true;
+  return Object.keys(a).some(
+    key => hasOwn(b, key) && containerKindChanged(a[key], b[key])
+  );
+}
+
+/**
+ * Every path at or above a list whose rows moved, or gained or lost a row (`listsReordered`): a
+ * container the rules deny whole, at such a path, may have its rows neither reordered, added nor
+ * removed, an empty one among them. Built once, so each denied path is one lookup rather than a
+ * scan of every such list.
+ */
+function reorderedAndAbove(reordered: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>();
   for (const list of reordered) {
-    if (
-      list === path ||
-      list.startsWith(`${path}.`) ||
-      list.startsWith(`${path}[`)
-    ) {
-      return true;
+    out.add(list);
+    for (let at = 0; at < list.length; at += 1) {
+      if (list[at] === "." || list[at] === "[") out.add(list.slice(0, at));
     }
   }
-  return false;
+  return out;
 }
 
 /**
@@ -1152,8 +1241,16 @@ function keyedList(
     const liveRow = at === undefined ? undefined : liveRows?.[at];
     assign(out, key, keyedByRowId(row, rows[index], liveRow));
   });
+  keyedFromList.add(out);
   return out;
 }
+
+/**
+ * The records {@link keyedList} built from lists, so a list keyed by its rows' ids is still told
+ * from a record by its kind (`containerKindChanged`). Only records made here, never one a caller
+ * holds.
+ */
+const keyedFromList = new WeakSet<object>();
 
 /** Each row's key in a keyed list (`rowKey`), by its id and occurrence; a row without one `~<index>`. */
 function rowKeys(rows: readonly unknown[]): string[] {
@@ -1191,27 +1288,73 @@ function unescapedKey(step: string): string {
 }
 
 /**
- * `document` with the one instance of each field holding one of several field groups (`holdsOne`,
- * by the field's name on the document) given the stored instance's id where it is sent without
- * one, of the same field group: the save stores it as that instance (`matchedStored`), so the
- * judge, the document a publish writes and a save's own rule pass all pair it so too. Fields
- * directly on the document; a copy where anything changes.
+ * `value` with the one instance of each field holding one of several field groups given the stored
+ * instance's id where it is sent without one, of the same field group: the save stores it as that
+ * instance (`matchedStored`), so the judge, the document a publish writes and a save's own rule
+ * pass all pair it so too. At every depth the definitions name such a field (`oneOfSeveral`): on
+ * the document, in a named group, in a repeater's rows and in a field group's instance, each place
+ * told as {@link inShapeOf} tells it. A list's rows are paired with `live`'s by id, or by place in a
+ * list stored without ids. A copy where anything changes.
  */
-function oneInstanceNamedAsLive(
-  document: Record<string, unknown>,
-  live: Record<string, unknown>,
-  holdsOne: ((key: string) => boolean) | undefined
-): Record<string, unknown> {
-  if (holdsOne === undefined) return document;
-  let out = document;
-  for (const key of Object.keys(document)) {
-    const one = holdsOne(key) ? unnamedOne(document[key]) : undefined;
-    const id = one && storedIdOfKind(live[key], readFieldGroupType(one));
-    if (one === undefined || id === undefined) continue;
-    if (out === document) out = { ...document };
-    out[key] = [{ ...one, id }];
+function instancesNamedAsLive(
+  value: unknown,
+  live: unknown,
+  definitions: ShapeDefinitions,
+  where: ShapePlace = { path: [] }
+): unknown {
+  if (Array.isArray(value)) {
+    if (!Array.isArray(live)) return value;
+    const liveAt = rowPairing(value, live);
+    let out: unknown[] = value;
+    value.forEach((row, index) => {
+      const at = liveAt(index);
+      if (at === undefined) return;
+      const named = instancesNamedAsLive(row, live[at], definitions, where);
+      if (named === row) return;
+      if (out === value) out = [...value];
+      out[index] = named;
+    });
+    return out;
+  }
+  if (!isRecord(value) || !isRecord(live)) return value;
+  const kind = readFieldGroupType(value) ?? readFieldGroupType(live);
+  const group =
+    kind !== undefined && definitions.holdsGroups(where.owner, where.path)
+      ? kind
+      : undefined;
+  let out = value;
+  for (const key of Object.keys(value)) {
+    const at: ShapePlace =
+      group === undefined
+        ? { ...where, path: [...where.path, key] }
+        : { ...where, owner: group, path: [key] };
+    const named = instancesNamedAsLive(
+      oneNamedAsLive(value[key], live[key], definitions, at),
+      live[key],
+      definitions,
+      at
+    );
+    if (named === value[key]) continue;
+    if (out === value) out = { ...value };
+    out[key] = named;
   }
   return out;
+}
+
+/**
+ * `sent`, a field's value at `at`, with its one instance given the stored one's id where the field
+ * holds one of several field groups and the instance comes without an id; otherwise as it is.
+ */
+function oneNamedAsLive(
+  sent: unknown,
+  held: unknown,
+  definitions: ShapeDefinitions,
+  at: ShapePlace
+): unknown {
+  if (!definitions.oneOfSeveral(at.owner, at.path)) return sent;
+  const one = unnamedOne(sent);
+  const id = one && storedIdOfKind(held, readFieldGroupType(one));
+  return one === undefined || id === undefined ? sent : [{ ...one, id }];
 }
 
 /** The instance of a list of one sent without an id, naming a field group; none otherwise. */
@@ -1273,8 +1416,9 @@ function rowIndexesOnce(): (rows: readonly unknown[]) => Map<string, number> {
 }
 
 /**
- * Record in `reordered`, by its keyed path (`keyedByRowId`), each list whose rows `live` and
- * `other` both hold sit in another order in each, at every depth.
+ * Record in `reordered`, by its keyed path (`keyedByRowId`), each list whose rows sit in another
+ * order in `live` and `other`, or which one of them holds a row more or less than the other, at
+ * every depth.
  */
 function listsReordered(
   live: unknown,
@@ -1305,6 +1449,9 @@ function listReordered(
   path: string,
   reordered: Set<string>
 ): void {
+  // A row added or removed changes the list as a moved one does, wherever it sits: an empty one
+  // holds no value a leaf could name, so it is told here, at the front, the middle or the end.
+  if (live.length !== other.length) reordered.add(path);
   // Rows without ids anywhere are told by place, and a list inside one is walked there.
   if (!live.some(row => rowId(row) !== undefined)) {
     live.forEach((row, index) =>
@@ -1312,16 +1459,14 @@ function listReordered(
     );
     return;
   }
-  // A row with an id that sits at another index in `other` moved, against the other rows with
-  // ids or across rows without one (an empty slot among them), and keying hides both. Told by
-  // index, through one lookup of `other`, never by ids joined into one text. A row added or removed
-  // shifts the rest too: under a path its publisher may not change, that is a change refused anyway.
+  // A row with an id that sits at another index in `other`, or not at all, moved or went: against
+  // the other rows with ids or across rows without one (an empty slot among them), and keying
+  // hides both. Told by index, through one lookup of `other`, never by ids joined into one text.
   const otherAt = rowIndexByKey(other);
   const keys = rowKeys(live);
-  const moved = keys.some((key, index) => {
-    const at = otherAt.get(key);
-    return key.startsWith("#") && at !== undefined && at !== index;
-  });
+  const moved = keys.some(
+    (key, index) => key.startsWith("#") && otherAt.get(key) !== index
+  );
   if (moved) reordered.add(path);
   // Every row by the key `keyedByRowId` gives it: a repeated id's rows in order, and a row without
   // an id (`~<index>`) by its place, since a list inside it is keyed too and its order hidden alike.
@@ -1343,7 +1488,14 @@ function placedPath(
 ): string {
   let out = "";
   let at: unknown[] = [...documents];
-  for (const step of path.split(".")) {
+  for (const step of pathSteps(path)) {
+    // A list's place (`[0]`), where a list stored without ids stays a list in the keyed document.
+    if (step.startsWith("[")) {
+      const index = Number(step.slice(1, -1));
+      out += step;
+      at = at.map(list => (Array.isArray(list) ? list[index] : undefined));
+      continue;
+    }
     if (step.startsWith("#") || step.startsWith("~")) {
       // A row key names the same row in a list as `rowKeys` keyed it there: by id and occurrence,
       // or, without an id, by place.
@@ -1362,6 +1514,19 @@ function placedPath(
     at = at.map(node => (isRecord(node) ? node[key] : undefined));
   }
   return out;
+}
+
+/**
+ * A keyed path's steps: each key or row key, and each place in a list (`[0]`) as a step of its own,
+ * as `outer[0].rows.#a.secret` holds both.
+ */
+function pathSteps(path: string): string[] {
+  return path.split(".").flatMap(part => {
+    const places = /^(.*?)((?:\[\d+\])+)$/.exec(part);
+    if (places === null) return [part];
+    const [, head, tail] = places;
+    return [...(head ? [head] : []), ...(tail.match(/\[\d+\]/g) ?? [])];
+  });
 }
 
 /**
@@ -1509,10 +1674,19 @@ function restoreDenied(
   permitted: unknown,
   live: unknown,
   permittedLive: unknown,
-  settled?: WeakSet<object>
+  settled?: WeakSet<object>,
+  /** Where each list this writes records the places of the stored rows it puts back. */
+  putBack?: RowsPutBack
 ): unknown {
   if (Array.isArray(before)) {
-    return restoreArray(before, permitted, live, permittedLive, settled);
+    return restoreArray(
+      before,
+      permitted,
+      live,
+      permittedLive,
+      settled,
+      putBack
+    );
   }
   if (!isRecord(before)) return before;
   // The rules removed this whole level, so the row keeps what it has.
@@ -1522,16 +1696,25 @@ function restoreDenied(
     permitted,
     recordOrUndefined(live),
     recordOrUndefined(permittedLive),
-    settled
+    settled,
+    putBack
   );
 }
+
+/**
+ * The places, in each list a restoration writes, of the stored rows it put back
+ * (`keepDeniedLiveOnlyRows`): every other row of that list is the update's own, in the update's
+ * order, which is how {@link storedProvenance} tells the two apart without asking ids.
+ */
+type RowsPutBack = WeakMap<readonly unknown[], Set<number>>;
 
 function restoreArray(
   before: unknown[],
   permitted: unknown,
   live: unknown,
   permittedLive: unknown,
-  settled?: WeakSet<object>
+  settled?: WeakSet<object>,
+  putBack?: RowsPutBack
 ): unknown {
   // The rules removed the whole list, so the row keeps what it has.
   if (!Array.isArray(permitted)) return asStored(live);
@@ -1551,10 +1734,11 @@ function restoreArray(
       permitted[index],
       at === undefined ? undefined : rows[at],
       at === undefined ? undefined : itemAt(permittedLive, at),
-      settled
+      settled,
+      putBack
     );
   });
-  keepDeniedLiveOnlyRows(out, rows, paired, permittedLive);
+  keepDeniedLiveOnlyRows(out, rows, paired, permittedLive, putBack);
   return out;
 }
 
@@ -1568,13 +1752,20 @@ function keepDeniedLiveOnlyRows(
   out: unknown[],
   rows: readonly unknown[],
   paired: ReadonlySet<number>,
-  permittedLive: unknown
+  permittedLive: unknown,
+  putBack?: RowsPutBack
 ): void {
+  const places = new Set<number>();
   for (const [index, row] of rows.entries()) {
     if (paired.has(index)) continue;
     if (!removedAValue(row, itemAt(permittedLive, index))) continue;
-    out.splice(Math.min(index, out.length), 0, asStored(row));
+    // Put back at ascending places, so each later one lands after every place recorded before it,
+    // and none recorded moves.
+    const at = Math.min(index, out.length);
+    out.splice(at, 0, asStored(row));
+    places.add(at);
   }
+  if (places.size > 0) putBack?.set(out, places);
 }
 
 /**
@@ -1742,27 +1933,42 @@ const isInstance = (value: unknown): boolean =>
  * update adds to a record is laid over too, since a rule reading a sibling
  * must see the sibling the update writes.
  */
-function overlay(stored: unknown, permitted: unknown): unknown {
+function overlay(
+  stored: unknown,
+  permitted: unknown,
+  /**
+   * The update as sent, before the rules ran: `permitted` row for row, with the ids a rule may
+   * strip (a repeater's own protected `id` field) still on its rows. Rows are paired by these, as
+   * the restoration pairs them. Omitted, by `permitted`'s own.
+   */
+  sent: unknown = permitted
+): unknown {
   if (permitted === undefined) return stored;
   if (Array.isArray(stored)) {
     if (!Array.isArray(permitted)) return stored;
-    // Each stored row with the permitted row naming it, if any: the stored list is the one paired
-    // against, so a row sent without an id is new and is laid over no stored row.
-    const sentOf = new Map(pairRowsById(stored, permitted).kept);
+    // Each stored row with the update row naming it, if any, by the update as sent: the stored
+    // list is the one paired against, so a row sent without an id is new and is laid over no
+    // stored row, and a row whose id the rules stripped is still laid over its own.
+    const ids =
+      Array.isArray(sent) && sent.length === permitted.length
+        ? sent
+        : permitted;
+    const sentOf = new Map(pairRowsById(stored, ids).kept);
     return stored.map((row, index) => {
       const at = sentOf.get(index);
-      return at === undefined ? row : overlay(row, permitted[at]);
+      return at === undefined ? row : overlay(row, permitted[at], ids[at]);
     });
   }
   if (!isRecord(stored)) return isRecord(permitted) ? stored : permitted;
   if (!isRecord(permitted)) return stored;
-  return overlayRecord(stored, permitted);
+  return overlayRecord(stored, permitted, isRecord(sent) ? sent : permitted);
 }
 
 /** {@link overlay} for one record: its own keys, then the ones the update adds. */
 function overlayRecord(
   stored: Record<string, unknown>,
-  permitted: Record<string, unknown>
+  permitted: Record<string, unknown>,
+  sent: Record<string, unknown> = permitted
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(stored)) {
@@ -1770,7 +1976,7 @@ function overlayRecord(
       out,
       key,
       hasOwn(permitted, key)
-        ? overlay(stored[key], permitted[key])
+        ? overlay(stored[key], permitted[key], sent[key])
         : stored[key]
     );
   }
@@ -1785,7 +1991,8 @@ function restoreRecord(
   permitted: Record<string, unknown>,
   live: Record<string, unknown> | undefined,
   permittedLive: Record<string, unknown> | undefined,
-  settled?: WeakSet<object>
+  settled?: WeakSet<object>,
+  putBack?: RowsPutBack
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(before)) {
@@ -1798,7 +2005,8 @@ function restoreRecord(
           permitted[key],
           live?.[key],
           permittedLive?.[key],
-          settled
+          settled,
+          putBack
         )
       );
     } else if (live && hasOwn(live, key)) {

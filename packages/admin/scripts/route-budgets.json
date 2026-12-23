@@ -29,6 +29,7 @@
     "MediaEditDialog": 28304,
     "my-preferences-sending": 730,
     "over-time-drawing": 12828,
+    "page.approvals._id_": 7907,
     "page.dashboard.account.index": 54813,
     "page.dashboard.collection.index": 41826,
     "page.dashboard.collections.builder._slug_": 226694,
@@ -106,7 +107,7 @@
     "UploadTray": 2131,
     "VersionHistorySheet": 188508,
     "WrittenBody": 176135,
-    "page.dashboard.settings.environments.index": 11382,
+    "page.dashboard.settings.environments.index": 13909,
     "page.cli-sign-in.index": 2476,
     "page.cli-sign-in.code": 2993
   }
