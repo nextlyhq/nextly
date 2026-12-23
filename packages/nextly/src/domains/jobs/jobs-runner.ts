@@ -196,6 +196,7 @@ export function runJobNow(
     confirmStart: (id, runnerId, now, leaseMs) =>
       repository.confirmStart(id, runnerId, now, leaseMs),
     cancelBeforeStart: input => repository.cancelBeforeStart(input),
+    forgetReport: input => repository.forgetReport(input),
   };
   return runJobs(passDeps(adapter, registry, store, options));
 }

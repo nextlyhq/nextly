@@ -61,7 +61,7 @@ const STATUS_PRESENTATION: Record<JobDisplayStatus, StatusPresentation> = {
     // still tried, on a slow schedule, and was reported once.
     variant: "destructive",
     label: "Stuck",
-    hint: "It failed every attempt in a row. Nextly keeps trying it on a slow schedule (once an hour unless its job type says otherwise) and won’t email again unless the error changes.",
+    hint: "It failed every attempt in a row. Nextly keeps trying it on a slow schedule (once an hour unless its job type says otherwise) and won’t email again unless the error changes or a Retry now fails.",
   },
   failed: {
     variant: "destructive",

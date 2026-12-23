@@ -553,7 +553,16 @@ export class JobsRepository {
       columns: [...SUMMARY_COLUMNS],
       ...(() => {
         const conditions: Array<Record<string, unknown>> = [];
-        const isStuck = { column: "stuckSince", op: "IS NOT NULL" };
+        // Stuck means still queued with the mark set. A discarded Stuck job
+        // keeps its mark once cancelled, and must not be added back: newer
+        // discarded rows would otherwise fill the window and push out the
+        // failures a reader asked for.
+        const isStuck = {
+          and: [
+            { column: "state", op: "=", value: "pending" },
+            { column: "stuckSince", op: "IS NOT NULL" },
+          ],
+        };
         if (input.states !== undefined && input.states.length > 0) {
           const inStates = {
             column: "state",
@@ -1191,6 +1200,13 @@ export class JobsRepository {
           cancel_requested_at: null,
           dedupe_key: input.dedupeKey,
           released_dedupe_key: null,
+          // Fresh attempts leave nothing of an earlier Stuck spell behind (a
+          // job whose type was unknown for a while, say): kept, the mark
+          // would show the requeued job as Stuck, and the report record
+          // would silence its next report.
+          stuck_since: null,
+          alerted_fingerprint: null,
+          alerted_at: null,
           person_actions: input.personActions,
           updated_at: input.now,
         },
@@ -1233,6 +1249,11 @@ export class JobsRepository {
       {
         next_attempt_at: null,
         alerted_fingerprint: null,
+        // The runner whose lease lapsed is no longer its owner: cleared in the
+        // same write, so that runner's late finish matches nothing and cannot
+        // put the hourly try back over the one the person asked for.
+        locked_by: null,
+        locked_until: null,
         person_actions: input.personActions,
         updated_at: input.now,
       },
@@ -1252,6 +1273,34 @@ export class JobsRepository {
       }
     );
     return affected > 0;
+  }
+
+  /**
+   * Take back the record of a Stuck job's report when the alert could not be
+   * recorded, so the job's next failure is reported instead of passing as
+   * already told. Only while that report is still the one on record: a newer
+   * decision, or a person's Retry now that already cleared it, is left as it
+   * is. When it was reported stays, as the job may have an older alert of its
+   * own that its success should still close.
+   */
+  async forgetReport(input: {
+    id: string;
+    fingerprint: string;
+  }): Promise<void> {
+    await this.db.updateCount(
+      JOBS,
+      { alerted_fingerprint: null },
+      {
+        and: [
+          { column: "id", op: "=", value: input.id },
+          {
+            column: "alertedFingerprint",
+            op: "=",
+            value: input.fingerprint,
+          },
+        ],
+      }
+    );
   }
 
   /**

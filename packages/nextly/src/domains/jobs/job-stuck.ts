@@ -12,9 +12,10 @@
  * coarse: a plain `Error` gives "Error" whatever went wrong. The message
  * alone is too noisy: ids, counts and times change on every run, so the same
  * fault would read as a new one each hour. So the first line, with
- * credentials already taken out (`failedJobErrorLine`), is lowercased and
+ * credentials already taken out (`redactedErrorLine`), is lowercased and
  * every quoted value, ISO date, UUID, long hex string and number in it is
- * replaced by a placeholder before it is hashed.
+ * replaced by a placeholder before it is hashed. The whole line is read, not
+ * the alert's shortened copy, so a cut cannot leave a quoted value in.
  *
  * "Same error" decides REPORTING only. Attempts count every failure, of any
  * kind, as every queue does: counting only identical ones would let an error
@@ -30,7 +31,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { failedJobErrorLine } from "./job-failed-notice";
+import { redactedErrorLine } from "./job-failed-notice";
 
 /** How long a Stuck job's changed error waits before it is reported again. */
 export const STUCK_REPORT_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -78,7 +79,10 @@ export function jobErrorFingerprint(
   code: string,
   lastError: string
 ): string {
-  const line = normalisedErrorLine(failedJobErrorLine(lastError));
+  // The whole redacted first line, normalised before any shortening: an
+  // alert's 200-character cut can drop a closing quote, and the value would
+  // then stay in the hash and change it.
+  const line = normalisedErrorLine(redactedErrorLine(lastError));
   return createHash("sha256")
     .update(`${slug}\u0000${code}\u0000${line}`)
     .digest("hex")

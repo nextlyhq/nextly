@@ -460,6 +460,8 @@ async function retryStuckJobNow(
       "running"
     );
   }
+  // Before anything is written, as Retry checks it.
+  await refuseUnrunnableRunAs(deps, job);
   // Only a repeat changes nothing: due, AND its report record already
   // cleared by the earlier Retry now. A job its slow schedule made due, with
   // a report on record, still takes the write: the person asked for this
@@ -568,10 +570,22 @@ async function retrySettled(
   if (job.state !== "failed") {
     throw refuse("Only a failed job can be retried.", job, "not-failed");
   }
-  // The runner's own rule for the person a job runs as, so a job it would
-  // refuse to run is refused here rather than queued to fail again.
+  await refuseUnrunnableRunAs(deps, job);
+  return undefined;
+}
+
+/**
+ * The runner's own rule for the person a job runs as, so a job it would
+ * refuse to run is refused here rather than queued to fail again: by Retry,
+ * and by Retry now of a Stuck job, whose next try would otherwise charge an
+ * attempt and end it failed without its handler running.
+ */
+async function refuseUnrunnableRunAs(
+  deps: JobPersonActionDeps,
+  job: JobRow
+): Promise<void> {
   const identity = await resolveRunAs(deps.runAs, job.runAsUserId);
-  if (identity.ok) return undefined;
+  if (identity.ok) return;
   const inactive = identity.reason === "JOB_IDENTITY_DISABLED";
   throw refuse(
     inactive

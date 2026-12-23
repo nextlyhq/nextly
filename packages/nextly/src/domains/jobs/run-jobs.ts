@@ -171,6 +171,12 @@ export interface JobsStore {
     now: Date;
     run?: JobRunEnd;
   }): Promise<boolean>;
+  /**
+   * Take back the record of a Stuck job's report the alert could not record
+   * (`JobsRepository.forgetReport`), so its next failure is reported. A store
+   * without it keeps the record.
+   */
+  forgetReport?(input: { id: string; fingerprint: string }): Promise<void>;
 }
 
 export interface RunJobsDeps {
@@ -430,7 +436,7 @@ async function recordOutcome(
   }
   // Only a write that landed is reported: one the fence refused belongs to
   // the runner that holds the job now.
-  await reportOutcome(alerts, alerted, recorded, attempt, earlier);
+  await reportOutcome(alerts, alerted, recorded, attempt, earlier, deps.store);
 }
 
 /**
@@ -532,7 +538,8 @@ async function reportOutcome(
   job: FailedJob,
   recorded: RecordedOutcome,
   attempt: FinalizeInput,
-  earlier: readonly FailedJobItem[]
+  earlier: readonly FailedJobItem[],
+  store: Pick<JobsStore, "forgetReport">
 ): Promise<void> {
   if (recorded === "failed") {
     // When the failure was written: the time finalize stamped on the row,
@@ -542,15 +549,36 @@ async function reportOutcome(
     // A Stuck job is reported only when the decision made before the write
     // said so (`reportStuck`), and that write landed carrying the record of
     // it: one report per decision, by the one runner whose write landed.
-    await alerts.failed(
+    const told = await alerts.failed(
       { ...job, stuck: true },
       attempt.lastError ?? "",
       attempt.now
     );
+    // Not recorded (the alert logged why): the record written with the
+    // attempt is taken back, so the next failure is reported rather than
+    // passing as already told.
+    if (told === false) await forgetReport(store, job.id, attempt.alerted);
   } else if (recorded === "done") {
     await alerts.finished(job, earlier);
   } else if (recorded === "cancelled") {
     await reportCancelled(alerts, job);
+  }
+}
+
+/**
+ * Take back a Stuck job's record of a report that was not recorded. Never
+ * throws: a failed write leaves the record, and the job is reported again
+ * once its error changes or a day has passed, as before.
+ */
+async function forgetReport(
+  store: Pick<JobsStore, "forgetReport">,
+  id: string,
+  alerted: { fingerprint: string }
+): Promise<void> {
+  try {
+    await store.forgetReport?.({ id, fingerprint: alerted.fingerprint });
+  } catch {
+    // The pass goes on: reporting is not the job's work.
   }
 }
 
@@ -864,6 +892,16 @@ function decide(
   facts: FailureFacts
 ): FinalizeInput {
   const at = facts.now();
+  // Already Stuck and keeping on trying (Stuck early by an unrecoverable
+  // error, then a person's Retry now): any failure leaves it Stuck on its
+  // slow schedule and goes through the report decision, rather than back to
+  // the ordinary back-off with attempts to spare and nothing said.
+  if (
+    policy.whenExhausted === "keepTrying" &&
+    (job.stuckSince ?? null) !== null
+  ) {
+    return stuckEnd(job, policy, facts);
+  }
   const decision = nextAttempt({
     attemptCount: attempt,
     maxAttempts: policy.maxAttempts,

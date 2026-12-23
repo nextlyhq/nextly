@@ -340,21 +340,26 @@ function checkedRetryTiming(
 ): Omit<JobRetryPolicy, "maxAttempts"> {
   if (retry === undefined) return {};
   const { baseMs, capMs, whenExhausted, keepTryingEveryMs } = retry;
+  // The pair as the runner will apply it, each left out taking its default,
+  // so a cap under the default 30 s base, or a base over the default
+  // one-hour cap, is refused rather than silently cut to the cap.
+  const effectiveBase = baseMs ?? BACKOFF_BASE_MS;
+  const effectiveCap = capMs ?? BACKOFF_CAP_MS;
+  checkBound(
+    slug,
+    "capMs",
+    capMs,
+    Math.max(MIN_JOB_BACKOFF_BASE_MS, effectiveBase),
+    MAX_JOB_BACKOFF_CAP_MS,
+    "at least its baseMs (30000 by default) and at most 86400000 (a day)"
+  );
   checkBound(
     slug,
     "baseMs",
     baseMs,
     MIN_JOB_BACKOFF_BASE_MS,
-    MAX_JOB_BACKOFF_CAP_MS,
-    "at least 1000 (one second) and at most a day"
-  );
-  checkBound(
-    slug,
-    "capMs",
-    capMs,
-    baseMs ?? MIN_JOB_BACKOFF_BASE_MS,
-    MAX_JOB_BACKOFF_CAP_MS,
-    "at least its baseMs and at most 86400000 (a day)"
+    Math.min(MAX_JOB_BACKOFF_CAP_MS, effectiveCap),
+    "at least 1000 (one second) and at most its capMs (an hour by default, a day at most)"
   );
   checkBound(
     slug,

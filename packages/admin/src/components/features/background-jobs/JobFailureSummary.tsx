@@ -163,7 +163,11 @@ export const JobFailureSummary: React.FC<JobFailureSummaryProps> = ({
         />
       )}
       {stuck.length > 0 && (
-        <StuckJobsNotice stuck={stuck} linkToMonitor={linkToMonitor} />
+        <StuckJobsNotice
+          stuck={stuck}
+          truncated={data.meta.hasNext === true}
+          linkToMonitor={linkToMonitor}
+        />
       )}
     </>
   );
@@ -244,9 +248,15 @@ function firstLine(error: string | null): string | null {
  */
 function StuckJobsNotice({
   stuck,
+  truncated,
   linkToMonitor,
 }: {
   stuck: readonly JobListItem[];
+  /**
+   * The window may not hold every Stuck job: the count is then a lower
+   * bound, and says so, as the failed jobs' notice does.
+   */
+  truncated: boolean;
   linkToMonitor: boolean;
 }): React.JSX.Element {
   const count = stuck.length;
@@ -255,15 +265,20 @@ function StuckJobsNotice({
   return (
     <Alert variant="destructive" role="status">
       <AlertTitle>
-        {count === 1
-          ? "A background task is stuck"
-          : `${count} background tasks are stuck`}
+        {truncated
+          ? `At least ${count} background task${count === 1 ? " is" : "s are"} stuck`
+          : count === 1
+            ? "A background task is stuck"
+            : `${count} background tasks are stuck`}
       </AlertTitle>
       <AlertDescription>
         <span>
           {tasks.join(", ")} {count === 1 ? "keeps" : "keep"} failing. Nextly
           tries {count === 1 ? "it" : "each"} again on a slow schedule and
-          won&rsquo;t email again unless the error changes.
+          won&rsquo;t email again unless the error changes or a Retry now fails.
+          {truncated
+            ? " Counted among the most recent jobs loaded; more may be stuck."
+            : ""}
           {error === null ? "" : ` Last error: ${error}`}
           {linkToMonitor
             ? ""

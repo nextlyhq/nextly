@@ -125,6 +125,16 @@ export function jobFailureOccurrence(jobId: string, failedAt: Date): string {
 }
 
 /**
+ * When an occurrence's failure was written, as the ISO time after its last
+ * `@`, which orders as text; `""` for one written before the time was part
+ * of the name, so it reads as older than any that has one.
+ */
+function occurrenceTime(occurrence: string): string {
+  const at = occurrence.lastIndexOf("@");
+  return at === -1 ? "" : occurrence.slice(at + 1);
+}
+
+/**
  * The job an occurrence is about: the part before its last `@`. An occurrence
  * written before the time was part of the name is the job's id alone, and is
  * read as that job's, whichever of its failures it was.
@@ -161,12 +171,22 @@ export function failedWorkSubject(
  * taken out as a log line's are, then its first line, at most 200 characters.
  */
 export function failedJobErrorLine(lastError: string): string {
-  const redacted = errorForLog(new Error(lastError));
-  const first = redacted.split(/\r?\n/, 1)[0]?.trim() ?? "";
-  const line = first.length > 0 ? first : "No error was recorded.";
+  const line = redactedErrorLine(lastError);
   return line.length > ERROR_LINE_LIMIT
     ? `${line.slice(0, ERROR_LINE_LIMIT - 1)}…`
     : line;
+}
+
+/**
+ * A job's last error with credentials and URL queries taken out, its first
+ * line whole: what `failedJobErrorLine` shortens for an alert, and what a
+ * failure's fingerprint reads before any shortening, so a cut that drops a
+ * closing quote cannot make one fault read as many.
+ */
+export function redactedErrorLine(lastError: string): string {
+  const redacted = errorForLog(new Error(lastError));
+  const first = redacted.split(/\r?\n/, 1)[0]?.trim() ?? "";
+  return first.length > 0 ? first : "No error was recorded.";
 }
 
 /**
@@ -358,13 +378,22 @@ async function failedWorkLinks(
 ): Promise<Map<string, string>> {
   const db = reader();
   if (subjects.length === 0 || db === undefined) return new Map();
-  const links = new Map<string, string>();
+  // The newest item per subject decides, by the failure time its occurrence
+  // names: the read has no order, and an older failure for good read first
+  // would send the link of the work's live Stuck alert to the Failed filter.
+  const newest = new Map<string, { at: string; data: FailedJobNoticeData }>();
   for (const item of await itemsOf(db, subjects, { open: false })) {
-    if (links.has(item.subjectId)) continue;
     const data = storedData(item.data);
-    if (data !== null) {
-      links.set(item.subjectId, failedJobsPath(data.slug, data.stuck === true));
+    if (data === null) continue;
+    const at = occurrenceTime(item.occurrence);
+    const seen = newest.get(item.subjectId);
+    if (seen === undefined || at > seen.at) {
+      newest.set(item.subjectId, { at, data });
     }
+  }
+  const links = new Map<string, string>();
+  for (const [subjectId, { data }] of newest) {
+    links.set(subjectId, failedJobsPath(data.slug, data.stuck === true));
   }
   return links;
 }
@@ -437,8 +466,17 @@ export interface JobFailureAlerts {
    * A job failed for good, its failure written at `failedAt`: a new item, named
    * by the job and that time. A retried job that fails again is recorded under
    * the subject its earlier failure has, and that older item is fixed.
+   *
+   * Resolves `false` when the item could not be recorded (the error is
+   * logged), so a caller holding a record of the report can take it back and
+   * report again later; anything else means it was recorded, or there was
+   * nothing to record. A fake that resolves nothing reads as recorded.
    */
-  failed(job: FailedJob, lastError: string, failedAt: Date): Promise<void>;
+  failed(
+    job: FailedJob,
+    lastError: string,
+    failedAt: Date
+  ): Promise<boolean | void>;
   /**
    * The open failures of this job's work, read before its finish is written:
    * while the job runs it holds the work's key, so no other job of the work
@@ -469,11 +507,14 @@ export function jobFailureAlerts(
 ): JobFailureAlerts {
   return {
     async failed(job, lastError, failedAt) {
+      // Whether the item landed: a failure after it (closing an older item)
+      // still leaves this one recorded.
+      let recorded = false;
       try {
         // Inside the guard: a container that cannot build the service is a
         // failure to log like any other, never one thrown at the caller.
         const service = notices();
-        if (service === undefined) return;
+        if (service === undefined) return true;
         const db = reader();
         // A person may cancel the job between the failure's write and this
         // alert. Asked before recording, so a cancelled job raises none; and
@@ -481,7 +522,9 @@ export function jobFailureAlerts(
         // no alert to close) still leaves none open. Asked as the alert's own
         // check asks it: a Retry landing in between is not a recovery, and the
         // alert stays open until the retried job finishes.
-        if (db !== undefined && !(await failureUnfinished(db, job.id))) return;
+        if (db !== undefined && !(await failureUnfinished(db, job.id))) {
+          return true;
+        }
         // This failure, by its job and when it was written: a later failure
         // of the same job is another item, and this one, reported late, can
         // never replace it.
@@ -498,19 +541,22 @@ export function jobFailureAlerts(
           // The site's own runner, not anyone's act.
           actor: null,
         });
-        if (db === undefined) return;
+        recorded = true;
+        if (db === undefined) return true;
         await resolveItems(
           service,
           (await failureUnfinished(db, job.id))
             ? await supersededItems(db, job.id, occurrence)
             : await itemsOfJob(db, job.id)
         );
+        return true;
       } catch (error) {
         logger?.warn("A failed job's alert could not be recorded", {
           jobId: job.id,
           slug: job.slug,
           error: errorForLog(error),
         });
+        return recorded;
       }
     },
     async earlierFailures(job) {

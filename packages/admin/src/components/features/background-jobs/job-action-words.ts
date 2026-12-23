@@ -123,6 +123,13 @@ function failedTimes(attempts: number): string {
 }
 
 /**
+ * How long a discarded job stays listed. The retention is a site setting
+ * (`retentionMs`, and pruning can be off), so the seven days are named as
+ * the default, not promised.
+ */
+const STAYS_UNTIL_CLEANED_UP = `It stays in the list until finished jobs are cleaned up, after ${DEFAULT_JOB_RETENTION_DAYS} days unless this installation keeps them for a different time.`;
+
+/**
  * The one line Cancel asks with: what Cancel does for this job's status. A
  * status Cancel isn't offered on has no line.
  */
@@ -135,9 +142,9 @@ export function cancelLine(job: JobListItem, now: Date): string | null {
     case "running":
       return `${job.slug} is running now. That attempt finishes; if it fails, it isn’t tried again.`;
     case "stuck":
-      return `${job.slug} keeps failing and is tried on a slow schedule. Discarded, it won’t run again and its alert closes. It stays in the list until it’s cleaned up after ${DEFAULT_JOB_RETENTION_DAYS} days.`;
+      return `${job.slug} keeps failing and is tried on a slow schedule. Discarded, it won’t run again and its alert closes. ${STAYS_UNTIL_CLEANED_UP}`;
     case "failed":
-      return `It won’t run again, and its alert closes. It stays in the list until it’s cleaned up after ${DEFAULT_JOB_RETENTION_DAYS} days.`;
+      return `It won’t run again, and its alert closes. ${STAYS_UNTIL_CLEANED_UP}`;
     default:
       return null;
   }
