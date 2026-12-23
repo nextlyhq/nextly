@@ -176,7 +176,7 @@ describeEachDialectAndStorage(
           }),
         ],
         // A Single of its own for each case, so no case starts from another's held change.
-        singles: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n =>
+        singles: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(n =>
           defineSingle({ slug: `untouched_home_${n}`, ...shape })
         ),
         localization: { locales: ["en", "de"], defaultLocale: "en" },
@@ -367,6 +367,38 @@ describeEachDialectAndStorage(
       });
       expect(answer.status, JSON.stringify(answer.json)).toBe(200);
       expect(one((await by.read(path, "en")).lead)).toBeUndefined();
+    });
+
+    // The several-field-groups path leaves its one untouched instance absent too, held then
+    // published, as the one-instance path does.
+    for (const [kind, n] of [
+      ["entry", 10],
+      ["Single", 10],
+    ] as const) {
+      it(`${kind}: a field offering several field groups, held untouched, then published, publishes nothing`, async () => {
+        const path = await existing(kind, n);
+        const instance: Record<string, unknown> = { ...UNTOUCHED };
+        writeFieldGroupType(instance, "blurb");
+        await by.ok(by.save(path, "en", { title: "after", lead: instance }));
+        const answer = await by.publish(path, {
+          locales: ["en"],
+          shared: true,
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+        const live = await by.read(path, "en");
+        expect(live.title).toBe("after");
+        expect(one(live.lead)).toBeUndefined();
+      });
+    }
+
+    it("entry: a held new instance a client sends with an id and nothing else needs its required field", async () => {
+      const path = await existing("entry", 0);
+      const answer = await by.save(path, "en", {
+        title: "after",
+        hero: { id: randomUUID() },
+      });
+      expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+      expect(JSON.stringify(answer.json)).toContain("kind");
     });
 
     // An id of its own is a part of a held change, or a client naming the instance: it is judged.

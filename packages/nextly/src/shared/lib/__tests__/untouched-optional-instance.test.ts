@@ -84,4 +84,14 @@ describe("untouchedOptionalInstance", () => {
   it("counts anything but an instance as a value", () => {
     expect(untouchedOptionalInstance(placed, "text", fields)).toBe(false);
   });
+
+  it("reads only the instance's own values, never one every object inherits", () => {
+    const named = [
+      { name: "heading", type: "text", required: true },
+      { name: "toString", type: "text" },
+    ] as unknown as ValidatableField[];
+    expect(untouchedOptionalInstance(placed, { heading: "" }, named)).toBe(
+      true
+    );
+  });
 });

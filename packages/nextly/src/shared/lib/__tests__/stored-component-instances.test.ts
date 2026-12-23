@@ -168,4 +168,22 @@ describe("a stored component instance going live", () => {
       expect.objectContaining({ path: "box.hero.heading", code: "REQUIRED" }),
     ]);
   });
+
+  // Held in a group, one nobody filled in asks for nothing; one sent with an id names an instance.
+  it("spares an untouched instance in a group its required field, but not one sent with an id", async () => {
+    const boxed = [
+      { name: "box", type: "group", fields: [hero] },
+    ] as ValidatableField[];
+    const own = [
+      { name: "heading", type: "text", required: true },
+    ] as ValidatableField[];
+    expect(
+      await judge({ box: { hero: { heading: "" } } }, boxed, own, {})
+    ).toEqual([]);
+    expect(
+      await judge({ box: { hero: { id: "a", heading: "" } } }, boxed, own, {})
+    ).toEqual([
+      expect.objectContaining({ path: "box.hero.heading", code: "REQUIRED" }),
+    ]);
+  });
 });

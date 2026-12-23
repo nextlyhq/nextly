@@ -107,7 +107,11 @@ async function setBackTo(
   if (!(await untouchedIn(field, instance, args))) return undefined;
   const current = await live();
   if (current !== undefined && holdsInstance(current, name)) return undefined;
-  if (!holdsInstance(args.replaces, name)) return "replaces";
+  // New to both documents: only one sent without an id, as the instance write leaves absent only
+  // such a one; an id a caller sends names an instance, which is judged.
+  if (!holdsInstance(args.replaces, name)) {
+    return instance.id === undefined ? "replaces" : undefined;
+  }
   // Held before but not live: only where `replaces` is not live itself, and nobody else's text.
   if (current === undefined || (await args.othersMayHoldText())) {
     return undefined;
@@ -115,9 +119,12 @@ async function setBackTo(
   return "live";
 }
 
-/** An instance as a new one, without the id a held change gave it, for the write to judge. */
+/**
+ * An instance as a new one, without the id a held change gave it, for the write to judge: a deep
+ * copy, so the write's preparation of nested groups and lists never reaches the held change.
+ */
 function asNew(instance: Record<string, unknown>): Record<string, unknown> {
-  const copy = { ...instance };
+  const copy = structuredClone(instance);
   delete copy.id;
   return copy;
 }

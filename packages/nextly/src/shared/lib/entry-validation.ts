@@ -874,7 +874,11 @@ function holdsNothingPut(
     field =>
       typeof field.name !== "string" ||
       isVirtualField(field) ||
-      leftAsSeeded(field, value[field.name])
+      // Its own value only: a field's name may be one every object inherits (`toString`).
+      leftAsSeeded(
+        field,
+        Object.hasOwn(value, field.name) ? value[field.name] : undefined
+      )
   );
 }
 
@@ -1739,7 +1743,7 @@ async function validateContainedComponents(
 
 /**
  * The options that spare an instance held in a group or repeater its required rules where nobody
- * filled it in. A stored row (`storedRow`) is spared nothing.
+ * filled it in. A stored row (`storedRow`) is spared nothing, nor is one sent with an id.
  */
 function requiredWaitsFor(
   storedRow: boolean,
@@ -1747,7 +1751,9 @@ function requiredWaitsFor(
   instance: unknown,
   own: readonly ValidatableField[]
 ): Pick<ValidateEntryOptions, "untouchedInstance"> {
-  return !storedRow && untouchedOptionalInstance(field, instance, own)
+  // One sent with an id names an instance, judged as the instance write judges one.
+  const named = isPlainObject(instance) && instance.id !== undefined;
+  return !storedRow && !named && untouchedOptionalInstance(field, instance, own)
     ? { untouchedInstance: true }
     : {};
 }

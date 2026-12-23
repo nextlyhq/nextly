@@ -76,6 +76,13 @@ describe("withoutUntouchedNewInstances", () => {
     expect(asked).toEqual([{ hero: UNTOUCHED }]);
   });
 
+  it("keeps a new instance a caller sends with an id, without asking the write", async () => {
+    const asked: Record<string, unknown>[] = [];
+    const named = { id: "a", ...UNTOUCHED };
+    expect(await drop({ hero: named }, { asked })).toEqual({ hero: named });
+    expect(asked).toEqual([]);
+  });
+
   it("keeps an instance live holds, or the change replaces where that is live", async () => {
     const held = { id: "a", ...UNTOUCHED };
     const asked: Record<string, unknown>[] = [];
