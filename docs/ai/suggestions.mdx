@@ -73,7 +73,7 @@ POST /admin/api/plugins/@nextlyhq/plugin-ai/suggestions/<id>/accept
 { "seenHash": "<currentHash>" }
 ```
 
-An accept of an outdated suggestion with no hash, or with a stale one, is refused (`409`), and the refusal doesn't include the current hash. The accept is also made against the entry version the person read, so a save made in between is refused (`409`, "This entry changed while the suggestion was being accepted, so nothing was saved.") rather than written over.
+An accept of an outdated suggestion with no hash, or with a stale one, is refused (`409`), and the refusal doesn't include the current hash. The accept is also made against the entry version the person read, so a save made in between is refused (`409`, "This entry changed while the suggestion was being accepted, so nothing was saved.") rather than written over. Where a person's view of the entry doesn't show a pending edit held as its draft (a collection whose read rule limits the rows they read shows them the published copy), the accept is refused (`409`) rather than written over an edit they haven't seen.
 
 ### Dismissing
 
