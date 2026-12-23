@@ -50,11 +50,28 @@ import type {
 } from "../pushschema-pipeline-interfaces";
 import type { TypeChangeEvent } from "../resolution/types";
 
-import { PromptCancelledError, TTYRequiredError } from "./errors";
+import {
+  PromptCancelledError,
+  type RefusedRename,
+  TTYRequiredError,
+} from "./errors";
 
 // Re-export so callers that want to catch these errors can import from the
 // dispatcher module they already depend on.
 export { PromptCancelledError, TTYRequiredError };
+
+/**
+ * A rename candidate as a refusal without a terminal carries it: every pair, not only the three
+ * its text lists, for a caller that words the refusal its own way (the development start names a
+ * Single's column an earlier release named with a leading underscore).
+ */
+function refusedRename({
+  tableName,
+  fromColumn,
+  toColumn,
+}: RenameCandidate): RefusedRename {
+  return { tableName, fromColumn, toColumn };
+}
 
 /**
  * The drops the rename candidates leave in the plan: each candidate's source
@@ -470,7 +487,8 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
       throw new TTYRequiredError(
         // Multi-line so log readers can scan rename vs event sections
         // separately without an arbitrary semicolon-join.
-        `Schema change needs confirmation.\n${parts.join("\n")}`
+        `Schema change needs confirmation.\n${parts.join("\n")}`,
+        candidates.map(refusedRename)
       );
     }
 

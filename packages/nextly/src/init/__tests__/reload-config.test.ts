@@ -2792,6 +2792,65 @@ describe("reloadNextlyConfig", () => {
     consoleSpy.mockRestore();
   });
 
+  it("names a rename of a Single's column an earlier release named with a leading underscore", async () => {
+    loadConfigSpy.mockResolvedValue({
+      config: {
+        collections: [
+          {
+            slug: "posts",
+            tableName: "dc_posts",
+            fields: [{ name: "summary", type: "text" }],
+          },
+        ],
+      },
+    });
+    introspectSpy.mockResolvedValue(
+      liveSnapshot("dc_posts", [
+        ...reservedColumns("dc_posts"),
+        { name: "body", type: "text", nullable: true },
+      ])
+    );
+    // The refusal as the terminal dispatcher throws it: its pairs ride on it, and the apply hands
+    // the error back as the failure's details.
+    const refusal = new TTYRequiredError(
+      "Schema change needs confirmation.\n2 rename candidate(s): body -> summary on dc_posts, _site_title -> site_title on single_site_settings",
+      [
+        { tableName: "dc_posts", fromColumn: "body", toColumn: "summary" },
+        {
+          tableName: "single_site_settings",
+          fromColumn: "_site_title",
+          toColumn: "site_title",
+        },
+      ]
+    );
+    pipelineApplySpy.mockResolvedValue({
+      success: false,
+      statementsExecuted: 0,
+      renamesApplied: 0,
+      error: {
+        code: "CONFIRMATION_REQUIRED_NO_TTY",
+        message: refusal.message,
+        details: refusal,
+      },
+    });
+    const consoleSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const { reloadNextlyConfig } = await import("../reload-config");
+    await reloadNextlyConfig({ resolver: buildResolver() });
+
+    const warningArg = consoleSpy.mock.calls[0]?.[0] as string;
+    expect(warningArg).toContain("Schema change needs your confirmation");
+    // One line, for the Single's pair only: `body -> summary` is an ordinary rename.
+    const hints = warningArg
+      .split("\n")
+      .filter(line => line.includes("leading underscore"));
+    expect(hints).toHaveLength(1);
+    expect(hints[0]).toContain("single_site_settings._site_title");
+    expect(hints[0]).not.toContain("dc_posts");
+
+    consoleSpy.mockRestore();
+  });
+
   it("passes the injected dispatcher straight into the pipeline", async () => {
     loadConfigSpy.mockResolvedValue({
       config: {

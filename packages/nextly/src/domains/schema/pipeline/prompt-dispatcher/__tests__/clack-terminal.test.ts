@@ -15,7 +15,7 @@ import {
   PromptCancelledError,
   TTYRequiredError,
 } from "../clack-terminal";
-import { ttyRequiredDetail } from "../errors";
+import { ttyRequiredDetail, ttyRequiredRenames } from "../errors";
 
 // Spy hooks for the @clack/prompts entry points the dispatcher uses.
 // We mock the module so tests can drive prompt outcomes deterministically
@@ -170,6 +170,35 @@ describe("ClackTerminalPromptDispatcher - non-TTY", () => {
         channel: "terminal",
       })
     ).rejects.toThrow(TTYRequiredError);
+  });
+
+  it("carries every rename it would have asked about, beyond the three its message lists", async () => {
+    // A caller that words the refusal its own way reads the pairs from here, not from the text.
+    const dispatcher = new ClackTerminalPromptDispatcher();
+    const many = Array.from({ length: 4 }, (_, i) =>
+      candidate(`from_${i}`, `to_${i}`)
+    );
+
+    const error = await dispatcher
+      .dispatch({
+        candidates: many,
+        events: [],
+        classification: "destructive",
+        channel: "terminal",
+      })
+      .then(
+        () => null,
+        (e: unknown) => e as TTYRequiredError
+      );
+
+    expect(error).toBeInstanceOf(TTYRequiredError);
+    expect(error?.renames).toEqual(
+      many.map(({ tableName, fromColumn, toColumn }) => ({
+        tableName,
+        fromColumn,
+        toColumn,
+      }))
+    );
   });
 
   it("names how many candidates it did not list", async () => {
@@ -1101,5 +1130,26 @@ describe("TTYRequiredError", () => {
   it("is instanceof Error", () => {
     const err = new TTYRequiredError("x");
     expect(err).toBeInstanceOf(Error);
+  });
+
+  it("gives back the renames it carries, found through the errors wrapping it", () => {
+    const rename = {
+      tableName: "single_site_settings",
+      fromColumn: "_site_title",
+      toColumn: "site_title",
+    };
+    const refusal = new TTYRequiredError("x", [rename]);
+
+    expect(ttyRequiredRenames(refusal)).toEqual([rename]);
+    // A SQLite apply runs in the adapter's transaction, which wraps what its work threw.
+    expect(
+      ttyRequiredRenames(new Error("transaction failed", { cause: refusal }))
+    ).toEqual([rename]);
+  });
+
+  it("gives back no renames for any other error, or for none", () => {
+    expect(ttyRequiredRenames(new Error("other"))).toEqual([]);
+    expect(ttyRequiredRenames(new TTYRequiredError("x"))).toEqual([]);
+    expect(ttyRequiredRenames(undefined)).toEqual([]);
   });
 });

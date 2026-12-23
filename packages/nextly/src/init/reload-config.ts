@@ -102,7 +102,10 @@ import {
   keptScopeFields,
 } from "../domains/schema/pipeline/kept-scope-fields";
 import { RealPreCleanupExecutor } from "../domains/schema/pipeline/pre-cleanup/executor";
-import { ttyRequiredDetail } from "../domains/schema/pipeline/prompt-dispatcher/errors";
+import {
+  ttyRequiredDetail,
+  ttyRequiredRenames,
+} from "../domains/schema/pipeline/prompt-dispatcher/errors";
 import { PushSchemaPipeline } from "../domains/schema/pipeline/pushschema-pipeline";
 import type {
   MigrationJournal,
@@ -209,6 +212,7 @@ import { planFieldGroupReload } from "./field-group-reload-plan";
 import { clearLiveSnapshots, setLiveSnapshot } from "./schema-snapshot-cache";
 import { bootSeedingFollows } from "./seed-permissions";
 import { rewrittenSlugs, unwrittenSlugs } from "./sync-outcome";
+import { underscoredColumnHint } from "./underscored-single-columns";
 
 // Service-resolver shape. Defaulted to the real getService at runtime;
 // tests inject a lighter-weight resolver to avoid pulling DI internals.
@@ -4249,7 +4253,7 @@ async function applyReloadHolding(
       const detail = ttyRequiredDetail(applyResult.error.message);
       consoleLogger.warn(
         `\n[Nextly] Schema change needs your confirmation:\n` +
-          `  ${detail}\n\n` +
+          `  ${detail}\n${underscoredRenameHints(applyResult.error.details)}\n` +
           `Renames + drops auto-apply only when you confirm them.\n` +
           `To apply, run one of:\n` +
           `  • pnpm nextly db:sync         (prompts in this terminal)\n` +
@@ -4265,6 +4269,26 @@ async function applyReloadHolding(
       );
     }
   }
+}
+
+/**
+ * The lines the "needs your confirmation" message prints beneath the refusal's detail: one for each
+ * rename of a Single's column an earlier release named with a leading underscore
+ * (`underscoredColumnHint`), each ending in a newline, or nothing. Asked of the pairs the refusal
+ * carries (`ttyRequiredRenames`), every one of them, rather than read back from its text, which
+ * lists three.
+ */
+function underscoredRenameHints(details: unknown): string {
+  return ttyRequiredRenames(details)
+    .flatMap(rename => {
+      const hint = underscoredColumnHint({
+        table: rename.tableName,
+        expected: rename.toColumn,
+        standing: rename.fromColumn,
+      });
+      return hint === undefined ? [] : [`  ${hint}\n`];
+    })
+    .join("");
 }
 
 /**
