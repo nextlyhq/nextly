@@ -79,7 +79,9 @@ import {
   type PublishPart,
 } from "../../collections/services/publish-gate";
 import {
+  languageWithChange,
   type PartsField,
+  type PartsLanguageState,
   type PartsReads,
   type PartsState,
   publishValueIssues,
@@ -137,7 +139,11 @@ import {
   isCompanionReady,
   resolveCompanionColumn,
 } from "../../i18n/runtime/companion-readiness";
-import { withComponentShapesOf } from "../../i18n/runtime/component-shapes";
+import {
+  withComponentShapes,
+  withComponentShapesOf,
+} from "../../i18n/runtime/component-shapes";
+import { translatedAsStored } from "../../i18n/translated-as-stored";
 import { captureInTx } from "../../versions/capture-in-tx";
 import { partsTogether, type ChangedParts } from "../../versions/changed-parts";
 import {
@@ -154,6 +160,7 @@ import {
   withDocumentVersion,
 } from "../../versions/document-revision";
 import { draftComponentValues } from "../../versions/draft-components";
+import { wholeChangeSharedEdits } from "../../versions/draft-hold";
 import { schemaDraftSplit } from "../../versions/draft-split-eligibility";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
 import {
@@ -185,7 +192,6 @@ import {
   withVerdictState,
 } from "../../versions/publish-all-plan";
 import {
-  differingFields,
   type FieldNameReader,
   readableFieldNames,
   releaseAllSharedBases,
@@ -333,13 +339,6 @@ export interface UnpublishSinglePartsResult {
   id: string;
   /** Every language's version once the unpublish has committed. */
   _rev?: string;
-}
-
-/** One stored language as a publish of chosen parts judges it; see `PartsState`. */
-interface PartsLanguage {
-  live: boolean;
-  values: Readonly<Record<string, unknown>>;
-  pendingSharedEdits?: readonly string[];
 }
 
 /** Whether a move of `parts` moves the part kept under `locale`: the shared part for none. */
@@ -1637,7 +1636,7 @@ export class SinglePublishAllService extends BaseService {
           ]
         : [];
     });
-    const languages = new Map<string, PartsLanguage>(
+    const languages = new Map<string, PartsLanguageState>(
       [...statuses].map(([locale, status]) => [
         locale,
         { live: status === "published", values: values.get(locale) ?? {} },
@@ -1656,24 +1655,27 @@ export class SinglePublishAllService extends BaseService {
     for (const draft of drafts) {
       if (draft.locale === null) continue;
       const snapshot = snapshotRecord(draft.snapshot);
-      const stored = languages.get(draft.locale);
-      const pending = Object.fromEntries(
-        Object.entries(snapshot).filter(([name]) => translated.has(name))
+      languages.set(
+        draft.locale,
+        languageWithChange(
+          languages.get(draft.locale),
+          snapshot,
+          translated,
+          live === null
+            ? undefined
+            : wholeChangeSharedEdits({
+                comparison: live,
+                fields: plan.fieldConfigs,
+                // Each container's shape read with the components it places, as the write
+                // splits it.
+                refs: await withComponentShapes(
+                  companion?.localizedFields ?? [],
+                  tx.getDrizzle()
+                ),
+                change: snapshot,
+              })
+        )
       );
-      languages.set(draft.locale, {
-        live: stored?.live ?? false,
-        values: { ...stored?.values, ...pending },
-        ...(live === null
-          ? {}
-          : {
-              pendingSharedEdits: differingFields(
-                live.shared.filter(name => name in snapshot),
-                snapshot,
-                live.live,
-                live.views
-              ),
-            }),
-      });
     }
     return {
       configured: this.localization?.locales.map(locale => locale.code) ?? [],
@@ -3284,7 +3286,11 @@ export class SinglePublishAllService extends BaseService {
         singleMeta,
         entryId: existingDoc.id,
         locale: null,
-        translated: new Set(companion.localizedFields.map(f => f.name)),
+        // Translated or shared as the storage keeps each field (`translatedAsStored`).
+        translated: translatedAsStored(
+          companion.localizedFields,
+          singleMeta.fields
+        ).names,
       }
     );
   }

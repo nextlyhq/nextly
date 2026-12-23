@@ -2,9 +2,10 @@
  * Which part's draft each of a document's keys belongs to (`partKeysOf`).
  *
  * An unnamed group only arranges the form: its children are stored at the
- * level it sits in, so each one is a key of the document and belongs to a part
- * as any top-level field does. Classifying only named top-level fields would
- * leave those keys in neither draft, and a held edit to one would be lost.
+ * level it sits in, on the shared row, so each one is a key of the document and
+ * belongs to the shared part, as the translations table holds none of them.
+ * Classifying only named top-level fields would leave those keys in neither
+ * draft, and a held edit to one would be lost.
  */
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -22,7 +23,10 @@ import {
 import type { VersionRow, VersionsRepository } from "../versions-repository";
 
 describe("partKeysOf", () => {
-  it("classifies the fields of an unnamed group into their parts", async () => {
+  // Stored on the shared row whatever it declares: a text field in an unnamed group is the shared
+  // part's, as is a relation kept in a junction marked translated, so a held edit to either is
+  // promoted where it is stored.
+  it("classifies the fields of an unnamed group, and a junction relation, into the shared part", async () => {
     const details = {
       type: "group",
       fields: [
@@ -30,10 +34,25 @@ describe("partKeysOf", () => {
         { type: "text", name: "caption" },
       ],
     };
-    const keys = await partKeysOf([{ type: "text", name: "title" }, details]);
+    const topics = {
+      type: "relationship",
+      name: "topics",
+      localized: true,
+      options: { relationType: "manyToMany", target: "topics" },
+    };
+    const keys = await partKeysOf([
+      { type: "text", name: "title" },
+      details,
+      topics,
+    ]);
 
-    expect([...keys.language].sort()).toEqual(["caption", "title"]);
-    expect([...keys.shared].sort()).toEqual(["rank", "slug"]);
+    expect([...keys.language].sort()).toEqual(["title"]);
+    expect([...keys.shared].sort()).toEqual([
+      "caption",
+      "rank",
+      "slug",
+      "topics",
+    ]);
   });
 
   it("keeps a named group as one key of its own", async () => {

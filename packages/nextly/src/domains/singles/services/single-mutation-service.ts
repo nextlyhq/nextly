@@ -311,6 +311,7 @@ import {
   withTranslation,
   type StoredTranslation,
 } from "../../i18n/stored-translation";
+import { translatedAsStored } from "../../i18n/translated-as-stored";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
 import {
@@ -857,9 +858,11 @@ export class SingleMutationService extends BaseService {
         singleMeta,
         entryId,
         locale,
-        translated: new Set(
-          (companion?.localizedFields ?? []).map(f => f.name)
-        ),
+        // Translated or shared as the storage keeps each field (`translatedAsStored`).
+        translated: translatedAsStored(
+          companion?.localizedFields,
+          singleMeta.fields
+        ).names,
       }
     );
   }
@@ -901,19 +904,23 @@ export class SingleMutationService extends BaseService {
       ...Object.keys(values),
       ...Object.keys(args.save.components),
     ]);
-    const edited = mayChangeShared(args.fieldConfigs, touched)
+    // Translated or shared as the storage keeps each field (`translatedAsStored`): one laid out in
+    // a group with no name is stored on the row, and a relation kept in a junction is every
+    // language's, whatever either declares.
+    const translated = translatedAsStored(
+      args.companion?.localizedFields,
+      args.fieldConfigs
+    );
+    const edited = mayChangeShared(args.fieldConfigs, touched, translated.whole)
       ? await this.sharedValuesSaveChanges(tx, { ...args, values, touched })
       : [];
-    const translated = new Set(
-      (args.companion?.localizedFields ?? []).map(field => field.name)
-    );
     const links = await this.linksChanged(tx, {
       singleMeta: args.singleMeta,
       entryId: args.entryId,
       fieldConfigs: args.fieldConfigs,
       links: args.save.links,
     });
-    return [...edited, ...links.filter(name => !translated.has(name))];
+    return [...edited, ...links.filter(name => !translated.names.has(name))];
   }
 
   /** {@link sharedFieldsSaveChanges} of the values and field groups a save sets, not its links. */
@@ -5124,7 +5131,15 @@ export class SingleMutationService extends BaseService {
             ]);
             return (
               draftsKeptByPart() &&
-              mayChangeShared(fieldConfigs, sent) &&
+              mayChangeShared(
+                fieldConfigs,
+                sent,
+                translatedAsStored(
+                  (companionPhysicallyExists ? companion : null)
+                    ?.localizedFields,
+                  fieldConfigs
+                ).whole
+              ) &&
               (await repo.findWorkingDraft(ref, SHARED_DRAFT_SLOT)) !==
                 undefined
             );

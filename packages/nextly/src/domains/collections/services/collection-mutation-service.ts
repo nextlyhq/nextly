@@ -320,10 +320,7 @@ import {
   type FieldGroupWriteAccess,
 } from "../../field-groups/services/field-group-mutation-service";
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
-import {
-  isFieldLocalized,
-  resolveLocalizedFieldNames,
-} from "../../i18n/classify-fields";
+import { isFieldLocalized } from "../../i18n/classify-fields";
 import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
@@ -438,6 +435,10 @@ import {
   type SharedStructureShape,
 } from "../../i18n/shared-structure";
 import {
+  translatedAsStored,
+  translationColumnsOf,
+} from "../../i18n/translated-as-stored";
+import {
   answerWithTexts,
   besideWritten,
   NO_TRANSLATION,
@@ -507,6 +508,7 @@ import {
   sharedEditTakingLanguageDownRefusal,
   type SharedEditWhileLive,
   structuredSharesChanged,
+  wholeChangeSharedEdits,
 } from "../../versions/draft-hold";
 import {
   draftDocumentFacts,
@@ -738,7 +740,11 @@ import {
   type WhenHeld,
 } from "./entry-write-hold";
 import { publishCallerOf, publishGate, type PublishPart } from "./publish-gate";
-import { type PartsState, publishValueIssues } from "./publish-parts";
+import {
+  languageWithChange,
+  type PartsState,
+  publishValueIssues,
+} from "./publish-parts";
 import { requiresEveryLanguage } from "./require-every-language";
 import {
   judgeStatusSave,
@@ -1408,11 +1414,15 @@ function sharedFieldsEdited(
       value instanceof Date ? value.toISOString() : (value ?? null)
     );
   return fields.flatMap(field => {
-    if (field.translatable || !(field.name in pending)) return [];
+    // Own keys only, here and below: a name an object inherits is no value it holds.
+    if (field.translatable || !Object.hasOwn(pending, field.name)) return [];
     // Spelled as the write spells a column (`toSnakeCase`), so every name shape matches.
     const column = toSnakeCase(field.name);
-    const key =
-      field.name in live ? field.name : column in live ? column : undefined;
+    const key = Object.hasOwn(live, field.name)
+      ? field.name
+      : Object.hasOwn(live, column)
+        ? column
+        : undefined;
     if (key === undefined) return [];
     return comparable(pending[field.name]) === comparable(live[key])
       ? []
@@ -3273,7 +3283,9 @@ export class CollectionMutationService extends BaseService {
       "localized" in collection &&
       collection.localized === true;
     if (!localized) return null;
-    return resolveLocalizedFieldNames([...fields], true);
+    // As the storage keeps them (`translatedAsStored`): a relation kept in a junction is every
+    // language's, whatever it declares.
+    return [...translatedAsStored(translationColumnsOf(fields), fields).whole];
   }
 
   /**
@@ -5460,9 +5472,10 @@ export class CollectionMutationService extends BaseService {
       live,
       ...(await sharedComparison({
         fields: schema,
-        translated: new Set(
-          (companion?.localizedFields ?? []).map(f => f.name)
-        ),
+        // Translated or shared as the storage keeps each field: a relation kept in a junction is
+        // every language's whatever it declares.
+        translated: translatedAsStored(companion?.localizedFields, fields)
+          .names,
         document: live,
         componentFields: service
           ? await resolveComponentFieldMap(schema, slug =>
@@ -9229,7 +9242,15 @@ export class CollectionMutationService extends BaseService {
   ): Promise<string[]> {
     const touched = this.keysSaveSends(args);
     // A save of translated values alone changes nothing shared: no live read for it.
-    if (!mayChangeShared(args.fields, touched)) return [];
+    if (
+      !mayChangeShared(
+        args.fields,
+        touched,
+        await this.translatedWholeOn(tx, args.collectionName, args.fields)
+      )
+    ) {
+      return [];
+    }
     const comparison = args.liveShared
       ? await args.liveShared()
       : await this.liveSharedOf(tx, { ...args, locale: args.locale ?? null });
@@ -9278,9 +9299,29 @@ export class CollectionMutationService extends BaseService {
     }
     return (
       draftsKeptByPart() &&
-      mayChangeShared(args.fields, this.keysSaveSends(args)) &&
+      mayChangeShared(
+        args.fields,
+        this.keysSaveSends(args),
+        await this.translatedWholeOn(tx, args.collectionName, args.fields)
+      ) &&
       (await repo.findWorkingDraft(ref, SHARED_DRAFT_SLOT)) !== undefined
     );
+  }
+
+  /**
+   * The fields the collection's storage keeps translated whole (`translatedAsStored`), read on
+   * `tx`: none where it keeps no translations table, so every value is shared.
+   */
+  private async translatedWholeOn(
+    tx: TransactionContext,
+    collectionName: string,
+    fields: readonly FieldDefinition[]
+  ): Promise<ReadonlySet<string>> {
+    const companion = await this.fileManager.loadCompanionSchema(
+      collectionName,
+      tx.getDrizzle()
+    );
+    return translatedAsStored(companion?.localizedFields, fields).whole;
   }
 
   /**
@@ -15365,20 +15406,16 @@ export class CollectionMutationService extends BaseService {
     );
     if (slot !== undefined) return snapshotRecord(slot.snapshot);
     if (draftsKeptByPart()) return undefined;
-    const localized =
-      (args.collection as { localized?: boolean }).localized === true;
-    // The fields a group with no name lays out are stored on the row, as top-level ones are.
+    // Translated or shared as the storage keeps each field (`translatedAsStored`): the fields a
+    // group with no name lays out are stored on the row, as top-level ones are, and a relation
+    // kept in a junction is every language's whatever it declares.
+    const translated = translatedAsStored(
+      args.companion?.localizedFields,
+      args.fields
+    ).names;
     const fields = addressableFieldsOf(args.fields).flatMap(field =>
       typeof field.name === "string"
-        ? [
-            {
-              name: field.name,
-              translatable: isFieldLocalized(
-                field as Parameters<typeof isFieldLocalized>[0],
-                localized
-              ),
-            },
-          ]
+        ? [{ name: field.name, translatable: translated.has(field.name) }]
         : []
     );
     // A many-to-many relation is kept in a junction, not on the row, so its live value is the
@@ -15390,7 +15427,9 @@ export class CollectionMutationService extends BaseService {
       args.storedBefore.get(null) ?? [...args.storedBefore.values()][0];
     const live: Record<string, unknown> = { ...args.row };
     for (const name of relations) {
-      if (!(name in live)) live[name] = asIdSet(liveDocument?.[name] ?? []);
+      if (!Object.hasOwn(live, name)) {
+        live[name] = asIdSet(liveDocument?.[name] ?? []);
+      }
     }
     const edited: Record<string, unknown> = {};
     for (const change of args.changes) {
@@ -15398,7 +15437,9 @@ export class CollectionMutationService extends BaseService {
       const snapshot = snapshotRecord(change.snapshot);
       const comparable = { ...snapshot };
       for (const name of relations) {
-        if (name in comparable) comparable[name] = asIdSet(comparable[name]);
+        if (Object.hasOwn(comparable, name)) {
+          comparable[name] = asIdSet(comparable[name]);
+        }
       }
       for (const name of sharedFieldsEdited(fields, comparable, live)) {
         edited[name] = snapshot[name];
@@ -15580,10 +15621,15 @@ export class CollectionMutationService extends BaseService {
       args.row
     );
     // The fields every language shares, whose promoted values land beneath
-    // each language judged below.
+    // each language judged below: those the storage keeps on the shared row
+    // (`translatedAsStored`), a group with no name's included.
+    const storedTranslated = translatedAsStored(
+      args.companion?.localizedFields,
+      args.fields
+    ).names;
     const sharedNames = new Set(
-      args.fields.flatMap(field =>
-        typeof field.name === "string" && field.localized !== true
+      addressableFieldsOf(args.fields).flatMap(field =>
+        typeof field.name === "string" && !storedTranslated.has(field.name)
           ? [field.name]
           : []
       )
@@ -16110,14 +16156,19 @@ export class CollectionMutationService extends BaseService {
       /** The entry's main row, as the caller read it. */
       row: Record<string, unknown>;
       collection: { localized?: boolean; fields?: FieldDefinition[] };
+      /**
+       * Whether each language's whole-document change names the shared fields it edits
+       * (`pendingSharedEdits`), which only a publish's own refusals read.
+       */
+      withSharedEdits?: boolean;
     },
-    tx?: TransactionContext
+    tx: TransactionContext
   ): Promise<PartsState> {
     const configured = this.localization?.locales.map(l => l.code) ?? [];
     const defaultLocale = this.localization?.defaultLocale ?? "";
     const companion = await this.fileManager.loadCompanionSchema(
       args.collectionName,
-      tx?.getDrizzle()
+      tx.getDrizzle()
     );
     const statuses =
       (await this.storedLanguageStatuses(
@@ -16127,7 +16178,7 @@ export class CollectionMutationService extends BaseService {
       )) ?? new Map<string, string | null>();
     const values = companion
       ? await this.companionValuesByLanguageOf(
-          tx?.getDrizzle() ?? this.db,
+          tx.getDrizzle(),
           companion,
           [args.entryId],
           [...statuses.keys()]
@@ -16150,22 +16201,6 @@ export class CollectionMutationService extends BaseService {
           ]
         : []
     );
-    // The shared fields a language's whole change is judged on: a group with no name lays its
-    // fields out on the row, so each is one of them.
-    const sharedFields = addressableFieldsOf(collection.fields ?? []).flatMap(
-      field =>
-        typeof field.name === "string"
-          ? [
-              {
-                name: field.name,
-                translatable: isFieldLocalized(
-                  field as Parameters<typeof isFieldLocalized>[0],
-                  collection.localized === true
-                ),
-              },
-            ]
-          : []
-    );
     const languages = new Map(
       [...statuses].map(([locale, status]) => [
         locale,
@@ -16181,33 +16216,33 @@ export class CollectionMutationService extends BaseService {
     const translated = new Set(
       fields.filter(field => field.translatable).map(field => field.name)
     );
-    for (const draft of await new VersionsRepository(
-      tx ?? this.adapter
-    ).findAllWorkingDrafts({
+    for (const draft of await new VersionsRepository(tx).findAllWorkingDrafts({
       scopeKind: "collection",
       scopeSlug: args.collectionName,
       entryId: args.entryId,
     })) {
       if (typeof draft.locale !== "string") continue;
-      const stored = languages.get(draft.locale);
-      const pending = Object.fromEntries(
-        Object.entries(snapshotRecord(draft.snapshot)).filter(([name]) =>
-          translated.has(name)
+      const snapshot = snapshotRecord(draft.snapshot);
+      languages.set(
+        draft.locale,
+        languageWithChange(
+          languages.get(draft.locale),
+          snapshot,
+          translated,
+          args.withSharedEdits === true && !draftsKeptByPart()
+            ? await this.sharedEditsOfWholeChange(tx, {
+                collectionName: args.collectionName,
+                entryId: args.entryId,
+                row: args.row,
+                fields: collection.fields ?? [],
+                tableName: collectionTableName(collection, args.collectionName),
+                companion,
+                locale: draft.locale,
+                snapshot,
+              })
+            : undefined
         )
       );
-      languages.set(draft.locale, {
-        live: stored?.live ?? false,
-        values: { ...stored?.values, ...pending },
-        ...(draftsKeptByPart()
-          ? {}
-          : {
-              pendingSharedEdits: sharedFieldsEdited(
-                sharedFields,
-                snapshotRecord(draft.snapshot),
-                args.row
-              ),
-            }),
-      });
     }
     const state: PartsState = {
       configured,
@@ -16219,6 +16254,56 @@ export class CollectionMutationService extends BaseService {
       requireEveryLanguage: requiresEveryLanguage(args.collectionName),
     };
     return state;
+  }
+
+  /**
+   * The shared fields a language's change kept whole edits, judged as a publish of it writes them
+   * and as a save judges them (`sharedFieldsChangedFrom`): against the entry's whole live document,
+   * its field groups and many-to-many links included, each field through its view, and each
+   * structured container by its shared structure alone. Translated or shared as the storage keeps
+   * each field (`liveSharedDocument`), so a field stored on the shared row is judged whatever it
+   * declares. Read on `tx`, in `locale` for the field groups kept per language.
+   */
+  private async sharedEditsOfWholeChange(
+    tx: TransactionContext,
+    args: {
+      collectionName: string;
+      entryId: string;
+      /** The entry's main row, as the caller read it. */
+      row: Record<string, unknown>;
+      fields: FieldDefinition[];
+      tableName: string;
+      companion: CompanionSchema | null;
+      locale: string;
+      /** The language's change, holding the whole document. */
+      snapshot: Record<string, unknown>;
+    }
+  ): Promise<string[]> {
+    const comparison = await this.liveSharedDocument(tx, {
+      collectionName: args.collectionName,
+      entryId: args.entryId,
+      tableName: args.tableName,
+      fields: args.fields,
+      // Read by field name whichever way the row spells its columns.
+      main: this.deserializeJsonFieldsForSnapshot(
+        convertTimestampsToCamelCase({
+          ...args.row,
+          ...inFieldShape(namedFieldShapes(args.fields), args.row),
+        }),
+        args.fields
+      ),
+      locale: args.locale,
+    });
+    return wholeChangeSharedEdits({
+      comparison,
+      fields: args.fields,
+      // Each container's shape read with the components it places, as the write splits it.
+      refs: await withComponentShapes(
+        args.companion?.localizedFields ?? [],
+        tx.getDrizzle()
+      ),
+      change: args.snapshot,
+    });
   }
 
   /**
@@ -16300,12 +16385,20 @@ export class CollectionMutationService extends BaseService {
       fields?: FieldDefinition[];
     };
     const configured = this.localization?.locales.map(l => l.code) ?? [];
-    const state = await this.partsStateOf({
-      collectionName: params.collectionName,
-      entryId: params.entryId,
-      row: existingEntry as Record<string, unknown>,
-      collection,
-    });
+    // Read on one transaction that writes nothing and locks nothing, as a preview reads, since a
+    // language's whole change is judged on the live document it would be written over.
+    const state = await this.adapter.transaction(tx =>
+      this.partsStateOf(
+        {
+          collectionName: params.collectionName,
+          entryId: params.entryId,
+          row: existingEntry as Record<string, unknown>,
+          collection,
+          withSharedEdits: true,
+        },
+        tx
+      )
+    );
     // The publish or unpublish permission and rule, as the transition asks it: never
     // route-authorized, since a route attests no lifecycle gate.
     const refusalNow = () =>

@@ -29,7 +29,6 @@ import { isServicesRegistered } from "../../di/service-access";
 import { addressableFields } from "../../shared/addressable-fields";
 import { SYSTEM_TEXT_FIELD_NAMES } from "../collections/system-text-fields";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
-import { resolveLocalizedFieldNames } from "../i18n/classify-fields";
 import { perLanguageFieldNames } from "../i18n/per-language-fields";
 import { perLanguageStorageEnabled } from "../i18n/per-language-storage";
 import {
@@ -45,6 +44,10 @@ import {
   type SharedStructureShape,
   type StructuredField,
 } from "../i18n/shared-structure";
+import {
+  translatedAsStored,
+  translationColumnsOf,
+} from "../i18n/translated-as-stored";
 
 import { SHARED_PART_ALONE, type ChangedParts } from "./changed-parts";
 import type {
@@ -98,14 +101,16 @@ function isNamedPartField(
  * language; every component is kept per language too, so a component field
  * belongs to the language whatever its own fields are.
  *
- * The parts follow storage: the same classification the companion table is
- * built from (`resolveLocalizedFieldNames`), so a held value is promoted to
- * where it is stored. A named group or repeater is stored whole on the shared
- * row, a component inside it included, so its key is shared.
+ * The parts follow storage: the fields the translations table is built with a
+ * column for (`translatedAsStored`), so a held value is promoted to where it is
+ * stored. A named group or repeater is stored whole on the shared row, a
+ * component inside it included, so its key is shared, and so is a relation
+ * kept in a junction, whatever it declares.
  *
  * The keys are the fields addressable at the document's top level: an unnamed
- * group stores its children there, so each child is classified as a top-level
- * field is, and none is left out of both drafts.
+ * group stores its children there, on the shared row, as the translations
+ * table holds none of them, so each is a key of the shared part, and none is
+ * left out of both drafts.
  *
  * A repeater or group of a translated document that translates values inside
  * keeps one structure across languages, and is held by both parts
@@ -155,7 +160,8 @@ export async function partKeysOf(
     new Set(
       options.translated === false
         ? []
-        : resolveLocalizedFieldNames(named, true)
+        : // Read off the top-level fields, as the translations table is built from them.
+          translatedAsStored(translationColumnsOf(fields), fields).whole
     ),
     () => Promise.resolve(true)
   );
