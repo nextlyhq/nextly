@@ -896,6 +896,61 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       return path;
     }
 
+    // A publish of one language never puts an older shared value back over a newer live one. French
+    // holds a change of its own, saved before English publishes a newer shared value. Where the
+    // shared part is a draft of its own (per-language storage), French's change holds no shared
+    // value: its publish puts French live and leaves the newer value, unless it carries a newer
+    // shared change itself. Where each language's change is kept whole, French's holds the shared
+    // value as it was when it began, and its publish is refused until it takes the live values.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["the publish route", "a status publish"] as const).flatMap(door =>
+          (["its own language", "a newer shared change"] as const).map(
+            carrying => ({ what, door, carrying })
+          )
+        )
+      )
+    )(
+      "keeps $what's newer live shared value when a French publish through $door carries $carrying",
+      async ({ what, door, carrying }) => {
+        const path = await liveInEnglishAndFrench(what);
+        await by.ok(by.save(path, "fr", { title: "deux" }));
+        await by.ok(
+          by.save(path, "en", { sharedFlag: "newer", status: "published" })
+        );
+        const newest = carrying === "a newer shared change";
+        let answer;
+        if (door === "the publish route") {
+          if (newest)
+            await by.ok(by.save(path, "fr", { sharedFlag: "newest" }));
+          answer = await by.publish(path, {
+            locales: ["fr"],
+            ...(newest ? { shared: true } : {}),
+          });
+        } else {
+          answer = await by.save(path, "fr", {
+            ...(newest ? { sharedFlag: "newest" } : {}),
+            status: "published",
+          });
+        }
+        const shared = perLanguageStorage && newest ? "newest" : "newer";
+        if (perLanguageStorage) {
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        } else {
+          // Refused as the publish of a change older than the shared part it would write.
+          expect(answer.status, JSON.stringify(answer.json)).toBe(
+            door === "the publish route" && !newest ? 400 : 409
+          );
+        }
+        for (const locale of ["en", "fr"]) {
+          expect((await by.read(path, locale)).sharedFlag).toBe(shared);
+        }
+        expect((await by.read(path, "fr")).title).toBe(
+          perLanguageStorage ? "deux" : "un"
+        );
+      }
+    );
+
     // A version restored is a save naming no status: its shared value waits as any other does.
     it.each(HOLDERS)(
       "a French version restored never changes %s's live shared value",
