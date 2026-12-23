@@ -252,6 +252,7 @@ import {
 } from "../../i18n/localization-source";
 import {
   keepsContentPerLanguage,
+  keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
 } from "../../i18n/per-language-fields";
 import {
@@ -819,7 +820,8 @@ export class SingleMutationService extends BaseService {
     documentId: string;
     savedBy: RequestActor;
   }): Promise<void> {
-    const perLanguage = publishesPerLanguage(args.meta);
+    // Whether each language keeps a status of its own, as the storage does.
+    const perLanguage = keepsStatusPerLanguageIn(args.meta);
     await settleLanguagesPutLive({
       document: {
         scopeKind: "single",
@@ -3099,7 +3101,7 @@ export class SingleMutationService extends BaseService {
           hasLifecycle: hasLifecycle(meta),
           fields: (meta.fields ?? []) as unknown as SharedPartOf["fields"],
           localized: meta.localized === true,
-          publishesPerLanguage: publishesPerLanguage(meta),
+          publishesPerLanguage: keepsStatusPerLanguageIn(meta),
           defaultLocale: this.localization?.defaultLocale,
         },
         body,
@@ -4153,7 +4155,7 @@ export class SingleMutationService extends BaseService {
       // only while another language is live. Asked here, off the transaction's connection; used
       // under the lock only where the publish turns out to carry one. So is any publish of a
       // Single that keeps content per language but one status for every language
-      // (`publishesPerLanguage` false): one that leaves it live moves no status, yet a shared value
+      // (`keepsStatusPerLanguageIn` false): one that leaves it live moves no status, yet a shared value
       // it changes is every language's (judged under the lock, while the Single is live).
       const sharedPublishRefusal =
         singleHasStatus &&
@@ -4162,7 +4164,7 @@ export class SingleMutationService extends BaseService {
         !sweepAllLocales &&
         this.localization !== undefined &&
         ((singleMeta as { localized?: boolean }).localized === true ||
-          (keepsPerLanguage && !publishesPerLanguage(singleMeta)))
+          (keepsPerLanguage && !keepsStatusPerLanguageIn(singleMeta)))
           ? await withRuleLanguage(
               writeLanguagesFor(this.localization, EVERY_LOCALE),
               () =>
@@ -5321,7 +5323,7 @@ export class SingleMutationService extends BaseService {
             (!writesDefaultLanguage ||
               liveElsewhere ||
               // One status for every language: every language shows the Single while it is live.
-              (!publishesPerLanguage(singleMeta) &&
+              (!keepsStatusPerLanguageIn(singleMeta) &&
                 preRowMainStatus === "published")) &&
             (changesLiveShared ||
               (promotesHeldDraft && (await promotedDraftChangesShared())))
@@ -5722,11 +5724,9 @@ export class SingleMutationService extends BaseService {
             !(options.overrideAccess === true && !options.routeAuthorized)
           ) {
             // Every language shows the change where the Single has no lifecycle, or its languages
-            // keep no status of their own (`publishesPerLanguage`), as where it has no translations
-            // table to keep one in.
-            const everyLanguageShows =
-              !publishesPerLanguage(singleMeta) ||
-              companion?.hasStatus !== true;
+            // keep no status of their own, as where it has no translations table to keep one in
+            // (`keepsStatusPerLanguageIn`).
+            const everyLanguageShows = !keepsStatusPerLanguageIn(singleMeta);
             // The language this save's own rules were asked in: the one it names, where no
             // translations table holds a language of its own for the main row as well.
             const askedIn = this.localization

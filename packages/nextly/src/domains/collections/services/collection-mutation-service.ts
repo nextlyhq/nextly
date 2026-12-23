@@ -357,12 +357,10 @@ import {
 import { COMPANION_DEFAULT_STATUS } from "../../i18n/migration/generate-up";
 import {
   keepsContentPerLanguage,
+  keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
 } from "../../i18n/per-language-fields";
-import {
-  publishesPerLanguage,
-  storesPerLanguage,
-} from "../../i18n/per-language-storage";
+import { storesPerLanguage } from "../../i18n/per-language-storage";
 import type { SuggestionAcceptance } from "../../i18n/pipeline/acceptance";
 import {
   forgetDocumentSuggestions,
@@ -6905,6 +6903,19 @@ export class CollectionMutationService extends BaseService {
    * depth, read on `tx` where one is given. None without the field-group
    * service, which a boot without field groups does not register.
    */
+  /**
+   * Whether the collection keeps a status of its own in each language, as its storage does
+   * (`keepsStatusPerLanguageIn`): the one answer every decision about a language's own status of
+   * an entry reads.
+   */
+  private keepsStatusPerLanguageOf(collection: unknown): boolean {
+    return keepsStatusPerLanguageIn({
+      localized: (collection as { localized?: unknown }).localized,
+      status: (collection as { status?: unknown }).status,
+      fields: collectionFields(collection),
+    });
+  }
+
   /**
    * Whether the collection keeps any of its content per language (`keepsContentPerLanguage`): the
    * answer its rules' language reads, so every shared check of an entry reads the same one. Its
@@ -16637,7 +16648,7 @@ export class CollectionMutationService extends BaseService {
       changedBy: actorForWrite(params.actor, params.user),
       publishes:
         storesPerLanguage(state.collection) &&
-        !publishesPerLanguage(state.collection) &&
+        !this.keepsStatusPerLanguageOf(state.collection) &&
         !state.held &&
         state.status === "published",
       ownsStatus: "document",
@@ -20587,7 +20598,7 @@ export class CollectionMutationService extends BaseService {
           hasLifecycle: hasLifecycle(collection),
           fields: collectionFields(collection),
           localized: (collection as { localized?: unknown }).localized === true,
-          publishesPerLanguage: publishesPerLanguage(collection),
+          publishesPerLanguage: this.keepsStatusPerLanguageOf(collection),
           defaultLocale: this.localization?.defaultLocale,
         },
         body,
@@ -21610,7 +21621,7 @@ export class CollectionMutationService extends BaseService {
       // lock and once the save is written wherever the publish turns out to carry a shared change.
       const sharedPublishFilters: FilteredWriteCheck[] = [];
       // So is any publish of an entry that keeps content per language but one status for every
-      // language (`publishesPerLanguage` false): a publish that leaves it live moves no status, so
+      // language (`keepsStatusPerLanguageIn` false): a publish that leaves it live moves no status, so
       // the status rule told every language is not asked, yet a shared value it changes is every
       // language's (judged under the lock, while the entry is live).
       const sharedPublishAsked =
@@ -21618,7 +21629,7 @@ export class CollectionMutationService extends BaseService {
         !params.overrideAccess &&
         (isNonDefaultLocaleStatusWrite ||
           localizedUpdate?.hasStatus === true ||
-          (keepsPerLanguage && !publishesPerLanguage(collection))) &&
+          (keepsPerLanguage && !this.keepsStatusPerLanguageOf(collection))) &&
         transitionNextStatus === "published";
       const sharedPublishRefusal = sharedPublishAsked
         ? await withRuleLanguage(
@@ -22411,7 +22422,7 @@ export class CollectionMutationService extends BaseService {
             sharedPublishAsked &&
             (writesOtherLanguage ||
               // One status for every language: every language shows the entry while it is live.
-              (!publishesPerLanguage(collection) &&
+              (!this.keepsStatusPerLanguageOf(collection) &&
                 lockedMainRowStatus === "published") ||
               (languageWritten !== undefined &&
                 (await this.isDocumentAlreadyPublic(
@@ -22525,9 +22536,9 @@ export class CollectionMutationService extends BaseService {
               user: params.user,
               authenticatedScope: params.authenticatedScope,
               grants: promoteGrants,
-              // No lifecycle, or one status for every language (`publishesPerLanguage`): every
+              // No lifecycle, or one status for every language (`keepsStatusPerLanguageIn`): every
               // language shows what this write puts live.
-              everyLanguageShows: !publishesPerLanguage(collection),
+              everyLanguageShows: !this.keepsStatusPerLanguageOf(collection),
             });
           }
 
@@ -30214,15 +30225,13 @@ export class CollectionMutationService extends BaseService {
       // is asked as a publish of the shared part too, told every language, as the entry's own save
       // asks it. Asked on this transaction's connection, as this path's other rules are, and only
       // where the publish carries such a change. An entry whose languages share one status
-      // (`publishesPerLanguage` false) shows it in every language while it is live.
+      // (`keepsStatusPerLanguageIn` false) shows it in every language while it is live.
       if (
         params.overrideAccess !== true &&
         finalData.status === "published" &&
         sharedEdit === "hold" &&
         defaultLanguage !== undefined &&
-        ((!publishesPerLanguage(
-          collection as { localized?: unknown; status?: unknown }
-        ) &&
+        ((!this.keepsStatusPerLanguageOf(collection) &&
           existingEntry.status === "published") ||
           (await this.isDocumentAlreadyPublic(
             tx,
@@ -30337,7 +30346,7 @@ export class CollectionMutationService extends BaseService {
       // (`refuseSharedChangeOfPublish`), on this transaction's connection, wherever the entry keeps
       // any content per language (`keepsContentPerLanguage`, the answer the rules' language is
       // decided by). This path writes the default language and promotes no held change. Where the
-      // languages keep no status of their own (`publishesPerLanguage`), every language shows what
+      // languages keep no status of their own (`keepsStatusPerLanguageIn`), every language shows what
       // this write puts live.
       if (
         params.overrideAccess !== true &&
@@ -30381,9 +30390,7 @@ export class CollectionMutationService extends BaseService {
             params.authenticatedScope,
             tx.getDrizzle()
           ),
-          everyLanguageShows: !publishesPerLanguage(
-            collection as { localized?: unknown; status?: unknown }
-          ),
+          everyLanguageShows: !this.keepsStatusPerLanguageOf(collection),
         });
       }
 

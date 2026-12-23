@@ -43,10 +43,8 @@ import { errorFromServiceEnvelope } from "../../../errors/from-service-envelope"
 import { transitionGrantNeeded } from "../../../lib/status-transition";
 import { readCompanionLocaleStatus } from "../../i18n/companion-join";
 import { appLocalization } from "../../i18n/configured-locales";
-import {
-  publishesPerLanguage,
-  storesPerLanguage,
-} from "../../i18n/per-language-storage";
+import { keepsStatusPerLanguageIn } from "../../i18n/per-language-fields";
+import { storesPerLanguage } from "../../i18n/per-language-storage";
 import { buildCompanionSchema } from "../../i18n/runtime/companion-io";
 import { cachedCompanionReadiness } from "../../i18n/runtime/companion-readiness";
 import { schemaDraftsEnabled } from "../../versions/draft-split-eligibility";
@@ -266,7 +264,13 @@ async function statusesMovedFrom(
     locale === undefined ||
     !localization ||
     !storesPerLanguage(record) ||
-    !publishesPerLanguage(record)
+    // A language keeps a status of its own only where a translations table holds one
+    // (`keepsStatusPerLanguageIn`).
+    !keepsStatusPerLanguageIn({
+      localized: record.localized,
+      status: record.status,
+      fields: Array.isArray(record.fields) ? record.fields : [],
+    })
   ) {
     return [main];
   }
