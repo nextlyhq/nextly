@@ -98,7 +98,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       localized: true,
       status: true,
       // Every version kept, so a publish can always tell which of two languages saved last.
-      versions: { drafts: true, maxPerDoc: false },
+      versions: { drafts: true, maxPerDoc: false as const },
       fields: [
         text({ name: "title" }),
         text({ name: "sharedFlag", localized: false }),
