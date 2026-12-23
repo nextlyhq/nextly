@@ -856,8 +856,8 @@ and `PluginHeldKind`.
 `ctx.site.ownHosts` lists the hostnames the site is served from, lower case and without a port:
 its own origin (`NEXT_PUBLIC_APP_URL`, else the address the request came in on when the site knows
 it), the origins in `NEXTLY_ALLOWED_ORIGINS` and `NEXTLY_PRODUCTION_ADDRESSES`, Vercel's addresses
-for the deployment, and the host of each storage adapter's public address: its bucket, or the CDN
-or custom domain in front of it. A plugin that accepts an address from outside reads it to refuse
+for the deployment, and the host each storage adapter serves its public files from: its bucket, the
+CDN or custom domain in front of it, or a public Vercel Blob store's own host. A plugin that accepts an address from outside reads it to refuse
 one on the site's own domains, where anyone who can upload a file can put content the site appears
 to publish:
 

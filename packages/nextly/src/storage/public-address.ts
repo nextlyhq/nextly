@@ -5,7 +5,9 @@
  * (`MediaStorage.locationDescription`) and which hosts are the site's own
  * (`plugins/site-own-hosts`). A cloud adapter's address names its bucket, or
  * the CDN or custom domain in front of it; the local adapter's is a path on
- * the site itself.
+ * the site itself. An adapter whose stored paths are already full URLs (a
+ * Vercel Blob store) forms no address from an empty path, and names its host
+ * itself (`publicHost`).
  *
  * @module storage/public-address
  */
@@ -24,6 +26,28 @@ export function adapterPublicAddress(
   } catch {
     return null;
   }
+}
+
+/**
+ * The lower-case hostname `adapter` serves its public files from, or null
+ * when it serves none: its own answer where it gives one (`publicHost`),
+ * else the host of the address it forms for its root. An adapter that
+ * cannot answer is read as serving none, as one that forms no address is.
+ */
+export function adapterPublicHost(
+  adapter: Pick<IStorageAdapter, "getPublicUrl" | "publicHost">
+): string | null {
+  if (typeof adapter.publicHost === "function") {
+    let named: string | undefined;
+    try {
+      named = adapter.publicHost();
+    } catch {
+      return null;
+    }
+    return named === undefined ? null : publicAddressHost(`https://${named}`);
+  }
+  const address = adapterPublicAddress(adapter);
+  return address === null ? null : publicAddressHost(address);
 }
 
 /**

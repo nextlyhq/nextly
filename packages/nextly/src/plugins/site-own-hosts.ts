@@ -16,9 +16,11 @@
  *   production address);
  * - the origins in `NEXTLY_ALLOWED_ORIGINS` and `NEXTLY_PRODUCTION_ADDRESSES`;
  * - Vercel's own addresses for the deployment;
- * - each storage adapter's public address (`getPublicUrl("")`): its bucket's
- *   host, or the CDN or custom domain in front of it. Media on the site's own
- *   disk is served under its origin, which is already in the list.
+ * - each storage adapter's public host: the host of its public address
+ *   (`getPublicUrl("")`), its bucket's or the CDN or custom domain in front
+ *   of it, or the host it names itself (`publicHost`) where its stored paths
+ *   are already full URLs, as a Vercel Blob store's are. Media on the site's
+ *   own disk is served under its origin, which is already in the list.
  *
  * Read at each ask, from the process and the configured storage, like
  * `ctx.site.productionAddresses`: no database, and safe anywhere.
@@ -30,14 +32,14 @@ import { deployProductionAddresses } from "../domains/environments/production-ad
 import { env } from "../shared/lib/env";
 import { currentSiteOrigin } from "../shared/lib/get-base-url";
 import {
-  adapterPublicAddress,
+  adapterPublicHost,
   publicAddressHost,
 } from "../storage/public-address";
 import type { IStorageAdapter } from "../storage/types";
 
 /** A storage plugin, as far as its public address goes. */
 export interface PublicAddressHolder {
-  readonly adapter: Pick<IStorageAdapter, "getPublicUrl">;
+  readonly adapter: Pick<IStorageAdapter, "getPublicUrl" | "publicHost">;
 }
 
 /** Where {@link ownHostsOf} reads the site's hosts from. */
@@ -64,7 +66,8 @@ export function ownHostsOf(sources: SiteHostSources): readonly string[] {
   for (const address of sources.addresses) add(address);
   for (const hostname of sources.hostnames) add(`https://${hostname}`);
   for (const plugin of sources.storage) {
-    add(adapterPublicAddress(plugin.adapter));
+    const host = adapterPublicHost(plugin.adapter);
+    if (host !== null) hosts.add(host);
   }
   return Object.freeze([...hosts]);
 }

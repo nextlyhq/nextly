@@ -56,6 +56,23 @@ describe("ownHostsOf", () => {
     ).toEqual(["site-media.s3.eu-west-1.amazonaws.com"]);
   });
 
+  it("includes the host an adapter names itself, when its paths are already full URLs", () => {
+    // A Vercel Blob store: `getPublicUrl("")` is "", and the store's host
+    // comes from the adapter's own answer instead.
+    const blob: PublicAddressHolder = {
+      adapter: {
+        getPublicUrl: path => path,
+        publicHost: () => "StoreAbc.public.blob.vercel-storage.com",
+      },
+    };
+    const privateBlob: PublicAddressHolder = {
+      adapter: { getPublicUrl: path => path, publicHost: () => undefined },
+    };
+    expect(
+      ownHostsOf({ addresses: [], hostnames: [], storage: [blob, privateBlob] })
+    ).toEqual(["storeabc.public.blob.vercel-storage.com"]);
+  });
+
   it("leaves out an adapter that forms no address, and one served from a path on the site", () => {
     expect(
       ownHostsOf({
