@@ -64,13 +64,15 @@ export const PRERENDER_REFUSALS = [
 ];
 
 /**
- * `nextly` and every workspace package it depends on, directly or through
- * another: what an install outside the workspace cannot resolve, and so must
- * come from a pack. Peers are left out: the app installs no adapter.
+ * The packages named in `roots` and every workspace package they depend on,
+ * directly or through another: what an install outside the workspace cannot
+ * resolve, and so must come from a pack, the roots first in the order given.
+ * Peers are left out.
  *
  * @param {ReturnType<typeof workspaceManifests>} manifests
+ * @param {readonly string[]} roots
  */
-export function packagesToPack(manifests) {
+export function workspaceClosure(manifests, roots) {
   const byName = new Map(manifests.map(m => [m.name, m]));
   const found = new Map();
   const visit = name => {
@@ -84,8 +86,18 @@ export function packagesToPack(manifests) {
       if (spec.startsWith("workspace:")) visit(dep);
     }
   };
-  visit(NEXTLY);
+  for (const root of roots) visit(root);
   return [...found.values()];
+}
+
+/**
+ * `nextly` and every workspace package it depends on, directly or through
+ * another (`workspaceClosure`). The app installs no adapter, so no peer.
+ *
+ * @param {ReturnType<typeof workspaceManifests>} manifests
+ */
+export function packagesToPack(manifests) {
+  return workspaceClosure(manifests, [NEXTLY]);
 }
 
 /** The app's files, by path: small enough to read here whole. */
