@@ -23,6 +23,7 @@ import {
   type PluginAuthApi,
 } from "../auth/plugin-auth-api";
 import { NextlyError } from "../errors/nextly-error";
+import { env } from "../shared/lib/env";
 import { processGlobal } from "../shared/process-global";
 
 import {
@@ -173,6 +174,9 @@ export function getPluginAuthApiFor(
           currentSession: request => readCurrentSession(resolvedDeps, request),
           verifyCsrf: request => getPluginAuthApi().verifyCsrf(request),
           audiences: () => state.audiences,
+          // The configured address only: never a request's Host, nor a host
+          // platform's production address.
+          siteOrigin: () => env.NEXT_PUBLIC_APP_URL ?? null,
         })
       : undefined;
   return {
