@@ -13,6 +13,7 @@ import { buildAuthRouterDeps } from "../auth/handlers/deps-bridge";
 import { routeAuthRequest } from "../auth/handlers/router";
 import { setSessionStandingBoot } from "../auth/session/session-standing";
 import type { SanitizedNextlyConfig } from "../collections/config/define-config";
+import { outsideTransactionBounds } from "../database/transaction-bounds";
 import { isServicesRegistered, getService } from "../di";
 // Only the type: the registry itself is loaded by `initializeServicesOnce`,
 // the one place here that registers or shuts the services down.
@@ -338,19 +339,25 @@ async function initializeServicesOnce(): Promise<void> {
     // start may join one a Direct API caller began, which can itself be
     // waiting on the seeding gate, and a hold around it would never release.
     const releaseSeeding = holdBootSeeding();
-    try {
-      await registerFromThisRequest(registerServices, nextlyConfig);
-    } finally {
-      // The plugins' `onReady` pass this start held for its apply, where a
-      // step before the apply failed and never ran it: no plugin is left
-      // started but never ready. Before the seeding is released, so nothing
-      // is served before it.
+    // Outside this request's transaction bounds, as `getNextly`'s start runs:
+    // the steps are the start's, which belongs to no one request, so its
+    // transactions take the start's own bounds whichever request begins it.
+    // The request's own work after this keeps the request bounds.
+    await outsideTransactionBounds(async () => {
       try {
-        await readyPluginsAfterBootApply();
+        await registerFromThisRequest(registerServices, nextlyConfig);
       } finally {
-        releaseSeeding();
+        // The plugins' `onReady` pass this start held for its apply, where a
+        // step before the apply failed and never ran it: no plugin is left
+        // started but never ready. Before the seeding is released, so nothing
+        // is served before it.
+        try {
+          await readyPluginsAfterBootApply();
+        } finally {
+          releaseSeeding();
+        }
       }
-    }
+    });
   }
 }
 
