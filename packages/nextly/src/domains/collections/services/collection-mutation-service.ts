@@ -454,6 +454,13 @@ import {
   noteTrashedEntryDeletion,
   withdrawTrashCopy,
 } from "../../trash/move-to-trash";
+import {
+  findTrashedForWrite,
+  itemBackByWrite,
+  refuseWriteOverOthers,
+  untrashForWrite,
+  type TrashedForWrite,
+} from "../../trash/untrash-for-write";
 import { assembleDocument } from "../../versions/assemble-document";
 import { captureInTx } from "../../versions/capture-in-tx";
 import {
@@ -2017,6 +2024,13 @@ export class CollectionMutationService extends BaseService {
        * capturing one. Absent for every other create, which captures one.
        */
       captureVersion?: false;
+      /**
+       * True for an entry a restore write took out of the trash: its life
+       * goes on from its deletion (`untrashForWrite` reopened it), so its
+       * history records a restore from the trash in place of a first event,
+       * as the trash's own restore records it.
+       */
+      untrashed?: boolean;
     }
   ): Promise<{
     eventRecorded: boolean;
@@ -2099,15 +2113,29 @@ export class CollectionMutationService extends BaseService {
       tableName: args.tableName,
       fields: args.fields,
     });
-    // The document's first history event, in the caller's transaction.
-    await this.recordHistoryEvent(tx, args.collectionName, entryId, {
-      kind: "created",
-      actor: eventActor,
-      personName: args.user?.name ?? null,
-      ...(args.localeTag ? { parts: { locales: [args.localeTag] } } : {}),
-      toState: typeof args.entry.status === "string" ? args.entry.status : null,
-      versionNo: createdVersionNo,
-    });
+    // The document's first history event, in the caller's transaction; for
+    // one back from the trash, its restore, the next event of the life its
+    // deletion ended, recorded as the trash's own restore records it.
+    await this.recordHistoryEvent(
+      tx,
+      args.collectionName,
+      entryId,
+      args.untrashed
+        ? {
+            kind: "restoredFromTrash",
+            actor: eventActor,
+            personName: args.user?.name ?? null,
+          }
+        : {
+            kind: "created",
+            actor: eventActor,
+            personName: args.user?.name ?? null,
+            ...(args.localeTag ? { parts: { locales: [args.localeTag] } } : {}),
+            toState:
+              typeof args.entry.status === "string" ? args.entry.status : null,
+            versionNo: createdVersionNo,
+          }
+    );
     let eventRecorded = await recordMutationEvent(tx, {
       type: "entry.created",
       resource: {
@@ -2122,6 +2150,9 @@ export class CollectionMutationService extends BaseService {
       previous: null,
       fields: eventFields,
       actor: eventActor,
+      // Marked as a restore for one back from the trash, as the trash's own
+      // restore marks the created event it records.
+      ...(args.untrashed ? { restoredFrom: "trash" as const } : {}),
     });
     // Emit the collection's curated create event too (a no-op unless it
     // declared `webhooks.emit`), so a form/PII collection created through the
@@ -24902,6 +24933,17 @@ export class CollectionMutationService extends BaseService {
     } catch (error: unknown) {
       return refused(restoreIssuesOf(error, null));
     }
+    // The id's trash records, locked before the entry's row is (the order the
+    // trash's own restore locks in, so the two never wait on each other in
+    // turn): an entry the trash holds has no row under its id, and is taken
+    // out of the trash once this writes it back. Found by the collection's
+    // registry id too, so a record kept for another collection made under
+    // the slug is left alone.
+    const trashed = await findTrashedForWrite(
+      tx,
+      this.adapter,
+      itemBackByWrite(slug, collection, id)
+    );
     const companion = await this.restoreTranslations(slug, executor);
     // Kept per language through its translation table, or through field
     // groups that keep their own values per language where it has none.
@@ -24940,8 +24982,26 @@ export class CollectionMutationService extends BaseService {
       perLanguage: companion?.hasStatus === true,
       keepsDrafts: await this.holdsWorkingDrafts(collection, executor),
     });
-    if (target.issues.length + history.issues.length + statuses.length > 0) {
-      return refused([...target.issues, ...history.issues, ...statuses]);
+    // Out of the trash only where nothing is live under the id, and refused
+    // where a record's deletion took other entries with it (`untrashingOf`).
+    const { untrashing, issues: inTrash } = this.untrashingOf(
+      trashed,
+      target.held
+    );
+    const untrashed = untrashing !== undefined;
+    if (
+      target.issues.length +
+        history.issues.length +
+        statuses.length +
+        inTrash.length >
+      0
+    ) {
+      return refused([
+        ...target.issues,
+        ...history.issues,
+        ...statuses,
+        ...inTrash,
+      ]);
     }
     const held = target.held !== undefined;
     // The entry as it stands in each restored language, read before anything
@@ -25002,6 +25062,10 @@ export class CollectionMutationService extends BaseService {
       documents,
       person: run.person,
     });
+    // Out of the trash, in this transaction, now that its rows are back: its
+    // records go, and the life its deletion ended goes on, so the restore
+    // recorded below is the next event in it.
+    await untrashForWrite(tx, untrashing);
     await storeRestoredHistory(tx, ref, history.missing);
     // Its pending changes kept in its history and cleared, so the editor
     // shows what the restore wrote; then the backup's own, where it brings any.
@@ -25044,6 +25108,7 @@ export class CollectionMutationService extends BaseService {
       previous,
       runVersions,
       person: run.person,
+      untrashed,
     });
     // Held for the run rather than expired once this commits: the entry's
     // cached reads in every language it has or had, and under every slug, go
@@ -25062,11 +25127,26 @@ export class CollectionMutationService extends BaseService {
         heldLanguages: [...(heldRevisions?.languages.keys() ?? [])],
       }),
     });
-    // As a save of an entry hands it to the early stop once it is durable: a
-    // scheduled release holding what this wrote over may now have a hard
-    // problem, and is stopped then rather than at its instant.
-    if (held) await this.recheckReleasesHolding(slug, [id]);
+    await this.recheckRestoredEntry(slug, id, held, untrashed);
     return { restored: true, id };
+  }
+
+  /**
+   * Hands an entry the restore write wrote to the early stop once it is
+   * durable, as a save of an entry hands it: a scheduled release holding what
+   * it wrote over (`held`) may now have a hard problem, and is stopped then
+   * rather than at its instant. So may one holding an entry it took out of
+   * the trash (`untrashed`): a trashed entry stays a member of the releases it
+   * was in. An entry new to the collection otherwise is in none.
+   */
+  private recheckRestoredEntry(
+    slug: string,
+    id: string,
+    held: boolean,
+    untrashed: boolean
+  ): Promise<void> {
+    if (held || untrashed) return this.recheckReleasesHolding(slug, [id]);
+    return Promise.resolve();
   }
 
   /**
@@ -25153,6 +25233,26 @@ export class CollectionMutationService extends BaseService {
       }
     });
     return issues;
+  }
+
+  /**
+   * The trash records a restore write takes out of the trash, and what it is
+   * refused for: the records `trashed` holds of its id, only where the
+   * collection holds no entry under the id (one live already is written over
+   * in place, and a record of its id is left as it is); refused, writing
+   * nothing, where a record's deletion took other entries with it.
+   */
+  private untrashingOf(
+    trashed: TrashedForWrite | undefined,
+    held: Record<string, unknown> | undefined
+  ): { untrashing: TrashedForWrite | undefined; issues: RestoreIssue[] } {
+    const untrashing = held === undefined ? trashed : undefined;
+    try {
+      refuseWriteOverOthers(untrashing);
+    } catch (error: unknown) {
+      return { untrashing, issues: restoreIssuesOf(error, null) };
+    }
+    return { untrashing, issues: [] };
   }
 
   /**
@@ -25268,6 +25368,12 @@ export class CollectionMutationService extends BaseService {
       previous: ReadonlyMap<string | null, Record<string, unknown>> | null;
       runVersions: readonly RunVersion[];
       person: UserContext;
+      /**
+       * Whether the entry was taken out of the trash by this write: its
+       * history goes on from its deletion, so it records a restore from the
+       * trash where a create records its first event.
+       */
+      untrashed?: boolean;
     }
   ): Promise<void> {
     const locale = args.documents[0]?.locale ?? null;
@@ -25285,6 +25391,7 @@ export class CollectionMutationService extends BaseService {
         user: args.person,
         ...(locale === null ? {} : { localeTag: locale }),
         captureVersion: false,
+        untrashed: args.untrashed,
       });
       return;
     }
