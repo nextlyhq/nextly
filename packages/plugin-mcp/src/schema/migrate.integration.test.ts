@@ -112,14 +112,31 @@ async function tableShape(
     const columns = await adapter.executeQuery<{ column_name: string }>(
       "SELECT column_name FROM information_schema.columns WHERE table_name = 'mcp__apps'"
     );
-    const indexes = await adapter.executeQuery<{ indexdef: string }>(
-      "SELECT indexdef FROM pg_indexes WHERE tablename = 'mcp__apps'"
+    // Read from the catalog rather than from index names: the unique indexes
+    // that are not the primary key's, each with its columns in key order.
+    const parts = await adapter.executeQuery<{
+      index_name: string;
+      column_name: string;
+    }>(
+      `SELECT ic.relname AS index_name, a.attname AS column_name
+         FROM pg_index i
+         JOIN pg_class t ON t.oid = i.indrelid
+         JOIN pg_class ic ON ic.oid = i.indexrelid
+         JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = ANY (i.indkey)
+        WHERE t.relname = 'mcp__apps' AND i.indisunique AND NOT i.indisprimary
+        ORDER BY ic.relname, array_position(i.indkey::int2[], a.attnum)`
     );
-    const unique = indexes
-      .map(index => index.indexdef)
-      .filter(def => def.startsWith("CREATE UNIQUE INDEX"))
-      .map(def => [/\(([^)]+)\)/.exec(def)?.[1]?.replaceAll('"', "") ?? ""]);
-    return { columns: columns.map(c => c.column_name).sort(), unique };
+    const unique = new Map<string, string[]>();
+    for (const part of parts) {
+      unique.set(part.index_name, [
+        ...(unique.get(part.index_name) ?? []),
+        part.column_name,
+      ]);
+    }
+    return {
+      columns: columns.map(c => c.column_name).sort(),
+      unique: [...unique.values()],
+    };
   }
   const columns = await adapter.executeQuery<{ COLUMN_NAME: string }>(
     "SELECT COLUMN_NAME FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'mcp__apps'"
