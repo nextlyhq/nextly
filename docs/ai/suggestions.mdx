@@ -99,6 +99,10 @@ A draft task's run saves its answer into the field as the run's caller, through 
 
 A draft never changes what is live, whatever the collection's hooks do to the save. A save a hook would publish, or one that isn't held and would change a published entry's live row, is refused with nothing written. So is one that would change a value every language shares while some language is published. The refusal names the shared fields. This covers the draft's own entry only: a hook that writes another entry while the draft is saved writes it as any hook does.
 
+### Fields AI can't fill yet
+
+A field group whose own fields declare edit rules (`access.update`), at any depth, or a group or list holding one, can't be filled by AI yet: the save applies those rules by itself, part by part, and the checks before it don't. A draft into such a field, and an accept of a suggestion for one, is refused before anything is written ("AI can't fill this field yet, because some of its parts have their own edit rules."), and a suggestion stays open. A field group whose fields have no rules of their own is filled as any field is.
+
 ## What is recorded
 
 Every suggestion, and every version written from an AI result (a run's draft, or an accepted suggestion), records:
