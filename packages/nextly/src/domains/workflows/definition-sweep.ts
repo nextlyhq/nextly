@@ -25,17 +25,23 @@
  * @module domains/workflows/definition-sweep
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  SupportedDialect,
+  TransactionContext,
+  WhereCondition,
+} from "@nextlyhq/adapter-drizzle/types";
 
 import { REVIEW_STATES_TABLE } from "../../schemas/review-states";
 import { recordContentEvent } from "../content-events/record";
+import type { WriteEventDeps } from "../content-events/write-event";
 import { entityRemovedFromCode } from "../dynamic-collections/services/removed-from-code-writes";
 import { liveColumnNames } from "../schema/pipeline/diff/introspect-live";
 import { lockDocument } from "../versions/history-locks";
 
+import { withdrawDocumentApprovalsUnderEarlierDefinitions } from "./approval-follows-content";
 import { entersReview } from "./define-workflow";
 import { definitionHashBeforeRenames } from "./hash";
-import type { RegisteredWorkflow } from "./registry";
+import { registeredWorkflows, type RegisteredWorkflow } from "./registry";
 import {
   ensureReviewStateEventKinds,
   eventParts,
@@ -55,15 +61,20 @@ import { recordStageChanged, type StageChangeCause } from "./stage-changed";
 import { pinEnteredReview } from "./stranded-stages";
 import { workflowPins } from "./workflow-pins";
 
+/** The key documents are grouped and ordered by, so every caller takes their locks in one order. */
+function documentKey(document: ReviewDocument): string {
+  return JSON.stringify([
+    document.scopeKind,
+    document.scopeSlug,
+    document.entryId,
+  ]);
+}
+
 /** A document's states, keyed by document. */
 function byDocument(states: readonly ReviewState[]): ReviewState[][] {
   const groups = new Map<string, ReviewState[]>();
   for (const state of states) {
-    const key = JSON.stringify([
-      state.scopeKind,
-      state.scopeSlug,
-      state.entryId,
-    ]);
+    const key = documentKey(state);
     groups.set(key, [...(groups.get(key) ?? []), state]);
   }
   // Sorted, so every transaction here takes documents' locks in one order.
@@ -137,20 +148,61 @@ async function detachDocument(
   });
 }
 
+/**
+ * Removes on `tx` every review state no registered workflow covers any more; only those that also
+ * meet `conditions` where some are given (one document's, for a restore).
+ */
+async function detachOutside(
+  tx: TransactionContext,
+  workflows: readonly RegisteredWorkflow[],
+  conditions: readonly WhereCondition[] = []
+): Promise<void> {
+  const detached = await readReviewStatesOutside(
+    tx,
+    {
+      collections: workflows.flatMap(registered => registered.collections),
+      singles: workflows.flatMap(registered => registered.singles),
+    },
+    conditions
+  );
+  for (const states of byDocument(detached)) {
+    await detachDocument(tx, states);
+  }
+}
+
 /** Removes, in one transaction, every review state no registered workflow covers any more. */
 async function removeDetachedReviewStates(
   adapter: DrizzleAdapter,
   workflows: readonly RegisteredWorkflow[]
 ): Promise<void> {
-  await adapter.transaction(async tx => {
-    const detached = await readReviewStatesOutside(tx, {
-      collections: workflows.flatMap(registered => registered.collections),
-      singles: workflows.flatMap(registered => registered.singles),
-    });
-    for (const states of byDocument(detached)) {
-      await detachDocument(tx, states);
-    }
-  });
+  await adapter.transaction(tx => detachOutside(tx, workflows));
+}
+
+/**
+ * The switch below, for one collection or Single `registered` is attached to, on `tx`: its
+ * documents' states written under another workflow's slug removed, and its unstamped states
+ * stamped. Only the states that also meet `narrowed` where it is given (one document's).
+ */
+async function followSwitched(
+  tx: TransactionContext,
+  registered: RegisteredWorkflow,
+  scope: Pick<ReviewDocument, "scopeKind" | "scopeSlug">,
+  narrowed: readonly WhereCondition[] = []
+): Promise<void> {
+  const switched = await readEntityReviewStates(tx, scope, [
+    { column: "workflow", op: "IS NOT NULL" },
+    { column: "workflow", op: "!=", value: registered.workflow.slug },
+    ...narrowed,
+  ]);
+  for (const states of byDocument(switched)) {
+    await detachDocument(tx, states);
+  }
+  await adoptUnstampedReviewStates(
+    tx,
+    scope,
+    registered.workflow.slug,
+    narrowed
+  );
 }
 
 /**
@@ -170,14 +222,7 @@ async function removeSwitchedReviewStates(
   await adapter.transaction(async tx => {
     for (const registered of workflows) {
       for (const scope of scopesOf(registered)) {
-        const switched = await readEntityReviewStates(tx, scope, [
-          { column: "workflow", op: "IS NOT NULL" },
-          { column: "workflow", op: "!=", value: registered.workflow.slug },
-        ]);
-        for (const states of byDocument(switched)) {
-          await detachDocument(tx, states);
-        }
-        await adoptUnstampedReviewStates(tx, scope, registered.workflow.slug);
+        await followSwitched(tx, registered, scope);
       }
     }
   });
@@ -325,6 +370,42 @@ export function followedMovesOf(registered: RegisteredWorkflow): string {
   });
 }
 
+/**
+ * Every move `registered`'s definition names, and the restamp a rename allows, for one collection
+ * or Single it is attached to, on `tx`. Only the states that also meet `narrowed` where it is
+ * given (one document's).
+ */
+async function followScope(
+  tx: TransactionContext,
+  registered: RegisteredWorkflow,
+  scope: Pick<ReviewDocument, "scopeKind" | "scopeSlug">,
+  beforeRenames: string,
+  narrowed: readonly WhereCondition[] = []
+): Promise<void> {
+  for (const move of deployMovesOf(registered)) {
+    if (move.targets.size === 0) continue;
+    const states = await readEntityReviewStates(tx, scope, [
+      { column: "stage", op: "IN", value: [...move.targets.keys()] },
+      ...narrowed,
+    ]);
+    for (const group of byDocument(states)) {
+      await moveDocument(tx, registered, move, group, beforeRenames);
+    }
+  }
+  // A rename alone is no change of definition: the states written under the definition before
+  // it are this one's, approvals and all.
+  if (beforeRenames !== registered.definitionHash) {
+    await restampReviewStates(
+      tx,
+      scope,
+      beforeRenames,
+      registered.definitionHash,
+      registered.workflow.slug,
+      narrowed
+    );
+  }
+}
+
 /** Every move `registered`'s definition names, and the restamp a rename allows, on `tx`. */
 async function followWorkflow(
   tx: TransactionContext,
@@ -332,27 +413,23 @@ async function followWorkflow(
 ): Promise<void> {
   const beforeRenames = definitionHashBeforeRenames(registered.workflow);
   for (const scope of scopesOf(registered)) {
-    for (const move of deployMovesOf(registered)) {
-      if (move.targets.size === 0) continue;
-      const states = await readEntityReviewStates(tx, scope, [
-        { column: "stage", op: "IN", value: [...move.targets.keys()] },
-      ]);
-      for (const group of byDocument(states)) {
-        await moveDocument(tx, registered, move, group, beforeRenames);
-      }
-    }
-    // A rename alone is no change of definition: the states written under the definition before
-    // it are this one's, approvals and all.
-    if (beforeRenames !== registered.definitionHash) {
-      await restampReviewStates(
-        tx,
-        scope,
-        beforeRenames,
-        registered.definitionHash,
-        registered.workflow.slug
-      );
-    }
+    await followScope(tx, registered, scope, beforeRenames);
   }
+}
+
+/**
+ * Whether the review states table is there as this release reads it, read through `db` (the
+ * adapter's handle, or a transaction's).
+ */
+async function reviewStatesFollowable(
+  db: unknown,
+  dialect: SupportedDialect
+): Promise<boolean> {
+  const live = await liveColumnNames(db, dialect, [REVIEW_STATES_TABLE]);
+  // Nothing on a database the table is not on yet, nor on one `nextly migrate` has not brought up
+  // to this release (no `workflow` column): every read of the table names that column, and the
+  // start already warns of a database behind the code. The next start after the migration follows.
+  return live.get(REVIEW_STATES_TABLE)?.has("workflow") === true;
 }
 
 /**
@@ -365,20 +442,87 @@ export async function followWorkflowDefinitions(
   adapter: DrizzleAdapter,
   workflows: Iterable<RegisteredWorkflow>
 ): Promise<void> {
-  const live = await liveColumnNames(
+  const followable = await reviewStatesFollowable(
     adapter.getDrizzle(),
-    adapter.getCapabilities().dialect,
-    [REVIEW_STATES_TABLE]
+    adapter.getCapabilities().dialect
   );
-  // Nothing on a database the table is not on yet, nor on one `nextly migrate` has not brought up
-  // to this release (no `workflow` column): every read of the table names that column, and the
-  // start already warns of a database behind the code. The next start after the migration follows.
-  if (live.get(REVIEW_STATES_TABLE)?.has("workflow") !== true) return;
+  if (!followable) return;
   ensureReviewStateEventKinds();
   const registered = [...workflows];
   await removeDetachedReviewStates(adapter, registered);
   await removeSwitchedReviewStates(adapter, registered);
   for (const each of registered) {
     await adapter.transaction(tx => followWorkflow(tx, each));
+  }
+}
+
+/**
+ * Brings the review states of `documents`, just written back on `tx`, into line with the workflow
+ * each one's collection or Single is attached to now, as a start's `followWorkflowDefinitions`
+ * and `withdrawApprovalsUnderEarlierDefinitions` would have had the rows been in the table: the
+ * same steps, in the same order, narrowed to each document. Detached or switched states are
+ * removed (pins released, recorded), renamed and mapped stages are followed, an unstamped state is
+ * stamped, the hash is restamped across a rename, and an approval given under an earlier
+ * definition is withdrawn unless the workflow keeps approvals. Recorded as the system's act.
+ *
+ * Everything runs on `tx`, so nothing stale is visible between the write and the follow, and other
+ * documents' states are left for the next start. Documents are taken in `byDocument`'s order, so
+ * their locks are taken in one order. Nothing is read on a database the review states table is not
+ * on yet as this release reads it.
+ */
+export async function followWorkflowsForDocuments(
+  tx: TransactionContext,
+  adapter: WriteEventDeps["adapter"],
+  documents: readonly ReviewDocument[],
+  workflows: Iterable<RegisteredWorkflow> = registeredWorkflows()
+): Promise<void> {
+  if (documents.length === 0) return;
+  const followable = await reviewStatesFollowable(
+    tx.getDrizzle(),
+    adapter.getCapabilities().dialect
+  );
+  if (!followable) return;
+  ensureReviewStateEventKinds();
+  const registered = [...workflows];
+  const ordered = [...documents].sort((a, b) =>
+    documentKey(a).localeCompare(documentKey(b))
+  );
+  for (const document of ordered) {
+    const scope = {
+      scopeKind: document.scopeKind,
+      scopeSlug: document.scopeSlug,
+    };
+    const entry: WhereCondition[] = [
+      { column: "entryId", op: "=", value: document.entryId },
+    ];
+    await detachOutside(tx, registered, [
+      { column: "scopeKind", op: "=", value: document.scopeKind },
+      { column: "scopeSlug", op: "=", value: document.scopeSlug },
+      ...entry,
+    ]);
+    // The workflow its collection or Single is attached to now, as the sweep finds it.
+    const attached = registered.filter(each =>
+      scopesOf(each).some(
+        candidate =>
+          candidate.scopeKind === scope.scopeKind &&
+          candidate.scopeSlug === scope.scopeSlug
+      )
+    );
+    for (const each of attached) {
+      await followSwitched(tx, each, scope, entry);
+      await followScope(
+        tx,
+        each,
+        scope,
+        definitionHashBeforeRenames(each.workflow),
+        entry
+      );
+      await withdrawDocumentApprovalsUnderEarlierDefinitions(
+        tx,
+        adapter,
+        each,
+        document
+      );
+    }
   }
 }
