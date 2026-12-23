@@ -33,6 +33,7 @@ import {
   addressSegments,
   slugToStaticParam,
 } from "@nextlyhq/plugin-sdk/routing";
+import { selectableFieldNames } from "nextly/query";
 
 import { productionAddressesOf, typedCanonical } from "./canonical";
 import type { CollectionReads } from "./collection-reads";
@@ -476,10 +477,34 @@ export async function publishedWhere(
   services: SitemapServices,
   collection: string
 ): Promise<Record<string, unknown> | undefined> {
-  const meta = await services.collections.getCollection(collection, {});
+  return publishedWhereOf(
+    await services.collections.getCollection(collection, {})
+  );
+}
+
+/** {@link publishedWhere}, from the collection's metadata already read. */
+function publishedWhereOf(meta: unknown): Record<string, unknown> | undefined {
   return isRecord(meta) && meta.status === true
     ? { status: { equals: "published" } }
     : undefined;
+}
+
+/**
+ * The default mapper's projection for one collection: {@link DEFAULT_SELECT},
+ * less a column the collection does not have, judged by the rule the read
+ * judges a selection by (`selectableFieldNames`). `slug` and `updatedAt` are
+ * system columns, so only `seo` can drop out: a collection handed to the
+ * builder without the plugin's group is still listed, with no noindex or
+ * canonical to honour, where naming the missing field would be a read the
+ * server may refuse. Metadata that carries no field list asks for all three.
+ */
+function defaultSelectOf(meta: unknown): Record<string, boolean> {
+  const fields = isRecord(meta) ? meta.fields : undefined;
+  if (!Array.isArray(fields)) return DEFAULT_SELECT;
+  const known = selectableFieldNames(fields, "collection");
+  return Object.fromEntries(
+    Object.entries(DEFAULT_SELECT).filter(([name]) => known.has(name))
+  );
 }
 
 /**
@@ -576,7 +601,9 @@ export async function buildSitemapUrls(
     // Discarded on purpose — this call is the check, not the value.
     if (collectionBasePath !== undefined) normalizeBasePath(collectionBasePath);
 
-    const where = await publishedWhere(services, collection);
+    // Read once, for both the published filter and the projection.
+    const meta = await services.collections.getCollection(collection, {});
+    const where = publishedWhereOf(meta);
 
     // 1-indexed: the managed service reads by `page`, not `offset`, so the loop
     // MUST advance `page` — advancing an ignored `offset` would re-read page 1
@@ -588,7 +615,7 @@ export async function buildSitemapUrls(
         {
           where,
           depth: 0,
-          ...(usingDefaultUrlFor ? { select: DEFAULT_SELECT } : {}),
+          ...(usingDefaultUrlFor ? { select: defaultSelectOf(meta) } : {}),
           // Deterministic paging: without an explicit sort the service pages an
           // unordered query, so rows could repeat or vanish between pages. `id`
           // is unique and stable on every collection.

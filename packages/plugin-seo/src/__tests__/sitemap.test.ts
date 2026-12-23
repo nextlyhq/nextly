@@ -726,6 +726,55 @@ describe("buildSitemapUrls", () => {
     expect(query.select).toEqual({ slug: true, seo: true, updatedAt: true });
   });
 
+  it("leaves seo out of the projection for a collection without the seo group", async () => {
+    // A collection handed to the builder directly need not carry the plugin's
+    // fields, and a read naming a field the collection does not have is one a
+    // stricter read refuses, which would end the whole sitemap. Its entries
+    // are still listed; they just have no noindex or canonical to honour.
+    const spy = vi.fn();
+    const base = stubServices({ posts: [[{ slug: "a" }]] }, spy);
+    const services: SitemapServices = {
+      collections: {
+        getCollection: async () => ({
+          status: true,
+          fields: [{ name: "title", type: "text" }],
+        }),
+        listEntries: base.collections.listEntries,
+      },
+    };
+
+    const urls = await buildSitemapUrls(services, {
+      collections: ["posts"],
+      baseUrl: "https://x.com",
+    });
+
+    const [, query] = spy.mock.calls[0];
+    expect(query.select).toEqual({ slug: true, updatedAt: true });
+    expect(urls.map(url => url.loc)).toEqual(["https://x.com/posts/a"]);
+  });
+
+  it("keeps seo in the projection where the collection has the group", async () => {
+    const spy = vi.fn();
+    const base = stubServices({ posts: [[{ slug: "a" }]] }, spy);
+    const services: SitemapServices = {
+      collections: {
+        getCollection: async () => ({
+          status: true,
+          fields: [{ name: "seo", type: "group", fields: [] }],
+        }),
+        listEntries: base.collections.listEntries,
+      },
+    };
+
+    await buildSitemapUrls(services, {
+      collections: ["posts"],
+      baseUrl: "https://x.com",
+    });
+
+    const [, query] = spy.mock.calls[0];
+    expect(query.select).toEqual({ slug: true, seo: true, updatedAt: true });
+  });
+
   it("fetches full rows (no projection) for a custom urlFor", async () => {
     const spy = vi.fn();
     const services = stubServices({ posts: [[{ slug: "a" }]] }, spy);
