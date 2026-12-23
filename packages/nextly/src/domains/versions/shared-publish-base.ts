@@ -562,6 +562,8 @@ function editTime(
  * out-of-date shared fields of one document. Whatever it returns passes every
  * rule together, on exactly the document the save writes.
  *
+ * @param live The value each field would take: its live one for a take, the
+ *   value a discard puts back for a discard. Judged as the save writes it.
  * @param pending The pending change the fields would be taken into.
  * @param applyWriteRules The caller's field write rules, which remove what
  *   they refuse from the data they are handed, at any depth.
@@ -718,8 +720,10 @@ export type KeptSharedReason = "may-not-write" | "copy-by-hand";
 
 /**
  * Put back the live value of each shared field a pending change edits (`changed`) that the caller
- * may write (`mayReset`), saved as any save of the change is, so history shows it and a restore
- * can undo it. What it discards is pending work alone: live is untouched, and so is every value of
+ * may write, saved as any save of the change is, so history shows it and a restore can undo it.
+ * The values put back are built first, and the caller's field rules (`applyWriteRules`) judge
+ * those very values, on the pending work they are laid on: a rule reading a sibling value sees
+ * what the save writes, never a value the save does not. What it discards is pending work alone: live is untouched, and so is every value of
  * the change's own language.
  *
  * - A container keeping one structure in every language with text inside (`structured`) takes the
@@ -749,10 +753,8 @@ export async function resetSharedValuesInto(
     pending: Record<string, unknown>;
     createdBy: string | null;
     maxPerDoc?: number | false;
-    mayReset: (
-      fields: string[],
-      pending: Record<string, unknown>
-    ) => Promise<string[]>;
+    /** The caller's field rules for an update, applied to a document in place. */
+    applyWriteRules: (data: Record<string, unknown>) => Promise<void>;
     structured: ReadonlyMap<string, SharedStructureShape>;
     byHand: ReadonlySet<string>;
     keepText: boolean;
@@ -765,7 +767,18 @@ export async function resetSharedValuesInto(
   removed: boolean;
 }> {
   const resettable = args.changed.filter(name => !args.byHand.has(name));
-  const allowed = new Set(await args.mayReset(resettable, args.pending));
+  // The value each field would take, judged and then written as it is.
+  const proposed = Object.fromEntries(
+    resettable.map(name => [name, liveValueFor(name, args)])
+  );
+  const allowed = new Set(
+    await wholeWritableFields(
+      resettable,
+      proposed,
+      args.pending,
+      args.applyWriteRules
+    )
+  );
   const discarded = resettable.filter(name => allowed.has(name));
   const kept = args.changed
     .filter(name => !discarded.includes(name))
@@ -776,9 +789,7 @@ export async function resetSharedValuesInto(
         : ("may-not-write" as const),
     }));
   const snapshot = { ...args.pending };
-  for (const name of discarded) {
-    snapshot[name] = liveValueFor(name, args);
-  }
+  for (const name of discarded) snapshot[name] = proposed[name];
   if (discarded.length === 0) {
     return { discarded, kept, versionNo: null, removed: false };
   }

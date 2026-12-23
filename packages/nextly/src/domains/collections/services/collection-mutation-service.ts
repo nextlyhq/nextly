@@ -473,6 +473,10 @@ import {
   readDocumentStanding,
 } from "../../versions/described-from";
 import {
+  discardSharedEdits,
+  type SharedDiscardDone,
+} from "../../versions/discard-shared-edits";
+import {
   bumpDocumentRevision,
   changerColumns,
   DOCUMENT_REVISION_COLUMN,
@@ -611,12 +615,8 @@ import {
   recordSharedBase,
   releaseSharedBase,
   snapshotRecord,
-  byHandEditsIn,
   discardedSharedChanges,
   type DiscardedSharedChanges,
-  type KeptSharedReason,
-  resetSharedValuesInto,
-  structuredShapes,
   takenLiveValues,
   type TakenLiveValues,
   takeLiveSharedValuesInto,
@@ -6300,16 +6300,9 @@ export class CollectionMutationService extends BaseService {
     params: Parameters<CollectionMutationService["discardSharedChanges"]>[0],
     grants: () => Promise<CallerGrants>,
     version: { judging: PendingChangeJudging; holder: StaleWriteHolder }
-  ): Promise<{
-    discarded: string[];
-    kept: { field: string; reason: KeptSharedReason }[];
-    live: Record<string, unknown>;
-  } | null> {
+  ): Promise<SharedDiscardDone | null> {
     const fields = collectionFields(collection);
     const tableName = collectionTableName(collection, params.collectionName);
-    const schema = await this.fileManager.loadDynamicSchema(
-      params.collectionName
-    );
     const ref = {
       scopeKind: "collection" as const,
       scopeSlug: params.collectionName,
@@ -6324,10 +6317,100 @@ export class CollectionMutationService extends BaseService {
     // Kept by part, the shared edits wait in the shared part's draft; kept whole, in the
     // language's own pending change.
     const byPart = draftsKeptByPart();
-    const slot = byPart ? SHARED_DRAFT_SLOT : draftLocale;
+    const read = await this.sharedDiscardReadInTx(tx, params, {
+      tableName,
+      ref,
+      draftLocale,
+      byPart,
+    });
+    if (read === null) return null;
+    const before = await this.refuseIfPendingChangeMoved(
+      tx,
+      version.judging,
+      version.holder
+    );
+    const companion = await this.fileManager.loadCompanionSchema(
+      params.collectionName,
+      tx.getDrizzle()
+    );
+    const did = await discardSharedEdits(tx, this.versionCapture, {
+      ref,
+      locale: draftLocale,
+      byPart,
+      pending: read.pending,
+      own: read.own,
+      // Read and judged on the fields a publish compares, the system `title` and `slug` its rows
+      // carry without declaring them included, so whatever holds a publish back can be discarded.
+      comparison: await this.liveSharedOf(tx, {
+        collection,
+        collectionName: params.collectionName,
+        entryId: params.entryId,
+        fields,
+        liveRow: read.row,
+        locale: draftLocale,
+      }),
+      fields: this.sharedJudgedFields(fields),
+      // Each container's shape read with the components it places, as a save splits it.
+      refs: await withComponentShapes(
+        companion?.localizedFields ?? [],
+        tx.getDrizzle()
+      ),
+      createdBy: params.user?.id ?? null,
+      maxPerDoc: (collection as { versions?: ResolvedVersionsConfig | null })
+        .versions?.maxPerDoc,
+      // Only what this caller may write: a field rule that refuses them a value refuses them
+      // putting its live one back too.
+      applyWriteRules: data =>
+        applyFieldWriteAccess({
+          kind: "collection",
+          slug: params.collectionName,
+          data,
+          operation: "update",
+          user: params.user,
+          authenticatedScope: params.authenticatedScope,
+          overrideAccess: params.overrideAccess,
+          id: String(read.row.id),
+          grants,
+        }),
+      removeSharedDraft: () => this.removeSharedDraftInTx(tx, ref, params),
+    });
+    if (did.discarded.length > 0) {
+      await this.recordSharedDiscardInTx(tx, params, {
+        tableName,
+        slot: byPart ? SHARED_DRAFT_SLOT : draftLocale,
+        did,
+        before,
+        judging: version.judging,
+      });
+    }
+    return did;
+  }
+
+  /**
+   * What a discard of shared changes reads under the entry's lock: the pending work the shared
+   * edits wait in, the language's own draft kept by part, and the entry's row. Null where neither
+   * draft waits or the entry is gone.
+   */
+  private async sharedDiscardReadInTx(
+    tx: TransactionContext,
+    params: Parameters<CollectionMutationService["discardSharedChanges"]>[0],
+    at: {
+      tableName: string;
+      ref: VersionRef;
+      draftLocale: string | null;
+      byPart: boolean;
+    }
+  ): Promise<{
+    pending: Record<string, unknown> | undefined;
+    own: Record<string, unknown> | undefined;
+    row: Record<string, unknown>;
+  } | null> {
+    const schema = await this.fileManager.loadDynamicSchema(
+      params.collectionName
+    );
     // The lock every save and publish of this document takes, then the update asked again on
     // the locked row, then the pending work and live document read on the same transaction.
-    await tx.lockRow(tableName, params.entryId);
+    await tx.lockRow(at.tableName, params.entryId);
     const deniedUnderLock = await this.refusalOfWriteInTransaction(
       tx,
       {
@@ -6345,10 +6428,13 @@ export class CollectionMutationService extends BaseService {
     );
     if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
     const versions = new VersionsRepository(tx);
-    const stored = await versions.findWorkingDraft(ref, slot);
+    const stored = await versions.findWorkingDraft(
+      at.ref,
+      at.byPart ? SHARED_DRAFT_SLOT : at.draftLocale
+    );
     // Kept by part, a field group kept per language waits in the language's own draft.
-    const own = byPart
-      ? await versions.findWorkingDraft(ref, draftLocale)
+    const own = at.byPart
+      ? await versions.findWorkingDraft(at.ref, at.draftLocale)
       : undefined;
     const [row] = await tx
       .getDrizzle<typeof this.db>()
@@ -6357,140 +6443,94 @@ export class CollectionMutationService extends BaseService {
       .where(eq(schema.id, params.entryId))
       .limit(1);
     if ((!stored && !own) || !row) return null;
-    const before = await this.refuseIfPendingChangeMoved(
+    return {
+      pending: stored ? snapshotRecord(stored.snapshot) : undefined,
+      own: own ? snapshotRecord(own.snapshot) : undefined,
+      row: row as Record<string, unknown>,
+    };
+  }
+
+  /** Removes the shared part's draft a discard emptied, as a discard of that draft does. */
+  private async removeSharedDraftInTx(
+    tx: TransactionContext,
+    ref: { scopeKind: "collection"; scopeSlug: string; entryId: string },
+    params: Parameters<CollectionMutationService["discardSharedChanges"]>[0]
+  ): Promise<void> {
+    await removePendingChangeJudged(
       tx,
-      version.judging,
-      version.holder
+      { ref, locale: SHARED_DRAFT_SLOT },
+      { kind: "unjudged" },
+      () => Promise.resolve(undefined),
+      undefined
     );
-    const { live, shared, views, byHand } = await this.liveSharedDocument(tx, {
-      collectionName: params.collectionName,
-      entryId: params.entryId,
-      tableName,
-      fields,
-      main: this.deserializeJsonFieldsForSnapshot(
-        convertTimestampsToCamelCase({ ...(row as Record<string, unknown>) }),
-        fields
-      ),
-      locale: draftLocale,
-    });
-    // Named as kept: a field group kept per language can't be reset safely.
-    const ownByHand = byHandEditsIn(
-      own ? snapshotRecord(own.snapshot) : undefined,
-      byHand,
-      live,
-      views
-    ).map(field => ({ field, reason: "copy-by-hand" as const }));
-    if (!stored) return { discarded: [], kept: ownByHand, live };
-    const pending = snapshotRecord(stored.snapshot);
-    const companion = await this.fileManager.loadCompanionSchema(
-      params.collectionName,
-      tx.getDrizzle()
+    await closeReviewOnDiscard(
+      tx,
+      { adapter: this.adapter },
+      {
+        document: ref,
+        part: SHARED_DRAFT_SLOT,
+        actor: actorForWrite(params.actor, params.user),
+        personName: params.user?.name ?? null,
+      }
     );
-    // Each container's shape read with the components it places, as a save splits it.
-    const refs = await withComponentShapes(
-      companion?.localizedFields ?? [],
-      tx.getDrizzle()
-    );
-    const changed = wholeChangeSharedEdits({
-      comparison: { shared, views, live },
-      fields,
-      refs,
-      change: pending,
-    });
-    const did = await resetSharedValuesInto(tx, this.versionCapture, {
-      ref,
-      locale: slot,
-      changed,
-      live,
-      pending,
-      createdBy: params.user?.id ?? null,
-      maxPerDoc: (collection as { versions?: ResolvedVersionsConfig | null })
-        .versions?.maxPerDoc,
-      // Only what this caller may write, whole: a field rule that refuses them a value refuses
-      // them putting its live one back too.
-      mayReset: (names, change) =>
-        wholeWritableFields(names, live, change, data =>
-          applyFieldWriteAccess({
-            kind: "collection",
-            slug: params.collectionName,
-            data,
-            operation: "update",
-            user: params.user,
-            authenticatedScope: params.authenticatedScope,
-            overrideAccess: params.overrideAccess,
-            id: String((row as { id: unknown }).id),
-            grants,
-          })
-        ),
-      structured: structuredShapes(refs),
-      byHand,
-      keepText: !byPart,
-      // The shared part's draft holds the shared edits alone: with every one put back, nothing
-      // is left in it, and it goes as a discard of it does, its shared base released with it.
-      ...(byPart
-        ? {
-            removeWhenEmpty: async () => {
-              await removePendingChangeJudged(
-                tx,
-                { ref, locale: SHARED_DRAFT_SLOT },
-                { kind: "unjudged" },
-                () => Promise.resolve(undefined),
-                undefined
-              );
-              await closeReviewOnDiscard(
-                tx,
-                { adapter: this.adapter },
-                {
-                  document: ref,
-                  part: SHARED_DRAFT_SLOT,
-                  actor: actorForWrite(params.actor, params.user),
-                  personName: params.user?.name ?? null,
-                }
-              );
-            },
-          }
-        : {}),
-    });
-    const kept = [...did.kept, ...ownByHand];
-    if (did.discarded.length === 0) return { discarded: [], kept, live };
-    // What a reader of the pending work sees moved, so its version moves.
+  }
+
+  /**
+   * What a discard that put shared values back records: the entry's revision moved, since what a
+   * reader of the pending work sees moved; an overwrite asked for, with what it wrote over; and
+   * the discard in the entry's history, as a discard of the shared part's draft where it went, as
+   * a save of the pending work otherwise, so an approval given to what it changed is withdrawn as
+   * for any edit.
+   */
+  private async recordSharedDiscardInTx(
+    tx: TransactionContext,
+    params: Parameters<CollectionMutationService["discardSharedChanges"]>[0],
+    done: {
+      tableName: string;
+      slot: string | null;
+      did: SharedDiscardDone;
+      before: Awaited<
+        ReturnType<CollectionMutationService["refuseIfPendingChangeMoved"]>
+      >;
+      judging: PendingChangeJudging;
+    }
+  ): Promise<void> {
+    const actor = actorForWrite(params.actor, params.user);
+    const personName = params.user?.name ?? null;
     await bumpDocumentRevision(
       tx,
-      tableName,
+      done.tableName,
       { id: params.entryId },
-      actorForWrite(params.actor, params.user)
+      actor
     );
     // Written over a change since the read, by choice: recorded with it.
     await this.recordOverwriteIfAsked(
       tx,
-      version.judging.check,
+      done.judging.check,
       {
         collection: params.collectionName,
         id: params.entryId,
         actor: params.actor,
         user: params.user,
       },
-      { ...before, locale: version.judging.locale }
+      { ...done.before, locale: done.judging.locale }
     );
-    if (did.removed) {
+    if (done.did.removed) {
       await this.recordHistoryEvent(tx, params.collectionName, params.entryId, {
         kind: "draftDiscarded",
-        actor: actorForWrite(params.actor, params.user),
-        personName: params.user?.name ?? null,
+        actor,
+        personName,
         parts: { shared: true },
       });
-    } else {
-      // A save of the pending work, in its history like any other: an approval given to what it
-      // changed is withdrawn as for any edit.
-      await this.recordSaveHistory(tx, params.collectionName, params.entryId, {
-        actor: actorForWrite(params.actor, params.user),
-        personName: params.user?.name ?? null,
-        locale: slot,
-        toState: "draft",
-        versionNo: did.versionNo,
-      });
+      return;
     }
-    return { discarded: did.discarded, kept, live };
+    await this.recordSaveHistory(tx, params.collectionName, params.entryId, {
+      actor,
+      personName,
+      locale: done.slot,
+      toState: "draft",
+      versionNo: done.did.versionNo,
+    });
   }
 
   /**
