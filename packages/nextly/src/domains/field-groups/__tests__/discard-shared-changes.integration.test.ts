@@ -92,15 +92,6 @@ describeEachDialect("discarding the shared changes", dialect => {
       fields: [
         text({ name: "title" }),
         text({ name: "sharedFlag", localized: false }),
-        // A shared field the French publisher may not write.
-        text({
-          name: "guarded",
-          localized: false,
-          access: {
-            update: ({ user }: { user?: unknown }) =>
-              (user as { id?: unknown } | undefined)?.id !== FRENCH_PUBLISHER,
-          },
-        }),
         // A list keeping one structure in every language: its rows and tone every language's,
         // its caption each language's.
         repeater({
@@ -113,6 +104,21 @@ describeEachDialect("discarding the shared changes", dialect => {
         // A field group kept per language, with a shared stamp: its instances can't be matched to
         // the live ones safely, so a discard leaves it.
         fieldGroup({ name: "hero", component: "discard_hero" }),
+      ],
+    };
+    // With a shared field the French publisher may not write.
+    const guardedShape = {
+      ...shape,
+      fields: [
+        ...shape.fields,
+        text({
+          name: "guarded",
+          localized: false,
+          access: {
+            update: ({ user }: { user?: unknown }) =>
+              (user as { id?: unknown } | undefined)?.id !== FRENCH_PUBLISHER,
+          },
+        }),
       ],
     };
     const access = {
@@ -157,6 +163,11 @@ describeEachDialect("discarding the shared changes", dialect => {
             access: { create: () => true, ...access },
           }),
           defineCollection({
+            slug: "discard_guarded",
+            ...guardedShape,
+            access: { create: () => true, ...access },
+          }),
+          defineCollection({
             slug: "discard_archive",
             ...shape,
             access: { create: () => true, ...access },
@@ -167,6 +178,11 @@ describeEachDialect("discarding the shared changes", dialect => {
           ...Array.from({ length: SINGLES }, (_, n) =>
             defineSingle({ slug: `discard_home_${n + 1}`, ...shape, access })
           ),
+          defineSingle({
+            slug: "discard_guarded_home",
+            ...guardedShape,
+            access,
+          }),
           defineSingle({
             slug: "discard_archive_home",
             ...shape,
@@ -181,6 +197,8 @@ describeEachDialect("discarding the shared changes", dialect => {
         "discard_pages",
         "discard_archive",
         "discard_archive_home",
+        "discard_guarded",
+        "discard_guarded_home",
         ...Array.from({ length: SINGLES }, (_, n) => `discard_home_${n + 1}`),
       ];
       for (const publisher of [FRENCH_PUBLISHER, ENGLISH_PUBLISHER]) {
@@ -201,25 +219,31 @@ describeEachDialect("discarding the shared changes", dialect => {
       await t?.destroy();
     });
 
-    /** A document live in English and French, its shared values "live". */
-    async function liveInBoth(what: Holder): Promise<string> {
+    /**
+     * A document live in English and French, its shared values "live"; of the collection and
+     * Single with the guarded field where `guarded`.
+     */
+    async function liveInBoth(what: Holder, guarded = false): Promise<string> {
       let path: string;
       const values = {
         sharedFlag: "live",
-        guarded: "live",
+        ...(guarded ? { guarded: "live" } : {}),
         lines: [{ caption: "line en", tone: "calm" }],
       };
       if (what === "an entry") {
+        const slug = guarded ? "discard_guarded" : "discard_pages";
         const created = await by.ok(
           by.send(
             "POST",
-            "collections/discard_pages/entries?locale=en&fallback-locale=none",
+            `collections/${slug}/entries?locale=en&fallback-locale=none`,
             { title: "one", ...values, status: "published" }
           )
         );
-        path = `collections/discard_pages/entries/${String(created.id)}`;
+        path = `collections/${slug}/entries/${String(created.id)}`;
       } else {
-        path = `singles/discard_home_${++singles}`;
+        path = guarded
+          ? "singles/discard_guarded_home"
+          : `singles/discard_home_${++singles}`;
         await by.ok(
           by.save(path, "en", { title: "one", ...values, status: "published" })
         );
@@ -311,7 +335,7 @@ describeEachDialect("discarding the shared changes", dialect => {
     it.each(HOLDERS)(
       "keeps on %s a shared change the discarding person may not write",
       async what => {
-        const path = await liveInBoth(what);
+        const path = await liveInBoth(what, true);
         await by.ok(
           by.save(path, "fr", { sharedFlag: "held", guarded: "held" })
         );
