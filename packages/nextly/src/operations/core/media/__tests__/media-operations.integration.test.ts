@@ -1,20 +1,24 @@
 /**
  * `nextly media list|get|upload|delete` through the one run path, on every configured dialect,
  * with the local storage adapter keeping its files in a folder of the test's own, as an editor
- * who holds the media permissions and a viewer who may only read:
+ * who holds the media permissions, an uploader who may read and upload but not edit, and a viewer
+ * who may only read:
  * - list pages newest first with a cursor, every item once, and filters by folder;
  * - get reads one item;
- * - upload stores the file with its folder, alt text, caption and tags, as the editor;
+ * - upload stores the file with its folder, alt text, caption and tags in one write, under the
+ *   upload's one permission, so the uploader, who may not edit, stores them too;
+ * - an upload of a path that names no file, or names a folder, is refused with nothing stored;
  * - delete removes the item and its files;
  * - a dry run of an upload stores no row and no file, and one of a delete deletes nothing and
  *   reports the level it would run at;
- * - a viewer who may not upload is refused, the permission named, with nothing stored.
+ * - a viewer who may not upload or delete is refused, the permission named, with nothing changed.
  *
- * What separates these operations from plausible broken ones: an operation that reaches media
- * trusted rather than as the person (the viewer's upload would be stored), a dry run that uploads
- * and deletes after (the storage folder sees the file come and go, and the row count is read
- * while nothing else writes), a cursor that restarts from the first page (an item is listed
- * twice), and caption and tags dropped after the upload (read back, they are missing).
+ * What separates these operations from plausible broken ones: caption and tags set by a second
+ * write that asks for the edit permission (the uploader's run fails after storing the file), a dry
+ * run that uploads and deletes after (the storage folder sees the file come and go, and the row
+ * count is read while nothing else writes), a cursor that restarts from the first page (an item is
+ * listed twice), and caption and tags dropped on the way (read back, they are missing). The
+ * viewer's refusals are the run path's access step, before the operation's code runs.
  */
 
 // Set before the harness boots (env validation reads it once).
@@ -108,10 +112,14 @@ function codeOf(outcome: OperationRunOutcome): string | undefined {
  * every media permission, and Vi, a viewer who may only read media; core's operations; and a
  * folder, "Menus".
  */
-async function install(dialect: TestDialect) {
+async function install(dialect: TestDialect, site: { fileSize?: string } = {}) {
   const store = scratchFolder("nextly-media-ops-store-");
   t = await createTestNextly({
     dialect,
+    // The site's own upload limit, where a test sets one.
+    ...(site.fileSize === undefined
+      ? {}
+      : { security: { limits: { fileSize: site.fileSize } } }),
     storagePlugins: [
       localStorage({
         basePath: store,
@@ -134,6 +142,15 @@ async function install(dialect: TestDialect) {
   );
   await account(n, "vi", "Vi", minute(2));
   await giveRole(n, "vi", await role(n, "media-viewer", [["read", "media"]]));
+  await account(n, "up", "Uma", minute(3));
+  await giveRole(
+    n,
+    "up",
+    await role(n, "media-uploader", [
+      ["read", "media"],
+      ["create", "media"],
+    ])
+  );
   // A folder records who made it, so it is made as a person the site holds.
   const folder = await n.nextly.media.folders.create({
     name: "Menus",
@@ -149,6 +166,7 @@ async function install(dialect: TestDialect) {
     folderId: folder.id,
     ed: localCaller(adapter, gateOf("ed", "Ed"), config),
     vi: localCaller(adapter, gateOf("vi", "Vi"), config),
+    up: localCaller(adapter, gateOf("up", "Uma"), config),
   };
 }
 
@@ -158,7 +176,10 @@ function local(
   operation: string,
   input: unknown,
   caller: RunCaller,
-  extra: { dryRun?: boolean } = {}
+  extra: {
+    dryRun?: boolean;
+    boundTo?: { planId: string; fingerprint: string };
+  } = {}
 ): Promise<OperationRunOutcome> {
   if (t === undefined) throw new Error("install() runs first");
   return list.run(
@@ -272,8 +293,9 @@ describe.each(getConfiguredTestDialects())(
           file: path,
           folder: folderId,
           alt: "The spring menu",
-          caption: "Served from March",
-          tags: "menu, spring",
+          // Markup is stripped, as the update path strips it, by the one function both share.
+          caption: "Served <b>from</b> March",
+          tags: "menu, <i>spring</i>",
         },
         ed
       );
@@ -321,10 +343,11 @@ describe.each(getConfiguredTestDialects())(
         ed,
         { dryRun: true }
       );
+      // The plan names the file by its name alone, never its path on this machine.
       expect(upload).toMatchObject({
         status: "planned",
         exitCode: 0,
-        plan: { level: "draft" },
+        plan: { level: "draft", target: { file: "draft-menu.pdf" } },
       });
       expect(await mediaCount(n)).toBe(1);
       expect(filesIn(store)).toEqual(files);
@@ -367,6 +390,116 @@ describe.each(getConfiguredTestDialects())(
         await local(list, "media.upload", { file: path }, ed)
       ).toMatchObject({ status: "done" });
       expect(await mediaCount(n)).toBe(1);
+    });
+
+    it("stores caption and tags in the upload's one write, for an uploader who may not edit", async () => {
+      const { n, store, list, up } = await install(dialect);
+      const path = fileOnDisk("lunch-menu.pdf", pdfDocument("lunch"));
+
+      const outcome = await local(
+        list,
+        "media.upload",
+        { file: path, caption: "Weekdays only", tags: "menu, lunch" },
+        up
+      );
+      expect(outcome).toMatchObject({ status: "done", exitCode: 0 });
+      const { id } = outcome.result as { id: string };
+      expect(await n.nextly.media.findByID({ id })).toMatchObject({
+        caption: "Weekdays only",
+        tags: ["menu", "lunch"],
+        uploadedBy: "up",
+      });
+      expect(await mediaCount(n)).toBe(1);
+      expect(filesIn(store).length).toBeGreaterThan(0);
+    });
+
+    it("refuses an upload of a path that names no file, or names a folder, with nothing stored", async () => {
+      const { n, store, list, ed } = await install(dialect);
+      const folder = scratchFolder("nextly-media-ops-not-a-file-");
+
+      for (const file of [join(folder, "missing.pdf"), folder]) {
+        const outcome = await local(list, "media.upload", { file }, ed);
+        expect(outcome, file).toMatchObject({ status: "failed", exitCode: 1 });
+        expect((outcome.error as { code?: string }).code, file).toBe(
+          "INVALID_INPUT"
+        );
+      }
+      expect(await mediaCount(n)).toBe(0);
+      expect(filesIn(store)).toEqual([]);
+    });
+
+    it("refuses a file larger than the site accepts, by name, before reading it, with nothing stored", async () => {
+      const { n, store, list, ed } = await install(dialect, {
+        fileSize: "1kb",
+      });
+      const path = fileOnDisk(
+        "big.pdf",
+        Buffer.concat([pdfDocument("big"), Buffer.alloc(4096, 32)])
+      );
+      const small = fileOnDisk("small.pdf", pdfDocument("small"));
+
+      for (const dryRun of [true, false]) {
+        const outcome = await local(list, "media.upload", { file: path }, ed, {
+          dryRun,
+        });
+        expect(outcome, String(dryRun)).toMatchObject({
+          status: "failed",
+          exitCode: 1,
+        });
+        // The command's own refusal, not the media service's after reading it: that one is a
+        // validation error.
+        expect((outcome.error as { code?: string }).code).toBe("INVALID_INPUT");
+      }
+      expect(await mediaCount(n)).toBe(0);
+      expect(filesIn(store)).toEqual([]);
+
+      // The control: a file under the limit uploads.
+      expect(
+        await local(list, "media.upload", { file: small }, ed)
+      ).toMatchObject({ status: "done" });
+    });
+
+    it("refuses a run bound to a plan once the file has changed since, with nothing stored", async () => {
+      const { n, store, list, ed } = await install(dialect);
+      const path = fileOnDisk("changing.pdf", pdfDocument("before"));
+      const planned = await local(list, "media.upload", { file: path }, ed, {
+        dryRun: true,
+      });
+      const plan = planned.plan;
+      if (plan === undefined) throw new Error("expected a plan");
+
+      writeFileSync(path, pdfDocument("after, and longer"));
+      const outcome = await local(list, "media.upload", { file: path }, ed, {
+        boundTo: { planId: plan.id, fingerprint: plan.fingerprint },
+      });
+      expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+      expect(await mediaCount(n)).toBe(0);
+      expect(filesIn(store)).toEqual([]);
+
+      // The control: bound to a plan of the file as it is now, it uploads.
+      const again = await local(list, "media.upload", { file: path }, ed, {
+        dryRun: true,
+      });
+      if (again.plan === undefined) throw new Error("expected a plan");
+      expect(
+        await local(list, "media.upload", { file: path }, ed, {
+          boundTo: {
+            planId: again.plan.id,
+            fingerprint: again.plan.fingerprint,
+          },
+        })
+      ).toMatchObject({ status: "done" });
+    });
+
+    it("refuses a viewer's delete, naming the permission, with the item kept", async () => {
+      const { n, list, vi } = await install(dialect);
+      const id = await stored(n, "keep.pdf");
+
+      const outcome = await local(list, "media.delete", { id }, vi);
+      expect(outcome).toMatchObject({ status: "refused", exitCode: 2 });
+      expect(codeOf(outcome)).toBe("ACTING_PERSON_NOT_PERMITTED");
+      expect((outcome.error as CliError).what).toContain("`delete-media`");
+      expect(await n.nextly.media.findByID({ id })).toMatchObject({ id });
     });
   }
 );

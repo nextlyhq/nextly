@@ -1,13 +1,12 @@
 /**
  * `nextly media upload` and `nextly media delete`: the media library written as the person the
  * run acts as, through the Direct API's media calls, which check each write as REST's media routes
- * do (`create-media` to upload, `update-media` to edit, `delete-media` to delete).
+ * do (`create-media` to upload, `delete-media` to delete).
  *
  * - `upload` reads a file on the person's machine, so it runs only on the local door: the site's
  *   door carries its input as JSON, with no way yet to carry a file's bytes. It stores the file
- *   with its folder and alt text in one write, as REST's upload does, then sets its caption and
- *   tags with the Direct API's update, as the admin does after an upload. An upload is work nobody
- *   else sees until it is used, so it is a `draft`.
+ *   with its folder, alt text, caption and tags in one write, under the upload's one permission.
+ *   An upload is work nobody else sees until it is used, so it is a `draft`.
  * - `delete` removes the item and its files for good: there is no media trash yet, so it is
  *   `critical`. Once a media trash exists, a delete into it is a `change`.
  *
@@ -15,13 +14,15 @@
  * @experimental
  */
 import { createHash } from "node:crypto";
-import { readFile, stat } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { open, type FileHandle } from "node:fs/promises";
 import { basename, resolve } from "node:path";
 
 import { z } from "zod";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import { resolveClaimedMimeType } from "../../../services/upload-validation/mime";
+import { resolveUploadPolicy } from "../../../services/upload-validation/upload-policy";
 import { defineOperation, type OperationPlanUnit } from "../../definition";
 
 import {
@@ -52,8 +53,6 @@ const UPLOAD_INPUT = z
   })
   .strict();
 
-type UploadInput = z.infer<typeof UPLOAD_INPUT>;
-
 const UPLOAD_OUTPUT = MEDIA_ITEM.extend({
   /** Where the admin shows the media library, which lists the new item first. */
   adminPath: z.string(),
@@ -66,6 +65,30 @@ const DELETE_OUTPUT = z.object({
   originalFilename: z.string(),
 });
 
+/** The most bytes one read of a file can hold: what Node reads into one buffer, 2 GiB less one. */
+const MOST_READABLE = 2 ** 31 - 1;
+
+/**
+ * The most bytes a file may hold to be uploaded: the site's own upload limit, read from the one
+ * upload policy every upload door and the media service read it from, and never more than one
+ * read can hold. Checked before any of the file is read, so a file too large is refused by name
+ * rather than read whole and then refused.
+ */
+function mostBytes(): number {
+  return Math.min(resolveUploadPolicy().maxSize, MOST_READABLE);
+}
+
+/** The refusal of a file larger than `most`. */
+function tooLarge(path: string, size: number, most: number): NextlyError {
+  return NextlyError.invalidInput({
+    message: `The file at ${path} is larger than this site accepts for an upload (${String(size)} bytes; at most ${String(most)}).`,
+    logContext: { reason: "media-upload-file-too-large" },
+  });
+}
+
+/** How much of the file's start the plan reads to claim its type: enough for any signature. */
+const HEAD_BYTES = 4096;
+
 /** The tags `tags` names, each trimmed, the empty ones dropped. */
 function tagsOf(tags: string | undefined): string[] | undefined {
   if (tags === undefined) return undefined;
@@ -75,65 +98,111 @@ function tagsOf(tags: string | undefined): string[] | undefined {
     .filter(tag => tag.length > 0);
 }
 
-/** Whether the upload sets fields its upload write does not take. */
-function setsAfterUpload(input: UploadInput): boolean {
-  return input.caption !== undefined || input.tags !== undefined;
-}
-
-/** The file an upload names, read from this machine. */
-interface LocalFile {
-  readonly path: string;
-  readonly name: string;
-  readonly data: Buffer;
-  /** The type it claims, from its name, as REST fills in a type no browser sent. */
-  readonly mimeType: string;
-}
-
-/**
- * Reads the file at `given`, from the folder the command runs in where it is not absolute.
- * @throws NextlyError (`INVALID_INPUT`) where there is no file there.
- */
-async function localFile(given: string): Promise<LocalFile> {
-  const path = resolve(given);
-  const found = await stat(path).catch(() => null);
-  if (found === null || !found.isFile()) {
-    throw NextlyError.invalidInput({
-      message: `There is no file to upload at ${path}. Give the file's path, absolute or from the folder the command runs in.`,
-      logContext: { reason: "media-upload-file-missing" },
-    });
-  }
-  const data = await readFile(path);
-  const name = basename(path);
-  return {
-    path,
-    name,
-    data,
-    // The same filling-in REST's upload does, and the media service then checks the type against
-    // the file's own bytes, as it checks every upload's.
-    mimeType: resolveClaimedMimeType(name, "", data),
-  };
-}
-
-/**
- * The refusal of an upload whose file was stored and whose caption or tags could not be set:
- * the original failure, naming the new item, so the person can find it and finish or remove it.
- */
-function setAfterUploadFailed(id: string, error: unknown): NextlyError {
-  const original =
-    error instanceof NextlyError
-      ? error
-      : NextlyError.internal({
-          logContext: { reason: "media-upload-set-after-failed" },
-        });
-  return new NextlyError({
-    code: original.code,
-    publicMessage: `The file was uploaded as ${id}, but its caption and tags were not set: ${original.publicMessage} Set them in the admin's media library, or delete ${id} and upload again.`,
-    ...(original.publicData === undefined
-      ? {}
-      : { publicData: original.publicData }),
-    cause: error instanceof Error ? error : original,
-    logContext: { reason: "media-upload-set-after-failed", mediaId: id },
+/** The refusal of a path that names no file this machine can read. */
+function noFileAt(path: string): NextlyError {
+  return NextlyError.invalidInput({
+    message: `There is no file to upload at ${path}. Give the file's path, absolute or from the folder the command runs in.`,
+    logContext: { reason: "media-upload-file-missing" },
   });
+}
+
+/**
+ * Opens the file at `given` (from the folder the command runs in where it is not absolute) once,
+ * and runs `use` on that one handle, so what is checked is what is read. Opened without blocking,
+ * so a pipe or a device answers at once and is refused, never waited on; a link is followed to
+ * the file it names, which the person can read anyway.
+ * @throws NextlyError (`INVALID_INPUT`) where there is no regular file there, or it is too large.
+ */
+async function withLocalFile<T>(
+  given: string,
+  use: (file: {
+    name: string;
+    size: number;
+    handle: FileHandle;
+    /** Reads it, refusing it once more than the site accepts has been read. */
+    chunks: () => AsyncIterable<Buffer>;
+  }) => Promise<T>
+): Promise<T> {
+  const path = resolve(given);
+  const opened = await open(
+    path,
+    fsConstants.O_RDONLY | fsConstants.O_NONBLOCK
+  ).catch(() => null);
+  if (opened === null) throw noFileAt(path);
+  // Held as its own constant, so the reader below keeps the narrowing to an open handle.
+  const handle: FileHandle = opened;
+  try {
+    const found = await handle.stat();
+    if (!found.isFile()) throw noFileAt(path);
+    const most = mostBytes();
+    if (found.size > most) throw tooLarge(path, found.size, most);
+    // Counted as read too: a file that reports no size (some virtual files do) is held to the
+    // same limit by what it turns out to hold.
+    async function* chunks(): AsyncIterable<Buffer> {
+      let read = 0;
+      for await (const chunk of handle.createReadStream({
+        start: 0,
+        autoClose: false,
+      })) {
+        const bytes = chunk as Buffer;
+        read += bytes.length;
+        if (read > most) throw tooLarge(path, read, most);
+        yield bytes;
+      }
+    }
+    return await use({
+      name: basename(path),
+      size: found.size,
+      handle,
+      chunks,
+    });
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The SHA-256 of what `chunks` reads, so the plan never holds the whole file. */
+async function streamedSha256(chunks: AsyncIterable<Buffer>): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of chunks) hash.update(chunk);
+  return hash.digest("hex");
+}
+
+/** All of what `chunks` reads, in one buffer, for the upload. */
+async function wholeFile(chunks: AsyncIterable<Buffer>): Promise<Buffer> {
+  const parts: Buffer[] = [];
+  for await (const chunk of chunks) parts.push(chunk);
+  return Buffer.concat(parts);
+}
+
+/** The first bytes of what `handle` holds, for its type claim. */
+async function headOf(handle: FileHandle, size: number): Promise<Buffer> {
+  const head = Buffer.alloc(Math.min(size, HEAD_BYTES));
+  await handle.read(head, 0, head.length, 0);
+  return head;
+}
+
+/**
+ * The plan's steps for an upload: the file, its folder, and the fields stored with it.
+ */
+function uploadSteps(
+  input: z.infer<typeof UPLOAD_INPUT>,
+  file: { name: string; size: number; mimeType: string }
+): string[] {
+  const fields = [
+    input.alt === undefined ? undefined : "alt text",
+    input.caption === undefined ? undefined : "caption",
+    input.tags === undefined ? undefined : "tags",
+  ].filter(each => each !== undefined);
+  const into =
+    input.folder === undefined
+      ? "into no folder"
+      : `into folder ${input.folder}`;
+  const withFields =
+    fields.length === 0 ? "" : `, with its ${fields.join(", ")}`;
+  return [
+    `Upload ${file.name} (${String(file.size)} bytes, ${file.mimeType || "type not recognized"}) ${into}${withFields}.`,
+  ];
 }
 
 const mediaUploadOperation = defineOperation({
@@ -145,7 +214,7 @@ const mediaUploadOperation = defineOperation({
   aliases: [],
   summary: "Upload a file to the media library",
   description:
-    "Uploads a file from this machine to the media library, as you: needs create-media, and update-media to set a caption or tags. Takes the folder (an ID), alt text, caption and comma-separated tags. Answers the new item and where the admin shows it. Nobody else sees an upload until it is used, so it is a draft. Runs only on this machine: the file is read from its disk. Call media.list to find a folder's items.",
+    "Uploads a file from this machine to the media library, as you: needs create-media. Takes the folder (an ID), alt text, caption and comma-separated tags, all stored with the file in one write. Answers the new item and where the admin shows it. Nobody else sees an upload until it is used, so it is a draft. Runs only on this machine: the file is read from its disk. Call media.list to find a folder's items.",
   input: UPLOAD_INPUT,
   output: UPLOAD_OUTPUT,
   level: "draft",
@@ -178,76 +247,70 @@ const mediaUploadOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
-  plan: async (_context, input) => {
-    const file = await localFile(input.file);
-    const tags = tagsOf(input.tags);
-    const steps = [
-      `Upload ${file.name} (${String(file.data.length)} bytes, ${file.mimeType || "type not recognized"}) ${
-        input.folder === undefined
-          ? "into no folder"
-          : `into folder ${input.folder}`
-      }${input.alt === undefined ? "" : ", with its alt text"}.`,
-    ];
-    if (setsAfterUpload(input)) {
-      steps.push(
-        `Then set its ${[
-          input.caption === undefined ? undefined : "caption",
-          tags === undefined ? undefined : "tags",
-        ]
-          .filter(each => each !== undefined)
-          .join(" and ")}.`
+  plan: async (_context, input) =>
+    withLocalFile(input.file, async ({ name, size, handle, chunks }) => {
+      // The same filling-in REST's upload does; the media service then checks the type against
+      // the file's own bytes, as it checks every upload's.
+      const mimeType = resolveClaimedMimeType(
+        name,
+        "",
+        await headOf(handle, size)
       );
-    }
-    return {
-      steps,
-      triggers: [],
-      // The file's content as read now, so a run bound to this plan uploads the same file.
-      target: {
-        file: file.path,
-        sha256: createHash("sha256").update(file.data).digest("hex"),
-        size: file.data.length,
-        mimeType: file.mimeType,
-        folder: input.folder ?? null,
-      },
-      removesForGood: false,
-      summary: {
-        action: "Upload",
-        count: 1,
-        unit: MEDIA_UNIT,
-        detail: file.name,
-      },
-    };
-  },
-  run: async (context, input) => {
-    const media = mediaOf(context);
-    const file = await localFile(input.file);
-    const uploaded = await media.upload({
-      file: {
-        data: file.data,
-        name: file.name,
-        mimetype: file.mimeType,
-        size: file.data.length,
-      },
-      ...(input.alt === undefined ? {} : { altText: input.alt }),
-      ...(input.folder === undefined ? {} : { folder: input.folder }),
-    });
-    if (!setsAfterUpload(input)) {
-      return { ...mediaItemOf(uploaded), adminPath: MEDIA_ADMIN_PATH };
-    }
-    const tags = tagsOf(input.tags);
-    try {
-      const updated = await media.update({
-        id: String(uploaded.id),
-        data: {
-          ...(input.caption === undefined ? {} : { caption: input.caption }),
-          ...(tags === undefined ? {} : { tags }),
+      return {
+        steps: uploadSteps(input, { name, size, mimeType }),
+        triggers: [],
+        // The file's content as read now, by its name and never its path on this machine, so a
+        // run bound to this plan uploads the same bytes.
+        target: {
+          file: name,
+          sha256: await streamedSha256(chunks()),
+          size,
+          mimeType,
+          folder: input.folder ?? null,
         },
+        removesForGood: false,
+        summary: {
+          action: "Upload",
+          count: 1,
+          unit: MEDIA_UNIT,
+          detail: name,
+        },
+      };
+    }),
+  run: async (context, input) =>
+    withLocalFile(input.file, async ({ name, chunks }) => {
+      // Every write is planned first, so a run with no planned file is a fault of the run path,
+      // and is refused rather than uploading what was never checked.
+      const planned = context.plan?.target.sha256;
+      if (typeof planned !== "string") {
+        throw NextlyError.internal({
+          logContext: { reason: "media-upload-without-planned-file" },
+        });
+      }
+      const data = await wholeFile(chunks());
+      // Read once here, and held to the plan the run went ahead on: a file changed since is not
+      // the one that was planned, or approved.
+      if (createHash("sha256").update(data).digest("hex") !== planned) {
+        throw NextlyError.conflict({
+          reason: "state",
+          message: `${name} changed since its upload was planned. Run the command again to plan the file as it is now.`,
+        });
+      }
+      const tags = tagsOf(input.tags);
+      const uploaded = await mediaOf(context).upload({
+        file: {
+          data,
+          name,
+          mimetype: resolveClaimedMimeType(name, "", data),
+          size: data.length,
+        },
+        ...(input.alt === undefined ? {} : { altText: input.alt }),
+        ...(input.caption === undefined ? {} : { caption: input.caption }),
+        ...(tags === undefined ? {} : { tags }),
+        ...(input.folder === undefined ? {} : { folder: input.folder }),
       });
-      return { ...mediaItemOf(updated.item), adminPath: MEDIA_ADMIN_PATH };
-    } catch (error) {
-      throw setAfterUploadFailed(String(uploaded.id), error);
-    }
-  },
+      return { ...mediaItemOf(uploaded), adminPath: MEDIA_ADMIN_PATH };
+    }),
   text: item => [
     `Uploaded ${item.originalFilename} as ${item.id}.`,
     `See it in the admin's media library: ${item.adminPath}`,
