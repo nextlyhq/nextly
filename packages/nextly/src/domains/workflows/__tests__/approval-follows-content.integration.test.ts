@@ -490,6 +490,46 @@ describe.each(getConfiguredTestDialects())(
         );
       });
 
+      // Discarding the shared changes in a language's pending work changes the content its
+      // approval covered: the approval is withdrawn as for an edit, and the review goes on.
+      it("withdraws an approval when the shared changes it covered are discarded", async () => {
+        await boot(dialect);
+        const n = app();
+        const bob = await person(n, "bob", [["sign-off", "posts"]]);
+        const post = await entry(n, "posts");
+        // Live in both languages, so Spanish's shared save waits in its pending change.
+        await save("posts", post, { code: "C-1", status: "published" });
+        await save(
+          "posts",
+          post,
+          { title: "Hola", status: "published" },
+          { locale: "es" }
+        );
+        await save("posts", post, { code: "C-2" }, { locale: "es" });
+        await seedState(n, partOf("posts", post, "es"), "legal", {
+          enteredBy: "alice",
+          definitionHash: HASH,
+        });
+        await take("posts", post, "es", "clear", bob);
+        const approved = await stateOf(n, partOf("posts", post, "es"));
+        expect(approved?.approval).toBeTruthy();
+
+        const discarded = await handlerOf(n)
+          .getEntryService()
+          .discardSharedChanges({
+            collectionName: "posts",
+            entryId: post,
+            locale: "es",
+            overrideAccess: true,
+          });
+        expect(discarded.data).toMatchObject({ discarded: ["code"] });
+        const after = await stateOf(n, partOf("posts", post, "es"));
+        expect(after).toMatchObject({ approval: null });
+        // As an edit leaves it: still under review, with one withdrawal recorded.
+        expect(after).not.toBeNull();
+        expect(await withdrawals("posts", post)).toHaveLength(1);
+      });
+
       it("keeps the approval on an edit to an exempt field, and withdraws it on another field's", async () => {
         await boot(dialect);
         const carol = await person(app(), "carol", [["sign-off", "briefs"]]);
