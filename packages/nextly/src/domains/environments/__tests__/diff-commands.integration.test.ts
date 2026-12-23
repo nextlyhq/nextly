@@ -54,7 +54,8 @@ import {
 import { giveRole, role } from "../../workflows/__tests__/helpers/step-harness";
 import { setCatchAllAddress } from "../catch-all/store";
 import { fieldHash } from "../diff/content";
-import { thisSiteFacts } from "../diff/site-facts";
+import { readAccessCaller } from "../../../auth/entity-read-access";
+import { siteFactsFor } from "../diff/site-facts";
 
 // No system keychain here: every sign-in is kept in the file of the test's own settings folder.
 vi.mock("@napi-rs/keyring", () => ({
@@ -72,6 +73,8 @@ vi.mock("@napi-rs/keyring", () => ({
 }));
 
 const POSTS = "dcm_posts";
+/** A collection only Ada may read, holding different entries on each site. */
+const HIDDEN = "dcm_hidden_plans";
 const SETTINGS = "dcm_settings";
 /** A note the person comparing may not read, which differs between the sites. */
 const NOTE_STAGING = "Staging's private note";
@@ -86,12 +89,21 @@ const COLLECTIONS = [
   defineCollection({
     slug: POSTS,
     dbName: "dcm_posts",
+    // Ids that sort by when they were made, so the entries the comparison lists by id come in a
+    // steady order for the snapshots.
+    db: { idType: "uuidv7" },
     admin: { useAsTitle: "title" },
     fields: [
       text({ name: "title" }),
       text({ name: "body" }),
       text({ name: "note", access: { read: onlyAda } }),
     ],
+  }),
+  defineCollection({
+    slug: HIDDEN,
+    dbName: "dcm_hidden_plans",
+    access: { read: onlyAda },
+    fields: [text({ name: "title" })],
   }),
 ];
 const SINGLES = [
@@ -120,7 +132,17 @@ async function record(list: OperationList, ed: RunCaller, ada: RunCaller): Promi
   const ask = async (operation: string, input: object, caller: RunCaller) => {
     const outcome = await list.run(
       { operation, input, door: "site", caller },
-      { activity: NO_ROWS, approval: RUNS, site: LOCAL_SITE, siteFacts: thisSiteFacts }
+      {
+        activity: NO_ROWS,
+        approval: RUNS,
+        site: LOCAL_SITE,
+        // The facts as the command door makes them for this caller.
+        siteFacts: siteFactsFor(
+          readAccessCaller({
+            user: { id: caller.kind === "person" ? caller.person.id : "" },
+          })
+        ),
+      }
     );
     if (outcome.status !== "done") throw new Error(`${operation} ended ${outcome.status}`);
     answers.set(keyOf(operation, input), outcome.result);
@@ -196,10 +218,14 @@ describe.each(getConfiguredTestDialects())("data diff and sites diff (%s)", dial
     const ed = localCaller(adapter, { kind: "person", person: personOf("ed", "Ed") }, config);
     const ada = localCaller(adapter, { kind: "person", person: personOf("ada", "Ada") }, config);
     const list = await assembleOperationList({ core: CORE_OPERATIONS });
-    const create = async (title: string, note = "") =>
-      String(
+    // Each post in a millisecond of its own: ids sort by when they were made only across
+    // milliseconds, and the comparison lists entries by id.
+    const create = async (title: string, note = "") => {
+      await new Promise(resolve => setTimeout(resolve, 3));
+      return String(
         ((await n.nextly.create({ collection: POSTS, data: { title, body: title, note } })).item as { id: unknown }).id
       );
+    };
 
     // Staging: four posts, one edited, a tagline, a role of its own and a catch-all address.
     const p1 = await create("Spring menu", NOTE_STAGING);
@@ -209,6 +235,13 @@ describe.each(getConfiguredTestDialects())("data diff and sites diff (%s)", dial
     await n.nextly.update({ collection: POSTS, id: p2, data: { title: "Summer menu, edited", _overwrite: true } });
     await n.nextly.updateSingle({ slug: SETTINGS, data: { tagline: "Fresh on staging", _overwrite: true } });
     const translator = await role(n, "dcm-translator", [["read", POSTS]]);
+    // Staging alone holds a hidden plan: a difference the person comparing may not learn of.
+    const plan = String(
+      (
+        (await n.nextly.create({ collection: HIDDEN, data: { title: "Secret launch" } }))
+          .item as { id: unknown }
+      ).id
+    );
     await setCatchAllAddress(n.getService("metaService"), CATCH_ALL);
     const staging = await record(list, ed, ada);
 
@@ -221,6 +254,7 @@ describe.each(getConfiguredTestDialects())("data diff and sites diff (%s)", dial
     await create("Production's own post");
     await n.nextly.updateSingle({ slug: SETTINGS, data: { tagline: "Fresh", _overwrite: true } });
     await n.nextly.roles.delete({ id: translator });
+    await n.nextly.delete({ collection: HIDDEN, id: plan });
     await setCatchAllAddress(n.getService("metaService"), null);
     const production = await record(list, ed, ada);
     const describe = production.get(keyOf("sites.describe", {})) as { schemaVersion: string | null };
@@ -390,6 +424,10 @@ describe.each(getConfiguredTestDialects())("data diff and sites diff (%s)", dial
   });
 
   it("shows no secret, connection string, token or unreadable value in any form", async () => {
+    // What each site sent through its door names nothing of the hidden collection either.
+    for (const recording of [recorded.staging, recorded.production]) {
+      expect(JSON.stringify([...recording.entries()])).not.toContain(HIDDEN);
+    }
     // One at a time: each run records the process's own output streams.
     const outputs = [];
     for (const args of [
@@ -410,7 +448,7 @@ describe.each(getConfiguredTestDialects())("data diff and sites diff (%s)", dial
     for (const run of outputs) {
       const all = `${run.stdout}${run.stderr}`;
       expect(run.code, run.stderr).toBe(0);
-      for (const secret of [CATCH_ALL, TOKEN, NOTE_STAGING, NOTE_PRODUCTION, fieldHash(NOTE_STAGING), fieldHash(NOTE_PRODUCTION)]) {
+      for (const secret of [HIDDEN, "Secret launch", CATCH_ALL, TOKEN, NOTE_STAGING, NOTE_PRODUCTION, fieldHash(NOTE_STAGING), fieldHash(NOTE_PRODUCTION)]) {
         expect(all).not.toContain(secret);
       }
       if (url !== undefined && url !== "") expect(all).not.toContain(url);

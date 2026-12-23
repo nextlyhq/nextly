@@ -41,7 +41,7 @@ import {
 } from "../../domains/agent-access/caller/agent-key";
 import type { CommandDoorCredentialKind } from "../../domains/command-door/door-level";
 import { NextlyError } from "../../errors/nextly-error";
-import { thisSiteFacts } from "../../domains/environments/diff/site-facts";
+import { siteFactsFor } from "../../domains/environments/diff/site-facts";
 import { CORE_OPERATIONS } from "../../operations/core";
 import type { RunPerson } from "../../operations/definition";
 import {
@@ -154,15 +154,24 @@ async function personOf(
 function holdsAs(
   acting: Pick<Acting, "userId" | "roles" | "scope">
 ): (permission: string) => Promise<boolean> {
-  const reader = readAccessCaller({
+  const reader = readerOf(acting);
+  return permission =>
+    holdsPermissionAnswer(permission, reader, getRBACService());
+}
+
+/**
+ * `acting` as the site's one access decision reads a caller: its person,
+ * and for a key the key's own scope. What a held permission is asked of,
+ * and what the site's facts are filtered for, so both judge one caller.
+ */
+function readerOf(acting: Pick<Acting, "userId" | "roles" | "scope">) {
+  return readAccessCaller({
     user: {
       id: acting.userId,
       ...(acting.roles === undefined ? {} : { roles: [...acting.roles] }),
     },
     ...(acting.scope === undefined ? {} : { authenticatedScope: acting.scope }),
   });
-  return permission =>
-    holdsPermissionAnswer(permission, reader, getRBACService());
 }
 
 /**
@@ -254,8 +263,9 @@ export function siteActorFor(
       ),
       // The person's keys, for an operation that hands a key over; none for a key's call.
       apiKeys: apiKeysForRun(acting.userId, { ...acting.credential, approval }),
-      // The site's schema and setup, for the reads that compare two sites.
-      siteFacts: thisSiteFacts,
+      // The site's schema and setup, for the reads that compare two sites:
+      // only what this caller's own lists show.
+      siteFacts: siteFactsFor(readerOf(acting)),
     };
   };
 }

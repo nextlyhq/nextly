@@ -40,7 +40,8 @@ import {
 import { giveRole, role } from "../../workflows/__tests__/helpers/step-harness";
 import { setCatchAllAddress } from "../catch-all/store";
 import { fieldHash } from "../diff/content";
-import { thisSiteFacts } from "../diff/site-facts";
+import { readAccessCaller } from "../../../auth/entity-read-access";
+import { siteFactsFor } from "../diff/site-facts";
 
 const POSTS = "dsr_posts";
 const SECRETS = "dsr_secrets";
@@ -166,9 +167,15 @@ function onSite(
       activity: NO_ROWS,
       approval: RUNS,
       site: LOCAL_SITE,
-      siteFacts: thisSiteFacts,
+      siteFacts: factsFor(caller),
     }
   );
+}
+
+/** The site's facts as `caller` may be told them, as the command door makes them for a caller. */
+function factsFor(caller: RunCaller) {
+  if (caller.kind !== "person") throw new Error("a person runs these reads");
+  return siteFactsFor(readAccessCaller({ user: { id: caller.person.id } }));
 }
 
 interface Scope {
@@ -193,15 +200,18 @@ describe.each(getConfiguredTestDialects())("site reads for a comparison (%s)", d
       scopesOf(whole.result).map(scope => [scope.slug, scope])
     );
     expect(bySlug[POSTS]).toMatchObject({ readable: true, count: 2 });
-    // A collection the person may not read: named, and nothing more.
-    expect(bySlug[SECRETS]).toEqual({
-      kind: "collection",
-      slug: SECRETS,
-      readable: false,
-      fields: [],
-      count: null,
-      entries: [],
-    });
+    // A collection the person may not read isn't named at all: its slug, and any count of it,
+    // would tell them it exists.
+    expect(Object.keys(bySlug)).not.toContain(SECRETS);
+    expect(JSON.stringify(whole.result)).not.toContain(SECRETS);
+    // The control: Ada may read it, so her summary names and counts it.
+    const adasWhole = await onSite(list, "data.summary", {}, ada);
+    expect(
+      scopesOf(adasWhole.result).find(scope => scope.slug === SECRETS)
+    ).toMatchObject({ readable: true, count: 1 });
+    // Asked for by name, it is not one the person's lists show, so it is not found.
+    const asked = await onSite(list, "data.summary", { collection: SECRETS }, ed);
+    expect(asked.status).not.toBe("done");
 
     const page = await onSite(list, "data.summary", { collection: POSTS }, ed);
     expect(page.status).toBe("done");

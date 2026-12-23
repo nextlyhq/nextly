@@ -5,8 +5,10 @@
  *
  * - The schema's collections and Singles come from the schema registries,
  *   which create nothing: never from reading every Single, which creates
- *   one that has no document yet. Who may read each is not decided here; it
- *   is decided when its entries are read, as the person.
+ *   one that has no document yet. Only those the reader's own lists show
+ *   are named (`readableSlugAllowlist`, as the collection and Single list
+ *   endpoints scope theirs), so a collection the reader may not see is
+ *   never named or counted; its entries are then read as the person.
  * - The setup is read where each fact's own reader reads it: the
  *   environment and its defaults from the environment service, the schema
  *   version as `nextly migrate status` reports it, email as System health
@@ -17,11 +19,13 @@
  * @module domains/environments/diff/site-facts
  * @experimental
  */
+import type { ReadAccessCaller } from "../../../auth/entity-read-access";
 import { getService } from "../../../di/service-access";
 import { getCoreVersion } from "../../../plugins/core-version";
 import { readEmailHealth } from "../../health/email-health";
 import { pluginsHealth } from "../../health/runtime-health";
 import { reportedSchemaVersion } from "../../schema/schema-version";
+import { readableSlugAllowlist } from "../../../services/lib/readable-slug-allowlist";
 import { readCatchAllAddress } from "../catch-all/store";
 import { currentSiteEnvironment, thisStorageFingerprint } from "../current";
 import { changedSafetyDefaults } from "../defaults";
@@ -58,17 +62,31 @@ function titleFieldOf(admin: unknown): string | null {
   return typeof field === "string" && field !== "" ? field : null;
 }
 
-async function readSchema(): Promise<SiteSchemaScopes> {
-  const [collections, singles] = await Promise.all([
-    getService("collectionRegistryService").getAllCollectionsForRead(),
-    getService("singleRegistryService").getAllSinglesForRead(),
-  ]);
+/** The collections and Singles `reader`'s own lists show, from the registries. */
+async function readSchema(reader: ReadAccessCaller): Promise<SiteSchemaScopes> {
+  const [collections, singles, readableCollections, readableSingles] =
+    await Promise.all([
+      getService("collectionRegistryService").getAllCollectionsForRead(),
+      getService("singleRegistryService").getAllSinglesForRead(),
+      readableSlugAllowlist(reader, "collection"),
+      readableSlugAllowlist(reader, "single"),
+    ]);
+  // A reader is always named here, so each allowlist is a list; an
+  // unreadable registry answers an empty one, which names nothing.
+  const shown = (allowed: readonly string[] | undefined) =>
+    new Set(allowed ?? []);
+  const collectionsShown = shown(readableCollections);
+  const singlesShown = shown(readableSingles);
   return {
-    collections: collections.map(collection => ({
-      slug: collection.slug,
-      titleField: titleFieldOf(collection.admin),
-    })),
-    singles: singles.map(single => ({ slug: single.slug })),
+    collections: collections
+      .filter(collection => collectionsShown.has(collection.slug))
+      .map(collection => ({
+        slug: collection.slug,
+        titleField: titleFieldOf(collection.admin),
+      })),
+    singles: singles
+      .filter(single => singlesShown.has(single.slug))
+      .map(single => ({ slug: single.slug })),
   };
 }
 
@@ -107,11 +125,14 @@ async function readSetup(): Promise<SiteSetupFacts> {
 }
 
 /**
- * The running site's facts, read from its services when asked.
+ * The running site's facts as `reader` may be told them, read from its
+ * services when asked: the door makes one for each caller.
  *
  * @experimental
  */
-export const thisSiteFacts: SiteFacts = Object.freeze({
-  schema: readSchema,
-  setup: readSetup,
-});
+export function siteFactsFor(reader: ReadAccessCaller): SiteFacts {
+  return Object.freeze<SiteFacts>({
+    schema: () => readSchema(reader),
+    setup: readSetup,
+  });
+}
