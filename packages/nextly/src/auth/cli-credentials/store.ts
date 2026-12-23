@@ -166,13 +166,14 @@ export interface CliCredentialStore {
   /**
    * End every credential not ended yet that matches: one credential by its
    * id, a whole family by its sign-in's id, everything issued for an AI-app
-   * connection, or everything a person holds.
+   * connection (with `audienceIn`, only a pass consented for one of those
+   * audiences, decided in the same write), or everything a person holds.
    */
   revoke(
     match:
       | { id: string }
       | { familyId: string }
-      | { connectionId: string }
+      | { connectionId: string; audienceIn?: readonly string[] }
       | { userId: string },
     at: number,
     reason: CliCredentialRevokeReason
@@ -452,6 +453,9 @@ export function cliCredentialStore(
     },
 
     async revoke(match, at, reason) {
+      // No audience matches nothing: answered here, since an empty IN list
+      // is not valid SQL on every dialect.
+      if ("connectionId" in match && match.audienceIn?.length === 0) return;
       const key =
         "id" in match
           ? { column: "id", op: "=" as const, value: match.id }
@@ -464,10 +468,22 @@ export function cliCredentialStore(
                   value: match.connectionId,
                 }
               : { column: "userId", op: "=" as const, value: match.userId };
+      // A connection ended for one plugin matches only that plugin's
+      // audiences, in this one statement, so no read can go stale before it.
+      const audience =
+        "connectionId" in match && match.audienceIn !== undefined
+          ? [
+              {
+                column: "audience",
+                op: "IN" as const,
+                value: [...match.audienceIn],
+              },
+            ]
+          : [];
       await adapter.updateCount(
         CLI_CREDENTIALS_TABLE,
         { revokedAt: at, revokedReason: reason },
-        { and: [key, { column: "revokedAt", op: "IS NULL" }] }
+        { and: [key, ...audience, { column: "revokedAt", op: "IS NULL" }] }
       );
     },
   };

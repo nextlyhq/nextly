@@ -170,6 +170,7 @@ async function doorAt(
     appName: "An AI app",
     audience: "https://site.example/admin/api/mcp",
     ...AI_APP_CLIENT,
+    sessionEpoch: 0,
   });
   if (!consent.ok) throw new Error("consent refused");
   const aiApp = await credentials.issueAiAppPass(

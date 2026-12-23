@@ -500,7 +500,8 @@ export type {
 /**
  * The passes AI apps hold, for a plugin that opens a door for them.
  * @experimental `AiAppPasses` (`ctx.auth.aiAppPasses`, present only for a
- *   plugin declaring `capabilities.auth.aiAppPasses`: register its door's
+ *   plugin declaring `capabilities.auth.aiAppPasses` that the app lists in
+ *   `auth.aiAppPassPlugins`: register its door's
  *   audience, begin a pass on the signed-in person's consent, exchange its
  *   one-use code by the app it is bound to, check an access token for that
  *   audience, renew for that client, revoke by token, end a connection),

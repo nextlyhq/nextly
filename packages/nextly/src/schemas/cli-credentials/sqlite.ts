@@ -10,7 +10,13 @@
 // `sqlite-core-tables.test.ts` with the schema pipeline's own checks hold
 // them in step.
 // fallow-ignore-file code-duplication
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import {
+  index,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
 import { users } from "../users/sqlite";
 
@@ -50,6 +56,6 @@ export const nextlyCliCredentialsSqlite = sqliteTable(
     index("ncc_user_id_idx").on(t.userId),
     index("ncc_family_id_idx").on(t.familyId),
     index("ncc_ends_at_idx").on(t.endsAt),
-    index("ncc_connection_id_idx").on(t.connectionId),
+    uniqueIndex("ncc_connection_id_unique").on(t.connectionId),
   ]
 );

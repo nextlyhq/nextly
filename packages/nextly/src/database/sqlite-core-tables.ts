@@ -980,7 +980,9 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${CLI_CREDENTIALS_TABLE}" ("family_id")`,
     `CREATE INDEX IF NOT EXISTS "ncc_ends_at_idx"
       ON "${CLI_CREDENTIALS_TABLE}" ("ends_at")`,
-    `CREATE INDEX IF NOT EXISTS "ncc_connection_id_idx"
+    // Unique: an AI-app connection has one pass. NULL on every other
+    // credential, which a unique index allows many of.
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ncc_connection_id_unique"
       ON "${CLI_CREDENTIALS_TABLE}" ("connection_id")`,
     // The command line's sign-ins waiting to be approved. Columns match
     // schemas/cli-sign-in-requests/sqlite.ts; times are integers of

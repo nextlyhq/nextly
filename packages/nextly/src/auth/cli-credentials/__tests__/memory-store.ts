@@ -99,7 +99,10 @@ export function memoryCliCredentialStore(): MemoryCliCredentialStore {
             : "familyId" in match
               ? row.familyId === match.familyId
               : "connectionId" in match
-                ? row.connectionId === match.connectionId
+                ? row.connectionId === match.connectionId &&
+                  (match.audienceIn === undefined ||
+                    (row.audience !== null &&
+                      match.audienceIn.includes(row.audience)))
                 : row.userId === match.userId;
         if (matches && row.revokedAt === null) {
           row.revokedAt = at;

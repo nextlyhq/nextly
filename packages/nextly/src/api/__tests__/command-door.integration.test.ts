@@ -186,6 +186,8 @@ for (const dialect of getConfiguredTestDialects()) {
         appName: "An AI app",
         audience: `${SITE}/admin/api/mcp`,
         ...AI_APP_CLIENT,
+        // The person's epoch as it stands, as their admin session carries it.
+        sessionEpoch: (await credentials.sessionEpochOf(rootId)) ?? -1,
       });
       if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
       const aiApp = await credentials.issueAiAppPass(

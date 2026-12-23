@@ -76,7 +76,8 @@ export interface AiAppPasses {
    * registered, and one audience belongs to one plugin: another plugin
    * registering it is refused, which fails that plugin's boot. Registering
    * the same audience again is harmless. At most 512 characters, an
-   * absolute http(s) address.
+   * absolute http(s) address. Once every plugin's `init` has run, a call
+   * throws: a door's audiences are fixed for the life of the boot.
    */
   registerAudience(audience: string): void;
   /**
@@ -127,7 +128,8 @@ export interface AiAppPasses {
    * whose connection still stands, whose person is active and has had no
    * sessions ended since the consent, and still holds every role they held
    * then. Read from the database on every call. A token for another
-   * audience, or none, is refused as invalid like any other.
+   * audience, or none, is refused as invalid like any other, and so is any
+   * token asked about for an audience this plugin did not register.
    */
   check(
     accessToken: string,
@@ -144,16 +146,19 @@ export interface AiAppPasses {
   ): Promise<AiAppPassResult<AiAppPassTokens>>;
   /**
    * End every token of a connection now, as when the person or an owner
-   * revokes it: from its next call, each is refused.
+   * revokes it: from its next call, each is refused. Only a connection whose
+   * pass is for an audience this plugin registered; any other changes
+   * nothing, as an unknown one does.
    */
   end(input: { connectionId: string }): Promise<void>;
   /**
    * Revoke by token, for the door's revocation endpoint: given an access
    * token, a refresh token or a one-use code of one of this site's AI-app
    * passes, end its connection as {@link AiAppPasses.end} does. Anything else
-   * (an unknown value, an expired token, another kind of credential) changes
-   * nothing and answers the same, so the endpoint can answer 200 whatever it
-   * was given and reveal nothing.
+   * (an unknown value, an expired token, another kind of credential, a pass
+   * for an audience another plugin registered) changes nothing and answers
+   * the same, so the endpoint can answer 200 whatever it was given and reveal
+   * nothing.
    */
   revoke(token: string): Promise<void>;
 }
@@ -163,10 +168,22 @@ export interface AiAppPasses {
  * belongs to one plugin.
  */
 export interface AiAppAudiences {
-  /** Record `audience` as `plugin`'s; throws when another plugin holds it. */
+  /**
+   * Record `audience` as `plugin`'s; throws when another plugin holds it, and
+   * once the registry is closed.
+   */
   register(plugin: string, audience: string): void;
   /** Whether `plugin` registered `audience`. */
   owns(plugin: string, audience: string): boolean;
+  /** The audiences `plugin` registered, in no particular order. */
+  heldBy(plugin: string): readonly string[];
+  /**
+   * End registration, once every plugin's `init` has run: the audiences the
+   * boot started with are the ones its doors serve, and a later call, from a
+   * route or `onReady`, throws rather than widening a plugin's reach while
+   * the site serves.
+   */
+  close(): void;
 }
 
 /** The longest audience a plugin may register, as a pass's column holds it. */
@@ -175,8 +192,21 @@ const AUDIENCE_MAX = 512;
 /** A registry of audiences, empty, for one boot. */
 export function aiAppAudiences(): AiAppAudiences {
   const owners = new Map<string, string>();
+  let closed = false;
   return {
     register(plugin, audience) {
+      if (closed) {
+        // A plugin's mistake rather than a caller's, so it throws where the
+        // author sees it: audiences are registered in `init`.
+        throw NextlyError.forbidden({
+          logContext: {
+            reason: "ai-app-audience-registered-after-boot",
+            plugin,
+            audience,
+            hint: "register each audience your door serves with ctx.auth.aiAppPasses.registerAudience in init",
+          },
+        });
+      }
       if (!isAbsoluteAddress(audience)) {
         throw NextlyError.validation({
           errors: [
@@ -205,6 +235,14 @@ export function aiAppAudiences(): AiAppAudiences {
     },
     owns(plugin, audience) {
       return owners.get(audience) === plugin;
+    },
+    heldBy(plugin) {
+      return [...owners]
+        .filter(([, owner]) => owner === plugin)
+        .map(([audience]) => audience);
+    },
+    close() {
+      closed = true;
     },
   };
 }
@@ -238,9 +276,12 @@ export interface AiAppPassesDeps {
   credentials: () => CliCredentialService;
   /**
    * The person signed in to the admin on a request, with the checks
-   * `ctx.auth.currentUser` makes, or null.
+   * `ctx.auth.currentUser` makes, and the session epoch their token was
+   * signed at, read from the verified token; or null.
    */
-  currentUser: (request: Request) => Promise<{ id: string } | null>;
+  currentSession: (
+    request: Request
+  ) => Promise<{ id: string; sessionEpoch: number } | null>;
   /** The admin's own cross-site check, as `ctx.auth.verifyCsrf` makes it. */
   verifyCsrf: (request: Request) => Promise<{ valid: boolean }>;
   /** The audiences each plugin registered at this boot. */
@@ -265,10 +306,16 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
       ) {
         return { ok: false, reason: "invalid" };
       }
-      const person = await deps.currentUser(request);
+      const person = await deps.currentSession(request);
       if (person === null) return { ok: false, reason: "account" };
       return deps.credentials().beginAiAppConsent({
         userId: person.id,
+        // The epoch the session was signed at, not the one the person holds
+        // now: the session check is cached for a few seconds, so a session
+        // ended on another instance may still be admitted here, and a pass
+        // recorded at the new epoch would outlive the sessions it came from.
+        // The token service refuses the consent when the two differ.
+        sessionEpoch: person.sessionEpoch,
         connectionId: input.connectionId,
         appName: input.appName ?? null,
         audience: input.audience,
@@ -284,6 +331,11 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
     },
 
     async check(accessToken, { audience }) {
+      // Only at a door this plugin serves: another plugin's audience is
+      // refused before any token is read, as a token for another door is.
+      if (!deps.audiences().owns(deps.plugin, audience)) {
+        return { ok: false, reason: "invalid" };
+      }
       const verified = await deps
         .credentials()
         .verifyAiAppPass(accessToken, audience);
@@ -321,13 +373,23 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
     },
 
     async end({ connectionId }) {
+      // Only a connection whose pass is for an audience this plugin serves:
+      // another plugin's connection changes nothing, as an unknown one does.
       await deps
         .credentials()
-        .endAiAppConnection(connectionId, "connection-revoked");
+        .endAiAppConnection(
+          connectionId,
+          "connection-revoked",
+          deps.audiences().heldBy(deps.plugin)
+        );
     },
 
     async revoke(token) {
-      await deps.credentials().revokeAiAppToken(token);
+      // As `end`: another plugin's token changes nothing and answers the
+      // same, so the revocation endpoint learns nothing from it.
+      await deps
+        .credentials()
+        .revokeAiAppToken(token, deps.audiences().heldBy(deps.plugin));
     },
   });
 }

@@ -30,8 +30,9 @@
  *   say when and why it was ended early.
  * - `connection_id` is the AI-app connection an AI-app pass was issued for,
  *   by the id the AI apps' door gave it; revoking the connection, or a
- *   refresh token presented twice, ends every row that names it. Null on
- *   every other credential.
+ *   refresh token presented twice, ends the row that names it. Unique: a
+ *   connection has one pass, whoever consents first. Null on every other
+ *   credential.
  * - `allowed_by_roles` is a JSON array of the ids of the roles the person
  *   held when they consented to an AI-app pass. The pass stands only while
  *   they hold every one of them. Null on every other credential.
@@ -60,6 +61,7 @@ import {
   integer,
   pgTable,
   text,
+  uniqueIndex,
   varchar,
 } from "drizzle-orm/pg-core";
 
@@ -105,7 +107,10 @@ export const nextlyCliCredentialsPg = pgTable(
     index("ncc_family_id_idx").on(t.familyId),
     // Ended rows, for clearing them out.
     index("ncc_ends_at_idx").on(t.endsAt),
-    // An AI-app connection's passes, ended together.
-    index("ncc_connection_id_idx").on(t.connectionId),
+    // An AI-app connection's one pass: unique, so two consents racing for
+    // one connection record one pass, and the other's write is refused.
+    // NULL on every other credential, which a unique index allows many of
+    // on every dialect.
+    uniqueIndex("ncc_connection_id_unique").on(t.connectionId),
   ]
 );

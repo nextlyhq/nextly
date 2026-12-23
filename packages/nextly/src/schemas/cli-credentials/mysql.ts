@@ -15,6 +15,7 @@ import {
   int,
   mysqlTable,
   text,
+  uniqueIndex,
   varchar,
 } from "drizzle-orm/mysql-core";
 
@@ -56,6 +57,6 @@ export const nextlyCliCredentialsMysql = mysqlTable(
     index("ncc_user_id_idx").on(t.userId),
     index("ncc_family_id_idx").on(t.familyId),
     index("ncc_ends_at_idx").on(t.endsAt),
-    index("ncc_connection_id_idx").on(t.connectionId),
+    uniqueIndex("ncc_connection_id_unique").on(t.connectionId),
   ]
 );

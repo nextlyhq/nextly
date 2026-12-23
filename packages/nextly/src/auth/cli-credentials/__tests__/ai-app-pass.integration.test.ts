@@ -13,7 +13,11 @@
  *   away, or lapsed by its expiry) each refuse the next call;
  * - the audience a pass was consented for is kept on its row and signed
  *   into each access token, through the exchange and every renewal;
- * - revoking by a refresh token ends the connection, access token included.
+ * - revoking by a refresh token ends the connection, access token included;
+ * - a plugin checks, ends and revokes only passes for audiences it
+ *   registered, decided in the store's own write;
+ * - two consents racing for one connection record one pass, and the other is
+ *   refused by the connection's unique index rather than failing.
  *
  * No assertion here prints a token or a hash when it fails: each compares
  * them inside the test and asserts on the answer.
@@ -53,7 +57,7 @@ import {
   type AiAppPassTokens,
   type CliCredentialService,
 } from "../service";
-import { cliCredentialStore } from "../store";
+import { cliCredentialStore, type CliCredentialStore } from "../store";
 
 import { CLIENT, EXCHANGE, RENEWAL } from "./ai-app-client";
 
@@ -65,6 +69,34 @@ const START = new Date("2026-11-27T09:00:00.000Z");
 // The resource the passes are consented for: the AI apps' door's address.
 const AUDIENCE = "https://site.example/admin/api/mcp";
 const IN_AUDIENCE = { audience: AUDIENCE };
+// Another plugin's door, served at an address of its own.
+const OTHER_AUDIENCE = "https://site.example/admin/api/other-door";
+
+/**
+ * `store`, with each read of a connection's passes held until `count` reads
+ * have been made: the consents that made them have all read "no pass" before
+ * any of them writes, as two requests on two instances can.
+ */
+function overlapping(
+  store: CliCredentialStore,
+  count: number
+): CliCredentialStore {
+  let reads = 0;
+  let release: () => void = () => undefined;
+  const allRead = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  return {
+    ...store,
+    async findForConnection(connectionId) {
+      const rows = await store.findForConnection(connectionId);
+      reads += 1;
+      if (reads === count) release();
+      await allRead;
+      return rows;
+    },
+  };
+}
 
 /** The Drizzle handle's own transaction, as core's services open theirs. */
 interface Transactor {
@@ -80,6 +112,8 @@ describeEachDialect("AI-app passes", dialect => {
   let current: TestNextly;
   let service: CliCredentialService;
   let passes: AiAppPasses;
+  /** Another plugin with the capability, serving `OTHER_AUDIENCE`. */
+  let otherPasses: AiAppPasses;
   let roleId: string;
 
   /** Every stored row, every column, as the adapter reads it. */
@@ -99,6 +133,16 @@ describeEachDialect("AI-app passes", dialect => {
     });
   }
 
+  /**
+   * The person's session epoch as it stands, as a session they sign in with
+   * now carries it: the tests below raise it, and each consents afresh.
+   */
+  async function epoch(): Promise<number> {
+    const standing = await service.sessionEpochOf(PERSON.id);
+    if (standing === null) throw new Error("the person is not active");
+    return standing;
+  }
+
   async function removeRoles(): Promise<void> {
     await current.adapter.delete("user_roles", {
       and: [{ column: "userId", op: "=", value: PERSON.id }],
@@ -116,6 +160,7 @@ describeEachDialect("AI-app passes", dialect => {
       appName: "An AI app",
       audience: AUDIENCE,
       ...CLIENT,
+      sessionEpoch: await epoch(),
     });
     if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
     const issued = await service.issueAiAppPass(consent.grantCode, EXCHANGE);
@@ -149,11 +194,25 @@ describeEachDialect("AI-app passes", dialect => {
     passes = createAiAppPasses({
       plugin: "@acme/ai-door",
       credentials: () => service,
-      currentUser: async () => ({ id: PERSON.id }),
+      currentSession: async () => ({
+        id: PERSON.id,
+        sessionEpoch: await epoch(),
+      }),
       verifyCsrf: async () => ({ valid: true }),
       audiences: () => audiences,
     });
     passes.registerAudience(AUDIENCE);
+    otherPasses = createAiAppPasses({
+      plugin: "@other/ai-door",
+      credentials: () => service,
+      currentSession: async () => ({
+        id: PERSON.id,
+        sessionEpoch: await epoch(),
+      }),
+      verifyCsrf: async () => ({ valid: true }),
+      audiences: () => audiences,
+    });
+    otherPasses.registerAudience(OTHER_AUDIENCE);
   });
   afterAll(async () => {
     await current?.destroy();
@@ -179,6 +238,7 @@ describeEachDialect("AI-app passes", dialect => {
         appName: "An AI app",
         audience: AUDIENCE,
         ...CLIENT,
+        sessionEpoch: await epoch(),
       });
       if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
       const issued = await service.issueAiAppPass(consent.grantCode, EXCHANGE);
@@ -272,6 +332,7 @@ describeEachDialect("AI-app passes", dialect => {
         appName: null,
         audience: AUDIENCE,
         ...CLIENT,
+        sessionEpoch: await epoch(),
       });
       const late = await service.beginAiAppConsent({
         userId: PERSON.id,
@@ -279,6 +340,7 @@ describeEachDialect("AI-app passes", dialect => {
         appName: null,
         audience: AUDIENCE,
         ...CLIENT,
+        sessionEpoch: await epoch(),
       });
       if (!early.ok || !late.ok) throw new Error("consent refused");
       at(10 * MINUTE - 1000);
@@ -362,6 +424,7 @@ describeEachDialect("AI-app passes", dialect => {
         appName: null,
         audience: AUDIENCE,
         ...CLIENT,
+        sessionEpoch: await epoch(),
       });
       if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
       const issued = await passes.issue(consent.grantCode, EXCHANGE);
@@ -569,6 +632,7 @@ describeEachDialect("AI-app passes", dialect => {
         appName: null,
         audience: AUDIENCE,
         ...CLIENT,
+        sessionEpoch: await epoch(),
       });
       if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
 
@@ -638,6 +702,50 @@ describeEachDialect("AI-app passes", dialect => {
     });
   });
 
+  describe("another plugin's passes", () => {
+    it("are neither checked, ended nor revoked by it, and stand for the plugin that owns them", async () => {
+      const issued = await connected("owned-connection");
+
+      expect(await otherPasses.check(issued.accessToken, IN_AUDIENCE)).toEqual({
+        ok: false,
+        reason: "invalid",
+      });
+      await otherPasses.end({ connectionId: "owned-connection" });
+      await otherPasses.revoke(issued.accessToken);
+      await otherPasses.revoke(issued.refreshToken);
+
+      expect((await storedRow(issued.credentialId))?.revokedAt).toBeNull();
+      expect((await passes.check(issued.accessToken, IN_AUDIENCE)).ok).toBe(
+        true
+      );
+      // The control: the plugin that registered the audience ends it.
+      await passes.end({ connectionId: "owned-connection" });
+      expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
+        "connection-revoked"
+      );
+    });
+
+    it("leave each plugin its own: a plugin ends its own connection and no other", async () => {
+      const mine = await connected("my-connection");
+      const theirs = await service.beginAiAppConsent({
+        userId: PERSON.id,
+        connectionId: "their-connection",
+        appName: null,
+        audience: OTHER_AUDIENCE,
+        ...CLIENT,
+        sessionEpoch: await epoch(),
+      });
+      if (!theirs.ok) throw new Error(`consent refused: ${theirs.reason}`);
+
+      await otherPasses.end({ connectionId: "their-connection" });
+
+      expect((await storedRow(theirs.credentialId))?.revokedReason).toBe(
+        "connection-revoked"
+      );
+      expect((await storedRow(mine.credentialId))?.revokedAt).toBeNull();
+    });
+  });
+
   describe("a consent", () => {
     it("binds a connection to one pass only", async () => {
       await connected("bound-once");
@@ -648,8 +756,40 @@ describeEachDialect("AI-app passes", dialect => {
           appName: null,
           audience: AUDIENCE,
           ...CLIENT,
+          sessionEpoch: await epoch(),
         })
       ).toEqual({ ok: false, reason: "invalid" });
+    });
+
+    it("records one pass for two consents racing for one connection, and refuses the other", async () => {
+      // Both consents read "no pass" before either writes, so only the
+      // connection's unique index can tell them apart.
+      const racing = createCliCredentialService({
+        store: overlapping(cliCredentialStore(current.adapter), 2),
+        secret: SECRET,
+      });
+      const sessionEpoch = await epoch();
+      const consent = () =>
+        racing.beginAiAppConsent({
+          userId: PERSON.id,
+          connectionId: "raced-connection",
+          appName: null,
+          audience: AUDIENCE,
+          ...CLIENT,
+          sessionEpoch,
+        });
+
+      const answers = await Promise.all([consent(), consent()]);
+
+      expect(answers.filter(answer => answer.ok)).toHaveLength(1);
+      expect(answers.filter(answer => !answer.ok)).toEqual([
+        { ok: false, reason: "invalid" },
+      ]);
+      expect(
+        (await storedRows()).filter(
+          row => row.connectionId === "raced-connection"
+        )
+      ).toHaveLength(1);
     });
 
     it("is not listed among the person's command-line credentials", async () => {

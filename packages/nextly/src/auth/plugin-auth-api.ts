@@ -43,7 +43,7 @@ import {
   newChallengeFlowId,
 } from "./pipeline/pending-token";
 import { sanitizeAdminPath } from "./redirect/sanitize-admin-path";
-import { getSession } from "./session/get-session";
+import { readSession } from "./session/get-session";
 
 /** @experimental What `ctx.auth.completeLogin` takes besides the user id. */
 export interface CompleteLoginOptions {
@@ -129,7 +129,8 @@ export interface PluginAuthApi {
    * for them: core issues, checks, renews and ends each one and stores only
    * hashes, so the plugin holds no token and can never name the person a
    * pass acts for. See {@link AiAppPasses}. Present only for a plugin that
-   * declares `capabilities.auth.aiAppPasses`; undefined for any other.
+   * declares `capabilities.auth.aiAppPasses` and that the app lists in
+   * `auth.aiAppPassPlugins`; undefined for any other.
    */
   aiAppPasses?: AiAppPasses;
 }
@@ -487,35 +488,60 @@ export function createPluginAuthApi(
     },
 
     async currentUser(request) {
-      // A route asking for a plugin's kind of signed-in person reads no staff
-      // session, so its handler cannot act as staff on a request a person
-      // made from a browser that holds both sessions.
-      if (consultationScope.getStore()?.staffHidden === true) return null;
-      const deps = getDeps();
-      // Recorded even when nobody is signed in: the ANSWER differs between
-      // an anonymous and a signed-in caller either way, and the cache
-      // decision is about the response, not the user.
-      markSessionConsulted();
-      // A write from another site gets no user. The session cookie travels
-      // with any request the browser makes, so without this a public route
-      // acting on the user it reads would act for whichever page posted to
-      // it. The origin check is the one the route dispatcher applies to an
-      // authenticated route's cookie writes.
-      if (
-        isUnsafeMethod(request.method) &&
-        !validateOrigin(request, env.NEXTLY_ALLOWED_ORIGINS_PARSED ?? [])
-      ) {
-        // With a session cookie this is a forged request the handler was
-        // kept from acting on, and the operator should see the attempt, as
-        // they do when an authenticated route refuses one. Without one it
-        // forges nobody's request: a provider's webhook posts cross-site.
-        if (readAccessTokenCookie(request) !== null) markCrossSiteRefused();
-        return null;
-      }
-      const result = await getSession(request, deps.secret);
-      return result.authenticated
-        ? { id: String(result.user.id), email: String(result.user.email) }
-        : null;
+      // The one read `readCurrentSession` makes, without the epoch, which is
+      // core's to judge and no plugin's to see.
+      const session = await readCurrentSession(getDeps, request);
+      return session === null ? null : { id: session.id, email: session.email };
     },
   };
+}
+
+/**
+ * The person signed in to the admin on a request, as `ctx.auth.currentUser`
+ * answers it, with the session epoch their token was signed at. Every check
+ * `currentUser` documents is made here, and `currentUser` is derived from
+ * this, so the two cannot disagree about who is signed in.
+ *
+ * The epoch is read from the verified token, never from the client: core uses
+ * it to found something on the session that must end with it, such as an
+ * AI-app pass, since the account check admits a token cut off on another
+ * instance for a few seconds.
+ */
+export async function readCurrentSession(
+  getDeps: () => Pick<CompleteLoginDeps, "secret">,
+  request: Request
+): Promise<{ id: string; email: string; sessionEpoch: number } | null> {
+  // A route asking for a plugin's kind of signed-in person reads no staff
+  // session, so its handler cannot act as staff on a request a person
+  // made from a browser that holds both sessions.
+  if (consultationScope.getStore()?.staffHidden === true) return null;
+  const deps = getDeps();
+  // Recorded even when nobody is signed in: the ANSWER differs between
+  // an anonymous and a signed-in caller either way, and the cache
+  // decision is about the response, not the user.
+  markSessionConsulted();
+  // A write from another site gets no user. The session cookie travels
+  // with any request the browser makes, so without this a public route
+  // acting on the user it reads would act for whichever page posted to
+  // it. The origin check is the one the route dispatcher applies to an
+  // authenticated route's cookie writes.
+  if (
+    isUnsafeMethod(request.method) &&
+    !validateOrigin(request, env.NEXTLY_ALLOWED_ORIGINS_PARSED ?? [])
+  ) {
+    // With a session cookie this is a forged request the handler was
+    // kept from acting on, and the operator should see the attempt, as
+    // they do when an authenticated route refuses one. Without one it
+    // forges nobody's request: a provider's webhook posts cross-site.
+    if (readAccessTokenCookie(request) !== null) markCrossSiteRefused();
+    return null;
+  }
+  const result = await readSession(request, deps.secret);
+  return result.authenticated
+    ? {
+        id: String(result.user.id),
+        email: String(result.user.email),
+        sessionEpoch: result.sessionEpoch,
+      }
+    : null;
 }

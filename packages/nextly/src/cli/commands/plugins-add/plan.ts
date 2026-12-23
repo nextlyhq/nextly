@@ -299,9 +299,10 @@ export const PLUGIN_ADD_PLAN_SCHEMA = z.object({
   access: z.array(z.string()),
   /**
    * Each line the person adds to `nextly.config.ts` before the plugin may
-   * reach the database directly (`rawSql`) or decide who is signed in
-   * (`login`): the app lists no such access for it yet. Nextly never adds
-   * one, and a plan that needs one is not applied.
+   * reach the database directly (`rawSql`), decide who is signed in
+   * (`login`) or issue AI-app passes (`aiAppPasses`): the app lists no such
+   * access for it yet. Nextly never adds one, and a plan that needs one is
+   * not applied.
    */
   consent: z.array(z.object({ kind: z.enum(CONSENT_KINDS), line: z.string() })),
   build: BUILD,

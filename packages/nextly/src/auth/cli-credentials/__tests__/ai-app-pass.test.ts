@@ -3,7 +3,8 @@
  * and refuses, apart from the database.
  *
  * - Its access token lasts 15 minutes, never to the pass's 90-day end.
- * - A consent is begun only for the person signed in on the request.
+ * - A consent is begun only for the person signed in on the request, and
+ *   only on a session signed at their current epoch.
  * - The one-use code and the refresh token are each taken only where they
  *   belong, and neither kind of refresh token is read as the other's: a CLI
  *   sign-in's at the AI-app pass's renewal, or an AI-app pass's at the CLI's.
@@ -12,6 +13,9 @@
  *   and a check answers when it expires.
  * - Revoking by token ends the connection for a token of this site's own,
  *   and changes nothing for anything else.
+ * - A plugin checks, ends and revokes only passes for audiences it
+ *   registered; another plugin's change nothing.
+ * - The audience registry closes, and refuses a registration after.
  *
  * The database store, the account events and the replays are tested on
  * every dialect in `ai-app-pass.integration.test.ts`.
@@ -47,7 +51,12 @@ const consentPost = () =>
   new Request("http://site/admin/api/consent", { method: "POST" });
 
 function setup(
-  options: { signedInAs?: string | null; csrfValid?: boolean } = {}
+  options: {
+    signedInAs?: string | null;
+    csrfValid?: boolean;
+    /** The epoch the signed-in session was signed at; zero when left out. */
+    sessionEpoch?: number;
+  } = {}
 ) {
   const signedInAs =
     options.signedInAs === undefined ? "u1" : options.signedInAs;
@@ -58,12 +67,31 @@ function setup(
   const passes = createAiAppPasses({
     plugin: PLUGIN,
     credentials: () => service,
-    currentUser: async () => (signedInAs === null ? null : { id: signedInAs }),
+    currentSession: async () =>
+      signedInAs === null
+        ? null
+        : { id: signedInAs, sessionEpoch: options.sessionEpoch ?? 0 },
     verifyCsrf: async () => ({ valid: options.csrfValid !== false }),
     audiences: () => audiences,
   });
   passes.registerAudience(AUDIENCE);
   return { store, service, passes, audiences };
+}
+
+/**
+ * Another plugin with the capability, over the same token service and
+ * audience registry, serving a door of its own at `OTHER_AUDIENCE`.
+ */
+function otherPlugin(setUp: ReturnType<typeof setup>) {
+  const passes = createAiAppPasses({
+    plugin: "@other/ai-door",
+    credentials: () => setUp.service,
+    currentSession: async () => ({ id: "u1", sessionEpoch: 0 }),
+    verifyCsrf: async () => ({ valid: true }),
+    audiences: () => setUp.audiences,
+  });
+  passes.registerAudience(OTHER_AUDIENCE);
+  return passes;
 }
 
 /** A consent and its exchange, through `ctx.auth.aiAppPasses`. */
@@ -147,6 +175,52 @@ describe("a consent", () => {
         connectionId: "connection-1",
         audience: AUDIENCE,
         ...CLIENT,
+      })
+    ).toEqual({ ok: false, reason: "account" });
+    expect(store.rows.size).toBe(0);
+  });
+
+  it("is refused for a session signed before the person's sessions were ended, and records nothing", async () => {
+    // The session was signed at epoch 0 and the person's sessions were ended
+    // since, on another instance, moving them to 1. The session check is
+    // cached for a few seconds, so it can still admit the old session; the
+    // consent must not found a pass on it.
+    const { passes, store } = setup({ sessionEpoch: 0 });
+    store.accounts.set("u1", { isActive: true, sessionEpoch: 1 });
+    expect(
+      await passes.beginConsent(consentPost(), {
+        connectionId: "connection-1",
+        audience: AUDIENCE,
+        ...CLIENT,
+      })
+    ).toEqual({ ok: false, reason: "account" });
+    expect(store.rows.size).toBe(0);
+  });
+
+  it("is begun for a session signed at the person's current epoch, and records it", async () => {
+    // The control: the same person, signed in again since, consents.
+    const { passes, store } = setup({ sessionEpoch: 1 });
+    store.accounts.set("u1", { isActive: true, sessionEpoch: 1 });
+    const consent = await passes.beginConsent(consentPost(), {
+      connectionId: "connection-1",
+      audience: AUDIENCE,
+      ...CLIENT,
+    });
+    if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+    expect(store.rows.get(consent.credentialId)?.sessionEpoch).toBe(1);
+  });
+
+  it("is refused by the token service without the session's epoch", async () => {
+    // No caller can found a pass on a session whose epoch it did not carry.
+    const { service, store } = setup();
+    expect(
+      await service.beginAiAppConsent({
+        userId: "u1",
+        connectionId: "connection-1",
+        appName: null,
+        audience: AUDIENCE,
+        ...CLIENT,
+        sessionEpoch: undefined as unknown as number,
       })
     ).toEqual({ ok: false, reason: "account" });
     expect(store.rows.size).toBe(0);
@@ -269,6 +343,7 @@ describe("the audience", () => {
           appName: null,
           audience,
           ...CLIENT,
+          sessionEpoch: 0,
         })
       ).toEqual({ ok: false, reason: "invalid" });
     }
@@ -343,6 +418,75 @@ describe("revoking by token", () => {
     expect(
       (await passes.check(issued.accessToken, { audience: AUDIENCE })).ok
     ).toBe(true);
+  });
+});
+
+describe("another plugin's passes", () => {
+  it("are refused by its check, even naming their audience", async () => {
+    const setUp = setup();
+    const { issued } = await connect(setUp.passes);
+    const other = otherPlugin(setUp);
+    expect(
+      await other.check(issued.accessToken, { audience: AUDIENCE })
+    ).toEqual({ ok: false, reason: "invalid" });
+    // The control: the plugin that registered the audience accepts it.
+    expect(
+      (await setUp.passes.check(issued.accessToken, { audience: AUDIENCE })).ok
+    ).toBe(true);
+  });
+
+  it("are not ended by its end, which changes nothing quietly", async () => {
+    const setUp = setup();
+    const { issued, consent } = await connect(setUp.passes);
+    const other = otherPlugin(setUp);
+    await expect(
+      other.end({ connectionId: "connection-1" })
+    ).resolves.toBeUndefined();
+    expect(setUp.store.rows.get(consent.credentialId)?.revokedAt).toBeNull();
+    expect(
+      (await setUp.passes.check(issued.accessToken, { audience: AUDIENCE })).ok
+    ).toBe(true);
+    expect((await setUp.passes.rotate(issued.refreshToken, RENEWAL)).ok).toBe(
+      true
+    );
+  });
+
+  it("are not revoked by its revoke, by any of their tokens", async () => {
+    const setUp = setup();
+    const { issued, consent } = await connect(setUp.passes);
+    const other = otherPlugin(setUp);
+    await other.revoke(issued.accessToken);
+    await other.revoke(issued.refreshToken);
+    expect(setUp.store.rows.get(consent.credentialId)?.revokedAt).toBeNull();
+    expect(
+      (await setUp.passes.check(issued.accessToken, { audience: AUDIENCE })).ok
+    ).toBe(true);
+    // The control: the plugin that owns the pass ends it by the same token.
+    await setUp.passes.revoke(issued.refreshToken);
+    expect(setUp.store.rows.get(consent.credentialId)?.revokedReason).toBe(
+      "connection-revoked"
+    );
+  });
+
+  it("leave the plugin's own passes to it: it ends its own connection", async () => {
+    const setUp = setup();
+    const other = otherPlugin(setUp);
+    const mine = await connect(setUp.passes);
+    const theirs = await other.beginConsent(consentPost(), {
+      connectionId: "their-connection",
+      audience: OTHER_AUDIENCE,
+      ...CLIENT,
+    });
+    if (!theirs.ok) throw new Error(`consent refused: ${theirs.reason}`);
+
+    await other.end({ connectionId: "their-connection" });
+
+    expect(setUp.store.rows.get(theirs.credentialId)?.revokedReason).toBe(
+      "connection-revoked"
+    );
+    expect(
+      setUp.store.rows.get(mine.consent.credentialId)?.revokedAt
+    ).toBeNull();
   });
 });
 
@@ -507,6 +651,18 @@ describe("an audience registry", () => {
     expect(() => audiences.register("@other/door", AUDIENCE)).toThrow();
     expect(audiences.owns(PLUGIN, AUDIENCE)).toBe(true);
     expect(audiences.owns("@other/door", AUDIENCE)).toBe(false);
+  });
+
+  it("refuses a registration once closed, and keeps what was registered before", () => {
+    const audiences = aiAppAudiences();
+    audiences.register(PLUGIN, AUDIENCE);
+    audiences.close();
+    expect(() => audiences.register(PLUGIN, OTHER_AUDIENCE)).toThrow();
+    // Even the same audience again: registration has ended.
+    expect(() => audiences.register(PLUGIN, AUDIENCE)).toThrow();
+    expect(audiences.owns(PLUGIN, AUDIENCE)).toBe(true);
+    expect(audiences.owns(PLUGIN, OTHER_AUDIENCE)).toBe(false);
+    expect(audiences.heldBy(PLUGIN)).toEqual([AUDIENCE]);
   });
 
   it("refuses an audience that is not an absolute address", () => {

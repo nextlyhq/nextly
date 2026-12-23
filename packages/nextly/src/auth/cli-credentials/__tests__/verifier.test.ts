@@ -42,6 +42,7 @@ async function setup() {
     appName: "An AI app",
     audience: AUDIENCE,
     ...CLIENT,
+    sessionEpoch: 0,
   });
   if (!consent.ok) throw new Error("consent refused");
   const aiApp = await service.issueAiAppPass(consent.grantCode, EXCHANGE);

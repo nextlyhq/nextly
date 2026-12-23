@@ -139,7 +139,7 @@ interface PluginContext {
   };
   db: PluginDatabase & { raw: PluginRawDatabase }; // typed, owner-checked; .raw = Drizzle builder + transaction, the live instance only with capabilities.db.rawSql AND db.rawSqlPlugins
   dialect: SupportedDialect; // "postgresql" | "mysql" | "sqlite"; read when accessed; @experimental
-  auth: PluginAuthApi; // always present; completeLogin needs the boot's login grant: capabilities.auth.login or a determineUser hook, AND the auth.loginPlugins listing
+  auth: PluginAuthApi; // always present; completeLogin needs the boot's login grant: capabilities.auth.login or a determineUser hook, AND the auth.loginPlugins listing; aiAppPasses needs capabilities.auth.aiAppPasses AND the auth.aiAppPassPlugins listing
   settings?: PluginSettingsApi; // with contributes.settings
   fetch?: typeof fetch; // with a non-empty capabilities.net.outbound
   audit?: PluginAuditApi; // with contributes.audit
@@ -910,7 +910,7 @@ A plugin that computes the `next` destination from something a caller sent reduc
 
 #### AI-app passes (`@experimental`)
 
-`ctx.auth.aiAppPasses` is for a plugin that opens a door for AI apps, and is present only when the plugin declares `capabilities: { auth: { aiAppPasses: true } }` (and `access.aiAppPasses` in its declaration); for any other plugin it is `undefined`. Core issues, checks, renews and ends every pass and stores only hashes, so the plugin holds no token, and it never names the person a pass acts for.
+`ctx.auth.aiAppPasses` is for a plugin that opens a door for AI apps, and is present only when the plugin declares `capabilities: { auth: { aiAppPasses: true } }` (and `access.aiAppPasses` in its declaration); for any other plugin it is `undefined`. As for logins, the app lists the plugin too, in `defineConfig({ auth: { aiAppPassPlugins: ["@acme/ai-door"] } })`: an enabled plugin that declares the capability without being listed refuses the boot, naming the line to add. Core issues, checks, renews and ends every pass and stores only hashes, so the plugin holds no token, and it never names the person a pass acts for.
 
 ```ts
 const passes = ctx.auth.aiAppPasses!;
@@ -946,7 +946,7 @@ await passes.revoke(token);
 await passes.end({ connectionId });
 ```
 
-`beginConsent` refuses anything but a POST that passes the admin's cross-site check, and an audience the plugin did not register. An audience is the door's own http(s) address, at most 512 characters; `registerAudience` throws for anything else, and for an audience another plugin registered. It reads the person from the admin session on the request, with the checks `currentUser` makes, and refuses a connection id that already has a pass. `audience` is the resource the pass is for, as the app named it in its `resource` parameter, at most 512 characters; every access token is signed for it as its `aud` claim, and `check` accepts a token only for the audience the door serves.
+`beginConsent` refuses anything but a POST that passes the admin's cross-site check, and an audience the plugin did not register. An audience is the door's own http(s) address, at most 512 characters; `registerAudience` throws for anything else, for an audience another plugin registered, and once every plugin's `init` has run. It reads the person from the admin session on the request, with the checks `currentUser` makes, and refuses a session signed before the person's sessions were last ended, even in the few seconds another instance's change takes to reach this one. It refuses a connection id that already has a pass, a second consent racing the first included. A plugin checks, ends and revokes only passes for audiences it registered: another plugin's token is refused by `check`, and changes nothing at `end` or `revoke`. `audience` is the resource the pass is for, as the app named it in its `resource` parameter, at most 512 characters; every access token is signed for it as its `aud` claim, and `check` accepts a token only for the audience the door serves.
 
 The code is bound to the app that asked for it. `issue` exchanges it only for the same `clientId` and `redirectUri`, with the PKCE verifier whose SHA-256 is the `codeChallenge`. `rotate` renews only for that `clientId`. Any other client, address or verifier ends the connection, as a code or refresh token used twice does, so a wrong redeemer cannot try again. `check`, `issue` and `rotate` answer the pass's `clientId` and `scope`.
 

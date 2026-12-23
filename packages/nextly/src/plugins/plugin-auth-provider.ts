@@ -18,6 +18,7 @@ import {
 } from "../auth/cli-credentials/ai-app-passes";
 import {
   createPluginAuthApi,
+  readCurrentSession,
   type CompleteLoginDeps,
   type PluginAuthApi,
 } from "../auth/plugin-auth-api";
@@ -74,6 +75,15 @@ export function setPluginAuthDepsResolver(
   state.audiences = aiAppAudiences();
 }
 
+/**
+ * End audience registration for this boot, once every plugin's `init` has
+ * run: from here `registerAudience` throws, so the doors a boot serves are
+ * the ones it started with. A new boot starts a new, open registry.
+ */
+export function closeAiAppAudiences(): void {
+  state.audiences.close();
+}
+
 /** Drop the memos so the next call rebuilds. Used when the config reloads. */
 export function resetPluginAuthApi(): void {
   state.memoized = undefined;
@@ -128,8 +138,9 @@ export function getPluginAuthApi(): PluginAuthApi {
  *   two ways in could not be told apart on the rows; it is refused too.
  *
  * `aiAppPasses` is there only for a plugin the boot recorded as declaring
- * `capabilities.auth.aiAppPasses`, read from the same verdict for the same
- * reason: a plugin that booted without it cannot turn it on in `init`.
+ * `capabilities.auth.aiAppPasses` and listed in `auth.aiAppPassPlugins`,
+ * read from the same verdict for the same reason: a plugin that booted
+ * without it cannot turn it on in `init`.
  *
  * A context built outside a boot holds no verdict (`NO_PLUGIN_GRANTS`), so it
  * holds no grant either. Built per context and cheap: the shared instance is
@@ -157,7 +168,9 @@ export function getPluginAuthApiFor(
             }
             return credentials();
           },
-          currentUser: request => getPluginAuthApi().currentUser(request),
+          // The read `ctx.auth.currentUser` makes, with the epoch the session
+          // was signed at, from the same verified token.
+          currentSession: request => readCurrentSession(resolvedDeps, request),
           verifyCsrf: request => getPluginAuthApi().verifyCsrf(request),
           audiences: () => state.audiences,
         })

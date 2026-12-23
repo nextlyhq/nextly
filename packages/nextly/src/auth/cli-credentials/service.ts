@@ -40,6 +40,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { decodeProtectedHeader } from "jose";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { isUniqueViolation } from "../../shared/lib/unique-violation";
 import { signAccessTokenWithExpiry } from "../jwt/sign";
 import { verifyToken } from "../jwt/verify";
 
@@ -256,8 +257,9 @@ export interface CliCredentialService {
    * AI-app door gave its connection: records the pass, with the roles the
    * person holds now, and hands out the one-use code its door exchanges with
    * {@link CliCredentialService.issueAiAppPass}. Refused for a person who is
-   * not active, or whose sessions were ended since `sessionEpoch` when given,
-   * and for a connection that already has a pass.
+   * not active, or whose sessions were ended since `sessionEpoch`, and for a
+   * connection that already has a pass, a second consent racing the first
+   * included.
    */
   beginAiAppConsent(input: {
     userId: string;
@@ -281,7 +283,13 @@ export interface CliCredentialService {
     codeChallenge: string;
     /** What the person allowed, in the door's own words, at most 1024 characters. */
     scope: string | null;
-    sessionEpoch?: number;
+    /**
+     * The session epoch the person's admin session was signed at, read from
+     * its verified token. Required, so no caller can found a pass on a
+     * session without it: a session cut off on another instance is still
+     * admitted for a few seconds, and only its epoch tells.
+     */
+    sessionEpoch: number;
   }): Promise<CliCredentialResult<AiAppConsent>>;
   /**
    * Exchange an AI-app pass's one-use code for its first access and refresh
@@ -305,19 +313,23 @@ export interface CliCredentialService {
   ): Promise<CliCredentialResult<AiAppPassTokens>>;
   /**
    * End every credential issued for an AI-app connection now, recording
-   * `reason`: from its next call, each is refused.
+   * `reason`: from its next call, each is refused. Only a pass consented for
+   * one of `audiences`, the ones the calling plugin registered: another
+   * plugin's connection changes nothing.
    */
   endAiAppConnection(
     connectionId: string,
-    reason: CliCredentialRevokeReason
+    reason: CliCredentialRevokeReason,
+    audiences: readonly string[]
   ): Promise<void>;
   /**
    * End the connection of an AI-app pass by one of its own tokens: an access
-   * token, a refresh token or its one-use code, one this site issued. Any
-   * other value, an expired token or one of another purpose changes nothing
-   * and answers the same, so a caller learns nothing from it.
+   * token, a refresh token or its one-use code, one this site issued for a
+   * pass consented for one of `audiences`. Any other value, an expired token,
+   * one of another purpose or a pass for another audience changes nothing and
+   * answers the same, so a caller learns nothing from it.
    */
-  revokeAiAppToken(token: string): Promise<void>;
+  revokeAiAppToken(token: string, audiences: readonly string[]): Promise<void>;
   /** End every credential a person holds, sign-ins and passes alike. */
   revokeAllFor(
     userId: string,
@@ -530,6 +542,30 @@ const CODE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
 /** A text value given at consent: a string of 1 to `max` characters. */
 function isBoundedText(value: unknown, max: number): value is string {
   return typeof value === "string" && value !== "" && value.length <= max;
+}
+
+/**
+ * Whether what a door gives at consent is what an AI-app pass's columns hold:
+ * each text value within its column, an S256 challenge, and a scope that is
+ * absent or fits.
+ */
+function consentFitsColumns(input: {
+  connectionId: unknown;
+  audience: unknown;
+  clientId: unknown;
+  redirectUri: unknown;
+  codeChallenge: unknown;
+  scope: unknown;
+}): boolean {
+  return (
+    isBoundedText(input.connectionId, CONNECTION_ID_MAX) &&
+    isBoundedText(input.audience, AUDIENCE_MAX) &&
+    isBoundedText(input.clientId, CLIENT_ID_MAX) &&
+    isBoundedText(input.redirectUri, REDIRECT_URI_MAX) &&
+    typeof input.codeChallenge === "string" &&
+    CODE_CHALLENGE.test(input.codeChallenge) &&
+    (input.scope === null || isBoundedText(input.scope, SCOPE_MAX))
+  );
 }
 
 /**
@@ -747,26 +783,28 @@ export function createCliCredentialService(
   }
 
   /**
-   * The connection an AI-app pass's own token belongs to, or null for any
-   * value that is not one this site issued: an access token that verifies as
-   * an AI-app pass's and names its row's person, or a code or refresh token
-   * of the pass's shape whose hash is the row's or whose tag is the site's
-   * own, so a made-up token carrying a known id ends nothing.
+   * The AI-app pass an own token belongs to, or null for any value that is
+   * not one this site issued: an access token that verifies as an AI-app
+   * pass's and names its row's person, or a code or refresh token of the
+   * pass's shape whose hash is the row's or whose tag is the site's own, so a
+   * made-up token carrying a known id ends nothing.
    */
-  async function connectionOfOwnToken(token: string): Promise<string | null> {
+  async function passOfOwnToken(
+    token: string
+  ): Promise<CliCredentialRow | null> {
     const parsed = parseRefreshToken(token, "ai-app-pass");
     if (parsed) {
       const row = await findOne(parsed.credentialId);
       if (row?.purpose !== "ai-app-pass") return null;
       return holdsHashOf(row, token) || refreshTokenTagHolds(secret, parsed)
-        ? row.connectionId
+        ? row
         : null;
     }
     const claims = await readAccessToken(token, "ai-app", secret);
     if ("ok" in claims) return null;
     const row = await findOne(claims.cid);
     return row?.purpose === "ai-app-pass" && row.userId === claims.sub
-      ? row.connectionId
+      ? row
       : null;
   }
 
@@ -1083,24 +1121,31 @@ export function createCliCredentialService(
       sessionEpoch,
     }) {
       if (
-        !isBoundedText(connectionId, CONNECTION_ID_MAX) ||
-        !isBoundedText(audience, AUDIENCE_MAX) ||
-        !isBoundedText(clientId, CLIENT_ID_MAX) ||
-        !isBoundedText(redirectUri, REDIRECT_URI_MAX) ||
-        typeof codeChallenge !== "string" ||
-        !CODE_CHALLENGE.test(codeChallenge) ||
-        (scope !== null && !isBoundedText(scope, SCOPE_MAX))
+        !consentFitsColumns({
+          connectionId,
+          audience,
+          clientId,
+          redirectUri,
+          codeChallenge,
+          scope,
+        })
       ) {
         return refused("invalid");
       }
       const account = await store.standingOf(userId);
       if (account?.isActive !== true) return refused("account");
-      if (sessionEpoch !== undefined && sessionEpoch !== account.sessionEpoch) {
+      // The session the consent came from must still be the person's: one
+      // ended since, on this instance or another, founds no pass.
+      if (
+        typeof sessionEpoch !== "number" ||
+        sessionEpoch !== account.sessionEpoch
+      ) {
         return refused("account");
       }
       // One pass per connection: a connection id already used, by anyone,
       // is never bound to a second pass, so a door cannot move a connection
-      // onto another person's consent or revive an ended one.
+      // onto another person's consent or revive an ended one. Read first for
+      // the usual answer; the column's unique index decides a race.
       if ((await store.findForConnection(connectionId)).length > 0) {
         return refused("invalid");
       }
@@ -1138,7 +1183,15 @@ export function createCliCredentialService(
         codeChallenge,
         scope,
       };
-      await store.insert(row);
+      try {
+        await store.insert(row);
+      } catch (error) {
+        // Another consent for the same connection got there between the
+        // read above and this write: the unique index refused this one, and
+        // it is answered as the read would have answered it, not as a fault.
+        if (isUniqueViolation(error)) return refused("invalid");
+        throw error;
+      }
       return {
         ok: true,
         credentialId: id,
@@ -1156,16 +1209,35 @@ export function createCliCredentialService(
       return renewAiApp(refreshToken, "refresh", binding);
     },
 
-    async endAiAppConnection(connectionId, reason) {
+    async endAiAppConnection(connectionId, reason, audiences) {
       if (typeof connectionId !== "string" || connectionId === "") return;
-      await store.revoke({ connectionId }, Date.now(), reason);
+      // A plugin that registered no audience holds no connection.
+      if (audiences.length === 0) return;
+      // In the one write: a row for another audience is never matched, so
+      // there is no read to race.
+      await store.revoke(
+        { connectionId, audienceIn: audiences },
+        Date.now(),
+        reason
+      );
     },
 
-    async revokeAiAppToken(token) {
+    async revokeAiAppToken(token, audiences) {
       if (typeof token !== "string") return;
-      const connectionId = await connectionOfOwnToken(token);
-      if (connectionId === null) return;
-      await store.revoke({ connectionId }, Date.now(), "connection-revoked");
+      const pass = await passOfOwnToken(token);
+      if (
+        pass === null ||
+        pass.connectionId === null ||
+        pass.audience === null ||
+        !audiences.includes(pass.audience)
+      ) {
+        return;
+      }
+      await store.revoke(
+        { connectionId: pass.connectionId, audienceIn: audiences },
+        Date.now(),
+        "connection-revoked"
+      );
     },
   };
 }
