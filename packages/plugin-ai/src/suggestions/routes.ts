@@ -10,10 +10,11 @@ import { z } from "zod";
 import { pageFacts, pageQuery } from "../list-page";
 import type { AIRuntime } from "../runtime";
 
-import { aiOriginsOfEntry } from "./origins";
+import { aiOriginsOfEntry, originLanguagesOf } from "./origins";
 import {
   acceptSuggestion,
   dismissSuggestion,
+  languagesReadable,
   readableSuggestions,
   recoverLapsedClaims,
   requirePerson,
@@ -107,19 +108,6 @@ function documentNamed(req: Request): NamedDocument {
   return { collection, entry, all: all === "true", page, limit };
 }
 
-/**
- * The document a list names, once the caller is shown to read it (in the
- * site's default language): what they may see of its origins.
- */
-async function documentOf(
-  req: Request,
-  ctx: Parameters<PluginRoute["handler"]>[1]
-): Promise<NamedDocument> {
-  const named = documentNamed(req);
-  await requireReadable(ctx, req, named.collection, named.entry);
-  return named;
-}
-
 /** The suggestion a path names, by its `:id`. */
 function idOf(params: Record<string, string>): string {
   const id = params["id"] ?? "";
@@ -139,8 +127,8 @@ function idOf(params: Record<string, string>): string {
  * - `GET /suggestions?collection=&entry=`: a document's open suggestions
  *   (every one with `all=true`), newest first, a page at a time;
  * - `GET /suggestions/origins?collection=&entry=`: what AI made the entry's
- *   versions with (a run's draft, or an accepted suggestion), by version, a
- *   page at a time;
+ *   versions with (a run's draft, or an accepted suggestion), by version, in
+ *   the languages the caller may read the entry in, a page at a time;
  * - `GET /suggestions/:id`: one, beside its field's current value and that
  *   value's hash, its state brought in line with the value;
  * - `POST /suggestions/:id/accept`: a signed-in person's accept, written into
@@ -196,11 +184,29 @@ export function suggestionRoutes(runtime: AIRuntime): PluginRoute[] {
       checksAccess: true,
       handler: async (req, ctx) => {
         const site = siteOf(runtime);
-        const { collection, entry, page, limit } = await documentOf(req, ctx);
-        const origins = await aiOriginsOfEntry(site.db, collection, entry, {
-          page,
-          limit,
-        });
+        const { collection, entry, page, limit } = documentNamed(req);
+        // Only the origins in a language the caller may read the entry in,
+        // each language asked of by their own read of the entry in it, as the
+        // suggestions list judges each suggestion in its own. Where none is
+        // theirs to see, the entry itself is asked of, so one they may not
+        // read at all is answered as missing.
+        const languages = await languagesReadable(
+          ctx,
+          req,
+          collection,
+          entry,
+          await originLanguagesOf(site.db, collection, entry)
+        );
+        if (languages.length === 0) {
+          await requireReadable(ctx, req, collection, entry);
+        }
+        const origins = await aiOriginsOfEntry(
+          site.db,
+          collection,
+          entry,
+          { page, limit },
+          languages
+        );
         return respondList(
           origins.items.map(origin => ({
             ...origin,

@@ -1,5 +1,13 @@
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
-import { desc, eq } from "@nextlyhq/plugin-sdk/db";
+import {
+  desc,
+  eq,
+  inArray,
+  isNotNull,
+  isNull,
+  not,
+  or,
+} from "@nextlyhq/plugin-sdk/db";
 import type { InferRow } from "@nextlyhq/plugin-sdk/schema";
 
 import { newRunId } from "../ledger/run-id";
@@ -118,16 +126,59 @@ interface ListPage {
 }
 
 /**
+ * The languages an entry's origins are recorded in, null for a version of
+ * no one language: each found by a query for one not yet found, so a long
+ * history costs as many queries as it has languages, and no row is read
+ * into the process beyond one per language.
+ */
+export async function originLanguagesOf(
+  db: PluginContext["db"],
+  collection: string,
+  entryId: string
+): Promise<(string | null)[]> {
+  const table = db.table(versionOrigins);
+  const ofEntry = allOf(
+    eq(table.collection, collection),
+    eq(table.entryId, entryId)
+  );
+  const withNone = await db
+    .select(versionOrigins)
+    .where(allOf(ofEntry, isNull(table.language)))
+    .first();
+  const named: string[] = [];
+  for (;;) {
+    const next = await db
+      .select(versionOrigins)
+      .where(
+        named.length === 0
+          ? allOf(ofEntry, isNotNull(table.language))
+          : allOf(
+              ofEntry,
+              isNotNull(table.language),
+              not(inArray(table.language, named))
+            )
+      )
+      .first();
+    if (next === null || next.language === null) break;
+    named.push(next.language);
+  }
+  return [...(withNone === null ? [] : [null]), ...named];
+}
+
+/**
  * @experimental What AI made an entry's versions with, newest first, one
  * page of them, each with the version's number and language, beside how
  * many there are in all: paged and counted in the database, so a long
- * history is read a page at a time and every origin is on some page.
+ * history is read a page at a time and every origin is on some page. Only
+ * origins in `languages` (null for those of no one language) are read and
+ * counted: the languages the caller may read the entry in.
  */
 export async function aiOriginsOfEntry(
   db: PluginContext["db"],
   collection: string,
   entryId: string,
-  { page, limit }: ListPage
+  { page, limit }: ListPage,
+  languages: readonly (string | null)[]
 ): Promise<{
   readonly items: (AIVersionOrigin & {
     readonly versionNo: number | null;
@@ -136,9 +187,20 @@ export async function aiOriginsOfEntry(
   readonly total: number;
 }> {
   const table = db.table(versionOrigins);
+  const named = languages.filter(
+    (language): language is string => language !== null
+  );
+  const inLanguages = [
+    ...(named.length === 0 ? [] : [inArray(table.language, named)]),
+    ...(languages.includes(null) ? [isNull(table.language)] : []),
+  ];
+  const [firstLanguage] = inLanguages;
+  // None the caller may read: nothing to read or count.
+  if (firstLanguage === undefined) return { items: [], total: 0 };
   const ofEntry = allOf(
     eq(table.collection, collection),
-    eq(table.entryId, entryId)
+    eq(table.entryId, entryId),
+    or(...inLanguages) ?? firstLanguage
   );
   const total = await db.select(versionOrigins).where(ofEntry).count();
   const rows = await db

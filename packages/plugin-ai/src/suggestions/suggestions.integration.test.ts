@@ -1464,6 +1464,45 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "dismisses a suggestion only with its run marked discarded, both or neither",
+        async () => {
+          const id = await entry("notes", "dismissed together");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("notes", id);
+          const runId = (suggestion["attribution"] as { runId: string }).runId;
+          const path = `suggestions/${String(suggestion["id"])}`;
+          // The ledger refuses the one write that marks its run.
+          const failing = vi
+            .spyOn(ledgerRecord, "updateRunResult")
+            .mockRejectedValueOnce(new Error("the ledger is unavailable"));
+          let refused: Answer;
+          try {
+            refused = await route("DELETE", path, {
+              cookie: site.cookies.editor,
+            });
+          } finally {
+            failing.mockRestore();
+          }
+          expect(refused.status).toBe(500);
+          // Still there to dismiss, its run still waiting on it.
+          expect((await rowsOf(id)).map(row => row.id)).toEqual([
+            suggestion["id"],
+          ]);
+          expect((await ledgerRow(runId))?.result).toBe("waiting");
+          // Dismissed again, it goes, and its run is settled with it.
+          const dismissed = await route("DELETE", path, {
+            cookie: site.cookies.editor,
+          });
+          expect(dismissed.status, JSON.stringify(dismissed.json)).toBe(200);
+          expect(await rowsOf(id)).toEqual([]);
+          expect((await ledgerRow(runId))?.result).toBe("discarded");
+        },
+        SLOW
+      );
+
+      it(
         "removes an expired suggestion only with its run marked discarded, both or neither",
         async () => {
           const id = await entry("notes", "expired together");
@@ -2036,6 +2075,70 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "lists a document's version origins in the languages the caller may read it in, leaving out the others",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "pages",
+            overrideAccess: true,
+            data: { title: "A page", alt: "page alt" },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          await recordVersionOrigin(site.suggestions(), {
+            collection: "pages",
+            entryId: id,
+            language: null,
+            via: "draft",
+            attribution: {
+              taskOwner: OWNER,
+              taskName: "alt-draft",
+              taskVersion: 2,
+              provider: "stub",
+              model: "small",
+              personId: site.ids.editor ?? null,
+              agentId: null,
+              agentName: null,
+              startedBy: "api",
+              madeByKeyId: null,
+              runId: null,
+            },
+            versions: [
+              { versionNo: 1, locale: null },
+              { versionNo: 2, locale: "en" },
+              { versionNo: 3, locale: "fr" },
+            ],
+          });
+          // The control: all three are stored, one in French.
+          const db = site.suggestions().db;
+          const stored = await db
+            .select(versionOrigins)
+            .where(eq(db.table(versionOrigins).entryId, id))
+            .all();
+          expect(new Set(stored.map(row => row.language))).toEqual(
+            new Set([null, "en", "fr"])
+          );
+          // The editor reads pages in English, never in French: the French
+          // version's origin is left out, and not counted.
+          const listed = await route(
+            "GET",
+            `suggestions/origins?collection=pages&entry=${id}`,
+            { cookie: site.cookies.editor }
+          );
+          expect(listed.status, JSON.stringify(listed.json)).toBe(200);
+          expect(
+            (listed.json["items"] as Record<string, unknown>[])
+              .map(item => item["versionNo"])
+              .sort()
+          ).toEqual([1, 2]);
+          expect(
+            (listed.json["meta"] as Record<string, unknown>)["total"]
+          ).toBe(2);
+        },
+        SLOW
+      );
+
+      it(
         "lists a French suggestion to a caller who may read the entry in French but not in the default language",
         async () => {
           const made = await site.t.nextly.create({
@@ -2253,7 +2356,8 @@ function describeSuggestions(dialect: TestDialect): void {
             site.suggestions().db,
             "notes",
             id,
-            { page: 1, limit: 100 }
+            { page: 1, limit: 100 },
+            [null, "fr"]
           );
           expect(
             origins.items

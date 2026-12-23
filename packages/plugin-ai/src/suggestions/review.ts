@@ -228,6 +228,30 @@ export async function requireReadable(
 }
 
 /**
+ * Of `languages`, those the caller may read an entry in, each asked of by
+ * their own read of the entry in it (null for the site's default language):
+ * one the read refuses, or where the entry isn't there for them, is left out.
+ */
+export async function languagesReadable(
+  ctx: PluginRouteContext,
+  req: Request,
+  collection: string,
+  entryId: string,
+  languages: readonly (string | null)[]
+): Promise<(string | null)[]> {
+  const readable: (string | null)[] = [];
+  for (const language of languages) {
+    const entry = await readTargetAs(ctx, req, {
+      collection,
+      entryId,
+      language,
+    }).catch(unreadableAsNull);
+    if (entry !== null) readable.push(language);
+  }
+  return readable;
+}
+
+/**
  * Of one document's suggestions, those whose field the caller may read, in
  * each suggestion's language: the entry is read as them once per language,
  * and a suggestion for a field their read leaves out is left out too, as is
@@ -554,11 +578,15 @@ async function putBack(
     await reopenClaim(site.db, row.id, before, openKeyOf(row), holder);
   } catch (error) {
     if (!isUniqueViolation(site.dialect, error)) throw error;
-    // Removed, and its run discarded, only while `holder` still holds it.
-    const removed = await removeClaim(site.db, row.id, holder);
-    if (removed && row.runId !== null) {
-      await updateRunResult(site.db, row.runId, "discarded");
-    }
+    // Removed, and its run discarded, only while `holder` still holds it,
+    // in one transaction: a removal whose run couldn't be settled is undone,
+    // so the claim is still there for its recovery to settle.
+    await site.db.transaction(async tx => {
+      const removed = await removeClaim(tx, row.id, holder);
+      if (removed && row.runId !== null) {
+        await updateRunResult(tx, row.runId, "discarded");
+      }
+    });
   }
 }
 
@@ -693,12 +721,18 @@ export async function dismissSuggestion(
   if (stateOf(row) === "accepted" || stateOf(row) === "accepting") {
     throw alreadyDecided(id);
   }
-  if (!(await removeOpenSuggestion(site.db, id))) {
-    throw alreadyDecided(id);
-  }
-  if (row.runId !== null) {
-    await updateRunResult(site.db, row.runId, "discarded");
-  }
+  // Removed, and its run discarded, in one transaction: a removal whose run
+  // couldn't be settled is undone, so the suggestion is still there for the
+  // dismissal to be tried again, and no run is left waiting on one that's
+  // gone.
+  const removed = await site.db.transaction(async tx => {
+    if (!(await removeOpenSuggestion(tx, id))) return false;
+    if (row.runId !== null) {
+      await updateRunResult(tx, row.runId, "discarded");
+    }
+    return true;
+  });
+  if (!removed) throw alreadyDecided(id);
   await writeActivity(
     site.audit,
     SUGGESTION_AUDIT_KINDS.dismissed,
