@@ -31,7 +31,10 @@ export function selectableFieldNames(
   entity: "collection" | "single"
 ): ReadonlySet<string> {
   const known = new Set<string>(["id"]);
-  for (const field of addressableFields(fields)) known.add(field.name);
+  // The walk returns named fields only; the guard says so to the type.
+  for (const field of addressableFields(fields)) {
+    if (typeof field.name === "string") known.add(field.name);
+  }
   for (const name of systemColumnNames(
     column => column.appliesTo.includes(entity) && !column.strippedFromResponses
   )) {
