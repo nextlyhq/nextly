@@ -225,6 +225,12 @@ async function buildAndStart(
       path.join(appA, "nextly", "cached-read.cache-components.ts"),
       path.join(appA, "nextly", "cached-read.ts")
     );
+    // The stale-while-revalidate reads through `"use cache"` and
+    // `"use cache: remote"`, in place of their `unstable_cache` forms.
+    copyFileSync(
+      path.join(appA, "lib", "swr-note.cache-components.ts"),
+      path.join(appA, "lib", "swr-note.ts")
+    );
   }
   const env: NodeJS.ProcessEnv = {
     ...process.env,

@@ -10,9 +10,16 @@
  * is the expiry reaching that instance rather than a read that was never
  * cached.
  *
+ * A revalidate profile's stale mark is checked on a read cached for an hour
+ * whose fill takes longer than any cached answer: after `"max"` through one
+ * instance the other serves the old note, refreshes it in the background and
+ * then serves the new one, and no read waits for the fill; after
+ * `{ expire: 0 }` the first new answer is one that waited; and a short window
+ * no read fell inside leaves a cold read on both.
+ *
  * @module multi-instance/two-instances
  */
-import { expect, test } from "@playwright/test";
+import { expect, test, type APIRequestContext } from "@playwright/test";
 
 import {
   loggedKind,
@@ -22,7 +29,13 @@ import {
   servedWithin,
   useLeg,
 } from "./checks";
-import { WRITE_SECRET, type Leg } from "./instances";
+import {
+  SWR_FILL_MS,
+  SWR_NOTE_TAG,
+  SWR_REMOTE_TAG,
+  SWR_RENDER_KIND,
+} from "./fixture/lib/swr-names";
+import { WRITE_SECRET, type Instance, type Leg } from "./instances";
 
 /**
  * How soon the other instance must serve a write. The handlers ask the
@@ -37,6 +50,72 @@ const FRESH_WITHIN_MS = 15_000;
  * between the write's expiry and the fill outlasts any lookup's round trip.
  */
 const FILL_AFTER_WRITE_MS = 11_000;
+
+/** The route serving the note through the read cached for an hour. */
+const SWR_ROUTE = "/api/swr-note";
+/** The same through `"use cache: remote"`, with Cache Components on. */
+const SWR_REMOTE_ROUTE = "/api/swr-note-remote";
+
+/**
+ * The longest an answer served from the cache may take: well under the fill,
+ * so an answer this slow or slower waited for one.
+ */
+const CACHED_ANSWER_MS = 1_000;
+
+const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** `revalidateTag(tag, profile)` for each of `tags`, through `instance`. */
+async function markTags(
+  request: APIRequestContext,
+  instance: Instance,
+  tags: string[],
+  profile: "max" | { expire: number }
+): Promise<void> {
+  const res = await request.post(`${instance.url}/api/swr-mark`, {
+    headers: { "x-fixture-secret": WRITE_SECRET },
+    data: { tags, profile },
+  });
+  expect(res.status(), `revalidateTag through ${instance.name}`).toBe(200);
+}
+
+/** One answer of `route` on `instance`, and how long it took. */
+async function timedNote(
+  request: APIRequestContext,
+  instance: Instance,
+  route: string
+): Promise<{ value: string | null; ms: number }> {
+  const began = Date.now();
+  const value = await noteOn(request, instance, route);
+  return { value, ms: Date.now() - began };
+}
+
+/**
+ * Reads `route` on `instance` every 250 ms until it answers `value`, within
+ * the bound, and returns every answer it gave on the way, in order.
+ */
+async function answersUntil(
+  request: APIRequestContext,
+  instance: Instance,
+  route: string,
+  value: string
+): Promise<{ value: string | null; ms: number }[]> {
+  const answers: { value: string | null; ms: number }[] = [];
+  await expect
+    .poll(
+      async () => {
+        const answer = await timedNote(request, instance, route);
+        answers.push(answer);
+        return answer.value;
+      },
+      {
+        message: `instance ${instance.name} serves ${value} on ${route}`,
+        timeout: FRESH_WITHIN_MS,
+        intervals: [250],
+      }
+    )
+    .toBe(value);
+  return answers;
+}
 
 const LEGS: Leg[] = [
   {
@@ -174,6 +253,96 @@ for (const leg of LEGS) {
           )
         )
       );
+    });
+
+    for (const [read, route, tag] of [
+      ["use cache", SWR_ROUTE, SWR_NOTE_TAG],
+      ["use cache: remote", SWR_REMOTE_ROUTE, SWR_REMOTE_TAG],
+    ] as const) {
+      test(`a "max" mark through one instance: the other serves the old note from a ${read} read while it refreshes, and no read waits`, async ({
+        request,
+      }) => {
+        // `"use cache: remote"` exists only with Cache Components on.
+        test.skip(
+          read === "use cache: remote" && !leg.cacheComponents,
+          "no remote reads with Cache Components off"
+        );
+        const { a, b } = running();
+        const before = await noteOn(request, a, route);
+        expect(await noteOn(request, b, route)).toBe(before);
+        // The control: changed in the database with no expiry, past the
+        // lookup interval, both still serve what they cached.
+        const changed = read === "use cache" ? "swr-max" : "swr-remote";
+        running().writeOutsideRequest(changed, true);
+        await pause(6_000);
+        expect(await noteOn(request, a, route)).toBe(before);
+        expect(await noteOn(request, b, route)).toBe(before);
+
+        const rendersBefore = loggedKind(b, SWR_RENDER_KIND);
+        await markTags(request, a, [tag], "max");
+        const answers = await answersUntil(request, b, route, changed);
+
+        // Served stale while it refreshed: no answer waited for the fill,
+        // which took longer than any of them, and it ran behind them. (A
+        // read that began as the mark landed dates its refresh before the
+        // mark, which is refreshed once more, also in the background.)
+        expect(
+          answers.filter(answer => answer.ms >= CACHED_ANSWER_MS),
+          "answers that waited for a fill"
+        ).toEqual([]);
+        expect(answers.length).toBeGreaterThan(1);
+        expect(answers[0]?.value).toBe(before);
+        expect(
+          loggedKind(b, SWR_RENDER_KIND) - rendersBefore
+        ).toBeGreaterThanOrEqual(1);
+      });
+    }
+
+    test("an immediate expiry through one instance is a read the other waits for, and nothing stale after it", async ({
+      request,
+    }) => {
+      const { a, b } = running();
+      const before = await noteOn(request, b, SWR_ROUTE);
+      running().writeOutsideRequest("swr-immediate", true);
+      await pause(6_000);
+      expect(await noteOn(request, b, SWR_ROUTE)).toBe(before);
+
+      await markTags(request, a, [SWR_NOTE_TAG], { expire: 0 });
+      const answers = await answersUntil(
+        request,
+        b,
+        SWR_ROUTE,
+        "swr-immediate"
+      );
+
+      // Every answer before the first new one came from the cache before the
+      // expiry reached this instance; the first new one waited for the fill.
+      const first = answers.findIndex(
+        answer => answer.value === "swr-immediate"
+      );
+      expect(answers[first]?.ms).toBeGreaterThanOrEqual(SWR_FILL_MS);
+      expect(await noteOn(request, b, SWR_ROUTE)).toBe("swr-immediate");
+    });
+
+    test("a short window no read fell inside leaves a cold read on both instances", async ({
+      request,
+    }) => {
+      const { a, b } = running();
+      const before = await noteOn(request, a, SWR_ROUTE);
+      expect(await noteOn(request, b, SWR_ROUTE)).toBe(before);
+      running().writeOutsideRequest("swr-window", true);
+
+      await markTags(request, a, [SWR_NOTE_TAG], { expire: 5 });
+      // Past the window and a lookup interval, with no read of the note.
+      await pause(5_000 + 6_000);
+
+      for (const instance of [a, b]) {
+        const answer = await timedNote(request, instance, SWR_ROUTE);
+        expect(answer.value, `instance ${instance.name}`).toBe("swr-window");
+        expect(answer.ms, `instance ${instance.name}`).toBeGreaterThanOrEqual(
+          SWR_FILL_MS
+        );
+      }
     });
 
     test("neither instance warns that the cache handlers are not shared", () => {

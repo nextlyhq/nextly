@@ -117,9 +117,11 @@ public reads refresh within a minute of a visit in production.
 
 To add them to an app by hand:
 
-1. Run `nextly migrate`, which creates the `nextly_cache_tag_expiries` table.
-   Until it exists, Nextly warns once and each instance sees only the writes it
-   makes itself.
+1. Run `nextly migrate`, which creates the `nextly_cache_tag_expiries` and
+   `nextly_cache_tag_stale_marks` tables. Until the first exists, Nextly warns
+   once and each instance sees only the writes it makes itself. Until the
+   second exists, a [revalidate profile](#revalidate-profiles) such as `"max"`
+   expires its tags at once.
 2. Add the handler settings to `next.config.ts`, as in step 2 of
    [Cache Components](#cache-components) below: `cacheHandler`,
    `cacheMaxMemorySize: 0` and `cacheHandlers`.
@@ -473,20 +475,36 @@ On Next.js's own cache, `"max"` marks the tag's entries stale rather than
 deleting them: the next read is served the old copy while a fresh one renders
 in the background.
 
-**With Nextly's cache handlers installed, every profile expires the tag
-immediately for now.** `revalidateTag(tag, "max")`, a custom profile and
-`revalidateTag(tag, { expire: 0 })` all do the same thing: the next read of
-each entry carrying the tag waits for a fresh render, on every instance. The
-handlers share expiries between instances through one expiry time per tag in
-your database, and that can't yet hold a window in which stale entries may be
-served. The first time a handler is asked for such a window, Nextly logs one
-`cache-tag-profile-immediate` line per process and goes on to expire the tags.
-Nothing else changes.
+**Nextly's cache handlers do the same, on every instance.** After
+`revalidateTag(tag, "max")`, or any profile with a positive `expire`, every
+instance serves each entry carrying the tag as it was while a fresh copy
+renders in the background, and serves the fresh copy from then on. The
+instance that made the call starts at once; the others within about five
+seconds, as with an expiry. Once the profile's `expire` has passed, an entry
+that was not refreshed in time is gone, and its next read waits for a fresh
+render. An entry refreshed inside the window stays: it was rendered after the
+mark.
 
-Support for a stale-while-revalidate window across instances is planned: once
-it ships, a profile like `"max"` will serve the old copy while it refreshes on
-every instance, as it does on Next.js's own cache. Nextly's own writes will
-still expire at once, so an unpublished entry is never served stale.
+Without a profile, `updateTag` and `revalidateTag(tag, { expire: 0 })` expire
+the tag at once, as they always have: the next read of each entry waits for a
+fresh render. Nextly's own writes always expire at once, so an unpublished
+entry is never served stale. An expiry also wins over a mark: `"max"` after
+`{ expire: 0 }`, or before it, never brings the old copy back.
+
+The marks are kept in your database, in the `nextly_cache_tag_stale_marks`
+table that `nextly migrate` creates, beside the expiries. Until that table
+exists, Nextly warns once (`cache-tag-stale-marks-missing`) and expires the
+tags at once instead. If the database refuses a mark, Nextly retries it for a
+minute and then expires the tags at once, so other instances never keep
+serving the old copy as fresh.
+
+One kind of read can't be served stale: an `unstable_cache` read with no
+revalidate time (`revalidate: false`), which is how `cachedFind` caches with
+Cache Components off unless you give it `revalidate`. Next.js judges such a
+read stale only by its age against its revalidate time, so a profile expires
+it at once, and Nextly logs one `cache-tag-profile-immediate` line per process
+the first time. Give the read a revalidate time, or cache it with
+`"use cache"`, to have it served stale.
 
 Nextly's own content writes don't need any of this: they already expire their
 tags the moment content changes ([How it works](#how-it-works)). Profiles
@@ -528,7 +546,8 @@ For data Nextly doesn't write, combine two things:
 
 2. **Sweep with `"max"` as a safety net,** for a change notice that never
    arrived. Call a route like this from a scheduler, such as an hourly cron
-   job.
+   job. Each entry it covers is served as it was while it refreshes, so no
+   visitor waits for the sweep.
 
    ```ts
    // src/app/api/cache-sweep/route.ts
@@ -542,18 +561,18 @@ For data Nextly doesn't write, combine two things:
      ) {
        return new Response("Unauthorized", { status: 401 });
      }
-     // Serves stale while refreshing once Nextly supports the window; until
-     // then it expires every entry tagged "products" at once.
+     // Every entry tagged "products" is served stale while it refreshes, on
+     // every instance.
      revalidateTag("products", "max");
      return Response.json({ swept: "products" });
    }
    ```
 
-Until the window ships, each sweep makes the next read of every entry it
-covers render afresh, on every instance at about the same time. Keep the sweep
-to the tags that need it and run it no more often than you must, or rely on a
-time-based lifetime for the safety net instead (below), which already serves
-stale.
+This is the pattern to use: webhook-driven immediate expiry for real changes,
+and a `"max"` sweep as the safety net. The sweep still renders every entry it
+covers again, in the background, so keep it to the tags that need it and run
+it no more often than you must. A time-based lifetime (below) is another
+safety net, timed per entry rather than all at once.
 
 ### Time-based refresh with `cacheLife`
 
@@ -594,9 +613,9 @@ sweep and no burst of cold reads.
 Nextly's cache handlers serve no entry stored more than 7 days ago, whatever
 its lifetime says: that is how long the database keeps each tag's expiry, and
 an older entry could miss one. Its next read renders it afresh, even for an
-entry cached with `revalidate: false` or a lifetime longer than a week. The
-planned stale-while-revalidate window keeps the same limit, so `"max"`, which
-asks Next.js for a year, will serve stale entries for 7 days at most.
+entry cached with `revalidate: false` or a lifetime longer than a week. A
+revalidate profile's window keeps the same limit, so `"max"`, which asks
+Next.js for a year, serves stale entries for 7 days at most.
 
 ## Notes
 
