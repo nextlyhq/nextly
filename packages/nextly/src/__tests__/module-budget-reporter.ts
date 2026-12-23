@@ -267,6 +267,15 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * unavailable error. Eight of the 23 are the DI and widget tests that reach
  * the trash, which gained what a cascade deletes. No one module explains the
  * rise, so no narrower import in the tests trims it.
+ * The heavy-file pin rose to 217 when a run measured 214, its tail mean
+ * 1,774 under the 1,804 pin. Ten files crossed the line, none by an import
+ * of its own: each already reached the service registry and sat just under
+ * it. Seven reach the direct API, whose AI namespace gained the AI settings
+ * summary with `nextly ai setup` and `nextly ai status`; two reach the CLI
+ * program, which gained those two commands; one also reaches the plugin
+ * settings pages' validation through the config loader; and one gained no
+ * static import at all and crossed on the dynamic ones. Each gained one to
+ * four modules, so no narrower import in the tests trims it.
  * Each
  * pin is the higher measurement plus its margin, at
  * most the lower measurement plus it, so it holds on both. A run that
@@ -274,7 +283,7 @@ export const JUDGED_PROJECT = "nextly (isolated)";
  * the list is refreshed with them. The pins are edited by hand so that a
  * change to one is a line a reviewer reads; only the list has a command.
  */
-export const BUDGET = { heavyFiles: 207, tailMeanModules: 1_804 };
+export const BUDGET = { heavyFiles: 217, tailMeanModules: 1_804 };
 const MARGIN = { heavyFiles: 3, tailMeanModules: 35 };
 const PINNED_HEAVY_FILES = new URL(
   "./module-budget-heavy-files.json",
