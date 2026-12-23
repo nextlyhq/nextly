@@ -20,6 +20,10 @@
  * publish without review with a reason goes past, and a role without publish is still refused by
  * its permission before the workflow is asked.
  *
+ * A field rewrite changes the live copy in place, outside any publish, so no approval covers it:
+ * under a workflow it is refused unless it names a publish without review, with a reason, which
+ * only a caller who may publish without review is let through on.
+ *
  * Each refusal is observed as a visitor would see it (the earlier live values), not only as an
  * error.
  */
@@ -177,6 +181,17 @@ async function rest(
 
 /** The codes and paths a refusal names, as one string to search. */
 const refusalText = (answer: Answer) => JSON.stringify(answer.json);
+
+/** The code a refused call threw and the refusal codes its public data names, as one string. */
+async function thrownRefusal(call: Promise<unknown>): Promise<string> {
+  const error = await call.then(
+    () => {
+      throw new Error("the call was not refused");
+    },
+    (thrown: { code?: unknown; publicData?: unknown }) => thrown
+  );
+  return `${String(error.code)} ${JSON.stringify(error.publicData)}`;
+}
 
 /**
  * The rows a batch answer names as refused for the workflow, with nothing written: a batch answers
@@ -549,6 +564,54 @@ describe.each(
           });
           expect(answer.status).toBe(403);
           expect(await visitorSees(doc)).toEqual(live0(target));
+        });
+
+        /** A rewrite of the document's title, as trusted code or a person makes it. */
+        async function rewriteTitle(doc: Live, extra: Doc = {}) {
+          return t.nextly.rewriteField({
+            ...(doc.target.kind === "collection"
+              ? { collection: doc.slug as never, id: doc.id }
+              : { single: doc.slug as never }),
+            field: "title",
+            ...(doc.target.translated ? { locale: "en" } : {}),
+            expectedVersion: await revisionOf(
+              doc,
+              doc.target.translated ? "en" : null
+            ),
+            set: { value: "Rewritten title" },
+            reason: "Correcting a typo",
+            ...extra,
+          } as never);
+        }
+
+        it("a field rewrite that changes the live copy needs a publish without review", async () => {
+          const doc = await liveDocument(target);
+          const refusal = await thrownRefusal(rewriteTitle(doc));
+          expect(refusal).toMatch(/^VALIDATION_ERROR .*"NOT_APPROVED"/);
+          expect(await visitorSees(doc)).toEqual(live0(target));
+        });
+
+        it("a field rewrite made for a person who may not publish without review is refused", async () => {
+          const doc = await liveDocument(target);
+          const refusal = await thrownRefusal(
+            rewriteTitle(doc, {
+              overrideAccess: false,
+              user: { id: "paula", email: "paula@example.test" },
+              withoutReview: { reason: "Correcting a legal notice" },
+            })
+          );
+          expect(refusal).toMatch(
+            /^VALIDATION_ERROR .*"WITHOUT_REVIEW_REFUSED"/
+          );
+          expect(await visitorSees(doc)).toEqual(live0(target));
+        });
+
+        it("control: a field rewrite naming a publish without review, with a reason, goes past", async () => {
+          const doc = await liveDocument(target);
+          await rewriteTitle(doc, {
+            withoutReview: { reason: "Correcting a legal notice" },
+          });
+          expect((await visitorSees(doc)).title).toBe("Rewritten title");
         });
 
         if (target.translated) {
