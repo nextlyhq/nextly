@@ -39,15 +39,31 @@ import { documentRequests } from "../../field-groups/__tests__/helpers/document-
 const FR_EDITOR = "fr-editor";
 /** May change the price in every language. */
 const EVERYWHERE = "everywhere";
+/** May change the price where French is not among the languages asked. */
+const EN_EDITOR = "en-editor";
 
-/** The price's update rule, written as a restriction on every language a write involves. */
+/** What the price's rule is told, while a test records it. */
+const told: { locale?: string; locales: string[] }[] = [];
+let recording = false;
+/**
+ * The price's update rule, written as a restriction on every language a write involves: the
+ * French editor kept out of English, the English editor out of French.
+ */
 const priceRule = ({
   user,
+  locale,
   locales,
 }: {
   user?: { id?: unknown } | null;
+  locale?: string;
   locales?: readonly string[];
-}) => user?.id === EVERYWHERE || !(locales ?? []).includes("en");
+}) => {
+  if (recording) told.push({ locale, locales: [...(locales ?? [])] });
+  return (
+    user?.id === EVERYWHERE ||
+    !(locales ?? []).includes(user?.id === EN_EDITOR ? "fr" : "en")
+  );
+};
 
 /** The ways a French change of the price is put live, by the Single's lifecycle. */
 const DOORS = [
@@ -73,6 +89,23 @@ const access = {
 const slugOf = (index: number) => `nt_single_${index}`;
 /** Translated Singles for a publish of every language over a newer live price, one per layout run. */
 const NEWER_SLUG = "nt_newer";
+/**
+ * A held change of the price, saved in English and published by its own editor, by door, by
+ * whether the Single is translated, and by editor.
+ */
+const OWN_HELD = (["a publish of every language", "the publish route"] as const)
+  .flatMap(door => [false, true].map(translated => ({ door, translated })))
+  .flatMap(each => [EN_EDITOR, EVERYWHERE].map(caller => ({ ...each, caller })))
+  .map((each, index) => ({ ...each, slug: `nt_own_${index}` }));
+/** Singles whose price rule records what it is told, one per door and per whether translated. */
+const TOLD = (
+  [
+    "a publish of every language over REST",
+    "a publish of every language in process",
+  ] as const
+)
+  .flatMap(door => [false, true].map(translated => ({ door, translated })))
+  .map((each, index) => ({ ...each, slug: `nt_told_${index}` }));
 const CASES = [false, true]
   .flatMap(translated => [
     ...DOORS.flatMap(({ door, lifecycle }) =>
@@ -94,12 +127,21 @@ const CASES = [false, true]
   ])
   .map((each, index) => ({ ...each, slug: slugOf(index) }));
 
+// Each case is tagged with the layout it reaches: per-language storage is every installation's
+// ("production-reachable"); changes kept whole are a layout tests alone still run ("kept-whole only").
 describe.each(
   getConfiguredTestDialects().flatMap(dialect =>
-    [false, true].map(byPart => [dialect, byPart] as const)
+    [false, true].map(
+      byPart =>
+        [
+          dialect,
+          byPart,
+          byPart ? "production-reachable" : "kept-whole only",
+        ] as const
+    )
   )
 )(
-  "a Single without a translations table asks every language (%s, per-language storage: %s)",
+  "a Single without a translations table asks every language (%s, per-language storage: %s, %s)",
   (dialect, byPart) => {
     let t: TestNextly;
 
@@ -127,6 +169,16 @@ describe.each(
               access,
             })
           ),
+          ...[...OWN_HELD, ...TOLD].map(({ slug, translated }) =>
+            defineSingle({
+              slug,
+              ...(translated ? { localized: true } : {}),
+              fields: [...fields],
+              status: true,
+              versions: { drafts: true },
+              access,
+            })
+          ),
           defineSingle({
             slug: NEWER_SLUG,
             localized: true,
@@ -138,8 +190,13 @@ describe.each(
         ],
       });
       expect(t.adapter.dialect).toBe(dialect);
-      const slugs = [...CASES.map(({ slug }) => slug), NEWER_SLUG];
-      for (const id of CALLERS) {
+      const slugs = [
+        ...CASES.map(({ slug }) => slug),
+        NEWER_SLUG,
+        ...OWN_HELD.map(({ slug }) => slug),
+        ...TOLD.map(({ slug }) => slug),
+      ];
+      for (const id of [...CALLERS, EN_EDITOR]) {
         await userWhoMay(t, id, "read", slugs);
         await grantTo(t, id, "update", slugs);
         await grantTo(t, id, "publish", slugs);
@@ -223,6 +280,103 @@ describe.each(
         const price = caller === EVERYWHERE ? 5 : 10;
         expect(await priceIn(path, "en")).toBe(price);
         expect(await priceIn(path, "fr")).toBe(price);
+      }
+    );
+
+    // A held change of the shared price, saved in English by an editor kept out of French and
+    // published by that editor, is asked French's rule wherever it can wait and be published. Kept by
+    // part (the production layout) the Single writes a shared draft under the shared slot, `null`,
+    // which the publish's walk takes first (`sharedChangeOfPublish`), so French is asked. Kept whole
+    // (a test-only layout), a Single not marked translated cannot hold the change at all, and a
+    // translated one is refused by the publish of every language's own gate. Each case names the
+    // layout it reaches. The editor allowed everywhere is the other side.
+    it.each(OWN_HELD)(
+      "judges $caller's English held price on a Single without a table (translated: $translated) through $door by French's field rule",
+      async ({ slug, door, translated, caller }) => {
+        const { path } = await livePricedTen(slug, "drafts");
+        const editor = await documentRequests(t, caller);
+        const held = await editor.save(path, "en", { price: 5 });
+        if (!byPart && !translated) {
+          // [kept-whole only] Nothing can wait, so nothing is published.
+          expect(held.status, JSON.stringify(held.json)).toBe(409);
+          expect(await priceIn(path, "en")).toBe(10);
+          expect(await priceIn(path, "fr")).toBe(10);
+          return;
+        }
+        expect(held.status, JSON.stringify(held.json)).toBeLessThan(300);
+        const answer =
+          door === "the publish route"
+            ? await editor.publish(path, { locales: ["en"], shared: true })
+            : await editor.publish(path, { locales: "all", shared: true });
+        if (door === "the publish route" && !translated) {
+          // Languages of a Single not marked translated are published together, never one at a time.
+          expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+          expect(await priceIn(path, "en")).toBe(10);
+          expect(await priceIn(path, "fr")).toBe(10);
+          return;
+        }
+        if (caller === EN_EDITOR) {
+          expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+          const named = (
+            (
+              answer.json.error as
+                | { data?: { errors?: { path?: string; code?: string }[] } }
+                | undefined
+            )?.data?.errors ?? []
+          ).map(issue => `${issue.path} ${issue.code}`);
+          expect(named).toContain("price FORBIDDEN");
+        } else {
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        }
+        const price = caller === EVERYWHERE ? 5 : 10;
+        expect(await priceIn(path, "en")).toBe(price);
+        expect(await priceIn(path, "fr")).toBe(price);
+      }
+    );
+
+    // The price's rule is told every language when every language is published, over REST and
+    // through the Direct API, on a Single without a translations table: French as well as English.
+    it.each(TOLD)(
+      "tells the price's rule every language when $door puts a Single without a table (translated: $translated) live",
+      async ({ slug, door, translated }) => {
+        const { path } = await livePricedTen(slug, "drafts");
+        const everywhere = await documentRequests(t, EVERYWHERE);
+        const held = await everywhere.save(path, "en", { price: 5 });
+        if (!byPart && !translated) {
+          // [kept-whole only] Nothing can wait, so there is no publish to tell.
+          expect(held.status, JSON.stringify(held.json)).toBe(409);
+          return;
+        }
+        expect(held.status, JSON.stringify(held.json)).toBeLessThan(300);
+        told.length = 0;
+        recording = true;
+        try {
+          if (door === "a publish of every language over REST") {
+            const answer = await everywhere.publish(path, {
+              locales: "all",
+              shared: true,
+            });
+            expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(
+              300
+            );
+          } else {
+            // The Single service's own publish of every language, as code on the server calls it.
+            const result = await t
+              .getService("singleEntryService")
+              .publishAllLocales(slug, {
+                overrideAccess: false,
+                user: { id: EVERYWHERE, email: `${EVERYWHERE}@example.test` },
+                data: { _overwrite: true },
+              } as never);
+            expect(result.success, JSON.stringify(result)).toBe(true);
+          }
+        } finally {
+          recording = false;
+        }
+        // Asked in French, never in English alone.
+        expect(told.length).toBeGreaterThan(0);
+        expect(told.some(call => call.locales.includes("fr"))).toBe(true);
+        expect(await priceIn(path, "fr")).toBe(5);
       }
     );
 
