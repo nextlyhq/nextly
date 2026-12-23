@@ -23,7 +23,8 @@
  *
  * Last, a table lacking a column outside the seven, `revoked_at`, refuses
  * every statement with the `nextly migrate` error rather than reading it as
- * null, and one lacking only `scope` refuses an AI-app pass read from it.
+ * null, and one lacking only `scope` neither reads an AI-app pass from it
+ * nor makes one, even one whose door gave no scope.
  *
  * The credentials the release before made are written in the columns it had,
  * not through the store, and their access tokens signed as the site signs
@@ -698,6 +699,28 @@ describeEachDialect(
         expect(
           (await reading.find([signIn.id, pass])).map(row => row.id)
         ).toEqual([signIn.id]);
+      });
+
+      it("refuses an AI-app pass consent with no scope, naming nextly migrate, and stores nothing", async () => {
+        const consenting = createCliCredentialService({
+          store: cliCredentialStore(asAnotherServer(current.adapter)),
+          secret: SECRET,
+        });
+
+        // A pass made here could not be read back, and would hold its
+        // connection id against a consent made after `nextly migrate`.
+        await refusedForMigrate(
+          consenting.beginAiAppConsent({
+            userId: PERSON.id,
+            connectionId: "without-scope-consent",
+            appName: "An AI app",
+            audience: AUDIENCE,
+            ...AI_APP_CLIENT,
+            scope: null,
+            sessionEpoch,
+          })
+        );
+        expect(await storedIds()).toEqual([]);
       });
     });
 

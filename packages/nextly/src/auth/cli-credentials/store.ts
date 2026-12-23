@@ -239,9 +239,9 @@ type RawRow = Partial<Record<CliCredentialColumn, unknown>>;
  *   filter on one the table lacks matches nothing.
  * - `scope`: null and unused on a CLI sign-in and an agent pass. On an
  *   AI-app pass a null is stored when its door gave none, so a null alone
- *   cannot refuse it: an AI-app pass read from a table lacking any listed
- *   column is refused instead ({@link rowFrom}), and is never read as one
- *   whose door gave no scope.
+ *   cannot refuse it: an AI-app pass is neither made nor read on a table
+ *   lacking any listed column instead ({@link listedColumnsNeededBy}), and
+ *   is never read as one whose door gave no scope.
  */
 const OPTIONAL_COLUMNS: readonly CliCredentialColumn[] = [
   "connectionId",
@@ -257,6 +257,20 @@ const OPTIONAL_COLUMNS: readonly CliCredentialColumn[] = [
 const REQUIRED_COLUMNS = COLUMNS.filter(
   column => !OPTIONAL_COLUMNS.includes(column)
 );
+
+/**
+ * Which of {@link OPTIONAL_COLUMNS} a credential of `purpose` needs the
+ * table to have, whatever values it holds: an AI-app pass is stored in every
+ * one of them, so it is neither made ({@link CliCredentialStore.insert}) nor
+ * read ({@link rowFrom}) on a table lacking any, since a pass made there
+ * could not be read back; every other credential needs none. The one rule
+ * both decide by.
+ */
+function listedColumnsNeededBy(
+  purpose: unknown
+): readonly CliCredentialColumn[] {
+  return purpose === "ai-app-pass" ? OPTIONAL_COLUMNS : [];
+}
 
 /**
  * How long a read of the table's columns that found one missing stands: a
@@ -511,10 +525,10 @@ function roleIds(value: unknown): readonly string[] | null {
  * that is none of the known ones, a required value missing, or an AI-app
  * pass without its connection, the roles it was allowed by, its audience,
  * or the client, redirect address and challenge its code is bound to. An
- * AI-app pass read from a table lacking any of {@link OPTIONAL_COLUMNS}
- * (`live`, the columns it was read in) is refused too, so a missing `scope`
- * never reads as a door that gave none. Such a row is never acted on, so it
- * refuses its token rather than guessing.
+ * AI-app pass read from a table lacking a column it needs
+ * ({@link listedColumnsNeededBy}; `live` is the columns it was read in) is
+ * refused too, so a missing `scope` never reads as a door that gave none.
+ * Such a row is never acted on, so it refuses its token rather than guessing.
  */
 function rowFrom(
   raw: RawRow,
@@ -544,9 +558,9 @@ function rowFrom(
     sessionEpoch === null ||
     createdAt === null ||
     endsAt === null ||
+    lacksAny(live, listedColumnsNeededBy(raw.purpose)) ||
     (raw.purpose === "ai-app-pass" &&
-      (lacksAny(live, OPTIONAL_COLUMNS) ||
-        connectionId === null ||
+      (connectionId === null ||
         allowedByRoles === null ||
         audience === null ||
         clientId === null ||
@@ -653,22 +667,28 @@ export function cliCredentialStore(
   return {
     async insert(row) {
       const written = writtenRow(row);
-      // The columns this credential holds a value in are read as the table
-      // is now, so one `nextly migrate` added since is written, not refused.
-      const held = COLUMNS.filter(
-        column => written[column] !== null && written[column] !== undefined
-      );
-      const live = await liveColumns(held);
+      // The columns this credential needs: each it holds a value in, and
+      // every listed column its purpose needs whatever it holds (an AI-app
+      // pass with no scope too, which could not be read back without the
+      // column). Read as the table is now, so one `nextly migrate` added
+      // since is written, not refused.
+      const needed = [
+        ...COLUMNS.filter(
+          column => written[column] !== null && written[column] !== undefined
+        ),
+        ...listedColumnsNeededBy(row.purpose),
+      ];
+      const live = await liveColumns(needed);
       const missing = COLUMNS.filter(column => !live.has(column));
       if (missing.length === 0) {
         await adapter.insert(CLI_CREDENTIALS_TABLE, written);
         return;
       }
-      // A value with no column to hold it: this credential needs what
+      // A needed column the table lacks: this credential needs what
       // `nextly migrate` adds, so nothing is written. A CLI sign-in and an
-      // agent pass hold none, and are written without those columns.
-      const unheld = missing.filter(column => held.includes(column));
-      if (unheld.length > 0) throw notMigratedFor(unheld, "this-credential");
+      // agent pass need none, and are written without those columns.
+      const lacking = missing.filter(column => needed.includes(column));
+      if (lacking.length > 0) throw notMigratedFor(lacking, "this-credential");
       await insertLiveColumns(adapter, written, live);
     },
 
