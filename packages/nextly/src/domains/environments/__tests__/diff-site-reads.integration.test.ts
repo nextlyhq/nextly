@@ -136,7 +136,7 @@ async function install(dialect: TestDialect) {
     data: { title: "Summer menu", body: "Tomatoes", note: "x" },
   });
   await n.nextly.create({ collection: SECRETS, data: { title: "Only Ada" } });
-  await n.nextly.updateSingle({ slug: SETTINGS, data: { tagline: "Fresh" } });
+  await n.nextly.updateSingle({ slug: SETTINGS, data: { tagline: "Fresh", _overwrite: true } });
   await setCatchAllAddress(n.getService("metaService"), CATCH_ALL);
   const list = await assembleOperationList({ core: CORE_OPERATIONS });
   const adapter = adapterOf(n);
@@ -206,7 +206,8 @@ describe.each(getConfiguredTestDialects())("site reads for a comparison (%s)", d
     const page = await onSite(list, "data.summary", { collection: POSTS }, ed);
     expect(page.status).toBe("done");
     const [posts] = scopesOf(page.result);
-    expect(posts?.fields).toEqual(["body", "title"]);
+    // `slug` is the collection's own system field, readable by anyone who reads the posts.
+    expect(posts?.fields).toEqual(["body", "slug", "title"]);
     expect(posts?.entries.map(entry => entry.title).sort()).toEqual([
       "Spring menu",
       "Summer menu",
@@ -219,7 +220,7 @@ describe.each(getConfiguredTestDialects())("site reads for a comparison (%s)", d
 
     // The control: Ada may read the note, so its hash is in her answer.
     const adas = await onSite(list, "data.summary", { collection: POSTS }, ada);
-    expect(scopesOf(adas.result)[0]?.fields).toEqual(["body", "note", "title"]);
+    expect(scopesOf(adas.result)[0]?.fields).toEqual(["body", "note", "slug", "title"]);
     expect(JSON.stringify(adas.result)).toContain(fieldHash(NOTE));
     expect(JSON.stringify(adas.result)).not.toContain(NOTE);
   });

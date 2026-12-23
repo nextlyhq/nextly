@@ -187,7 +187,10 @@ describe.each(getConfiguredTestDialects())("data diff and sites diff (%s)", dial
     await account(n, "ada", "Ada", minute(1));
     await makeSuperAdmin(n, "ada");
     await account(n, "ed", "Ed", minute(2));
-    await giveRole(n, "ed", await role(n, "dcm-editor", [["read", POSTS]]));
+    await giveRole(n, "ed", await role(n, "dcm-editor", [
+        ["read", POSTS],
+        ["read", SETTINGS],
+      ]));
     const adapter = adapterOf(n);
     const config = { collections: COLLECTIONS };
     const ed = localCaller(adapter, { kind: "person", person: personOf("ed", "Ed") }, config);
@@ -203,20 +206,20 @@ describe.each(getConfiguredTestDialects())("data diff and sites diff (%s)", dial
     const p2 = await create("Summer menu");
     const p3 = await create("Autumn menu");
     const p4 = await create("Winter menu, new on staging");
-    await n.nextly.update({ collection: POSTS, id: p2, data: { title: "Summer menu, edited" } });
-    await n.nextly.updateSingle({ slug: SETTINGS, data: { tagline: "Fresh on staging" } });
+    await n.nextly.update({ collection: POSTS, id: p2, data: { title: "Summer menu, edited", _overwrite: true } });
+    await n.nextly.updateSingle({ slug: SETTINGS, data: { tagline: "Fresh on staging", _overwrite: true } });
     const translator = await role(n, "dcm-translator", [["read", POSTS]]);
     await setCatchAllAddress(n.getService("metaService"), CATCH_ALL);
     const staging = await record(list, ed, ada);
 
     // Production: the edit undone, the two staging-only posts gone, a post of its own, and the
     // other values production holds.
-    await n.nextly.update({ collection: POSTS, id: p2, data: { title: "Summer menu" } });
-    await n.nextly.update({ collection: POSTS, id: p1, data: { note: NOTE_PRODUCTION } });
+    await n.nextly.update({ collection: POSTS, id: p2, data: { title: "Summer menu", _overwrite: true } });
+    await n.nextly.update({ collection: POSTS, id: p1, data: { note: NOTE_PRODUCTION, _overwrite: true } });
     await n.nextly.delete({ collection: POSTS, id: p3 });
     await n.nextly.delete({ collection: POSTS, id: p4 });
     await create("Production's own post");
-    await n.nextly.updateSingle({ slug: SETTINGS, data: { tagline: "Fresh" } });
+    await n.nextly.updateSingle({ slug: SETTINGS, data: { tagline: "Fresh", _overwrite: true } });
     await n.nextly.roles.delete({ id: translator });
     await setCatchAllAddress(n.getService("metaService"), null);
     const production = await record(list, ed, ada);
@@ -233,9 +236,15 @@ describe.each(getConfiguredTestDialects())("data diff and sites diff (%s)", dial
   let home: string;
   let startedIn: string;
   let sites: FixtureSite[] = [];
+  /** Whether standard input was a terminal before the test set it. */
+  let stdinWasTerminal: boolean | undefined;
 
   beforeEach(async () => {
+    // A person at a terminal: no variable marking an agent, and standard input a terminal. The
+    // agent's test sets a marker.
     withoutAgentMarkers();
+    stdinWasTerminal = process.stdin.isTTY;
+    Object.defineProperty(process.stdin, "isTTY", { value: true, configurable: true });
     project = realpathSync(mkdtempSync(join(tmpdir(), "nextly-diff-")));
     home = realpathSync(mkdtempSync(join(tmpdir(), "nextly-diff-home-")));
     for (const [name, value] of Object.entries({
@@ -280,6 +289,10 @@ describe.each(getConfiguredTestDialects())("data diff and sites diff (%s)", dial
   });
 
   afterEach(async () => {
+    Object.defineProperty(process.stdin, "isTTY", {
+      value: stdinWasTerminal,
+      configurable: true,
+    });
     process.chdir(startedIn);
     for (const site of sites) await site.close();
     vi.unstubAllEnvs();
@@ -304,7 +317,9 @@ describe.each(getConfiguredTestDialects())("data diff and sites diff (%s)", dial
       .join("<version>")
       .split(recorded.schemaVersion ?? "\u0000")
       .join("<schema>")
-      .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, "<id>");
+      .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, "<id>")
+      // Where the test's media folder is, which differs from machine to machine.
+      .replace(/sha256:[0-9a-f]{32}/g, "<fingerprint>");
   }
 
   it("shows the posts added, changed and missing, both counts and both schema versions", async () => {

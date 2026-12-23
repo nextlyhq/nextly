@@ -10,9 +10,11 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../errors/nextly-error";
+import type { Nextly } from "../../direct-api/nextly";
 import type { OperationContext, OperationDefinition, OperationSiteFacts } from "../definition";
 import { assembleOperationList, type OperationListSources } from "../list";
 import { LOCAL_SITE } from "../run/local-site";
+import type { SiteHandles } from "../run/request";
 
 import { readOperation } from "./fixtures";
 import { NO_ONE, NO_ROWS, newWorld, personCaller, recordingRules } from "./run-fixtures";
@@ -177,5 +179,49 @@ describe("readsSiteFacts", () => {
     expect(problems.join("\n")).toContain(
       'its site-facts mark is false; it may only be true, or left out'
     );
+  });
+});
+
+describe("roles through the site handle", () => {
+  it("answers the roles read a comparison names, and refuses every other roles call", async () => {
+    const world = newWorld();
+    const roles = {
+      find: vi.fn(() => Promise.resolve({ items: [], meta: { hasNext: false } })),
+      create: vi.fn(() => Promise.resolve({ item: {} })),
+      delete: vi.fn(() => Promise.resolve({})),
+    };
+    // A Direct API holding only a roles namespace, as the handle would be handed one.
+    const site: SiteHandles = {
+      forAccess: () => ({ nextly: { roles } as unknown as Nextly }),
+    };
+    const tried: Record<string, string> = {};
+    const list = await assembleOperationList({
+      core: [
+        readOperation({
+          permission: PERSON_READS,
+          plan: undefined,
+          run: async context => {
+            for (const call of ["find", "create", "delete"] as const) {
+              try {
+                await (context.site?.nextly.roles[call] as (args: object) => Promise<unknown>)({});
+                tried[call] = "answered";
+              } catch (error) {
+                tried[call] = NextlyError.is(error) ? error.code : "threw";
+              }
+            }
+            return { items: [] };
+          },
+        }),
+      ],
+    });
+    const outcome = await list.run(
+      { operation: "posts.list", input: {}, door: "site", caller: personCaller(world, []) },
+      { activity: NO_ROWS, approval: recordingRules(world), site }
+    );
+    expect(outcome.status).toBe("done");
+    expect(tried).toEqual({ find: "answered", create: "FORBIDDEN", delete: "FORBIDDEN" });
+    expect(roles.find).toHaveBeenCalledTimes(1);
+    expect(roles.create).not.toHaveBeenCalled();
+    expect(roles.delete).not.toHaveBeenCalled();
   });
 });
