@@ -52,6 +52,7 @@ const BLOCK_LEVEL_NODES = [
   "collapsible-content",
   "image",
   "gallery",
+  "video",
   "button-link",
   "button-group",
 ] as const;

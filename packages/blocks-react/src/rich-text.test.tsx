@@ -1307,6 +1307,17 @@ describe("rich-text block leaves inside a paragraph", () => {
       "figure.nextly-rich-text-gallery",
     ],
     [
+      "video",
+      {
+        type: "video",
+        version: 1,
+        url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        provider: "youtube",
+        videoId: "dQw4w9WgXcQ",
+      },
+      "figure.nextly-rich-text-video",
+    ],
+    [
       "button-link",
       {
         type: "button-link",
@@ -1357,6 +1368,181 @@ describe("rich-text block leaves inside a paragraph", () => {
       expect(host.querySelectorAll("p:empty").length, name).toBe(0);
     }
   );
+});
+
+describe("rich-text videos", () => {
+  /**
+   * A video as the editor saves it: inline, so as often as not inside a paragraph, with the
+   * provider and id the editor parsed from the link the author pasted.
+   */
+  const video = (fields: Record<string, unknown>): RichTextValue =>
+    doc([
+      { type: "video", version: 1, ...fields },
+    ] as unknown as RichTextValue["root"]["children"]);
+  const YOUTUBE = {
+    url: "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+    provider: "youtube",
+    videoId: "dQw4w9WgXcQ",
+  };
+
+  it("draws a YouTube video as the Embed block draws its player, in a figure with its caption", () => {
+    const { container } = render(
+      <RichText value={video({ ...YOUTUBE, caption: "The launch" })} />
+    );
+    const frame = container.querySelector(
+      "figure.nextly-rich-text-video iframe"
+    );
+    expect(frame?.getAttribute("src")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    );
+    // The Embed block's own grant and attributes, not a looser copy of them.
+    expect(frame?.getAttribute("sandbox")).toBe(
+      "allow-scripts allow-popups allow-forms allow-presentation allow-same-origin"
+    );
+    expect(frame?.getAttribute("allow")).toBe(
+      "autoplay; encrypted-media; picture-in-picture"
+    );
+    expect(frame?.getAttribute("loading")).toBe("lazy");
+    expect(frame?.getAttribute("referrerpolicy")).toBe(
+      "strict-origin-when-cross-origin"
+    );
+    expect(frame?.hasAttribute("allowfullscreen")).toBe(true);
+    expect(frame?.getAttribute("title")).toBe("The launch");
+    expect(container.querySelector("figcaption")?.textContent).toBe(
+      "The launch"
+    );
+  });
+
+  it("draws a Vimeo video from its id, with the provider's do-not-track player", () => {
+    const { container } = render(
+      <RichText
+        value={video({
+          url: "https://vimeo.com/76979871",
+          provider: "vimeo",
+          videoId: "76979871",
+        })}
+      />
+    );
+    expect(container.querySelector("iframe")?.getAttribute("src")).toBe(
+      "https://player.vimeo.com/video/76979871?dnt=1"
+    );
+  });
+
+  it("names the frame by its title, else its caption, else what it is", () => {
+    const named = (fields: Record<string, unknown>) => {
+      const { container } = render(
+        <RichText value={video({ ...YOUTUBE, ...fields })} />
+      );
+      const title = container.querySelector("iframe")?.getAttribute("title");
+      cleanup();
+      return title;
+    };
+    expect(named({ title: "Tour", caption: "The launch" })).toBe("Tour");
+    expect(named({ title: " ", caption: "The launch" })).toBe("The launch");
+    expect(named({})).toBe("YouTube video");
+  });
+
+  it("draws a video inside a paragraph, keeping the words around it", () => {
+    const { container } = render(
+      <RichText
+        value={doc([
+          {
+            type: "paragraph",
+            children: [
+              { type: "text", text: "Watch this: " },
+              { type: "video", version: 1, ...YOUTUBE },
+            ],
+          },
+        ] as unknown as RichTextValue["root"]["children"])}
+      />
+    );
+    expect(container.querySelector("iframe")?.getAttribute("src")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    );
+    expect(container.textContent).toContain("Watch this:");
+  });
+
+  it("plays the video the pasted link names where the node holds no provider and id", () => {
+    const { container } = render(
+      <RichText value={video({ url: "https://youtu.be/dQw4w9WgXcQ" })} />
+    );
+    expect(container.querySelector("iframe")?.getAttribute("src")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    );
+  });
+
+  it("plays only the id's own player, whatever the stored link says", () => {
+    // The link is never a frame's source: the player is built from the id's parts.
+    const html = renderToStaticMarkup(
+      <RichText value={video({ ...YOUTUBE, url: "javascript:alert(1)" })} />
+    );
+    expect(html).toContain(
+      'src="https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"'
+    );
+    expect(html).not.toContain("javascript");
+  });
+
+  /** What must draw nothing at all: no frame, no link, and nothing of the stored address. */
+  const REFUSED: readonly (readonly [string, Record<string, unknown>])[] = [
+    [
+      "an unknown provider",
+      { url: "https://example.com/clip.mp4", provider: "unknown", videoId: "" },
+    ],
+    [
+      "a provider the editor never offers",
+      { provider: "dailymotion", videoId: "x8abcde" },
+    ],
+    [
+      "a malformed YouTube id",
+      { provider: "youtube", videoId: 'dQw4w9WgXcQ"><script>' },
+    ],
+    ["a short YouTube id", { provider: "youtube", videoId: "dQw4" }],
+    ["a malformed Vimeo id", { provider: "vimeo", videoId: "76979871/../x" }],
+    ["a javascript: link", { provider: "unknown", url: "javascript:alert(1)" }],
+    [
+      "a data: link",
+      { url: "data:text/html,<script>alert(1)</script>", videoId: "" },
+    ],
+    [
+      "a link on an unknown host",
+      { url: "https://videos.example.net/embed/dQw4w9WgXcQ" },
+    ],
+    [
+      "a YouTube look-alike host",
+      { url: "https://youtube.com.example.net/watch?v=dQw4w9WgXcQ" },
+    ],
+    [
+      "a YouTube link over plain http",
+      { url: "http://www.youtube.com/watch?v=dQw4w9WgXcQ" },
+    ],
+    [
+      "a provider other than a video's",
+      { url: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC" },
+    ],
+  ];
+
+  it.each(REFUSED)("draws nothing for %s", (name, fields) => {
+    const html = renderToStaticMarkup(
+      <RichText
+        value={doc([
+          {
+            type: "paragraph",
+            children: [
+              { type: "text", text: "Before " },
+              { type: "video", version: 1, ...fields },
+              { type: "text", text: "after" },
+            ],
+          },
+        ] as unknown as RichTextValue["root"]["children"])}
+      />
+    );
+    expect(html, name).not.toContain("<iframe");
+    expect(html, name).not.toContain("<a");
+    expect(html, name).not.toContain("<figure");
+    expect(html, name).not.toMatch(/script|javascript|data:|example\.net/);
+    // The prose around it is untouched.
+    expect(html, name).toContain("Before after");
+  });
 });
 
 describe("rich-text gallery columns follow the editor", () => {
