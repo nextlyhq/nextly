@@ -4898,6 +4898,11 @@ export class CollectionMutationService extends BaseService {
       /** The batch the document goes live with, which reads definitions once. */
       batch?: GoingLiveRelationsBatch;
       tx: TransactionContext | undefined;
+      /**
+       * The shared part going live with no language: its new rows hold each translated value as
+       * `null`, which its write leaves unset, so a default there fills it (`withNewRowDefaults`).
+       */
+      sharedPartAlone?: boolean;
     },
     merged: Record<string, unknown>
   ): Promise<ValidationIssue[]> {
@@ -4939,6 +4944,8 @@ export class CollectionMutationService extends BaseService {
     > & {
       tx: TransactionContext | undefined;
       batch?: GoingLiveRelationsBatch;
+      /** See `promotedDocumentIssues`. */
+      sharedPartAlone?: boolean;
     },
     merged: Record<string, unknown>
   ): Promise<Record<string, unknown>> {
@@ -4950,6 +4957,12 @@ export class CollectionMutationService extends BaseService {
     const executor = args.tx?.getDrizzle();
     return withNewRowDefaults({
       document: merged,
+      ...(args.sharedPartAlone === true
+        ? {
+            translatedOf: (slug: string) =>
+              fieldGroups.getTranslatedFieldNames(slug, executor),
+          }
+        : {}),
       // Read with the batch's own components, where it goes live with others, and never its
       // many-to-many read. Ids are the same in every language.
       stored: () =>
@@ -10706,6 +10719,7 @@ export class CollectionMutationService extends BaseService {
             reader: args.caller,
             fields: context.fields,
             tx,
+            sharedPartAlone: sharedKeys !== undefined && !args.withLanguage,
           },
           await this.withEveryRelationKey(
             {
