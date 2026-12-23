@@ -1,0 +1,187 @@
+/**
+ * What core services read inside a plugin's own `ctx.db.transaction`.
+ *
+ * Their reads run on the transaction's connection (`runReadsInTransaction`,
+ * as plain reads), so a read sees what the transaction wrote, and a core
+ * write the work makes joins the transaction and goes back with it. A save's
+ * own checks under its row lock still decide: the version a save is judged
+ * by is read under the lock, so another writer's save committed after the
+ * plugin's first read is still found, though a plain read on MySQL answers
+ * from the transaction's snapshot.
+ *
+ * PostgreSQL and MySQL are the evidence: a read through the pool there runs
+ * on another connection, blind to the transaction's writes. SQLite has one
+ * connection, so its leg is the control that the fixture reaches each path.
+ *
+ * @module plugins/__tests__/plugin-transaction-reads.integration.test
+ */
+import { afterEach, describe, expect, it } from "vitest";
+
+import { defineCollection, text } from "../../config";
+import { NextlyError } from "../../errors/nextly-error";
+import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
+import { definePlugin, type PluginContext } from "../plugin-context";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../test-nextly";
+
+const NOTES = "ptr_notes";
+
+let current: TestNextly | undefined;
+afterEach(async () => {
+  await current?.destroy();
+  current = undefined;
+});
+
+/** A site, and the plugin context it started. */
+async function boot(
+  dialect: TestDialect
+): Promise<{ t: TestNextly; ctx: PluginContext }> {
+  let ctx: PluginContext | undefined;
+  current = await createTestNextly({
+    dialect,
+    plugins: [
+      definePlugin({
+        name: "@test/plugin-transaction-reads-through",
+        version: "1.0.0",
+        nextly: ">=0.0.0",
+        init(captured) {
+          ctx = captured;
+        },
+      }),
+    ],
+    collections: [
+      defineCollection({
+        slug: NOTES,
+        access: { create: () => true, read: () => true, update: () => true },
+        fields: [text({ name: "title" })],
+      }),
+    ],
+  });
+  if (!ctx) throw new Error("the plugin never started");
+  return { t: current, ctx };
+}
+
+/** A note, made outside any transaction. */
+async function noteOf(t: TestNextly, title: string): Promise<string> {
+  const made = (await t.nextly.create({
+    collection: NOTES,
+    overrideAccess: true,
+    data: { title },
+  } as never)) as unknown as { item: { id: string | number } };
+  return String(made.item.id);
+}
+
+/** A note's title as it is stored, read outside any transaction. */
+async function storedTitle(t: TestNextly, id: string): Promise<unknown> {
+  const row = (await t.nextly.findByID({
+    collection: NOTES,
+    id,
+    overrideAccess: true,
+  } as never)) as unknown as Record<string, unknown>;
+  return row["title"];
+}
+
+describe.each(getConfiguredTestDialects())(
+  "core-service reads inside a plugin's transaction (integration, %s)",
+  dialect => {
+    it("sees what the transaction wrote", async () => {
+      const { t, ctx } = await boot(dialect);
+      const id = await noteOf(t, "before");
+
+      const seen = await ctx.db.transaction(async () => {
+        await ctx.services.collections.updateEntry(
+          NOTES,
+          id,
+          { title: "written inside" },
+          { as: "system" }
+        );
+        return ctx.services.collections.findEntryById(NOTES, id, {
+          as: "system",
+        });
+      });
+
+      expect((seen as { title?: unknown }).title).toBe("written inside");
+    }, 60_000);
+
+    it("takes a core write back with the transaction when the plugin gives up", async () => {
+      const { t, ctx } = await boot(dialect);
+      const id = await noteOf(t, "before");
+      const givesUp = new Error("the plugin gives up");
+
+      const outcome = await ctx.db
+        .transaction(async () => {
+          await ctx.services.collections.updateEntry(
+            NOTES,
+            id,
+            { title: "undone" },
+            { as: "system" }
+          );
+          throw givesUp;
+        })
+        .then(
+          () => "committed",
+          (error: unknown) => error
+        );
+
+      expect(outcome).toBe(givesUp);
+      expect(await storedTitle(t, id)).toBe("before");
+    }, 60_000);
+
+    // SQLite has one connection, which the plugin's transaction holds: the
+    // other writer would wait for it, so the case needs a second connection.
+    it.skipIf(dialect === "sqlite")(
+      "still refuses a save as stale where another writer committed since the transaction read",
+      async () => {
+        const { t, ctx } = await boot(dialect);
+        const id = await noteOf(t, "before");
+        let opened!: () => void;
+        const isOpen = new Promise<void>(resolve => (opened = resolve));
+        let release!: () => void;
+        const gate = new Promise<void>(resolve => (release = resolve));
+
+        // The plugin reads the note, and saves it at the version it read
+        // once the other writer has committed.
+        const saving = ctx.db
+          .transaction(async () => {
+            const read = (await ctx.services.collections.findEntryById(
+              NOTES,
+              id,
+              { as: "system" }
+            )) as Record<string, unknown>;
+            opened();
+            await gate;
+            return ctx.services.collections.updateEntry(
+              NOTES,
+              id,
+              {
+                title: "mine",
+                [DOCUMENT_VERSION_KEY]: read[DOCUMENT_VERSION_KEY],
+              },
+              { as: "system" }
+            );
+          })
+          .then(
+            () => "saved",
+            (error: unknown) => (NextlyError.is(error) ? error.code : error)
+          );
+        await isOpen;
+        // Outside the plugin's transaction: another connection, committed.
+        await t.nextly.update({
+          collection: NOTES,
+          id,
+          overrideAccess: true,
+          data: { title: "other", _overwrite: true },
+        } as never);
+        release();
+
+        expect(await saving).toBe("STALE_VERSION");
+        expect(await storedTitle(t, id)).toBe("other");
+      },
+      60_000
+    );
+  }
+);

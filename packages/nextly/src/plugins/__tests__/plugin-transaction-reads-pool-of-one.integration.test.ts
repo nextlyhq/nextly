@@ -1,0 +1,241 @@
+/**
+ * Core-service work a plugin does inside its own `ctx.db.transaction`
+ * completes on a pool of ONE connection, the usual serverless setting.
+ *
+ * The plugin's transaction holds the pool's only connection until its work
+ * returns. A core service called inside it (an update, the write check a
+ * plugin asks, a save held as a pending change) reads before it writes: the
+ * entry, the registry, the entry's translations and field groups, the
+ * version. Each read made through the pool would wait for the connection the
+ * transaction holds, until the pool gives up, and fail the work. Inside a
+ * plugin's transaction those reads run on the transaction's own connection
+ * (`runReadsInTransaction`, as plain reads), so the work completes.
+ *
+ * PostgreSQL and MySQL are the evidence: a pool read there waits on the
+ * pool. SQLite has one connection, so every case holds there whatever the
+ * work reads on; its leg is the control that the fixture reaches each path.
+ *
+ * @module plugins/__tests__/plugin-transaction-reads-pool-of-one.integration.test
+ */
+import { afterEach, describe, expect, it } from "vitest";
+
+import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
+import { defineCollection, text } from "../../config";
+import { NextlyError } from "../../errors/nextly-error";
+import { mayWriteEntry } from "../entry-write-access";
+import { definePlugin, type PluginContext } from "../plugin-context";
+import {
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "../test-nextly";
+
+const NOTES = "ptx_notes";
+const HELD = "ptx_held";
+const TRANSLATED = "ptx_translated";
+const EDITOR = "ptx-editor";
+
+/**
+ * The pool size the run was started with, put back after each case: a case
+ * that sets its own must not leave it for the next file in this worker.
+ */
+const CALLERS_POOL_MAX = process.env.DB_POOL_MAX;
+
+let current: TestNextly | undefined;
+afterEach(async () => {
+  const instance = current;
+  current = undefined;
+  if (CALLERS_POOL_MAX === undefined) delete process.env.DB_POOL_MAX;
+  else process.env.DB_POOL_MAX = CALLERS_POOL_MAX;
+  if (!instance) return;
+  // Bounded: work a failed case left waiting on the pool must not hold the
+  // file, and a teardown that runs out the bound fails the case.
+  await within(instance.destroy(), 15_000);
+});
+
+/**
+ * `work`, or a rejection once `ms` pass: on a pool of one, a read that waits
+ * for a second connection never settles, and the case fails rather than hangs.
+ */
+function within<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`did not settle within ${ms} ms`)),
+      ms
+    );
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+/** A site on a pool of one connection, and the plugin context it started. */
+async function boot(
+  dialect: TestDialect
+): Promise<{ t: TestNextly; ctx: PluginContext }> {
+  // One connection: the plugin's transaction holds it, so a read that asks
+  // the pool from inside waits for ever. Read at boot.
+  process.env.DB_POOL_MAX = "1";
+  let ctx: PluginContext | undefined;
+  current = await createTestNextly({
+    dialect,
+    localization: { locales: ["en", "fr"], defaultLocale: "en" },
+    plugins: [
+      definePlugin({
+        name: "@test/plugin-transaction-reads",
+        version: "1.0.0",
+        nextly: ">=0.0.0",
+        init(captured) {
+          ctx = captured;
+        },
+      }),
+    ],
+    collections: [
+      defineCollection({
+        slug: NOTES,
+        access: { create: () => true, read: () => true, update: () => true },
+        fields: [text({ name: "title" })],
+      }),
+      // Drafts beside a published copy: a published entry's save is held.
+      defineCollection({
+        slug: HELD,
+        status: true,
+        versions: { drafts: true },
+        access: { create: () => true, read: () => true, update: () => true },
+        fields: [text({ name: "title" })],
+      }),
+      // Translated, with one value every language shares.
+      defineCollection({
+        slug: TRANSLATED,
+        status: true,
+        versions: { drafts: true },
+        localized: true,
+        access: { create: () => true, read: () => true, update: () => true },
+        fields: [
+          text({ name: "title", localized: true }),
+          text({ name: "credit", localized: false }),
+        ],
+      }),
+    ],
+  });
+  if (!ctx) throw new Error("the plugin never started");
+  return { t: current, ctx };
+}
+
+/** An entry of `collection`, made outside any transaction. */
+async function entryOf(
+  t: TestNextly,
+  collection: string,
+  data: Record<string, unknown>
+): Promise<string> {
+  const made = (await t.nextly.create({
+    collection,
+    overrideAccess: true,
+    data,
+  } as never)) as unknown as { item: { id: string | number } };
+  return String(made.item.id);
+}
+
+describe.each(getConfiguredTestDialects())(
+  "core-service work inside a plugin's transaction (integration, %s)",
+  dialect => {
+    it("completes an update on a pool of one connection, and reads back what it wrote", async () => {
+      const { t, ctx } = await boot(dialect);
+      const id = await entryOf(t, NOTES, { title: "before" });
+
+      const seen = await within(
+        ctx.db.transaction(async () => {
+          await ctx.services.collections.updateEntry(
+            NOTES,
+            id,
+            { title: "after" },
+            { as: "system" }
+          );
+          return ctx.services.collections.findEntryById(NOTES, id, {
+            as: "system",
+          });
+        }),
+        20_000
+      );
+
+      expect((seen as { title?: unknown }).title).toBe("after");
+    }, 60_000);
+
+    it("completes the write check a plugin asks on a pool of one connection", async () => {
+      const { t, ctx } = await boot(dialect);
+      const id = await entryOf(t, NOTES, { title: "before" });
+      await userWhoMay(t, EDITOR, "update", [NOTES]);
+
+      const may = await within(
+        ctx.db.transaction(() =>
+          mayWriteEntry(
+            { user: { id: EDITOR } },
+            { collection: NOTES, id, fields: ["title"], data: { title: "x" } }
+          )
+        ),
+        20_000
+      );
+
+      expect(may).toBe(true);
+    }, 60_000);
+
+    it("completes a save held as a published entry's draft on a pool of one connection", async () => {
+      const { t, ctx } = await boot(dialect);
+      const id = await entryOf(t, HELD, {
+        title: "live",
+        status: "published",
+      });
+
+      await within(
+        ctx.db.transaction(() =>
+          ctx.services.collections.updateEntry(
+            HELD,
+            id,
+            { title: "pending" },
+            { as: "system" }
+          )
+        ),
+        20_000
+      );
+
+      const live = (await t.nextly.findByID({
+        collection: HELD,
+        id,
+        overrideAccess: true,
+      } as never)) as unknown as Record<string, unknown>;
+      expect(live["title"]).toBe("live");
+    }, 60_000);
+
+    it("completes a save of a language not yet live, of a value every language shares, on a pool of one connection", async () => {
+      const { t, ctx } = await boot(dialect);
+      // Published in English alone; French is not live yet.
+      const id = await entryOf(t, TRANSLATED, {
+        title: "english",
+        credit: "shared",
+        status: "published",
+      });
+
+      // What the save does with the shared value is its own rule, judged
+      // elsewhere: here it has to answer, either way, rather than wait.
+      const answered = await within(
+        ctx.db
+          .transaction(() =>
+            ctx.services.collections.updateEntry(
+              TRANSLATED,
+              id,
+              { title: "français", credit: "partagé" },
+              { as: "system", locale: "fr" }
+            )
+          )
+          .then(
+            () => "saved",
+            (error: unknown) =>
+              NextlyError.is(error) ? `refused ${error.code}` : error
+          ),
+        20_000
+      );
+
+      expect(["saved", "refused CONFLICT"]).toContain(answered);
+    }, 60_000);
+  }
+);
