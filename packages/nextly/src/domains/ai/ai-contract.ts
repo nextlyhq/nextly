@@ -175,7 +175,10 @@ export const AI_RUN_TARGET_FIELD_MAX = 200;
  * value, while a hook that normalises a value (trims it, say) leaves one of
  * its own, so a leaf the proposal changed that comes back unchanged is
  * judged refused. Compared at every depth: an object's keys, and a list's
- * rows matched by their `id` (by position where a row has none).
+ * rows matched by their `id` (by position where a row has none); and at
+ * every container, as a whole, so a container the proposal changes (a key
+ * or a row removed, or cleared) that comes back exactly as it was is judged
+ * refused too.
  *
  * A normalisation that lands exactly on the previous value is judged the
  * same way, and refused though it changed nothing: the safe reading where
@@ -189,6 +192,14 @@ export function savedKeptBack(
   previous: unknown,
   stored: unknown
 ): boolean {
+  const container = Array.isArray(proposed) || isPlainRecord(proposed);
+  if (
+    container &&
+    !sameValue(proposed, previous) &&
+    sameValue(stored, previous)
+  ) {
+    return true;
+  }
   if (Array.isArray(proposed)) {
     const before = Array.isArray(previous) ? previous : [];
     const after = Array.isArray(stored) ? stored : [];
@@ -228,13 +239,30 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/** Whether two leaves hold the same value, none and null alike. */
+/**
+ * Whether two values are the same, none and null alike, at every depth:
+ * lists row by row, objects key by key whatever their order.
+ */
 function sameValue(left: unknown, right: unknown): boolean {
   const a = left ?? null;
   const b = right ?? null;
   if (a === b) return true;
-  if (typeof a !== "object" || typeof b !== "object") return false;
-  return JSON.stringify(a) === JSON.stringify(b);
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((row, index) => sameValue(row, b[index]))
+    );
+  }
+  if (isPlainRecord(a) && isPlainRecord(b)) {
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    return [...keys].every(key => sameValue(a[key], b[key]));
+  }
+  if (a instanceof Date && b instanceof Date) {
+    return a.getTime() === b.getTime();
+  }
+  return false;
 }
 
 /** @experimental An agent acting for the person, recorded with the run. */

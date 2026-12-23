@@ -211,6 +211,12 @@ const guardFlip = { armed: false, closed: false };
  */
 const screenRewrite = { armed: false };
 
+/**
+ * While armed, the next save of `aid_parts` has a `beforeUpdate` hook add
+ * `blocked: true` to its `settings`, a value that field's rule refuses.
+ */
+const settingsRewrite = { armed: false };
+
 /** Drafts, and field groups whose parts have edit rules, and ones whose parts don't. */
 const PARTS = defineCollection({
   slug: "aid_parts",
@@ -225,6 +231,15 @@ const PARTS = defineCollection({
       access: {
         update: ({ data }: { data?: Record<string, unknown> }) =>
           data?.["screened"] !== "blocked",
+      },
+    }),
+    // JSON, refused only for a value holding `blocked: true`.
+    json({
+      name: "settings",
+      access: {
+        update: ({ data }: { data?: Record<string, unknown> }) =>
+          (data?.["settings"] as { blocked?: unknown } | undefined)?.blocked !==
+          true,
       },
     }),
     // Open until the stub plugin's `beforeUpdate` hook closes it, mid-save.
@@ -382,6 +397,17 @@ function stubAI() {
         if (screenRewrite.armed) {
           screenRewrite.armed = false;
           return { ...data, screened: "blocked" };
+        }
+        if (settingsRewrite.armed) {
+          settingsRewrite.armed = false;
+          const settings = data?.["settings"];
+          return {
+            ...data,
+            settings: {
+              ...(typeof settings === "object" ? settings : {}),
+              blocked: true,
+            },
+          };
         }
         return data;
       });
@@ -821,6 +847,41 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         );
         expect(saved).toHaveProperty("saved");
         expect((await read("aid_parts", id, true))["screened"]).toBe("allowed");
+      });
+
+      it("undoes a draft save clearing a JSON value a hook made refusable, the whole of it kept as it was", async () => {
+        const made = (await t.nextly.create({
+          overrideAccess: true,
+          collection: "aid_parts",
+          data: {
+            title: "t",
+            alt: "before",
+            settings: { keep: "me" },
+            status: "published",
+          },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        settingsRewrite.armed = true;
+        let outcome: Outcome;
+        try {
+          // `{}` passes the rule before the save; the hook adds
+          // `blocked: true`, which the save's own field rules refuse.
+          outcome = await runAs("editor", "aid_parts", id, request =>
+            writerOf(request).save({ settings: {}, alt: "new alt" })
+          );
+        } finally {
+          settingsRewrite.armed = false;
+        }
+        expect(outcome).toEqual({ refused: "FORBIDDEN" });
+        const draft = await read("aid_parts", id, true);
+        expect(draft["settings"]).toEqual({ keep: "me" });
+        expect(draft["alt"]).toBe("before");
+        // The control: the same clearing, with no hook adding to it, saves.
+        const saved = await runAs("editor", "aid_parts", id, request =>
+          writerOf(request).save({ settings: {} })
+        );
+        expect(saved).toHaveProperty("saved");
+        expect((await read("aid_parts", id, true))["settings"]).toEqual({});
       });
 
       it("refuses a draft save when there is no transaction to hold it, and writes nothing", async () => {
