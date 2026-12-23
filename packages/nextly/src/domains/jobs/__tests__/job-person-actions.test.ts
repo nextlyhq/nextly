@@ -332,7 +332,23 @@ describe("Retry now, on a Stuck job", () => {
     expect(updateCount).not.toHaveBeenCalled();
   });
 
-  it("changes nothing for a Stuck job already due", async () => {
+  it("still writes for a Stuck job its slow schedule already made due, so a failure of that try is reported", async () => {
+    // Due an hour ago and reported: the person's ask must clear the record
+    // of the report, or a failure of the try they asked for stays silent.
+    // On a scheduler that calls the jobs route rarely, a Stuck job is due
+    // for most of each hour, so this is the usual case, not a corner.
+    const { deps, updateCount } = stuck({
+      nextAttemptAt: new Date(NOW.getTime() - HOUR),
+      alertedFingerprint: "0123456789abcdef",
+      alertedAt: new Date(NOW.getTime() - 2 * HOUR),
+    });
+    await expect(retryJob(deps, call)).rejects.toMatchObject({
+      publicData: { reason: "changed" },
+    });
+    expect(updateCount).toHaveBeenCalled();
+  });
+
+  it("changes nothing for a Stuck job already due with nothing on record as reported (a repeat)", async () => {
     const { deps, updateCount } = stuck({ nextAttemptAt: null });
     const answer = await retryJob(deps, call);
     expect(answer.message).toBe(

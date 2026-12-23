@@ -287,6 +287,39 @@ describe.each(getConfiguredTestDialects())(
       expect(listed.filter(report => report.open)).toHaveLength(1);
     });
 
+    it("reports a failure after Retry now even when its hourly try was already due", async () => {
+      const t = await boot(dialect);
+      const failure = { error: "Not found." };
+      const stuck = await makeStuck(t, failure);
+      // Its hourly try came due at +80 minutes and no pass has run since, as
+      // on a scheduler that calls the jobs route rarely.
+      expect(stuck.nextAttemptAt?.getTime()).toBe(
+        START.getTime() + 80 * MINUTE
+      );
+
+      const deps = {
+        ...installedJobPersonActionDeps(),
+        now: () => new Date(START.getTime() + 85 * MINUTE),
+      };
+      const answer = await retryJob(deps, {
+        id: stuck.id,
+        caller: null,
+        actor: undefined,
+      });
+      expect(answer.job.alertedFingerprint).toBeNull();
+
+      // The same error: reported because the person asked for this try.
+      await passAt(
+        t,
+        instance(failure),
+        new Date(START.getTime() + 86 * MINUTE)
+      );
+      expect((await onlyRow(t)).attemptCount).toBe(6);
+      const listed = await reports(t, stuck.id);
+      expect(listed).toHaveLength(2);
+      expect(listed.filter(report => report.open)).toHaveLength(1);
+    });
+
     it("refuses Retry now while a runner is trying it, and lands once it is free", async () => {
       const t = await boot(dialect);
       const failure = { error: "Not found." };
