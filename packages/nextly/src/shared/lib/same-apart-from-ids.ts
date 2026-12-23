@@ -16,6 +16,7 @@ import { declaresOwnId } from "../../collections/fields/repeater-row-identity";
 import { normalizeRelationshipValue } from "../../domains/collections/services/collection-utils";
 
 import { deepEqual } from "./deep-equal";
+import { fieldNamesWithReadRules } from "./field-level-registry";
 
 /** The field shape this reads: a name, a type, and the fields it holds. */
 interface RowField {
@@ -41,12 +42,15 @@ export type InstanceFieldsOf = (
 /** How a value is copied for comparison: the instance schemas it can read. */
 interface Copying {
   readonly instanceFields: InstanceFieldsOf | undefined;
+  /** The fields a rule may hide from some writer, by name (`fieldNamesWithReadRules`). */
+  readonly hidden: ReadonlySet<string>;
 }
 
 /**
  * Whether a sent row holds what the stored one does, once the system's row
  * ids are set aside, and only in what the sent row carries (`asSentHoldsIt`).
- * Given `fields`, a field whose rules name `read` is left out on both sides. `fields` are the row's own fields; without them the
+ * A field whose rules name `read`, here or anywhere (`fieldNamesWithReadRules`), is left out on
+ * both sides, so the answer never turns on a value some writer may not read. `fields` are the row's own fields; without them the
  * row's own `id` and the `id` of every row of a list it holds, at any depth,
  * are set aside, as the pairing of rows reads ids (`rowId`), for a row or an
  * instance whose fields are not known. `instanceFields` opens inline field-group instances, so the row ids
@@ -59,7 +63,10 @@ export function sameApartFromIds(
   fields?: readonly RowField[],
   instanceFields?: InstanceFieldsOf
 ): boolean {
-  const copying: Copying = { instanceFields };
+  const copying: Copying = {
+    instanceFields,
+    hidden: fieldNamesWithReadRules(),
+  };
   const sentCopy = withoutRowIds(sent, fields, copying);
   return deepEqual(
     sentCopy,
@@ -132,21 +139,27 @@ function copyLevel(
   const out = Object.create(null) as Record<string, unknown>;
   for (const [key, held] of Object.entries(level)) {
     if (held === undefined || (dropId && key === "id")) continue;
-    // An instant as the text it is stored and read as, so a row read back holds the same value.
-    const child = held instanceof Date ? held.toISOString() : held;
     const field = named?.get(key);
     // A field a rule may hide from its writer is never compared, on either side: whether a row
     // is a stored one must not turn on a value its writer may not read, or the answer would tell
     // them that value.
-    if (field?.access?.read !== undefined) continue;
-    out[key] =
-      field !== undefined
-        ? copyHeld(child, field, copying)
-        : fields === undefined
-          ? withoutListRowIds(child, copying)
-          : child;
+    if (field?.access?.read !== undefined || copying.hidden.has(key)) continue;
+    out[key] = copyValue(held, field, fields === undefined, copying);
   }
   return out;
+}
+
+/** One value of a level copied for comparison: by its field, or as no schema describes it. */
+function copyValue(
+  held: unknown,
+  field: RowField | undefined,
+  schemaless: boolean,
+  copying: Copying
+): unknown {
+  // An instant as the text it is stored and read as, so a row read back holds the same value.
+  const value = held instanceof Date ? held.toISOString() : held;
+  if (field !== undefined) return copyHeld(value, field, copying);
+  return schemaless ? withoutListRowIds(value, copying) : value;
 }
 
 /**
