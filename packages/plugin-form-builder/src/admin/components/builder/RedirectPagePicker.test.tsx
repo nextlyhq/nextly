@@ -55,7 +55,9 @@ let recoverable: Record<string, unknown> | undefined;
 function serve(
   rows: Record<string, unknown>[],
   useAsTitle?: string,
-  localized?: boolean
+  localized?: boolean,
+  /** The collection's fields as the endpoint answers them, where a case gives its own. */
+  declared?: unknown[]
 ) {
   requested = [];
   vi.stubGlobal(
@@ -84,14 +86,16 @@ function serve(
           ...(localized === undefined ? {} : { localized }),
           // The collection's own fields, as the endpoint returns them: the
           // configured title and whatever its rows carry.
-          fields: [
-            ...new Set([
-              ...(useAsTitle ? [useAsTitle] : []),
-              ...rows.flatMap(row => Object.keys(row)),
-            ]),
-          ]
-            .filter(name => name !== "id")
-            .map(name => ({ name, type: "text" })),
+          fields:
+            declared ??
+            [
+              ...new Set([
+                ...(useAsTitle ? [useAsTitle] : []),
+                ...rows.flatMap(row => Object.keys(row)),
+              ]),
+            ]
+              .filter(name => name !== "id")
+              .map(name => ({ name, type: "text" })),
         }),
       };
     })
@@ -175,6 +179,32 @@ describe("the configured title field reaches the request and the label", () => {
       "status",
       "title",
     ]);
+  });
+
+  it("asks for a label field the collection keeps inside a group with no name", async () => {
+    // The shape the endpoint answers with: a layout row holding `name`, which
+    // stores it where the row sits. A picker reading only the top level would
+    // drop `name` from the request and label the page by its slug or id.
+    serve([{ id: "p1", name: "About us" }], undefined, undefined, [
+      {
+        type: "row",
+        fields: [{ name: "name", label: "Name", type: "text", required: true }],
+      },
+      { name: "body", label: "Body", type: "richText" },
+    ]);
+    render(
+      <RedirectPagePicker
+        collections={["pages"]}
+        value={undefined}
+        onChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(entriesRequest()).toBeDefined());
+    expect(projection(entriesRequest()!)).toMatchObject({ name: true });
+    expect(projection(entriesRequest()!)).not.toHaveProperty("label");
+    await userEvent.click(await screen.findByLabelText("Redirect page"));
+    expect(await screen.findByText("About us")).toBeInTheDocument();
   });
 
   it("labels a document by its configured field, not by its id", async () => {
