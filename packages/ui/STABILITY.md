@@ -83,7 +83,7 @@ the published type advertised less than the component actually promised.
 ## Experimental surface (`@experimental`)
 
 Everything else the barrel exports, including: `Accordion`, `Alert`, `AlertDialog`,
-`Avatar`, `Card`, `Collapsible`, `Command`, `ContextMenu` and its family, `Popover`,
+`Avatar`, `Card`, `Collapsible`, `Command`, `ContextMenu` and its family, `Popover`, `DismissableLayer`,
 `Progress`, `ResizablePanelGroup`/`ResizablePanel`/`ResizableHandle`, `Separator`,
 `Skeleton`, `Slider`, `Spinner`, `Table` and its family, `IconField`, `IconPicker`, `IconGlyph`, `TableSearch`, `TableSkeleton`,
 `TreeView` and its `TREE_INDENT_PX`, the table state components, the layout primitives (`Stack`, `Grid`, `Stat`,
