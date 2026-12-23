@@ -20,6 +20,11 @@ type Props = {
   kind: BuilderKind;
   readOnly?: boolean;
   /**
+   * Whether Unique stays changeable while `readOnly` holds the rest: a collection's built-in title,
+   * whose Unique alone is the person's to set. Translatable stays as `readOnly` says.
+   */
+  uniqueChangeable?: boolean;
+  /**
    * PR E3: when true, the `unique` switch is disabled with an
    * explanatory tooltip. Computed page-side via
    * isInsideRepeatingAncestor(fieldId, allFields). Repeater rows and
@@ -47,6 +52,7 @@ export function AdvancedTab({
   field,
   kind,
   readOnly = false,
+  uniqueChangeable = false,
   isInsideRepeatingAncestor = false,
   onChange,
 }: Props): JSX.Element {
@@ -56,7 +62,11 @@ export function AdvancedTab({
 
   // A collection's slug is unique through its table's own index: shown on, and not switchable.
   const alwaysUnique = isAlwaysUniqueBuiltIn(field, kind === "collection");
-  const uniqueDisabled = readOnly || isInsideRepeatingAncestor || alwaysUnique;
+  // Read-only holds Unique too, except where the field's Unique is the one setting left to change.
+  const uniqueDisabled =
+    (readOnly && !uniqueChangeable) ||
+    isInsideRepeatingAncestor ||
+    alwaysUnique;
   // A component/field-group REFERENCE field produces no column and stores no
   // value, so localizing it is structurally unbacked: the flag would save and
   // change nothing, which reads as the Apply button being broken. What the

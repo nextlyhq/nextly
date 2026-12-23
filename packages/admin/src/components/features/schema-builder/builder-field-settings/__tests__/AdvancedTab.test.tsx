@@ -27,6 +27,7 @@ function Controlled(props: {
   initial: BuilderField;
   kind?: BuilderKind;
   readOnly?: boolean;
+  uniqueChangeable?: boolean;
   onChange?: (next: BuilderField) => void;
 }) {
   const [field, setField] = useState<BuilderField>(props.initial);
@@ -35,6 +36,7 @@ function Controlled(props: {
       field={field}
       kind={props.kind ?? "collection"}
       readOnly={props.readOnly}
+      uniqueChangeable={props.uniqueChangeable}
       onChange={next => {
         setField(next);
         props.onChange?.(next);
@@ -83,6 +85,41 @@ describe("FieldEditorSheet — AdvancedTab", () => {
     const titleSwitch = screen.getByRole("switch", { name: /^unique$/i });
     expect(titleSwitch).not.toBeChecked();
     expect(titleSwitch).not.toBeDisabled();
+  });
+
+  // A read-only field whose Unique is still the person's (a collection's built-in title): Unique
+  // alone changes, and Translatable stays held with the rest.
+  it("leaves Unique changeable on a read-only field only where it is said to be", async () => {
+    const user = userEvent.setup();
+    const onChange = vi.fn();
+    const { unmount } = render(
+      <Controlled initial={f} readOnly uniqueChangeable onChange={onChange} />
+    );
+    expect(
+      screen.getByRole("switch", { name: /^translatable$/i })
+    ).toBeDisabled();
+    await user.click(screen.getByRole("switch", { name: /^unique$/i }));
+    expect((onChange.mock.lastCall?.[0] as BuilderField).advanced?.unique).toBe(
+      true
+    );
+    unmount();
+
+    render(<Controlled initial={f} readOnly />);
+    expect(screen.getByRole("switch", { name: /^unique$/i })).toBeDisabled();
+  });
+
+  it("keeps the slug always unique even where Unique is said to be changeable", () => {
+    const slug: BuilderField = {
+      ...f,
+      id: "system_slug",
+      name: "slug",
+      label: "Slug",
+      isSystem: true,
+    };
+    render(<Controlled initial={slug} readOnly uniqueChangeable />);
+    const sw = screen.getByRole("switch", { name: /^unique$/i });
+    expect(sw).toBeChecked();
+    expect(sw).toBeDisabled();
   });
 
   it("leaves a Single's slug and a field group's own slug switchable", () => {

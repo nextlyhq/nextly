@@ -1,7 +1,8 @@
 // Why: PR D collapses the 2-row "Built in" group into a single
 // horizontal row labeled "System Fields" containing all 5 reserved
-// names (title, slug, id, createdAt, updatedAt). Fully locked: no
-// click handlers, no per-row badges, no editor opens.
+// names (title, slug, id, createdAt, updatedAt). The entity's built-in
+// fields (title, slug) are buttons that open their settings, as an outline
+// row does; the internal names have none to open and stay plain labels.
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
@@ -33,6 +34,8 @@ describe("SystemFieldsRow", () => {
       <SystemFieldsRow
         systemFields={[titleField, slugField]}
         onSetVisible={vi.fn()}
+        onSelect={vi.fn()}
+        selectedId={null}
       />
     );
     expect(screen.getByText("title")).toBeInTheDocument();
@@ -47,6 +50,8 @@ describe("SystemFieldsRow", () => {
       <SystemFieldsRow
         systemFields={[titleField, slugField]}
         onSetVisible={vi.fn()}
+        onSelect={vi.fn()}
+        selectedId={null}
       />
     );
     expect(screen.getByText(/^System fields$/)).toBeInTheDocument();
@@ -57,6 +62,8 @@ describe("SystemFieldsRow", () => {
       <SystemFieldsRow
         systemFields={[titleField, slugField]}
         onSetVisible={vi.fn()}
+        onSelect={vi.fn()}
+        selectedId={null}
       />
     );
     // jsdom lays nothing out, so this reads the classes that size and colour.
@@ -74,21 +81,71 @@ describe("SystemFieldsRow", () => {
       <SystemFieldsRow
         systemFields={[titleField, slugField]}
         onSetVisible={vi.fn()}
+        onSelect={vi.fn()}
+        selectedId={null}
       />
     );
     expect(screen.getByRole("button", { name: /^hide$/i })).toBeInTheDocument();
   });
 
-  it("renders no per-row buttons -- the system fields are inert", () => {
+  // The outline does not draw the built-in fields, so their chips are the way to their settings:
+  // real buttons, reached by Tab, opening the field as selecting a row does.
+  it("opens a built-in field's settings from its chip, by click and by keyboard", async () => {
+    const user = userEvent.setup();
+    const onSelect = vi.fn();
     render(
       <SystemFieldsRow
         systemFields={[titleField, slugField]}
         onSetVisible={vi.fn()}
+        onSelect={onSelect}
+        selectedId={null}
       />
     );
-    expect(screen.queryByRole("button", { name: /^title$/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^slug$/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /^id$/i })).toBeNull();
+    const title = screen.getByRole("button", {
+      name: "Open settings for title",
+    });
+    expect(title).toHaveAttribute("type", "button");
+    expect(title).toHaveTextContent("title");
+    await user.click(title);
+    expect(onSelect).toHaveBeenLastCalledWith("system_title");
+
+    screen.getByRole("button", { name: "Open settings for slug" }).focus();
+    await user.keyboard("{Enter}");
+    expect(onSelect).toHaveBeenLastCalledWith("system_slug");
+    expect(onSelect).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves the internal names as plain labels, with nothing to open", () => {
+    render(
+      <SystemFieldsRow
+        systemFields={[titleField, slugField]}
+        onSetVisible={vi.fn()}
+        onSelect={vi.fn()}
+        selectedId={null}
+      />
+    );
+    // Hide and the two built-in fields' chips are the row's only buttons.
+    expect(screen.getAllByRole("button")).toHaveLength(3);
+    for (const internal of ["id", "createdAt", "updatedAt"]) {
+      expect(screen.getByText(internal).closest("button")).toBeNull();
+    }
+  });
+
+  it("shows the chip of the field whose settings are open as selected", () => {
+    render(
+      <SystemFieldsRow
+        systemFields={[titleField, slugField]}
+        onSetVisible={vi.fn()}
+        onSelect={vi.fn()}
+        selectedId="system_slug"
+      />
+    );
+    expect(
+      screen.getByRole("button", { name: "Open settings for slug" })
+    ).toHaveAttribute("data-selected", "true");
+    expect(
+      screen.getByRole("button", { name: "Open settings for title" })
+    ).not.toHaveAttribute("data-selected");
   });
 
   it("invokes onSetVisible(false) when the Hide button is clicked", async () => {
@@ -98,6 +155,8 @@ describe("SystemFieldsRow", () => {
       <SystemFieldsRow
         systemFields={[titleField, slugField]}
         onSetVisible={onSetVisible}
+        onSelect={vi.fn()}
+        selectedId={null}
       />
     );
     await user.click(screen.getByRole("button", { name: /^hide$/i }));
@@ -112,6 +171,8 @@ describe("SystemFieldsRow", () => {
       <SystemFieldsRow
         systemFields={[titleField, slugField]}
         onSetVisible={vi.fn()}
+        onSelect={vi.fn()}
+        selectedId={null}
       />
     );
     await user.click(screen.getByRole("button", { name: /^hide$/i }));

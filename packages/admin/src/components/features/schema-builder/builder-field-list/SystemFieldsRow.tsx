@@ -15,11 +15,18 @@
 // All 5 names always render together (PR G dropped the partial "show
 // 3 internals only" state). When the user wants the box back, they
 // re-enable it from the Settings modal.
+//
+// The entity's built-in fields (`systemFields`: a title and a slug) are
+// buttons that open their settings, as a row of the outline does, since the
+// outline does not draw them: shown read-only there, except a collection
+// title's Unique. The internal names (id, createdAt, updatedAt) have no
+// settings to open, so they stay plain labels.
 
 import type { JSX } from "react";
 
 import { useFieldTypeLabel } from "@admin/lib/builder/field-type-label";
 import { rememberPreference } from "@admin/lib/device-memory/device-memory";
+import { cn } from "@admin/lib/utils";
 
 import type { BuilderField } from "../types";
 
@@ -30,11 +37,17 @@ type Props = {
   /** The system fields actually present in builder.fields (typically title + slug). */
   systemFields: readonly BuilderField[];
   onSetVisible: (next: boolean) => void;
+  /** Open a built-in field's settings, as selecting an outline row does. */
+  onSelect: (fieldId: string) => void;
+  /** The field whose settings are open, if any: its chip is shown selected. */
+  selectedId: string | null;
 };
 
 export function SystemFieldsRow({
   systemFields,
   onSetVisible,
+  onSelect,
+  selectedId,
 }: Props): JSX.Element {
   const handleHide = () => {
     onSetVisible(false);
@@ -70,10 +83,15 @@ export function SystemFieldsRow({
 
         <div className="flex flex-wrap gap-1.5 pr-12">
           {systemFields.map(f => (
-            <SystemChip key={f.id} name={f.name} type={f.type} />
+            <BuiltInFieldChip
+              key={f.id}
+              field={f}
+              selected={f.id === selectedId}
+              onSelect={onSelect}
+            />
           ))}
           {INTERNAL_NAMES.map(n => (
-            <SystemChip key={n} name={n} type="" />
+            <SystemChip key={n} name={n} />
           ))}
         </div>
       </div>
@@ -81,20 +99,67 @@ export function SystemFieldsRow({
   );
 }
 
-function SystemChip({ name, type }: { name: string; type: string }) {
-  // The chip names the type by its plain name, as the picker does; the
-  // internal names (no type) show the name alone.
+/** What every chip looks like, a label or a button. */
+const CHIP_CLASS =
+  "inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-dashed border-border bg-muted/30 text-xs text-muted-foreground";
+
+/** A chip's text: the name, then the type by its plain name, as the picker names it. */
+function ChipText({ name, type }: { name: string; type: string }) {
   const typeLabel = useFieldTypeLabel()(type);
   return (
-    <div
-      data-row-id={`system-${name}`}
-      // Why: cursor-default + no onClick so the chip reads as
-      // informational, not actionable.
-      className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md border border-dashed border-border bg-muted/30 text-xs text-muted-foreground cursor-default"
-    >
+    <>
       <span className="font-medium">{name}</span>
       {/* At the chip's own text colour: dimmed further it read below 4.5:1. */}
       {type && <span>{typeLabel}</span>}
+    </>
+  );
+}
+
+/** An internal name: no settings to open, so a plain label, not a control, and no type shown. */
+function SystemChip({ name }: { name: string }) {
+  return (
+    <div
+      data-row-id={`system-${name}`}
+      className={cn(CHIP_CLASS, "cursor-default")}
+    >
+      <ChipText name={name} type="" />
     </div>
+  );
+}
+
+/**
+ * A built-in field: a button that opens its settings, keyboard reachable with the focus ring the
+ * outline's rows show, and shown selected, as a selected row is, while its settings are open.
+ */
+function BuiltInFieldChip({
+  field,
+  selected,
+  onSelect,
+}: {
+  field: BuilderField;
+  selected: boolean;
+  onSelect: (fieldId: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-row-id={`system-${field.name}`}
+      // What the settings drawer focuses as it closes (`focusFieldRow`).
+      data-field-id={field.id}
+      data-selected={selected ? "true" : undefined}
+      // Named by the field's name, the text the chip shows, so a spoken command finds it.
+      aria-label={`Open settings for ${field.name}`}
+      onClick={() => onSelect(field.id)}
+      // At least 24px tall, the smallest pointer target the admin draws.
+      className={cn(
+        CHIP_CLASS,
+        "min-h-6 cursor-pointer hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        selected
+          ? "bg-info-surface text-foreground ring-1 ring-inset ring-info-solid"
+          : "hover:bg-accent/50"
+      )}
+    >
+      <ChipText name={field.name} type={field.type} />
+    </button>
   );
 }
