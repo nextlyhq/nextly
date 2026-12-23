@@ -162,7 +162,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
         : undefined,
     });
   }
-  const { kept, permitted, sent } = await keepDeniedAtStored({
+  const { kept, permitted, restoredRows } = await keepDeniedAtStored({
     update: params.data,
     stored: params.stored,
     applyRules: async document => {
@@ -190,7 +190,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   const { paths: storedPaths, values: storedValues } = storedProvenance(
     kept,
     permitted,
-    sent
+    restoredRows
   );
   // In place: the caller holds this object, and so may what it was handed to.
   for (const key of Object.keys(params.data)) delete params.data[key];

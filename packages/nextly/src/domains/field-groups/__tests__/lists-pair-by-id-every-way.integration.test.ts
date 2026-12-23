@@ -331,9 +331,34 @@ describeEachDialect("lists pair by id", dialect => {
         expect(after.badges).toEqual(before);
       });
 
-      it("judges a row added beside rows whose protected own ids the rules strip: a fraction is refused", async () => {
-        // The rules strip every row's own `id`; the rows as sent still say which row is the
-        // writer's new one, so its fraction is theirs and judged, not taken for a stored value.
+      // The rules strip every row's own `id`; the rows the restoration put back are its own, and
+      // every other row is the writer's, so a new row's fraction is theirs and judged, however it
+      // names itself: without an id, under a new id of its own, or repeating a stored one.
+      it.each([
+        ["without an id", { quantity: 2.5 }],
+        ["under an id of its own", { id: "c", quantity: 2.5 }],
+        ["repeating a stored id", { id: "a", quantity: 2.5 }],
+      ])(
+        "judges a row added %s beside rows whose protected own ids the rules strip: a fraction is refused",
+        async (_, added) => {
+          const path = await made(entity, {
+            codes: [
+              { id: "a", quantity: 1 },
+              { id: "b", quantity: 1 },
+            ],
+          });
+          const writer = await documentRequests(t, WRITER);
+          const answer = await writer.save(path, "en", {
+            title: "two",
+            codes: [{ id: "a", quantity: 1 }, added],
+            status: "published",
+          });
+          expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+          expect(JSON.stringify(answer.json)).toContain("whole number");
+        }
+      );
+
+      it("holds a row added under an id of its own beside rows whose protected own ids the rules strip", async () => {
         const path = await made(entity, {
           codes: [
             { id: "a", quantity: 1 },
@@ -341,13 +366,17 @@ describeEachDialect("lists pair by id", dialect => {
           ],
         });
         const writer = await documentRequests(t, WRITER);
-        const answer = await writer.save(path, "en", {
-          title: "two",
-          codes: [{ id: "a", quantity: 1 }, { quantity: 2.5 }],
-          status: "published",
-        });
-        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
-        expect(JSON.stringify(answer.json)).toContain("whole number");
+        await writer.ok(
+          writer.save(path, "en", {
+            title: "two",
+            codes: [
+              { id: "a", quantity: 1 },
+              { id: "c", quantity: 2 },
+            ],
+          })
+        );
+        const held = (await writer.read(path, "en", "&draft=1")).codes as Doc[];
+        expect(held.map(row => row.quantity)).toContain(2);
       });
 
       it("refuses a field group's own list resent without ids beside a protected stored instance", async () => {
