@@ -80,7 +80,7 @@ import {
   type SystemRunTarget,
 } from "../audit/system-run";
 
-import { nextAttempt } from "./job-backoff";
+import { keepTryingAt, nextAttempt } from "./job-backoff";
 import { createJobContentApi } from "./job-content-api";
 import {
   jobFailureAlerts,
@@ -89,8 +89,13 @@ import {
   type JobFailureAlerts,
 } from "./job-failed-notice";
 import { wasRetried } from "./job-person-action-record";
-import { DEFAULT_MAX_ATTEMPTS, type JobRegistry } from "./job-registry";
+import {
+  retryPolicyOf,
+  type JobRegistry,
+  type ResolvedJobRetryPolicy,
+} from "./job-registry";
 import { openJobRun, type JobRunEnd } from "./job-run-row";
+import { jobErrorFingerprint, shouldReportStuck } from "./job-stuck";
 import type {
   ClaimForRun,
   FinalizeInput,
@@ -209,6 +214,11 @@ export interface RunJobsResult {
   claimed: number;
   done: number;
   failed: number;
+  /**
+   * Jobs that will run again: an attempt failed and another is scheduled,
+   * a Stuck job among them (one that keeps trying after its attempts ran
+   * out, on a slow schedule).
+   */
   retried: number;
   /**
    * Jobs this pass ended as `cancelled` because a person cancelled them: an
@@ -485,6 +495,9 @@ function alertedJob(job: JobRow): FailedJob {
     slug: job.slug,
     dedupeKey: job.dedupeKey,
     retried: wasRetried(job.personActions),
+    // Reported while it stayed queued (a Stuck job, or one whose type no
+    // instance knew), so it has an alert of its own its success fixes.
+    reported: job.alertedAt != null,
   };
 }
 
@@ -500,7 +513,9 @@ async function earlierFailuresFixedBy(
   outcome: FinalizeInput
 ): Promise<readonly FailedJobItem[]> {
   if (outcome.outcome !== "done") return [];
-  if (job.dedupeKey === null && job.retried !== true) return [];
+  if (job.dedupeKey === null && job.retried !== true && job.reported !== true) {
+    return [];
+  }
   return alerts.earlierFailures(job);
 }
 
@@ -523,6 +538,15 @@ async function reportOutcome(
     // When the failure was written: the time finalize stamped on the row,
     // which names this failure's item.
     await alerts.failed(job, attempt.lastError ?? "", attempt.now);
+  } else if (recorded === "stuck" && attempt.alerted !== undefined) {
+    // A Stuck job is reported only when the decision made before the write
+    // said so (`reportStuck`), and that write landed carrying the record of
+    // it: one report per decision, by the one runner whose write landed.
+    await alerts.failed(
+      { ...job, stuck: true },
+      attempt.lastError ?? "",
+      attempt.now
+    );
   } else if (recorded === "done") {
     await alerts.finished(job, earlier);
   } else if (recorded === "cancelled") {
@@ -558,6 +582,7 @@ function countOutcome(
   }
   if (recorded === "done") result.done += 1;
   else if (recorded === "failed") result.failed += 1;
+  // Below, with a retry: a Stuck job runs again.
   else if (recorded === "cancelled") result.cancelled += 1;
   else result.retried += 1;
 }
@@ -593,8 +618,12 @@ async function runOne(
 
   const definition = deps.registry.get(job.slug);
   if (definition === undefined) {
-    return deferUnregistered(job, runnerId, now, deps.random);
+    return deferUnregistered(job, runnerId, now);
   }
+  // The job type's retry policy, its defaults decided in one place: how long
+  // to wait, how many attempts, and whether to keep trying once they run out.
+  const policy =
+    deps.registry.retryPolicy(job.slug) ?? retryPolicyOf(definition);
 
   const attempt = job.attemptCount + 1;
   /**
@@ -606,15 +635,13 @@ async function runOne(
    * slightly different answers to "what happens when this job errors".
    */
   const failed = (error: unknown): AttemptEnd => ({
-    ...decide(
-      job,
-      attempt,
-      definition.retry.maxAttempts,
-      error instanceof Error ? error.message : String(error),
+    ...decide(job, attempt, policy, {
+      lastError: error instanceof Error ? error.message : String(error),
+      code: failureCode(error),
       runnerId,
       now,
-      deps.random
-    ),
+      random: deps.random,
+    }),
     // For the job's row, should this failure end it: a code, never a message.
     failedReason: failureCode(error),
   });
@@ -714,7 +741,25 @@ async function runOne(
     // The handler says no later attempt could do the work, so its attempts
     // left are not spent on it. Kept as a code alone, as `terminal` keeps a
     // refusal: never the error's own text.
-    if (isUnrecoverableJobError(error)) return terminal(failureCode(error));
+    if (isUnrecoverableJobError(error)) {
+      // A job that keeps trying goes straight to Stuck instead: ended, a
+      // sweep or a schedule's job would only be queued again by the next
+      // pass or window, failing and alerting every time.
+      if (policy.whenExhausted !== "keepTrying") {
+        return terminal(failureCode(error));
+      }
+      const code = failureCode(error);
+      return {
+        ...stuckEnd(job, policy, {
+          lastError: code,
+          code,
+          runnerId,
+          now,
+          random: deps.random,
+        }),
+        failedReason: code,
+      };
+    }
     return failed(error);
   }
 
@@ -742,9 +787,15 @@ function inRun<T>(
   return run === undefined ? work() : runInSystemRun(run, work);
 }
 
+/** How long a job whose type no instance knows waits before it is tried again. */
+const UNREGISTERED_DEFER_MS = 10 * 60 * 1000;
+
+/** The code a failure to find a job's type is fingerprinted under. */
+const UNREGISTERED_CODE = "JOB_TYPE_UNREGISTERED";
+
 /**
- * A job whose type this instance does not know, deferred without charging an
- * attempt.
+ * A job whose type this instance does not know, deferred ten minutes
+ * without charging an attempt.
  *
  * During a rolling deployment an instance that has not been replaced yet does
  * not know a slug the new instances already enqueue. Charging that to the job's
@@ -753,66 +804,153 @@ function inRun<T>(
  *
  * The row is still never silently skipped: the reason is recorded, so a type
  * genuinely deleted while rows were queued shows up in the admin instead of
- * cycling invisibly. It simply keeps its budget for a runner that can run it.
+ * cycling invisibly. Ten minutes rather than a second, so such a row is not
+ * read on every pass forever. Found unknown a second time running (ten
+ * minutes on, longer than a rolling deploy takes), it is marked Stuck and
+ * reported once, as a recurring job that keeps failing is; a person may
+ * discard it from the jobs screen.
  */
 function deferUnregistered(
   job: JobRow,
   runnerId: string,
-  now: () => Date,
-  random: (() => number) | undefined
+  now: () => Date
 ): FinalizeInput {
-  const deferred = nextAttempt({
-    attemptCount: 1,
-    maxAttempts: DEFAULT_MAX_ATTEMPTS,
-    now: now(),
-    random,
-  });
-  return {
+  const at = now();
+  const lastError = `No job type is registered for "${job.slug}".`;
+  const fingerprint = jobErrorFingerprint(
+    job.slug,
+    UNREGISTERED_CODE,
+    lastError
+  );
+  const deferred = {
     id: job.id,
     runnerId,
-    outcome: "retry",
-    nextAttemptAt: deferred.outcome === "retry" ? deferred.at : null,
-    lastError: `No job type is registered for "${job.slug}".`,
-    now: now(),
+    nextAttemptAt: new Date(at.getTime() + UNREGISTERED_DEFER_MS),
+    lastError,
+    now: at,
+    errorFingerprint: fingerprint,
+  };
+  const stuckSince = job.stuckSince ?? null;
+  if (stuckSince === null && (job.errorFingerprint ?? null) !== fingerprint) {
+    return { ...deferred, outcome: "retry" };
+  }
+  return {
+    ...deferred,
+    outcome: "stuck",
+    stuckSince: stuckSince ?? at,
+    ...reportStuck(job, fingerprint, at),
   };
 }
 
-/** Retry or give up, per the backoff policy. */
+/** What a failed attempt's decision is made from, beside the job and its policy. */
+interface FailureFacts {
+  lastError: string;
+  /** The failure's code (`failureCode`), part of its fingerprint. */
+  code: string;
+  runnerId: string;
+  now: () => Date;
+  random: (() => number) | undefined;
+}
+
+/**
+ * Retry, give up, or keep trying as Stuck, per the job type's policy. Every
+ * failure carries its fingerprint, so a later one can be told to be the same
+ * error.
+ */
 function decide(
   job: JobRow,
   attempt: number,
-  maxAttempts: number,
-  lastError: string,
-  runnerId: string,
-  now: () => Date,
-  random: (() => number) | undefined
+  policy: ResolvedJobRetryPolicy,
+  facts: FailureFacts
 ): FinalizeInput {
+  const at = facts.now();
   const decision = nextAttempt({
     attemptCount: attempt,
-    maxAttempts,
-    now: now(),
-    random,
+    maxAttempts: policy.maxAttempts,
+    now: at,
+    random: facts.random,
+    baseMs: policy.baseMs,
+    capMs: policy.capMs,
   });
-
-  if (decision.outcome === "failed") {
+  if (decision.outcome === "retry") {
     return {
       id: job.id,
-      runnerId,
-      outcome: "failed",
-      nextAttemptAt: null,
-      lastError,
-      now: now(),
+      runnerId: facts.runnerId,
+      outcome: "retry",
+      nextAttemptAt: decision.at,
+      lastError: facts.lastError,
+      now: at,
+      errorFingerprint: jobErrorFingerprint(
+        job.slug,
+        facts.code,
+        facts.lastError
+      ),
     };
   }
-
+  if (policy.whenExhausted === "keepTrying") {
+    return stuckEnd(job, policy, facts);
+  }
   return {
     id: job.id,
-    runnerId,
-    outcome: "retry",
-    nextAttemptAt: decision.at,
-    lastError,
-    now: now(),
+    runnerId: facts.runnerId,
+    outcome: "failed",
+    nextAttemptAt: null,
+    lastError: facts.lastError,
+    now: at,
+    errorFingerprint: jobErrorFingerprint(
+      job.slug,
+      facts.code,
+      facts.lastError
+    ),
   };
+}
+
+/**
+ * A job that keeps trying, out of attempts: it stays queued under its key as
+ * Stuck (since when it first became so), due again on its slow schedule, and
+ * reported when `shouldReportStuck` says.
+ */
+function stuckEnd(
+  job: JobRow,
+  policy: ResolvedJobRetryPolicy,
+  facts: FailureFacts
+): FinalizeInput {
+  const at = facts.now();
+  const fingerprint = jobErrorFingerprint(
+    job.slug,
+    facts.code,
+    facts.lastError
+  );
+  return {
+    id: job.id,
+    runnerId: facts.runnerId,
+    outcome: "stuck",
+    nextAttemptAt: keepTryingAt(at, policy.keepTryingEveryMs, facts.random),
+    lastError: facts.lastError,
+    now: at,
+    errorFingerprint: fingerprint,
+    stuckSince: job.stuckSince ?? at,
+    ...reportStuck(job, fingerprint, at),
+  };
+}
+
+/**
+ * The record of a report, when this failure of a Stuck job is to be
+ * reported: written with the attempt, which is what makes it one report.
+ */
+function reportStuck(
+  job: JobRow,
+  fingerprint: string,
+  at: Date
+): Pick<FinalizeInput, "alerted"> {
+  const report = shouldReportStuck({
+    wasStuck: (job.stuckSince ?? null) !== null,
+    fingerprint,
+    alertedFingerprint: job.alertedFingerprint ?? null,
+    alertedAt: job.alertedAt ?? null,
+    now: at,
+  });
+  return report ? { alerted: { fingerprint, at } } : {};
 }
 
 /**

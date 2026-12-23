@@ -86,6 +86,12 @@ const failedJobData = z.object({
   slug: z.string(),
   /** The first line of its last error, with credentials taken out. */
   error: z.string(),
+  /**
+   * Whether the job is Stuck: a recurring job that ran out of attempts and is
+   * tried on a slow schedule, reported once. Absent on an alert of a job
+   * that failed for good, and on every alert recorded before it existed.
+   */
+  stuck: z.boolean().optional(),
 });
 
 export type FailedJobNoticeData = z.infer<typeof failedJobData>;
@@ -100,6 +106,14 @@ export interface FailedJob {
    * already have an alert of its own, found by its id. Absent means no.
    */
   retried?: boolean;
+  /**
+   * Whether this job was reported while it stayed queued (a Stuck job), so
+   * it has an alert of its own, found by its id, that its success fixes.
+   * Absent means no.
+   */
+  reported?: boolean;
+  /** Whether the failure being recorded leaves the job Stuck. Absent means no. */
+  stuck?: boolean;
 }
 
 /**
@@ -166,12 +180,20 @@ export function failedJobWords(
   if (grouped > 1) {
     return { title: `${grouped} '${data.slug}' jobs failed` };
   }
+  // A Stuck job is still queued and tried again, so it has not "failed":
+  // it keeps failing, and the alert says so.
+  if (data.stuck === true) {
+    return { title: `'${data.slug}' keeps failing: ${data.error}` };
+  }
   return { title: `Job '${data.slug}' failed: ${data.error}` };
 }
 
-/** The jobs screen, filtered to one kind's failed jobs. */
-export function failedJobsPath(slug: string): string {
-  return `/admin/settings/background-jobs?slug=${encodeURIComponent(slug)}&status=failed`;
+/**
+ * The jobs screen, filtered to one kind's failed jobs, or its Stuck ones for
+ * the alert of a Stuck job, which the Failed filter does not show.
+ */
+export function failedJobsPath(slug: string, stuck = false): string {
+  return `/admin/settings/background-jobs?slug=${encodeURIComponent(slug)}&status=${stuck ? "stuck" : "failed"}`;
 }
 
 /** The adapter's reads, when the install has one. */
@@ -228,8 +250,8 @@ async function itemsOf(
   return items;
 }
 
-/** A stored snapshot's slug: JSON text on SQLite, a value elsewhere. */
-function storedSlug(value: unknown): string | null {
+/** A stored snapshot: JSON text on SQLite, a value elsewhere. */
+function storedData(value: unknown): FailedJobNoticeData | null {
   let parsed: unknown = value;
   if (typeof value === "string") {
     try {
@@ -239,7 +261,7 @@ function storedSlug(value: unknown): string | null {
     }
   }
   const data = failedJobData.safeParse(parsed);
-  return data.success ? data.data.slug : null;
+  return data.success ? data.data : null;
 }
 
 /**
@@ -339,8 +361,10 @@ async function failedWorkLinks(
   const links = new Map<string, string>();
   for (const item of await itemsOf(db, subjects, { open: false })) {
     if (links.has(item.subjectId)) continue;
-    const slug = storedSlug(item.data);
-    if (slug !== null) links.set(item.subjectId, failedJobsPath(slug));
+    const data = storedData(item.data);
+    if (data !== null) {
+      links.set(item.subjectId, failedJobsPath(data.slug, data.stuck === true));
+    }
   }
   return links;
 }
@@ -466,7 +490,11 @@ export function jobFailureAlerts(
           kind: JOB_FAILED_NOTICE,
           subjectId: await failureSubject(job),
           occurrence,
-          data: { slug: job.slug, error: failedJobErrorLine(lastError) },
+          data: {
+            slug: job.slug,
+            error: failedJobErrorLine(lastError),
+            ...(job.stuck === true ? { stuck: true } : {}),
+          },
           // The site's own runner, not anyone's act.
           actor: null,
         });
@@ -486,9 +514,10 @@ export function jobFailureAlerts(
       }
     },
     async earlierFailures(job) {
-      // Only work with a key has earlier jobs, and only a retried job a
-      // failure of its own; any other job has none, and asks nothing.
-      if (job.dedupeKey === null && job.retried !== true) return [];
+      // Only work with a key has earlier jobs, and only a retried or reported
+      // job a failure of its own; any other job has none, and asks nothing.
+      const ownAlert = job.retried === true || job.reported === true;
+      if (job.dedupeKey === null && !ownAlert) return [];
       try {
         const db = reader();
         if (db === undefined) return [];
@@ -499,7 +528,7 @@ export function jobFailureAlerts(
                 subjectId: item.subjectId,
                 occurrence: item.occurrence,
               }));
-        if (job.retried === true) items.push(...(await itemsOfJob(db, job.id)));
+        if (ownAlert) items.push(...(await itemsOfJob(db, job.id)));
         return items;
       } catch (error) {
         logger?.warn("A job's earlier failure alerts could not be read", {

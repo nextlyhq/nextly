@@ -32,8 +32,8 @@ interface StatusPresentation {
  * `retrying` is deliberately NOT destructive. It is the system healing itself,
  * and colouring it like a failure is the documented common mistake in queue
  * tooling: it raises an alarm for something that needs nobody, and buries the
- * dead job among transient noise. `failed` is the only terminal bad state and
- * the only red one.
+ * dead job among transient noise. `failed` is the only terminal bad state;
+ * it and `stuck`, recurring work that keeps failing, are the red ones.
  */
 const STATUS_PRESENTATION: Record<JobDisplayStatus, StatusPresentation> = {
   waiting: {
@@ -55,6 +55,13 @@ const STATUS_PRESENTATION: Record<JobDisplayStatus, StatusPresentation> = {
     variant: "success",
     label: "Succeeded",
     hint: "Finished.",
+  },
+  stuck: {
+    // Red, as the failure it is: it keeps failing. Unlike `failed` it is
+    // still tried, on a slow schedule, and was reported once.
+    variant: "destructive",
+    label: "Stuck",
+    hint: "It failed every attempt in a row. Nextly keeps trying it on a slow schedule (once an hour unless its job type says otherwise) and won’t email again unless the error changes.",
   },
   failed: {
     variant: "destructive",

@@ -55,6 +55,7 @@ function job(overrides: Partial<JobListItem> = {}): JobListItem {
     sweep: false,
     cancelRequestedAt: null,
     personActions: [],
+    stuckSince: null,
     createdAt: "2026-12-07T11:00:00.000Z",
     updatedAt: "2026-12-07T11:35:00.000Z",
     ...overrides,
@@ -107,7 +108,8 @@ describe("a job row's Retry and Cancel", () => {
   });
 
   it.each([
-    ["failed", ["Retry", "Cancel…"]],
+    ["failed", ["Retry", "Discard…"]],
+    ["stuck", ["Retry now", "Discard…"]],
     ["waiting", ["Cancel…"]],
     ["retrying", ["Cancel…"]],
     ["running", ["Cancel…"]],
@@ -158,6 +160,133 @@ describe("a job row's Retry and Cancel", () => {
     expect(
       table().getByText("Runs automatically, every round")
     ).toBeInTheDocument();
+  });
+
+  it("offers only Retry now on a Stuck sweep: the next pass would queue it again", async () => {
+    showTable([
+      job({
+        slug: "releases:drain",
+        status: "stuck",
+        state: "pending",
+        sweep: true,
+        stuckSince: "2026-12-07T11:00:00.000Z",
+        nextAttemptAt: "2026-12-07T12:40:00.000Z",
+      }),
+    ]);
+    const { menu } = await openMenu(/^Actions for releases:drain, stuck/);
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map(item => item.textContent)
+    ).toEqual(["Retry now"]);
+  });
+
+  it("shows a Stuck job with its red Stuck badge and what it means", () => {
+    showTable([
+      job({
+        slug: "releases:drain",
+        status: "stuck",
+        state: "pending",
+        sweep: true,
+        stuckSince: "2026-12-07T11:00:00.000Z",
+      }),
+    ]);
+    const badge = table().getByText("Stuck");
+    expect(badge).toHaveAttribute(
+      "title",
+      expect.stringMatching(/keeps trying it on a slow schedule/)
+    );
+  });
+
+  it("tries a Stuck job again now with one request, and tells the outcome", async () => {
+    const stuck = job({
+      slug: "releases:drain",
+      status: "stuck",
+      state: "pending",
+      sweep: true,
+      stuckSince: "2026-12-07T11:00:00.000Z",
+      nextAttemptAt: "2026-12-07T12:40:00.000Z",
+    });
+    fetcher.mockResolvedValue({
+      message: "Trying it again on the next pass.",
+      item: { ...stuck, nextAttemptAt: null },
+    });
+    showTable([stuck]);
+    const { user, menu } = await openMenu(/^Actions for releases:drain, stuck/);
+    await user.click(within(menu).getByRole("menuitem", { name: "Retry now" }));
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Trying again now", {
+        description:
+          "releases:drain runs on the next pass. If it fails again, you’ll get an alert.",
+      })
+    );
+    expect(fetcher).toHaveBeenCalledWith(
+      "/jobs/j1/retry",
+      { method: "POST" },
+      true
+    );
+  });
+
+  it("tells a refused Retry now of a Stuck job being tried right now in plain words", async () => {
+    fetcher.mockRejectedValue(refusal("running"));
+    showTable([job({ status: "stuck", stuckSince: "2026-12-07T11:00:00.000Z" })]);
+    const { user, menu } = await openMenu(/^Actions for email:send, stuck/);
+    await user.click(within(menu).getByRole("menuitem", { name: "Retry now" }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Can’t retry this job", {
+        description: "It’s being tried right now. Wait for this try to finish.",
+      })
+    );
+  });
+
+  it("asks once before Discard of a failed job, and discards it once confirmed", async () => {
+    fetcher.mockResolvedValue({
+      message: "Job cancelled.",
+      item: job({ status: "cancelled", state: "cancelled" }),
+    });
+    showTable([job()]);
+    const { user, menu } = await openMenu(/^Actions for email:send, failed/);
+    await user.click(within(menu).getByRole("menuitem", { name: "Discard…" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Discard this job?",
+    });
+    expect(dialog).toHaveAccessibleDescription(
+      "It won’t run again, and its alert closes. It stays in the list until it’s cleaned up after 7 days."
+    );
+    expect(fetcher).not.toHaveBeenCalled();
+    await user.click(
+      within(dialog).getByRole("button", { name: "Discard job" })
+    );
+
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("Job discarded", {
+        description:
+          "email:send won’t run again. It stays in the list until it’s cleaned up.",
+      })
+    );
+    // The same request Cancel makes: Discard is its name on a stopped job.
+    expect(fetcher).toHaveBeenCalledWith(
+      "/jobs/j1/cancel",
+      { method: "POST" },
+      true
+    );
+  });
+
+  it("tells a refused Discard as a Discard", async () => {
+    fetcher.mockRejectedValue(refusal("finished"));
+    showTable([job()]);
+    const { user, menu } = await openMenu(/^Actions for email:send, failed/);
+    await user.click(within(menu).getByRole("menuitem", { name: "Discard…" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(
+      within(dialog).getByRole("button", { name: "Discard job" })
+    );
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("Can’t discard this job", {
+        description: "It has already finished.",
+      })
+    );
   });
 
   it("draws no menu on a running job whose cancel is requested, and says so", () => {
@@ -288,6 +417,13 @@ describe("the Cancelled filter and the record of who acted", () => {
     expect(
       screen.getByRole("option", { name: "Cancelled" })
     ).toBeInTheDocument();
+  });
+
+  it("offers Stuck among the statuses", async () => {
+    const user = userEvent.setup();
+    showTable([]);
+    await user.click(screen.getByRole("combobox", { name: "Status" }));
+    expect(screen.getByRole("option", { name: "Stuck" })).toBeInTheDocument();
   });
 
   it("shows on a row who cancelled it and when, in both layouts", () => {

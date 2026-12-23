@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { JobRegistry, defineJob } from "../job-registry";
+import { JobRegistry, defineJob, retryPolicyOf } from "../job-registry";
 
 const noop = async (): Promise<void> => {};
 
@@ -92,5 +92,94 @@ describe("who registered a job", () => {
     expect(registry.pluginOf("never:registered")).toBeUndefined();
     // Asked as the registry keys it, trimmed.
     expect(registry.pluginOf(" acme:sweep ")).toBe("acme");
+  });
+});
+
+describe("a job type's retry policy", () => {
+  const HOUR = 60 * 60 * 1000;
+  const nullable = async (_input: null): Promise<void> => {};
+
+  it("resolves every default: 30 s base, 1 h cap, 5 attempts, hourly keep-trying", () => {
+    const policy = retryPolicyOf(defineJob({ slug: "a", handler: noop }));
+    expect(policy).toEqual({
+      maxAttempts: 5,
+      baseMs: 30_000,
+      capMs: HOUR,
+      whenExhausted: "fail",
+      keepTryingEveryMs: HOUR,
+    });
+  });
+
+  it("keeps trying by default for a sweep and for a job a schedule runs, and fails otherwise", () => {
+    const sweep = defineJob({ slug: "s", handler: nullable, sweep: true });
+    const plain = defineJob({ slug: "p", handler: noop });
+    expect(retryPolicyOf(sweep).whenExhausted).toBe("keepTrying");
+    expect(retryPolicyOf(plain).whenExhausted).toBe("fail");
+    expect(retryPolicyOf(plain, true).whenExhausted).toBe("keepTrying");
+  });
+
+  it("honours each override a definition sets", () => {
+    const job = defineJob({
+      slug: "a",
+      handler: noop,
+      retry: {
+        maxAttempts: 8,
+        baseMs: 2_000,
+        capMs: 10 * 60_000,
+        whenExhausted: "keepTrying",
+        keepTryingEveryMs: 15 * 60_000,
+      },
+    });
+    expect(retryPolicyOf(job)).toEqual({
+      maxAttempts: 8,
+      baseMs: 2_000,
+      capMs: 10 * 60_000,
+      whenExhausted: "keepTrying",
+      keepTryingEveryMs: 15 * 60_000,
+    });
+    // A sweep may still choose to fail for good.
+    const sweep = defineJob({
+      slug: "s",
+      handler: nullable,
+      sweep: true,
+      retry: { whenExhausted: "fail" },
+    });
+    expect(retryPolicyOf(sweep).whenExhausted).toBe("fail");
+  });
+
+  it("refuses each setting outside its bounds", () => {
+    const define = (retry: Record<string, unknown>) => () =>
+      defineJob({ slug: "a", handler: noop, retry });
+    expect(define({ maxAttempts: 0 })).toThrow(/at least one attempt/);
+    expect(define({ maxAttempts: 26 })).toThrow(/at most 25 attempts/);
+    expect(define({ baseMs: 999 })).toThrow(/retry\.baseMs/);
+    expect(define({ capMs: 24 * HOUR + 1 })).toThrow(/retry\.capMs/);
+    expect(define({ baseMs: 60_000, capMs: 30_000 })).toThrow(/retry\.capMs/);
+    expect(define({ keepTryingEveryMs: 5 * 60_000 - 1 })).toThrow(
+      /keepTryingEveryMs/
+    );
+    expect(define({ keepTryingEveryMs: 24 * HOUR + 1 })).toThrow(
+      /keepTryingEveryMs/
+    );
+    expect(define({ whenExhausted: "never" })).toThrow(/whenExhausted/);
+    // The controls: each bound itself is accepted.
+    expect(define({ maxAttempts: 25 })).not.toThrow();
+    expect(define({ baseMs: 1_000, capMs: 24 * HOUR })).not.toThrow();
+    expect(define({ keepTryingEveryMs: 5 * 60_000 })).not.toThrow();
+  });
+
+  it("asks the registry whether a schedule runs the job", () => {
+    const registry = new JobRegistry();
+    registry.register(defineJob({ slug: "plugin:report", handler: noop }));
+    expect(registry.retryPolicy("plugin:report")?.whenExhausted).toBe("fail");
+    registry.useSchedules({
+      sweep: async () => {},
+      prune: async () => 0,
+      jobs: () => ["plugin:report"],
+    });
+    expect(registry.retryPolicy("plugin:report")?.whenExhausted).toBe(
+      "keepTrying"
+    );
+    expect(registry.retryPolicy("unknown")).toBeUndefined();
   });
 });

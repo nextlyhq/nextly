@@ -35,6 +35,18 @@
  *   cancel would mean nothing. Retry refuses a sweep for the same reason: a
  *   retried sweep would only run beside the copy the next pass queues.
  *
+ * ## Retry now, on a Stuck job
+ *
+ * A job that keeps trying and ran out of attempts is Stuck: still queued,
+ * under its dedupe key, tried on a slow schedule. Retry on it is "Retry now":
+ * the same row is made due at once, and the record of what was reported is
+ * cleared, so a failure of this try is reported again. Its attempts and its
+ * Stuck mark are kept: a success ends it, a failure leaves it Stuck. Allowed
+ * on a Stuck sweep too, since it is the sweep's one queued copy and nothing
+ * else would run beside it. Refused while a runner is trying it right now.
+ * Cancel of a Stuck job that is not a sweep discards it as any waiting job
+ * is cancelled; a Stuck sweep is never cancelled, for the reason above.
+ *
  * ## Repeated and simultaneous requests
  *
  * Each change is one conditional write naming the state it moves the job
@@ -424,20 +436,68 @@ function refuseSweep(
   );
 }
 
+/** Whether the job is Stuck: still queued, with its Stuck mark set. */
+function isStuck(job: JobRow): boolean {
+  return job.state === "pending" && job.stuckSince != null;
+}
+
+/**
+ * "Retry now" of a Stuck job: due at once, with nothing on record as
+ * reported, and the person recorded as having retried it. A repeat, while it
+ * is already due, changes nothing; refused while a runner is trying it.
+ */
+async function retryStuckJobNow(
+  deps: JobPersonActionDeps,
+  call: JobPersonActionCall,
+  job: JobRow,
+  at: Date
+): Promise<JobPersonActionResult | null> {
+  if (isRunning(job, at)) {
+    throw refuse(
+      "This job is being tried right now. Wait for this try to finish.",
+      job,
+      "running"
+    );
+  }
+  if (job.nextAttemptAt === null || job.nextAttemptAt.getTime() <= at.getTime()) {
+    return { message: "This job is already due to run on the next pass.", job };
+  }
+  const retried = await inActionTransaction(
+    deps,
+    call,
+    async (inTx, by, tx) => {
+      const wrote = await inTx.makeStuckDueNow({
+        id: job.id,
+        personActions: withPersonAction(job.personActions, "retry", by, at),
+        readPersonActions: job.personActions,
+        now: at,
+      });
+      return afterWrite(inTx, { tx, call, job, done: "retried" }, wrote);
+    }
+  );
+  return answered(
+    retried,
+    "Trying it again on the next pass. If it fails again, you'll get an alert."
+  );
+}
+
 /**
  * Queue a failed job again: the same job, with a fresh set of attempts, due
- * at once, and the person recorded as having retried it. See the module note.
+ * at once, and the person recorded as having retried it. A Stuck job is
+ * tried again now instead (`retryStuckJobNow`). See the module note.
  *
  * @throws {NextlyError} `FORBIDDEN` or `AUTH_REQUIRED` for a caller who may
  *   not manage background jobs, before anything is read; `NOT_FOUND` for no
- *   such job; `CONFLICT` for a recurring sweep, a job that is not failed, or
- *   one whose run-as person is deleted or deactivated.
+ *   such job; `CONFLICT` for a recurring sweep that is not Stuck, a job that
+ *   is not failed or Stuck, a Stuck job being tried right now, or one whose
+ *   run-as person is deleted or deactivated.
  */
 export function retryJob(
   deps: JobPersonActionDeps,
   call: JobPersonActionCall
 ): Promise<JobPersonActionResult> {
   return act(deps, call, async (job, at) => {
+    if (isStuck(job)) return retryStuckJobNow(deps, call, job, at);
     const settled = await retrySettled(deps, job);
     if (settled !== undefined) return settled;
     const requeued = await inActionTransaction(
@@ -623,9 +683,14 @@ export function cancelJob(
     // Changed between the read and the write (claimed, finished, or acted on
     // by someone else): read it again and decide anew.
     if (cancelled === null) return null;
-    // Only a job that failed for good has an alert: a failed one, or one a
-    // person retried after it did. Fixed once the cancel has landed.
-    if (from === "failed" || wasRetried(job.personActions)) {
+    // Only a job that failed for good has an alert: a failed one, one a
+    // person retried after it did, or a Stuck one that was reported. Fixed
+    // once the cancel has landed.
+    if (
+      from === "failed" ||
+      wasRetried(job.personActions) ||
+      job.alertedAt != null
+    ) {
       await deps.alerts.cancelled(job);
     }
     return answered(

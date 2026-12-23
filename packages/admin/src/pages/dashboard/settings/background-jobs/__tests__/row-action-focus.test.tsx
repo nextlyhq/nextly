@@ -59,6 +59,7 @@ function failed(id: string, slug: string): JobListItem {
     sweep: false,
     cancelRequestedAt: null,
     personActions: [],
+    stuckSince: null,
     createdAt: "2026-12-07T11:00:00.000Z",
     updatedAt: "2026-12-07T11:35:00.000Z",
   };

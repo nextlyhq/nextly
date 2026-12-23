@@ -23,6 +23,7 @@ import type {
 import {
   actorName,
   cancelLine,
+  jobActionLabel,
   jobActionOutcome,
   jobActionRefusal,
   jobActionsOffered,
@@ -45,6 +46,7 @@ function job(overrides: Partial<JobListItem> = {}): JobListItem {
     sweep: false,
     cancelRequestedAt: null,
     personActions: [],
+    stuckSince: null,
     createdAt: "2026-12-07T11:00:00.000Z",
     updatedAt: "2026-12-07T11:35:00.000Z",
     ...overrides,
@@ -77,6 +79,7 @@ function refusal(reason: string, code = "CONFLICT"): ApiError {
 describe("which actions a row offers", () => {
   it.each([
     ["failed", ["retry", "cancel"]],
+    ["stuck", ["retry", "cancel"]],
     ["waiting", ["cancel"]],
     ["retrying", ["cancel"]],
     ["running", ["cancel"]],
@@ -86,10 +89,26 @@ describe("which actions a row offers", () => {
     expect(jobActionsOffered(job({ status }))).toEqual(offered);
   });
 
-  it("offers nothing on a sweep, whatever its status", () => {
+  it("offers nothing on a sweep that isn't Stuck, whatever its status", () => {
     for (const status of ["failed", "waiting", "running"]) {
       expect(jobActionsOffered(job({ status, sweep: true }))).toEqual([]);
     }
+  });
+
+  it("offers a Stuck sweep Retry now alone, never Discard", () => {
+    // Discarded, the next pass would only queue the sweep again: the one
+    // useful thing to do to a Stuck sweep is to try it now.
+    expect(jobActionsOffered(job({ status: "stuck", sweep: true }))).toEqual([
+      "retry",
+    ]);
+  });
+
+  it("names each action for the job it is offered on", () => {
+    expect(jobActionLabel("retry", job())).toBe("Retry");
+    expect(jobActionLabel("retry", job({ status: "stuck" }))).toBe("Retry now");
+    expect(jobActionLabel("cancel", job())).toBe("Discard");
+    expect(jobActionLabel("cancel", job({ status: "stuck" }))).toBe("Discard");
+    expect(jobActionLabel("cancel", job({ status: "waiting" }))).toBe("Cancel");
   });
 
   it("offers nothing on a running job whose cancel is already requested", () => {
@@ -131,7 +150,10 @@ describe("the one line Cancel asks with", () => {
       "email:send is running now. That attempt finishes; if it fails, it isn’t tried again."
     );
     expect(cancelLine(job(), NOW)).toBe(
-      "email:send failed and won’t be retried. Cancelled, it stays in this list as Cancelled and its alert closes."
+      "It won’t run again, and its alert closes. It stays in the list until it’s cleaned up after 7 days."
+    );
+    expect(cancelLine(job({ status: "stuck" }), NOW)).toBe(
+      "email:send keeps failing and is tried on a slow schedule. Discarded, it won’t run again and its alert closes. It stays in the list until it’s cleaned up after 7 days."
     );
   });
 
@@ -280,6 +302,7 @@ describe("what an outcome tells the person", () => {
   it("tells each refusal by its reason, though the server's words are the same", () => {
     const reasons: JobActionRefusalReason[] = [
       "sweep",
+      "running",
       "not-failed",
       "run-as-inactive",
       "run-as-missing",

@@ -80,6 +80,15 @@ describe("the alert's words", () => {
     ).toEqual({ title: "Job 'email:send' failed: SMTP refused" });
   });
 
+  it("says a Stuck job keeps failing, since it is still tried", () => {
+    expect(
+      failedJobWords(
+        { slug: "releases:drain", error: "connect ECONNREFUSED", stuck: true },
+        1
+      )
+    ).toEqual({ title: "'releases:drain' keeps failing: connect ECONNREFUSED" });
+  });
+
   it("counts the failures of one kind for a group", () => {
     expect(
       failedJobWords({ slug: "email:send", error: "SMTP refused" }, 5)
@@ -129,6 +138,12 @@ describe("where the alert leads", () => {
   it("is the jobs screen filtered to the kind's failed jobs", () => {
     expect(failedJobsPath("email:send")).toBe(
       "/admin/settings/background-jobs?slug=email%3Asend&status=failed"
+    );
+  });
+
+  it("leads a Stuck job's alert to the kind's Stuck jobs, which the Failed filter does not show", () => {
+    expect(failedJobsPath("releases:drain", true)).toBe(
+      "/admin/settings/background-jobs?slug=releases%3Adrain&status=stuck"
     );
   });
 

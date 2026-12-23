@@ -183,6 +183,22 @@ export interface JobRow {
    * `null`. A person's Retry gives it back (`requeueFailed`).
    */
   releasedDedupeKey: string | null;
+  /**
+   * The fingerprint of the job's last failed attempt (`job-stuck`), or
+   * `null` before any failure. A row written before the column existed reads
+   * `null` too, as every one of the four columns below does.
+   */
+  errorFingerprint: string | null;
+  /**
+   * When a job that keeps trying ran out of attempts and became Stuck, or
+   * `null`. A Stuck job is still `pending`, holds its dedupe key, and is
+   * tried on a slow schedule until it works.
+   */
+  stuckSince: Date | null;
+  /** The fingerprint last reported for this job, or `null` for none. */
+  alertedFingerprint: string | null;
+  /** When this job was last reported, or `null` for never. */
+  alertedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -208,6 +224,7 @@ const SUMMARY_COLUMNS = [
   "lastError",
   "cancelRequestedAt",
   "personActions",
+  "stuckSince",
   "createdAt",
   "updatedAt",
 ] as const satisfies readonly (keyof JobRow)[];
@@ -241,8 +258,12 @@ export interface EnqueueResult {
   deduped: boolean;
 }
 
-/** What a finished attempt did. */
-export type FinalizeOutcome = "done" | "retry" | "failed";
+/**
+ * What a finished attempt did. `stuck`: a job that keeps trying ran out of
+ * attempts (or was already Stuck and failed again): it stays `pending`
+ * under its dedupe key, marked Stuck, due again at `nextAttemptAt`.
+ */
+export type FinalizeOutcome = "done" | "retry" | "failed" | "stuck";
 
 /**
  * What {@link JobsRepository.finalizeOutcome} recorded: the attempt's own
@@ -279,6 +300,18 @@ export interface FinalizeInput {
    * transaction (`job-run-row`). Absent (a sweep), the write is made alone.
    */
   run?: JobRunEnd;
+  /** The fingerprint of this attempt's failure (`job-stuck`); none for a success. */
+  errorFingerprint?: string;
+  /**
+   * For `stuck`: when the job became Stuck, kept from the row when it
+   * already was, else this attempt's time.
+   */
+  stuckSince?: Date;
+  /**
+   * Set when this failure is reported: the record of the report, written in
+   * the same fenced write, so only the runner whose write landed reports it.
+   */
+  alerted?: { fingerprint: string; at: Date };
 }
 
 /**
@@ -312,6 +345,10 @@ function newJobRow(id: string, input: NewJob): Record<string, unknown> {
     cancel_requested_at: null,
     person_actions: null,
     released_dedupe_key: null,
+    error_fingerprint: null,
+    stuck_since: null,
+    alerted_fingerprint: null,
+    alerted_at: null,
     created_at: input.now,
     updated_at: input.now,
   };
@@ -501,6 +538,12 @@ export class JobsRepository {
      * thing it was mounted to report.
      */
     slug?: string;
+    /**
+     * Stuck jobs: `"only"` narrows the answer to them (within `states`),
+     * `"also"` adds every one of them to the jobs `states` names. Applied in
+     * the query, for the reason `slug` is.
+     */
+    stuck?: "only" | "also";
   }): Promise<JobSummaryRow[]> {
     // PROJECTED, deliberately. `input` is arbitrary caller data of unbounded
     // size and no consumer of this method reads it, so selecting it would let
@@ -510,13 +553,18 @@ export class JobsRepository {
       columns: [...SUMMARY_COLUMNS],
       ...(() => {
         const conditions: Array<Record<string, unknown>> = [];
+        const isStuck = { column: "stuckSince", op: "IS NOT NULL" };
         if (input.states !== undefined && input.states.length > 0) {
-          conditions.push({
+          const inStates = {
             column: "state",
             op: "IN",
             value: [...input.states],
-          });
+          };
+          conditions.push(
+            input.stuck === "also" ? { or: [inStates, isStuck] } : inStates
+          );
         }
+        if (input.stuck === "only") conditions.push(isStuck);
         if (input.slug !== undefined) {
           conditions.push({ column: "slug", op: "=", value: input.slug });
         }
@@ -998,7 +1046,7 @@ export class JobsRepository {
     where: NonNullable<WhereClause["and"]>
   ): Promise<boolean> {
     const data: Record<string, unknown> =
-      input.outcome === "retry"
+      input.outcome === "retry" || input.outcome === "stuck"
         ? {
             state: "pending" satisfies JobState,
             next_attempt_at: input.nextAttemptAt,
@@ -1007,6 +1055,12 @@ export class JobsRepository {
             locked_by: null,
             locked_until: null,
             updated_at: input.now,
+            ...failureMarks(input),
+            // A Stuck job keeps its dedupe key (nothing here touches it), so
+            // the next pass's sweep finds it queued and adds no second copy.
+            ...(input.outcome === "stuck"
+              ? { stuck_since: input.stuckSince ?? input.now }
+              : {}),
           }
         : {
             state: (input.outcome === "done"
@@ -1032,6 +1086,16 @@ export class JobsRepository {
             // the cancel it outlived is over: no mark stays behind.
             cancel_requested_at: null,
             updated_at: input.now,
+            // A success ends a Stuck job's marks with it; a failure for good
+            // keeps its fingerprint and whatever was reported.
+            ...(input.outcome === "done"
+              ? {
+                  error_fingerprint: null,
+                  stuck_since: null,
+                  alerted_fingerprint: null,
+                  alerted_at: null,
+                }
+              : failureMarks(input)),
           };
 
     // The write always moves `locked_by` (to null), so on MySQL — which counts
@@ -1151,6 +1215,46 @@ export class JobsRepository {
   }
 
   /**
+   * A person's "Retry now" of a Stuck job: due at once, and nothing on record
+   * as reported, so a failure of that try is reported. The row, its attempts,
+   * its key and its Stuck mark are kept: a success ends it as any success
+   * does, and a failure leaves it Stuck, tried again on its slow schedule.
+   * Written only while it is Stuck, not held by a runner, and its person
+   * actions are as read; `false` means it changed in between.
+   */
+  async makeStuckDueNow(input: {
+    id: string;
+    personActions: string;
+    readPersonActions: string | null;
+    now: Date;
+  }): Promise<boolean> {
+    const affected = await this.db.updateCount(
+      JOBS,
+      {
+        next_attempt_at: null,
+        alerted_fingerprint: null,
+        person_actions: input.personActions,
+        updated_at: input.now,
+      },
+      {
+        and: [
+          { column: "id", op: "=", value: input.id },
+          { column: "state", op: "=", value: "pending" },
+          { column: "stuckSince", op: "IS NOT NULL" },
+          {
+            or: [
+              { column: "lockedUntil", op: "IS NULL" },
+              { column: "lockedUntil", op: "<=", value: input.now },
+            ],
+          },
+          historyIs(input.readPersonActions),
+        ],
+      }
+    );
+    return affected > 0;
+  }
+
+  /**
    * End a job no attempt is running as `cancelled`: a failed one, or a waiting
    * or retrying one whose lease is free. A runner claims under a row lock, so
    * a pending job's cancel and its claim are serialized: whichever writes
@@ -1245,6 +1349,25 @@ function historyIs(read: string | null): WhereCondition {
   return read === null
     ? { column: "personActions", op: "IS NULL" }
     : { column: "personActions", op: "=", value: read };
+}
+
+/**
+ * The marks a failed attempt writes: its fingerprint, and the record of its
+ * report when it is reported. Each only when given, so a write that knows
+ * neither leaves the row's as they were.
+ */
+function failureMarks(input: FinalizeInput): Record<string, unknown> {
+  return {
+    ...(input.errorFingerprint === undefined
+      ? {}
+      : { error_fingerprint: input.errorFingerprint }),
+    ...(input.alerted === undefined
+      ? {}
+      : {
+          alerted_fingerprint: input.alerted.fingerprint,
+          alerted_at: input.alerted.at,
+        }),
+  };
 }
 
 /**

@@ -26,6 +26,7 @@ import type { JobInput } from "../../direct-api/types/jobs";
 import { NextlyError } from "../../errors";
 import type { UserContext } from "../collections/services/collection-types";
 
+import { BACKOFF_BASE_MS, BACKOFF_CAP_MS } from "./job-backoff";
 import type { JobContentApi } from "./job-content-api";
 import { MAX_PORTABLE_KEY_LENGTH, MAX_SWEEP_SLUG_LENGTH } from "./portable-key";
 
@@ -131,9 +132,55 @@ export interface JobContext {
   deadline: Date;
 }
 
+/**
+ * What a job that ran out of attempts does: ends as failed and waits for a
+ * person (`"fail"`), or stays queued as Stuck and is tried again on a slow
+ * schedule until it works (`"keepTrying"`).
+ */
+export type JobWhenExhausted = "fail" | "keepTrying";
+
+/**
+ * How a job type retries. Only `maxAttempts` is always set; each other field
+ * left out takes the default the runner reads through {@link retryPolicyOf},
+ * so a definition written before they existed keeps its meaning.
+ */
 export interface JobRetryPolicy {
+  /** Attempts before it gives up: 1 to 25, {@link DEFAULT_MAX_ATTEMPTS} by default. */
   maxAttempts: number;
+  /**
+   * The first retry's delay, in milliseconds, doubled for each retry after:
+   * at least one second, 30 seconds by default.
+   */
+  baseMs?: number;
+  /** The longest delay between retries: at most a day, an hour by default. */
+  capMs?: number;
+  /**
+   * What happens once the attempts run out. By default a recurring job (a
+   * sweep, or the job a plugin schedule runs) keeps trying, since the next
+   * pass or window would only queue it again, and any other job fails.
+   */
+  whenExhausted?: JobWhenExhausted;
+  /**
+   * How often a job that keeps trying is tried once Stuck, in milliseconds:
+   * 5 minutes to a day, an hour by default.
+   */
+  keepTryingEveryMs?: number;
 }
+
+/** A retry policy with every field decided: what the runner applies. */
+export type ResolvedJobRetryPolicy = Required<JobRetryPolicy>;
+
+/** The most attempts a job type may ask for. */
+const MAX_JOB_ATTEMPTS = 25;
+/** The shortest first-retry delay a job type may ask for: one second. */
+const MIN_JOB_BACKOFF_BASE_MS = 1_000;
+/** The longest delay between retries a job type may ask for: one day. */
+const MAX_JOB_BACKOFF_CAP_MS = 24 * 60 * 60 * 1_000;
+/** How often a Stuck job is tried, by default: once an hour. */
+const DEFAULT_KEEP_TRYING_EVERY_MS = 60 * 60 * 1_000;
+/** The shortest and longest a job type may ask a Stuck job to wait. */
+const MIN_KEEP_TRYING_EVERY_MS = 5 * 60 * 1_000;
+const MAX_KEEP_TRYING_EVERY_MS = 24 * 60 * 60 * 1_000;
 
 export interface JobDefinition<TInput extends JobInput = JobInput> {
   slug: string;
@@ -248,12 +295,113 @@ export function defineJob<TInput extends JobInput = JobInput>(
       logContext: { slug, maxAttempts },
     });
   }
+  if (maxAttempts > MAX_JOB_ATTEMPTS) {
+    // With the cap at a day, more attempts than this keep a job retrying for
+    // weeks before anyone hears of it.
+    throw NextlyError.invalidInput({
+      message: `A job type may allow at most ${MAX_JOB_ATTEMPTS} attempts.`,
+      logContext: { slug, maxAttempts },
+    });
+  }
 
   return {
     slug,
     handler: input.handler,
-    retry: { maxAttempts },
+    retry: { maxAttempts, ...checkedRetryTiming(slug, input.retry) },
     sweep: input.sweep ?? false,
+  };
+}
+
+/** Refuse a retry setting outside its bounds, naming the bound. */
+function checkBound(
+  slug: string,
+  name: string,
+  value: number | undefined,
+  min: number,
+  max: number,
+  words: string
+): void {
+  if (value === undefined) return;
+  if (Number.isFinite(value) && value >= min && value <= max) return;
+  throw NextlyError.invalidInput({
+    message: `A job type's retry.${name} must be ${words}.`,
+    logContext: { slug, [name]: value },
+  });
+}
+
+/**
+ * The timing fields of a job type's retry policy, each checked against its
+ * bounds and kept only when the author set it, so the runner's defaults
+ * apply to the rest.
+ */
+function checkedRetryTiming(
+  slug: string,
+  retry: Partial<JobRetryPolicy> | undefined
+): Omit<JobRetryPolicy, "maxAttempts"> {
+  if (retry === undefined) return {};
+  const { baseMs, capMs, whenExhausted, keepTryingEveryMs } = retry;
+  checkBound(
+    slug,
+    "baseMs",
+    baseMs,
+    MIN_JOB_BACKOFF_BASE_MS,
+    MAX_JOB_BACKOFF_CAP_MS,
+    "at least 1000 (one second) and at most a day"
+  );
+  checkBound(
+    slug,
+    "capMs",
+    capMs,
+    baseMs ?? MIN_JOB_BACKOFF_BASE_MS,
+    MAX_JOB_BACKOFF_CAP_MS,
+    "at least its baseMs and at most 86400000 (a day)"
+  );
+  checkBound(
+    slug,
+    "keepTryingEveryMs",
+    keepTryingEveryMs,
+    MIN_KEEP_TRYING_EVERY_MS,
+    MAX_KEEP_TRYING_EVERY_MS,
+    "between 300000 (5 minutes) and 86400000 (a day)"
+  );
+  if (
+    whenExhausted !== undefined &&
+    whenExhausted !== "fail" &&
+    whenExhausted !== "keepTrying"
+  ) {
+    throw NextlyError.invalidInput({
+      message: `A job type's retry.whenExhausted must be "fail" or "keepTrying".`,
+      logContext: { slug, whenExhausted: String(whenExhausted) },
+    });
+  }
+  return {
+    ...(baseMs === undefined ? {} : { baseMs }),
+    ...(capMs === undefined ? {} : { capMs }),
+    ...(whenExhausted === undefined ? {} : { whenExhausted }),
+    ...(keepTryingEveryMs === undefined ? {} : { keepTryingEveryMs }),
+  };
+}
+
+/**
+ * The retry policy the runner applies to a job type: what its definition
+ * set, and the defaults for the rest. A recurring job keeps trying unless
+ * its definition says otherwise: a sweep, or a job one of the plugins'
+ * schedules runs (`scheduled`), since the next pass or window would only
+ * queue the same work again. The ONE place these defaults are decided.
+ */
+export function retryPolicyOf(
+  definition: Pick<JobDefinition<never>, "retry" | "sweep">,
+  scheduled = false
+): ResolvedJobRetryPolicy {
+  const { retry } = definition;
+  return {
+    maxAttempts: retry.maxAttempts,
+    baseMs: retry.baseMs ?? BACKOFF_BASE_MS,
+    capMs: retry.capMs ?? BACKOFF_CAP_MS,
+    whenExhausted:
+      retry.whenExhausted ??
+      (definition.sweep || scheduled ? "keepTrying" : "fail"),
+    keepTryingEveryMs: retry.keepTryingEveryMs ?? DEFAULT_KEEP_TRYING_EVERY_MS,
   };
 }
 
@@ -356,6 +504,18 @@ export class JobRegistry {
     return this.scheduled;
   }
 
+  /**
+   * The retry policy a job of this type runs under, or `undefined` for a
+   * slug nothing registered: {@link retryPolicyOf}, told whether one of the
+   * plugins' schedules runs it.
+   */
+  retryPolicy(slug: string): ResolvedJobRetryPolicy | undefined {
+    const definition = this.get(slug);
+    if (definition === undefined) return undefined;
+    const scheduled = this.scheduled?.jobs?.().includes(definition.slug);
+    return retryPolicyOf(definition, scheduled === true);
+  }
+
   private scheduled: JobSchedules | undefined;
 }
 
@@ -378,4 +538,9 @@ export interface JobSchedules {
   /** Sweep at `now`, stopping once the wall clock reaches `deadline` (epoch ms). */
   sweep(now: Date, deadline?: number): Promise<void>;
   prune(before: Date, limit: number): Promise<number>;
+  /**
+   * The slugs of the jobs the schedules run, so a job one of them runs keeps
+   * trying once its attempts run out, as a sweep does. Absent: none.
+   */
+  jobs?(): readonly string[];
 }

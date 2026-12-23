@@ -5,8 +5,9 @@
  * failed, another is scheduled, and nobody needs to act. Presenting it in the
  * same red as a terminal failure is the documented common mistake in queue
  * tooling — it raises an alarm for a self-healing job, and buries the dead one
- * among transient noise. `failed` is therefore the only destructive pill, and
- * the assertion below is what holds that apart.
+ * among transient noise. `failed` and `stuck` (recurring work that keeps
+ * failing) are therefore the only destructive pills, and the assertions
+ * below are what hold that apart.
  */
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -41,6 +42,14 @@ describe("job status presentation", () => {
     expect(jobStatusPresentation("failed").variant).toBe("destructive");
     expect(jobStatusPresentation("retrying").variant).not.toBe("destructive");
     expect(jobStatusPresentation("succeeded").variant).toBe("success");
+  });
+
+  it("shows Stuck in red, labelled, with a hint saying it is still tried and reported once", () => {
+    const stuck = jobStatusPresentation("stuck");
+    expect(stuck.label).toBe("Stuck");
+    expect(stuck.variant).toBe("destructive");
+    expect(stuck.hint).toMatch(/keeps trying it/);
+    expect(stuck.hint).toMatch(/won’t email again unless the error changes/);
   });
 
   it("shows an unfamiliar status verbatim rather than nothing", () => {
