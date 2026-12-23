@@ -21,7 +21,10 @@ process.env.NEXTLY_SECRET =
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { userWhoMay } from "../../../__tests__/fixtures/permission-holders";
+import {
+  grantTo,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
 import { buildClaims } from "../../../auth/jwt/claims";
 import { signAccessToken } from "../../../auth/jwt/sign";
 import { container } from "../../../di/container";
@@ -138,12 +141,16 @@ function run(t: TestNextly, id: string) {
   return runJobNow(t.adapter, registry(), id);
 }
 
-/** The person who may manage background jobs, and one who may not. */
+/**
+ * The person who may manage background jobs, and receives system alerts so
+ * failed jobs' alerts reach them too, and one who may do neither.
+ */
 async function people(t: TestNextly) {
   seq += 1;
   const operator = await userWhoMay(t, `operator-${seq}`, "manage", [
     "background-jobs",
   ]);
+  await grantTo(t, operator, "receive", ["system-alerts"]);
   const editor = await userWhoMay(t, `editor-${seq}`, "read", ["media"]);
   return { operator, editor };
 }

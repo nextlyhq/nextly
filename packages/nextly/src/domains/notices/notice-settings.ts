@@ -22,6 +22,9 @@
  * - On a site that cannot send email, a critical kind is always in the app:
  *   its Email reaches nobody, so In the app is locked on and a write turning
  *   it off is refused. Where the site sends email, this rule changes nothing.
+ *   The same holds for one critical kind while its own site switch over its
+ *   email reads `off` (the kind's `siteEmail`, such as "Email system
+ *   alerts"): its email goes to nobody then either.
  *
  * @module domains/notices/notice-settings
  */
@@ -178,9 +181,10 @@ function emailUnderRule(kind: NoticeKind<unknown>, chosen: boolean): boolean {
  * The switches as they stand for a kind: the person's stored choice over the
  * defaults, with the rules applied, so a row stored before a kind became
  * never-emailed or critical, or before the site stopped sending email, still
- * reads as the rules allow. `sendsEmail` is whether the site can send email:
- * it moves only a critical kind's In the app, so `true` reads every other
- * kind the same as the real answer would.
+ * reads as the rules allow. `sendsEmail` is whether the kind's email can go
+ * on this site ({@link kindEmailCanGo}): it moves only a critical kind's In
+ * the app, so `true` reads every other kind the same as the real answer
+ * would.
  */
 function effective(
   kind: NoticeKind<unknown>,
@@ -204,7 +208,7 @@ function effective(
 /**
  * Which switches cannot change now: Email on a kind never emailed, and on a
  * critical kind the one still on when the other is off, and In the app
- * where the site sends no email.
+ * where its email cannot go (`sendsEmail`, as {@link effective} reads it).
  */
 function lockedOf(
   kind: NoticeKind<unknown>,
@@ -220,6 +224,32 @@ function lockedOf(
   };
 }
 
+/**
+ * Whether a kind's email can go on this site at all, for the rules a
+ * critical kind is held to: the site sends email (`sendsEmail`), and the
+ * kind's own site switch (`site`) is not off. A kind that is not critical is
+ * read the same either way, so its switch is not asked.
+ */
+function kindEmailCanGo(
+  kind: NoticeKind<unknown>,
+  sendsEmail: boolean,
+  site: NoticeSiteEmail
+): boolean {
+  return sendsEmail && !(isCriticalKind(kind) && site === "off");
+}
+
+/**
+ * {@link kindEmailCanGo}, asking the kind's site switch only where it can
+ * change the answer: a critical kind, on a site that sends email.
+ */
+async function kindEmailCanGoNow(
+  kind: NoticeKind<unknown>,
+  sendsEmail: boolean
+): Promise<boolean> {
+  if (!sendsEmail || !isCriticalKind(kind)) return sendsEmail;
+  return kindEmailCanGo(kind, sendsEmail, await siteEmailOf(kind));
+}
+
 /** A setting row as the section shows it. */
 async function settingOf(
   kind: NoticeKind<unknown>,
@@ -227,7 +257,11 @@ async function settingOf(
   sendsEmail: boolean
 ): Promise<NoticeSetting> {
   const { defaults, emailTiming } = channelDefaults(kind);
-  const choice = effective(kind, stored, sendsEmail);
+  const site = await siteEmailOf(kind);
+  // Whether its email can go at all: on a site that sends email, a critical
+  // kind whose own site switch is off is still held in the app.
+  const canGo = kindEmailCanGo(kind, sendsEmail, site);
+  const choice = effective(kind, stored, canGo);
   return {
     kind: kind.key,
     label: kind.label,
@@ -238,12 +272,12 @@ async function settingOf(
     overridden:
       stored !== undefined && (stored.inApp !== null || stored.email !== null),
     emailTiming,
-    locked: lockedOf(kind, choice, sendsEmail),
+    locked: lockedOf(kind, choice, canGo),
     emailAlwaysReason:
       kind.channels?.email === "always"
         ? (kind.channels.emailAlwaysReason ?? null)
         : null,
-    siteEmail: await siteEmailOf(kind),
+    siteEmail: site,
     source: await noticeKindSource(kind.key),
   };
 }
@@ -251,9 +285,9 @@ async function settingOf(
 /**
  * The site's switch over a kind's email, as its area reports it; "on" where
  * it has none, or where it cannot say now, so one unhealthy area never takes
- * the section down.
+ * the section down. The one reading the settings and the email both ask.
  */
-async function siteEmailOf(
+export async function siteEmailOf(
   kind: NoticeKind<unknown>
 ): Promise<NoticeSiteEmail> {
   if (kind.siteEmail === undefined) return "on";
@@ -346,14 +380,22 @@ export class NoticeSettings {
       kinds.filter(
         kind => effective(kind, stored.get(kind.key), sendsEmail).inApp
       );
-    // Read first as though the site sends email; the site is asked only
-    // where that hides a critical kind, the one case its answer can bring
-    // back, so the Inbox's counts and lists rarely wait on it.
+    // Read first as though every kind's email can go; the site, and each
+    // critical kind's own site switch, are asked only where that hides a
+    // critical kind, the one case their answer can bring back, so the
+    // Inbox's counts and lists rarely wait on them.
     const shown = shownWhere(true);
     const hidesCritical = kinds.some(
       kind => isCriticalKind(kind) && !shown.includes(kind)
     );
-    return hidesCritical ? shownWhere(await this.siteSendsEmail()) : shown;
+    if (!hidesCritical) return shown;
+    const sendsEmail = await this.siteSendsEmail();
+    const again: NoticeKind<unknown>[] = [];
+    for (const kind of kinds) {
+      const canGo = await kindEmailCanGoNow(kind, sendsEmail);
+      if (effective(kind, stored.get(kind.key), canGo).inApp) again.push(kind);
+    }
+    return again;
   }
 
   /** Whether this person's Email is on for a kind. */
@@ -405,8 +447,16 @@ export class NoticeSettings {
     const named = namedSwitches(change);
     const stored = (await this.stored(userId)).get(kind.key);
     const sendsEmail = await this.sendsEmailFor([kind]);
-    const shown = effective(kind, stored, sendsEmail);
-    refuseForbidden(kind, { ...shown, ...named }, sendsEmail);
+    const canGo = await kindEmailCanGoNow(kind, sendsEmail);
+    const shown = effective(kind, stored, canGo);
+    refuseForbidden(
+      kind,
+      { ...shown, ...named },
+      {
+        sendsEmail,
+        canGo,
+      }
+    );
     const { defaults } = channelDefaults(kind);
     const written = writtenOf(named, stored, shown, defaults);
     const row = {
@@ -566,13 +616,14 @@ function writtenOf(
 }
 
 /**
- * Refuse a choice the kind's rules do not allow, `sendsEmail` saying whether
- * the site can send email at all.
+ * Refuse a choice the kind's rules do not allow: `sendsEmail` saying whether
+ * the site can send email at all, and `canGo` whether this kind's email can
+ * (the site sends email and the kind's own site switch is not off).
  */
 function refuseForbidden(
   kind: NoticeKind<unknown>,
   next: NoticeChoice,
-  sendsEmail: boolean
+  { sendsEmail, canGo }: { sendsEmail: boolean; canGo: boolean }
 ): void {
   if (kind.channels?.email === "never" && next.email) {
     throw NextlyError.conflict({
@@ -594,6 +645,18 @@ function refuseForbidden(
         "A critical alert always reaches your Inbox while email isn't set up on this site.",
       logContext: {
         reason: "notice-setting-critical-no-email",
+        kind: kind.key,
+      },
+    });
+  }
+  // The same, where the site sends email but has turned this kind's email
+  // off: In the app is the one way it reaches the person.
+  if (isCriticalKind(kind) && !next.inApp && !canGo) {
+    throw NextlyError.conflict({
+      message:
+        "A critical alert always reaches your Inbox while its email is turned off for this site.",
+      logContext: {
+        reason: "notice-setting-critical-site-email-off",
         kind: kind.key,
       },
     });

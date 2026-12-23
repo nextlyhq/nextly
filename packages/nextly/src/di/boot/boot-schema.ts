@@ -456,20 +456,34 @@ export async function createSchemaRegistry(
 }
 
 /**
+ * Whether `adapter`'s database holds no Nextly table (`databaseIsEmpty`), asked once by a start:
+ * undefined where the probe could not be made, which first-run setup then makes again and
+ * reports.
+ */
+export async function databaseEmptyAtStart(
+  adapter: DrizzleAdapter
+): Promise<boolean | undefined> {
+  const { databaseIsEmpty } = await import(
+    "../../domains/schema/migrate/new-database-naming"
+  );
+  return databaseIsEmpty(adapter).catch(() => undefined);
+}
+
+/**
  * The names an empty database starts its field groups on (`new-database-naming`), or undefined
- * for one already set up. A probe that fails refuses nothing: first-run setup makes the same probe
- * and reports it, and takes the history's names where it answers there.
+ * for one already set up, given what the start's probe found (`databaseEmptyAtStart`). A probe
+ * that failed refuses nothing: first-run setup makes the same probe and reports it, and takes the
+ * history's names where it answers there.
  */
 export async function newSiteNamingAtStart(
-  adapter: DrizzleAdapter,
+  empty: boolean | undefined,
   projectRoot: string,
   config: { db?: { migrationsDir?: string } }
 ): Promise<"legacy" | "current" | undefined> {
-  const { databaseIsEmpty, emptyDatabaseFieldGroupNaming } = await import(
+  if (empty === false) return undefined;
+  const { emptyDatabaseFieldGroupNaming } = await import(
     "../../domains/schema/migrate/new-database-naming"
   );
-  const empty = await databaseIsEmpty(adapter).catch(() => undefined);
-  if (empty === false) return undefined;
   const naming = emptyDatabaseFieldGroupNaming(
     resolve(projectRoot, config.db?.migrationsDir ?? DEFAULT_MIGRATIONS_DIR)
   );
