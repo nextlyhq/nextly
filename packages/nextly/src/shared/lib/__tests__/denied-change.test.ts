@@ -99,6 +99,25 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
     });
   });
 
+  it("refuses a resend whose new rows the rules would blank, rather than blank them", async () => {
+    // As a create rule judges a new row: its `secret` stripped wherever the row has no id.
+    const denySecretOnNewRows = (document: Record<string, unknown>) => {
+      for (const row of (document.lines ?? []) as Record<string, unknown>[]) {
+        if (row.id === undefined) delete row.secret;
+      }
+      return Promise.resolve();
+    };
+    await expect(
+      keepDeniedAtStored({
+        update: { lines: [{ secret: "A" }] },
+        stored: { lines: [{ id: "s" }] },
+        applyRules: denySecretOnNewRows,
+      })
+    ).rejects.toMatchObject({
+      publicData: { errors: [{ code: "ROW_ID_REQUIRED", path: "lines" }] },
+    });
+  });
+
   it("keeps them beside the stored rows on a restore or a field rewrite, never refusing", async () => {
     const { kept } = await keepDeniedAtStored({
       update,

@@ -348,10 +348,12 @@ export async function keepDeniedAtStored(input: {
   }
   // Rows sent without ids are new: where the rules keep stored rows the update leaves out beside
   // them, the list would hold both, so the save is refused and asked for the rows' ids instead.
+  // And where the rules would strip a value from those rows: refused rather than blanked.
   const doubled =
     input.idlessCopies === "keep"
       ? undefined
-      : idlessBesideKept(input.update, out, stored, "");
+      : (idlessBesideKept(input.update, out, stored, "") ??
+        idlessBlanked(input.update, permitted, stored, ""));
   if (doubled !== undefined) refuseIdlessBesideKept(doubled);
   return {
     kept: input.unread ? await withUnread(out, input.unread) : out,
@@ -421,6 +423,59 @@ function listIdlessBesideKept(
     if (inner !== undefined) return inner;
   }
   return undefined;
+}
+
+/**
+ * The first list, by path, that names no stored row and sends a row without an id from which the
+ * rules strip a value (`permitted`, the update as the rules leave it, row for row): a resend whose
+ * ids were stripped, whose new rows would land blank where the rows it copies held values.
+ */
+function idlessBlanked(
+  update: unknown,
+  permitted: unknown,
+  stored: unknown,
+  path: string
+): string | undefined {
+  if (Array.isArray(update) && Array.isArray(stored)) {
+    return listBlanked(update, permitted, stored) ? path : undefined;
+  }
+  if (!isRecord(update) || !isRecord(stored)) return undefined;
+  for (const key of Object.keys(update)) {
+    const inner = idlessBlanked(
+      update[key],
+      isRecord(permitted) ? permitted[key] : undefined,
+      stored[key],
+      path ? `${path}.${key}` : key
+    );
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
+
+/** {@link idlessBlanked} for one list: a resend naming no stored row, a new row of it stripped. */
+function listBlanked(
+  update: readonly unknown[],
+  permitted: unknown,
+  stored: readonly unknown[]
+): boolean {
+  const storedIds = new Set(stored.map(rowId).filter(id => id !== undefined));
+  if (storedIds.size === 0) return false;
+  if (update.some(row => storedIds.has(rowId(row) ?? ""))) return false;
+  const left = Array.isArray(permitted) ? permitted : [];
+  return update.some(
+    (row, index) => rowId(row) === undefined && strips(row, left[index])
+  );
+}
+
+/** Whether `left` lacks, or holds otherwise, a value `row` carries. */
+function strips(row: unknown, left: unknown): boolean {
+  if (!isRecord(row)) return false;
+  return Object.entries(row).some(
+    ([key, value]) =>
+      value !== null &&
+      value !== undefined &&
+      !(isRecord(left) && sameStoredValue(left[key], value))
+  );
 }
 
 /**

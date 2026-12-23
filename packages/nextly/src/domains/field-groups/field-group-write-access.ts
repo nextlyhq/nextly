@@ -118,6 +118,9 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   if (params.access.overrideAccess) {
     return { storedPaths: new Set(), storedValues: new Map(), putBack };
   }
+  if (params.idlessCopies !== "keep" && anyFieldGroupHasAccessRule("create")) {
+    await refuseBlankedIdlessInstances(params);
+  }
   if (anyFieldGroupHasAccessRule("update")) {
     const fieldGroupFields = await resolveFieldGroupFields(
       params.fields,
@@ -886,6 +889,60 @@ async function keepProtectedStoredInstances(params: {
         heldOf: row => heldMatchOf(row, heldRows, { holdsOne, slugOf }),
       }
     );
+  }
+}
+
+/**
+ * Refuse a resend of a field-group list whose ids were stripped (it names no stored instance)
+ * where the create rules would strip a value from an instance it sends without an id: each is a
+ * new instance, and would land blank where the instance it copies held a value.
+ */
+async function refuseBlankedIdlessInstances(params: {
+  data: Record<string, unknown>;
+  stored: Record<string, unknown>;
+  fields: readonly FieldConfig[];
+  source: FieldGroupFieldsSource | undefined;
+  access: FieldGroupWriteAccess;
+  executor?: unknown;
+}): Promise<void> {
+  const lists = directFieldGroupFields(params.fields).flatMap(field => {
+    const name = nameOf(field);
+    const sent = name === undefined ? undefined : params.data[name];
+    if (name === undefined || !Array.isArray(sent)) return [];
+    const storedIds = new Set(rowsOf(params.stored[name]).map(row => row.id));
+    const resend =
+      storedIds.size > 0 &&
+      !rowsOf(sent).some(row => storedIds.has(row.id)) &&
+      rowsOf(sent).some(row => typeof row.id !== "string" || row.id === "");
+    return resend ? [{ field, name, sent }] : [];
+  });
+  if (lists.length === 0) return;
+  const fieldGroupFields = await resolveFieldGroupFields(
+    params.fields,
+    params.source,
+    params.executor
+  );
+  for (const { field, name, sent } of lists) {
+    const judged = detachData({ [name]: sent });
+    await applyFieldGroupWriteAccessToDocument({
+      document: judged,
+      fields: [field],
+      fieldGroupFields,
+      access: withGrants(params.access, params.executor),
+      live: params.stored,
+    });
+    const left = rowsOf(judged[name]);
+    const blanked = rowsOf(sent).some(
+      (row, index) =>
+        (typeof row.id !== "string" || row.id === "") &&
+        Object.entries(row).some(
+          ([key, value]) =>
+            value !== null &&
+            value !== undefined &&
+            JSON.stringify(left[index]?.[key]) !== JSON.stringify(value)
+        )
+    );
+    if (blanked) refuseIdlessBesideKept(name);
   }
 }
 

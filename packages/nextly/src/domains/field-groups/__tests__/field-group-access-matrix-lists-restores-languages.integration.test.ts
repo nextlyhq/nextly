@@ -152,11 +152,14 @@ const LIST_AXIS_NAMES = Object.keys(LIST_AXES) as (keyof ListRow)[];
 
 /**
  * Whether the writer's save is refused for its rows' ids: sent without ids, every row is new and
- * every stored row removed, and the update rule keeps the stored rows from the refused writer, so
- * the list would hold both.
+ * every stored row removed, and either the update rule keeps the stored rows from the refused
+ * writer, so the list would hold both, or the create rule would strip the values the new rows
+ * carry, so they would land blank.
  */
 const refusedForIds = (row: ListRow, writer: Writer) =>
-  writer === "refused" && keepsStored(row.rule) && row.ids === "without ids";
+  writer === "refused" &&
+  (keepsStored(row.rule) || refusesNew(row.rule)) &&
+  row.ids === "without ids";
 
 /** The rows the writer sends for the row's change, as words and values, in English. */
 function listSent(row: ListRow, value: string): Seen[] {
