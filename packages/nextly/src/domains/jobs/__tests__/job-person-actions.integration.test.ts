@@ -1241,7 +1241,9 @@ describe.each(getConfiguredTestDialects())(
         const firstAt = new Date(Date.now() + 3_600_000);
         const secondAt = new Date(Date.now() + 7_200_000);
         const alerts = jobFailureAlerts(undefined);
-        let late: (() => Promise<void>) | undefined;
+        // The held report, as the alert's `failed`: it tells whether it was
+        // recorded, which this test does not read.
+        let late: (() => Promise<boolean | void>) | undefined;
         // The first failure's report, held back until after the second's.
         const holding: JobFailureAlerts = {
           ...alerts,

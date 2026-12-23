@@ -49,7 +49,7 @@ import { getSearchParam, type SearchParams } from "@admin/lib/search-params";
 import {
   DEFAULT_JOB_RETENTION_DAYS,
   JOB_DISPLAY_STATUSES,
-  storedStatesFor,
+  storedNarrowingFor,
   type JobDisplayStatus,
   type JobWindowSize,
   type ListJobsParams,
@@ -90,7 +90,9 @@ export function jobsQueryFor(
   // window a busier kind filled would hide this kind's rows.
   const kind = kindScope(slug);
   if (status === undefined) return { limit: windowSize, ...kind };
-  return { limit: windowSize, states: storedStatesFor(status), ...kind };
+  // The stored states, and for Stuck its mark as well: Stuck is stored
+  // `pending`, and a window of every pending job would crowd it out.
+  return { limit: windowSize, ...storedNarrowingFor(status), ...kind };
 }
 
 /**
