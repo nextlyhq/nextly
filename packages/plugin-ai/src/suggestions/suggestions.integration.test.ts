@@ -2783,6 +2783,80 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "refuses an accept into a field group whose parts have edit rules of their own, at its top or nested in a group, and saves nothing; one whose parts have none is accepted",
+        async () => {
+          const suggestions = await startedSuggestions();
+          const made = await site.t.nextly.create({
+            collection: "kits",
+            overrideAccess: true,
+            data: {
+              title: "A kit",
+              alt: "kit",
+              ruled: { label: "old label", code: "old code" },
+              nested: { details: { label: "old label", code: "old code" } },
+              open: { label: "old label" },
+            },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          /** Accepts a suggestion for `field`, with the hash the editor was shown. */
+          const accept = async (field: string, value: unknown) => {
+            const { kept } = await keepSuggestion(
+              suggestions.db,
+              suggestions.dialect,
+              {
+                ...seedOf(id, field),
+                collection: "kits",
+                proposedValue: { value },
+              }
+            );
+            const shown = await route("GET", `suggestions/${kept.id}`, {
+              cookie: site.cookies.editor,
+            });
+            expect(shown.status, JSON.stringify(shown.json)).toBe(200);
+            return {
+              suggestionId: kept.id,
+              answer: await route(
+                "POST",
+                `suggestions/${kept.id}/accept`,
+                { cookie: site.cookies.editor },
+                { seenHash: shown.json["currentHash"] }
+              ),
+            };
+          };
+          const asked: [string, unknown][] = [
+            ["ruled", { label: "new label", code: "new code" }],
+            ["nested", { details: { label: "new label", code: "new code" } }],
+          ];
+          for (const [field, value] of asked) {
+            const { suggestionId, answer } = await accept(field, value);
+            expect(answer.status, JSON.stringify(answer.json)).toBe(403);
+            expect(JSON.stringify(answer.json)).toContain(
+              "AI can't fill this field yet, because some of its parts have their own edit rules. The suggestion is still open."
+            );
+            // Nothing of it saved, not even the part the editor may change,
+            // and the suggestion still to decide.
+            expect(
+              JSON.stringify((await read("kits", id))[field] ?? null)
+            ).not.toContain("new label");
+            const left = (await rowsOf(id)).find(
+              row => row.id === suggestionId
+            );
+            expect(left?.state).not.toBe("accepted");
+            expect(left?.reviewerId).toBeNull();
+          }
+          // The control: a field group whose parts have no rules of their own.
+          const { answer } = await accept("open", { label: "new label" });
+          expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+          expect(
+            ((await read("kits", id))["open"] as { label?: unknown })?.label
+          ).toBe("new label");
+        },
+        SLOW
+      );
+
+      it(
         "completes an accept whose save a hook turns back into the value the field already holds",
         async () => {
           const id = await entry("notes", "padded alt");
@@ -3388,7 +3462,59 @@ async function startSite(dialect: TestDialect): Promise<Site> {
   const t = await createTestNextly({
     ...(dialect === "sqlite" ? {} : { dialect }),
     localization: { locales: ["en", "fr"], defaultLocale: "en" },
+    fieldGroups: [
+      {
+        // One of its fields no one may update.
+        slug: "kit_ruled",
+        fields: [
+          { name: "label", type: "text" as const },
+          {
+            name: "code",
+            type: "text" as const,
+            access: { update: () => false },
+          },
+        ],
+      },
+      {
+        // A group in it, one of whose fields no one may update.
+        slug: "kit_nested",
+        fields: [
+          {
+            name: "details",
+            type: "group" as const,
+            fields: [
+              { name: "label", type: "text" as const },
+              {
+                name: "code",
+                type: "text" as const,
+                access: { update: () => false },
+              },
+            ],
+          },
+        ],
+      },
+      {
+        // No rules of its own.
+        slug: "kit_open",
+        fields: [{ name: "label", type: "text" as const }],
+      },
+    ],
     collections: [
+      {
+        // Field groups whose parts have edit rules, and one whose parts don't.
+        slug: "kits",
+        fields: [
+          { name: "title", type: "text" as const },
+          { name: "alt", type: "text" as const },
+          { name: "ruled", type: "component" as const, component: "kit_ruled" },
+          {
+            name: "nested",
+            type: "component" as const,
+            component: "kit_nested",
+          },
+          { name: "open", type: "component" as const, component: "kit_open" },
+        ],
+      },
       {
         // Translated, and closed to a read in the default language.
         slug: "leaflets",
@@ -3646,6 +3772,8 @@ async function startSite(dialect: TestDialect): Promise<Site> {
       "update-brochures",
       "read-dispatches",
       "update-dispatches",
+      "read-kits",
+      "update-kits",
     ];
     const editorRole = await roleWith(t, "words_editor", editing);
     const fickleRole = await roleWith(t, "words_fickle", editing);

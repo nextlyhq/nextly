@@ -167,6 +167,116 @@ export interface AIRunTarget {
 /** @experimental The longest field name a run's target may name. */
 export const AI_RUN_TARGET_FIELD_MAX = 200;
 
+/**
+ * @experimental Whether `field`, a field as a collection records it, holds
+ * parts with edit rules of their own that the write checks an AI result
+ * goes through don't judge yet: a field group it is, or holds among its
+ * groups and lists, whose fields declare an update rule at any depth (in
+ * their own groups and lists, and in the field groups they hold in turn).
+ * The save applies such a rule by itself, keeping that part as stored while
+ * it saves the rest, so a result for the field is refused up front instead.
+ * `fieldGroups` are the site's field groups as declared, each with its
+ * `slug` and `fields`.
+ */
+export function fieldPartsHaveEditRules(
+  field: unknown,
+  fieldGroups: readonly unknown[]
+): boolean {
+  return reachesRuledGroup(field, fieldGroups, new Set());
+}
+
+/** `value` as an object with keys, or undefined. */
+function asFieldRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+/** The child fields a field holds at its own level of the value, or none. */
+function childFieldsOf(field: Record<string, unknown>): readonly unknown[] {
+  const fields = field["fields"];
+  return Array.isArray(fields) ? fields : [];
+}
+
+/** The field groups a field holds, by slug (`component`, or `components`). */
+function fieldGroupSlugsOf(field: Record<string, unknown>): string[] {
+  const one = field["component"];
+  const many = field["components"];
+  return [
+    ...(typeof one === "string" ? [one] : []),
+    ...(Array.isArray(many)
+      ? many.filter((slug): slug is string => typeof slug === "string")
+      : []),
+  ];
+}
+
+/** The fields of the field group `slug` declares, or none. */
+function fieldGroupFieldsOf(
+  slug: string,
+  fieldGroups: readonly unknown[]
+): readonly unknown[] {
+  const group = fieldGroups
+    .map(asFieldRecord)
+    .find(each => each?.["slug"] === slug);
+  return group === undefined ? [] : childFieldsOf(group);
+}
+
+/** Whether a field declares an update rule: anything but an open `true`. */
+function hasUpdateRule(field: Record<string, unknown>): boolean {
+  const update = asFieldRecord(field["access"])?.["update"];
+  return update !== undefined && update !== true;
+}
+
+/** Whether `field`, or a group or list it holds, holds a ruled field group. */
+function reachesRuledGroup(
+  field: unknown,
+  fieldGroups: readonly unknown[],
+  seen: Set<string>
+): boolean {
+  const config = asFieldRecord(field);
+  if (config === undefined) return false;
+  return (
+    ruledGroupAmong(fieldGroupSlugsOf(config), fieldGroups, seen) ||
+    childFieldsOf(config).some(child =>
+      reachesRuledGroup(child, fieldGroups, seen)
+    )
+  );
+}
+
+/** Whether any of the field groups `slugs`, each judged once, is ruled within. */
+function ruledGroupAmong(
+  slugs: readonly string[],
+  fieldGroups: readonly unknown[],
+  seen: Set<string>
+): boolean {
+  return slugs.some(slug => {
+    if (seen.has(slug)) return false;
+    seen.add(slug);
+    return ruledWithin(
+      fieldGroupFieldsOf(slug, fieldGroups),
+      fieldGroups,
+      seen
+    );
+  });
+}
+
+/** Whether any of `fields`, at any depth, declares an update rule. */
+function ruledWithin(
+  fields: readonly unknown[],
+  fieldGroups: readonly unknown[],
+  seen: Set<string>
+): boolean {
+  return fields.some(child => {
+    const config = asFieldRecord(child);
+    if (config === undefined) return false;
+    return (
+      hasUpdateRule(config) ||
+      ruledWithin(childFieldsOf(config), fieldGroups, seen) ||
+      ruledGroupAmong(fieldGroupSlugsOf(config), fieldGroups, seen)
+    );
+  });
+}
+
 /** @experimental An agent acting for the person, recorded with the run. */
 export interface AIAgent {
   /** The agent's stable id. */

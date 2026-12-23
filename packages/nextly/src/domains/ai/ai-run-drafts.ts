@@ -15,6 +15,7 @@ import {
 } from "../../auth/access/rule-language";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import { runDetachedFromRequest } from "../../auth/caller-scope";
+import { getConfigFromDI } from "../../dispatcher/helpers/di";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
 import { aiCallerOpts, aiCallerUser } from "../../plugins/ai-tasks/registry";
@@ -25,17 +26,60 @@ import {
   type PluginCollectionService,
   type ServiceOpts,
 } from "../../plugins/service-opts";
+import { addressableFields } from "../../shared/addressable-fields";
 import { withDraftOnlyWrite } from "../versions/draft-only-write";
 import { schemaDraftSplit } from "../versions/draft-split-eligibility";
 import { resolvedCollectionView } from "../versions/resolved-collection-view";
 
-import type {
-  AIRunDraftSaveOptions,
-  AIRunDraftSaved,
-  AIRunDraftWriter,
-  AIRunTarget,
+import {
+  fieldPartsHaveEditRules,
+  type AIRunDraftSaveOptions,
+  type AIRunDraftSaved,
+  type AIRunDraftWriter,
+  type AIRunTarget,
 } from "./ai-contract";
 import { collectionRecordOf, refuseSharedInLanguage } from "./ai-run-language";
+
+/**
+ * Refuses, before anything is written, a draft into a field whose parts
+ * have edit rules of their own ({@link fieldPartsHaveEditRules}): a field
+ * group's fields the save would judge by themselves, keeping a refused part
+ * as stored while it saves the rest, which the write check before the save
+ * doesn't ask. A draft holds what was asked, or nothing.
+ *
+ * TODO: goes away once core judges field-group child rules through its
+ * per-field write refusals (`entryWriteRefusals`), when the write check
+ * before the save judges them too.
+ *
+ * @throws NextlyError (`FORBIDDEN`) naming the fields, never a value.
+ */
+async function refuseRuledParts(
+  content: PluginCollectionService,
+  collection: string,
+  names: readonly string[]
+): Promise<void> {
+  const record = await collectionRecordOf(content, collection);
+  const fields = addressableFields(isRecord(record) ? record["fields"] : []);
+  const fieldGroups = getConfigFromDI()?.fieldGroups ?? [];
+  const ruled = names.filter(name =>
+    fieldPartsHaveEditRules(
+      fields.find(each => isRecord(each) && each["name"] === name),
+      fieldGroups
+    )
+  );
+  if (ruled.length > 0) {
+    throw new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage:
+        "AI can't fill this field yet, because some of its parts have their own edit rules.",
+      logContext: {
+        reason: "ai-draft-field-parts-ruled",
+        collection,
+        fields: ruled,
+      },
+    });
+  }
+}
 
 /** The longest machine engine a save may record, as value provenance allows it. */
 const ENGINE_MAX = 191;
@@ -47,7 +91,7 @@ interface RunDraftSources {
   /** The run's caller, as a plugin service call names them, in the run's language. */
   asCaller: ServiceOpts;
   /** The run's target entry. */
-  target: { collection: string; id: string; locale?: string };
+  target: { collection: string; id: string; field?: string; locale?: string };
   /**
    * Asks again whether the run's caller stands, and whether the run is still
    * going; rejects, before anything is read or written, once either isn't.
@@ -295,6 +339,11 @@ function createRunDraftWriter(sources: RunDraftSources): AIRunDraftWriter {
   const writer: AIRunDraftWriter = {
     check: async () => {
       await holdable();
+      // The field the run names, refused before a model is asked where its
+      // parts have edit rules of their own.
+      if (target.field !== undefined) {
+        await refuseRuledParts(content, target.collection, [target.field]);
+      }
     },
     save: async (
       values: Readonly<Record<string, unknown>>,
@@ -307,6 +356,9 @@ function createRunDraftWriter(sources: RunDraftSources): AIRunDraftWriter {
       // for a field every language shares is refused before anything is
       // written.
       await refuseSharedInLanguage(content, target, Object.keys(written));
+      // A field whose parts have edit rules of their own, refused before
+      // anything is written.
+      await refuseRuledParts(content, target.collection, Object.keys(written));
       // Refused up front, by the save's own field rules, so the one save
       // below writes every value asked or none.
       await assertWritable(target.collection, written, asCaller, storedId);

@@ -20,6 +20,8 @@ export interface SuggestionSite {
    * site configures, or only the default read (null) on a site with none.
    */
   readonly languages: () => readonly (string | null)[];
+  /** The site's field groups as declared, each with its `slug` and `fields`. */
+  readonly fieldGroups: () => readonly unknown[];
 }
 
 const started = new WeakMap<AIRuntime, SuggestionSite>();
@@ -33,6 +35,7 @@ export function startSuggestions(runtime: AIRuntime, ctx: PluginContext): void {
     jobs: { queue: args => ctx.services.jobs.queue(args) },
     logger: ctx.logger,
     languages: () => siteLanguagesOf(ctx.config.localization),
+    fieldGroups: () => ctx.config.fieldGroups ?? [],
   });
 }
 

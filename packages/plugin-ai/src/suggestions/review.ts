@@ -8,6 +8,7 @@ import {
   type ServiceOpts,
 } from "@nextlyhq/plugin-sdk";
 import { isUniqueViolation } from "@nextlyhq/plugin-sdk/schema";
+import { fieldPartsHaveEditRules } from "nextly/ai-contract";
 
 import { updateRunResult } from "../ledger/record";
 
@@ -31,7 +32,12 @@ import {
   type ClaimHolder,
   type SuggestionRow,
 } from "./store";
-import { fieldShapeOf, shownWithin, type ValueShape } from "./visibility";
+import {
+  fieldConfigOf,
+  fieldShapeOf,
+  shownWithin,
+  type ValueShape,
+} from "./visibility";
 
 /** The document version key a read answers and a write hands back. */
 const REV = "_rev";
@@ -513,6 +519,7 @@ export async function acceptSuggestion(
   // the field's update rule in the suggestion's language). A refusal claims
   // nothing, saves nothing and runs no hook; the suggestion stays open.
   await requireWritable(ctx, row);
+  await requireFillable(site, ctx, row);
   // A staleness check, not an access decision: the person's right to make
   // this write was asked just above. Where their view of the entry wasn't
   // its editable one, a pending edit they haven't seen would be written
@@ -616,6 +623,32 @@ async function requireEditableViewShown(
     message:
       "This entry has a pending edit your view of it doesn't show, so the suggestion can't be accepted here. Look at the entry first.",
     logContext: { reason: "ai-suggestion-pending-edit-unseen", id: row.id },
+  });
+}
+
+/**
+ * Refuses, before anything is claimed or written, an accept into a field
+ * whose parts have edit rules of their own (`fieldPartsHaveEditRules`): a
+ * field group's fields the save judges by itself, keeping a refused part as
+ * stored while it saves the rest, which core's write check before the save
+ * doesn't ask.
+ *
+ * TODO: goes away once core judges field-group child rules through its
+ * per-field write refusals (`entryWriteRefusals`), when `mayWriteEntry`
+ * judges them too.
+ */
+async function requireFillable(
+  site: SuggestionSite,
+  ctx: PluginRouteContext,
+  row: SuggestionRow
+): Promise<void> {
+  const config = await fieldConfigOf(ctx, row.collection, row.field);
+  if (!fieldPartsHaveEditRules(config, site.fieldGroups())) return;
+  throw new NextlyError({
+    code: "FORBIDDEN",
+    publicMessage:
+      "AI can't fill this field yet, because some of its parts have their own edit rules. The suggestion is still open.",
+    logContext: { reason: "ai-suggestion-field-parts-ruled", id: row.id },
   });
 }
 

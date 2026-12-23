@@ -144,6 +144,43 @@ const BADGE = defineFieldGroup({
   fields: [number({ name: "rank" })],
 });
 
+/** A field group one of whose fields no one may update. */
+const RULED = defineFieldGroup({
+  slug: "aid_ruled",
+  fields: [
+    text({ name: "label" }),
+    text({ name: "code", access: { update: () => false } }),
+  ],
+});
+
+/** A field group holding a group, one of whose fields no one may update. */
+const NESTED = defineFieldGroup({
+  slug: "aid_nested",
+  fields: [
+    group({
+      name: "details",
+      fields: [
+        text({ name: "label" }),
+        text({ name: "code", access: { update: () => false } }),
+      ],
+    }),
+  ],
+});
+
+/** Drafts, and field groups whose parts have edit rules, and one whose parts don't. */
+const PARTS = defineCollection({
+  slug: "aid_parts",
+  status: true,
+  versions: { drafts: true },
+  fields: [
+    text({ name: "title" }),
+    text({ name: "alt" }),
+    fieldGroup({ name: "ruled", component: "aid_ruled" } as never),
+    fieldGroup({ name: "nested", component: "aid_nested" } as never),
+    fieldGroup({ name: "badge", component: "aid_badge" } as never),
+  ],
+});
+
 /** While set, a save of the UI-built `aid_ui` has a hook add this tag to its `topics`. */
 const uiTopic: { add?: string } = {};
 
@@ -336,14 +373,25 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         "read-aid_local",
         "update-aid_local",
         "read-aid_tags",
+        "read-aid_parts",
+        "update-aid_parts",
       ];
 
       beforeAll(async () => {
         ai = stubAI();
         t = await createTestNextly({
           ...(dialect === "sqlite" ? {} : { dialect }),
-          collections: [SPLIT, HISTORY, PLAIN, LOCAL, TAGS, FRENCH_ONLY, RETRY],
-          fieldGroups: [BADGE],
+          collections: [
+            SPLIT,
+            HISTORY,
+            PLAIN,
+            LOCAL,
+            TAGS,
+            FRENCH_ONLY,
+            RETRY,
+            PARTS,
+          ],
+          fieldGroups: [BADGE, RULED, NESTED],
           localization: { locales: ["en", "fr"], defaultLocale: "en" },
           seedPublic: true,
           plugins: [ai.plugin],
@@ -490,7 +538,8 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         collection: string,
         id: string,
         act: (request: AIProviderRunRequest) => Promise<unknown>,
-        locale?: string
+        locale?: string,
+        field = "alt"
       ): Promise<Outcome> {
         let outcome: Outcome = null;
         ai.state.acting = async request => {
@@ -507,7 +556,7 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
           target: {
             collection,
             id,
-            field: "alt",
+            field,
             ...(locale === undefined ? {} : { locale }),
           },
         });
@@ -546,6 +595,48 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
             locale: null,
           },
         ]);
+      });
+
+      it("refuses a draft into a field group whose parts have edit rules of their own, at its top or nested in a group, before anything is written; one whose parts have none saves", async () => {
+        const made = (await t.nextly.create({
+          overrideAccess: true,
+          collection: "aid_parts",
+          data: { title: "t", alt: "before", status: "published" },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        const asked: [string, Record<string, unknown>][] = [
+          ["ruled", { label: "new label", code: "new code" }],
+          ["nested", { details: { label: "new label", code: "new code" } }],
+        ];
+        for (const [field, value] of asked) {
+          const outcome = await runAs(
+            "editor",
+            "aid_parts",
+            id,
+            request => writerOf(request).save({ [field]: value }),
+            undefined,
+            field
+          );
+          expect(outcome).toEqual({ refused: "FORBIDDEN" });
+          // Nothing of it written, not even the part the editor may change.
+          expect(
+            JSON.stringify((await read("aid_parts", id, true))[field] ?? null)
+          ).not.toContain("new label");
+        }
+        // The control: a field group whose parts have no rules of their own.
+        const saved = await runAs(
+          "editor",
+          "aid_parts",
+          id,
+          request => writerOf(request).save({ badge: { rank: 2 } }),
+          undefined,
+          "badge"
+        );
+        expect(saved).toHaveProperty("saved");
+        expect(
+          ((await read("aid_parts", id, true))["badge"] as { rank?: unknown })
+            ?.rank
+        ).toBe(2);
       });
 
       it("names the versions an update recorded on the plugin facade alone, never in a REST or Direct API answer", async () => {

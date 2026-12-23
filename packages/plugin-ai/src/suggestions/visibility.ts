@@ -73,18 +73,17 @@ function holdsComponent(field: Record<string, unknown>): boolean {
 }
 
 /**
- * The shape of `field` in `collection`, read from the collection's record
- * as the system reads it: what the site records of it, not its content. A
- * field the record doesn't list is judged as a container of unknown
- * children, the strictest reading. Found among the fields core addresses at
- * the entry's level, a presentational group's included, as the run that
- * proposed it found it.
+ * The configuration of `field` in `collection`, read from the collection's
+ * record as the system reads it: what the site records of it, not its
+ * content. Found among the fields core addresses at the entry's level, a
+ * presentational group's included, as the run that proposed it found it;
+ * undefined where the record doesn't list it.
  */
-export async function fieldShapeOf(
+export async function fieldConfigOf(
   ctx: PluginRouteContext,
   collection: string,
   field: string
-): Promise<ValueShape> {
+): Promise<Record<string, unknown> | undefined> {
   const record: unknown = await ctx.services.collections
     .getCollection(collection, {})
     .catch((error: unknown) => {
@@ -95,7 +94,21 @@ export async function fieldShapeOf(
   const config = addressableFields(fields).find(
     (each: unknown) => isRecord(each) && each["name"] === field
   );
-  return isRecord(config) ? shapeOfConfig(config) : UNKNOWN;
+  return isRecord(config) ? config : undefined;
+}
+
+/**
+ * The shape of `field` in `collection`, from its configuration
+ * ({@link fieldConfigOf}). A field the record doesn't list is judged as a
+ * container of unknown children, the strictest reading.
+ */
+export async function fieldShapeOf(
+  ctx: PluginRouteContext,
+  collection: string,
+  field: string
+): Promise<ValueShape> {
+  const config = await fieldConfigOf(ctx, collection, field);
+  return config === undefined ? UNKNOWN : shapeOfConfig(config);
 }
 
 /**
