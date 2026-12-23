@@ -1409,7 +1409,8 @@ function sharedFieldsEdited(
     );
   return fields.flatMap(field => {
     if (field.translatable || !(field.name in pending)) return [];
-    const column = field.name.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`);
+    // Spelled as the write spells a column (`toSnakeCase`), so every name shape matches.
+    const column = toSnakeCase(field.name);
     const key =
       field.name in live ? field.name : column in live ? column : undefined;
     if (key === undefined) return [];

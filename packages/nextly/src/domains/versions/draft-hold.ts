@@ -17,6 +17,7 @@ import { isFieldGroupField } from "../../collections/fields/guards";
 import type { FieldConfig } from "../../collections/fields/types";
 import { NextlyError } from "../../errors/nextly-error";
 import { addressableFields } from "../../shared/addressable-fields";
+import { toSnakeCase } from "../../shared/lib/case-conversion";
 import { isJsonFieldType } from "../collections/services/collection-utils";
 import { isFieldLocalized } from "../i18n/classify-fields";
 import {
@@ -109,8 +110,8 @@ export function sharedEditTakingLanguageDownRefusal(
 
 /**
  * A write's values, or a stored row's, for `fields`, keyed by field name and read in one shape:
- * each value under its field name or else its column name (snake_case, as a row or a Single's
- * payload carries it), a JSON-backed one decoded where it arrives as text. So one value compares
+ * each value under its field name or else its column name (spelled as the write spells it, as a
+ * row or a Single's payload carries it), a JSON-backed one decoded where it arrives as text. So one value compares
  * equal whichever path wrote or read it, and a shared value a write leaves as it was is never
  * counted as changed. A field the record does not carry is left out.
  */
@@ -120,7 +121,8 @@ export function inFieldShape(
 ): Record<string, unknown> {
   const shaped: Record<string, unknown> = {};
   for (const field of fields) {
-    const column = field.name.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`);
+    // Spelled as the write spells a column (`toSnakeCase`), so every name shape matches.
+    const column = toSnakeCase(field.name);
     const key =
       field.name in record ? field.name : column in record ? column : undefined;
     if (key === undefined) continue;
