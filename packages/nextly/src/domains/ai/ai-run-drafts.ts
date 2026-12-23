@@ -9,12 +9,15 @@
  * @module domains/ai/ai-run-drafts
  * @experimental
  */
+import { isDeepStrictEqual } from "node:util";
+
 import {
   registeredWriteLanguagesFor,
   withRuleLanguage,
 } from "../../auth/access/rule-language";
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import { runDetachedFromRequest } from "../../auth/caller-scope";
+import { getAdapterFromDI } from "../../dispatcher/helpers/di";
 import { NextlyError } from "../../errors/nextly-error";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
 import { aiCallerOpts, aiCallerUser } from "../../plugins/ai-tasks/registry";
@@ -28,6 +31,7 @@ import {
 import { withDraftOnlyWrite } from "../versions/draft-only-write";
 import { schemaDraftSplit } from "../versions/draft-split-eligibility";
 import { resolvedCollectionView } from "../versions/resolved-collection-view";
+import { versionConflictRetries } from "../versions/version-conflict";
 
 import type {
   AIRunDraftSaveOptions,
@@ -135,11 +139,25 @@ async function assertWritable(
   asCaller: ServiceOpts,
   storedId: string
 ): Promise<void> {
-  // Core's one answer to which fields a person may set here
-  // (`fieldsWritable`, as a plugin's write check asks it), as the caller
-  // resolved as every plugin service call resolves them, told the save's own
-  // write language.
-  const writable = new Set(
+  const writable = await writableFields(collection, values, asCaller, storedId);
+  const refused = Object.keys(values).filter(field => !writable.has(field));
+  if (refused.length > 0) throw draftNotWritable(collection, refused);
+}
+
+/**
+ * Of `values`' fields, those the caller may set on this entry, whole at
+ * every depth: core's one answer to which fields a person may set here
+ * (`fieldsWritable`, as a plugin's write check asks it), as the caller
+ * resolved as every plugin service call resolves them, told the save's own
+ * write language.
+ */
+async function writableFields(
+  collection: string,
+  values: Readonly<Record<string, unknown>>,
+  asCaller: ServiceOpts,
+  storedId: string
+): Promise<Set<string>> {
+  return new Set(
     await runDetachedFromRequest(() =>
       withRuleLanguage(registeredWriteLanguagesFor(asCaller.locale), () =>
         runAsCalled(asCaller, async resolved =>
@@ -159,18 +177,56 @@ async function assertWritable(
       )
     )
   );
-  const refused = Object.keys(values).filter(field => !writable.has(field));
-  if (refused.length > 0) {
-    throw new NextlyError({
-      code: "FORBIDDEN",
-      publicMessage: `This draft can't be saved: you may not change ${refused.join(", ")}.`,
-      logContext: {
-        reason: "ai-draft-field-not-writable",
-        collection,
-        fields: refused,
-      },
-    });
-  }
+}
+
+/** The refusal of a draft naming fields the caller may not change, never a value. */
+function draftNotWritable(
+  collection: string,
+  refused: readonly string[]
+): NextlyError {
+  return new NextlyError({
+    code: "FORBIDDEN",
+    publicMessage: `This draft can't be saved: you may not change ${refused.join(", ")}.`,
+    logContext: {
+      reason: "ai-draft-field-not-writable",
+      collection,
+      fields: refused,
+    },
+  });
+}
+
+/**
+ * The final guard, inside the draft's own transaction: refuses a save that
+ * kept back any part of what was asked. The field rules can answer
+ * otherwise at the save than before it (a hook the save runs first may
+ * change what a rule reads), and the save strips such a field, or keeps a
+ * refused child of a group or a list's row as stored, while it saves the
+ * rest. A field stored exactly as asked kept nothing back; one stored
+ * otherwise (stripped, or what the save's hooks made of the value) has the
+ * same write check asked again ({@link writableFields}, at every depth): where
+ * the caller may still set it, the hooks made what's stored. Thrown inside
+ * the transaction, so nothing of the save stands.
+ *
+ * @throws NextlyError (`FORBIDDEN`) naming the fields, never a value.
+ */
+async function assertStoredWhole(
+  collection: string,
+  values: Readonly<Record<string, unknown>>,
+  item: unknown,
+  asCaller: ServiceOpts,
+  storedId: string
+): Promise<void> {
+  const stored = isRecord(item) ? item : {};
+  const differ = Object.keys(values).filter(
+    field =>
+      !Object.hasOwn(stored, field) ||
+      !isDeepStrictEqual(stored[field], values[field])
+  );
+  if (differ.length === 0) return;
+  const asked = Object.fromEntries(differ.map(field => [field, values[field]]));
+  const writable = await writableFields(collection, asked, asCaller, storedId);
+  const refused = differ.filter(field => !writable.has(field));
+  if (refused.length > 0) throw draftNotWritable(collection, refused);
 }
 
 /**
@@ -329,11 +385,28 @@ function createRunDraftWriter(sources: RunDraftSources): AIRunDraftWriter {
       // the one spelling the hold is matched by: a target spelled otherwise
       // (another case, where the database compares ids without it) names the
       // same entry, and must not slip past the hold.
-      const result = await runDetachedFromRequest(() =>
-        withDraftOnlyWrite(
+      // One transaction, the save and the guard after it: a save that kept
+      // back any part of what was asked is undone whole. Tried again whole
+      // where it loses a version-number race, as the save alone would be.
+      const saveWhole = async () => {
+        const saved = await withDraftOnlyWrite(
           { collection: target.collection, entryId: storedId },
           () => content.updateEntry(target.collection, storedId, body, asCaller)
-        )
+        );
+        await assertStoredWhole(
+          target.collection,
+          written,
+          (saved as { item?: unknown }).item,
+          asCaller,
+          storedId
+        );
+        return saved;
+      };
+      const adapter = getAdapterFromDI();
+      const result = await runDetachedFromRequest(() =>
+        adapter === undefined
+          ? saveWhole()
+          : adapter.transaction(() => saveWhole(), versionConflictRetries())
       );
       const item: unknown = (result as { item?: unknown }).item;
       return savedOf(target.id, item, result.versions ?? []);
