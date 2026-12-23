@@ -536,12 +536,14 @@ import {
   type FieldRewriteResult,
 } from "../../versions/field-rewrite";
 import {
-  decideRewriteCopies,
   draftsBehindLive,
   eachLanguageJudges,
   fieldRewriteEvent,
+  judgeRewriteCopies,
   moveRewrittenDraftBases,
+  proposeRewriteCopies,
   refuseRewriteKeptByFieldRules,
+  rewriteChangesShared,
   type RewriteCopiesDecided,
   rewrittenCopies,
   saveRewrittenDraft,
@@ -6747,19 +6749,12 @@ export class CollectionMutationService extends BaseService {
       args,
       translatedIn
     );
-    // A shared field's rewrite while another language is live is judged as a publish of the shared
-    // part is; the languages whose field rules judge each copy, or null.
-    const judgedIn = await this.judgeSharedRewriteUnderLock(
-      tx,
-      args,
-      filteredWrites
-    );
     const decided = await this.decideRewriteValues(
       tx,
       args,
       ref,
       translatedIn,
-      judgedIn
+      filteredWrites
     );
     const { liveChanges, drafts } = decided;
     // Whether each language's pending change was already behind the live
@@ -7092,8 +7087,8 @@ export class CollectionMutationService extends BaseService {
     args: RewriteInTx,
     ref: VersionRef,
     translatedIn: string | null,
-    /** Each language whose field rules judge every copy, for a shared rewrite; null otherwise. */
-    judgedIn: readonly string[] | null
+    /** The filters the rewrite was judged by under the lock (`judgeRewriteUnderLock`). */
+    filteredWrites: FilteredTransactionWrite[]
   ): Promise<
     RewriteCopiesDecided & {
       liveBefore: Awaited<
@@ -7102,18 +7097,51 @@ export class CollectionMutationService extends BaseService {
     }
   > {
     const liveBefore = await this.rewriteLiveDocument(tx, args, translatedIn);
-    const decided = await decideRewriteCopies({
+    const decided = await proposeRewriteCopies({
       set: args.call.request.set,
       field: args.field,
       translatedIn,
       liveValue: liveBefore.value,
       workingDrafts: await new VersionsRepository(tx).findAllWorkingDrafts(ref),
-      allowed: (copy, value, current) =>
-        eachLanguageJudges(judgedIn, () =>
-          this.assertRewrittenValueAllowed(tx, args, copy, { value, current })
-        ),
     });
+    // A rewrite of a field kept on the shared row, or one whose copies change a container's
+    // structure or shared values, changes what every language shows: while another language is
+    // live it is judged as a publish of the shared part is, and each copy's field rules in each
+    // language showing it. One changing only a container's text in its own language is judged in
+    // that language alone (`rewriteChangesShared`), read off the copies decided under the lock.
+    const judgedIn =
+      args.sharedRewrite !== undefined &&
+      rewriteChangesShared(decided, await this.rewriteContainerOf(tx, args))
+        ? await this.judgeSharedRewriteUnderLock(tx, args, filteredWrites)
+        : null;
+    await judgeRewriteCopies(decided, (copy, value, current) =>
+      eachLanguageJudges(judgedIn, () =>
+        this.assertRewrittenValueAllowed(tx, args, copy, { value, current })
+      )
+    );
     return { ...decided, liveBefore };
+  }
+
+  /**
+   * The rewritten field as the entry's translations table keeps it, read on `tx`, with the shape of
+   * a container placing components read with their fields (`withComponentShapes`), as a save's
+   * shared change is judged; undefined for a field the table keeps no share of.
+   */
+  private async rewriteContainerOf(
+    tx: TransactionContext,
+    args: RewriteInTx
+  ): Promise<
+    { name: string; sharedStructure?: SharedStructureShape } | undefined
+  > {
+    const companion = await this.fileManager.loadCompanionSchema(
+      args.params.collectionName,
+      tx.getDrizzle()
+    );
+    const refs = await withComponentShapes(
+      companion?.localizedFields ?? [],
+      tx.getDrizzle()
+    );
+    return refs.find(ref => ref.name === args.field);
   }
 
   /**

@@ -218,6 +218,24 @@ describe.each(
       return { title: read.title, code: read.code };
     }
 
+    /** The banner a reader of `locale` sees live: its caption and its tone. */
+    async function bannerIn(doc: Live, locale: string): Promise<Doc> {
+      const read = (await (doc.kind === "collection"
+        ? t.nextly.findByID({
+            collection: doc.slug as never,
+            id: doc.id,
+            locale,
+            fallbackLocale: false,
+          } as never)
+        : t.nextly.findSingle({
+            slug: doc.slug as never,
+            locale,
+            fallbackLocale: false,
+          } as never))) as Doc;
+      const banner = (read.banner ?? {}) as Doc;
+      return { caption: banner.caption, tone: banner.tone };
+    }
+
     /** The version a read names, in `locale` for a translated field, plainly for a shared one. */
     async function versionOf(doc: Live, locale?: string): Promise<string> {
       const read = (await (doc.kind === "collection"
@@ -347,6 +365,39 @@ describe.each(
         ).rejects.toMatchObject({ code: "FORBIDDEN" });
         expect(await tone("de")).toBe("live");
       });
+
+      // The container keeps one structure in every language with text inside: a rewrite changing
+      // only its English text is English's alone, one changing its shared tone too is every
+      // language's.
+      it.each([
+        { tone: "live", allowed: true },
+        { tone: "changed", allowed: false },
+      ])(
+        "the English-only publisher's rewrite of the banner's English caption with tone $tone while German is live is allowed: $allowed",
+        async ({ tone, allowed }) => {
+          const doc = await liveDocument(kind, true);
+          await publishIn(doc, "en", {
+            banner: { caption: "en caption", tone: "live" },
+          });
+          await publishIn(doc, "de", {
+            banner: { caption: "de caption", tone: "live" },
+          });
+          const done = rewrite(doc, EN_ONLY, "banner", {
+            caption: "new en caption",
+            tone,
+          });
+          if (allowed) await done;
+          else await expect(done).rejects.toMatchObject({ code: "FORBIDDEN" });
+          expect(await bannerIn(doc, "en")).toEqual({
+            caption: allowed ? "new en caption" : "en caption",
+            tone: "live",
+          });
+          expect(await bannerIn(doc, "de")).toEqual({
+            caption: "de caption",
+            tone: "live",
+          });
+        }
+      );
     });
   }
 );

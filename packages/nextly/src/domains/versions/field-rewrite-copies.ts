@@ -31,7 +31,9 @@ import type {
 import { assignRepeaterRowIds } from "../../shared/lib/repeater-row-ids";
 import type { WriteEventInput } from "../content-events/write-event";
 import { keepDeniedAtStoredOnUpdate } from "../field-groups/field-group-write-access";
+import type { SharedStructureShape } from "../i18n/shared-structure";
 
+import { structuredSharesChanged } from "./draft-hold";
 import { storeDraftSave } from "./draft-save";
 import {
   draftSlotsHolding,
@@ -79,9 +81,12 @@ export interface RewriteLiveShared {
 export interface RewriteCopiesDecided {
   liveCopy: FieldRewriteCopy;
   liveValue: unknown;
+  /** The live value the rewrite replaces. */
+  liveCurrent: unknown;
   /** Whether the live value moves; `drafts` holds only those that do. */
   liveChanges: boolean;
-  drafts: { slot: DraftSlot; value: unknown }[];
+  /** Each draft whose value moves, with the value it replaces (`current`). */
+  drafts: { slot: DraftSlot; value: unknown; current: unknown }[];
   /**
    * Every draft holding the field, moved or not: a draft whose own value
    * stays still had its base against a live value that may move.
@@ -125,12 +130,12 @@ export async function eachLanguageJudges(
 
 /**
  * Each copy's new value: the live copy's and that of every draft holding the
- * field, each judged by `allowed` before any copy is written, so one that
- * fails leaves every copy as it was. A copy whose value the rewrite leaves as
- * it was is neither judged nor written: it keeps its copy, its date and its
- * events as they were.
+ * field, decided before any is judged (`judgeRewriteCopies`) or written, so
+ * how a rewrite is judged can follow from what it changes. A copy whose value
+ * the rewrite leaves as it was is neither judged nor written: it keeps its
+ * copy, its date and its events as they were.
  */
-export async function decideRewriteCopies(args: {
+export async function proposeRewriteCopies(args: {
   set: FieldRewriteValue;
   field: string;
   /** The language a translated field is rewritten in; null for a shared one. */
@@ -139,12 +144,6 @@ export async function decideRewriteCopies(args: {
   liveValue: unknown;
   /** Every working draft the document holds. */
   workingDrafts: readonly VersionRow[];
-  /** Refuses a copy's new value, judged against the value it replaces. */
-  allowed: (
-    copy: FieldRewriteCopy,
-    value: unknown,
-    current: unknown
-  ) => Promise<void>;
   /**
    * A new value as the copy stores it, where the write path reduces what it
    * is given (a populated reference to its id): compared, judged and written
@@ -162,17 +161,78 @@ export async function decideRewriteCopies(args: {
   const liveCopy: FieldRewriteCopy = { form: "live", locale: translatedIn };
   const liveValue = stored(await rewrittenValue(set, args.liveValue, liveCopy));
   const liveChanges = !sameSharedValue(liveValue, args.liveValue);
-  if (liveChanges) await args.allowed(liveCopy, liveValue, args.liveValue);
-  const drafts: { slot: DraftSlot; value: unknown }[] = [];
+  const drafts: RewriteCopiesDecided["drafts"] = [];
   for (const slot of held) {
     const copy: FieldRewriteCopy = { form: "draft", locale: slot.locale };
     const current = slot.snapshot[field];
     const value = stored(await rewrittenValue(set, current, copy));
     if (sameSharedValue(value, current)) continue;
-    await args.allowed(copy, value, current);
-    drafts.push({ slot, value });
+    drafts.push({ slot, value, current });
   }
-  return { liveCopy, liveValue, liveChanges, drafts, held };
+  return {
+    liveCopy,
+    liveValue,
+    liveCurrent: args.liveValue,
+    liveChanges,
+    drafts,
+    held,
+  };
+}
+
+/**
+ * Each copy a rewrite moves, judged by `allowed` against the value it
+ * replaces, the live copy first, before any copy is written: one that fails
+ * leaves every copy as it was.
+ */
+export async function judgeRewriteCopies(
+  decided: RewriteCopiesDecided,
+  allowed: (
+    copy: FieldRewriteCopy,
+    value: unknown,
+    current: unknown
+  ) => Promise<void>
+): Promise<void> {
+  if (decided.liveChanges) {
+    await allowed(decided.liveCopy, decided.liveValue, decided.liveCurrent);
+  }
+  for (const draft of decided.drafts) {
+    await allowed(
+      { form: "draft", locale: draft.slot.locale },
+      draft.value,
+      draft.current
+    );
+  }
+}
+
+/**
+ * Whether a rewrite changes a value every language shows, from the copies it moves: always for a
+ * field kept on the shared row whole (`container` without a shared structure, or none); for a
+ * group or repeater keeping one structure in every language with text inside, only where a moved
+ * copy's structure or shared values differ from those it replaces (`structuredSharesChanged`, as
+ * a save is judged). Its text alone is the language's it is written in, which no other language
+ * shows.
+ */
+export function rewriteChangesShared(
+  decided: RewriteCopiesDecided,
+  container:
+    | { name: string; sharedStructure?: SharedStructureShape }
+    | undefined
+): boolean {
+  if (container?.sharedStructure === undefined) return true;
+  const moved = [
+    ...(decided.liveChanges
+      ? [{ value: decided.liveValue, current: decided.liveCurrent }]
+      : []),
+    ...decided.drafts,
+  ];
+  return moved.some(
+    ({ value, current }) =>
+      structuredSharesChanged(
+        [container],
+        { [container.name]: value },
+        { [container.name]: current }
+      ).length > 0
+  );
 }
 
 /**
