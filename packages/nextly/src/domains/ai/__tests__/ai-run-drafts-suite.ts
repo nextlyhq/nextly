@@ -985,6 +985,48 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         ).toEqual(["a", "b"]);
       });
 
+      it("saves a draft against the version its check read, so a save made in between is refused, not written over", async () => {
+        const id = await entry("aid_split", "published");
+        // Another save lands between the run's check (before a model is
+        // asked) and its draft save.
+        const outcome = await runAs(
+          "editor",
+          "aid_split",
+          id,
+          async request => {
+            const writer = writerOf(request);
+            await writer.check();
+            await t.nextly.update({
+              collection: "aid_split",
+              id,
+              overrideAccess: true,
+              data: { alt: "edited meanwhile", _overwrite: true },
+            } as never);
+            return writer.save({ alt: "from the run" });
+          }
+        );
+        expect(outcome).toEqual({ refused: "STALE_VERSION" });
+        expect((await read("aid_split", id, true))["alt"]).toBe(
+          "edited meanwhile"
+        );
+        // The control: with nothing in between, the draft is saved.
+        const quiet = await entry("aid_split", "published");
+        const saved = await runAs(
+          "editor",
+          "aid_split",
+          quiet,
+          async request => {
+            const writer = writerOf(request);
+            await writer.check();
+            return writer.save({ alt: "from the run" });
+          }
+        );
+        expect(saved).toHaveProperty("saved");
+        expect((await read("aid_split", quiet, true))["alt"]).toBe(
+          "from the run"
+        );
+      });
+
       it("refuses a draft save when there is no transaction to hold it, and writes nothing", async () => {
         const made = (await t.nextly.create({
           overrideAccess: true,

@@ -375,9 +375,15 @@ function createRunDraftWriter(sources: RunDraftSources): AIRunDraftWriter {
     return holdableOf(entry, target.id);
   };
 
+  // The version the run's check read, before a model was asked, and then
+  // the one its own last save left: a draft is saved against it, so a save
+  // another writer made meanwhile fails the draft as stale rather than being
+  // written over by an answer made without it.
+  let pinned: string | null | undefined;
+
   const writer: AIRunDraftWriter = {
     check: async () => {
-      await holdable();
+      pinned = (await holdable()).rev;
       // The field the run names, refused before a model is asked where its
       // parts have edit rules of their own.
       if (target.field !== undefined) {
@@ -390,7 +396,12 @@ function createRunDraftWriter(sources: RunDraftSources): AIRunDraftWriter {
     ): Promise<AIRunDraftSaved> => {
       const written = checkedValues(values);
       const engine = checkedEngine(options?.machineEngine);
-      const { rev, storedId } = await holdable();
+      // Asked again, so a caller who no longer stands, or a target that would
+      // now go live, saves nothing; the version is the pinned one where the
+      // run checked first.
+      const fresh = await holdable();
+      const rev = pinned === undefined ? fresh.rev : pinned;
+      const { storedId } = fresh;
       // A draft in one language saves that language's part alone: a value
       // for a field every language shares is refused before anything is
       // written.
@@ -457,7 +468,10 @@ function createRunDraftWriter(sources: RunDraftSources): AIRunDraftWriter {
         )
       );
       const item: unknown = (result as { item?: unknown }).item;
-      return savedOf(target.id, item, result.versions ?? []);
+      const saved = savedOf(target.id, item, result.versions ?? []);
+      // A later save of the same run is judged against what this one left.
+      pinned = saved.rev;
+      return saved;
     },
   };
   return Object.freeze(writer);
