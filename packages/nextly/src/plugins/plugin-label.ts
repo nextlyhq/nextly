@@ -119,14 +119,20 @@ export function isVerifiedNextlyPackage(
 /**
  * Whether the plugin this site booted as `name` is a package of Nextly's own
  * (`isVerifiedNextlyPackage`), read against the definition it booted with:
- * the one a plugin's email to the site's owners is judged by. Before
- * anything has booted, the installed package alone decides.
+ * the one a plugin's email to the site's owners is judged by. Once the site
+ * has booted, a name no booted plugin carries is unverified, however
+ * installed its package is: the check never falls back to the package alone
+ * for a plugin it cannot find. Before anything has booted, the installed
+ * package alone decides.
  */
 export function isVerifiedBootedNextlyPlugin(name: string): boolean {
-  const booted = isServicesRegistered()
-    ? bootedPlugins().find(plugin => bootNameOf(plugin) === name)
-    : undefined;
-  return isVerifiedNextlyPackage(name, process.cwd(), booted);
+  if (!isServicesRegistered()) {
+    return isVerifiedNextlyPackage(name, process.cwd());
+  }
+  const booted = bootedPlugins().find(plugin => bootNameOf(plugin) === name);
+  return (
+    booted !== undefined && isVerifiedNextlyPackage(name, process.cwd(), booted)
+  );
 }
 
 /**
