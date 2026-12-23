@@ -16,11 +16,12 @@ import { keepSuggestion } from "./store";
 const AGENT_NAME_MAX = 191;
 
 /**
- * Each suggestion run's target as its caller could edit it when the run was
- * admitted, before a model was asked (the working draft where one is held
- * and they may edit it), and the content hash of its target field there:
- * the snapshot the run's model is sent ({@link admittedEditorView}) and the
- * baseline its suggestion is kept against. One read for both, so a
+ * Each suggestion or draft run's target as its caller could edit it when
+ * the run was admitted, before a model was asked (the working draft where
+ * one is held and they may edit it), and the content hash of its target
+ * field there: the snapshot the run's model is sent
+ * ({@link admittedEditorView}) and the baseline a suggestion is kept
+ * against. One read for both, so a
  * suggestion is current only against the value its model read. An edit made
  * while the model answers is newer than the suggestion: it is kept
  * outdated, and accepting it asks for the value the person was shown. Held
@@ -32,9 +33,9 @@ const snapshots = new WeakMap<
 >();
 
 /**
- * The target of a suggestion run as its caller could edit it when the run
- * was admitted, as {@link checkResultPlace} read it, or undefined for any
- * other run.
+ * The target of a suggestion or draft run as its caller could edit it when
+ * the run was admitted, as {@link checkResultPlace} read it, or undefined
+ * for any other run.
  */
 export function admittedEditorView(
   run: PipelineRun
@@ -151,20 +152,23 @@ export async function checkResultPlace(
     target.id
   );
   if (entry === null) throw targetNotFound(task, target.collection);
-  if (run.task.resultGoesTo === "suggestion") {
-    // The baseline is taken here, before anything is sent or paid for, from
-    // the same editor's view a review reads.
-    const view = await editorViewOf(run, target, task);
-    snapshots.set(run, {
-      entry: view,
-      baseline: contentHashOf(view[target.field]),
-    });
-  }
+  // The target as the caller could edit it, read here, before anything is
+  // sent or paid for, from the same editor's view a review reads: what the
+  // run's model is sent, and for a suggestion, the baseline it is kept
+  // against.
+  const view = await editorViewOf(run, target, task);
+  snapshots.set(run, {
+    entry: view,
+    baseline: contentHashOf(view[target.field]),
+  });
   if (run.task.resultGoesTo === "draft") {
     const drafts = run.request.drafts;
     if (drafts === undefined) {
       throw noPlace(task, "this Nextly gave the run no way to write a draft");
     }
+    // The writer keeps the version its check reads, and saves the draft
+    // against it: a save another writer makes while the model answers fails
+    // the draft as stale rather than being written over.
     await drafts.check();
   }
 }

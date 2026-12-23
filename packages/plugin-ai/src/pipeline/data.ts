@@ -58,13 +58,13 @@ async function readTarget(
   if (facts.kind !== (isSingle ? "single" : "collection")) {
     throw targetNotFound(task, target.collection);
   }
-  // A suggestion's run is sent the target as its caller could edit it when
-  // the run was admitted, the read its baseline is hashed from, so the
-  // suggestion is judged against what its model read. A draft run reads the
-  // entry here: its save is made against the version its check read, which
-  // refuses a draft over an entry that has moved since.
+  // A suggestion or draft run is sent the target as its caller could edit
+  // it when the run was admitted: for a suggestion, the read its baseline is
+  // hashed from; for a draft, read beside the check whose version the draft
+  // is saved against. Either way the result is judged against what its
+  // model read.
   const admitted =
-    run.task.resultGoesTo === "suggestion"
+    run.task.resultGoesTo === "suggestion" || run.task.resultGoesTo === "draft"
       ? admittedEditorView(run)
       : undefined;
   if (admitted !== undefined) return admitted;

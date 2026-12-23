@@ -468,6 +468,43 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "refuses a draft run's save where the entry was edited while the model answered, and keeps that edit",
+        async () => {
+          // A draft is saved against the version its run checked before the
+          // model was asked: an edit made in between is not written over.
+          const id = await entry("articles", "published alt");
+          const callThrough = pipelineCall.callModel;
+          const call = vi
+            .spyOn(pipelineCall, "callModel")
+            .mockImplementationOnce(async (...args) => {
+              await site.t.nextly.update({
+                collection: "articles",
+                id,
+                overrideAccess: true,
+                data: { alt: "edited meanwhile", _overwrite: true },
+              } as never);
+              return callThrough(...args);
+            });
+          let ran: Awaited<ReturnType<typeof run>>;
+          let calls: number;
+          try {
+            ran = await run("alt-draft", "articles", id, {
+              user: site.ids.editor ?? "",
+            });
+            calls = call.mock.calls.length;
+          } finally {
+            call.mockRestore();
+          }
+          expect(calls).toBe(1);
+          expect(ran.code).toBe("STALE_VERSION");
+          expect((await read("articles", id, true))["alt"]).toBe(
+            "edited meanwhile"
+          );
+        },
+        SLOW
+      );
+
+      it(
         "leaves a published entry's published version unchanged, and records what AI made the draft version with",
         async () => {
           const id = await entry("articles", "published alt");
