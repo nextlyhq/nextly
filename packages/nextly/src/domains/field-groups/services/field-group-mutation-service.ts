@@ -139,6 +139,7 @@ import {
   type ComponentInstanceData,
 } from "./field-group-utils";
 import { INSTANCE_ORDER, instanceKey } from "./instance-query";
+import { translatedFieldNames } from "./translated-field-names";
 import { usableGivenInstanceId } from "./usable-given-instance-id";
 
 /**
@@ -1126,19 +1127,9 @@ export class FieldGroupMutationService extends BaseService {
       return {};
     }
     const meta = await this.registryService.getComponent(slug, scope.executor);
-    if (!storesPerLanguage(meta)) return {};
-    const schema = buildCompanionSchema({
-      slug: meta.slug,
-      tableName: meta.tableName,
-      fields: meta.fields as { name: string; type: string }[],
-      dialect: this.adapter.dialect,
-      status: false,
-    });
-    return schema
-      ? {
-          localizedFieldNames: new Set(schema.localizedFields.map(f => f.name)),
-          enforceLocalizedRequired: false,
-        }
+    const names = translatedFieldNames(meta, this.adapter.dialect);
+    return names
+      ? { localizedFieldNames: names, enforceLocalizedRequired: false }
       : {};
   }
 
@@ -3284,14 +3275,16 @@ export class FieldGroupMutationService extends BaseService {
     refuseUnkeptInstanceId(instance);
     // The shared part alone holds no language's text: a new instance's empty translated values
     // there say nothing, and are left unset, so its defaults are its own (`textLeftToLanguages`).
-    // Published with no language, nothing will give a new instance its text: its required
-    // translated fields are judged here, as an entry's publish judges them.
-    const textLeft =
+    const textLeft = await this.textLeftToLanguages(slug);
+    if (judgedMode === "create") withoutEmptyText(instance, textLeft);
+    // Whether a translated field is given is left to the languages going live with it; published
+    // with no language, nothing will give a new instance its text, so its required translated
+    // fields are judged here, defaults filled, as an entry's publish judges them.
+    const requiredLeft =
       judgedMode === "create" &&
       writeScope.getStore()?.languageGoesWith === false
         ? {}
-        : await this.textLeftToLanguages(slug);
-    if (judgedMode === "create") withoutEmptyText(instance, textLeft);
+        : textLeft;
     const restoredHashes = rules
       ? await refusingSilentChanges(
           instance,
@@ -3348,7 +3341,7 @@ export class FieldGroupMutationService extends BaseService {
         ...instanceValidationWrite(write, componentFields),
         // The shared part alone writes no language's text: whether a translated field is given
         // is each language's to answer, as the publish judged the document going live.
-        ...textLeft,
+        ...requiredLeft,
       }
     );
     if (

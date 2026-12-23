@@ -898,6 +898,39 @@ function aiAccessSentence(item: ActivityLogItem): Sentence | undefined {
 }
 
 /**
+ * A plugin's email to the site's owners, sent by the System, or an owner
+ * turning one of a plugin's emails off or on: "emailed 2 owners: AI tools:
+ * AI providers changed", "turned off the owners' email AI tools: AI providers
+ * changed". Named by the title the row stored, which is the plugin's label
+ * and the event's label, never the email's own words.
+ */
+function pluginOwnerEmailSentence(item: ActivityLogItem): Sentence | undefined {
+  const name = storedName(item);
+  if (item.what.action === "run") {
+    const recipients = countFact(item.facts, "recipients");
+    const verb =
+      recipients === undefined
+        ? "emailed the owners"
+        : `emailed ${counted(recipients, "owner", "owners")}`;
+    return name ? phrase(`${verb}:`, name) : phrase(verb);
+  }
+  const enabled = item.facts?.enabled;
+  // A row that kept no choice still says what it was about.
+  if (typeof enabled !== "boolean") {
+    return aboutNamed(
+      name,
+      "changed the owners' email",
+      "changed an owners' email"
+    );
+  }
+  return aboutNamed(
+    name,
+    enabled ? "turned on the owners' email" : "turned off the owners' email",
+    enabled ? "turned on an owners' email" : "turned off an owners' email"
+  );
+}
+
+/**
  * The settings areas whose rows say more than "changed <area>", each with
  * its own sentence: the delivery log's work, a webhook endpoint's change,
  * a Schema Builder save, the site's own settings and an operation's run.
@@ -911,6 +944,7 @@ const AREA_SENTENCES: Readonly<
   "operation-runs": operationRunSentence,
   settings: siteSettingsSentence,
   "ai-access": aiAccessSentence,
+  "plugin-super-admin-emails": pluginOwnerEmailSentence,
 };
 
 /** " after 3 attempts", from the count a job's row keeps; none without one. */
@@ -1084,7 +1118,12 @@ function settingsSentence(
 ): Sentence | undefined {
   // A system run, by its kind. An operation's run is a run too, but not a
   // system one: its area words it.
-  if (item.what.action === "run" && item.kind.id !== "operation-runs") {
+  // A plugin's email to the owners is a run its area words too.
+  if (
+    item.what.action === "run" &&
+    item.kind.id !== "operation-runs" &&
+    item.kind.id !== "plugin-super-admin-emails"
+  ) {
     return runSentence(item);
   }
   if (Object.hasOwn(AREA_SENTENCES, item.kind.id)) {

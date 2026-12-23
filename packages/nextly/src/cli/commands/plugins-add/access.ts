@@ -63,7 +63,8 @@ export type DeclaredAccess = Pick<PluginPackageDeclaration, "access" | "admin">;
  * What the declaration says the plugin may access, one plain phrase each, in
  * this order: the content it reads and writes, the public addresses and admin
  * screens it adds, the hosts it calls, the secrets it keeps, and whether it
- * reaches the database directly or decides who is signed in. A package with
+ * reaches the database directly or decides who is signed in, and the emails
+ * it may send the site's owners. A package with
  * no declaration says nothing of it, and the words say so.
  */
 export function accessWords(declaration: DeclaredAccess | undefined): string[] {
@@ -125,6 +126,17 @@ const ACCESS_KINDS: readonly AccessKind[] = [
   },
   yesOrNo(({ access }) => access?.rawSql, "reaches the database directly"),
   yesOrNo(({ access }) => access?.login, "decides who is signed in"),
+  {
+    // Each email by its event, what happened and why the owners must know,
+    // so the person adding the plugin reads every one before it can be sent.
+    // The event is part of each value: two emails in the same words are still
+    // two, and a comparison of two declarations tells them apart.
+    values: ({ access }) =>
+      (access?.superAdminEmails ?? []).map(
+        email => `"${email.label}" (${email.why}; event ${email.event})`
+      ),
+    phrase: values => `emails the site's owners about ${allOf(values)}`,
+  },
 ];
 
 /** The access a declaration names, and its admin screens, as one comparable value. */

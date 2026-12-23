@@ -59,6 +59,8 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
           fieldGroup({ name: "block", components: ["card", "tile"] }),
           fieldGroup({ name: "cards", component: "card", repeatable: true }),
           fieldGroup({ name: "plain", component: "panel" }),
+          // A field group whose only required translated field has a default.
+          fieldGroup({ name: "tag", component: "badge" }),
         ],
       };
 
@@ -84,6 +86,14 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
             defineFieldGroup({
               slug: "panel",
               fields: [text({ name: "words" })],
+            }),
+            defineFieldGroup({
+              slug: "badge",
+              localized: true,
+              fields: [
+                text({ name: "words" }),
+                text({ name: "kind", required: true, defaultValue: "plain" }),
+              ],
             }),
           ],
           collections: [defineCollection({ slug: "parts_pages", ...shape })],
@@ -133,6 +143,7 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
               block: null,
               cards: [],
               plain: null,
+              tag: null,
               status: "published",
             })
           );
@@ -347,6 +358,25 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
         });
       });
 
+      // The shared part published alone, with no language: a new badge whose only required
+      // translated field has a default goes live with that default, as a direct save fills it,
+      // and English's own text stays held. For an entry and a Single alike.
+      it.each(HOLDERS)(
+        "puts %s's new badge live with its default, published as the shared part alone",
+        async what => {
+          const path = await heldNewCard(what, { withCard: false });
+          await by.ok(by.save(path, "en", { tag: { words: "held" } }));
+          const answer = await by.publish(path, { locales: [], shared: true });
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          expect(one((await by.read(path, "en")).tag)).toMatchObject({
+            kind: "plain",
+          });
+          expect(
+            one((await by.read(path, "en", "&draft=1")).tag)
+          ).toMatchObject({ words: "held" });
+        }
+      );
+
       // The shared part published alone, with no language: the held card's required text is
       // English's and stays held, so the card would go live without it. Refused, for an entry and
       // a Single alike, and nothing of the held change goes live.
@@ -383,8 +413,15 @@ describeEachDialect("a new instance publishes by its parts", dialect => {
           );
           const answer = await by.publish(path, { locales: [], shared: true });
           expect(answer.status, JSON.stringify(answer.json)).toBe(400);
-          expect(JSON.stringify(answer.json)).toContain("REQUIRED");
-          expect(JSON.stringify(answer.json)).toContain("note");
+          // Refused for `note` alone: `kind` has a default, which the instance takes.
+          const errors = ((answer.json.error as Doc).data as { errors: Doc[] })
+            .errors;
+          expect(
+            errors.map(error => [
+              String(error.path).split(".").at(-1),
+              error.code,
+            ])
+          ).toEqual([["note", "REQUIRED"]]);
           const live = await by.read(path, "en");
           expect([live[name]].flat().filter(Boolean)).toHaveLength(0);
           const held = one((await by.read(path, "en", "&draft=1"))[name]);

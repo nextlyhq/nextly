@@ -99,6 +99,62 @@ describe("accessWords", () => {
     ]);
   });
 
+  it("words each email it may send the site's owners, with why", () => {
+    expect(
+      accessWords({
+        access: {
+          superAdminEmails: [
+            {
+              event: "providers-changed",
+              label: "AI providers changed",
+              why: "content may go to a new provider",
+            },
+            {
+              event: "key-rotated",
+              label: "Key rotated",
+              why: "it signs requests",
+            },
+          ],
+        },
+      })
+    ).toEqual([
+      'emails the site\'s owners about "AI providers changed" (content may go to a new provider; event providers-changed) and "Key rotated" (it signs requests; event key-rotated)',
+    ]);
+  });
+
+  it("tells two emails with the same words apart by their event", () => {
+    const email = { event: "a", label: "Something", why: "because" };
+    // The update adds event b with a's words and drops an outbound host.
+    const differences = accessDifferences(
+      { access: { outbound: ["api.example.com"], superAdminEmails: [email] } },
+      {
+        access: {
+          superAdminEmails: [email, { ...email, event: "b" }],
+        },
+      }
+    );
+    expect(differences).toEqual(
+      expect.arrayContaining([
+        expect.stringMatching(
+          /^it also emails the site's owners about .*\bb\b/
+        ),
+        "it no longer calls api.example.com",
+      ])
+    );
+  });
+
+  it("says when an installed package emails the owners about more than the plan showed", () => {
+    const email = { event: "e", label: "Something", why: "because" };
+    expect(
+      accessDifferences(
+        { access: {} },
+        { access: { superAdminEmails: [email] } }
+      )
+    ).toEqual([
+      'it also emails the site\'s owners about "Something" (because; event e)',
+    ]);
+  });
+
   it("words every kind at once, in the plan's order", () => {
     expect(
       accessWords({
