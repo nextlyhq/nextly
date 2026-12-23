@@ -9,6 +9,7 @@ import {
   RetryError,
   type JSONSchema7,
 } from "ai";
+import type { AIProviderRunRequest } from "nextly/ai-contract";
 
 import { SDK_TELEMETRY_OFF } from "../providers/sdk-telemetry";
 import type { AIRuntime, RoleTarget } from "../runtime";
@@ -63,6 +64,22 @@ export const CALL_LIMITS: CallLimits = {
   retries: 2,
   retryWaitMs: 1_000,
 };
+
+/**
+ * How long the whole call may take, from the run's start: the pipeline's own
+ * limit, or the caller's `deadlineMs` where it asked for less. Never more
+ * than the pipeline's limit, whatever was asked, so a caller can only
+ * shorten a run.
+ */
+export function runDeadlineMs(
+  request: Pick<AIProviderRunRequest, "deadlineMs">,
+  limits: Pick<CallLimits, "runMs">
+): number {
+  const asked = request.deadlineMs;
+  return typeof asked === "number" && Number.isFinite(asked) && asked > 0
+    ? Math.min(asked, limits.runMs)
+    : limits.runMs;
+}
 
 /** The reason a try's own time limit aborts it with. */
 const TIMED_OUT = "the try ran past its time limit";
@@ -407,7 +424,9 @@ export async function callModel(
   tracer: Tracer,
   span: Span
 ): Promise<ModelAnswer> {
-  const clock: CallClock = { deadline: run.startedAt + limits.runMs };
+  const clock: CallClock = {
+    deadline: run.startedAt + runDeadlineMs(run.request, limits),
+  };
   try {
     // The role as the run resolved it, the one its budget was checked
     // against: a role saved again since doesn't send the run elsewhere.

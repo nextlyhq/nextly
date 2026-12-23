@@ -59,14 +59,22 @@ export interface FoundAnswer {
 export async function findKept(
   db: Db,
   key: string,
-  now: Date
+  now: Date,
+  /**
+   * Whether the find counts as a use, moving the entry's last use to `now`.
+   * A probe only asks whether an answer is kept, uses none, and so writes
+   * nothing.
+   */
+  use: "use" | "peek" = "use"
 ): Promise<FoundAnswer | undefined> {
   const columns = db.table(cache);
   const row = await db.select(cache).where(eq(columns.cacheKey, key)).first();
   if (row === null || !isStored(row.output)) return undefined;
-  await db
-    .update(cache, { lastUsedAt: now, updatedAt: now })
-    .where(eq(columns.cacheKey, key));
+  if (use === "use") {
+    await db
+      .update(cache, { lastUsedAt: now, updatedAt: now })
+      .where(eq(columns.cacheKey, key));
+  }
   return { answer: row.output.answer, stored: row.output };
 }
 

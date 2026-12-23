@@ -42,7 +42,8 @@ function errorName(error: unknown): string {
  * answer is only found for a request this caller would make now.
  *
  * Nothing is looked up for a task that may not be cached, or for a run that
- * asks for a new result. A cached answer goes through core's own check of
+ * asks for a new result. A probe looks as a run does, and its find is no
+ * use of the entry. A cached answer goes through core's own check of
  * the task's shape before it is used, as a fresh one does. A lookup that
  * fails is logged and read as nothing kept: the run asks the model.
  */
@@ -58,7 +59,14 @@ export async function lookInCache(
     cacheKeyParts(run, prepared, deps.runtime.options.providers)
   );
   try {
-    const kept = await findKept(site.db, key, new Date());
+    // A probe only asks whether an answer is kept: it uses none, so it
+    // moves no entry's last use and writes nothing.
+    const kept = await findKept(
+      site.db,
+      key,
+      new Date(),
+      run.request.probe === true ? "peek" : "use"
+    );
     if (kept === undefined) return undefined;
     const handed: HandedAnswer = { answer: kept.answer };
     foundUnder.set(handed, { site, key, stored: kept.stored });

@@ -7,7 +7,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CALL_LIMITS } from "../call";
+import { CALL_LIMITS, runDeadlineMs } from "../call";
 import { pipelineRunner } from "../runner";
 
 import {
@@ -159,5 +159,38 @@ describe("the call's deadline", () => {
     // The first try ran 0-60 s; after its 1 s wait 39 s were left, and the
     // check before the retry took 35 s of them, leaving 4: no second try.
     expect(log.map(each => each.at - started)).toEqual([0]);
+  });
+
+  it("ends at a caller's shorter deadline, and never later than its own, whatever is asked", async () => {
+    for (const [deadlineMs, stoppedAt] of [
+      [20_000, 20_000],
+      [10 * 60_000, 60_000],
+    ] as const) {
+      const log: { at: number; stoppedAt?: number }[] = [];
+      const started = Date.now();
+      const failed = rejection(
+        pipelineRunner(runtimeOver(silent(log)), {
+          site: siteWith({ "posts/p1": POST }),
+          tracer: noTracer,
+          limits: { perAttemptMs: 60_000, runMs: 60_000, retries: 0 },
+        }).run({ ...requestFor(TASK), deadlineMs })
+      );
+      await vi.runAllTimersAsync();
+
+      expect(await failed).toMatchObject({ code: "AI_PROVIDER_TIMED_OUT" });
+      // The one try is stopped at the lesser of the two.
+      expect(log.map(each => (each.stoppedAt ?? 0) - started)).toEqual([
+        stoppedAt,
+      ]);
+    }
+  });
+});
+
+describe("how long a run's call may take", () => {
+  it("is the pipeline's own limit, or a caller's shorter one, never longer", () => {
+    expect(runDeadlineMs({}, CALL_LIMITS)).toBe(150_000);
+    expect(runDeadlineMs({ deadlineMs: 50_000 }, CALL_LIMITS)).toBe(50_000);
+    expect(runDeadlineMs({ deadlineMs: 400_000 }, CALL_LIMITS)).toBe(150_000);
+    expect(runDeadlineMs({ deadlineMs: -1 }, CALL_LIMITS)).toBe(150_000);
   });
 });

@@ -9,7 +9,7 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
-import { runPipeline } from "../run";
+import { probePipeline, runPipeline } from "../run";
 import type {
   HandedAnswer,
   PipelineRun,
@@ -218,5 +218,48 @@ describe("the order a run takes its steps in", () => {
     expect(sent).toEqual([
       { instructions: "i", data: "d", maxOutputTokens: 1_000 },
     ]);
+  });
+});
+
+describe("the steps a probe takes", () => {
+  it("checks, gathers as the run would and looks in the cache, then stops: no budget, request, call, result or record", async () => {
+    for (const [found, cached] of [
+      [HANDED, true],
+      [undefined, false],
+    ] as const) {
+      const { steps, taken, records } = recording({
+        cacheLook: () => Promise.resolve(found),
+      });
+      const outcome = await probePipeline(
+        { ...RUN, request: { ...RUN.request, probe: true } },
+        steps
+      );
+      expect(taken).toEqual([
+        "permissions",
+        "instructions",
+        "data",
+        "cacheLook",
+      ]);
+      expect(records).toEqual([]);
+      expect(outcome).toEqual({
+        output: { cached },
+        usage: {
+          model: null,
+          tokensIn: 0,
+          tokensOut: 0,
+          estimatedCostMicroUsd: null,
+        },
+      });
+    }
+  });
+
+  it("is refused where a run is, before anything is gathered", async () => {
+    const { steps, taken } = recording({
+      permissions: () => Promise.reject(NextlyError.forbidden()),
+    });
+    await expect(
+      probePipeline({ ...RUN, request: { ...RUN.request, probe: true } }, steps)
+    ).rejects.toThrow();
+    expect(taken).toEqual(["permissions"]);
   });
 });

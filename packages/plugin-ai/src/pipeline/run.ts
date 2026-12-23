@@ -40,6 +40,41 @@ function codeOf(error: unknown): string {
   return NextlyError.is(error) ? String(error.code) : "INTERNAL_ERROR";
 }
 
+/** What a probe reports as used: nothing, since it sends nothing. */
+const NOTHING_USED: AIRunUsage = {
+  model: null,
+  tokensIn: 0,
+  tokensOut: 0,
+  estimatedCostMicroUsd: null,
+};
+
+/**
+ * A probe: whether a saved answer exists for this run, found exactly as a run
+ * finds one, with nothing sent, spent or recorded.
+ *
+ * It takes the run's own first steps, in the run's order: the permissions,
+ * then the site's instructions and the content, gathered as the run's caller
+ * through core's reader (so a probe can learn of no content the caller
+ * couldn't read, and is refused where a run is), then the cache, keyed on
+ * what would be sent. It stops there: no budget is asked, since nothing is
+ * spent; no model is called; no result is written; and no ledger row is
+ * recorded. A task that may not be cached, or a run that asks for a new
+ * result, has nothing saved to find.
+ */
+export async function probePipeline(
+  run: PipelineRun,
+  steps: Pick<
+    PipelineSteps,
+    "permissions" | "instructions" | "data" | "cacheLook"
+  >
+): Promise<AIProviderRunOutcome> {
+  await steps.permissions(run);
+  const siteInstructions = await steps.instructions(run);
+  const data = await steps.data(run);
+  const cached = await steps.cacheLook(run, { siteInstructions, data });
+  return { output: { cached: cached !== undefined }, usage: NOTHING_USED };
+}
+
 /**
  * One run, in one order, whoever started it (an admin button, the command
  * line, an agent, a bulk job):
