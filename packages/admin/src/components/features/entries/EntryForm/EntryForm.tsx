@@ -1044,13 +1044,15 @@ export function EntryForm({
   const canSave =
     !removedFromCode && (mode === "create" ? canCreate : canUpdateUnnamed);
   // The shared changes this language's pending change holds, as the editor's
-  // read says, and their discard: put back, then the entry read again.
+  // read says, and their discard: put back, then the entry read again. The
+  // discard changes the entry, so it is held as the editor's other writes are,
+  // a past version on screen included.
   const sharedChangesNote = useSharedChangesNote({
     asked: discardSharedChangesAsked,
     onOffer: onSharedDiscardOffer,
     document: mode === "edit" ? entry : null,
     language: editingLanguage,
-    mayDiscard: canSave && !lock.readOnly,
+    mayDiscard: canSave && !editsHeld && !lock.readOnly,
     unsaved: isDirty,
     discard: {
       scope: entry?.id

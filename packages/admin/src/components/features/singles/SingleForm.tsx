@@ -1627,13 +1627,16 @@ export function SingleForm({
   const unsavedWork = useFormUnsavedWork(isDirty);
   const hasUnsavedWork = unsavedWork.hasUnsavedWork;
   // The shared changes this language's pending change holds, as the editor's
-  // read says, and their discard: put back, then the Single read again.
+  // read says, and their discard: put back, then the Single read again. The
+  // discard changes the Single, so it is held as the editor's other writes are
+  // (`editsHeld`, which holds it for a reader too), a past version on screen
+  // included.
   const sharedChangesNote = useSharedChangesNote({
     asked: discardSharedChangesAsked,
     onOffer: onSharedDiscardOffer,
     document,
     language: editingLanguage,
-    mayDiscard: mayEdit && !lock.readOnly,
+    mayDiscard: !editsHeld && !lock.readOnly,
     unsaved: hasUnsavedWork,
     discard: {
       scope: document.id
