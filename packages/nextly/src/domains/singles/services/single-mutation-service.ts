@@ -6409,8 +6409,11 @@ export class SingleMutationService extends BaseService {
             // named by an id as soon as the held document is whole: before its
             // field rules judge it, as an entry's held save judges the document
             // with its ids, and before it is recorded, answered or split, so
-            // its text is kept by that id in every copy.
-            if (singleParts) pending = withRowIds(pending, fieldConfigs);
+            // its text is kept by that id in every copy. One instance of a field group held with no
+            // id takes the id of the one the save replaced, where it is that instance, as below.
+            if (singleParts) {
+              pending = withRowIds(pending, fieldConfigs, undefined, replaces);
+            }
             // Every value the writer may not change inside a container, kept
             // as this draft's predecessor holds it: the pass before this
             // transaction kept it as it is live, which would undo what
