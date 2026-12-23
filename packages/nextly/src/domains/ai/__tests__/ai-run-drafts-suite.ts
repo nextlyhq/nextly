@@ -955,6 +955,36 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         });
       });
 
+      it("undoes a draft save that drops a list row the rules keep, beside a row it did change", async () => {
+        // Published with two credits, no draft beside it: the save puts a
+        // row whose removal it refuses back from this copy.
+        const made = (await t.nextly.create({
+          overrideAccess: true,
+          collection: "aid_split",
+          data: {
+            title: "t",
+            alt: "before",
+            credits: [{ name: "a", secret: "keep" }, { name: "b" }],
+            status: "published",
+          },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        const rows = (await read("aid_split", id, true))["credits"] as {
+          id?: unknown;
+        }[];
+        // The first row, holding a secret no one may change, is dropped; the
+        // second is renamed, as the editor may.
+        const outcome = await runAs("editor", "aid_split", id, request =>
+          writerOf(request).save({ credits: [{ id: rows[1]?.id, name: "b2" }] })
+        );
+        expect(outcome).toEqual({ refused: "FORBIDDEN" });
+        expect(
+          ((await read("aid_split", id, true))["credits"] as unknown[]).map(
+            row => (row as { name?: unknown }).name
+          )
+        ).toEqual(["a", "b"]);
+      });
+
       it("refuses a draft save when there is no transaction to hold it, and writes nothing", async () => {
         const made = (await t.nextly.create({
           overrideAccess: true,

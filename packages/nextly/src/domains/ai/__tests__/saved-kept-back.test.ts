@@ -121,6 +121,51 @@ describe("a part the proposal changed, stored as it was before", () => {
     ).toBe(true);
   });
 
+  it("is kept back where the proposal drops a list row the save put back, beside a row it did change", () => {
+    expect(
+      savedKeptBack(
+        [{ id: "b", label: "new" }],
+        [
+          { id: "a", label: "protected" },
+          { id: "b", label: "old" },
+        ],
+        [
+          { id: "a", label: "protected" },
+          { id: "b", label: "new" },
+        ]
+      )
+    ).toBe(true);
+    // In a group's list too.
+    expect(
+      savedKeptBack(
+        { rows: [{ id: "b", label: "new" }] },
+        {
+          rows: [
+            { id: "a", label: "protected" },
+            { id: "b", label: "old" },
+          ],
+        },
+        {
+          rows: [
+            { id: "a", label: "protected" },
+            { id: "b", label: "new" },
+          ],
+        }
+      )
+    ).toBe(true);
+    // The control: a dropped row the save removed is not kept back.
+    expect(
+      savedKeptBack(
+        [{ id: "b", label: "new" }],
+        [
+          { id: "a", label: "plain" },
+          { id: "b", label: "old" },
+        ],
+        [{ id: "b", label: "new" }]
+      )
+    ).toBe(false);
+  });
+
   it("counts no key a stored field-group instance carries of its own as one the proposal removed", () => {
     // A field-group instance reads back with its row's id and timestamps,
     // which a proposal never sends and the save keeps.

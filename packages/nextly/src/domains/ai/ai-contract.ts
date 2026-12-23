@@ -221,13 +221,42 @@ function rowKeptBack(
   if (proposed.every(isPlainLeaf)) return false;
   const before = Array.isArray(previous) ? previous : [];
   const after = Array.isArray(stored) ? stored : [];
-  return proposed.some((row, index) =>
-    savedKeptBack(
-      row,
-      rowMatching(row, proposed, index, before),
-      rowMatching(row, proposed, index, after)
-    )
+  return (
+    proposed.some((row, index) =>
+      savedKeptBack(
+        row,
+        rowMatching(row, proposed, index, before),
+        rowMatching(row, proposed, index, after)
+      )
+    ) || droppedRowKeptBack(proposed, before, after)
   );
+}
+
+/**
+ * Whether a row the previous list held, by its id, that the proposal leaves
+ * out is still stored: a save stores a list as sent, and puts back a row
+ * whose removal its rules refuse (one holding a value the caller may not
+ * change). A row with no id has none to be found by.
+ */
+function droppedRowKeptBack(
+  proposed: readonly unknown[],
+  before: readonly unknown[],
+  after: readonly unknown[]
+): boolean {
+  const sent = new Set(proposed.map(rowIdOf));
+  return before.some(row => {
+    const id = rowIdOf(row);
+    return (
+      id !== undefined &&
+      !sent.has(id) &&
+      after.some(each => rowIdOf(each) === id)
+    );
+  });
+}
+
+/** A list row's id, or undefined where it holds none. */
+function rowIdOf(row: unknown): unknown {
+  return isPlainRecord(row) ? (row["id"] ?? undefined) : undefined;
 }
 
 /**
