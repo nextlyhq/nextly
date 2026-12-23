@@ -25,6 +25,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildClaims } from "../../../auth/jwt/claims";
 import { signAccessToken } from "../../../auth/jwt/sign";
 import { seedRolePresets } from "../../../database/seeders/role-presets";
+import { recordSettingsActivity } from "../../audit/record-settings-activity";
 import { seedAllPermissions } from "../../../init/seed-permissions";
 import {
   definePlugin,
@@ -98,6 +99,10 @@ for (const dialect of getConfiguredTestDialects()) {
     let secondOwner: { email: string };
     let formerOwner: { email: string };
     let editor: { cookie: string; email: string };
+    /** The owner's id, for the keys and passes minted for them. */
+    let ownerId: string;
+    /** Someone who may read the Activity log and the site's settings. */
+    let logReader: { cookie: string };
 
     async function roleIdOf(slug: string): Promise<string> {
       const [row] = await t.adapter.select<{ id: unknown }>("roles", {
@@ -156,23 +161,24 @@ for (const dialect of getConfiguredTestDialects()) {
         ? JSON.parse(row.metadata)
         : row.metadata) as Record<string, unknown>;
 
-    async function rest(
+    async function call(
       method: "GET" | "PATCH",
-      cookie: string,
+      path: string[],
+      headers: Record<string, string>,
       body?: unknown,
       origin = ORIGIN
     ) {
-      const req = new Request(`${ORIGIN}/api/plugin-super-admin-emails`, {
+      const req = new Request(`${ORIGIN}/api/${path.join("/")}`, {
         method,
         headers: {
           origin,
-          cookie,
+          ...headers,
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       const res = await createDynamicHandlers()[method](req, {
-        params: Promise.resolve({ params: ["plugin-super-admin-emails"] }),
+        params: Promise.resolve({ params: path }),
       });
       const text = await res.text();
       return {
@@ -180,6 +186,33 @@ for (const dialect of getConfiguredTestDialects()) {
         text,
         body: (text ? JSON.parse(text) : {}) as Record<string, unknown>,
       };
+    }
+
+    const rest = (
+      method: "GET" | "PATCH",
+      cookie: string,
+      body?: unknown,
+      origin = ORIGIN
+    ) => call(method, ["plugin-super-admin-emails"], { cookie }, body, origin);
+
+    /** The rows the owner-email limits keep in the database store. */
+    async function limitRows(): Promise<number> {
+      return (await t.adapter.select<{ id: unknown }>("nextly_limit_store"))
+        .length;
+    }
+
+    async function permissionIds(slugs: string[]): Promise<string[]> {
+      const ids: string[] = [];
+      for (let page = 1; ; page++) {
+        const found = await t.nextly.permissions.find({ limit: 100, page });
+        ids.push(
+          ...found.items
+            .filter(p => slugs.includes(p.slug))
+            .map(p => String(p.id))
+        );
+        if (!found.meta.hasNext) break;
+      }
+      return ids;
     }
 
     const send = (dedupeKey: string) =>
@@ -238,7 +271,7 @@ for (const dialect of getConfiguredTestDialects()) {
         password: "Password123!",
         data: { name: "owner", isActive: true },
       });
-      const ownerId = String((made.item as { id: string | number }).id);
+      ownerId = String((made.item as { id: string | number }).id);
       const superAdminRole = await roleIdOf(SUPER_ADMIN_SLUG);
       owner = {
         cookie: await sessionOf(ownerId, "owner", superAdminRole),
@@ -252,6 +285,21 @@ for (const dialect of getConfiguredTestDialects()) {
         false
       );
       editor = await person(services, "editor", await roleIdOf("editor"));
+      const readerRole = await t.nextly.roles.create({
+        data: {
+          name: "owner-mail-log-reader",
+          slug: "owner-mail-log-reader",
+          permissionIds: await permissionIds([
+            "read-activity-log",
+            "read-settings",
+          ]),
+        },
+      });
+      logReader = await person(
+        services,
+        "log-reader",
+        String(readerRole.item.id)
+      );
     }, 180_000);
 
     afterAll(async () => {
@@ -262,6 +310,7 @@ for (const dialect of getConfiguredTestDialects()) {
     it("emails each active owner once, and records one System row with no words of the email", async () => {
       sent.length = 0;
       const before = await rows();
+      const limitsBefore = await limitRows();
       expect(await send("generation-1")).toEqual({
         status: "queued",
         recipients: 2,
@@ -274,6 +323,9 @@ for (const dialect of getConfiguredTestDialects()) {
 
       // The plugin's own observer heard nothing of it.
       expect(observed).toEqual([]);
+      // Counted in the database store, though the site keeps its other
+      // limits in memory: a restart or another instance finds this count.
+      expect(await limitRows()).toBeGreaterThan(limitsBefore);
       const added = await addedSince(before);
       expect(added).toHaveLength(1);
       expect(added[0].actorType).toBe("system");
@@ -372,6 +424,85 @@ for (const dialect of getConfiguredTestDialects()) {
       );
       expect(await addedSince(before)).toHaveLength(1);
       await vi.waitFor(() => expect(sent).toHaveLength(2));
+    });
+
+    it("refuses an API key and an agent pass on the owners' route, whatever they hold", async () => {
+      const keys = t.getService("apiKeyService") as unknown as {
+        createApiKey: (
+          userId: string,
+          input: Record<string, unknown>
+        ) => Promise<{ key: string }>;
+      };
+      const { key } = await keys.createApiKey(ownerId, {
+        name: "owner full-access key",
+        tokenType: "full-access",
+        expiresIn: "unlimited",
+      });
+      const pass = await signAccessToken(
+        await buildClaims({
+          userId: ownerId,
+          email: owner.email,
+          name: "owner",
+          image: null,
+          roleIds: [await roleIdOf(SUPER_ADMIN_SLUG)],
+          sessionEpoch: 0,
+        }),
+        SECRET,
+        900,
+        "agentPass"
+      );
+      for (const authorization of [`Bearer ${key}`, `Bearer ${pass}`]) {
+        for (const method of ["GET", "PATCH"] as const) {
+          const answer = await call(
+            method,
+            ["plugin-super-admin-emails"],
+            { authorization },
+            method === "PATCH"
+              ? { plugin: PLUGIN, event: "providers-changed", enabled: false }
+              : undefined
+          );
+          expect([401, 403], `${method} ${answer.text}`).toContain(
+            answer.status
+          );
+        }
+      }
+      // And nothing was turned off by either.
+      const listed = await rest("GET", owner.cookie);
+      expect(
+        (listed.body.items as Array<{ enabled: boolean }>)[0].enabled
+      ).toBe(true);
+    });
+
+    it("keeps the rows from someone who reads the Activity log but is no owner", async () => {
+      // A row of the site's settings, which the reader may read, so their
+      // read finds rows and leaves these out, rather than finding none.
+      await recordSettingsActivity({
+        action: "update",
+        collection: "settings",
+        entityId: "general",
+        entityTitle: "General",
+        changedFields: ["applicationName"],
+        metadata: { area: "general" },
+        actor: { type: "user", id: ownerId },
+      });
+      const asOwner = await call("GET", ["activity-log"], {
+        cookie: owner.cookie,
+      });
+      expect(asOwner.status, asOwner.text).toBe(200);
+      expect(asOwner.text).toContain(
+        PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION
+      );
+      const asReader = await call("GET", ["activity-log"], {
+        cookie: logReader.cookie,
+      });
+      expect(asReader.status, asReader.text).toBe(200);
+      expect(
+        (asReader.body.items as unknown[]).length,
+        "the reader sees other rows"
+      ).toBeGreaterThan(0);
+      expect(asReader.text).not.toContain(
+        PLUGIN_SUPER_ADMIN_EMAIL_ACTIVITY_COLLECTION
+      );
     });
   });
 }

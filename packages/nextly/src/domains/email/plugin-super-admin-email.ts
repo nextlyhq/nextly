@@ -118,6 +118,7 @@ export type SuperAdminEmailProblem =
   | "subject-too-long"
   | "subject-multiline"
   | "subject-has-link"
+  | "subject-claims-nextly"
   | "body-empty"
   | "body-too-long"
   | "body-has-control-character"
@@ -166,13 +167,25 @@ const LABEL_MAX = 40;
  * line read as something it is not.
  */
 function isMisleadingCode(code: number): boolean {
-  return (
-    code < 0x20 ||
-    (code >= 0x7f && code <= 0x9f) ||
-    (code >= 0x202a && code <= 0x202e) ||
-    (code >= 0x2066 && code <= 0x2069)
-  );
+  return MISLEADING_RANGES.some(([from, to]) => code >= from && code <= to);
 }
+
+/**
+ * The code points `isMisleadingCode` refuses, as inclusive ranges: the
+ * control characters; the zero-width spaces and joiners and the
+ * left-to-right and right-to-left marks, invisible, so a word can hide
+ * inside another; the word joiner and the byte-order mark; and the
+ * bidirectional overrides and isolates.
+ */
+const MISLEADING_RANGES: ReadonlyArray<readonly [number, number]> = [
+  [0x00, 0x1f],
+  [0x7f, 0x9f],
+  [0x200b, 0x200f],
+  [0x2060, 0x2060],
+  [0xfeff, 0xfeff],
+  [0x202a, 0x202e],
+  [0x2066, 0x2069],
+];
 
 /**
  * Whether `text` holds a control or reordering character, sparing the
@@ -212,17 +225,42 @@ const WWW = /\bwww\./i;
  * Starts where no letter, digit, dot or hyphen precedes it.
  */
 const HOST_LIKE =
-  /(?<![\p{L}\p{N}_.-])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+(?:xn--[a-z0-9-]{1,59}|\p{L}{2,63})(?![\p{L}\p{N}_-])/giu;
+  /(?<![\p{L}\p{N}])(?:[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?\.)+(?:xn--[a-z0-9-]{1,59}|\p{L}{2,63})(?![\p{L}\p{N}])/giu;
+/** An IPv4 address written in numbers. */
+const IPV4 = /(?<![\p{N}.])(?:\d{1,3}\.){3}\d{1,3}(?![\p{N}])/u;
 /**
- * File endings a body may name without reading as a host: `nextly.config.ts`
- * names a file. Mail clients do not link these as hosts.
+ * An IPv6 address: eight groups, or fewer around a `::`. A time such as
+ * 12:30:45 has neither, so it never reads as one.
  */
-const FILE_ENDINGS = new Set(["ts", "js", "json", "md", "mjs", "cjs"]);
+const IPV6 =
+  /(?<![\p{L}\p{N}:])(?:(?:[0-9a-f]{1,4}:){7}[0-9a-f]{1,4}|(?:[0-9a-f]{1,4}:)*[0-9a-f]{0,4}::(?:[0-9a-f]{1,4}:)*[0-9a-f]{0,4})(?![\p{L}\p{N}:])/iu;
+/**
+ * Whole file names a body may name without reading as a host. Only names, never a bare
+ * ending: every file ending a mail client might see (`.md`, `.json`) is a real
+ * top-level domain too, so `notes.md` is a host name.
+ */
+const FILE_NAMES = new Set([
+  "readme.md",
+  "changelog.md",
+  "license.md",
+  "contributing.md",
+  "security.md",
+  "code_of_conduct.md",
+  "nextly.config.ts",
+  "nextly.config.js",
+  "nextly.config.mjs",
+  "next.config.ts",
+  "next.config.js",
+  "next.config.mjs",
+  "package.json",
+  "tsconfig.json",
+]);
 
 /** The plugin's subject: trimmed, or the problem with it. */
 function checkedSubject(
   subject: unknown,
-  ownHosts: ReadonlySet<string>
+  ownHosts: ReadonlySet<string>,
+  nextlyVerified: boolean
 ): { subject: string } | { problem: SuperAdminEmailProblem } {
   const trimmed = typeof subject === "string" ? subject.trim() : "";
   if (trimmed === "") return { problem: "subject-empty" };
@@ -233,6 +271,10 @@ function checkedSubject(
     return { problem: "subject-too-long" };
   }
   if (hasLink(trimmed, ownHosts)) return { problem: "subject-has-link" };
+  // Only a package verified as Nextly's own may speak as Nextly.
+  if (!nextlyVerified && claimsNextly(trimmed)) {
+    return { problem: "subject-claims-nextly" };
+  }
   return { subject: trimmed };
 }
 
@@ -268,8 +310,7 @@ function checkedBody(
  * whatever its ending.
  */
 function readsAsFileName(text: string, token: string, at: number): boolean {
-  const ending = token.slice(token.lastIndexOf(".") + 1).toLowerCase();
-  if (!FILE_ENDINGS.has(ending)) return false;
+  if (!FILE_NAMES.has(token.toLowerCase())) return false;
   const before = text[at - 1];
   const after = text[at + token.length];
   return before !== "@" && after !== "/" && after !== ":";
@@ -282,6 +323,7 @@ function readsAsFileName(text: string, token: string, at: number): boolean {
  */
 export function hasLink(text: string, ownHosts: ReadonlySet<string>): boolean {
   if (SCHEME.test(text) || WWW.test(text)) return true;
+  if (IPV4.test(text) || IPV6.test(text)) return true;
   for (const match of text.matchAll(HOST_LIKE)) {
     const [token] = match;
     if (readsAsFileName(text, token, match.index)) continue;
@@ -293,15 +335,18 @@ export function hasLink(text: string, ownHosts: ReadonlySet<string>): boolean {
 /** A path under `/admin/` with nothing that could leave the site's origin. */
 function adminPathProblem(path: unknown): boolean {
   if (path === undefined) return false;
+  if (typeof path !== "string") return true;
+  // The path alone, before any query or fragment: those never change where
+  // the link leads, so a query may carry encoded values.
+  const pathname = path.split(/[?#]/, 1)[0] ?? "";
   return (
-    typeof path !== "string" ||
     path.length > ADMIN_PATH_MAX ||
     !/^\/admin\/[A-Za-z0-9\-._~/?=&%+#]*$/.test(path) ||
-    path.includes("//") ||
-    path.includes("..") ||
-    // An encoded dot, slash or backslash would resolve outside `/admin/`
-    // once a browser reads the link, however the raw path reads.
-    /%(?:2e|2f|5c)/i.test(path) ||
+    pathname.includes("//") ||
+    pathname.includes("..") ||
+    // An encoded dot, slash or backslash in the path would resolve outside
+    // `/admin/` once a browser reads the link, however the raw path reads.
+    /%(?:2e|2f|5c)/i.test(pathname) ||
     !resolvesUnderAdmin(path)
   );
 }
@@ -329,34 +374,143 @@ function dedupeKeyProblem(key: unknown): boolean {
 }
 
 /**
- * The label a subject is prefixed with: the admin's label for the plugin, on
- * one line and at most 40 characters, or its package name where the label
- * claims "Nextly" and the package is not in the `@nextlyhq/` scope.
+ * Look-alikes of Latin letters, from the Cyrillic and Greek alphabets and a
+ * few symbols, folded to the letter they pass for, so a word spelled with
+ * them reads as the word.
+ */
+const CONFUSABLES: ReadonlyMap<string, string> = new Map(
+  Object.entries({
+    // Cyrillic
+    а: "a",
+    е: "e",
+    ё: "e",
+    о: "o",
+    р: "p",
+    с: "c",
+    у: "y",
+    х: "x",
+    т: "t",
+    к: "k",
+    м: "m",
+    н: "h",
+    в: "b",
+    і: "i",
+    ӏ: "l",
+    ј: "j",
+    ѕ: "s",
+    һ: "h",
+    ү: "y",
+    А: "a",
+    Е: "e",
+    О: "o",
+    Р: "p",
+    С: "c",
+    У: "y",
+    Х: "x",
+    Т: "t",
+    К: "k",
+    М: "m",
+    Н: "h",
+    В: "b",
+    І: "i",
+    Ӏ: "l",
+    Ү: "y",
+    // Greek
+    α: "a",
+    ε: "e",
+    η: "n",
+    ι: "i",
+    κ: "k",
+    ν: "v",
+    ο: "o",
+    ρ: "p",
+    τ: "t",
+    υ: "u",
+    χ: "x",
+    γ: "y",
+    Α: "a",
+    Β: "b",
+    Ε: "e",
+    Η: "h",
+    Ι: "i",
+    Κ: "k",
+    Ν: "n",
+    Ο: "o",
+    Ρ: "p",
+    Τ: "t",
+    Υ: "y",
+    Χ: "x",
+    Ζ: "z",
+    // Symbols that pass for an l
+    "1": "l",
+    "|": "l",
+  })
+);
+
+/**
+ * `text` as the "Nextly" check reads it: NFKC-normalised (full-width letters
+ * become plain ones), invisible characters dropped, look-alikes folded,
+ * lower case, and everything but letters and digits removed, so spaced or
+ * dotted letters join up.
+ */
+function wordsOf(text: string): string {
+  // Invisible (default-ignorable) characters fall out with everything else
+  // that is not a letter or digit, at the end.
+  return Array.from(text.normalize("NFKC"))
+    .map(character => CONFUSABLES.get(character) ?? character)
+    .join("")
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, "");
+}
+
+/**
+ * Whether `text` claims to be Nextly, however it is written: with look-alike
+ * letters, invisible characters, spaces or dots between the letters, or a
+ * capital I for the l.
+ */
+function claimsNextly(text: string): boolean {
+  const words = wordsOf(text);
+  return (
+    words.includes("nextly") || words.replace(/i/g, "l").includes("nextly")
+  );
+}
+
+/** A label's text on one line, its line breaks and tabs made spaces. */
+function oneLine(value: string): string {
+  return value
+    .replace(/[\t\n\r]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * The label a subject is prefixed with: the admin's label for the plugin,
+ * else its package name, else a neutral "Plugin" with the package's slug,
+ * else "Plugin"; the first that passes every check, cut to 40 characters. A
+ * candidate fails when it is empty, holds an invisible or control character,
+ * holds a link, or claims Nextly while the package is not verified as one of
+ * Nextly's own (`nextlyVerified`).
  */
 export function superAdminEmailLabel(
   displayLabel: string,
   packageName: string,
-  ownHosts: ReadonlySet<string>
+  ownHosts: ReadonlySet<string>,
+  nextlyVerified = false
 ): string {
-  const oneLine = (value: string) =>
-    value
-      .split(/(?:)/u)
-      .map(character =>
-        isMisleadingCode(character.codePointAt(0) ?? 0) ? " " : character
-      )
-      .join("")
-      .replace(/\s+/g, " ")
-      .trim();
-  let label = oneLine(displayLabel);
-  // A label is the plugin's own words too, so the link rule holds for it as
-  // for the subject and body.
-  if (
-    label === "" ||
-    hasLink(label, ownHosts) ||
-    (/nextly/i.test(label) && !packageName.startsWith("@nextlyhq/"))
-  ) {
-    label = oneLine(packageName);
-  }
+  const passes = (candidate: string): boolean =>
+    candidate !== "" &&
+    !holdsMisleadingCharacter(candidate) &&
+    !hasLink(candidate, ownHosts) &&
+    (nextlyVerified || !claimsNextly(candidate));
+  const slug = packageName
+    .replace(/^@/, "")
+    .replace(/[^A-Za-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "")
+    .toLowerCase();
+  const label =
+    [oneLine(displayLabel), oneLine(packageName), `Plugin ${slug}`].find(
+      passes
+    ) ?? "Plugin";
   return label.length > LABEL_MAX
     ? `${label.slice(0, LABEL_MAX - 1).trimEnd()}…`
     : label;
@@ -505,6 +659,12 @@ export interface PluginSuperAdminEmailDeps {
   site(): Promise<SuperAdminEmailSite>;
   /** What the admin calls the plugin. */
   displayLabel(plugin: string): string;
+  /**
+   * Whether `plugin`, the name it booted under, is a package of Nextly's own
+   * that core verified as installed under that name: only then may its label
+   * or subject speak as Nextly.
+   */
+  nextlyPackageVerified(plugin: string): boolean;
   /** Where each outcome's one line goes. */
   log: Record<"debug" | "info" | "warn" | "error", (line: object) => void>;
 }
@@ -540,18 +700,24 @@ export async function sendPluginSuperAdminEmail(
   // Read inside the try below: a call from plain JavaScript may hand an input
   // whose reading throws, and this never throws into its caller.
   let event: string | undefined;
+  // The log line never changes the answer: a logger that throws after the
+  // emails committed must not turn a sent email into `unavailable`.
   const line: OutcomeLine = (level, result) => {
-    deps.log[level]({
-      kind: "plugin-super-admin-email",
-      message: `Plugin "${sender.name}" emailing the site's owners: ${result.status}`,
-      plugin: sender.name,
-      event: event ?? null,
-      outcome: result.status,
-      ...("reason" in result ? { reason: result.reason } : {}),
-      ...("problem" in result ? { problem: result.problem } : {}),
-      ...("recipients" in result ? { recipients: result.recipients } : {}),
-      storeShared: safely(() => deps.storeShared(), false),
-    });
+    safely(
+      () =>
+        deps.log[level]({
+          kind: "plugin-super-admin-email",
+          message: `Plugin "${sender.name}" emailing the site's owners: ${result.status}`,
+          plugin: sender.name,
+          event: event ?? null,
+          outcome: result.status,
+          ...("reason" in result ? { reason: result.reason } : {}),
+          ...("problem" in result ? { problem: result.problem } : {}),
+          ...("recipients" in result ? { recipients: result.recipients } : {}),
+          storeShared: safely(() => deps.storeShared(), false),
+        }),
+      undefined
+    );
     return result;
   };
   try {
@@ -560,14 +726,18 @@ export async function sendPluginSuperAdminEmail(
   } catch (error) {
     // Never into the caller: its name and code only, never its message,
     // which could quote an address.
-    deps.log.error({
-      kind: "plugin-super-admin-email-failed",
-      message: `Plugin "${sender.name}" could not email the site's owners`,
-      plugin: sender.name,
-      event: event ?? null,
-      error: error instanceof Error ? error.name : typeof error,
-      code: (error as { code?: unknown } | null)?.code ?? null,
-    });
+    safely(
+      () =>
+        deps.log.error({
+          kind: "plugin-super-admin-email-failed",
+          message: `Plugin "${sender.name}" could not email the site's owners`,
+          plugin: sender.name,
+          event: event ?? null,
+          error: error instanceof Error ? error.name : typeof error,
+          code: (error as { code?: unknown } | null)?.code ?? null,
+        }),
+      undefined
+    );
     return { status: "unavailable" };
   }
 }
@@ -627,7 +797,10 @@ function checkedCall(
     return { problem: "plugin-name-has-link" };
   // Each read once, here, and only the copies used from now on.
   const { dedupeKey, adminPath } = input;
-  const subject = checkedSubject(input.subject, ownHosts);
+  // Asked once per call: whether the plugin is a verified package of Nextly's
+  // own, the only kind that may speak as Nextly.
+  const nextlyVerified = deps.nextlyPackageVerified(sender.name);
+  const subject = checkedSubject(input.subject, ownHosts, nextlyVerified);
   if ("problem" in subject) return subject;
   const body = checkedBody(input.body, ownHosts);
   if ("problem" in body) return body;
@@ -639,7 +812,8 @@ function checkedCall(
     label: superAdminEmailLabel(
       deps.displayLabel(sender.name),
       sender.name,
-      ownHosts
+      ownHosts,
+      nextlyVerified
     ),
     subject: subject.subject,
     body: body.body,

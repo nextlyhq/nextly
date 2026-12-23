@@ -92,6 +92,7 @@ function site(overrides: Partial<PluginSuperAdminEmailDeps> = {}) {
     ownHosts: () => new Set(["acme.example"]),
     site: vi.fn(async () => ({ name: "Acme", origin: "https://acme.example" })),
     displayLabel: () => "Acme AI",
+    nextlyPackageVerified: () => false,
     log: {
       debug: logAt("debug"),
       info: logAt("info"),
@@ -498,6 +499,9 @@ describe("a plugin's email to the site's owners", () => {
       ["Line one\nline two", "subject-multiline"],
       ["Tab\there", "subject-multiline"],
       ["Right\u202eto left", "subject-multiline"],
+      ["Zero\u200Bwidth", "subject-multiline"],
+      ["Word\u2060joiner", "subject-multiline"],
+      ["Byte\uFEFForder", "subject-multiline"],
       ["x".repeat(101), "subject-too-long"],
       ["Reset at https://evil.example", "subject-has-link"],
     ])("refuses %j as %s", async (subject, problem) => {
@@ -524,16 +528,90 @@ describe("a plugin's email to the site's owners", () => {
       expect(long.endsWith("…")).toBe(true);
     });
 
-    it("refuses a label claiming Nextly outside @nextlyhq/, naming the package instead", () => {
+    it("refuses a label claiming Nextly unless the package is verified, naming the package instead", () => {
       expect(
         superAdminEmailLabel("Nextly Security", "@acme/ai", NO_HOSTS)
       ).toBe("@acme/ai");
       expect(superAdminEmailLabel("nextly alerts", "acme-ai", NO_HOSTS)).toBe(
         "acme-ai"
       );
+      // A verified @nextlyhq/ package keeps its label; an unverified claim
+      // to the scope does not.
+      expect(
+        superAdminEmailLabel("Nextly AI", "@nextlyhq/plugin-ai", NO_HOSTS, true)
+      ).toBe("Nextly AI");
       expect(
         superAdminEmailLabel("Nextly AI", "@nextlyhq/plugin-ai", NO_HOSTS)
-      ).toBe("Nextly AI");
+      ).toBe("Plugin");
+    });
+
+    it.each([
+      ["Cyrillic e", "N\u0435xtly Security"],
+      ["Greek nu and tau", "\u039De\u03A7\u03A4ly"],
+      ["a zero-width space", "Next\u200Bly"],
+      ["a soft hyphen", "Nex\u00ADtly"],
+      ["full-width letters", "\uFF2E\uFF45\uFF58\uFF54\uFF4C\uFF59"],
+      ["spaced letters", "N e x t l y"],
+      ["dotted letters", "N.e.x.t.l.y Alerts"],
+      ["a capital I for l", "NextIy"],
+      ["a one for l", "Next1y"],
+    ])("sees a Nextly claim written with %s", (_how, label) => {
+      expect(superAdminEmailLabel(label, "@acme/ai", NO_HOSTS)).toBe(
+        "@acme/ai"
+      );
+    });
+
+    it("uses a neutral name when the package name claims Nextly too", () => {
+      expect(
+        superAdminEmailLabel("Nextly Security", "Nextly Security", NO_HOSTS)
+      ).toBe("Plugin");
+      expect(
+        superAdminEmailLabel("Nextly Tools", "@acme/nextly-tools", NO_HOSTS)
+      ).toBe("Plugin");
+      // A package name holding a link names it by its slug, which holds none.
+      expect(
+        superAdminEmailLabel("Visit evil.example", "evil.example", NO_HOSTS)
+      ).toBe("Plugin evil-example");
+      // A package name that passes names the neutral fallback's plugin.
+      expect(superAdminEmailLabel("", "@acme/ai", NO_HOSTS)).toBe("@acme/ai");
+    });
+
+    it("falls back from a label holding a zero-width or reordering mark", () => {
+      expect(superAdminEmailLabel("Acme\u200DAI", "@acme/ai", NO_HOSTS)).toBe(
+        "@acme/ai"
+      );
+      expect(superAdminEmailLabel("Acme\u202EAI", "@acme/ai", NO_HOSTS)).toBe(
+        "@acme/ai"
+      );
+    });
+
+    it("refuses a subject claiming Nextly unless the package is verified", async () => {
+      const unverified = site();
+      expect(
+        await sendPluginSuperAdminEmail(unverified.deps, SENDER, {
+          ...INPUT,
+          subject: "N e x t l y security alert",
+        })
+      ).toEqual({ status: "invalid", problem: "subject-claims-nextly" });
+      expectNothingDone(unverified.deps);
+      const verified = site({ nextlyPackageVerified: () => true });
+      expect(
+        await sendPluginSuperAdminEmail(verified.deps, SENDER, {
+          ...INPUT,
+          subject: "Nextly AI providers changed",
+        })
+      ).toEqual({ status: "queued", recipients: 2 });
+    });
+
+    it("names an unverified @nextlyhq/ plugin neutrally in the subject", async () => {
+      const { deps, queued } = site({ displayLabel: () => "Nextly AI" });
+      await sendPluginSuperAdminEmail(
+        deps,
+        { ...SENDER, name: "@nextlyhq/plugin-ai" },
+        INPUT
+      );
+      expect(queued[0].subject).toBe("[Plugin] AI providers changed");
+      expect(deps.nextlyPackageVerified).toBeDefined();
     });
 
     it("refuses a link in the label, naming the package instead", () => {
@@ -583,6 +661,8 @@ describe("a plugin's email to the site's owners", () => {
       ["Hidden <!-- comment -->", "body-has-html"],
       ["Bell \u0007 here", "body-has-control-character"],
       ["Right\u202eto left", "body-has-control-character"],
+      ["Left\u200Emark", "body-has-control-character"],
+      ["Zero\u200Bwidth", "body-has-control-character"],
       ["", "body-empty"],
       ["z".repeat(4001), "body-too-long"],
       [Array.from({ length: 61 }, () => "line").join("\n"), "body-too-long"],
@@ -619,6 +699,20 @@ describe("a plugin's email to the site's owners", () => {
       // A host on a top-level domain that is also a file ending: only the
       // `www.` rule catches it.
       "www.readme.md",
+      // A bare file ending is a host name: .md is a real top-level domain.
+      "see nextly-keys.md",
+      "notes.md",
+      "config.json",
+      // A host however it is fenced in by punctuation.
+      "-evil.com",
+      "_evil.com",
+      "evil.com-now",
+      "(evil.com)",
+      // An address written as numbers.
+      "connect to 192.168.1.20",
+      "open 10.0.0.1:8080",
+      "the host [2001:db8::1]",
+      "loopback ::1 here",
       "see evil.example now",
       "pay.evil.co.uk/reset",
       "write to someone@evil.example",
@@ -640,6 +734,8 @@ describe("a plugin's email to the site's owners", () => {
       "the site acme.example itself",
       "edit nextly.config.ts",
       "package.json and README.md",
+      "see CHANGELOG.md and src/nextly.config.ts",
+      "at 12:30:45 UTC",
       "version v1.2.3",
       "Mistral (mistral)",
       "Note: one thing",
@@ -677,6 +773,17 @@ describe("a plugin's email to the site's owners", () => {
         await sendPluginSuperAdminEmail(deps, SENDER, { ...INPUT, adminPath })
       ).toEqual({ status: "invalid", problem: "bad-admin-path" });
       expectNothingDone(deps);
+    });
+
+    it("takes encoding in the query, which leaves the path under /admin/", async () => {
+      const { deps, queued } = site();
+      const adminPath = "/admin/settings?returnTo=%2Fadmin%2Fsettings";
+      expect(
+        await sendPluginSuperAdminEmail(deps, SENDER, { ...INPUT, adminPath })
+      ).toEqual({ status: "queued", recipients: 2 });
+      expect(queued[0].plainText).toContain(
+        `Open in your admin: https://acme.example${adminPath}`
+      );
     });
 
     it("leaves the link out where the site has no public origin", async () => {
@@ -731,6 +838,24 @@ describe("a plugin's email to the site's owners", () => {
       1,
       "provider-set:000000000007"
     );
+  });
+
+  it("answers by what happened, whatever the logger does after the commit", async () => {
+    const { deps, queued } = site();
+    deps.log = {
+      debug: () => undefined,
+      warn: () => undefined,
+      error: () => undefined,
+      info: () => {
+        throw new Error("logger down");
+      },
+    };
+    expect(await sendPluginSuperAdminEmail(deps, SENDER, INPUT)).toEqual({
+      status: "queued",
+      recipients: 2,
+    });
+    expect(queued).toHaveLength(2);
+    expect(deps.release).not.toHaveBeenCalled();
   });
 
   describe("never throws", () => {

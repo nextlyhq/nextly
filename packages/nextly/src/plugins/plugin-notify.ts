@@ -29,7 +29,7 @@ import { getNextlyLogger } from "../observability/logger";
 import { getPublicOrigin } from "../shared/lib/get-base-url";
 
 import { pluginTransactionInFlow } from "./database/plugin-transaction-in-flow";
-import { pluginDisplayLabel } from "./plugin-label";
+import { isVerifiedNextlyPackage, pluginDisplayLabel } from "./plugin-label";
 import { publishedSuperAdminEmails } from "./validate-super-admin-emails";
 
 /**
@@ -52,17 +52,25 @@ export function pluginNotifyOf(
 function createPluginNotify(owner: string): PluginNotifyApi {
   // Built at the first send, from the site this context was built for, and
   // kept for this context's life, as `ctx.limits` is.
+  // The building itself is kept, not only its result, so two first sends at
+  // once share one limiter, and a release finds the reservation it made.
   let built: PluginSuperAdminEmailLimits | undefined;
-  const limits = async (): Promise<PluginSuperAdminEmailLimits> => {
-    if (built === undefined) {
-      const [{ createPluginSuperAdminEmailLimits }, { siteLimiterDeps }] =
+  let building: Promise<PluginSuperAdminEmailLimits> | undefined;
+  const limits = (): Promise<PluginSuperAdminEmailLimits> => {
+    building ??= (async () => {
+      const [{ createPluginSuperAdminEmailLimits }, { ownerEmailLimiterDeps }] =
         await Promise.all([
           import("../domains/limits/plugin-super-admin-email-limits"),
           import("./limits/plugin-limits"),
         ]);
-      built = createPluginSuperAdminEmailLimits(siteLimiterDeps());
-    }
-    return built;
+      built = createPluginSuperAdminEmailLimits(ownerEmailLimiterDeps());
+      return built;
+    })().catch((error: unknown) => {
+      // A build that failed is tried again by the next send.
+      building = undefined;
+      throw error;
+    });
+    return building;
   };
   return {
     superAdmins: input =>
@@ -202,6 +210,8 @@ function siteSuperAdminEmailDeps(
       };
     },
     displayLabel: pluginDisplayLabel,
+    // Checked against the package installed under the name, once per name.
+    nextlyPackageVerified: name => isVerifiedNextlyPackage(name),
     log: getNextlyLogger(),
   };
 }

@@ -8,6 +8,7 @@
 import { describe, expect, it } from "vitest";
 
 import { rateLimitClient } from "../../../plugins/routes/route-options";
+import { limitStoreUnavailable, type LimitStore } from "../limit-store";
 import { createMemoryLimitStore } from "../memory-limit-store";
 import { createPluginLimiter, type PluginLimiterDeps } from "../plugin-limiter";
 import {
@@ -20,7 +21,18 @@ const HOUR = 60 * 60 * 1000;
 /** A store with a clock the test moves, and the limits over it. */
 function setup(options: { transactionOpen?: () => boolean } = {}) {
   let now = 1_700_000_000_000;
-  const store = createMemoryLimitStore({ clock: () => now });
+  const memory = createMemoryLimitStore({ clock: () => now });
+  // A store the test can make stop answering, as a database can.
+  const answering = { yes: true };
+  const store: LimitStore = {
+    shared: memory.shared,
+    update: (keys, apply) => {
+      if (!answering.yes) throw limitStoreUnavailable("unreachable");
+      return memory.update(keys, apply);
+    },
+    read: keys => memory.read(keys),
+    sweep: () => memory.sweep(),
+  };
   const deps: Omit<PluginLimiterDeps, "plugin" | "rules" | "keyUse"> = {
     store,
     secret: "install secret",
@@ -33,6 +45,7 @@ function setup(options: { transactionOpen?: () => boolean } = {}) {
   };
   return {
     deps,
+    answering,
     limits: createPluginSuperAdminEmailLimits(deps),
     advance: (ms: number) => {
       now += ms;
@@ -185,6 +198,22 @@ describe("how often a plugin may email the owners", () => {
     if (sent.status !== "admitted") throw new Error("not admitted");
     await limits.release(sent.reservation);
     // The email never went, so a lowered allowance has nothing against it.
+    expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
+      "admitted"
+    );
+  });
+
+  it("keeps an email's every count until a release gives it all back", async () => {
+    const { limits, answering } = setup();
+    const sent = await limits.reserve("@acme/ai", "changed", 3);
+    if (sent.status !== "admitted") throw new Error("not admitted");
+    // The store stops answering: the release says so, and keeps what it
+    // could not give back.
+    answering.yes = false;
+    expect((await limits.release(sent.reservation)).status).toBe("unavailable");
+    answering.yes = true;
+    // Released again once the store answers, every count goes.
+    expect((await limits.release(sent.reservation)).status).toBe("done");
     expect((await limits.reserve("@acme/ai", "changed", 1)).status).toBe(
       "admitted"
     );

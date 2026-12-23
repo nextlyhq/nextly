@@ -164,12 +164,17 @@ export function createPluginSuperAdminEmailLimits(
       return decided;
     },
     release: async reservation => {
+      // The history is kept until its release lands, so a release the store
+      // could not answer can be made again; and the answer is `done` only
+      // when every count went back.
       const history = histories.get(reservation);
+      let historyOutcome: LimitOutcome = { status: "done" };
       if (history !== undefined) {
-        histories.delete(reservation);
-        await limiter.release(history);
+        historyOutcome = await limiter.release(history);
+        if (historyOutcome.status === "done") histories.delete(reservation);
       }
-      return limiter.release(reservation);
+      const outcome = await limiter.release(reservation);
+      return outcome.status === "done" ? historyOutcome : outcome;
     },
     get shared() {
       return limiter.store.shared;

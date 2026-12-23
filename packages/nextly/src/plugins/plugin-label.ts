@@ -5,6 +5,10 @@
  *
  * @module plugins/plugin-label
  */
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join } from "node:path";
+
 import { isServicesRegistered } from "../di/service-access";
 import {
   bootedPlugins,
@@ -64,4 +68,41 @@ export function bootedPluginLabels():
  */
 export function pluginDisplayLabel(plugin: string): string {
   return bootedPluginLabels()?.get(plugin)?.label ?? plugin;
+}
+
+/** Each package name's verdict, by the folder it was resolved from. */
+const verdicts = new Map<string, boolean>();
+
+/**
+ * Whether `name`, a plugin's boot name, is a package of Nextly's own that is
+ * installed under that name: in the `@nextlyhq/` scope, resolved from the
+ * app's folder (`fromDir`), its package.json naming it so and declaring a
+ * Nextly plugin (`nextly.plugin`). A plugin chooses its own name, so a claim
+ * to the scope counts only once the installed package backs it; one that
+ * cannot be resolved is unverified. Two plugins of one name never both start,
+ * so a claim to an installed package's name is that package's or refused.
+ */
+export function isVerifiedNextlyPackage(
+  name: string,
+  fromDir: string = process.cwd()
+): boolean {
+  if (!name.startsWith("@nextlyhq/")) return false;
+  const key = `${fromDir}\u241f${name}`;
+  const known = verdicts.get(key);
+  if (known !== undefined) return known;
+  let verdict = false;
+  try {
+    const manifest = createRequire(join(fromDir, "package.json")).resolve(
+      `${name}/package.json`
+    );
+    const read = JSON.parse(readFileSync(manifest, "utf8")) as {
+      name?: unknown;
+      nextly?: { plugin?: unknown };
+    };
+    verdict = read.name === name && read.nextly?.plugin !== undefined;
+  } catch {
+    verdict = false;
+  }
+  verdicts.set(key, verdict);
+  return verdict;
 }
