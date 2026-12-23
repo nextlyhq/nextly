@@ -379,6 +379,11 @@ export const KEPT_OUT_OF_SHELL = [
   // question (`useHeldSite.ts`) and the fetch (`HeldBanner.tsx`).
   "src/components/features/environments/held-words",
   "src/components/features/environments/held-banner-model",
+  // What the drop areas accept and how they word a refused file: the media
+  // library's drop-anywhere and the picker's drop area load it. The media API
+  // in the shell says only the too-large sentence (`too-large-text.ts`), which
+  // imports neither the accepted types nor `nextly/config`.
+  "src/components/features/media-library/MediaUploadDropzone/upload-limits",
 ];
 
 /**
