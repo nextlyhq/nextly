@@ -203,7 +203,8 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it.each([
-      [{ outcome: "refused" } as const, "address"],
+      [{ outcome: "refused", reason: "address" } as const, "address"],
+      [{ outcome: "refused", reason: "redirect" } as const, "redirect"],
       [{ outcome: "too-large" } as const, "too-large"],
       [
         {

@@ -40,10 +40,12 @@ export interface DocumentRequest {
 /**
  * What a fetch came to, as the fetcher reports it.
  *
- * - `answered`: the server replied, with any status; a redirect is reported
- *   as its 3xx status and never followed.
- * - `refused`: the fetcher would not send it: the address resolved to a
- *   network the site may not reach, or was not https.
+ * - `answered`: the server replied, with its status. A fetcher may report a
+ *   redirect here as its 3xx status; it is never followed either way.
+ * - `refused`: the fetcher would not send it, or the answer was a redirect,
+ *   which it did not follow. `reason` says which: `redirect`, or `url`,
+ *   `scheme`, `port` or `address` for a request it would not send (the
+ *   address resolved to a network the site may not reach, say).
  * - `too-large`: the body went past `maxBytes`.
  * - `timed-out`: `timeoutMs` passed first.
  * - `unreachable`: the name did not resolve, or no connection was made.
@@ -56,7 +58,10 @@ export type DocumentAnswer =
       readonly cacheControl: string | null;
       readonly body: string;
     }
-  | { readonly outcome: "refused" }
+  | {
+      readonly outcome: "refused";
+      readonly reason: "url" | "scheme" | "port" | "address" | "redirect";
+    }
   | { readonly outcome: "too-large" }
   | { readonly outcome: "timed-out" }
   | { readonly outcome: "unreachable" };
@@ -80,8 +85,9 @@ export const DOCUMENT_REQUEST: DocumentRequest = Object.freeze({
  * Temporary, where a good copy the site already holds may stand in for a
  * while: `timed-out`, `unreachable`, `server-error` (a 5xx).
  * Refused, where no copy may: `address` (the fetcher would not send it),
- * `redirect` (a 3xx, not followed), `status` (anything else but a 200), and
- * every reason a document itself is refused for.
+ * `redirect` (a 3xx, not followed, however the fetcher reported it),
+ * `status` (anything else but a 200), and every reason a document itself is
+ * refused for.
  */
 export type DocumentFetchFailure =
   | {
@@ -128,7 +134,11 @@ export async function fetchClientDocument(
 
   switch (answer.outcome) {
     case "refused":
-      return failed({ temporary: false, reason: "address" });
+      // A redirect is named as one, whichever way the fetcher reports it.
+      return failed({
+        temporary: false,
+        reason: answer.reason === "redirect" ? "redirect" : "address",
+      });
     case "too-large":
       return failed({ temporary: false, reason: "too-large" });
     case "timed-out":

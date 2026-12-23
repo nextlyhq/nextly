@@ -77,7 +77,19 @@ describe("fetching a client metadata document", () => {
   });
 
   it.each([
-    [{ outcome: "refused" }, { temporary: false, reason: "address" }],
+    [
+      { outcome: "refused", reason: "address" },
+      { temporary: false, reason: "address" },
+    ],
+    [
+      { outcome: "refused", reason: "port" },
+      { temporary: false, reason: "address" },
+    ],
+    // A fetcher that reports a redirect as a refusal: still named a redirect.
+    [
+      { outcome: "refused", reason: "redirect" },
+      { temporary: false, reason: "redirect" },
+    ],
     [{ outcome: "too-large" }, { temporary: false, reason: "too-large" }],
     [{ outcome: "timed-out" }, { temporary: true, reason: "timed-out" }],
     [{ outcome: "unreachable" }, { temporary: true, reason: "unreachable" }],
