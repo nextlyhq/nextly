@@ -108,7 +108,11 @@ export function findMcpPackage(
 export interface McpInstall {
   readonly manager: string;
   readonly args: readonly string[];
-  /** Where the package manager runs: the project's install root. */
+  /**
+   * Where the package manager runs: the project's own folder, as `nextly add` runs it, so the
+   * dependency is recorded in the project's manifest, even where the project is a member of a
+   * workspace whose lockfile is above it.
+   */
   readonly root: string;
   /** The command as a person types it. */
   readonly text: string;
@@ -116,8 +120,9 @@ export interface McpInstall {
 
 /**
  * The install of `@nextlyhq/plugin-mcp@<version>` for `projectRoot`, with the project's package
- * manager, as a development dependency recorded at exactly that version: `nextly add`'s own
- * arguments, so the two commands install a package the same way.
+ * manager (found from its lockfile, a workspace's above it included), as a development dependency
+ * recorded at exactly that version, run in `projectRoot`: `nextly add`'s own arguments and folder,
+ * so the two commands install a package the same way.
  */
 export function mcpInstallFor(
   projectRoot: string,
@@ -133,7 +138,7 @@ export function mcpInstallFor(
   return {
     manager: detected.manager,
     args,
-    root: detected.root,
+    root: projectRoot,
     text: [detected.manager, ...args].join(" "),
   };
 }

@@ -186,6 +186,20 @@ describe("the install it offers", () => {
   });
 });
 
+describe("where the install runs", () => {
+  it("is the project's own folder, inside a workspace whose lockfile is above it", () => {
+    // A workspace: one lockfile at its root, and the app a member of it with its own manifest.
+    const app = join(state.home, "apps", "site");
+    mkdirSync(app, { recursive: true });
+    writeFileSync(join(app, "package.json"), "{}\n");
+    const install = mcpInstallFor(app, VERSION);
+    // The workspace's manager, from the lockfile above, run in the app, as `nextly add` runs it,
+    // so the dependency goes in the app's manifest rather than the workspace root's.
+    expect(install.manager).toBe("pnpm");
+    expect(install.root).toBe(app);
+  });
+});
+
 describe("standard output, claimed for protocol messages", () => {
   it("sends every other write to standard error, until it is released", async () => {
     const out: string[] = [];
