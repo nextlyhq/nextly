@@ -175,10 +175,12 @@ export const AI_RUN_TARGET_FIELD_MAX = 200;
  * value, while a hook that normalises a value (trims it, say) leaves one of
  * its own, so a leaf the proposal changed that comes back unchanged is
  * judged refused. Compared at every depth: an object's keys, and a list's
- * rows matched by their `id` (by position where a row has none); and at
- * every container, as a whole, so a container the proposal changes (a key
- * or a row removed, or cleared) that comes back exactly as it was is judged
- * refused too.
+ * rows of objects matched by their `id` (by position where a row has none);
+ * and at every container, as a whole, so a container the proposal changes
+ * (a key or a row removed, or cleared) that comes back exactly as it was is
+ * judged refused too. A list of plain values (tags, ids) is judged only as
+ * a whole, and as the values it holds whatever their order, so one read or
+ * sorted in another order isn't taken for one put back.
  *
  * A normalisation that lands exactly on the previous value is judged the
  * same way, and refused though it changed nothing: the safe reading where
@@ -192,33 +194,48 @@ export function savedKeptBack(
   previous: unknown,
   stored: unknown
 ): boolean {
-  const container = Array.isArray(proposed) || isPlainRecord(proposed);
-  if (
-    container &&
-    !sameValue(proposed, previous) &&
-    sameValue(stored, previous)
-  ) {
+  // Changed, and stored exactly as it was: a leaf, or a container whole.
+  if (!sameValue(proposed, previous) && sameValue(stored, previous)) {
     return true;
   }
-  if (Array.isArray(proposed)) {
-    const before = Array.isArray(previous) ? previous : [];
-    const after = Array.isArray(stored) ? stored : [];
-    return proposed.some((row, index) =>
-      savedKeptBack(
-        row,
-        rowMatching(row, before, index),
-        rowMatching(row, after, index)
-      )
-    );
-  }
+  if (Array.isArray(proposed)) return rowKeptBack(proposed, previous, stored);
   if (isPlainRecord(proposed)) {
-    const before = isPlainRecord(previous) ? previous : {};
-    const after = isPlainRecord(stored) ? stored : {};
-    return Object.keys(proposed).some(key =>
-      savedKeptBack(proposed[key], before[key], after[key])
-    );
+    return keyKeptBack(proposed, previous, stored);
   }
-  return !sameValue(proposed, previous) && sameValue(stored, previous);
+  return false;
+}
+
+/** Whether any row of a proposed list was kept back, each against its own. */
+function rowKeptBack(
+  proposed: readonly unknown[],
+  previous: unknown,
+  stored: unknown
+): boolean {
+  // Plain values have no row of their own to put back: the whole list,
+  // judged as a whole, is all there is to judge.
+  if (proposed.every(isPlainLeaf)) return false;
+  const before = Array.isArray(previous) ? previous : [];
+  const after = Array.isArray(stored) ? stored : [];
+  return proposed.some((row, index) =>
+    savedKeptBack(
+      row,
+      rowMatching(row, before, index),
+      rowMatching(row, after, index)
+    )
+  );
+}
+
+/** Whether any key of a proposed object was kept back. */
+function keyKeptBack(
+  proposed: Record<string, unknown>,
+  previous: unknown,
+  stored: unknown
+): boolean {
+  const before = isPlainRecord(previous) ? previous : {};
+  const after = isPlainRecord(stored) ? stored : {};
+  return Object.keys(proposed).some(key =>
+    savedKeptBack(proposed[key], before[key], after[key])
+  );
 }
 
 /** The row of `rows` that `row` stands for: the one with its id, else the one at its place. */
@@ -239,30 +256,49 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** Whether a value is a plain one: no object or list of its own. */
+function isPlainLeaf(value: unknown): boolean {
+  return value === null || typeof value !== "object";
+}
+
+/** Whether two lists of plain values hold the same values, whatever their order. */
+function sameValues(a: readonly unknown[], b: readonly unknown[]): boolean {
+  const key = (value: unknown) => `${typeof value}:${String(value)}`;
+  const sortedA = a.map(key).sort();
+  const sortedB = b.map(key).sort();
+  return sortedA.every((each, index) => each === sortedB[index]);
+}
+
 /**
  * Whether two values are the same, none and null alike, at every depth:
- * lists row by row, objects key by key whatever their order.
+ * lists of objects row by row, lists of plain values whatever their order,
+ * and objects key by key whatever their order.
  */
 function sameValue(left: unknown, right: unknown): boolean {
   const a = left ?? null;
   const b = right ?? null;
   if (a === b) return true;
-  if (Array.isArray(a) || Array.isArray(b)) {
-    return (
-      Array.isArray(a) &&
-      Array.isArray(b) &&
-      a.length === b.length &&
-      a.every((row, index) => sameValue(row, b[index]))
-    );
+  if (Array.isArray(a) || Array.isArray(b)) return sameList(a, b);
+  if (isPlainRecord(a) && isPlainRecord(b)) return sameRecord(a, b);
+  return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+}
+
+/** Whether two values are the same list: plain values in any order, else row by row. */
+function sameList(a: unknown, b: unknown): boolean {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) {
+    return false;
   }
-  if (isPlainRecord(a) && isPlainRecord(b)) {
-    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
-    return [...keys].every(key => sameValue(a[key], b[key]));
-  }
-  if (a instanceof Date && b instanceof Date) {
-    return a.getTime() === b.getTime();
-  }
-  return false;
+  if (a.every(isPlainLeaf) && b.every(isPlainLeaf)) return sameValues(a, b);
+  return a.every((row, index) => sameValue(row, b[index]));
+}
+
+/** Whether two objects hold the same values, key by key, whatever their order. */
+function sameRecord(
+  a: Record<string, unknown>,
+  b: Record<string, unknown>
+): boolean {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  return [...keys].every(key => sameValue(a[key], b[key]));
 }
 
 /** @experimental An agent acting for the person, recorded with the run. */

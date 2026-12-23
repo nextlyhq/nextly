@@ -43,6 +43,17 @@ describe("a part the proposal changed, stored as it was before", () => {
     ).toBe(true);
   });
 
+  it("judges a list of plain values as a whole, whatever order it is read or sorted in", () => {
+    // Added to, and stored in another order: stored, not put back.
+    expect(savedKeptBack(["x", "y"], ["y"], ["y", "x"])).toBe(false);
+    // Reordered only, and sorted back: the same values, nothing changed.
+    expect(savedKeptBack(["x", "y"], ["y", "x"], ["y", "x"])).toBe(false);
+    // Cleared, and stored as it was: put back.
+    expect(savedKeptBack([], ["old"], ["old"])).toBe(true);
+    // Changed, and stored as it was in another order: put back.
+    expect(savedKeptBack(["new"], ["a", "b"], ["b", "a"])).toBe(true);
+  });
+
   it("is not kept back where the save stored the proposal, or a value of a hook's own", () => {
     expect(savedKeptBack("new", "old", "new")).toBe(false);
     expect(savedKeptBack("  new  ", "old", "new")).toBe(false);
