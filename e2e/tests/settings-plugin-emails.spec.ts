@@ -28,6 +28,13 @@ const WIDTHS = [390, 1024, 1440] as const;
 const AI_PACKAGE = "@nextlyhq/plugin-ai";
 const SWITCH = "Send: AI providers changed in the config";
 
+/**
+ * The Settings panel, found as the other shell specs find it: the panel is
+ * an `<aside>`, not a navigation landmark, so a link looked for under
+ * `getByRole("navigation")` is never there to find.
+ */
+const settingsPanel = (page: Page) => page.getByTestId("sub-sidebar");
+
 async function openPage(page: Page, theme: Theme = "light") {
   await gotoAdmin(page, PAGE, theme);
   await expect(
@@ -68,8 +75,7 @@ for (const theme of THEMES) {
 test("the Settings panel leads to it", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoAdmin(page, "/settings");
-  await page
-    .getByRole("navigation")
+  await settingsPanel(page)
     .getByRole("link", { name: "Plugin emails", exact: true })
     .click();
   await expect(page).toHaveURL(/\/admin\/settings\/plugin-emails$/);
@@ -148,14 +154,16 @@ test.describe("for anyone who is not an owner", () => {
         // destinations, so the missing link is the owners-only rule.
         await gotoAdmin(page, "/settings/environments");
         await expect(
-          page
-            .getByRole("navigation")
-            .getByRole("link", { name: "Environments", exact: true })
+          settingsPanel(page).getByRole("link", {
+            name: "Environments",
+            exact: true,
+          })
         ).toBeVisible();
         await expect(
-          page
-            .getByRole("navigation")
-            .getByRole("link", { name: "Plugin emails", exact: true })
+          settingsPanel(page).getByRole("link", {
+            name: "Plugin emails",
+            exact: true,
+          })
         ).toHaveCount(0);
       }
 
