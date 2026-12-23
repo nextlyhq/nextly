@@ -147,6 +147,7 @@ export function RulesSection({
   onForm,
   onDone,
   onRemove,
+  onFormTyped,
 }: {
   instructions: readonly DraftInstruction[];
   saved: readonly InstructionTargetView[];
@@ -159,6 +160,7 @@ export function RulesSection({
   onForm: (form: InstructionForm | null) => void;
   onDone: (instruction: DraftInstruction) => void;
   onRemove: (target: InstructionTargetView) => void;
+  onFormTyped: (typed: boolean) => void;
 }): JSX.Element {
   return (
     <PageSection
@@ -182,6 +184,7 @@ export function RulesSection({
         onForm={onForm}
         onDone={onDone}
         onRemove={onRemove}
+        onFormTyped={onFormTyped}
         focusHeading={focusRulesHeading}
       />
       {refused === undefined ? null : <Refusal>{refused}</Refusal>}

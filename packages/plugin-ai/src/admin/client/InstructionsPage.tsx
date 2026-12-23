@@ -274,6 +274,8 @@ function InstructionsEditor({
   const voiceBox = useRef<HTMLTextAreaElement>(null);
   const [form, setForm] = useState<InstructionForm | null>(null);
   const [kept, setKept] = useState<Kept | null>(null);
+  // Text typed in the open instruction form, not yet in the draft.
+  const [formTyped, setFormTyped] = useState(false);
   const types = content.data?.types ?? [];
   const readList = neverSend.data?.fields ?? [];
   const answers = { instructions: answer, neverSend: neverSend.data };
@@ -304,7 +306,7 @@ function InstructionsEditor({
   const dirty = parts.length > 0;
 
   return (
-    <LeaveGuard isDirty={dirty || saver.saving}>
+    <LeaveGuard isDirty={dirty || formTyped || saver.saving}>
       <PageHeader title="AI instructions" description={INTRO} />
       <div className="grid gap-8">
         <ToldSection
@@ -337,6 +339,7 @@ function InstructionsEditor({
             );
             setForm(null);
           }}
+          onFormTyped={setFormTyped}
           onRemove={(target: InstructionTargetView) => {
             change(
               {

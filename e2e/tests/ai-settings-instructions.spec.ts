@@ -72,8 +72,15 @@ test("a brand voice over 2,000 characters is counted, marked and refused", async
     )
   ).toBeVisible();
   await expect(voice).toBeFocused();
-  // Nothing was saved: a reload shows the brand voice as it was.
+  // Nothing was saved. Leaving asks first; once left anyway, the page shows
+  // the brand voice as it was.
+  const asked: string[] = [];
+  page.once("dialog", dialog => {
+    asked.push(dialog.type());
+    void dialog.accept();
+  });
   await page.reload();
+  expect(asked).toEqual(["beforeunload"]);
   await expect(page.getByRole("textbox", { name: "Brand voice" })).toHaveValue(
     before
   );

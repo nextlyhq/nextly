@@ -131,12 +131,13 @@ function useInstructionForm(
   const textBox = useRef<HTMLTextAreaElement>(null);
   const offered = offeredTargets(editing, instructions, types);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [text, setText] = useState(() => {
-    const kept = instructions.find(
-      each => editing !== null && sameTarget(each, editing)
-    );
-    return kept?.text ?? "";
-  });
+  // The text the form opened with, kept to tell whether anything was typed.
+  const [opened] = useState(
+    () =>
+      instructions.find(each => editing !== null && sameTarget(each, editing))
+        ?.text ?? ""
+  );
+  const [text, setText] = useState(opened);
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     (editing === null ? picker.current : textBox.current)?.focus();
@@ -166,10 +167,70 @@ function useInstructionForm(
     target,
     setChosen,
     text,
+    typed: text !== opened,
     type,
     problem,
     done,
   };
+}
+
+/** Tells the page whether the form holds typed text, and that it holds none once it closes. */
+function useTypedReport(
+  typed: boolean,
+  onTyped: (typed: boolean) => void
+): void {
+  useEffect(() => onTyped(typed), [typed, onTyped]);
+  useEffect(() => () => onTyped(false), [onTyped]);
+}
+
+/** An instruction's history in its edit form: only for one already saved. */
+function SavedHistory({
+  target,
+  types,
+  text,
+  revision,
+  onRestore,
+}: {
+  target: InstructionTargetView | undefined;
+  types: readonly ContentTypeView[];
+  text: string;
+  revision: number;
+  onRestore: (text: string) => void;
+}): JSX.Element | null {
+  if (target === undefined) return null;
+  return (
+    <VersionHistory
+      part={{
+        part: "instruction",
+        collection: target.collection,
+        field: target.field,
+      }}
+      partName={`The instruction for ${targetName(types, target)}`}
+      current={text}
+      revision={revision}
+      onRestore={onRestore}
+    />
+  );
+}
+
+/** The edit form's buttons: Remove instruction, then Cancel and Update instruction. */
+function EditButtons({
+  onRemove,
+  onCancel,
+  onDone,
+}: {
+  onRemove: () => void;
+  onCancel: () => void;
+  onDone: () => void;
+}): JSX.Element {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <Button type="button" variant="outline" size="sm" onClick={onRemove}>
+        Remove instruction
+      </Button>
+      <KeepButtons editing onCancel={onCancel} onDone={onDone} />
+    </div>
+  );
 }
 
 /** The add or edit form's body. */
@@ -182,6 +243,7 @@ function InstructionFormBody({
   onDone,
   onRemove,
   onCancel,
+  onTyped,
 }: {
   form: InstructionForm;
   instructions: readonly DraftInstruction[];
@@ -192,16 +254,32 @@ function InstructionFormBody({
   onDone: (instruction: DraftInstruction) => void;
   onRemove: (target: InstructionTargetView) => void;
   onCancel: () => void;
+  /** Whether text not yet put in the draft is typed in the form; false once it closes. */
+  onTyped: (typed: boolean) => void;
 }): JSX.Element {
   const forId = useId();
   const textId = useId();
   const refusalId = useId();
   const editing = form.kind === "edit" ? form.target : null;
   const state = useInstructionForm(editing, instructions, types, onDone);
-  // A history only for an instruction already saved.
-  const history = saved.find(
-    each => editing !== null && sameTarget(each, editing)
-  );
+  useTypedReport(state.typed, onTyped);
+  // Adding: the counter, then Cancel and Add instruction, on one line.
+  // Editing: the counter and the instruction's history.
+  const beside =
+    editing === null ? (
+      <KeepButtons editing={false} onCancel={onCancel} onDone={state.done} />
+    ) : (
+      <SavedHistory
+        target={saved.find(each => sameTarget(each, editing))}
+        types={types}
+        text={state.text}
+        revision={revision}
+        onRestore={restored => {
+          state.type(restored);
+          state.textBox.current?.focus();
+        }}
+      />
+    );
   return (
     <div className="grid gap-3 border-t border-border bg-muted/40 px-4 py-4 sm:px-5">
       <TargetPicker
@@ -224,49 +302,18 @@ function InstructionFormBody({
           textRef={state.textBox}
           {...(state.problem === null ? {} : { refusalId })}
           onChange={state.type}
-          beside={
-            editing === null ? (
-              // Adding: the counter, then Cancel and Add instruction, on one line.
-              <KeepButtons
-                editing={false}
-                onCancel={onCancel}
-                onDone={state.done}
-              />
-            ) : history === undefined ? null : (
-              <VersionHistory
-                part={{
-                  part: "instruction",
-                  collection: history.collection,
-                  field: history.field,
-                }}
-                partName={`The instruction for ${targetName(types, history)}`}
-                current={state.text}
-                revision={revision}
-                onRestore={restored => {
-                  state.type(restored);
-                  state.textBox.current?.focus();
-                }}
-              />
-            )
-          }
+          beside={beside}
         />
         {state.problem === null ? null : (
           <Refusal id={refusalId}>{state.problem}</Refusal>
         )}
       </div>
       {editing === null ? null : (
-        // Editing: Remove instruction, then Cancel and Update instruction.
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => onRemove(editing)}
-          >
-            Remove instruction
-          </Button>
-          <KeepButtons editing onCancel={onCancel} onDone={state.done} />
-        </div>
+        <EditButtons
+          onRemove={() => onRemove(editing)}
+          onCancel={onCancel}
+          onDone={state.done}
+        />
       )}
     </div>
   );
@@ -286,6 +333,7 @@ export function InstructionsList({
   onForm,
   onDone,
   onRemove,
+  onFormTyped,
   focusHeading,
 }: {
   instructions: readonly DraftInstruction[];
@@ -296,6 +344,8 @@ export function InstructionsList({
   onForm: (form: InstructionForm | null) => void;
   onDone: (instruction: DraftInstruction) => void;
   onRemove: (target: InstructionTargetView) => void;
+  /** Whether the open form holds text not yet put in the draft. */
+  onFormTyped: (typed: boolean) => void;
   focusHeading: () => void;
 }): JSX.Element {
   const base = useId();
@@ -313,6 +363,7 @@ export function InstructionsList({
       saved={saved}
       types={types}
       revision={revision}
+      onTyped={onFormTyped}
       onDone={instruction => {
         onDone(instruction);
         focusHeading();

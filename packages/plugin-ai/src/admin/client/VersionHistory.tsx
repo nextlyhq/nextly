@@ -19,7 +19,7 @@ import {
   DialogTitle,
   usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
-import { useEffect, useId, useState, type JSX } from "react";
+import { useEffect, useId, useRef, useState, type JSX } from "react";
 
 import {
   AI_PACKAGE,
@@ -163,8 +163,14 @@ export function VersionHistory({
     staleTime: 0,
   });
   const { refetch } = history;
+  // Once for each save. The read's `refetch` is a new function on every
+  // render, so the effect runs often; the revision last read again keeps it
+  // from asking again, which would otherwise ask on every answer, forever.
+  const readAt = useRef(revision);
   useEffect(() => {
-    if (revision > 0) void refetch();
+    if (readAt.current === revision) return;
+    readAt.current = revision;
+    refetch();
   }, [revision, refetch]);
   const entries = history.data?.items ?? [];
   const nameOf = useSaverNames(

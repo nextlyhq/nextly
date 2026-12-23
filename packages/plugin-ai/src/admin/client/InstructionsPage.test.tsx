@@ -52,6 +52,8 @@ import { expectThemeColours, MODES, renderIn } from "./__tests__/theme";
 import { AIInstructionsPage } from "./InstructionsPage";
 
 const read = vi.mocked(usePluginRoute);
+/** Each read asked for again, by its path. */
+const refetched: string[] = [];
 const write = vi.mocked(writePluginRoute);
 const toast = vi.mocked(toastMutationResult);
 
@@ -138,7 +140,10 @@ function answers(
       data: failed ? undefined : answer,
       pending: false,
       error: failed ? answer : null,
-      refetch: () => Promise.resolve(),
+      // A new function on every render, as the admin's own read hands back.
+      refetch: () => {
+        refetched.push(path);
+      },
       fetching: false,
     } as unknown as ReturnType<typeof usePluginRoute>;
   });
@@ -163,6 +168,7 @@ const saveChanges = async () => {
 };
 
 beforeEach(() => {
+  refetched.length = 0;
   read.mockReset();
   write.mockReset();
   toast.mockReset();
@@ -403,6 +409,34 @@ describe("the instructions for collections and fields", () => {
     ]);
   });
 
+  it("asks before leaving while the open form holds text not yet added", () => {
+    answers();
+    const { container } = renderIn("light", <AIInstructionsPage />);
+    const guard = () =>
+      container
+        .querySelector("[data-leave-guard]")
+        ?.getAttribute("data-leave-guard");
+    fireEvent.click(screen.getByRole("button", { name: "Add instruction" }));
+    expect(guard()).toBe("quiet");
+    fireEvent.change(screen.getByRole("textbox", { name: "Instruction" }), {
+      target: { value: "One sentence." },
+    });
+    expect(guard()).toBe("asks");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(guard()).toBe("quiet");
+    // Editing: the text it opened with is nothing new; a change is.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Edit the instruction for Menu items",
+      })
+    );
+    expect(guard()).toBe("quiet");
+    fireEvent.change(screen.getByRole("textbox", { name: "Instruction" }), {
+      target: { value: "Never change a price." },
+    });
+    expect(guard()).toBe("asks");
+  });
+
   it("refuses an instruction over 2,000 characters, or an empty one, in the server's words", () => {
     answers();
     renderIn("light", <AIInstructionsPage />);
@@ -607,6 +641,28 @@ describe("the brand voice's history", () => {
         body: { text: "An older voice." },
       },
     ]);
+  });
+});
+
+describe("the brand voice's history after a save", () => {
+  it("is read again once for each save, not on every later draw", async () => {
+    answers();
+    renderIn("light", <AIInstructionsPage />);
+    const historyReads = () =>
+      refetched.filter(path =>
+        path.startsWith("/instructions/history?part=brand-voice")
+      ).length;
+    expect(historyReads()).toBe(0);
+    fireEvent.change(voiceBox(), { target: { value: "Short and kind." } });
+    await saveChanges();
+    expect(historyReads()).toBe(1);
+    // Later draws, each handing the history a new refetch, ask nothing more.
+    for (const value of ["Short.", "Short and", "Short and warm."]) {
+      fireEvent.change(voiceBox(), { target: { value } });
+    }
+    expect(historyReads()).toBe(1);
+    await saveChanges();
+    expect(historyReads()).toBe(2);
   });
 });
 
