@@ -7,7 +7,11 @@ import { addressableFieldsOf } from "../../shared/addressable-fields";
 import { directComponentFields } from "../field-groups/direct-component-fields";
 import { fieldGroupSlugList } from "../field-groups/storage/field-group-field-type";
 
-import { contentDiffersByLanguage } from "./per-language-storage";
+import { hasTranslationsTable } from "./migration/derive-companion-spec";
+import {
+  contentDiffersByLanguage,
+  publishesPerLanguage,
+} from "./per-language-storage";
 
 /**
  * What these read of a field: its type, its name, and, for a field group, the
@@ -127,15 +131,29 @@ export function reachesLocalizedFieldGroupIn(
  * {@link reachesLocalizedFieldGroupIn}, reading each group it reaches through
  * `readGroup` once, as the walk first needs it.
  */
-export async function reachesLocalizedFieldGroup(
+export function reachesLocalizedFieldGroup(
   fieldConfigs: readonly FieldShape[],
+  readGroup: (slug: string) => Promise<FieldGroupDefinition | null>
+): Promise<boolean> {
+  return answeredReadingEachGroup(
+    groupOf => reachesLocalizedFieldGroupIn(fieldConfigs, groupOf),
+    readGroup
+  );
+}
+
+/**
+ * The answer of `ask`, reading each field group it names as unread through `readGroup` once, as it
+ * first needs it, and asking again until it answers.
+ */
+async function answeredReadingEachGroup(
+  ask: (
+    groupOf: (slug: string) => FieldGroupDefinition | null | undefined
+  ) => boolean | { unread: string },
   readGroup: (slug: string) => Promise<FieldGroupDefinition | null>
 ): Promise<boolean> {
   const read = new Map<string, FieldGroupDefinition | null>();
   for (;;) {
-    const answer = reachesLocalizedFieldGroupIn(fieldConfigs, slug =>
-      read.get(slug)
-    );
+    const answer = ask(slug => read.get(slug));
     if (typeof answer === "boolean") return answer;
     read.set(answer.unread, await readGroup(answer.unread));
   }
@@ -176,17 +194,43 @@ export function keepsContentPerLanguageIn(
  * {@link keepsContentPerLanguageIn}, reading each field group it reaches through `readGroup` once,
  * as the walk first needs it.
  */
-export async function keepsContentPerLanguage(
+export function keepsContentPerLanguage(
   entity:
     | { localized?: unknown; fields?: readonly FieldShape[] }
     | null
     | undefined,
   readGroup: (slug: string) => Promise<FieldGroupDefinition | null>
 ): Promise<boolean> {
-  const read = new Map<string, FieldGroupDefinition | null>();
-  for (;;) {
-    const answer = keepsContentPerLanguageIn(entity, slug => read.get(slug));
-    if (typeof answer === "boolean") return answer;
-    read.set(answer.unread, await readGroup(answer.unread));
-  }
+  return answeredReadingEachGroup(
+    groupOf => keepsContentPerLanguageIn(entity, groupOf),
+    readGroup
+  );
+}
+
+/**
+ * Whether a collection or Single keeps a status of its own in each language, as its storage does:
+ * Draft/Published on a document marked translated (`publishesPerLanguage`), with a translations
+ * table to hold each language's status (`hasTranslationsTable`). One without that table, its values
+ * shared or kept in field groups, keeps its one status on its own row, every language's.
+ *
+ * The one answer every decision about a language's own status reads, the rules' language
+ * included (`languagesOfContent`); `publishesPerLanguage` alone says what a translations table
+ * carries where there is one, for building it.
+ */
+export function keepsStatusPerLanguageIn(
+  entity:
+    | {
+        localized?: unknown;
+        status?: unknown;
+        fields?: readonly unknown[] | null;
+      }
+    | null
+    | undefined
+): boolean {
+  return (
+    entity !== null &&
+    entity !== undefined &&
+    publishesPerLanguage(entity) &&
+    hasTranslationsTable(entity)
+  );
 }
