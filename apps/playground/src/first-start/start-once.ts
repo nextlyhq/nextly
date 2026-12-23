@@ -58,25 +58,29 @@ const startWork = globalThis as {
   __nextly_postInitTasks?: Promise<void> | null;
 };
 
-let failure: string | undefined;
-try {
-  const { getNextly, shutdownNextly } = await import("nextly");
-  const { default: config } = (await import(
-    pathToFileURL(join(process.cwd(), "nextly.config.ts")).href
-  )) as { default: Parameters<typeof getNextly>[0]["config"] };
+// An async function rather than top-level await: tsx compiles this file to
+// CommonJS, which has none, as it does the playground's own scripts.
+void (async () => {
+  let failure: string | undefined;
   try {
-    await getNextly({ config });
-    await startWork.__nextly_postInitTasks;
-  } finally {
-    await shutdownNextly();
+    const { getNextly, shutdownNextly } = await import("nextly");
+    const { default: config } = (await import(
+      pathToFileURL(join(process.cwd(), "nextly.config.ts")).href
+    )) as { default: Parameters<typeof getNextly>[0]["config"] };
+    try {
+      await getNextly({ config });
+      await startWork.__nextly_postInitTasks;
+    } finally {
+      await shutdownNextly();
+    }
+  } catch (error) {
+    // The code too: a refusal's public message is the same for many causes.
+    const code = (error as { code?: unknown } | null)?.code;
+    failure =
+      error instanceof Error
+        ? `${typeof code === "string" ? `${code}: ` : ""}${error.message}`
+        : String(error);
   }
-} catch (error) {
-  // The code too: a refusal's public message is the same for many causes.
-  const code = (error as { code?: unknown } | null)?.code;
-  failure =
-    error instanceof Error
-      ? `${typeof code === "string" ? `${code}: ` : ""}${error.message}`
-      : String(error);
-}
-writeFileSync(out, JSON.stringify({ said, failure }));
-process.exit(failure === undefined ? 0 : 1);
+  writeFileSync(out, JSON.stringify({ said, failure }));
+  process.exit(failure === undefined ? 0 : 1);
+})();

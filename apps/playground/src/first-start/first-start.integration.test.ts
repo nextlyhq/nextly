@@ -113,11 +113,12 @@ describe.each(dialects())(
       });
 
     /**
-     * One start of the project, with `env` over its environment. A start
-     * script that died before it wrote its lines (a failed import, say) fails
-     * the test with what it printed, rather than with a missing file.
+     * One start of the project, with `env` over its environment (only the
+     * variables it changes, so partial). A start script that died before it
+     * wrote its lines (a failed import, say) fails the test with what it
+     * printed, rather than with a missing file.
      */
-    async function start(env: NodeJS.ProcessEnv = {}): Promise<Start> {
+    async function start(env: Partial<NodeJS.ProcessEnv> = {}): Promise<Start> {
       const out = join(project, `start-${String(Date.now())}.json`);
       let crashed = "";
       await run(TSX, [join(HERE, "start-once.ts"), out], {
