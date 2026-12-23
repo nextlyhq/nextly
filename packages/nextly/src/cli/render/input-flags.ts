@@ -253,7 +253,15 @@ function numberValue(value: string): number {
 function fieldOption(flag: string, name: string, kind: FieldKind): Option {
   if (kind === "boolean") return new Option(flag, INPUT_FLAG_HELP.field(name));
   const option = new Option(`${flag} <value>`, INPUT_FLAG_HELP.field(name));
-  if (kind === "number") option.argParser(numberValue);
+  // A field takes one value: given twice, the parser would keep the last and
+  // drop the first in silence (`--to a --to b` would reach the run as `b`), so
+  // a second one is refused as the words are read, before the run starts.
+  option.argParser((value: string, previous: unknown) => {
+    if (previous !== undefined) {
+      throw new InvalidArgumentError(`${flag} is given twice. Give it once.`);
+    }
+    return kind === "number" ? numberValue(value) : value;
+  });
   return option;
 }
 
