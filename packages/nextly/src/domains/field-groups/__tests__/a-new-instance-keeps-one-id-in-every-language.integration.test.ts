@@ -82,6 +82,8 @@ describeEachDialectAndStorage(
           text({ name: "title" }),
           fieldGroup({ name: "block", components: ["card", "tile"] }),
           fieldGroup({ name: "cards", component: "card", repeatable: true }),
+          // A second list of the same field group, for one id copied into both.
+          fieldGroup({ name: "more", component: "card", repeatable: true }),
         ],
       };
       t = await createTestNextly({
@@ -208,6 +210,46 @@ describeEachDialectAndStorage(
           ]);
         });
       }
+
+      it(`${kind}: one taken id copied into two lists makes one new instance in each, every language's text on both`, async () => {
+        const otherPath = await createEntry({
+          title: "other",
+          cards: [{ words: "theirs" }],
+        });
+        const taken = String(
+          instancesOf(await by.read(otherPath, "en"), "cards")[0]?.id
+        );
+        const path = await published(kind);
+        for (const locale of ["en", "de"]) {
+          await by.ok(
+            by.save(path, locale, {
+              cards: [{ id: taken, words: `cards ${locale}` }],
+              more: [{ id: taken, words: `more ${locale}` }],
+            })
+          );
+        }
+        const answer = await by.publish(path, { locales: "all" });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+
+        const words = async (locale: string) => {
+          const read = await by.read(path, locale);
+          return {
+            cards: ((read.cards as Doc[]) ?? []).map(r => [r.id, r.words]),
+            more: ((read.more as Doc[]) ?? []).map(r => [r.id, r.words]),
+          };
+        };
+        const en = await words("en");
+        const de = await words("de");
+        expect(en.cards).toHaveLength(1);
+        expect(en.more).toHaveLength(1);
+        expect(en.cards[0]?.[1]).toBe("cards en");
+        expect(en.more[0]?.[1]).toBe("more en");
+        expect(de.cards).toEqual([[en.cards[0]?.[0], "cards de"]]);
+        expect(de.more).toEqual([[en.more[0]?.[0], "more de"]]);
+        // Two instances, neither the other document's.
+        expect(en.cards[0]?.[0]).not.toBe(en.more[0]?.[0]);
+        expect([en.cards[0]?.[0], en.more[0]?.[0]]).not.toContain(taken);
+      });
 
       it(`${kind} cards: a client-made id saved in both languages is kept, with every language's text`, async () => {
         const path = await published(kind);
