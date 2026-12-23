@@ -49,6 +49,8 @@ import { documentRequests, one, type Doc } from "./helpers/document-requests";
 const MAKER = "untouched-group-maker";
 /** A writer the group's required field is hidden from: its read rule refuses this one person. */
 const HIDDEN = "untouched-group-hidden";
+/** A writer whose saves a validator refuses: it reads who is writing, so only the write knows. */
+const STRICT = "untouched-group-strict";
 
 /** The group as the editor's form seeds it before anyone types in it; held to the form's own below. */
 const UNTOUCHED = {
@@ -125,7 +127,13 @@ describeEachDialectAndStorage(
                 },
               }),
               text({ name: "note" }),
-              text({ name: "tone", defaultValue: "plain" }),
+              text({
+                name: "tone",
+                defaultValue: "plain",
+                validate: (_value: unknown, { req }) =>
+                  (req as { user?: { id?: string } }).user?.id !== STRICT ||
+                  "tone is not this writer's to set",
+              }),
               checkbox({ name: "shown" }),
               checkbox({ name: "featured", defaultValue: true }),
             ],
@@ -168,13 +176,14 @@ describeEachDialectAndStorage(
           }),
         ],
         // A Single of its own for each case, so no case starts from another's held change.
-        singles: [1, 2, 3, 4, 5, 6, 7, 8].map(n =>
+        singles: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n =>
           defineSingle({ slug: `untouched_home_${n}`, ...shape })
         ),
         localization: { locales: ["en", "de"], defaultLocale: "en" },
       });
       await superAdminUser(t, MAKER);
       await superAdminUser(t, HIDDEN);
+      await superAdminUser(t, STRICT);
     }, 120_000);
 
     beforeEach(async () => {
@@ -499,6 +508,27 @@ describeEachDialectAndStorage(
       );
       expect(one((await by.read(path, "en")).preset)?.label).toBe("ready");
     });
+
+    // A validator that reads who is writing refuses this writer's untouched group: the held save
+    // asks the write itself, with that writer, so held and published give the same refusal.
+    for (const [kind, n] of [
+      ["entry", 9],
+      ["Single", 9],
+    ] as const) {
+      it(`${kind}: a validator reading the writer refuses an untouched group held as it does published`, async () => {
+        const path = await existing(kind, n);
+        const strict = await documentRequests(t, STRICT);
+        const held = await strict.save(path, "en", { hero: UNTOUCHED });
+        expect(held.status, JSON.stringify(held.json)).toBe(400);
+        expect(JSON.stringify(held.json)).toContain("not this writer's");
+        const published = await strict.save(path, "en", {
+          hero: UNTOUCHED,
+          status: "published",
+        });
+        expect(published.status, JSON.stringify(published.json)).toBe(400);
+        expect(JSON.stringify(published.json)).toContain("not this writer's");
+      });
+    }
 
     // Whether the group stays absent is decided from the judging itself, not from what this
     // writer may read of its issues: a hidden required field is still only a required field.

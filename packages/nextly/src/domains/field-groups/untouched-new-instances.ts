@@ -8,6 +8,12 @@
  * (`untouchedOptionalInstance`), so where the field holds no live instance, the held change sets
  * the field back to what it held before: both layouts then publish nothing.
  *
+ * Whether one is left out is the instance write's answer, not a second judgment: each candidate is
+ * put through the validate-only write with the held write's own caller, language and context, as
+ * a new instance, and only those that write leaves absent (required fields it leaves empty are
+ * all that refuse it; `SaveComponentDataParams.absent`) are left out. One its defaults satisfy is
+ * kept and created; one another rule refuses is refused, as a published save refuses it.
+ *
  * New means in no stored row. One the change it replaces holds neither carries nobody's text:
  * another language's text can only sit on an instance the held change already holds (its structure
  * is the shared part's). One that change holds, filled in and emptied again before it went live,
@@ -18,17 +24,9 @@
  */
 import type { FieldConfig } from "../../collections/fields/types";
 import {
-  NOT_AN_ENTRY_WRITE,
-  refusedOnlyForRequired,
   untouchedOptionalInstance,
-  validateEntryData,
   type ValidatableField,
 } from "../../shared/lib/entry-validation";
-import { applyFieldDefaults } from "../../shared/lib/field-defaults";
-import {
-  attachFieldValidators,
-  getFieldFunctions,
-} from "../../shared/lib/field-level-registry";
 import { isPlainObject } from "../../shared/lib/plain-copy";
 
 import { directFieldGroupFields } from "./field-group-write-access";
@@ -68,70 +66,45 @@ type DropArgs = {
     | undefined
     | null
     | Promise<readonly ValidatableField[] | undefined | null>;
+  /**
+   * The validate-only instance write over `candidates` (each a new instance, by its field's
+   * name), with the held write's caller, language and context: the names it left absent.
+   */
+  judgeAbsent: (
+    candidates: Record<string, unknown>
+  ) => Promise<ReadonlySet<string>>;
 };
-
-/**
- * Whether an instance nobody filled in is refused for nothing but required fields it leaves empty,
- * judged by its field group's rules with its defaults filled, as a new instance's write judges it.
- * Only such an instance is left out: one its defaults satisfy is created as a direct save creates
- * it, and one another rule refuses (a list's minimum, say) is refused, whichever way it is saved.
- */
-async function refusedForRequiredOnly(
-  instance: Record<string, unknown>,
-  slug: string,
-  own: readonly ValidatableField[]
-): Promise<boolean> {
-  const filled = { ...instance };
-  applyFieldDefaults(filled, own, getFieldFunctions("fieldGroup", slug));
-  const issues = await validateEntryData(
-    filled,
-    attachFieldValidators("fieldGroup", slug, [...own]),
-    // A row of its own, judged as a new one; no entry write is being judged here.
-    { mode: "create", write: NOT_AN_ENTRY_WRITE, fieldGroupRow: true }
-  );
-  return refusedOnlyForRequired(issues);
-}
 
 /** What the held change's field is set back to: what it replaces, or what is live. */
 type SetBackTo = "replaces" | "live";
 
-/**
- * The field's name where the held change's instance there is one nobody filled in that only its
- * required fields refuse (`refusedForRequiredOnly`); `undefined` for any other.
- */
-async function untouchedCandidate(
+/** Whether the held change's instance in `field` holds nothing anyone filled in. */
+async function untouchedIn(
   field: FieldConfig,
-  document: Record<string, unknown>,
+  instance: Record<string, unknown>,
   args: DropArgs
-): Promise<string | undefined> {
-  const name = (field as { name?: string }).name;
-  if (name === undefined || !Object.hasOwn(document, name)) return undefined;
-  const instance = instanceHeld(document[name]);
-  if (!isPlainObject(instance)) return undefined;
+): Promise<boolean> {
   const slug = slugOf(field, instance);
-  if (slug === undefined) return undefined;
+  if (slug === undefined) return false;
   const own = await args.fieldsOf(slug);
-  if (!own || !untouchedOptionalInstance(field, instance, own)) {
-    return undefined;
-  }
-  return (await refusedForRequiredOnly(instance, slug, own)) ? name : undefined;
+  return own != null && untouchedOptionalInstance(field, instance, own);
 }
 
 /**
  * Where the held change's instance in `field` is one nobody filled in and new (in no stored row),
- * what the field is set back to. One the change it replaces holds neither, nothing is lost by
- * setting it back to that. One that change holds but live does not (held, then emptied again
- * before it went live) goes back to live, where no other language may hold text on it. `live`
- * reads the live document once, and only for such a candidate.
+ * what the field would be set back to, should the write leave it absent. One the change it
+ * replaces holds neither, nothing is lost by setting it back to that. One that change holds but
+ * live does not (held, then emptied again before it went live) goes back to live, where no other
+ * language may hold text on it. `live` reads the live document once, and only for a candidate.
  */
 async function setBackTo(
   field: FieldConfig,
-  document: Record<string, unknown>,
+  name: string,
+  instance: Record<string, unknown>,
   args: DropArgs,
   live: () => Promise<Record<string, unknown> | undefined>
 ): Promise<SetBackTo | undefined> {
-  const name = await untouchedCandidate(field, document, args);
-  if (name === undefined) return undefined;
+  if (!(await untouchedIn(field, instance, args))) return undefined;
   const current = await live();
   if (current !== undefined && holdsInstance(current, name)) return undefined;
   if (!holdsInstance(args.replaces, name)) return "replaces";
@@ -142,23 +115,43 @@ async function setBackTo(
   return "live";
 }
 
+/** An instance as a new one, without the id a held change gave it, for the write to judge. */
+function asNew(instance: Record<string, unknown>): Record<string, unknown> {
+  const copy = { ...instance };
+  delete copy.id;
+  return copy;
+}
+
 /**
  * `document`, a held change after this save, with each new field-group instance nobody filled in
- * set back (`setBackTo`). `live` is read only where the change replaces a held one, which may hold
- * less than live does. Gives `document` back where nothing is left out.
+ * that the instance write leaves absent set back (`setBackTo`). `live` is read only where the
+ * change replaces a held one, which may hold less than live does. Gives `document` back where
+ * nothing is left out.
  */
 export async function withoutUntouchedNewInstances(
   document: Record<string, unknown>,
   args: DropArgs
 ): Promise<Record<string, unknown>> {
-  let out = document;
   let read: Promise<Record<string, unknown>> | undefined;
   const live = () =>
     args.live ? (read ??= args.live()) : Promise.resolve(undefined);
+  const candidates = new Map<string, SetBackTo>();
+  const judged: Record<string, unknown> = {};
   for (const field of directFieldGroupFields(args.fields)) {
-    const to = await setBackTo(field, document, args, live);
+    const name = (field as { name?: string }).name;
+    if (name === undefined || !Object.hasOwn(document, name)) continue;
+    const instance = instanceHeld(document[name]);
+    if (!isPlainObject(instance)) continue;
+    const to = await setBackTo(field, name, instance, args, live);
     if (to === undefined) continue;
-    const name = (field as { name: string }).name;
+    candidates.set(name, to);
+    judged[name] = asNew(instance);
+  }
+  if (candidates.size === 0) return document;
+  const absent = await args.judgeAbsent(judged);
+  let out = document;
+  for (const [name, to] of candidates) {
+    if (!absent.has(name)) continue;
     const from = to === "replaces" ? args.replaces : ((await live()) ?? {});
     if (out === document) out = { ...document };
     if (Object.hasOwn(from, name)) out[name] = from[name];

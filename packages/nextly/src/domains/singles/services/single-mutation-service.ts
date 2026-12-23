@@ -6373,6 +6373,25 @@ export class SingleMutationService extends BaseService {
                     locale !== SHARED_DRAFT_SLOT && locale !== singleDraftLocale
                 ),
               fieldsOf: componentResolver,
+              // The instance write's own answer, with this held write's caller, language and
+              // context (`componentWrite`): the names it leaves absent.
+              judgeAbsent: async candidates => {
+                const absent = new Set<string>();
+                await this.fieldGroupDataService?.validateComponentDataInTransaction(
+                  tx,
+                  {
+                    ...componentWrite(
+                      stripSingleComponentTags(
+                        candidates,
+                        fieldConfigs,
+                        componentResolver
+                      )
+                    ),
+                    absent,
+                  }
+                );
+                return absent;
+              },
             });
             // Kept by part, each field-group list instance the save holds is
             // named by an id as soon as the held document is whole: before its

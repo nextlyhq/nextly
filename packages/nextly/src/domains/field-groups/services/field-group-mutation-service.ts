@@ -244,6 +244,14 @@ export interface SaveComponentDataParams {
    */
   assembledFromStorage?: boolean;
 
+  /**
+   * Filled with the name of each field (of this level's) whose new instance nobody filled in was
+   * left absent: required fields it leaves empty were all that refused it
+   * (`judgeOneInstance`). A held change asks the validate-only write for these, judged with the
+   * held write's own caller, language and context, and leaves exactly them out.
+   */
+  absent?: Set<string>;
+
   /** Who the write is made as; see {@link FieldGroupWriteAccess}. */
   access: FieldGroupWriteAccess;
 
@@ -1271,7 +1279,7 @@ export class FieldGroupMutationService extends BaseService {
     params: Omit<SaveComponentDataParams, "access">
   ): Promise<void> {
     const { parentId, parentTable, fields, data, locale, req, write } = params;
-    const { assembledFromStorage } = params;
+    const { assembledFromStorage, absent } = params;
     await this.eachFieldGroupWrite(fields, data, {
       clear: async f => {
         await this.deleteFieldComponentData(parentId, parentTable, f.name, f);
@@ -1288,6 +1296,7 @@ export class FieldGroupMutationService extends BaseService {
             req,
             write,
             assembledFromStorage,
+            absent,
           });
         } else if (f.component) {
           if (f.repeatable) {
@@ -1314,6 +1323,7 @@ export class FieldGroupMutationService extends BaseService {
               req,
               write,
               assembledFromStorage,
+              absent,
             });
           }
         }
@@ -1498,7 +1508,7 @@ export class FieldGroupMutationService extends BaseService {
     validateOnly: boolean
   ): Promise<void> {
     const { parentId, parentTable, fields, data, locale, req, write } = params;
-    const { assembledFromStorage } = params;
+    const { assembledFromStorage, absent } = params;
     await this.eachFieldGroupWrite(fields, data, {
       clear: async f => {
         // Clearing a field holds nothing to validate.
@@ -1525,6 +1535,7 @@ export class FieldGroupMutationService extends BaseService {
               req,
               write,
               assembledFromStorage,
+              absent,
             },
             validateOnly
           );
@@ -1559,6 +1570,7 @@ export class FieldGroupMutationService extends BaseService {
                 req,
                 write,
                 assembledFromStorage,
+                absent,
               },
               validateOnly
             );
@@ -1919,6 +1931,8 @@ export class FieldGroupMutationService extends BaseService {
     fieldName: string;
     /** The field holding the instance, which says whether an untouched one counts as absent. */
     placedBy: FieldGroupFieldConfig;
+    /** See {@link SaveComponentDataParams.absent}. */
+    absent?: Set<string>;
     componentSlug: string;
     data: ComponentInstanceData;
     locale?: string;
@@ -1967,7 +1981,10 @@ export class FieldGroupMutationService extends BaseService {
         assembledFromStorage,
         placedBy: params.placedBy,
       });
-      if (!written) return;
+      if (!written) {
+        params.absent?.add(fieldName);
+        return;
+      }
 
       // i18n: split translatable values out of the main comp_ write — they live on the
       // companion. `main === data` when the component isn't localized (unchanged path).
@@ -2043,6 +2060,8 @@ export class FieldGroupMutationService extends BaseService {
       fieldName: string;
       /** See `saveSingleComponent`'s `placedBy`. */
       placedBy: FieldGroupFieldConfig;
+      /** See {@link SaveComponentDataParams.absent}. */
+      absent?: Set<string>;
       componentSlug: string;
       data: ComponentInstanceData;
       locale?: string;
@@ -2098,7 +2117,10 @@ export class FieldGroupMutationService extends BaseService {
         assembledFromStorage,
         placedBy: params.placedBy,
       });
-      if (!written) return;
+      if (!written) {
+        params.absent?.add(fieldName);
+        return;
+      }
       const nested = { tableName, fields: componentFields, data };
       // Validation only: the instance, and the field groups placed directly in it, have been
       // judged as the write would judge them, and nothing is stored.
@@ -2469,6 +2491,8 @@ export class FieldGroupMutationService extends BaseService {
     write: EntryWriteContext | NotAnEntryWrite;
     /** See {@link SaveComponentDataParams.assembledFromStorage}. */
     assembledFromStorage?: boolean;
+    /** See {@link SaveComponentDataParams.absent}. */
+    absent?: Set<string>;
   }): Promise<void> {
     const {
       parentId,
@@ -2552,6 +2576,7 @@ export class FieldGroupMutationService extends BaseService {
           globalExistingMap,
           req,
           assembledFromStorage,
+          absent: params.absent,
         });
         if (!prepared) continue;
         const { meta, componentFields, instanceId, existingEntry } = prepared;
@@ -2617,6 +2642,8 @@ export class FieldGroupMutationService extends BaseService {
       write: EntryWriteContext | NotAnEntryWrite;
       /** See {@link SaveComponentDataParams.assembledFromStorage}. */
       assembledFromStorage?: boolean;
+      /** See {@link SaveComponentDataParams.absent}. */
+      absent?: Set<string>;
     },
     /** Prepare and validate only; write nothing. */
     validateOnly = false
@@ -2719,6 +2746,7 @@ export class FieldGroupMutationService extends BaseService {
           req,
           write: params.write,
           assembledFromStorage,
+          absent: params.absent,
         });
         if (!prepared) continue;
         const { meta, componentFields, instanceId, existingEntry } = prepared;
@@ -3920,6 +3948,8 @@ export class FieldGroupMutationService extends BaseService {
     globalExistingMap: Map<string, { row: ComponentRow; tableName: string }>;
     req?: Record<string, unknown>;
     assembledFromStorage?: boolean;
+    /** See {@link SaveComponentDataParams.absent}. */
+    absent?: Set<string>;
   }): Promise<{
     meta: DynamicFieldGroupRecord;
     componentFields: FieldConfig[];
@@ -3969,7 +3999,10 @@ export class FieldGroupMutationService extends BaseService {
       replacesTheOne ? "update" : undefined,
       fresh
     );
-    if (judged === "absent") return null;
+    if (judged === "absent") {
+      args.absent?.add(args.field.name);
+      return null;
+    }
     return { meta, componentFields, instanceId, existingEntry, replacesTheOne };
   }
 
