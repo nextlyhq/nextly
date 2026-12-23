@@ -30,6 +30,8 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  group,
+  number,
   text,
 } from "../../../config";
 import { describeEachDialectAndStorage } from "../../../plugins/__tests__/helpers/dialect-matrix";
@@ -41,7 +43,7 @@ import {
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
 const MAKER = "held-group-maker";
-const SINGLES = 8;
+const SINGLES = 14;
 
 /** The zone's one instance as a read gives it: its id, kind and words. */
 const blockOf = (doc: Doc) => {
@@ -90,7 +92,23 @@ describeEachDialectAndStorage(
             fields: [text({ name: "words" })],
           }),
         ],
-        collections: [defineCollection({ slug: "held_group_pages", ...shape })],
+        collections: [
+          defineCollection({ slug: "held_group_pages", ...shape }),
+          // An ordinary group declaring a field of its own named `id`: no field-group instance.
+          defineCollection({
+            slug: "held_group_boxes",
+            localized: true,
+            status: true,
+            versions: { drafts: true },
+            fields: [
+              text({ name: "title" }),
+              group({
+                name: "box",
+                fields: [number({ name: "id" }), text({ name: "label" })],
+              }),
+            ],
+          }),
+        ],
         singles: Array.from({ length: SINGLES }, (_, n) =>
           defineSingle({ slug: `held_group_home_${n + 1}`, ...shape })
         ),
@@ -197,6 +215,46 @@ describeEachDialectAndStorage(
     const snapshotOf = (snapshot: unknown): Doc =>
       (typeof snapshot === "string" ? JSON.parse(snapshot) : snapshot) as Doc;
 
+    // Kept by part only under per-language storage. Broken by keying an ordinary group's text by
+    // the field it declares named `id`: changed in English, German's pending text would be laid on
+    // nothing and lost at its publish.
+    it.skipIf(!perLanguageStorage)(
+      "an ordinary group keeps a language's pending text when the shared part changes its `id` field",
+      async () => {
+        const created = await by.ok(
+          by.send(
+            "POST",
+            "collections/held_group_boxes/entries?locale=en&fallback-locale=none",
+            {
+              title: "box",
+              slug: `held-box-${++made}`,
+              box: { id: 7, label: "Box en" },
+              status: "published",
+            }
+          )
+        );
+        const path = `collections/held_group_boxes/entries/${String(created.id)}`;
+        await by.ok(
+          by.save(path, "de", {
+            title: "Kiste",
+            box: { id: 7, label: "Kiste" },
+            status: "published",
+          })
+        );
+        await by.ok(by.save(path, "de", { box: { id: 7, label: "Unsaved" } }));
+        await by.ok(by.save(path, "en", { box: { id: 8, label: "Box en" } }));
+        expect((await held(path, "de")).box).toMatchObject({
+          id: 8,
+          label: "Unsaved",
+        });
+        expect((await by.publish(path, { locales: "all" })).status).toBe(200);
+        expect((await by.read(path, "de")).box).toMatchObject({
+          id: 8,
+          label: "Unsaved",
+        });
+      }
+    );
+
     for (const kind of ["entry", "Single"] as const) {
       // Kept by part only under per-language storage.
       it.skipIf(!perLanguageStorage)(
@@ -271,6 +329,90 @@ describeEachDialectAndStorage(
             kind: "tile",
             words: "T de",
           });
+        }
+      );
+
+      // Kept by part only under per-language storage. Broken by keeping the stored card's id for a
+      // tile put in its place: German's text held for the card would be laid on the tile.
+      it.skipIf(!perLanguageStorage)(
+        `${kind}: an instance of the other kind sent under the stored one's id is a new one, and takes none of its held text`,
+        async () => {
+          const { path, z } = await published(kind);
+          await by.ok(by.save(path, "de", { block: card("Z de held", z) }));
+          const tile = (words: string) => ({
+            _componentType: "tile",
+            id: z,
+            words,
+          });
+          await by.ok(by.save(path, "en", { block: tile("T en") }));
+          const en = blockOf(await held(path, "en"));
+          expect(en).toMatchObject({ kind: "tile", words: "T en" });
+          expect(en?.id).not.toBe(z);
+          // German sends the tile under the card's id too: the same new instance.
+          expect(blockOf(await held(path, "de"))).toEqual({
+            id: en?.id,
+            kind: "tile",
+            words: null,
+          });
+          await by.ok(by.save(path, "de", { block: tile("T de") }));
+          expect((await by.publish(path, { locales: "all" })).status).toBe(200);
+          expect(blockOf(await by.read(path, "en"))).toEqual({
+            id: en?.id,
+            kind: "tile",
+            words: "T en",
+          });
+          expect(blockOf(await by.read(path, "de"))).toEqual({
+            id: en?.id,
+            kind: "tile",
+            words: "T de",
+          });
+        }
+      );
+
+      // Kept by part only under per-language storage. Broken by keeping a client's own name for a
+      // new instance: its text would be kept by field name, and the publish would store it under
+      // a fresh id.
+      it.skipIf(!perLanguageStorage)(
+        `${kind}: an instance a client names with an id of its own is one instance in every language, published one at a time`,
+        async () => {
+          const { path, z } = await published(kind);
+          await by.ok(by.save(path, "en", { block: card("N en", "card-1") }));
+          await by.ok(by.save(path, "de", { block: card("N de", "card-1") }));
+          const en = blockOf(await held(path, "en"));
+          expect(en).toMatchObject({ kind: "card", words: "N en" });
+          expect(en?.id).toMatch(/^[0-9a-f-]{36}$/);
+          expect(en?.id).not.toBe(z);
+          expect(blockOf(await held(path, "de"))).toEqual({
+            id: en?.id,
+            kind: "card",
+            words: "N de",
+          });
+          await by.ok(by.save(path, "en", { status: "published" }));
+          expect(blockOf(await by.read(path, "en"))).toEqual(en);
+          await by.ok(by.save(path, "de", { status: "published" }));
+          expect(blockOf(await by.read(path, "de"))).toEqual({
+            id: en?.id,
+            kind: "card",
+            words: "N de",
+          });
+        }
+      );
+
+      // Kept whole, a draft names no instance: the write itself never stores a new instance under
+      // the id of the stored one it replaces.
+      it.skipIf(perLanguageStorage)(
+        `${kind}: kept whole, an instance of the other kind sent under the stored one's id goes live under its own`,
+        async () => {
+          const { path, z } = await published(kind);
+          await by.ok(
+            by.save(path, "en", {
+              block: { _componentType: "tile", id: z, words: "T en" },
+            })
+          );
+          expect((await by.publish(path, { locales: "all" })).status).toBe(200);
+          const en = blockOf(await by.read(path, "en"));
+          expect(en).toMatchObject({ kind: "tile", words: "T en" });
+          expect(en?.id).not.toBe(z);
         }
       );
 

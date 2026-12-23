@@ -1069,39 +1069,41 @@ describe("a language's held text of one field group instance, kept by its instan
     kind: "group",
     texts: ["words"],
     inner: {
-      lead: { kind: "group", texts: ["heading"], inner: {} },
+      lead: { kind: "group", texts: ["heading"], inner: {}, fieldGroup: true },
     },
+    fieldGroup: true,
   };
-  const X = "1f0c2b5e-0000-4000-8000-00000000000x";
-  const Y = "1f0c2b5e-0000-4000-8000-00000000000y";
+  const X = "1f0c2b5e-0000-4000-8000-0000000000aa";
+  const Y = "1f0c2b5e-0000-4000-8000-0000000000bb";
+  const L1 = "1f0c2b5e-0000-4000-8000-0000000000e1";
+  const L2 = "1f0c2b5e-0000-4000-8000-0000000000e2";
   const held = {
     id: X,
     words: "X de",
-    lead: { id: "lead-1", heading: "lead de" },
+    lead: { id: L1, heading: "lead de" },
   };
 
   it("keys the text by the instance it was written for, at every depth", () => {
     const { structure, overlay } = splitSharedStructure(held, GROUP);
     expect(heldOverlayOf(overlay, structure, GROUP)).toEqual({
-      [X]: { words: "X de", lead: { "lead-1": { heading: "lead de" } } },
+      [X]: { words: "X de", lead: { [L1]: { heading: "lead de" } } },
     });
   });
 
   it("lays it on that instance alone", () => {
     const { structure, overlay } = splitSharedStructure(held, GROUP);
     const keyed = heldOverlayOf(overlay, structure, GROUP);
-    expect(
-      heldOverlayOn(keyed, { id: X, lead: { id: "lead-1" } }, GROUP)
-    ).toEqual({
+    expect(heldOverlayOn(keyed, { id: X, lead: { id: L1 } }, GROUP)).toEqual({
       words: "X de",
       lead: { heading: "lead de" },
     });
     // Another instance in its place takes none of it.
     expect(heldOverlayOn(keyed, { id: Y }, GROUP)).toEqual({});
     // Nor does another instance inside it.
-    expect(
-      heldOverlayOn(keyed, { id: X, lead: { id: "lead-2" } }, GROUP)
-    ).toEqual({ words: "X de", lead: {} });
+    expect(heldOverlayOn(keyed, { id: X, lead: { id: L2 } }, GROUP)).toEqual({
+      words: "X de",
+      lead: {},
+    });
   });
 
   it("reads a text held before the keying, by field name, as it was: on the instance there", () => {
@@ -1128,16 +1130,35 @@ describe("a language's held text of one field group instance, kept by its instan
   });
 
   it("keeps, through a group with no id, the text held for an instance put in another's place inside it", () => {
-    const before = { lead: { "lead-1": { heading: "lead-1 de" } } };
-    const next = { lead: { "lead-2": { heading: "lead-2 de" } } };
+    const before = { lead: { [L1]: { heading: "lead-1 de" } } };
+    const next = { lead: { [L2]: { heading: "lead-2 de" } } };
     expect(
-      withHeldElsewhere(next, before, { lead: { id: "lead-2" } }, GROUP)
+      withHeldElsewhere(next, before, { lead: { id: L2 } }, GROUP)
     ).toEqual({
       lead: {
-        "lead-2": { heading: "lead-2 de" },
-        "lead-1": { heading: "lead-1 de" },
+        [L2]: { heading: "lead-2 de" },
+        [L1]: { heading: "lead-1 de" },
       },
     });
+  });
+
+  // Broken by keying an ordinary group by a field it declares named `id`: changed in another
+  // language, the pending text would be laid on nothing.
+  it("keeps an ordinary group's text by field name, whatever its own `id` field holds", () => {
+    const box: SharedStructureShape = {
+      kind: "group",
+      texts: ["label"],
+      inner: {},
+    };
+    const { structure, overlay } = splitSharedStructure(
+      { id: "1f0c2b5e-0000-4000-8000-0000000000cc", label: "Unsaved" },
+      box
+    );
+    const kept = heldOverlayOf(overlay, structure, box);
+    expect(kept).toEqual({ label: "Unsaved" });
+    expect(
+      heldOverlayOn(kept, { id: "1f0c2b5e-0000-4000-8000-0000000000dd" }, box)
+    ).toEqual({ label: "Unsaved" });
   });
 
   // A held id is any non-empty text a client gave. Keyed by one spelled as a field's name, the

@@ -446,6 +446,9 @@ describe("a structured field's shares", () => {
  * counts as a change of the shared part.
  */
 describe("one instance of several component types, live in a list", () => {
+  // Instances' ids, UUIDs as the system gives them: a held draft keeps their text by them.
+  const I1 = "1f0c2b5e-0000-4000-8000-0000000000f1";
+  const I2 = "1f0c2b5e-0000-4000-8000-0000000000f2";
   const lead = {
     type: "component",
     name: "lead",
@@ -463,12 +466,12 @@ describe("one instance of several component types, live in a list", () => {
   const keysOf = () =>
     partKeysOf([{ type: "text", name: "title" }, lead], { components });
   const hero = (title: string, size = 1) => ({
-    id: "i1",
+    id: I1,
     _componentType: "hero",
     title,
     size,
   });
-  const structure = { id: "i1", _componentType: "hero", size: 1 };
+  const structure = { id: I1, _componentType: "hero", size: 1 };
   const row = (snapshot: Record<string, unknown>) =>
     ({ snapshot }) as unknown as VersionRow;
   const leadOf = (document: Record<string, unknown>): unknown =>
@@ -512,8 +515,8 @@ describe("one instance of several component types, live in a list", () => {
     const keys = await keysOf();
     const live = { lead: [hero("Hola")] };
     for (const lead of [
-      { id: "i2", _componentType: "hero" },
-      { id: "i1", _componentType: "cta" },
+      { id: I2, _componentType: "hero" },
+      { id: I1, _componentType: "cta" },
     ]) {
       const combined = combinedDraft(
         {},
@@ -556,7 +559,7 @@ describe("one instance of several component types, live in a list", () => {
   it("leaves a new instance's text no part holds unset under a language's text, and null otherwise", async () => {
     const keys = await keysOf();
     const live = { lead: [hero("Hola")] };
-    const another = { id: "i2", _componentType: "hero", size: 3 };
+    const another = { id: I2, _componentType: "hero", size: 3 };
     const combined = (
       language: Record<string, unknown> | undefined,
       liveNow: Record<string, unknown> = live
@@ -572,11 +575,11 @@ describe("one instance of several component types, live in a list", () => {
         )
       );
     // Put in place of the live one, and with none live, under a language's text kept for it.
-    expect(combined({ i2: { size: 3 } })).toEqual(another);
-    expect(combined({ i2: { size: 3 } }, { lead: [] })).toEqual(another);
+    expect(combined({ [I2]: { size: 3 } })).toEqual(another);
+    expect(combined({ [I2]: { size: 3 } }, { lead: [] })).toEqual(another);
     // A language holding text for the replaced instance alone lays none on this one: it reads as
     // the shared part on its own gives it, so it never reads as no instance at all.
-    expect(combined({ i1: { title: "Hola 2" } })).toEqual({
+    expect(combined({ [I1]: { title: "Hola 2" } })).toEqual({
       ...another,
       title: null,
     });
@@ -615,7 +618,7 @@ describe("one instance of several component types, live in a list", () => {
     // among them, that the shape `partKeysOf` reads does not declare.
     const onlyHero = { type: "component", name: "lead", components: ["hero"] };
     const keys = await partKeysOf([onlyHero], { components });
-    const another = { id: "i2", _componentType: "hero", size: 3 };
+    const another = { id: I2, _componentType: "hero", size: 3 };
     expect(
       leadOf(
         combinedDraft(
@@ -623,7 +626,7 @@ describe("one instance of several component types, live in a list", () => {
           {
             shared: row({ lead: another }),
             // The language's text, kept by the instance it was written for.
-            language: row({ lead: { i2: { size: 3 } } }),
+            language: row({ lead: { [I2]: { size: 3 } } }),
           },
           { keys, live: { lead: [hero("Hola")] } }
         )
@@ -633,7 +636,7 @@ describe("one instance of several component types, live in a list", () => {
 
   it("reads every instance as before for a reader with no live document to hand", async () => {
     const keys = await keysOf();
-    const another = { id: "i2", _componentType: "hero", size: 3 };
+    const another = { id: I2, _componentType: "hero", size: 3 };
     expect(
       leadOf(
         combinedDraft(
@@ -690,7 +693,7 @@ describe("one instance of several component types, live in a list", () => {
     // The text kept by the instance it was written for.
     expect(written.get("es")).toEqual({
       title: "Uno",
-      lead: { i1: { title: "Hola 2" } },
+      lead: { [I1]: { title: "Hola 2" } },
     });
   });
 });
@@ -702,7 +705,15 @@ describe("heldDraftAsText", () => {
     language: new Set(["title"]),
     shared: new Set(),
     structured: new Map([
-      ["block", { kind: "group" as const, texts: ["words"], inner: {} }],
+      [
+        "block",
+        {
+          kind: "group" as const,
+          texts: ["words"],
+          inner: {},
+          fieldGroup: true as const,
+        },
+      ],
     ]),
   };
 
@@ -746,7 +757,14 @@ describe("heldDraftAsText", () => {
           {
             kind: "group" as const,
             texts: [],
-            inner: { hero: { kind: "group", texts: ["title"], inner: {} } },
+            inner: {
+              hero: {
+                kind: "group",
+                texts: ["title"],
+                inner: {},
+                fieldGroup: true,
+              },
+            },
           },
         ],
       ]),

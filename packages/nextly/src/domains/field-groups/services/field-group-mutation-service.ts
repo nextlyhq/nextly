@@ -2823,6 +2823,7 @@ export class FieldGroupMutationService extends BaseService {
           {
             existing: existingRow,
             givenId: instanceId,
+            givenIdReplaced: prepared.underReplacedId,
             tableName: meta.tableName,
             split: { schema, main, companion, sharedStructures },
             componentFields,
@@ -3060,6 +3061,8 @@ export class FieldGroupMutationService extends BaseService {
       existing: { id: string; tableName: string } | undefined;
       /** The id a new instance was given; see `newInstanceId`. */
       givenId?: unknown;
+      /** That id is the stored instance's this one is put in place of (`prepareZoneBlock`). */
+      givenIdReplaced?: boolean;
       tableName: string;
       split: Pick<
         Awaited<
@@ -3116,6 +3119,7 @@ export class FieldGroupMutationService extends BaseService {
         data: split.main,
         id: await this.newInstanceId(store, params.tableName, params.givenId, {
           owner: params.parent,
+          replacedId: params.givenIdReplaced === true,
         }),
         componentFields,
         tableName: params.tableName,
@@ -3163,10 +3167,20 @@ export class FieldGroupMutationService extends BaseService {
     store: Pick<TransactionContext, "selectOne">,
     tableName: string,
     given: unknown,
-    options: { owner?: InstanceOwner } = {}
+    options: {
+      owner?: InstanceOwner;
+      /** `given` is the stored instance's this one is put in place of, of another field group. */
+      replacedId?: boolean;
+    } = {}
   ): Promise<string> {
     const scope = writeScope.getStore();
     const givenIds = scope?.givenIds;
+    // The replaced instance's id names it, its records and each language's text held for it: a
+    // new instance of another field group never takes it.
+    const usable = (id: string) =>
+      options.replacedId === true
+        ? Promise.resolve(crypto.randomUUID())
+        : usableGivenInstanceId(store, tableName, id);
     // Any id the held change gave, a UUID or not: one that is no UUID is stored under a new one,
     // recorded so each later write of the publish names the same instance.
     if (
@@ -3176,7 +3190,7 @@ export class FieldGroupMutationService extends BaseService {
       typeof given === "string" &&
       given !== ""
     ) {
-      const stored = await usableGivenInstanceId(store, tableName, given);
+      const stored = await usable(given);
       if (stored !== given)
         givenIds.set(givenIdKey(options.owner, given), stored);
       return stored;
@@ -3184,7 +3198,7 @@ export class FieldGroupMutationService extends BaseService {
     const kept = keptInstanceId(given);
     if (kept === undefined) return crypto.randomUUID();
     if (writeScope.getStore()?.exact === true) return kept;
-    return usableGivenInstanceId(store, tableName, kept);
+    return usable(kept);
   }
 
   private buildInsertRow(params: {
@@ -3928,6 +3942,8 @@ export class FieldGroupMutationService extends BaseService {
     existingEntry: { row: ComponentRow; tableName: string } | undefined;
     /** Put in place of the field's one stored instance: see `asUnderReplacement`. */
     replacesTheOne: boolean;
+    /** Sent under the id of the stored instance it is put in place of, of another field group. */
+    underReplacedId: boolean;
   } | null> {
     const meta = args.metaCache.get(args.componentType);
     if (!meta) return null;
@@ -3965,7 +3981,14 @@ export class FieldGroupMutationService extends BaseService {
       args.assembledFromStorage,
       replacesTheOne ? "update" : undefined
     );
-    return { meta, componentFields, instanceId, existingEntry, replacesTheOne };
+    return {
+      meta,
+      componentFields,
+      instanceId,
+      existingEntry,
+      replacesTheOne,
+      underReplacedId: storedAs !== undefined && existingEntry === undefined,
+    };
   }
 
   private buildRowMap(rows: ComponentRow[]): Map<string, ComponentRow> {

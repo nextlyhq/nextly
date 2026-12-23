@@ -10,6 +10,11 @@ import {
   registerFieldFunctions,
 } from "../../../shared/lib/field-level-registry";
 import {
+  heldOverlayOf,
+  splitSharedStructure,
+  type SharedStructureShape,
+} from "../../i18n/shared-structure";
+import {
   applyComponentReadAccess,
   fieldsCarryingReadRules,
   nestedWithheldPaths,
@@ -81,6 +86,37 @@ describe("applyComponentReadAccess", () => {
       "1f0c2b5e-0000-4000-8000-0000000000aa": { title: "a" },
       "1f0c2b5e-0000-4000-8000-0000000000bb": { title: "b" },
     });
+  });
+
+  // Broken by a reader that tells held text kept by instance apart otherwise than its writer
+  // keeps it: an instance id spelled like a shared field's name was kept by the writer as a key,
+  // read by the walker as the instance, and the read-ruled text inside reached the reader.
+  it("strips a read-ruled text held for an instance whose id is spelled like a field's name", async () => {
+    const card = [
+      { name: "rank", type: "number" },
+      { name: "secret", type: "text", access: denied },
+    ];
+    registerFieldFunctions("fieldGroup", "card", card);
+    const shape: SharedStructureShape = {
+      kind: "group",
+      texts: ["secret"],
+      inner: {},
+      fieldGroup: true,
+    };
+    const { structure, overlay } = splitSharedStructure(
+      { id: "rank", rank: 1, secret: "HIDDEN" },
+      shape
+    );
+    const entry = { hero: heldOverlayOf(overlay, structure, shape) };
+
+    await applyComponentReadAccess(
+      entry,
+      fields({ name: "hero", type: "component", component: "card" }),
+      new Map([["card", fields(...card)]]),
+      caller
+    );
+
+    expect(JSON.stringify(entry)).not.toContain("HIDDEN");
   });
 
   it("judges a live single component by its declared component, whatever type it claims", async () => {

@@ -25,11 +25,12 @@
  * @module domains/versions/part-drafts
  */
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { isServicesRegistered } from "../../di/service-access";
 import { addressableFields } from "../../shared/addressable-fields";
 import { isPlainObject } from "../../shared/lib/plain-copy";
+import { isUuid } from "../collections/services/collection-id";
 import { SYSTEM_TEXT_FIELD_NAMES } from "../collections/system-text-fields";
 import {
   instanceHeld,
@@ -739,10 +740,12 @@ function heldTextShares(
  * save carries the same ids.
  *
  * Where drafts are kept by part, one instance of a field group (a field holding one, not a list)
- * held with no id is named too, since a language's held text is kept by its instance's id
+ * held with no id is named too, since a language's held text is kept by its instance's UUID
  * (`heldOverlayOf`): the id of the instance `before` (the held document the save replaced) holds
  * for the field where it is that instance (`isStoredOne`: of its field group, under no id), and a
- * new one where it is put in its place, so its text is never laid on another.
+ * new one where it is put in its place, so its text is never laid on another. One sent under a
+ * name of a client's own, or under the stored id of another field group's instance, takes a UUID
+ * of its own (`withInstanceId`).
  */
 export function withRowIds(
   document: Record<string, unknown>,
@@ -761,13 +764,20 @@ export function withRowIds(
       field,
       document[field.name],
       before[field.name],
-      newId
+      newId,
+      // What an id derived for the field's instance is the document's and the field's own by.
+      `${documentKey(document.id)}\u0000${field.name}`
     );
     if (value === document[field.name]) continue;
     if (out === document) out = { ...document };
     out[field.name] = value;
   }
   return out;
+}
+
+/** A document's id as text, for an id derived from it; none where it holds none. */
+function documentKey(id: unknown): string {
+  return typeof id === "string" || typeof id === "number" ? String(id) : "";
 }
 
 /**
@@ -778,7 +788,8 @@ function withInstancesNamed(
   field: PartField & { name: string },
   value: unknown,
   before: unknown,
-  newId: () => string
+  newId: () => string,
+  scope: string
 ): unknown {
   // A field naming one field group or several.
   const { single, many } = extractFieldGroupReferences(field);
@@ -790,7 +801,7 @@ function withInstancesNamed(
   // instance's id. Kept whole, each language's draft names it alone, and two languages naming one
   // new instance differently would hold two.
   return draftsKeptByPart()
-    ? withInstanceId(value, before, newId, many !== undefined)
+    ? withInstanceId(value, before, newId, many !== undefined, scope)
     : value;
 }
 
@@ -950,15 +961,73 @@ function withInstanceId(
   before: unknown,
   newId: () => string,
   /** A field offering several field groups: an instance of another is put in the stored one's place. */
-  offersSeveral: boolean
+  offersSeveral: boolean,
+  /** The document and field an id derived here is of (`idForKind`). */
+  scope: string
 ): unknown {
   const instance = instanceHeld(value);
-  if (!isPlainObject(instance) || !namesNoInstance(instance)) return value;
-  const named = {
-    ...instance,
-    id: storedIdFor(instance, instanceHeld(before), offersSeveral) ?? newId(),
-  };
+  if (!isPlainObject(instance)) return value;
+  const stored = instanceHeld(before);
+  const id = namesNoInstance(instance)
+    ? (storedIdFor(instance, stored, offersSeveral) ?? newId())
+    : !isUuid(instance.id)
+      ? idOfClientNamed(instance, scope)
+      : offersSeveral
+        ? idOfItsOwnKind(instance, stored, scope)
+        : instance.id;
+  if (id === instance.id) return value;
+  const named = { ...instance, id };
   return Array.isArray(value) ? [named] : named;
+}
+
+/**
+ * The id an instance sent under a name of a client's own (an id that is no UUID) is held under.
+ * Every instance the system stores has a UUID, so it is a new one; a language's held text is kept
+ * by a UUID (`heldOverlayOf`), and the publish would store it under a fresh one besides. It takes
+ * a UUID derived from that name and its field group, so every language that sends it so names the
+ * one instance, its held text is kept by that id, and the publish keeps it.
+ */
+function idOfClientNamed(
+  instance: Record<string, unknown>,
+  scope: string
+): string {
+  return idForKind(
+    `${scope}\u0000${String(instance.id)}`,
+    readFieldGroupType(instance) ?? ""
+  );
+}
+
+/**
+ * The id an instance of a field offering several field groups is held under, where it is sent
+ * under the id of the instance `stored` holds of another field group: it is put in that one's
+ * place, a new instance, and under the replaced one's id each language's text held for that one
+ * would be laid on it. It takes an id of its own, derived from the id and its field group, so
+ * every language that sends it so names the one instance (`stored` holds it under that id once a
+ * save has). Any other instance keeps the id it is sent under.
+ */
+function idOfItsOwnKind(
+  instance: Record<string, unknown>,
+  stored: unknown,
+  scope: string
+): unknown {
+  const { id } = instance;
+  const kind = readFieldGroupType(instance);
+  if (typeof id !== "string" || id === "" || kind === undefined) return id;
+  if (!isPlainObject(stored) || stored.id === undefined) return id;
+  const own = idForKind(`${scope}\u0000${id}`, kind);
+  const replaced = stored.id === id && readFieldGroupType(stored) !== kind;
+  return replaced || stored.id === own ? own : id;
+}
+
+/**
+ * A UUID derived from `id` (scoped to its document and field) and `kind` alone: the same for every
+ * save that sends the pair, and no other document's or field's.
+ */
+function idForKind(id: string, kind: string): string {
+  const hex = createHash("sha256").update(`${kind}\u0000${id}`).digest("hex");
+  // Laid out as a version 4, variant 1 UUID, as every instance id the system gives is.
+  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
 }
 
 /**

@@ -28,6 +28,7 @@ import { isDeepStrictEqual } from "node:util";
 import { addressableFields } from "../../shared/addressable-fields";
 import { parsedValue } from "../../shared/lib/json-column-value";
 import { isPlainObject as isPlainRecord } from "../../shared/lib/plain-copy";
+import { isUuid } from "../collections/services/collection-id";
 import { instanceHeld } from "../field-groups/one-instance";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
@@ -59,6 +60,12 @@ export interface SharedStructureShape {
    * type it records. `texts` and `inner` are every type's together, for an instance with none.
    */
   byType?: Readonly<Record<string, SharedStructureShape>>;
+  /**
+   * Set where the field holds field-group instances (a component field, a zone), each with an id
+   * the system gives it: a language's held draft keeps a one-instance group's text by that id
+   * (`heldOverlayOf`). An ordinary group's `id`, where it declares one, is a field like any other.
+   */
+  fieldGroup?: true;
 }
 
 /** A component's own fields, by its slug, as the document's components resolve them. */
@@ -437,6 +444,7 @@ export function componentStructureShape(
     texts,
     inner,
     ...(slugs.length > 1 ? { byType } : {}),
+    fieldGroup: true,
   };
 }
 
@@ -711,13 +719,8 @@ export function heldOverlayOf(
       shapeOfRow(instance, shape),
       heldOverlayOf
     );
-    const key = rowKeyOf(instance);
-    // A held id is any non-empty text a client gave (a stored one is a UUID). One spelled as a
-    // field's name would read back as text kept by field name (`keyedByInstance`), so that
-    // instance keeps its text by field name, as every instance did before the keying.
-    return key === undefined || groupFieldNames(shape).has(key)
-      ? level
-      : { [key]: level };
+    const key = instanceKeyOf(instance, shape);
+    return key === undefined ? level : { [key]: level };
   }
   return rowsByStep(overlay, parsed, shape, heldOverlayOf);
 }
@@ -787,7 +790,7 @@ export function heldOverlayOn(
     if (!keyedByInstance(held, shape)) {
       return innerByStep(held, instance, levelShape, heldOverlayOn);
     }
-    const key = rowKeyOf(instance);
+    const key = instanceKeyOf(instance, shape);
     const entry = key === undefined ? undefined : held[key];
     return isPlainRecord(entry)
       ? innerByStep(entry, instance, levelShape, heldOverlayOn)
@@ -796,23 +799,41 @@ export function heldOverlayOn(
   return rowsByStep(held, parsed, shape, heldOverlayOn);
 }
 
-/** Every name a group's level keeps text under: of every field group a zone offers, in `shape`. */
-function groupFieldNames(shape: SharedStructureShape): ReadonlySet<string> {
-  return new Set([...shape.texts, ...Object.keys(shape.inner)]);
+/**
+ * The key a language's held text of a one-instance group is kept under (`heldOverlayOf`): the id
+ * of a field-group instance, where it is a UUID, as every id the system gives one is. None for an
+ * ordinary group, whose `id`, where it declares one, is a field like any other, nor for an
+ * instance a client named otherwise: their text stays kept by field name, as every group's was.
+ */
+function instanceKeyOf(
+  instance: Record<string, unknown>,
+  shape: SharedStructureShape
+): string | undefined {
+  if (shape.fieldGroup !== true) return undefined;
+  const key = rowKeyOf(instance);
+  return isUuid(key) ? key : undefined;
 }
 
 /**
- * Whether a group's held text is keyed by instance: it holds a key, and none is a name the group's
- * fields hold. A text held before the keying is keyed by those names, so it is told apart with no
- * marker: {@link heldOverlayOf} never keys an instance by an id spelled as one of them.
+ * Whether a level of held text is a one-instance group's kept by instance ({@link heldOverlayOf}):
+ * it holds a key, each key an instance's UUID (which no field's name ever is) and each entry that
+ * instance's text. The one test every reader of a held draft applies, the walk read rules make
+ * over a document's field groups included, so each reads the text as its writer kept it.
  */
+export function isTextByInstance(level: Record<string, unknown>): boolean {
+  const keys = Object.keys(level);
+  return (
+    keys.length > 0 &&
+    keys.every(key => isUuid(key) && isPlainRecord(level[key]))
+  );
+}
+
+/** {@link isTextByInstance}, for a field holding field-group instances. */
 function keyedByInstance(
   level: OverlayLevel,
   shape: SharedStructureShape
 ): boolean {
-  const keys = Object.keys(level);
-  const names = groupFieldNames(shape);
-  return keys.length > 0 && keys.every(key => !names.has(key));
+  return shape.fieldGroup === true && isTextByInstance(level);
 }
 
 /**
@@ -882,7 +903,8 @@ function keptBeside(
   instance: Record<string, unknown> | undefined,
   shape: SharedStructureShape
 ): OverlayLevel {
-  const key = instance === undefined ? undefined : rowKeyOf(instance);
+  const key =
+    instance === undefined ? undefined : instanceKeyOf(instance, shape);
   const out: OverlayLevel = { ...now };
   for (const [id, entry] of Object.entries(before)) {
     if (id !== key && !Object.hasOwn(out, id)) out[id] = entry;
