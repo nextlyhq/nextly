@@ -1035,6 +1035,31 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         expect((await read("aid_split", id, true))["alt"]).toBe("before");
       });
 
+      it("holds a draft save under any spelling of its entry's id the database matches", async () => {
+        // An entry not yet published, which a hook would publish, and an
+        // editor who may publish: only the draft-only hold refuses it.
+        const id = await entry("aid_split", "draft");
+        const spelled = id.toUpperCase();
+        expect(spelled).not.toBe(id);
+        const outcome = await runAs("editor", "aid_split", spelled, request =>
+          writerOf(request).save({ alt: "go live" })
+        ).catch((error: unknown) => {
+          if (!NextlyError.is(error)) throw error;
+          return { refused: String(error.code) };
+        });
+        expect((await read("aid_split", id))["status"]).not.toBe("published");
+        if (dialect === "mysql") {
+          // Ids compare without case here, so the other spelling names this
+          // entry, the run reaches the writer, and the hold refuses the
+          // publish the hook asks for.
+          expect(outcome).toEqual({ refused: "CONFLICT" });
+          expect((await read("aid_split", id, true))["alt"]).toBe("before");
+        } else {
+          // Elsewhere the spelling names no entry: nothing is saved.
+          expect(outcome).not.toHaveProperty("saved");
+        }
+      });
+
       it("refuses a draft save a hook would unpublish, and leaves the live entry as it was", async () => {
         const id = await entry("aid_split", "published");
         // The control: the editor may unpublish here, so only the draft-only

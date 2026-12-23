@@ -316,12 +316,14 @@ function createRunDraftWriter(sources: RunDraftSources): AIRunDraftWriter {
       // save: its hooks run once.
       // Held to a draft in the save itself: a hook that sets `status` to
       // published has the save refused, on its final data, before anything
-      // is written.
+      // is written. The save and its hold name the entry by its stored id,
+      // the one spelling the hold is matched by: a target spelled otherwise
+      // (another case, where the database compares ids without it) names the
+      // same entry, and must not slip past the hold.
       const result = await runDetachedFromRequest(() =>
         withDraftOnlyWrite(
           { collection: target.collection, entryId: storedId },
-          () =>
-            content.updateEntry(target.collection, target.id, body, asCaller)
+          () => content.updateEntry(target.collection, storedId, body, asCaller)
         )
       );
       const item: unknown = (result as { item?: unknown }).item;
