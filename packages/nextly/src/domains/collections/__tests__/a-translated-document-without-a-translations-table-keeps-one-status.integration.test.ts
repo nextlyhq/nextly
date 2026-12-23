@@ -311,9 +311,10 @@ describe.each(
 
         it(`[${reach}] control: an every-language publisher's unpublish of every language takes it down`, async () => {
           const doc = await documentOf(kind, "published");
+          // One status for every language: the document is taken down whole, never by naming its
+          // languages one at a time.
           const status = await route(doc, EVERYWHERE, "unpublish", {
-            locales: ["en", "fr"],
-            shared: true,
+            locales: "all",
             _overwrite: true,
           });
           expect(status).toBe(200);
@@ -380,8 +381,9 @@ describe.each(
               doc,
               EVERYWHERE,
               action,
+              // Published whole: its languages share the one status.
               action === "publish"
-                ? { locales: ["en", "fr"], _overwrite: true }
+                ? { locales: "all", _overwrite: true }
                 : { _overwrite: true }
             );
             expect(await seen(doc, "en")).not.toBeNull();

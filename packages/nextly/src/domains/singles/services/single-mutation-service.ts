@@ -5237,12 +5237,16 @@ export class SingleMutationService extends BaseService {
             });
             const names = [...(await sharedChangedOver(document)), ...links];
             if (names.length === 0) return undefined;
+            // A field group the save patches is merged onto the instance it patches: the held
+            // change's, or, where none is held, the live one, so the change holds the whole
+            // instance a rule reads.
+            const { live } = await liveShared();
             // The document the promotion writes: its scalars over the held change's, its field
             // groups merged as the promotion merges them, never a patch laid over one whole.
             const values: Record<string, unknown> = {
               ...document,
               ...inFieldShape(namedFieldShapes(fieldConfigs), mainPayload),
-              ...promotedComponentsOver(document),
+              ...promotedComponentsOver({ ...live, ...document }),
               ...manyToManyLinks,
             };
             return Object.fromEntries(names.map(name => [name, values[name]]));

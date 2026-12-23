@@ -120,6 +120,7 @@ import {
 } from "../../i18n/localization-source";
 import {
   keepsContentPerLanguage,
+  keepsStatusPerLanguageIn,
   perLanguageFieldNames,
   reachesLocalizedFieldGroup,
 } from "../../i18n/per-language-fields";
@@ -1699,8 +1700,12 @@ export class SinglePublishAllService extends BaseService {
     }
     return {
       configured: this.localization?.locales.map(locale => locale.code) ?? [],
+      // Languages are published one at a time only where each keeps a status of its own
+      // (`keepsStatusPerLanguageIn`): with one status for every language, as with no translations
+      // table, the Single is published whole.
       translated:
-        plan.singleMeta.localized === true && this.localization !== undefined,
+        keepsStatusPerLanguageIn(plan.singleMeta) &&
+        this.localization !== undefined,
       defaultLocale: this.localization?.defaultLocale ?? "",
       sharedLive: row.status === "published",
       languages,
@@ -2700,11 +2705,16 @@ export class SinglePublishAllService extends BaseService {
       executor: tx.getDrizzle(),
     });
     // Every language that shows the shared part once this publish is done: each one it puts
-    // live, and each one already live.
+    // live, and each one already live. Where no language keeps a status of its own, the Single's
+    // one status is every language's, so a publish moving the shared part shows it in every
+    // language.
+    const everyLanguageShows =
+      movesShared(plan.parts) && !keepsStatusPerLanguageIn(plan.singleMeta);
     const showing = (this.localization?.locales ?? [])
       .map(language => language.code)
       .filter(
         locale =>
+          everyLanguageShows ||
           movesLanguage(plan.parts, locale) ||
           args.prior.get(locale) === "published"
       );
