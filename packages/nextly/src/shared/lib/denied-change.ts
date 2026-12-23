@@ -941,12 +941,16 @@ function keyedByRowId(value: unknown): unknown {
       return value.map(keyedByRowId);
     }
     const out: Record<string, unknown> = {};
+    const seen = new Map<string, number>();
     value.forEach((row, index) => {
       const id = rowId(row);
-      let key = id === undefined ? `~${String(index)}` : `#${id}`;
-      for (let n = 2; hasOwn(out, key); n++)
-        key = `#${String(id)}~${String(n)}`;
-      assign(out, key, keyedByRowId(row));
+      const nth = id === undefined ? 0 : (seen.get(id) ?? 0) + 1;
+      if (id !== undefined) seen.set(id, nth);
+      assign(
+        out,
+        id === undefined ? `~${String(index)}` : rowKey(id, nth),
+        keyedByRowId(row)
+      );
     });
     return out;
   }
@@ -955,6 +959,33 @@ function keyedByRowId(value: unknown): unknown {
   for (const key of Object.keys(value))
     assign(out, key, keyedByRowId(value[key]));
   return out;
+}
+
+/**
+ * A row's key in a keyed list: `#` and its id escaped so that no `.`, `[`, `]` or `~` of the id
+ * reads as a step of a path or a repeat, and, for the id's second and later rows, `~<n>`.
+ */
+function rowKey(id: string, nth: number): string {
+  const escaped = encodeURIComponent(id).replace(
+    /[.~!*'()]/g,
+    char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
+  );
+  return nth > 1 ? `#${escaped}~${String(nth)}` : `#${escaped}`;
+}
+
+/** The id and the occurrence a row key (`rowKey`) names. */
+function keyedRow(step: string): { id: string; nth: number } {
+  const [escaped, nth] = step.slice(1).split("~");
+  return {
+    id: decodeURIComponent(escaped),
+    nth: nth === undefined ? 1 : Number(nth),
+  };
+}
+
+/** The index of the `nth` row carrying `id` in `rows`, or -1. */
+function nthRowOf(rows: readonly unknown[], id: string, nth: number): number {
+  let count = 0;
+  return rows.findIndex(row => rowId(row) === id && ++count === nth);
 }
 
 /**
@@ -976,11 +1007,15 @@ function listsReordered(
     const otherOrder = ids(other).filter(id => inLive.has(id));
     if (liveOrder.join("\u0000") !== otherOrder.join("\u0000"))
       reordered.add(path);
+    // A repeated id's rows matched in order, as they are keyed.
+    const seen = new Map<string, number>();
     for (const row of live) {
       const id = rowId(row);
       if (id === undefined) continue;
-      const match = other.find(candidate => rowId(candidate) === id);
-      listsReordered(row, match, `${path}.#${id}`, reordered);
+      const nth = (seen.get(id) ?? 0) + 1;
+      seen.set(id, nth);
+      const match = other[nthRowOf(other, id, nth)];
+      listsReordered(row, match, `${path}.${rowKey(id, nth)}`, reordered);
     }
     return;
   }
@@ -1003,14 +1038,14 @@ function placedPath(path: string, documents: readonly unknown[]): string {
   let out = "";
   let at: unknown[] = [...documents];
   for (const step of path.split(".")) {
-    const id = step.startsWith("#") ? step.slice(1).split("~")[0] : undefined;
+    const row = step.startsWith("#") ? keyedRow(step) : undefined;
     const index = step.startsWith("~") ? Number(step.slice(1)) : undefined;
-    if (id !== undefined || index !== undefined) {
+    if (row !== undefined || index !== undefined) {
       const found = at.map(list =>
         Array.isArray(list)
-          ? id === undefined
+          ? row === undefined
             ? (index ?? -1)
-            : list.findIndex(row => rowId(row) === id)
+            : nthRowOf(list, row.id, row.nth)
           : -1
       );
       const where = found.findIndex(i => i >= 0);
@@ -1076,6 +1111,7 @@ async function allowedAsProduced(
   if (
     path.includes("[") ||
     path.includes("#") ||
+    path.includes("~") ||
     isRecord(value) ||
     Array.isArray(value)
   ) {

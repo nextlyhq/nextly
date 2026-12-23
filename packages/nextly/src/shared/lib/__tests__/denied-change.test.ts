@@ -123,6 +123,45 @@ describe("resolvePromotedDocument", () => {
       ).resolves.toEqual({ lines: [y, x] });
     });
 
+    it.each([
+      ["a dot", "r.1", [], 0],
+      ["brackets", "r[0]", [], 0],
+      [
+        "a repeat's key",
+        "a~2",
+        [
+          { id: "a", secret: "1" },
+          { id: "a", secret: "2" },
+        ],
+        2,
+      ],
+    ] as const)(
+      "refuses a protected pending edit on a row whose id holds %s",
+      async (_, id, before, at) => {
+        const denySecret = (document: Record<string, unknown>) => {
+          for (const row of (document.lines ?? []) as Record<
+            string,
+            unknown
+          >[]) {
+            delete row.secret;
+          }
+          return Promise.resolve();
+        };
+        const edited = { lines: [...before, { id, secret: "new" }] };
+        await expect(
+          resolve({
+            before: edited,
+            live: { lines: [...before, { id, secret: "old" }] },
+            pending: edited,
+            applyRules: denySecret,
+          })
+        ).rejects.toMatchObject({
+          code: "VALIDATION_ERROR",
+          publicData: { errors: [{ path: `lines[${String(at)}].secret` }] },
+        });
+      }
+    );
+
     it("refuses a pending deletion of a protected row, whatever order the caller sends", async () => {
       // An allowed writer deleted `a`, which holds a secret the publisher may not change; the
       // publisher sends rows in another order, and the field gate puts `a` back. The deletion is
