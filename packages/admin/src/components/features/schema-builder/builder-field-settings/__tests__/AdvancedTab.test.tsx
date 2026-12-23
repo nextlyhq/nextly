@@ -122,7 +122,7 @@ describe("FieldEditorSheet — AdvancedTab", () => {
     expect(sw).toBeDisabled();
   });
 
-  it("leaves a Single's slug and a field group's own slug switchable", () => {
+  it("holds only a collection's slug always unique, not a Single's or a field group's own slug", () => {
     const builtIn: BuilderField = {
       ...f,
       id: "system_slug",

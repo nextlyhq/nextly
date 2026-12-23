@@ -104,13 +104,11 @@ export function builtInFieldsAsStored<
     const declared = choosesBuiltInUnique(kind, row)
       ? stored.find(field => field.name === row.name)
       : undefined;
-    // A title the entity never stored is the shared one kept on the main table: sent, it says so,
-    // since a text field declared without `localized` is translated on a translated collection.
-    if (declared === undefined) {
-      return choosesBuiltInUnique(kind, row)
-        ? { ...row, advanced: { ...row.advanced, localized: false } }
-        : row;
-    }
+    // A title the entity never stored is the built-in row, which already says it is not
+    // translated (`DEFAULT_SYSTEM_FIELDS`): sent, it stays the shared column on the main table,
+    // where a text field declared without `localized` would be translated on a translated
+    // collection.
+    if (declared === undefined) return row;
     const built = fromStored(declared);
     // Unique is set below from what was stored: on, or left unset.
     const advanced = { ...built.advanced };

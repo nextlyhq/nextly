@@ -102,14 +102,14 @@ describe("SystemFieldsRow", () => {
       />
     );
     const title = screen.getByRole("button", {
-      name: "Open settings for title",
+      name: /^Open settings for title\b/,
     });
     expect(title).toHaveAttribute("type", "button");
     expect(title).toHaveTextContent("title");
     await user.click(title);
     expect(onSelect).toHaveBeenLastCalledWith("system_title");
 
-    screen.getByRole("button", { name: "Open settings for slug" }).focus();
+    screen.getByRole("button", { name: /^Open settings for slug\b/ }).focus();
     await user.keyboard("{Enter}");
     expect(onSelect).toHaveBeenLastCalledWith("system_slug");
     expect(onSelect).toHaveBeenCalledTimes(2);
@@ -140,12 +140,17 @@ describe("SystemFieldsRow", () => {
         selectedId="system_slug"
       />
     );
-    expect(
-      screen.getByRole("button", { name: "Open settings for slug" })
-    ).toHaveAttribute("data-selected", "true");
-    expect(
-      screen.getByRole("button", { name: "Open settings for title" })
-    ).not.toHaveAttribute("data-selected");
+    const slug = screen.getByRole("button", {
+      name: /^Open settings for slug\b/,
+    });
+    const title = screen.getByRole("button", {
+      name: /^Open settings for title\b/,
+    });
+    expect(slug).toHaveAttribute("data-selected", "true");
+    expect(title).not.toHaveAttribute("data-selected");
+    // Told to a screen reader as well, not by colour alone.
+    expect(slug).toHaveAttribute("aria-expanded", "true");
+    expect(title).toHaveAttribute("aria-expanded", "false");
   });
 
   it("invokes onSetVisible(false) when the Hide button is clicked", async () => {

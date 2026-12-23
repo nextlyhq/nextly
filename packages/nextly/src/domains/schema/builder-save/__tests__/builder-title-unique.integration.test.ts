@@ -127,7 +127,10 @@ for (const dialect of getConfiguredTestDialects()) {
 
       await expect(save([title(true), BODY])).resolves.toBeDefined();
       // Unique now: an entry repeating a title is refused.
-      await expect(create("One", "c")).rejects.toBeDefined();
+      // Refused as a repeat, not for any other reason.
+      await expect(create("One", "c")).rejects.toMatchObject({
+        code: "DUPLICATE",
+      });
 
       await expect(save([title(false), BODY])).resolves.toBeDefined();
       // Off again: the same entry is taken.

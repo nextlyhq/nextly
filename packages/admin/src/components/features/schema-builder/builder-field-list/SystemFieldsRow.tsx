@@ -147,8 +147,11 @@ function BuiltInFieldChip({
       // What the settings drawer focuses as it closes (`focusFieldRow`).
       data-field-id={field.id}
       data-selected={selected ? "true" : undefined}
-      // Named by the field's name, the text the chip shows, so a spoken command finds it.
+      // Named by the field's name, the text a spoken command says; the type the chip also shows is
+      // left out, as a capitalised type mid-name would break the Builder's sentence case.
       aria-label={`Open settings for ${field.name}`}
+      // Open while its settings are: said to a screen reader, not by colour alone.
+      aria-expanded={selected}
       onClick={() => onSelect(field.id)}
       // At least 24px tall, the smallest pointer target the admin draws.
       className={cn(

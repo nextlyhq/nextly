@@ -140,7 +140,7 @@ async function openAdvancedFromChip(
 ) {
   await user.click(
     screen.getByRole("button", {
-      name: `Open settings for ${label.toLowerCase()}`,
+      name: new RegExp(`^Open settings for ${label.toLowerCase()}\\b`),
     })
   );
   // Without media queries the panel opens as a sheet, a dialog of its own.
@@ -159,7 +159,7 @@ describe("a built-in field's settings, opened from its chip", () => {
     expect(countText()).toBe("No unsaved changes");
 
     await user.click(
-      screen.getByRole("button", { name: "Open settings for title" })
+      screen.getByRole("button", { name: /^Open settings for title\b/ })
     );
     const panel = screen.getByRole("dialog");
     expect(
@@ -185,6 +185,15 @@ describe("a built-in field's settings, opened from its chip", () => {
       within(panel).queryByRole("button", { name: "Change type…" })
     ).toBeNull();
     expect(within(panel).queryByRole("button", { name: /^Rename/ })).toBeNull();
+    // And on the other sections: Display's switches and a new condition.
+    await user.click(within(panel).getByRole("tab", { name: "Display" }));
+    expect(
+      within(panel).getByRole("switch", { name: "Hidden" })
+    ).toBeDisabled();
+    await user.click(within(panel).getByRole("tab", { name: "Conditions" }));
+    expect(
+      within(panel).getByRole("button", { name: /Add condition/ })
+    ).toBeDisabled();
 
     await user.click(within(panel).getByRole("tab", { name: "Advanced" }));
     const unique = within(panel).getByRole("switch", { name: "Unique" });
@@ -239,7 +248,7 @@ describe("a built-in field's settings, opened from its chip", () => {
     const user = userEvent.setup();
     render(<Harness kind="single" />);
     await user.click(
-      screen.getByRole("button", { name: "Open settings for title" })
+      screen.getByRole("button", { name: /^Open settings for title\b/ })
     );
     // General first, where it opens: nothing there changes.
     const panel = screen.getByRole("dialog");

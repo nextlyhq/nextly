@@ -279,7 +279,7 @@ function builtInUniqueChangeable(
 ): boolean {
   return (
     reason?.kind === "built-in" &&
-    choosesBuiltInUnique(kind === "field-group" ? "fieldGroup" : kind, field)
+    choosesBuiltInUnique(nameSurfaceOf(kind), field)
   );
 }
 
