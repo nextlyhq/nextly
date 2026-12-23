@@ -39,8 +39,11 @@ import { NextlyError } from "../errors/nextly-error";
 import { getCachedNextly } from "../init";
 
 import { readJsonBody } from "./read-json-body";
-import { respondData, respondMutation } from "./response-shapes";
-import { siteSwitchChangeDeps } from "./site-switch-change-deps";
+import { respondData } from "./response-shapes";
+import {
+  respondSwitchChange,
+  siteSwitchChangeDeps,
+} from "./site-switch-change-deps";
 import { withErrorHandler } from "./with-error-handler";
 import { nextlyValidationFromZod } from "./zod-to-nextly-error";
 
@@ -132,7 +135,7 @@ export const updateSystemAlertEmails = withErrorHandler(
     if (!parsed.success) throw nextlyValidationFromZod(parsed.error);
 
     await getCachedNextly();
-    const { changed, state } = await changeSystemAlertEmails(
+    const result = await changeSystemAlertEmails(
       // One transaction for the setting and its activity row.
       siteSwitchChangeDeps(recordAlertEmailsChange),
       {
@@ -141,12 +144,11 @@ export const updateSystemAlertEmails = withErrorHandler(
         env: process.env,
       }
     );
-    const word = parsed.data.enabled ? "on" : "off";
-    return respondMutation(
-      changed
-        ? `System alert emails turned ${word}.`
-        : `System alert emails are already ${word}.`,
-      state
+    // Worded as every stored switch's change is answered.
+    return respondSwitchChange(
+      { name: "System alert emails", verb: "are" },
+      parsed.data.enabled,
+      result
     );
   }
 );

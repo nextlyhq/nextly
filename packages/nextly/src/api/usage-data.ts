@@ -52,7 +52,10 @@ import { getCachedNextly } from "../init";
 import { readJsonBody } from "./read-json-body";
 import { respondData, respondMutation } from "./response-shapes";
 import { signedInPersonWith } from "./signed-in-person";
-import { siteSwitchChangeDeps } from "./site-switch-change-deps";
+import {
+  respondSwitchChange,
+  siteSwitchChangeDeps,
+} from "./site-switch-change-deps";
 import { withErrorHandler } from "./with-error-handler";
 import { nextlyValidationFromZod } from "./zod-to-nextly-error";
 
@@ -113,7 +116,7 @@ export const updateUsageData = withErrorHandler(async (req: Request) => {
   if (!parsed.success) throw nextlyValidationFromZod(parsed.error);
 
   await getCachedNextly();
-  const { changed, state } = await changeUsageSwitch(
+  const result = await changeUsageSwitch(
     // One transaction for the switch and its activity row, so the row commits
     // with the change and one that cannot be written undoes it, run again by
     // the adapter when it loses a deadlock.
@@ -124,10 +127,11 @@ export const updateUsageData = withErrorHandler(async (req: Request) => {
       env: process.env,
     }
   );
-  const word = parsed.data.enabled ? "on" : "off";
-  return respondMutation(
-    changed ? `Usage data turned ${word}.` : `Usage data is already ${word}.`,
-    state
+  // Worded as every stored switch's change is answered.
+  return respondSwitchChange(
+    { name: "Usage data", verb: "is" },
+    parsed.data.enabled,
+    result
   );
 });
 
