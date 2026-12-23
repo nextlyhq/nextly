@@ -66,7 +66,7 @@ export interface SeedBuilderCollectionOptions {
   /**
    * Languages: translatable fields leave the main table for a
    * `<table>_locales` companion, and every other field is shared by every
-   * language. Collections only.
+   * language.
    */
   localized?: boolean;
   /**
@@ -194,11 +194,13 @@ function companionCreateSql(
     tableName: string;
     fields: FieldDefinition[];
     opts: SeedBuilderCollectionOptions;
+    /** Which kind of entity the companion belongs to: a collection unless named. */
+    kind?: "collection" | "single";
   }
 ): string {
   const spec = deriveCompanionSpec({
     slug: args.slug,
-    kind: "collection",
+    kind: args.kind ?? "collection",
     dbName: args.tableName,
     fields: args.fields,
     dialect: adapter.getCapabilities().dialect,
@@ -239,9 +241,23 @@ export async function seedBuilderSingle(
     {
       isSingle: true,
       hasStatus: opts.status === true,
+      localized: opts.localized === true,
     }
   );
   await executeStatements(adapter, migrationSQL);
+  // A translated Single keeps its translatable values in a companion, as a collection does.
+  if (opts.localized === true) {
+    await executeStatements(
+      adapter,
+      companionCreateSql(adapter, {
+        slug,
+        tableName,
+        fields: userFields,
+        opts,
+        kind: "single",
+      })
+    );
+  }
 
   const registry = new SingleRegistryService(adapter, silentLogger);
   await registry.registerSingle({
@@ -251,6 +267,7 @@ export async function seedBuilderSingle(
     fields: userFields as unknown as FieldConfig[],
     source: "ui",
     status: opts.status === true,
+    ...(opts.localized === true ? { localized: true } : {}),
     // Versioning as the registry stores it once resolved, where the seed names one: a Single
     // keeps working drafts only where its drafts are on.
     ...(opts.versions === undefined ? {} : { versions: opts.versions }),
@@ -261,7 +278,7 @@ export async function seedBuilderSingle(
     tableName,
     userFields,
     adapter.getCapabilities().dialect,
-    { status: opts.status === true }
+    { status: opts.status === true, localized: opts.localized === true }
   );
   registerRuntimeTable(adapter, tableName, table);
 

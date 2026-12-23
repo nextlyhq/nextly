@@ -7631,8 +7631,12 @@ export class CollectionMutationService extends BaseService {
   private async sharedEditWhileLive(
     tx: TransactionContext,
     args: SharedSaveJudged & {
-      /** The language the write takes from published to another status; absent where none. */
-      takesDown?: { locale: string };
+      /**
+       * What the write takes from published to another status: one language, or every language
+       * where it moves them all at once (`EVERY_LOCALE`); absent where it takes none down. The
+       * languages still live afterwards are those it leaves.
+       */
+      takesDown?: { locale: string } | { everyLanguage: true };
       /**
        * Where the write names a status other than published, the key of the language's pending
        * change it folds into the live row: kept whole, that change holds the language's shared
@@ -7646,6 +7650,8 @@ export class CollectionMutationService extends BaseService {
     }
     // Asked first: it is cheap, and a document live in no language other than the one taken down
     // shows the shared value nowhere.
+    // A write taking every language down leaves none live to show the value.
+    if (args.takesDown && "everyLanguage" in args.takesDown) return "none";
     const live = args.takesDown
       ? await this.isDocumentAlreadyPublic(
           tx,
@@ -20139,15 +20145,25 @@ export class CollectionMutationService extends BaseService {
               liveRow: preUpdateRow as Record<string, unknown> | undefined,
               locale: localizedUpdate?.writeLocale ?? params.locale ?? null,
             }));
-          // The written language, where this save takes it from published to another status.
-          const takesLanguageDown =
-            languageWritten !== undefined &&
-            (keepsOwnStatus ? committedLocaleStatus : lockedMainRowStatus) ===
-              "published" &&
+          // What this save takes from published to another status: every language where it
+          // moves them all at once (`EVERY_LOCALE`), as the sweep below does in this transaction,
+          // otherwise the written language where that one is live.
+          const takesLanguageDown:
+            | { locale: string }
+            | { everyLanguage: true }
+            | undefined =
+            sweepAllLocales &&
             typeof languageStatusWritten === "string" &&
             languageStatusWritten !== "published"
-              ? { locale: languageWritten }
-              : undefined;
+              ? { everyLanguage: true }
+              : languageWritten !== undefined &&
+                  (keepsOwnStatus
+                    ? committedLocaleStatus
+                    : lockedMainRowStatus) === "published" &&
+                  typeof languageStatusWritten === "string" &&
+                  languageStatusWritten !== "published"
+                ? { locale: languageWritten }
+                : undefined;
           const sharedEdit = await this.sharedEditWhileLive(tx, {
             collection,
             collectionName: params.collectionName,
