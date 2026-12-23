@@ -487,16 +487,26 @@ describe("what a message tells the user to type", () => {
           )
         ),
     ];
+    // Another tool's flags a message names on purpose, each with the command it belongs to, so
+    // the advice stays exact rather than paraphrased. A flag joins only with the command it is
+    // typed in; a nextly flag of the same name would still have to be defined.
+    const otherToolsFlags = new Map([["--cached", "git rm --cached"]]);
     const unknown = new Set<string>();
     for (const each of texts) {
       // Another tool's command, quoted whole, is that tool's to define: the install a message
       // names (`pnpm add -D --save-exact …`) or a git step (`git rm --cached <file>`).
       const text = each.replace(/`(?:git|npm|pnpm|yarn|bun) [^`]*`/g, "");
       // A whole flag only: `tsc --noEmit` is another tool's, and not a nextly flag cut short.
-      for (const [flag] of text.matchAll(
+      for (const match of text.matchAll(
         /(?<![\w-])--[a-z][a-z-]*[a-z](?![\w-])/g
       )) {
-        if (!flags.has(flag)) unknown.add(flag);
+        const [flag] = match;
+        if (flags.has(flag)) continue;
+        const command = otherToolsFlags.get(flag);
+        // Allowed only where the text spells that command out, as typed.
+        const before = text.slice(0, (match.index ?? 0) + flag.length);
+        if (command !== undefined && before.endsWith(command)) continue;
+        unknown.add(flag);
       }
       for (const match of text.matchAll(
         /\bnextly ([a-z][a-z0-9:-]*)(?: ([a-z][a-z0-9-]*))?/g
