@@ -1046,6 +1046,27 @@ export interface AuthConfig {
   loginPlugins?: readonly string[];
 
   /**
+   * @experimental Plugins allowed to issue AI-app passes, by name.
+   *
+   * A plugin that declares `capabilities.auth.aiAppPasses` opens a door for
+   * AI apps with `ctx.auth.aiAppPasses`: each pass it begins lets an AI app
+   * act for the person who connects it, with that person's roles. Declaring
+   * it is not enough: the app lists the plugin here too, and an enabled
+   * plugin that declares it without being listed refuses the boot, naming
+   * the line to add.
+   *
+   * Not a sandbox, as for `loginPlugins`: the listing keeps the grant in the
+   * app's code review, so a plugin update cannot add it quietly.
+   *
+   * @default []
+   * @example
+   * ```ts
+   * auth: { aiAppPassPlugins: ["@nextlyhq/plugin-mcp"] }
+   * ```
+   */
+  aiAppPassPlugins?: readonly string[];
+
+  /**
    * Your own password hasher, for every account password: creating an
    * account, setting, changing and resetting one, an invite, the first
    * password, and every sign-in. Without one, core hashes with bcrypt.
@@ -1088,6 +1109,12 @@ export interface SanitizedAuthConfig {
    * sanitization always fills it, defaulting to `[]`.
    */
   loginPlugins?: readonly string[];
+  /**
+   * @experimental Plugins allowed to issue AI-app passes
+   * (`auth.aiAppPassPlugins`). Optional here so a consumer's existing `auth`
+   * object stays assignable; sanitization always fills it, defaulting to `[]`.
+   */
+  aiAppPassPlugins?: readonly string[];
   /** The app's password hasher (`auth.passwordHasher`), when it brings one. */
   passwordHasher?: PasswordHasher;
 }
@@ -1100,6 +1127,7 @@ export const DEFAULT_AUTH_CONFIG: SanitizedAuthConfig = {
   allowRegistration: false,
   minPasswordLength: 8,
   loginPlugins: [],
+  aiAppPassPlugins: [],
 };
 
 // ============================================================
@@ -1970,6 +1998,10 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
       // the app's login grants from here, and plugin code that could add a
       // name to this list would grant itself on the next read.
       loginPlugins: Object.freeze([...(config.auth?.loginPlugins ?? [])]),
+      // The AI-app pass listing, copied and frozen for the same reason.
+      aiAppPassPlugins: Object.freeze([
+        ...(config.auth?.aiAppPassPlugins ?? []),
+      ]),
       // Passed through as given: its contract is asserted where the services
       // register it, the one place every start path meets.
       ...(config.auth?.passwordHasher

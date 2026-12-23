@@ -229,6 +229,9 @@ const READS = [
   "jobs",
   "jobs get",
   "jobs list",
+  // Changes nothing of its own: it serves tools, and each call one makes is a run of its own,
+  // planned and checked by the run path, which is where a dry run belongs.
+  "mcp",
   "media",
   "media get",
   "media list",

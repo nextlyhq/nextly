@@ -20,8 +20,12 @@ never on the roles of whoever minted it. An agent is bounded by the key you give
 ## Installation
 
 ```bash
-npm install @nextlyhq/plugin-mcp
+npm install @nextlyhq/plugin-mcp @nextlyhq/plugin-sdk
 ```
+
+The endpoint needs `@nextlyhq/plugin-sdk`, an optional peer dependency a new Nextly project does
+not have, so it is installed beside the plugin. A coding tool on your own machine uses the same
+package without the SDK or this config: see [`nextly mcp`](/docs/cli/mcp).
 
 ```ts
 import { mcpPlugin } from "@nextlyhq/plugin-mcp";
