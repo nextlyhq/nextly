@@ -240,10 +240,35 @@ describe("JobFailureSummary", () => {
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent("A background task is stuck");
     expect(notice).toHaveTextContent(
-      "releases:drain keeps failing. Nextly tries it again on a slow schedule and won’t email again unless the error changes. Last error: connect ECONNREFUSED 10.0.0.4:5432 Use Retry now on its row to try it straight away."
+      "releases:drain keeps failing. Nextly tries it again on a slow schedule and won’t email again unless the error changes or a Retry now fails. Last error: connect ECONNREFUSED 10.0.0.4:5432 Use Retry now on its row to try it straight away."
     );
     // Never the words for a failure for good, which are false of it.
     expect(notice).not.toHaveTextContent(/will not be retried/);
+  });
+
+  it("counts Stuck jobs as a lower bound when the window was cut short", () => {
+    // The server had more rows than the read asked for: the count is at
+    // least this many, and the notice must not present it as the total.
+    const stuckJob = (id: string, slug: string) =>
+      job({
+        id,
+        slug,
+        status: "stuck",
+        state: "pending",
+        stuckSince: "2026-09-02T11:00:00.000Z",
+      });
+    useJobs.mockReturnValue(
+      holding(
+        [stuckJob("j1", "releases:drain"), stuckJob("j2", "webhooks:drain")],
+        true
+      )
+    );
+    render(<JobFailureSummary />);
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent(/At least 2 background tasks are stuck/);
+    expect(notice).toHaveTextContent(
+      /Counted among the most recent jobs loaded; more may be stuck\./
+    );
   });
 
   it("shows a failure and a Stuck job as two notices", () => {

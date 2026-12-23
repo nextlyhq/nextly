@@ -118,6 +118,10 @@ function memoryStore(
       }
       return input.outcome;
     },
+    forgetReport: async ({ id, fingerprint }) => {
+      const r = find(id);
+      if (r.alertedFingerprint === fingerprint) r.alertedFingerprint = null;
+    },
   };
 }
 
@@ -321,6 +325,53 @@ describe("a sweep that runs out of attempts", () => {
       expect.objectContaining({ id: "j1", reported: true }),
       [{ subjectId: "work:x", occurrence: "j1@earlier" }]
     );
+  });
+
+  it("takes back the record of a report the alert could not record, so the next failure reports it", async () => {
+    const job = row();
+    const store = memoryStore([job]);
+    const { registry } = failingSweep();
+    const { alerts, failed } = alertsSpy();
+    // The notices write fails once (logged inside the alert), as it does
+    // while the database is briefly unreachable.
+    vi.mocked(alerts.failed).mockImplementationOnce(async (stuck, error) => {
+      failed.push({ job: stuck, error });
+      return false;
+    });
+    await passes(store, registry, alerts, START, 5, 5 * MINUTE);
+    expect(failed).toHaveLength(1);
+    expect(job.stuckSince).not.toBeNull();
+    expect(job.alertedFingerprint).toBeNull();
+
+    // The hourly try fails the same way: reported now, rather than passing
+    // as already told.
+    await pass(store, registry, alerts, new Date(START.getTime() + 2 * HOUR));
+    expect(failed).toHaveLength(2);
+    expect(job.alertedFingerprint).not.toBeNull();
+  });
+
+  it("stays Stuck, and reports, when a try after Retry now fails with attempts to spare", async () => {
+    // Stuck on its first attempt (an unrecoverable error), then a person's
+    // Retry now: due at once, with nothing on record as reported.
+    const job = row({
+      attemptCount: 1,
+      stuckSince: START,
+      nextAttemptAt: null,
+      lastError: "UnrecoverableJobError",
+      errorFingerprint: "aaaaaaaaaaaaaaaa",
+      alertedFingerprint: null,
+      alertedAt: START,
+    });
+    const store = memoryStore([job]);
+    const { registry } = failingSweep();
+    const { alerts, failed } = alertsSpy();
+    const at = new Date(START.getTime() + 10 * MINUTE);
+    await pass(store, registry, alerts, at);
+    // Not back to the ordinary back-off with nothing said: still Stuck, on
+    // its slow schedule, and the failure the person asked for is reported.
+    expect(store.finalized.map(f => f.outcome)).toEqual(["stuck"]);
+    expect(failed).toHaveLength(1);
+    expect(job.nextAttemptAt).toEqual(new Date(at.getTime() + HOUR));
   });
 
   it("goes straight to Stuck on an unrecoverable error, rather than ending", async () => {

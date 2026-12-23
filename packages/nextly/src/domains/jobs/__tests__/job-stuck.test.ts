@@ -56,6 +56,16 @@ describe("jobErrorFingerprint", () => {
     );
   });
 
+  it("is the same for two long quoted values, past the length an alert shows", () => {
+    // An alert shows at most 200 characters of the line. Cut there first, the
+    // closing quote is lost, the value is no longer a quoted value, and each
+    // different value would read as a new error.
+    const long = (fill: string) => `Failed to sync "${fill.repeat(220)}"`;
+    expect(jobErrorFingerprint(SLUG, "Error", long("a"))).toBe(
+      jobErrorFingerprint(SLUG, "Error", long("b"))
+    );
+  });
+
   it("takes credentials out before hashing, so two passwords read as one error", () => {
     expect(
       jobErrorFingerprint(

@@ -150,10 +150,10 @@ describe("the one line Cancel asks with", () => {
       "email:send is running now. That attempt finishes; if it fails, it isn’t tried again."
     );
     expect(cancelLine(job(), NOW)).toBe(
-      "It won’t run again, and its alert closes. It stays in the list until it’s cleaned up after 7 days."
+      "It won’t run again, and its alert closes. It stays in the list until finished jobs are cleaned up, after 7 days unless this installation keeps them for a different time."
     );
     expect(cancelLine(job({ status: "stuck" }), NOW)).toBe(
-      "email:send keeps failing and is tried on a slow schedule. Discarded, it won’t run again and its alert closes. It stays in the list until it’s cleaned up after 7 days."
+      "email:send keeps failing and is tried on a slow schedule. Discarded, it won’t run again and its alert closes. It stays in the list until finished jobs are cleaned up, after 7 days unless this installation keeps them for a different time."
     );
   });
 

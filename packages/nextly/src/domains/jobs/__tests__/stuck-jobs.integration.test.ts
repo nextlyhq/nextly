@@ -31,11 +31,16 @@ import {
 import { NOTICES_TABLE } from "../../../schemas/notices/table-name";
 import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
 import { JOB_FAILED_NOTICE, jobOfOccurrence } from "../job-failed-notice";
-import { installedJobPersonActionDeps, retryJob } from "../job-person-actions";
+import {
+  cancelJob,
+  installedJobPersonActionDeps,
+  retryJob,
+} from "../job-person-actions";
 import { JobRegistry, defineJob } from "../job-registry";
 import { JobsRepository, type JobRow } from "../jobs-repository";
 import { JOBS_TABLE } from "../jobs-table";
 import { runJobsPass, runSweepNow, sweepDedupeKey } from "../jobs-runner";
+import { UnrecoverableJobError } from "../unrecoverable-job-error";
 
 const START = new Date("2026-03-01T00:00:00.000Z");
 const MINUTE = 60 * 1000;
@@ -151,6 +156,35 @@ async function makeStuck(
   const stuck = await onlyRow(t);
   expect(stuck.stuckSince).not.toBeNull();
   return stuck;
+}
+
+/** One job's row by its id. */
+async function rowOf(t: TestNextly, id: string): Promise<JobRow> {
+  const [found] = await t.adapter.select<JobRow>(JOBS_TABLE, {
+    where: { and: [{ column: "id", op: "=", value: id }] },
+  });
+  expect(found).toBeDefined();
+  return found as JobRow;
+}
+
+/**
+ * A one-off job of `slug`, which no instance knows, made Stuck: deferred
+ * once, then found unknown again ten minutes on. Its id.
+ */
+async function stuckUnknownJob(t: TestNextly, slug: string): Promise<string> {
+  const { id } = await new JobsRepository(t.adapter).enqueue({
+    slug,
+    input: null,
+    runAt: null,
+    runAsUserId: null,
+    dedupeKey: null,
+    now: START,
+  });
+  const empty = new JobRegistry();
+  await passAt(t, empty, START);
+  await passAt(t, empty, new Date(START.getTime() + 10 * MINUTE));
+  expect((await rowOf(t, id)).stuckSince).not.toBeNull();
+  return id;
 }
 
 describe.each(getConfiguredTestDialects())(
@@ -348,6 +382,117 @@ describe.each(getConfiguredTestDialects())(
         })
       ).toBe(true);
       expect((await onlyRow(t)).nextAttemptAt).toBeNull();
+    });
+
+    it("lets no runner whose lease lapsed put the hourly try back after Retry now", async () => {
+      const t = await boot(dialect);
+      const stuck = await makeStuck(t, { error: "Not found." });
+      const repository = new JobsRepository(t.adapter);
+      const due = new Date(START.getTime() + 90 * MINUTE);
+      expect(
+        await repository.claim(stuck.id, "runner-1", due, 30_000)
+      ).not.toBeNull();
+      // Its handler stalls past the lease, and a person asks for Retry now.
+      const lapsed = new Date(due.getTime() + 60_000);
+      expect(
+        await repository.makeStuckDueNow({
+          id: stuck.id,
+          personActions: "[]",
+          readPersonActions: null,
+          now: lapsed,
+        })
+      ).toBe(true);
+
+      // The stalled attempt finishes late, still Stuck: its write no longer
+      // lands, so the try the person asked for stays due now.
+      const late = await repository.finalizeOutcome({
+        id: stuck.id,
+        runnerId: "runner-1",
+        outcome: "stuck",
+        nextAttemptAt: new Date(lapsed.getTime() + HOUR),
+        lastError: "Not found.",
+        now: new Date(lapsed.getTime() + 1_000),
+        stuckSince: stuck.stuckSince ?? START,
+      });
+      expect(late).toBeNull();
+      expect((await onlyRow(t)).nextAttemptAt).toBeNull();
+    });
+
+    it("forgets a report the alert could not record only while it is the one on record", async () => {
+      const t = await boot(dialect);
+      const stuck = await makeStuck(t, { error: "Not found." });
+      expect(stuck.alertedFingerprint).not.toBeNull();
+      const repository = new JobsRepository(t.adapter);
+
+      // Another fingerprint: a newer decision is on record, and stays.
+      await repository.forgetReport({
+        id: stuck.id,
+        fingerprint: "ffffffffffffffff",
+      });
+      expect((await onlyRow(t)).alertedFingerprint).toBe(
+        stuck.alertedFingerprint
+      );
+
+      await repository.forgetReport({
+        id: stuck.id,
+        fingerprint: stuck.alertedFingerprint ?? "",
+      });
+      expect((await onlyRow(t)).alertedFingerprint).toBeNull();
+    });
+
+    it("leaves a discarded Stuck job out of the Stuck jobs a list read adds", async () => {
+      const t = await boot(dialect);
+      const id = await stuckUnknownJob(t, "test:gone");
+      const repository = new JobsRepository(t.adapter);
+      const attention = () =>
+        repository
+          .listRecent({ limit: 10, states: ["failed"], stuck: "also" })
+          .then(rows => rows.map(row => row.id));
+      // The control: while Stuck, the read that finds everything needing
+      // attention finds it.
+      expect(await attention()).toContain(id);
+
+      await cancelJob(
+        {
+          ...installedJobPersonActionDeps(),
+          now: () => new Date(START.getTime() + 11 * MINUTE),
+        },
+        { id, caller: null, actor: undefined }
+      );
+      expect((await rowOf(t, id)).state).toBe("cancelled");
+      expect(await attention()).not.toContain(id);
+    });
+
+    it("starts a job whose type came back and then failed for good afresh when retried, not Stuck", async () => {
+      const t = await boot(dialect);
+      const id = await stuckUnknownJob(t, "test:back");
+      // Its job type is deployed again, and its handler finds the work gone.
+      const back = new JobRegistry();
+      back.register(
+        defineJob({
+          slug: "test:back",
+          handler: async (_input: null) => {
+            throw new UnrecoverableJobError("SOURCE_DELETED");
+          },
+        })
+      );
+      await passAt(t, back, new Date(START.getTime() + 20 * MINUTE));
+      expect((await rowOf(t, id)).state).toBe("failed");
+
+      await retryJob(
+        {
+          ...installedJobPersonActionDeps(),
+          now: () => new Date(START.getTime() + 21 * MINUTE),
+        },
+        { id, caller: null, actor: undefined }
+      );
+      expect(await rowOf(t, id)).toMatchObject({
+        state: "pending",
+        attemptCount: 0,
+        stuckSince: null,
+        alertedFingerprint: null,
+        alertedAt: null,
+      });
     });
 
     it("is cleared by a success, which closes its alert, and the next pass queues a fresh sweep", async () => {

@@ -168,6 +168,19 @@ describe("a job type's retry policy", () => {
     expect(define({ keepTryingEveryMs: 5 * 60_000 })).not.toThrow();
   });
 
+  it("checks the base and the cap as they apply, the defaults included", () => {
+    const define = (retry: Record<string, unknown>) => () =>
+      defineJob({ slug: "a", handler: noop, retry });
+    // A cap under the default 30 s base, and a base over the default one-hour
+    // cap: each set alone, so the other is the default it would run with.
+    expect(define({ capMs: 1_000 })).toThrow(/retry\.capMs/);
+    expect(define({ baseMs: 2 * HOUR })).toThrow(/retry\.baseMs/);
+    // The controls: a long base with a cap to match, and a cap at the default
+    // base, are accepted.
+    expect(define({ baseMs: 2 * HOUR, capMs: 3 * HOUR })).not.toThrow();
+    expect(define({ capMs: 30_000 })).not.toThrow();
+  });
+
   it("asks the registry whether a schedule runs the job", () => {
     const registry = new JobRegistry();
     registry.register(defineJob({ slug: "plugin:report", handler: noop }));

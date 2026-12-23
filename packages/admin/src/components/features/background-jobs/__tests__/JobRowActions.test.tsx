@@ -254,7 +254,7 @@ describe("a job row's Retry and Cancel", () => {
       name: "Discard this job?",
     });
     expect(dialog).toHaveAccessibleDescription(
-      "It won’t run again, and its alert closes. It stays in the list until it’s cleaned up after 7 days."
+      "It won’t run again, and its alert closes. It stays in the list until finished jobs are cleaned up, after 7 days unless this installation keeps them for a different time."
     );
     expect(fetcher).not.toHaveBeenCalled();
     await user.click(

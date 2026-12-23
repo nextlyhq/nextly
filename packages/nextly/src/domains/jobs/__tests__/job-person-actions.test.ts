@@ -310,6 +310,28 @@ describe("Retry now, on a Stuck job", () => {
     expect(updateCount).toHaveBeenCalled();
   });
 
+  it("refuses Retry now of a Stuck job whose run-as person is gone or deactivated, writing nothing", async () => {
+    // The runner would refuse to run it as either, so Retry now would only
+    // charge an attempt and end the job failed without its handler running.
+    const gone = stuck({ runAsUserId: "u-gone" });
+    await expect(retryJob(gone.deps, call)).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicData: { reason: "run-as-missing" },
+    });
+    expect(gone.updateCount).not.toHaveBeenCalled();
+
+    const inactive = stuck({ runAsUserId: "u-off" });
+    inactive.deps.runAs = {
+      findUser: async id => ({ id, isActive: false }),
+      listRoleSlugs: async () => [],
+    };
+    await expect(retryJob(inactive.deps, call)).rejects.toMatchObject({
+      code: "CONFLICT",
+      publicData: { reason: "run-as-inactive" },
+    });
+    expect(inactive.updateCount).not.toHaveBeenCalled();
+  });
+
   it("refuses a sweep that is not Stuck, as before (the control)", async () => {
     const { deps, updateCount } = stuck({ stuckSince: null, state: "failed" });
     await expect(retryJob(deps, call)).rejects.toMatchObject({

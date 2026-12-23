@@ -49,7 +49,10 @@ describe("job status presentation", () => {
     expect(stuck.label).toBe("Stuck");
     expect(stuck.variant).toBe("destructive");
     expect(stuck.hint).toMatch(/keeps trying it/);
-    expect(stuck.hint).toMatch(/won’t email again unless the error changes/);
+    // Automatic tries only: a person's Retry now that fails is told again.
+    expect(stuck.hint).toMatch(
+      /won’t email again unless the error changes or a Retry now fails/
+    );
   });
 
   it("shows an unfamiliar status verbatim rather than nothing", () => {
