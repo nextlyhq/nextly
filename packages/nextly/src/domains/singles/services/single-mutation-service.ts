@@ -1912,7 +1912,7 @@ export class SingleMutationService extends BaseService {
     const pending = snapshotRecord(stored.snapshot);
     // Each container's shape read with the components it places, as a save splits it.
     const refs = await withComponentShapes(
-      companion.localizedFields ?? [],
+      companion.localizedFields,
       tx.getDrizzle()
     );
     const did = await resetSharedValuesInto(tx, this.versionCapture, {
