@@ -152,6 +152,17 @@ export async function checkResultPlace(
     target.id
   );
   if (entry === null) throw targetNotFound(task, target.collection);
+  if (run.task.resultGoesTo === "draft") {
+    const drafts = run.request.drafts;
+    if (drafts === undefined) {
+      throw noPlace(task, "this Nextly gave the run no way to write a draft");
+    }
+    // First, so the version the writer pins (and saves the draft against)
+    // is read no later than what the model is sent: a save that lands
+    // between the two reads fails the draft as stale rather than being
+    // written over.
+    await drafts.check();
+  }
   // The target as the caller could edit it, read here, before anything is
   // sent or paid for, from the same editor's view a review reads: what the
   // run's model is sent, and for a suggestion, the baseline it is kept
@@ -161,16 +172,6 @@ export async function checkResultPlace(
     entry: view,
     baseline: contentHashOf(view[target.field]),
   });
-  if (run.task.resultGoesTo === "draft") {
-    const drafts = run.request.drafts;
-    if (drafts === undefined) {
-      throw noPlace(task, "this Nextly gave the run no way to write a draft");
-    }
-    // The writer keeps the version its check reads, and saves the draft
-    // against it: a save another writer makes while the model answers fails
-    // the draft as stale rather than being written over.
-    await drafts.check();
-  }
 }
 
 /** What made a run's result, as its suggestion or version's origin stores it. */
