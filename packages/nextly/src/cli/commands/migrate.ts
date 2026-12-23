@@ -35,6 +35,8 @@
 import { splitSqlStatements } from "../../domains/schema/migrate/split-sql";
 import { installRegistryResolver } from "../utils/registry-resolver";
 
+import { historyRefusalOf } from "./migrate/app-history";
+
 export type { MigrateCommandOptions } from "./migrate/options";
 
 export { runMigrate, provisionUserFieldTables } from "./migrate/run";
@@ -89,6 +91,24 @@ export { installRegistryResolver };
  * import it from here.
  */
 export { splitSqlStatements };
+
+/**
+ * The refusal `check` (one of the app history checks) makes, as a dry run
+ * reports it: its message, or undefined when the history holds. Any other
+ * error travels.
+ */
+export async function historyRefusalIn(
+  check: () => Promise<void>
+): Promise<string | undefined> {
+  try {
+    await check();
+    return undefined;
+  } catch (error) {
+    const refusal = historyRefusalOf(error);
+    if (refusal === undefined) throw error;
+    return refusal;
+  }
+}
 
 // F11: dropped local generateUUID() in favor of node:crypto's randomUUID,
 // which is what the rest of the codebase uses (matches schema/migration-journal
