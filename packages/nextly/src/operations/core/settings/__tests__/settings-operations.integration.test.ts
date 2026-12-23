@@ -73,7 +73,7 @@ describe.each(getConfiguredTestDialects())("site settings (%s)", dialect => {
     const one = await runLocal(
       site,
       "settings.get",
-      { key: "applicationName" },
+      { key: ["applicationName"] },
       site.ada
     );
     expect(one.result).toEqual({ settings: { applicationName: "QA site" } });

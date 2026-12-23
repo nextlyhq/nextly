@@ -59,8 +59,12 @@ const READS: OperationEffects = {
 
 const GET_INPUT = z
   .object({
-    /** One setting; every setting a person may set where none is named. */
-    key: SETTING_KEY.optional(),
+    /**
+     * The settings to read, as the words after the command: one, several, or
+     * none for every setting a person may set. A list, so the command line
+     * may leave it out (`nextly settings get`).
+     */
+    key: z.array(SETTING_KEY).optional(),
   })
   .strict();
 
@@ -100,7 +104,7 @@ const settingsGetOperation = defineOperation({
   positional: ["key"],
   aliases: [],
   summary: "Show the site's settings, or one of them",
-  description: `Reads the site's settings as the settings screen shows them: ${SETTABLE_SETTINGS.join(", ")}. Name one to read just that one. A setting never set reads as null. Reads only; needs read-settings.`,
+  description: `Reads the site's settings as the settings screen shows them: ${SETTABLE_SETTINGS.join(", ")}. Name one or more to read just those. A setting never set reads as null. Reads only; needs read-settings.`,
   input: GET_INPUT,
   output: GET_OUTPUT,
   level: "read",
@@ -111,16 +115,19 @@ const settingsGetOperation = defineOperation({
   long: false,
   examples: [
     { summary: "Every setting", input: {} },
-    { summary: "The site's name", input: { key: "applicationName" } },
+    { summary: "The site's name", input: { key: ["applicationName"] } },
   ],
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
   run: async (context, input) => {
     const all = await siteNextly(context, "settings.get").settings.get();
+    const named = input.key ?? [];
     return {
       settings:
-        input.key === undefined ? { ...all } : { [input.key]: all[input.key] },
+        named.length === 0
+          ? { ...all }
+          : Object.fromEntries(named.map(key => [key, all[key]])),
     };
   },
   text: result =>
