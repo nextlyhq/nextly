@@ -6,7 +6,7 @@
  * @module components/features/entries/shared-changes/useSharedChangesNote
  */
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import { toast } from "@admin/components/ui";
 import { reloadDocument } from "@admin/hooks/useSharedFieldsRecovery";
@@ -23,7 +23,10 @@ import {
   sharedDiscardOfferOf,
   type SharedDiscardOffer,
 } from "./shared-changes-copy";
-import type { SharedChangesNoteProps } from "./SharedChangesNote";
+import type {
+  SharedChangesConfirmProps,
+  SharedChangesNoteProps,
+} from "./SharedChangesNote";
 
 function useDiscardSharedChanges(args: {
   /** The document; null while it has no id yet, when there is nothing to discard. */
@@ -82,11 +85,14 @@ function useDiscardSharedChanges(args: {
 }
 
 /**
- * What an editor's status line shows about the shared changes of the language
- * it edits: where they wait, as the editor's read says, and their discard,
- * offered to an author who may make it, on a document they hold. A discard
- * starts the form again from the read that follows it, so unsaved edits are
- * saved or dropped first. One answer for the entry and the Single forms.
+ * What an editor shows about the shared changes of the language it edits: the
+ * status line's note, where they wait as the editor's read says, and their
+ * discard, offered to an author who may make it, on a document they hold; and
+ * the discard's confirmation, which the form mounts where its other dialogs
+ * are, so a publish refused over these changes reaches it whatever the page
+ * draws. A discard starts the form again from the read that follows it, so
+ * unsaved work is saved or dropped first. One answer for the entry and the
+ * Single forms.
  */
 export function useSharedChangesNote(args: {
   /** The document as the editor read it. */
@@ -95,30 +101,57 @@ export function useSharedChangesNote(args: {
   language: string | undefined;
   /** Whether the author may change the document now. */
   mayDiscard: boolean;
-  /** Whether the form holds edits not yet saved. */
+  /** Whether the form holds work not yet saved, its own fields' or not. */
   unsaved: boolean;
   discard: Parameters<typeof useDiscardSharedChanges>[0];
-  /** See `SharedChangesNoteProps.askedToConfirm`. */
+  /**
+   * Requests for the confirmation from elsewhere, such as a publish refused
+   * over these changes: each new number opens it, where the discard is offered.
+   */
   asked?: number;
   /** Told what the note offers, and told again when that changes. */
   onOffer?: (offer: SharedDiscardOffer | undefined) => void;
-}): Omit<SharedChangesNoteProps, "className"> {
+}): {
+  note: Omit<SharedChangesNoteProps, "className">;
+  confirm: SharedChangesConfirmProps;
+} {
   const onDiscard = useDiscardSharedChanges(args.discard);
   const kept = sharedChangesKeptOf(args.document);
-  const { onOffer, mayDiscard, unsaved } = args;
+  const { onOffer, mayDiscard, unsaved, asked } = args;
   const pending = kept !== null;
   // The note and the publish dialog offer the same thing, from one judgement.
   const offer = sharedDiscardOfferOf({ pending, mayDiscard, unsaved });
+  const offered = offer?.offered === true;
   useEffect(() => {
     if (onOffer === undefined) return undefined;
     onOffer(sharedDiscardOfferOf({ pending, mayDiscard, unsaved }));
     return () => onOffer(undefined);
   }, [onOffer, pending, mayDiscard, unsaved]);
+
+  const [confirming, setConfirming] = useState(false);
+  // Opened by a request from elsewhere only where the note's action is
+  // offered, and only by a new request: the action becoming available opens
+  // nothing.
+  const handled = useRef(asked ?? 0);
+  useEffect(() => {
+    const request = asked ?? 0;
+    if (request === handled.current) return;
+    handled.current = request;
+    if (offered) setConfirming(true);
+  }, [asked, offered]);
+
   return {
-    kept,
-    language: args.language ?? "this language",
-    onDiscard: offer === undefined ? undefined : onDiscard,
-    unavailable: offer?.offered === false ? offer.reason : undefined,
-    askedToConfirm: args.asked,
+    note: {
+      kept,
+      onAsk: offer === undefined ? undefined : () => setConfirming(true),
+      unavailable: offer?.offered === false ? offer.reason : undefined,
+    },
+    confirm: {
+      kept,
+      language: args.language ?? "this language",
+      open: confirming && offered,
+      onOpenChange: setConfirming,
+      onDiscard,
+    },
   };
 }

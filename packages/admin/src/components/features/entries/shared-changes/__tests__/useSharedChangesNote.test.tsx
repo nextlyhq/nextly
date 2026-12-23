@@ -1,15 +1,25 @@
 /**
  * The form tells the publish dialog what its status line offers for the
  * language's shared changes, so the dialog never offers a discard the form
- * cannot open: the discard itself, why it waits, or nothing.
+ * cannot open: the discard itself, why it waits, or nothing. And the
+ * confirmation opens from the note's action, or from a request the dialog
+ * makes, with or without the note drawn.
  */
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vitest";
 
-import { createTestQueryClient, renderHook } from "@admin/__tests__/utils";
+import userEvent from "@testing-library/user-event";
+
+import {
+  createTestQueryClient,
+  render,
+  renderHook,
+  screen,
+} from "@admin/__tests__/utils";
 
 import { SAVE_FIRST, type SharedDiscardOffer } from "../shared-changes-copy";
+import { SharedChangesConfirm, SharedChangesNote } from "../SharedChangesNote";
 import { useSharedChangesNote } from "../useSharedChangesNote";
 
 /** What the form knows that decides the offer. */
@@ -36,6 +46,31 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
+const DISCARD = {
+  scope: { kind: "collection", slug: "posts", entryId: "1" },
+  queryKey: ["posts", "1"],
+  version: () => undefined,
+  fields: [],
+} as const;
+
+/** The two parts as a form mounts them: the note where it may be drawn, the confirmation always. */
+function Editor(props: NoteState & { asked?: number; noteDrawn?: boolean }) {
+  const { note, confirm } = useSharedChangesNote({
+    document: props.document,
+    language: "French",
+    mayDiscard: props.mayDiscard,
+    unsaved: props.unsaved,
+    asked: props.asked,
+    discard: DISCARD,
+  });
+  return (
+    <>
+      {props.noteDrawn === false ? null : <SharedChangesNote {...note} />}
+      <SharedChangesConfirm {...confirm} />
+    </>
+  );
+}
+
 function renderNote(onOffer: OnOffer) {
   return renderHook(
     (state: NoteState) =>
@@ -43,12 +78,7 @@ function renderNote(onOffer: OnOffer) {
         ...state,
         language: "French",
         onOffer,
-        discard: {
-          scope: { kind: "collection", slug: "posts", entryId: "1" },
-          queryKey: ["posts", "1"],
-          version: () => undefined,
-          fields: [],
-        },
+        discard: DISCARD,
       }),
     {
       wrapper,
@@ -62,19 +92,19 @@ describe("what the form tells the publish dialog", () => {
     const onOffer = vi.fn<OnOffer>();
     const { result, rerender, unmount } = renderNote(onOffer);
     expect(onOffer).toHaveBeenLastCalledWith({ offered: true });
-    expect(result.current.onDiscard).toBeDefined();
+    expect(result.current.note.onAsk).toBeDefined();
 
     rerender({ document: PENDING, mayDiscard: true, unsaved: true });
     expect(onOffer).toHaveBeenLastCalledWith({
       offered: false,
       reason: SAVE_FIRST,
     });
-    expect(result.current.unavailable).toBe(SAVE_FIRST);
+    expect(result.current.note.unavailable).toBe(SAVE_FIRST);
 
     // An author who may not save: the note offers no action, nor the dialog.
     rerender({ document: PENDING, mayDiscard: false, unsaved: false });
     expect(onOffer).toHaveBeenLastCalledWith(undefined);
-    expect(result.current.onDiscard).toBeUndefined();
+    expect(result.current.note.onAsk).toBeUndefined();
 
     rerender({ document: PENDING, mayDiscard: true, unsaved: false });
     expect(onOffer).toHaveBeenLastCalledWith({ offered: true });
@@ -88,5 +118,33 @@ describe("what the form tells the publish dialog", () => {
     const { rerender } = renderNote(onOffer);
     rerender({ document: { id: "1" }, mayDiscard: true, unsaved: false });
     expect(onOffer).toHaveBeenLastCalledWith(undefined);
+  });
+});
+
+describe("the confirmation the form mounts", () => {
+  it("opens from the note's action", async () => {
+    const user = userEvent.setup();
+    render(<Editor {...OFFERED} />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await user.click(
+      screen.getByRole("button", { name: "Discard shared changes" })
+    );
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "Discard shared changes in French?"
+    );
+  });
+
+  it("opens on a request from the publish dialog with no note drawn, only where the discard is offered", () => {
+    const { rerender } = render(<Editor {...OFFERED} noteDrawn={false} />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    // Held by unsaved work: the request opens nothing, and nothing later.
+    rerender(<Editor {...OFFERED} unsaved noteDrawn={false} asked={1} />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    rerender(<Editor {...OFFERED} noteDrawn={false} asked={1} />);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    rerender(<Editor {...OFFERED} noteDrawn={false} asked={2} />);
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "Discard shared changes in French?"
+    );
   });
 });

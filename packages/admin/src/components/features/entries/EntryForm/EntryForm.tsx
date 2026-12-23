@@ -94,7 +94,10 @@ import { ReviewStatusLine } from "../review/ReviewStatusLine";
 import { StepRefusalNote } from "../review/StepRefusalNote";
 import { useEditorReview } from "../review/useEditorReview";
 import type { SharedDiscardOffer } from "../shared-changes/shared-changes-copy";
-import { SharedChangesNote } from "../shared-changes/SharedChangesNote";
+import {
+  SharedChangesConfirm,
+  SharedChangesNote,
+} from "../shared-changes/SharedChangesNote";
 import { useSharedChangesNote } from "../shared-changes/useSharedChangesNote";
 import { TranslationPanes } from "../TranslationMode/TranslationPanes";
 import { useTranslationSource } from "../TranslationMode/useTranslationSource";
@@ -1043,31 +1046,6 @@ export function EntryForm({
   );
   const canSave =
     !removedFromCode && (mode === "create" ? canCreate : canUpdateUnnamed);
-  // The shared changes this language's pending change holds, as the editor's
-  // read says, and their discard: put back, then the entry read again. The
-  // discard changes the entry, so it is held as the editor's other writes are,
-  // a past version on screen included.
-  const sharedChangesNote = useSharedChangesNote({
-    asked: discardSharedChangesAsked,
-    onOffer: onSharedDiscardOffer,
-    document: mode === "edit" ? entry : null,
-    language: editingLanguage,
-    mayDiscard: canSave && !editsHeld && !lock.readOnly,
-    unsaved: isDirty,
-    discard: {
-      scope: entry?.id
-        ? {
-            kind: "collection",
-            slug: collection.name,
-            entryId: String(entry.id),
-          }
-        : null,
-      locale,
-      queryKey: entryKeys.detail(collection.name, String(entry?.id ?? "")),
-      version: versionStartedFrom,
-      fields: allFields,
-    },
-  });
   // A refused publish's recovery changes the content, so it is held exactly
   // as the content's own saves are.
   writesHeldNow.current = editsHeld;
@@ -1161,6 +1139,33 @@ export function EntryForm({
   // The page builder's own store included, which the form's values do not
   // hold: what someone else's change is judged against.
   lock.now.hasUnsavedWork = hasUnsavedWork;
+
+  // The shared changes this language's pending change holds, as the editor's
+  // read says, and their discard: put back, then the entry read again. The
+  // discard changes the entry, so it is held as the editor's other writes are,
+  // a past version on screen included. Unsaved work is the form's and its
+  // fields' own (the page builder's store), as the guard judges it.
+  const sharedChangesNote = useSharedChangesNote({
+    asked: discardSharedChangesAsked,
+    onOffer: onSharedDiscardOffer,
+    document: mode === "edit" ? entry : null,
+    language: editingLanguage,
+    mayDiscard: canSave && !editsHeld && !lock.readOnly,
+    unsaved: hasUnsavedWork,
+    discard: {
+      scope: entry?.id
+        ? {
+            kind: "collection",
+            slug: collection.name,
+            entryId: String(entry.id),
+          }
+        : null,
+      locale,
+      queryKey: entryKeys.detail(collection.name, String(entry?.id ?? "")),
+      version: versionStartedFrom,
+      fields: allFields,
+    },
+  });
 
   const autosave = useDocumentAutosave({
     scope: autosaveScope,
@@ -1750,7 +1755,7 @@ export function EntryForm({
             className={DOCUMENT_COLUMN_INSET}
           />
           <SharedChangesNote
-            {...sharedChangesNote}
+            {...sharedChangesNote.note}
             className={DOCUMENT_COLUMN_INSET}
           />
           {savedEntryId === "" ? null : (
@@ -2189,6 +2194,10 @@ above). */}
         </EntryLocaleProvider>
         {conflictDialog}
         {review.dialog}
+        {/* Beside the other dialogs rather than with the note: a document view
+            mounts the field column only once its Details is shown, and a
+            publish refused over shared changes opens this from anywhere. */}
+        <SharedChangesConfirm {...sharedChangesNote.confirm} />
       </UnsavedWorkProvider>
     </UnsavedChangesGuard>
   );

@@ -3,40 +3,38 @@ import { describe, expect, it, vi } from "vitest";
 
 import { render, screen, waitFor } from "@admin/__tests__/utils";
 
-import { SharedChangesNote } from "../SharedChangesNote";
+import { SharedChangesConfirm, SharedChangesNote } from "../SharedChangesNote";
 
 describe("the shared-changes note", () => {
   it("draws nothing while the language's change holds no shared changes", () => {
     const { container } = render(
-      <SharedChangesNote kept={null} language="French" onDiscard={vi.fn()} />
+      <SharedChangesNote kept={null} onAsk={vi.fn()} />
     );
     expect(container).toBeEmptyDOMElement();
   });
 
-  it("says the shared changes wait, and offers their discard", () => {
-    render(
-      <SharedChangesNote kept="by-part" language="French" onDiscard={vi.fn()} />
-    );
+  it("says the shared changes wait, and asks for the confirmation from its action", async () => {
+    const user = userEvent.setup();
+    const onAsk = vi.fn();
+    render(<SharedChangesNote kept="by-part" onAsk={onAsk} />);
     expect(screen.getByRole("note")).toHaveTextContent(
       "Shared changes wait for a publish that includes Shared."
     );
-    expect(
+    await user.click(
       screen.getByRole("button", { name: "Discard shared changes" })
-    ).toBeInTheDocument();
+    );
+    expect(onAsk).toHaveBeenCalledTimes(1);
   });
 
   it("offers no discard to an author who may not make one, and says why it waits when unsaved edits hold it", () => {
-    const { rerender } = render(
-      <SharedChangesNote kept="whole" language="French" />
-    );
+    const { rerender } = render(<SharedChangesNote kept="whole" />);
     expect(screen.getByRole("note")).toBeInTheDocument();
     expect(screen.queryByRole("button")).toBeNull();
 
     rerender(
       <SharedChangesNote
         kept="whole"
-        language="French"
-        onDiscard={vi.fn()}
+        onAsk={vi.fn()}
         unavailable="Save or discard your unsaved changes first."
       />
     );
@@ -45,7 +43,9 @@ describe("the shared-changes note", () => {
       "Save or discard your unsaved changes first."
     );
   });
+});
 
+describe("the shared-changes confirmation", () => {
   it.each([
     [
       "whole",
@@ -56,19 +56,19 @@ describe("the shared-changes note", () => {
       "Discards the shared changes you can edit, including ones saved from other languages.",
     ],
   ] as const)(
-    "asks first, saying what a discard does when kept %s, and closes once it is done",
+    "says what a discard does when kept %s, discards only when confirmed, and closes once it is done",
     async (kept, promise) => {
       const user = userEvent.setup();
       const onDiscard = vi.fn().mockResolvedValue(undefined);
+      const onOpenChange = vi.fn();
       render(
-        <SharedChangesNote
+        <SharedChangesConfirm
           kept={kept}
           language="French"
+          open
+          onOpenChange={onOpenChange}
           onDiscard={onDiscard}
         />
-      );
-      await user.click(
-        screen.getByRole("button", { name: "Discard shared changes" })
       );
       const dialog = screen.getByRole("alertdialog");
       expect(dialog).toHaveTextContent("Discard shared changes in French?");
@@ -79,58 +79,30 @@ describe("the shared-changes note", () => {
         screen.getByRole("button", { name: "Discard shared changes" })
       );
       expect(onDiscard).toHaveBeenCalledTimes(1);
-      await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+      await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     }
   );
 
-  it("keeps the confirmation open when the discard fails, so it can be tried again", async () => {
+  it("stays open when the discard fails, so it can be tried again", async () => {
     const user = userEvent.setup();
     const onDiscard = vi.fn().mockRejectedValue(new Error("refused"));
+    const onOpenChange = vi.fn();
     render(
-      <SharedChangesNote
+      <SharedChangesConfirm
         kept="by-part"
         language="French"
+        open
+        onOpenChange={onOpenChange}
         onDiscard={onDiscard}
       />
     );
     await user.click(
       screen.getByRole("button", { name: "Discard shared changes" })
     );
-    await user.click(
-      screen.getByRole("button", { name: "Discard shared changes" })
-    );
     await waitFor(() => expect(onDiscard).toHaveBeenCalledTimes(1));
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(onOpenChange).not.toHaveBeenCalled();
     expect(
       screen.getByRole("button", { name: "Discard shared changes" })
     ).toBeEnabled();
-  });
-
-  it("opens the confirmation on a request from elsewhere, only where the action is offered", () => {
-    const { rerender } = render(
-      <SharedChangesNote kept="by-part" language="French" onDiscard={vi.fn()} />
-    );
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    rerender(
-      <SharedChangesNote
-        kept="by-part"
-        language="French"
-        onDiscard={vi.fn()}
-        unavailable="Save or discard your unsaved changes first."
-        askedToConfirm={1}
-      />
-    );
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    rerender(
-      <SharedChangesNote
-        kept="by-part"
-        language="French"
-        onDiscard={vi.fn()}
-        askedToConfirm={2}
-      />
-    );
-    expect(screen.getByRole("alertdialog")).toHaveTextContent(
-      "Discard shared changes in French?"
-    );
   });
 });

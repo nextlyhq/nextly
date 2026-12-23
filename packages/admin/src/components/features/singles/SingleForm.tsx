@@ -137,7 +137,10 @@ import { ReviewStatusLine } from "@admin/components/features/entries/review/Revi
 import { StepRefusalNote } from "@admin/components/features/entries/review/StepRefusalNote";
 import { useEditorReview } from "@admin/components/features/entries/review/useEditorReview";
 import type { SharedDiscardOffer } from "@admin/components/features/entries/shared-changes/shared-changes-copy";
-import { SharedChangesNote } from "@admin/components/features/entries/shared-changes/SharedChangesNote";
+import {
+  SharedChangesConfirm,
+  SharedChangesNote,
+} from "@admin/components/features/entries/shared-changes/SharedChangesNote";
 import { useSharedChangesNote } from "@admin/components/features/entries/shared-changes/useSharedChangesNote";
 import { TranslationPanes } from "@admin/components/features/entries/TranslationMode/TranslationPanes";
 import { useTranslationSource } from "@admin/components/features/entries/TranslationMode/useTranslationSource";
@@ -2146,7 +2149,7 @@ export function SingleForm({
             className={DOCUMENT_COLUMN_INSET}
           />
           <SharedChangesNote
-            {...sharedChangesNote}
+            {...sharedChangesNote.note}
             className={DOCUMENT_COLUMN_INSET}
           />
           <ReviewChanges
@@ -2521,6 +2524,10 @@ export function SingleForm({
           onSaveAnyway={saveAnyway}
         />
         {review.dialog}
+        {/* Beside the other dialogs rather than with the note: a document view
+            mounts the field column only once its Details is shown, and a
+            publish refused over shared changes opens this from anywhere. */}
+        <SharedChangesConfirm {...sharedChangesNote.confirm} />
       </UnsavedWorkProvider>
     </UnsavedChangesGuard>
   );
