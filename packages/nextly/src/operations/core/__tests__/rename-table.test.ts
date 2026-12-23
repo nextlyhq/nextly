@@ -57,6 +57,22 @@ const RENAME_TABLE: readonly {
     becomes: "api-keys request",
     operation: "api-keys.request",
   },
+  // New with the operation list: a site's email, settings and activity, each
+  // its own name with no older one to answer to.
+  ...["email test", "email templates list"].map(words => ({
+    today: words,
+    becomes: words,
+    operation: words === "email test" ? "email.test" : "email.templates.list",
+  })),
+  ...["settings", "activity"].flatMap(namespace =>
+    (namespace === "settings" ? ["get", "set"] : ["list", "export"]).map(
+      verb => ({
+        today: `${namespace} ${verb}`,
+        becomes: `${namespace} ${verb}`,
+        operation: `${namespace}.${verb}`,
+      })
+    )
+  ),
   // New with the list, so its name today is the name it keeps.
   {
     today: "plugins search",

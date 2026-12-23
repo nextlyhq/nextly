@@ -252,7 +252,9 @@ describe("a site's command door", () => {
     expect(served.scope).toEqual({ kind: "site" });
     // Core's background-run commands are served on a site too, so a run started there can be
     // followed, stopped and resumed through the same door; and the caller's own approval
-    // requests, which only a site keeps, are read and taken back there.
+    // requests, which only a site keeps, are read and taken back there. A site's email,
+    // settings and activity are read there too; an activity export, which writes a file on the
+    // machine that runs it, is not.
     expect(
       served.commands.map(entry => entry.kind === "operation" && entry.id)
     ).toEqual([
@@ -264,6 +266,11 @@ describe("a site's command door", () => {
       "approvals.get",
       "approvals.reject",
       "api-keys.request",
+      "email.test",
+      "email.templates.list",
+      "settings.get",
+      "settings.set",
+      "activity.list",
       "pages.export",
       "pages.import",
       "pages.schedule",
