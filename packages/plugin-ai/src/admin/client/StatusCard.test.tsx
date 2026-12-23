@@ -16,7 +16,7 @@ import {
   waitFor,
 } from "@testing-library/react";
 import { useState } from "react";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   orderedChecks,
@@ -88,7 +88,41 @@ const FAILED = [
   check({}),
 ];
 
+// The day is read from the clock: the tests' report was made "today".
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: AT });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 describe("what the status says", () => {
+  it("says a report kept from an earlier day is from that day, not today", () => {
+    vi.setSystemTime(new Date(2026, 10, 21, 9, 0));
+    expect(statusWords(FACTS, { checks: PASSED, at: AT }, nameOf).meta).toBe(
+      "2 providers · 4 of 5 roles have a model · tested on 20 November at 10:02"
+    );
+    expect(testSummary({ checks: PASSED, at: AT })).toBe(
+      "Test my key, 20 November at 10:02: 2 passed · 1 not tested · under $0.01 estimated"
+    );
+  });
+
+  it("gives a failure's own reason where the key isn't what failed", () => {
+    const vision = [
+      check({
+        role: "vision",
+        result: "failed",
+        code: "AI_VISION_UNSUPPORTED",
+        message: "This model can’t read images. Choose one that can.",
+        ms: null,
+        costMicroUsd: null,
+      }),
+    ];
+    expect(statusWords(FACTS, { checks: vision, at: AT }, nameOf).meta).toBe(
+      "This model can’t read images. Choose one that can."
+    );
+  });
+
   it("says AI is set up and not tested yet, with how many providers and roles", () => {
     expect(statusWords(FACTS, null, nameOf)).toEqual({
       tone: "quiet",
@@ -248,6 +282,43 @@ describe("Test my key", () => {
         .getByRole("button", { name: "Show results" })
         .getAttribute("aria-expanded")
     ).toBe("false");
+  });
+
+  it("publishes no report the settings changed under, checked as it is published", async () => {
+    render(
+      <Harness
+        runTest={() =>
+          Promise.resolve({ checks: PASSED, stillCurrent: () => false })
+        }
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Test my key" }));
+    // Shown under the button and announced alike.
+    expect(
+      await screen.findAllByText(
+        "The settings changed while the test ran. Press Test my key again."
+      )
+    ).toHaveLength(2);
+    expect(
+      screen.queryByRole("heading", { name: "AI is set up and working" })
+    ).toBeNull();
+  });
+
+  it("clears the announcement as each test starts, so a second like result is announced again", async () => {
+    let finish: (outcome: KeyTestOutcome) => void = () => {};
+    const runTest = vi.fn(
+      () => new Promise<KeyTestOutcome>(resolve => (finish = resolve))
+    );
+    render(<Harness runTest={runTest} />);
+    fireEvent.click(screen.getByRole("button", { name: "Test my key" }));
+    await act(async () => finish({ checks: PASSED }));
+    await waitFor(() =>
+      expect(screen.getByRole("status").textContent).toBe(
+        "2 checks passed. 1 not tested."
+      )
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Test my key" }));
+    expect(screen.getByRole("status").textContent).toBe("");
   });
 
   it("opens the results when a check failed, each line with its hidden word, message, code and what to do", async () => {

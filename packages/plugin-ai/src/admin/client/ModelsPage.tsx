@@ -282,8 +282,10 @@ function useModelsWrites(
         // settings again so its role loses Untested. Not `after`, which would
         // clear the report this test just made.
         refetch();
-        if (revision.current !== began) return { discarded: true };
-        return { checks: answer?.report.checks ?? [] };
+        return {
+          checks: answer?.report.checks ?? [],
+          stillCurrent: () => revision.current === began,
+        };
       } catch (error) {
         return { refused: refusalOf(error) };
       }

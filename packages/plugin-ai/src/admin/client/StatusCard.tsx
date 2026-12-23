@@ -25,10 +25,16 @@ const STALE_TEST =
 
 /** What Test my key came to: the checks it ran, or why it was refused. */
 export type KeyTestOutcome =
-  | { readonly checks: readonly AIKeyTestCheck[] }
-  | { readonly refused: string }
-  /** The settings changed while it ran: what it tested is gone. */
-  | { readonly discarded: true };
+  | {
+      readonly checks: readonly AIKeyTestCheck[];
+      /**
+       * Whether the settings it tested are still the settings, asked as the
+       * report is published: a save between the answer and the publish
+       * leaves it stale.
+       */
+      readonly stillCurrent?: () => boolean;
+    }
+  | { readonly refused: string };
 
 /** A finished test: its lines, and when it ended. */
 export interface FinishedTest {
@@ -69,6 +75,29 @@ function clock(at: Date): string {
   return at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 }
 
+/**
+ * The day a test ran, as the card says it: `today`, or `20 November` for a
+ * report kept on a page left open past midnight.
+ */
+function testDay(at: Date): string {
+  return at.toDateString() === new Date().toDateString()
+    ? "today"
+    : at.toLocaleDateString("en-GB", { day: "numeric", month: "long" });
+}
+
+/** When a test ran, after "tested": `today at 10:02`, `on 20 November at 10:02`. */
+function testedWhen(at: Date): string {
+  const day = testDay(at);
+  return `${day === "today" ? day : `on ${day}`} at ${clock(at)}`;
+}
+
+/** The codes a check fails with when the key is what's wrong. */
+const KEY_FAULTS: ReadonlySet<string> = new Set([
+  "AI_KEY_REFUSED",
+  "AI_KEY_MISSING",
+  "AI_KEY_UNREADABLE",
+]);
+
 /** "1 check", "2 checks". */
 function checks(n: number): string {
   return `${count(n)} check${n === 1 ? "" : "s"}`;
@@ -96,7 +125,11 @@ export function statusWords(
     return {
       tone: "problem",
       title: `AI isn’t working: ${checks(failures)} failed`,
-      meta: `Tasks that use ${nameOf(failedLine.provider)} are refused until its key works.`,
+      // The key is named only where it's what failed; any other failure
+      // (a model that can't read images, a provider down) says its own reason.
+      meta: KEY_FAULTS.has(failedLine.code ?? "")
+        ? `Tasks that use ${nameOf(failedLine.provider)} are refused until its key works.`
+        : failedLine.message,
     };
   }
   if (facts.unreadable !== null) {
@@ -119,7 +152,7 @@ export function statusWords(
     return {
       tone: "ok",
       title: "AI is set up and working",
-      meta: `${summary} · tested today at ${clock(test.at)}`,
+      meta: `${summary} · tested ${testedWhen(test.at)}`,
     };
   }
   if (test !== null) {
@@ -289,7 +322,7 @@ export function testSummary(test: FinishedTest): string {
             ? "under $0.01 estimated"
             : `${usd(t.costMicroUsd)} estimated`,
         ];
-  return `Test my key, today at ${clock(test.at)}: ${parts.join(" · ")}`;
+  return `Test my key, ${testDay(test.at)} at ${clock(test.at)}: ${parts.join(" · ")}`;
 }
 
 /** What is said aloud when a test ends. */
@@ -388,13 +421,17 @@ function useKeyTest(
     if (running) return;
     setRunning(true);
     setAside(null);
+    // Cleared as each test starts, so a result worded as the last one is
+    // still announced when it comes.
+    setSaid("");
     const outcome = await runTest();
     setRunning(false);
     if ("refused" in outcome) {
       setAside({ kind: "refused", text: outcome.refused });
       return;
     }
-    if ("discarded" in outcome) {
+    // Checked in the same step as the publish below, with no wait between.
+    if (outcome.stillCurrent?.() === false) {
       setAside({ kind: "stale" });
       setSaid(STALE_TEST);
       return;
