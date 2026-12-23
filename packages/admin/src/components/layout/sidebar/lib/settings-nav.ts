@@ -20,6 +20,7 @@ import {
   ListTodo,
   Mail,
   Package,
+  Send,
   Server,
   Settings,
   ShieldAlert,
@@ -54,7 +55,13 @@ export type SettingsNavGate =
    * Shown to every signed-in reader: a page a plugin hosts in Settings that
    * names no `requiredPermission`, which its route does not guard either.
    */
-  | { kind: "signedIn" };
+  | { kind: "signedIn" }
+  /**
+   * Shown to the site's owners (super admins) alone, whatever else a reader
+   * holds: for a page whose route refuses everyone else, as the routes behind
+   * the plugin emails page do. The route says the same with `superAdminOnly`.
+   */
+  | { kind: "superAdmin" };
 
 export interface SettingsNavItem {
   id: string;
@@ -123,6 +130,15 @@ export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
         // hub's landing route admits: it moves a reader who may not see
         // Messages on to a tab they may see.
         gate: { kind: "anyOf", permissions: EMAIL_HUB_PERMISSIONS },
+      },
+      {
+        id: "plugin-emails",
+        label: "Plugin emails",
+        icon: Send,
+        href: ROUTES.SETTINGS_PLUGIN_EMAILS,
+        // The emails go to owners alone, so owners alone choose: its route
+        // and the server's both refuse anyone else.
+        gate: { kind: "superAdmin" },
       },
       {
         id: "environments",
@@ -229,6 +245,8 @@ export interface SettingsNavAccess {
   hasPermission: (permission: string) => boolean;
   canAccessApiKeys: boolean;
   canAccessWebhooks: boolean;
+  /** Whether the reader is one of the site's owners (a super admin). */
+  isSuperAdmin: boolean;
 }
 
 /** Whether one destination is shown to the current reader. */
@@ -247,6 +265,8 @@ export function isSettingsNavItemVisible(
         : access.canAccessWebhooks;
     case "signedIn":
       return true;
+    case "superAdmin":
+      return access.isSuperAdmin;
   }
 }
 
@@ -340,6 +360,9 @@ function gateSlugs(gate: SettingsNavGate): readonly string[] {
     case "capability":
       return gate.capability === "apiKeys" ? API_KEY_SLUGS : WEBHOOK_SLUGS;
     case "signedIn":
+    // No grant reaches an owners-only page: an owner holds every grant, so it
+    // adds nothing to what reaches the panel.
+    case "superAdmin":
       return [];
   }
 }

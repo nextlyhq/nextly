@@ -22,6 +22,7 @@ export const CORE_SETTINGS_SEGMENTS: readonly string[] = [
   "environments",
   "languages",
   "permissions",
+  "plugin-emails",
   "webhooks",
   "workflows",
 ];
