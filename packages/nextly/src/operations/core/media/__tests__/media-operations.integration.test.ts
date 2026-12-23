@@ -112,14 +112,22 @@ function codeOf(outcome: OperationRunOutcome): string | undefined {
  * every media permission, and Vi, a viewer who may only read media; core's operations; and a
  * folder, "Menus".
  */
-async function install(dialect: TestDialect, site: { fileSize?: string } = {}) {
+async function install(
+  dialect: TestDialect,
+  site: { fileSize?: string; additionalMimeTypes?: string[] } = {}
+) {
   const store = scratchFolder("nextly-media-ops-store-");
   t = await createTestNextly({
     dialect,
-    // The site's own upload limit, where a test sets one.
-    ...(site.fileSize === undefined
-      ? {}
-      : { security: { limits: { fileSize: site.fileSize } } }),
+    // The site's own upload limit and extra allowed types, where a test sets them.
+    security: {
+      ...(site.fileSize === undefined
+        ? {}
+        : { limits: { fileSize: site.fileSize } }),
+      ...(site.additionalMimeTypes === undefined
+        ? {}
+        : { uploads: { additionalMimeTypes: site.additionalMimeTypes } }),
+    },
     storagePlugins: [
       localStorage({
         basePath: store,
@@ -142,6 +150,13 @@ async function install(dialect: TestDialect, site: { fileSize?: string } = {}) {
   );
   await account(n, "vi", "Vi", minute(2));
   await giveRole(n, "vi", await role(n, "media-viewer", [["read", "media"]]));
+  // A person who may delete media and nothing else, not even read it.
+  await account(n, "rm", "Rae", minute(4));
+  await giveRole(
+    n,
+    "rm",
+    await role(n, "media-remover", [["delete", "media"]])
+  );
   await account(n, "up", "Uma", minute(3));
   await giveRole(
     n,
@@ -167,6 +182,7 @@ async function install(dialect: TestDialect, site: { fileSize?: string } = {}) {
     ed: localCaller(adapter, gateOf("ed", "Ed"), config),
     vi: localCaller(adapter, gateOf("vi", "Vi"), config),
     up: localCaller(adapter, gateOf("up", "Uma"), config),
+    rm: localCaller(adapter, gateOf("rm", "Rae"), config),
   };
 }
 
@@ -207,6 +223,21 @@ async function stored(
   return file.id;
 }
 
+/**
+ * Gives `ids` upload times one second apart, the first oldest, so the library's newest-first
+ * order is the reverse of `ids` on every dialect: MySQL keeps whole seconds, so items uploaded
+ * within one second would otherwise share their time and their order be left to the database.
+ */
+async function uploadedInOrder(n: TestNextly, ids: readonly string[]) {
+  for (const [at, id] of ids.entries()) {
+    await n.adapter.update(
+      "media",
+      { uploaded_at: new Date(Date.UTC(2026, 0, 1, 0, 0, at)) },
+      { and: [{ column: "id", op: "=", value: id }] }
+    );
+  }
+}
+
 /** How many media items the site holds, read as trusted test code. */
 async function mediaCount(n: TestNextly): Promise<number> {
   return (await n.nextly.media.find({ limit: 1 })).meta.total;
@@ -236,6 +267,7 @@ describe.each(getConfiguredTestDialects())(
         await stored(n, "d.pdf"),
       ];
       const inFolder = await stored(n, "menu.pdf", folderId);
+      await uploadedInOrder(n, [...inRoot, inFolder]);
 
       const seen: string[] = [];
       let after: string | undefined;
@@ -257,15 +289,16 @@ describe.each(getConfiguredTestDialects())(
       // Three pages of two: the cursor moved on each time, so no item is listed twice and none is
       // missed.
       expect(pages).toBe(3);
-      expect([...seen].sort()).toEqual([...inRoot, inFolder].sort());
+      // Newest first across the page boundaries, each item once.
+      expect(seen).toEqual([inFolder, ...[...inRoot].reverse()]);
 
       const folder = await local(list, "media.list", { folder: folderId }, ed);
       expect((folder.result as Listed).items.map(item => item.id)).toEqual([
         inFolder,
       ]);
       const root = await local(list, "media.list", { folder: "root" }, ed);
-      expect((root.result as Listed).items.map(item => item.id).sort()).toEqual(
-        [...inRoot].sort()
+      expect((root.result as Listed).items.map(item => item.id)).toEqual(
+        [...inRoot].reverse()
       );
     });
 
@@ -489,6 +522,57 @@ describe.each(getConfiguredTestDialects())(
           },
         })
       ).toMatchObject({ status: "done" });
+    });
+
+    it("plans and makes a delete for a person who may delete media but not read it", async () => {
+      const { n, list, rm } = await install(dialect);
+      const id = await stored(n, "unseen.pdf");
+
+      const planned = await local(list, "media.delete", { id }, rm, {
+        dryRun: true,
+      });
+      // Named by its id alone: the person may not read the item.
+      expect(planned).toMatchObject({
+        status: "planned",
+        plan: { level: "critical", target: { id } },
+      });
+      expect(await n.nextly.media.findByID({ id })).toMatchObject({ id });
+
+      const outcome = await local(list, "media.delete", { id }, rm);
+      expect(outcome).toMatchObject({
+        status: "done",
+        result: { id, originalFilename: null },
+      });
+      expect(
+        await n.nextly.media.findByID({ id, disableErrors: true })
+      ).toBeNull();
+    });
+
+    it("uploads a format the site allows beyond the defaults when its type is stated", async () => {
+      const { n, list, ed } = await install(dialect, {
+        additionalMimeTypes: ["text/csv"],
+      });
+      const path = fileOnDisk(
+        "prices.csv",
+        Buffer.from("item,price\nsoup,4\n")
+      );
+
+      // The control: the name alone says no type the site accepts.
+      const unnamed = await local(list, "media.upload", { file: path }, ed);
+      expect(unnamed).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(await mediaCount(n)).toBe(0);
+
+      const outcome = await local(
+        list,
+        "media.upload",
+        { file: path, mimeType: "text/csv" },
+        ed
+      );
+      expect(outcome).toMatchObject({
+        status: "done",
+        result: { originalFilename: "prices.csv", mimeType: "text/csv" },
+      });
+      expect(await mediaCount(n)).toBe(1);
     });
 
     it("refuses a viewer's delete, naming the permission, with the item kept", async () => {

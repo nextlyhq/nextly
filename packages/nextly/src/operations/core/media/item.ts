@@ -143,6 +143,30 @@ export async function mediaItemById(
   return file;
 }
 
+/** The columns `media list` prints unless `--fields` names others. */
+const LIST_COLUMNS = [
+  "id",
+  "originalFilename",
+  "mimeType",
+  "size",
+  "folderId",
+  "uploadedAt",
+] as const;
+
+/**
+ * The columns `media list` prints for `items`: the default ones, or, where `--fields` narrowed the
+ * items so that a default column is missing, the fields they do carry, in the declared order. Read
+ * from the items themselves, since the text view is handed the result alone.
+ */
+export function listColumns(items: readonly Partial<MediaItem>[]): string[] {
+  const first = items[0];
+  if (first === undefined) return [...LIST_COLUMNS];
+  const narrowed = LIST_COLUMNS.some(column => !(column in first));
+  return narrowed
+    ? MEDIA_FIELDS.filter(field => field in first)
+    : [...LIST_COLUMNS];
+}
+
 /** The lines `get` prints for one item: one field a line, in the declared order. */
 export function itemLines(item: Partial<MediaItem>): string[] {
   return MEDIA_FIELDS.filter(field => field in item).map(field => {

@@ -18,6 +18,7 @@ import { LIST_PAGE_META } from "../list-page";
 
 import {
   itemLines,
+  listColumns,
   MEDIA_FIELDS_INPUT,
   MEDIA_ID,
   MEDIA_ITEM,
@@ -188,7 +189,13 @@ const mediaListOperation = defineOperation({
       more = found.meta.hasNext;
       total = found.meta.total;
       page += 1;
-    } while (input.all === true && more && items.length < MEDIA_LIST_ALL_MOST);
+      // With `--all`, a next page is read only while it fits under the stated most whole, so the
+      // cursor given names the first item not returned, whatever page size a resumed cursor holds.
+    } while (
+      input.all === true &&
+      more &&
+      items.length + size <= MEDIA_LIST_ALL_MOST
+    );
     return {
       items,
       meta: {
@@ -204,14 +211,7 @@ const mediaListOperation = defineOperation({
       ? ["No media."]
       : listText({
           items: result.items,
-          columns: [
-            "id",
-            "originalFilename",
-            "mimeType",
-            "size",
-            "folderId",
-            "uploadedAt",
-          ],
+          columns: listColumns(result.items),
           page: result.meta,
           command: style.again,
           color: style.color,

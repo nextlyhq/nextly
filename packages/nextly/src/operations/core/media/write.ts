@@ -20,6 +20,7 @@ import { basename, resolve } from "node:path";
 
 import { z } from "zod";
 
+import type { MediaFile } from "../../../domains/media/types";
 import { NextlyError } from "../../../errors/nextly-error";
 import { resolveClaimedMimeType } from "../../../services/upload-validation/mime";
 import { resolveUploadPolicy } from "../../../services/upload-validation/upload-policy";
@@ -50,6 +51,16 @@ const UPLOAD_INPUT = z
     caption: z.string().max(5000).optional(),
     /** Tags, separated by commas: `menu, spring`. */
     tags: z.string().max(1000).optional(),
+    /**
+     * The file's type, where its name does not tell it: `text/csv` for a format the site allows
+     * beyond the default ones. Claimed as a browser claims it, and checked by the site as every
+     * upload's type is.
+     */
+    mimeType: z
+      .string()
+      .regex(/^[\w.+-]+\/[\w.+-]+$/, "is not a type such as text/csv")
+      .max(200)
+      .optional(),
   })
   .strict();
 
@@ -62,7 +73,8 @@ const DELETE_INPUT = z.object({ id: MEDIA_ID }).strict();
 
 const DELETE_OUTPUT = z.object({
   id: z.string(),
-  originalFilename: z.string(),
+  /** Its file's name, or null where the person may delete media but not read it. */
+  originalFilename: z.string().nullable(),
 });
 
 /** The most bytes one read of a file can hold: what Node reads into one buffer, 2 GiB less one. */
@@ -253,7 +265,7 @@ const mediaUploadOperation = defineOperation({
       // the file's own bytes, as it checks every upload's.
       const mimeType = resolveClaimedMimeType(
         name,
-        "",
+        input.mimeType ?? "",
         await headOf(handle, size)
       );
       return {
@@ -301,7 +313,7 @@ const mediaUploadOperation = defineOperation({
         file: {
           data,
           name,
-          mimetype: resolveClaimedMimeType(name, "", data),
+          mimetype: resolveClaimedMimeType(name, input.mimeType ?? "", data),
           size: data.length,
         },
         ...(input.alt === undefined ? {} : { altText: input.alt }),
@@ -316,6 +328,23 @@ const mediaUploadOperation = defineOperation({
     `See it in the admin's media library: ${item.adminPath}`,
   ],
 });
+
+/**
+ * The item a delete names, read as the person, or null where they may delete media but not read
+ * it: deleting asks only `delete-media`, as REST's delete does, so a refused read never stops a
+ * delete. Any other answer (no such item among them) is kept.
+ */
+async function readableItem(
+  context: Parameters<typeof mediaItemById>[0],
+  id: string
+): Promise<MediaFile | null> {
+  try {
+    return await mediaItemById(context, id);
+  } catch (error) {
+    if (error instanceof NextlyError && error.code === "FORBIDDEN") return null;
+    throw error;
+  }
+}
 
 const mediaDeleteOperation = defineOperation({
   id: "media.delete",
@@ -346,34 +375,42 @@ const mediaDeleteOperation = defineOperation({
   source: { kind: "core" },
   stability: "experimental",
   plan: async (context, input) => {
-    const file = await mediaItemById(context, input.id);
+    const file = await readableItem(context, input.id);
+    const named =
+      file === null
+        ? `media item ${input.id}`
+        : `${file.originalFilename} (${input.id})`;
     return {
       steps: [
-        `Delete ${file.originalFilename} (${input.id}) and its files in storage, for good: there is no media trash to restore it from.`,
+        `Delete ${named} and its files in storage, for good: there is no media trash to restore it from.`,
       ],
       triggers: [],
-      target: {
-        id: String(file.id),
-        filename: file.filename,
-        size: file.size,
-        updatedAt: mediaItemOf(file).updatedAt,
-      },
+      // As read now; where the person may not read the item, only which item it is.
+      target:
+        file === null
+          ? { id: input.id }
+          : {
+              id: String(file.id),
+              filename: file.filename,
+              size: file.size,
+              updatedAt: mediaItemOf(file).updatedAt,
+            },
       removesForGood: true,
       summary: {
         action: "Delete",
         count: 1,
         unit: MEDIA_UNIT,
-        detail: file.originalFilename,
+        detail: file === null ? input.id : file.originalFilename,
       },
     };
   },
   run: async (context, input) => {
-    const file = await mediaItemById(context, input.id);
+    const file = await readableItem(context, input.id);
     await mediaOf(context).delete({ id: input.id });
-    return { id: input.id, originalFilename: file.originalFilename };
+    return { id: input.id, originalFilename: file?.originalFilename ?? null };
   },
   text: deleted => [
-    `Deleted ${deleted.originalFilename} (${deleted.id}) and its files.`,
+    `Deleted ${deleted.originalFilename === null ? "media item" : deleted.originalFilename} (${deleted.id}) and its files.`,
   ],
 });
 
