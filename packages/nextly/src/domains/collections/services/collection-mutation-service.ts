@@ -543,12 +543,14 @@ import {
 import {
   decideRewriteCopies,
   draftsBehindLive,
+  eachLanguageJudges,
   fieldRewriteEvent,
   moveRewrittenDraftBases,
   refuseRewriteKeptByFieldRules,
+  type RewriteCopiesDecided,
   rewrittenCopies,
   saveRewrittenDraft,
-  type RewriteCopiesDecided,
+  sharedRewriteJudgedIn,
 } from "../../versions/field-rewrite-copies";
 import { languagesHoldingWorkingDrafts } from "../../versions/held-working-drafts";
 import { recordOverwriteIfAsked } from "../../versions/overwrite-record";
@@ -2512,6 +2514,17 @@ interface RewriteInTx {
   staleWrite: StaleWriteHolder;
   grants: () => Promise<CallerGrants>;
   actor: RequestActor;
+  /**
+   * For a rewrite of a shared field of a translated entry, how it is judged while a language other
+   * than the default is live: the person's update and publish told every language, asked before
+   * the transaction (`refusal`, null where they allow it or for the system), and whether the
+   * entry's languages keep a status of their own to read which are live. Absent for a translated
+   * field, or an entry that keeps no translations.
+   */
+  sharedRewrite?: {
+    refusal: CollectionServiceResult<unknown> | null;
+    languagesKeepStatus: boolean;
+  };
 }
 
 /** What an update of an entry is asked with. */
@@ -8038,6 +8051,12 @@ export class CollectionMutationService extends BaseService {
       }
       const denied = await this.rewriteRefusal(params, collection, locale);
       if (denied) return denied;
+      // A shared field's rewrite of a translated entry, judged told every language while another
+      // language is live: asked here, off the transaction's connection.
+      const sharedRewrite =
+        localized && !translated
+          ? await this.sharedRewriteJudgement(params, collection, companion)
+          : undefined;
       // Resolved before the transaction: they take a pooled connection.
       const grants = await this.resolvedGrants(
         params.user,
@@ -8069,6 +8088,7 @@ export class CollectionMutationService extends BaseService {
             staleWrite,
             grants,
             actor,
+            ...(sharedRewrite === undefined ? {} : { sharedRewrite }),
           }),
         undefined,
         loadedRegistryRowOf(collection, { [field.name]: true }, { tries })
@@ -8196,7 +8216,20 @@ export class CollectionMutationService extends BaseService {
       args,
       translatedIn
     );
-    const decided = await this.decideRewriteValues(tx, args, ref, translatedIn);
+    // A shared field's rewrite while another language is live is judged as a publish of the shared
+    // part is; the languages whose field rules judge each copy, or null.
+    const judgedIn = await this.judgeSharedRewriteUnderLock(
+      tx,
+      args,
+      filteredWrites
+    );
+    const decided = await this.decideRewriteValues(
+      tx,
+      args,
+      ref,
+      translatedIn,
+      judgedIn
+    );
     const { liveChanges, drafts } = decided;
     // Whether each language's pending change was already behind the live
     // shared values on a field other than this one, read before the live
@@ -8329,6 +8362,132 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * How a rewrite of a shared field of a translated entry is judged while a language other than the
+   * default is live, read before the transaction: such a rewrite changes what every language shows,
+   * so it is judged as a publish of the shared part is, the person's update and publish told every
+   * language (null where they allow it, or for the system); and whether the entry's languages keep
+   * a status of their own, which says how to read which are live under the row lock.
+   */
+  private async sharedRewriteJudgement(
+    params: RewriteParams,
+    collection: unknown,
+    companion: CompanionSchema | null | undefined
+  ): Promise<NonNullable<RewriteInTx["sharedRewrite"]>> {
+    return {
+      refusal: params.overrideAccess
+        ? null
+        : await withRuleLanguage(
+            writeLanguagesFor(this.localization, EVERY_LOCALE),
+            () => this.rewriteRefusal(params, collection, undefined)
+          ),
+      languagesKeepStatus:
+        companion?.hasStatus === true &&
+        !(await this.companionLacksStatus(params.collectionName)),
+    };
+  }
+
+  /**
+   * A person's update and, where the collection has a publish lifecycle, publish of the entry,
+   * asked on the locked row in the language the rules are told, so a change since the check before
+   * the transaction cannot move the entry out of a rule's filter and still be written. A rule that
+   * answers a filter has it kept in `filteredWrites`, so the row the rewrite leaves is judged
+   * against it before the transaction commits. Nothing for the system.
+   */
+  private async refuseRewriteUnderLock(
+    tx: TransactionContext,
+    args: RewriteInTx,
+    filteredWrites: FilteredTransactionWrite[],
+    locale: string | undefined
+  ): Promise<void> {
+    const { params } = args;
+    if (params.overrideAccess) return;
+    const operations: FilteredWrite[] =
+      (args.collection as { status?: boolean }).status === true
+        ? ["update", "publish"]
+        : ["update"];
+    for (const operation of operations) {
+      const deniedUnderLock = await this.refusalOfWriteInTransaction(
+        tx,
+        {
+          collectionName: params.collectionName,
+          operation,
+          entryId: params.entryId,
+          user: params.user,
+          overrideAccess: false,
+          routeAuthorized: false,
+          authenticatedScope: params.authenticatedScope,
+          executor: tx.getDrizzle(),
+        },
+        filteredWrites,
+        locale
+      );
+      if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
+    }
+  }
+
+  /**
+   * A rewrite of a shared field, judged under the row lock while a language other than the default
+   * shows the live copy as a publish of the shared part is (`sharedRewriteJudgedIn`): the refusal
+   * asked before the transaction, then the person's update and publish again on the locked row,
+   * told every language. Answers the languages whose field rules judge each copy; null for a
+   * translated field's rewrite, or while the default alone shows it.
+   */
+  private async judgeSharedRewriteUnderLock(
+    tx: TransactionContext,
+    args: RewriteInTx,
+    filteredWrites: FilteredTransactionWrite[]
+  ): Promise<readonly string[] | null> {
+    if (args.sharedRewrite === undefined) return null;
+    const judgedIn = sharedRewriteJudgedIn({
+      showing: await this.languagesShowingLiveOn(tx, args),
+      defaultLocale: this.localization?.defaultLocale,
+      refusal: args.sharedRewrite.refusal,
+    });
+    if (judgedIn !== null) {
+      await withRuleLanguage(
+        writeLanguagesFor(this.localization, EVERY_LOCALE),
+        () => this.refuseRewriteUnderLock(tx, args, filteredWrites, undefined)
+      );
+    }
+    return judgedIn;
+  }
+
+  /**
+   * The languages that show the entry live, as `tx` reads it under the rewrite's row lock: each
+   * whose own status is published, and the default where the entry itself is; where languages
+   * keep no status of their own, every configured language once the entry is published.
+   */
+  private async languagesShowingLiveOn(
+    tx: TransactionContext,
+    args: RewriteInTx
+  ): Promise<string[]> {
+    const { params, tableName } = args;
+    const main = await tx.selectOne<{ status?: unknown }>(tableName, {
+      columns: ["status"],
+      where: { and: [{ column: "id", op: "=", value: params.entryId }] },
+    });
+    const configured = (this.localization?.locales ?? []).map(l => l.code);
+    if (args.sharedRewrite?.languagesKeepStatus !== true) {
+      return main?.status === "published" ? configured : [];
+    }
+    const live = await this.livePartsOn(tx, {
+      collectionName: params.collectionName,
+      entryId: params.entryId,
+      mainStatus: main?.status,
+      companion: await this.fileManager.loadCompanionSchema(
+        params.collectionName,
+        tx.getDrizzle()
+      ),
+    });
+    const defaultLocale = this.localization?.defaultLocale;
+    return configured.filter(
+      locale =>
+        live.languages.includes(locale) ||
+        (locale === defaultLocale && live.shared)
+    );
+  }
+
+  /**
    * Take the entry's row lock and judge the rewrite under it: a person's
    * update rule asked again on the locked row, and the version given against
    * the main row and the languages it names. Answers the entry's translation
@@ -8351,30 +8510,12 @@ export class CollectionMutationService extends BaseService {
     // rule that answers a filter has it kept, so the row the rewrite leaves
     // is judged against it before the transaction commits.
     const filteredWrites: FilteredTransactionWrite[] = [];
-    if (!params.overrideAccess) {
-      const operations: FilteredWrite[] =
-        (args.collection as { status?: boolean }).status === true
-          ? ["update", "publish"]
-          : ["update"];
-      for (const operation of operations) {
-        const deniedUnderLock = await this.refusalOfWriteInTransaction(
-          tx,
-          {
-            collectionName: params.collectionName,
-            operation,
-            entryId: params.entryId,
-            user: params.user,
-            overrideAccess: false,
-            routeAuthorized: false,
-            authenticatedScope: params.authenticatedScope,
-            executor: tx.getDrizzle(),
-          },
-          filteredWrites,
-          translatedIn ?? undefined
-        );
-        if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
-      }
-    }
+    await this.refuseRewriteUnderLock(
+      tx,
+      args,
+      filteredWrites,
+      translatedIn ?? undefined
+    );
     const companion = await this.fileManager.loadCompanionSchema(
       params.collectionName,
       tx.getDrizzle()
@@ -8419,7 +8560,9 @@ export class CollectionMutationService extends BaseService {
     tx: TransactionContext,
     args: RewriteInTx,
     ref: VersionRef,
-    translatedIn: string | null
+    translatedIn: string | null,
+    /** Each language whose field rules judge every copy, for a shared rewrite; null otherwise. */
+    judgedIn: readonly string[] | null
   ): Promise<
     RewriteCopiesDecided & {
       liveBefore: Awaited<
@@ -8435,7 +8578,9 @@ export class CollectionMutationService extends BaseService {
       liveValue: liveBefore.value,
       workingDrafts: await new VersionsRepository(tx).findAllWorkingDrafts(ref),
       allowed: (copy, value, current) =>
-        this.assertRewrittenValueAllowed(tx, args, copy, { value, current }),
+        eachLanguageJudges(judgedIn, () =>
+          this.assertRewrittenValueAllowed(tx, args, copy, { value, current })
+        ),
     });
     return { ...decided, liveBefore };
   }
