@@ -41,7 +41,10 @@ import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
 import type { JsonValue } from "../../../direct-api/types/jobs";
 import { NextlyError } from "../../../errors";
+import type { ReadCaller } from "../../../services/dashboard/readable-resources";
 import { MAX_PORTABLE_KEY_LENGTH } from "../../jobs/portable-key";
+
+import type { RunView } from "./run-view";
 
 /**
  * A run's input, position or result: a JSON object, which the record stores
@@ -95,7 +98,45 @@ export interface RunStepContext<
   /** The instant by which this step should have ended its work. */
   stepDeadline: Date;
   now: Date;
+  /**
+   * @experimental Who this step acts as, for a kind that declares `runAs`:
+   * the person who started the run, or the API key they started it on,
+   * rebuilt from the run's record and found still standing just before this
+   * step (see `run-as`). Pass it to a checked read as its caller. Absent for
+   * a kind that declares no `runAs`, whose steps act as nobody.
+   */
+  runAs?: RunAsCaller;
 }
+
+/**
+ * @experimental The caller a step of a kind that declares `runAs` acts as: as
+ * an enforced read takes it (`user`, and for a key its own `authenticatedScope`),
+ * with the key's id where the run was started on one.
+ */
+export type RunAsCaller = ReadCaller & { readonly apiKeyId?: string };
+
+/**
+ * @experimental Why a step paused its run: a short code a program can match
+ * (`budget_used_up`), and a line of plain text a person reads. Never an
+ * error's body or anything secret: it is shown wherever the run is.
+ */
+export interface RunPauseReason {
+  code: string;
+  text: string;
+}
+
+/** A pause reason's code: lowercase letters, digits and underscores, starting with a letter. */
+const PAUSE_CODE = /^[a-z][a-z0-9_]{0,39}$/;
+
+/** The most a pause reason's text may hold, in characters. */
+export const RUN_PAUSE_TEXT_MOST = 200;
+
+/**
+ * @experimental The furthest ahead a step may put off its run's next pass
+ * (`retryAt`): 24 hours. A later time is brought forward to it, so a step can
+ * never park a run for good.
+ */
+export const RUN_RETRY_AT_MOST_MS = 24 * 60 * 60 * 1000;
 
 /** What a step returns. */
 export interface RunStepOutcome<TPosition extends RunJson> {
@@ -110,6 +151,39 @@ export interface RunStepOutcome<TPosition extends RunJson> {
   write?: (tx: TransactionContext) => Promise<void>;
   /** Set on the last step: the run is done, with this result. */
   finished?: { result: RunJson };
+  /**
+   * @experimental Pause the run once this step is saved, with why: it waits,
+   * at the position this step returns, until someone resumes it. The reason
+   * is kept as the run's stage, `<code>: <text>`. Not with `finished` or
+   * `retryAt`.
+   */
+  pause?: { reason: RunPauseReason };
+  /**
+   * @experimental Put the run's next pass off until this time, once this
+   * step is saved: the run waits rather than taking its next step now. At
+   * most {@link RUN_RETRY_AT_MOST_MS} ahead, a later time brought forward to
+   * it; a time already past is now. Not with `finished` or `pause`.
+   */
+  retryAt?: Date;
+}
+
+/**
+ * @experimental Who asks to steer a run (cancel or resume it) through the
+ * command line's `nextly jobs cancel|resume`: the person, and whether they
+ * hold a permission, spelled as stored (`read-posts`).
+ */
+export interface RunSteerer {
+  id: string;
+  holds(permission: string): Promise<boolean>;
+}
+
+/** What a kind that runs as its starter needs of them, asked before every step. */
+export interface RunAsNeeds {
+  /**
+   * The permissions, spelled as stored (`read-posts`), the starter (or the
+   * key they started on) must still hold for each step to run.
+   */
+  permissions: readonly string[];
 }
 
 /** A kind of long data run. */
@@ -127,6 +201,24 @@ export interface RunKind<
   step(
     context: RunStepContext<TInput, TPosition>
   ): Promise<RunStepOutcome<TPosition>>;
+  /**
+   * @experimental Run every step as the person who started the run (or the
+   * API key they started it on), holding these permissions. A run of such a
+   * kind is started with a caller, and before each step core checks they
+   * still stand: the account active, the key not revoked or expired, every
+   * permission still held, and no more than the key's own scope. A caller
+   * who no longer stands fails the run before the step, with
+   * `RUN_STARTER_NO_LONGER_STANDS`.
+   */
+  runAs?: RunAsNeeds;
+  /**
+   * @experimental Who may steer a run of this kind from the command line, ON
+   * TOP of who may follow it: `nextly jobs cancel` and `nextly jobs resume`
+   * ask it after the follow rule, and refuse when it answers false or
+   * throws. It can only narrow; a kind that declares none is steered as any
+   * run is.
+   */
+  maySteer?(steerer: RunSteerer, run: RunView): Promise<boolean>;
 }
 
 /**
@@ -144,6 +236,8 @@ export interface AnyRunKind {
   step(
     context: RunStepContext<RunJson, RunJson>
   ): Promise<RunStepOutcome<RunJson>>;
+  runAs?: RunAsNeeds;
+  maySteer?(steerer: RunSteerer, run: RunView): Promise<boolean>;
 }
 
 /**
@@ -167,6 +261,33 @@ function normalizeRunKindName(kind: string): string {
 }
 
 /**
+ * What a kind that runs as its starter needs, checked and copied once: at
+ * least one permission, each a non-blank stored slug. A kind running as its
+ * starter that names no permission would run on standing alone, which is
+ * rarely what was meant, so it is refused rather than guessed at.
+ */
+function checkedRunAs(
+  kind: string,
+  runAs: RunAsNeeds | undefined
+): RunAsNeeds | undefined {
+  if (runAs === undefined) return undefined;
+  const permissions = Array.isArray(runAs.permissions)
+    ? runAs.permissions.map(slug =>
+        typeof slug === "string" ? slug.trim() : ""
+      )
+    : [];
+  if (permissions.length === 0 || permissions.some(slug => slug === "")) {
+    throw NextlyError.invalidInput({
+      message: `The data run kind "${kind}" runs as its starter, so its runAs names the permissions they must hold, each spelled as stored.`,
+      logContext: { kind },
+    });
+  }
+  return Object.freeze({
+    permissions: Object.freeze([...new Set(permissions)]),
+  });
+}
+
+/**
  * The same kind under its checked name. The methods are called on the
  * definition itself rather than copied, so a kind written as a class keeps
  * its prototype's methods and its `this`.
@@ -175,11 +296,58 @@ function named<TInput extends RunJson, TPosition extends RunJson>(
   definition: RunKind<TInput, TPosition>
 ): RunKind<TInput, TPosition> {
   const kind = normalizeRunKindName(definition.kind);
+  const runAs = checkedRunAs(kind, definition.runAs);
+  const maySteer = definition.maySteer;
   return {
     kind,
     start: (input, context) => definition.start(input, context),
     step: context => definition.step(context),
+    ...(runAs === undefined ? {} : { runAs }),
+    ...(maySteer === undefined
+      ? {}
+      : {
+          maySteer: (steerer: RunSteerer, run: RunView) =>
+            maySteer.call(definition, steerer, run),
+        }),
   };
+}
+
+/**
+ * Whether a step's pause reason is one a run may keep as its stage: a short
+ * code, and one line of plain text of at most {@link RUN_PAUSE_TEXT_MOST}
+ * characters. A step handing anything else (an error's body, a stack, a
+ * multi-line dump) fails its run instead, so such text is never shown.
+ */
+export function checkedPauseReason(reason: unknown): RunPauseReason {
+  const given = (reason ?? {}) as Partial<RunPauseReason>;
+  const code = typeof given.code === "string" ? given.code : "";
+  const text = typeof given.text === "string" ? given.text.trim() : "";
+  if (
+    !PAUSE_CODE.test(code) ||
+    text.length === 0 ||
+    text.length > RUN_PAUSE_TEXT_MOST ||
+    hasControlCharacter(text)
+  ) {
+    throw NextlyError.invalidInput({
+      message: `A data run step paused its run with a reason that is not a short code and one line of plain text of at most ${RUN_PAUSE_TEXT_MOST} characters.`,
+      logContext: { codeLength: code.length, textLength: text.length },
+    });
+  }
+  return { code, text };
+}
+
+/** Whether `text` holds a control character, a newline among them: not one line of plain text. */
+function hasControlCharacter(text: string): boolean {
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return true;
+  }
+  return false;
+}
+
+/** A pause reason as the run keeps it: its stage. */
+export function pauseStage(reason: RunPauseReason): string {
+  return `${reason.code}: ${reason.text}`;
 }
 
 /** Declare a kind of long data run. */
@@ -198,8 +366,14 @@ export function defineRunKind<
  */
 export class RunKindRegistry {
   private readonly kinds = new Map<string, AnyRunKind>();
+  /** The plugin that declared each kind; core's own kinds have none. */
+  private readonly plugins = new Map<string, string>();
 
-  register(definition: AnyRunKind): void {
+  /**
+   * Register a kind, recording the plugin that declared it where one did:
+   * the one record of which plugin may start and steer its runs.
+   */
+  register(definition: AnyRunKind, options?: { plugin?: string }): void {
     const checked = named(definition);
     if (this.kinds.has(checked.kind)) {
       throw NextlyError.invalidInput({
@@ -208,9 +382,24 @@ export class RunKindRegistry {
       });
     }
     this.kinds.set(checked.kind, checked);
+    if (options?.plugin !== undefined) {
+      this.plugins.set(checked.kind, options.plugin);
+    }
   }
 
   get(kind: string): AnyRunKind | undefined {
     return this.kinds.get(kind);
+  }
+
+  /** The plugin that declared `kind`, or undefined for core's or an unknown one. */
+  pluginOf(kind: string): string | undefined {
+    return this.plugins.get(kind);
+  }
+
+  /** The kinds `plugin` declared. */
+  kindsOf(plugin: string): string[] {
+    return [...this.plugins]
+      .filter(([, owner]) => owner === plugin)
+      .map(([kind]) => kind);
   }
 }

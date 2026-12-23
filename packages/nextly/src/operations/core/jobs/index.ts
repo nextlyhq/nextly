@@ -429,11 +429,8 @@ const jobsCancelOperation = defineOperation({
   stability: "experimental",
   plan: async (context, input) => {
     const run = await runFor(context, input.id);
-    const atOnce =
-      run.state === "queued" ||
-      run.state === "paused" ||
-      run.state === "waiting_for_approval" ||
-      run.runnerStopped;
+    // The record's own answer, the one its cancel acts on.
+    const atOnce = run.cancelsAtOnce;
     return {
       steps: [
         atOnce

@@ -118,6 +118,11 @@ export interface SavedStep {
   counts: RunCounts;
   /** Set on the last step: the run is done, with this result. */
   finished?: { result: RunJson };
+  /**
+   * Set on a step that pauses its run: it moves to `paused`, held by no
+   * runner, until someone resumes it. Never with `finished`.
+   */
+  paused?: true;
 }
 
 const byId = (id: string) => ({ column: "id", op: "=", value: id }) as const;
@@ -354,11 +359,19 @@ export class RunsRepository {
     id: string,
     from: { holder: string; job: string },
     to: string,
-    now: Date
+    now: Date,
+    /**
+     * When the next pass is due, where it is put off: the hold runs from
+     * then, so a run waiting for a later pass is never taken for one whose
+     * runner stopped.
+     */
+    dueAt: Date | null = null
   ): Promise<boolean> {
+    const holdFrom =
+      dueAt !== null && dueAt.getTime() > now.getTime() ? dueAt : now;
     const moved = await writer.updateCount(
       DATA_RUNS_TABLE,
-      { runner_id: to, held_until: holdUntil(now), updated_at: now },
+      { runner_id: to, held_until: holdUntil(holdFrom), updated_at: now },
       {
         and: [
           byId(id),
@@ -434,6 +447,15 @@ export class RunsRepository {
               result: saved.finished.result,
               ended_at: now,
             }),
+        // A pause leaves the run held by nobody: no pass is coming, and a
+        // resume hands it to the one it queues.
+        ...(saved.paused === true
+          ? {
+              state: "paused" satisfies DataRunState,
+              runner_id: null,
+              held_until: null,
+            }
+          : {}),
       },
       runnersFence(id, fromStep, at.runnerId)
     );

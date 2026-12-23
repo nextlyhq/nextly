@@ -2963,6 +2963,8 @@ function callerStanding(
         roleId: "role-reviewer",
         roles: [...unchanged.roles],
         grants: [...(unchanged.grants ?? [])],
+        forAgent: false,
+        expiresAt: null,
       };
     },
     accountIsActive: async userId => {
@@ -2984,6 +2986,8 @@ describe("a run's caller, asked again before each read and model call", () => {
       roleId: "role-reviewer",
       roles: [...keyCaller().roles],
       grants: [...(keyCaller().grants ?? [])],
+      forAgent: false,
+      expiresAt: null,
       ...change,
     });
 
@@ -3349,5 +3353,201 @@ describe("core's own recheck, once before the provider is asked", () => {
       "ai-run-ended"
     );
     expect(content.reads).toEqual([]);
+  });
+});
+
+describe("a probe: whether a saved answer exists, with nothing spent", () => {
+  const altText = {
+    task: { owner: "@nextlyhq/plugin-ai", name: "alt-text" },
+    input: {},
+    target: { collection: "posts", id: "p1" },
+  };
+
+  /** A provider that answers a probe with `cached`, and says it used something. */
+  function probing(cached: unknown) {
+    const provider = stubProvider();
+    provider.run.mockImplementation(async (request: AIProviderRunRequest) => {
+      provider.asked.push(request);
+      return { output: { cached }, usage: USAGE };
+    });
+    return provider;
+  }
+
+  it("asks the provider with probe set and no answer check, answers whether one is kept, and emits no usage event", async () => {
+    const provider = probing(true);
+    const { service, events } = setup({
+      provider,
+      targets: ["read-posts", "update-posts"],
+    });
+    const out = await service.run(person(), { ...altText, probe: true });
+    expect(out).toEqual({
+      output: { cached: true },
+      usage: {
+        model: null,
+        tokensIn: 0,
+        tokensOut: 0,
+        estimatedCostMicroUsd: null,
+      },
+    });
+    expect(provider.asked[0]?.probe).toBe(true);
+    expect(provider.asked[0]?.checkAnswer).toBeUndefined();
+    expect(events).toEqual([]);
+
+    // The control: the same run, not a probe, records its one event.
+    const real = setup({
+      provider: stubProvider(),
+      targets: ["read-posts", "update-posts"],
+    });
+    await real.service.run(person(), altText);
+    expect(real.events).toHaveLength(1);
+  });
+
+  it("is admitted exactly as a run: a caller who may not edit the target is refused before the provider is asked, and nothing is emitted", async () => {
+    const provider = probing(true);
+    const { service, events } = setup({ provider, targets: ["read-posts"] });
+    const error = await refusal(
+      service.run(person(), { ...altText, probe: true })
+    );
+    expect(error.code).toBe("FORBIDDEN");
+    expect(provider.run).not.toHaveBeenCalled();
+    expect(events).toEqual([]);
+  });
+
+  it("asks the caller again before the provider, as a run does", async () => {
+    const provider = probing(false);
+    const { service } = setup({
+      provider,
+      targets: ["read-posts", "update-posts"],
+      standing: callerStanding({ account: async () => false }).standing,
+    });
+    const error = await refusal(
+      service.run(person(), { ...altText, probe: true })
+    );
+    expect(error.code).toBe("AUTH_REQUIRED");
+    expect(provider.run).not.toHaveBeenCalled();
+  });
+
+  it("refuses a probe answer that isn't only whether one is kept", async () => {
+    for (const answer of ["yes", { cached: true, alt: "leak" }]) {
+      const provider = stubProvider();
+      provider.run.mockResolvedValueOnce({
+        output: typeof answer === "string" ? { cached: answer } : answer,
+        usage: USAGE,
+      });
+      const { service } = setup({
+        provider,
+        targets: ["read-posts", "update-posts"],
+      });
+      const error = await refusal(
+        service.run(person(), { ...altText, probe: true })
+      );
+      expect(error.code).toBe("EXTERNAL_SERVICE_ERROR");
+    }
+  });
+
+  it("can't be a stream", async () => {
+    const provider = stubProvider();
+    const { service } = setup({ provider });
+    const error = await refusal(
+      service.stream(person(), {
+        task: { owner: "plugin-seo", name: "summary" },
+        input: "x",
+        probe: true,
+      })
+    );
+    expect(error.code).toBe("INVALID_INPUT");
+    expect(provider.stream).not.toHaveBeenCalled();
+  });
+});
+
+describe("a run's deadline", () => {
+  const summary = {
+    task: { owner: "plugin-seo", name: "summary" },
+    input: "x",
+  };
+
+  it("is handed to the provider as asked, and left off where none was asked", async () => {
+    const provider = stubProvider();
+    const { service } = setup({ provider });
+    await service.run(person(), { ...summary, deadlineMs: 45_000 });
+    await service.run(person(), summary);
+    expect(provider.asked[0]?.deadlineMs).toBe(45_000);
+    expect(provider.asked[1] && "deadlineMs" in provider.asked[1]).toBe(false);
+  });
+
+  it("refuses one that isn't a whole number of milliseconds within core's most, before the provider is asked", async () => {
+    for (const deadlineMs of [0, -5, 1.5, Number.NaN, 10 * 60_000 + 1]) {
+      const provider = stubProvider();
+      const { service } = setup({ provider });
+      const error = await refusal(
+        service.run(person(), { ...summary, deadlineMs })
+      );
+      expect(error.code, String(deadlineMs)).toBe("INVALID_INPUT");
+      expect(provider.run).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe("a task's bulk mark, as a status tells it", () => {
+  function bulkTask(bulk: boolean | undefined): AITaskRunDeclaration {
+    const [registered] = collectAITasks([
+      {
+        name: "plugin-seo",
+        version: "1.0.0",
+        nextly: ">=0.0.1",
+        contributes: {
+          aiTasks: [
+            {
+              name: "summary",
+              version: 1,
+              title: "Summary",
+              description: "Summarises text.",
+              input: z.object({ text: z.string() }),
+              output: z.object({ alt: z.string() }),
+              role: "writer",
+              instructions: "Summarise the text.",
+              resultGoesTo: "caller",
+              ...(bulk === undefined ? {} : { bulk }),
+              costHint: { inputTokens: 400, outputTokens: 60 },
+            },
+          ],
+        },
+      } as PluginDefinition,
+    ]);
+    if (registered === undefined) throw new Error("not registered");
+    return registered;
+  }
+
+  it("says whether each task may run in a bulk job, false where the task doesn't say", async () => {
+    for (const [declaredBulk, told] of [
+      [true, true],
+      [false, false],
+      [undefined, false],
+    ] as const) {
+      const { service } = setup({
+        provider: stubProvider(),
+        tasks: [SUMMARY],
+        shapes: { "plugin-seo/summary": bulkTask(declaredBulk) },
+      });
+      const status = await service.status(person());
+      expect(status.tasks[0]?.bulk, String(declaredBulk)).toBe(told);
+    }
+  });
+
+  it("tells the provider the task's bulk mark and cost hint", async () => {
+    const provider = stubProvider();
+    const { service } = setup({
+      provider,
+      tasks: [SUMMARY],
+      shapes: { "plugin-seo/summary": bulkTask(true) },
+    });
+    await service.run(person(), {
+      task: { owner: "plugin-seo", name: "summary" },
+      input: { text: "x" },
+    });
+    expect(provider.asked[0]?.declaration).toMatchObject({
+      bulk: true,
+      costHint: { inputTokens: 400, outputTokens: 60 },
+    });
   });
 });

@@ -182,6 +182,10 @@ export type ApiKeyStanding =
       roles: readonly string[];
       /** The key's grants, as authentication resolves them. */
       grants: readonly GrantedPermission[];
+      /** Whether an admin marked the key as an agent's. */
+      forAgent: boolean;
+      /** When the key expires, or `null` for a key that never does. */
+      expiresAt: Date | null;
     };
 
 /** The columns a key is judged by, as both of its lookups read them. */
@@ -1779,7 +1783,7 @@ export class ApiKeyService extends BaseService {
   async keyStandingById(keyId: string): Promise<ApiKeyStanding> {
     const judged = await this.judgedKey(eq(this.apiKeysTable.id, keyId));
     if (judged.verdict !== "active") return { verdict: judged.verdict };
-    const { row } = judged;
+    const { row, expiresAt } = judged;
     // A marked key is refused while AI access is Off, as REST authentication
     // refuses it then, so a run it started stops at its next check rather
     // than going on after AI was turned off. Read only for a marked key; a
@@ -1803,6 +1807,8 @@ export class ApiKeyService extends BaseService {
       roleId,
       roles,
       grants,
+      forAgent: Boolean(row.forAgent),
+      expiresAt,
     };
   }
 
