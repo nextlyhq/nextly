@@ -327,7 +327,10 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
     },
 
     issue(grantCode, input) {
-      return deps.credentials().issueAiAppPass(grantCode, input);
+      // Only a code for one of this plugin's audiences, as for `check`.
+      return deps
+        .credentials()
+        .issueAiAppPass(grantCode, input, deps.audiences().heldBy(deps.plugin));
     },
 
     async check(accessToken, { audience }) {
@@ -369,7 +372,14 @@ export function createAiAppPasses(deps: AiAppPassesDeps): AiAppPasses {
     },
 
     rotate(refreshToken, input) {
-      return deps.credentials().renewAiAppPass(refreshToken, input);
+      // As `issue`: another plugin's refresh token is refused, ending nothing.
+      return deps
+        .credentials()
+        .renewAiAppPass(
+          refreshToken,
+          input,
+          deps.audiences().heldBy(deps.plugin)
+        );
     },
 
     async end({ connectionId }) {

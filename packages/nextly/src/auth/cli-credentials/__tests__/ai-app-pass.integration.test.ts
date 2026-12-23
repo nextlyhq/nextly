@@ -163,7 +163,9 @@ describeEachDialect("AI-app passes", dialect => {
       sessionEpoch: await epoch(),
     });
     if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
-    const issued = await service.issueAiAppPass(consent.grantCode, EXCHANGE);
+    const issued = await service.issueAiAppPass(consent.grantCode, EXCHANGE, [
+      AUDIENCE,
+    ]);
     if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
     return issued;
   }
@@ -241,12 +243,15 @@ describeEachDialect("AI-app passes", dialect => {
         sessionEpoch: await epoch(),
       });
       if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
-      const issued = await service.issueAiAppPass(consent.grantCode, EXCHANGE);
+      const issued = await service.issueAiAppPass(consent.grantCode, EXCHANGE, [
+        AUDIENCE,
+      ]);
       if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
       at(MINUTE);
       const renewed = await service.renewAiAppPass(
         issued.refreshToken,
-        RENEWAL
+        RENEWAL,
+        [AUDIENCE]
       );
       if (!renewed.ok) throw new Error(`renewal refused: ${renewed.reason}`);
 
@@ -743,6 +748,45 @@ describeEachDialect("AI-app passes", dialect => {
         "connection-revoked"
       );
       expect((await storedRow(mine.credentialId))?.revokedAt).toBeNull();
+    });
+
+    it("compares connection ids and audiences exactly, letter case included, on every database", async () => {
+      // MySQL's usual collations compare text without letter case: an id or
+      // an audience differing only in case must still be another one, or a
+      // plugin whose door differs only in case could end this one's pass.
+      const lower = await connected("case-connection");
+      const upper = await service.beginAiAppConsent({
+        userId: PERSON.id,
+        connectionId: "CASE-CONNECTION",
+        appName: null,
+        audience: AUDIENCE,
+        ...CLIENT,
+        sessionEpoch: await epoch(),
+      });
+      // A connection id differing only in case is another connection.
+      expect(upper.ok).toBe(true);
+
+      // An audience differing only in case is another plugin's: ending
+      // under it changes nothing.
+      await service.endAiAppConnection(
+        "case-connection",
+        "connection-revoked",
+        [AUDIENCE.toUpperCase()]
+      );
+      expect((await storedRow(lower.credentialId))?.revokedAt).toBeNull();
+
+      // The control: under the pass's own audience, only that connection ends.
+      await service.endAiAppConnection(
+        "case-connection",
+        "connection-revoked",
+        [AUDIENCE]
+      );
+      expect((await storedRow(lower.credentialId))?.revokedReason).toBe(
+        "connection-revoked"
+      );
+      if (upper.ok) {
+        expect((await storedRow(upper.credentialId))?.revokedAt).toBeNull();
+      }
     });
   });
 

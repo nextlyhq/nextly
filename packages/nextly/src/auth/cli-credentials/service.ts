@@ -300,7 +300,12 @@ export interface CliCredentialService {
    */
   issueAiAppPass(
     grantCode: string,
-    binding: { codeVerifier: string; clientId: string; redirectUri: string }
+    binding: { codeVerifier: string; clientId: string; redirectUri: string },
+    /**
+     * The audiences the calling plugin registered: a code for a pass of any
+     * other audience is refused as unknown, and ends nothing.
+     */
+    audiences: readonly string[]
   ): Promise<CliCredentialResult<AiAppPassTokens>>;
   /**
    * Replace an AI-app pass's refresh token and issue a new access token, for
@@ -309,7 +314,9 @@ export interface CliCredentialService {
    */
   renewAiAppPass(
     refreshToken: string,
-    binding: { clientId: string }
+    binding: { clientId: string },
+    /** As for {@link CliCredentialService.issueAiAppPass}. */
+    audiences: readonly string[]
   ): Promise<CliCredentialResult<AiAppPassTokens>>;
   /**
    * End every credential issued for an AI-app connection now, recording
@@ -821,7 +828,8 @@ export function createCliCredentialService(
       codeVerifier?: unknown;
       clientId?: unknown;
       redirectUri?: unknown;
-    }
+    },
+    audiences: readonly string[]
   ): Promise<CliCredentialResult<AiAppPassTokens>> {
     const parsed =
       typeof token === "string"
@@ -835,6 +843,13 @@ export function createCliCredentialService(
       row.connectionId === null ||
       row.clientId === null
     ) {
+      return refused("invalid");
+    }
+    // Only for a pass of an audience the calling plugin registered, checked
+    // before anything that ends a connection: another plugin holding this
+    // code or token is answered as for an unknown one, so it can neither
+    // use another door's pass nor end it by presenting it wrongly.
+    if (row.audience === null || !audiences.includes(row.audience)) {
       return refused("invalid");
     }
     if (!holdsHashOf(row, token)) return refuseStaleToken(row, parsed);
@@ -1201,12 +1216,12 @@ export function createCliCredentialService(
       };
     },
 
-    async issueAiAppPass(grantCode, binding) {
-      return renewAiApp(grantCode, "grant", binding);
+    async issueAiAppPass(grantCode, binding, audiences) {
+      return renewAiApp(grantCode, "grant", binding, audiences);
     },
 
-    async renewAiAppPass(refreshToken, binding) {
-      return renewAiApp(refreshToken, "refresh", binding);
+    async renewAiAppPass(refreshToken, binding, audiences) {
+      return renewAiApp(refreshToken, "refresh", binding, audiences);
     },
 
     async endAiAppConnection(connectionId, reason, audiences) {

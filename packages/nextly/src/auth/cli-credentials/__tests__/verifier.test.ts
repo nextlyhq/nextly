@@ -45,7 +45,9 @@ async function setup() {
     sessionEpoch: 0,
   });
   if (!consent.ok) throw new Error("consent refused");
-  const aiApp = await service.issueAiAppPass(consent.grantCode, EXCHANGE);
+  const aiApp = await service.issueAiAppPass(consent.grantCode, EXCHANGE, [
+    AUDIENCE,
+  ]);
   if (!aiApp.ok) throw new Error("AI-app pass refused");
   const aiAppRow = store.rows.get(aiApp.credentialId);
   if (!aiAppRow) throw new Error("AI-app pass not stored");

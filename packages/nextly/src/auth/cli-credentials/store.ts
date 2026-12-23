@@ -215,6 +215,17 @@ function text(value: unknown): string | null {
 }
 
 /**
+ * A column kept as bytes on MySQL, so it compares exactly there (the
+ * connection id and the audience): MySQL hands it back as bytes, the other
+ * dialects as text. Both read as the same text, decoded as UTF-8.
+ */
+function exactText(value: unknown): string | null {
+  if (typeof value === "string") return value;
+  if (value instanceof Uint8Array) return new TextDecoder().decode(value);
+  return null;
+}
+
+/**
  * A number column's value, or null when it holds none. Drivers hand back a
  * big integer as a number, a bigint or a numeric string depending on the
  * dialect and its settings; all three read the same.
@@ -262,9 +273,9 @@ function rowFrom(raw: RawRow): CliCredentialRow | null {
   const sessionEpoch = time(raw.sessionEpoch);
   const createdAt = time(raw.createdAt);
   const endsAt = time(raw.endsAt);
-  const connectionId = text(raw.connectionId);
+  const connectionId = exactText(raw.connectionId);
   const allowedByRoles = roleIds(raw.allowedByRoles);
-  const audience = text(raw.audience);
+  const audience = exactText(raw.audience);
   const clientId = text(raw.clientId);
   const redirectUri = text(raw.redirectUri);
   const codeChallenge = text(raw.codeChallenge);

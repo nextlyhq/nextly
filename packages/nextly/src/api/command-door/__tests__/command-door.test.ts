@@ -175,7 +175,8 @@ async function doorAt(
   if (!consent.ok) throw new Error("consent refused");
   const aiApp = await credentials.issueAiAppPass(
     consent.grantCode,
-    AI_APP_EXCHANGE
+    AI_APP_EXCHANGE,
+    ["https://site.example/admin/api/mcp"]
   );
   if (!aiApp.ok) throw new Error("AI-app pass refused");
   const limits = createCommandDoorLimits({

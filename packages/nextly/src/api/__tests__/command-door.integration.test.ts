@@ -192,7 +192,8 @@ for (const dialect of getConfiguredTestDialects()) {
       if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
       const aiApp = await credentials.issueAiAppPass(
         consent.grantCode,
-        AI_APP_EXCHANGE
+        AI_APP_EXCHANGE,
+        [`${SITE}/admin/api/mcp`]
       );
       if (!aiApp.ok) throw new Error(`AI-app pass refused: ${aiApp.reason}`);
       aiAppPass = aiApp.accessToken;

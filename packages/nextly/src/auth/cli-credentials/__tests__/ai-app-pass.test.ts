@@ -468,6 +468,44 @@ describe("another plugin's passes", () => {
     );
   });
 
+  it("are not exchanged by its issue, which ends nothing", async () => {
+    // A plugin that somehow holds another's code and verifier is refused
+    // like an unknown code, and the code stays good for its own door: a
+    // foreign redeemer must not be able to end another plugin's connection.
+    const setUp = setup();
+    const consent = await setUp.passes.beginConsent(consentPost(), {
+      connectionId: "connection-1",
+      audience: AUDIENCE,
+      ...CLIENT,
+    });
+    if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+    const other = otherPlugin(setUp);
+    expect(await other.issue(consent.grantCode, EXCHANGE)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(setUp.store.rows.get(consent.credentialId)?.revokedAt).toBeNull();
+    // The control: the plugin that owns the code exchanges it.
+    expect((await setUp.passes.issue(consent.grantCode, EXCHANGE)).ok).toBe(
+      true
+    );
+  });
+
+  it("are not renewed by its rotate, which ends nothing", async () => {
+    const setUp = setup();
+    const { issued, consent } = await connect(setUp.passes);
+    const other = otherPlugin(setUp);
+    expect(await other.rotate(issued.refreshToken, RENEWAL)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(setUp.store.rows.get(consent.credentialId)?.revokedAt).toBeNull();
+    // The control: the owner renews with the same, still unspent, token.
+    expect((await setUp.passes.rotate(issued.refreshToken, RENEWAL)).ok).toBe(
+      true
+    );
+  });
+
   it("leave the plugin's own passes to it: it ends its own connection", async () => {
     const setUp = setup();
     const other = otherPlugin(setUp);
