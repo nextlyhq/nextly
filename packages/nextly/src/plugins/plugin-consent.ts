@@ -485,12 +485,20 @@ export interface PluginGrants {
   readonly rawSql: readonly string[];
   /** Plugins that may finish logins (`AUTH_LOGIN_RULE`). */
   readonly login: readonly string[];
+  /**
+   * Plugins given `ctx.auth.aiAppPasses`: those whose manifest declared
+   * `capabilities.auth.aiAppPasses` when the list was resolved. The app does
+   * not list them; the declaration is what an operator reviews at install.
+   * Optional so a verdict built before it still reads, holding none.
+   */
+  readonly aiAppPasses?: readonly string[];
 }
 
 /** Nothing granted: what a context built outside a boot receives. */
 export const NO_PLUGIN_GRANTS: PluginGrants = Object.freeze({
   rawSql: Object.freeze([]),
   login: Object.freeze([]),
+  aiAppPasses: Object.freeze([]),
 });
 
 /**
@@ -512,6 +520,15 @@ export function decidePluginGrants(
   return Object.freeze({
     rawSql: granted(RAW_SQL_RULE),
     login: granted(AUTH_LOGIN_RULE),
+    aiAppPasses: Object.freeze(
+      plugins
+        .filter(
+          plugin =>
+            plugin.enabled !== false &&
+            plugin.capabilities?.auth?.aiAppPasses === true
+        )
+        .map(plugin => plugin.name)
+    ),
   });
 }
 

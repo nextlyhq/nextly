@@ -44,10 +44,18 @@ export const nextlyCliCredentialsMysql = mysqlTable(
     endsAt: bigint("ends_at", { mode: "number" }).notNull(),
     revokedAt: bigint("revoked_at", { mode: "number" }),
     revokedReason: varchar("revoked_reason", { length: 32 }),
+    connectionId: varchar("connection_id", { length: 64 }),
+    allowedByRoles: text("allowed_by_roles"),
+    audience: varchar("audience", { length: 512 }),
+    clientId: varchar("client_id", { length: 512 }),
+    redirectUri: text("redirect_uri"),
+    codeChallenge: varchar("code_challenge", { length: 64 }),
+    scope: varchar("scope", { length: 1024 }),
   },
   t => [
     index("ncc_user_id_idx").on(t.userId),
     index("ncc_family_id_idx").on(t.familyId),
     index("ncc_ends_at_idx").on(t.endsAt),
+    index("ncc_connection_id_idx").on(t.connectionId),
   ]
 );

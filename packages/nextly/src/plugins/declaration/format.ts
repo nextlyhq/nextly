@@ -222,7 +222,8 @@ const CONFLICTING_FILE = z
 
 /**
  * What the plugin may access, in the words of `capabilities` (`outbound`,
- * `timeoutSeconds`, `secrets`, `rawSql`, `login`) plus the content it reads
+ * `timeoutSeconds`, `secrets`, `rawSql`, `login`, `aiAppPasses`) plus the
+ * content it reads
  * and writes and the public addresses it adds to the site.
  */
 const ACCESS = z
@@ -243,6 +244,9 @@ const ACCESS = z
     secrets: uniqueList(text).optional(),
     rawSql: z.boolean().optional(),
     login: z.boolean().optional(),
+    // Optional, so it keeps format 1: left out, the plugin issues no
+    // AI-app passes.
+    aiAppPasses: z.boolean().optional(),
   })
   .strict();
 

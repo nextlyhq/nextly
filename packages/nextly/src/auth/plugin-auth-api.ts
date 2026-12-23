@@ -23,6 +23,8 @@ import { env } from "../lib/env";
 import type { PluginContext } from "../plugins/plugin-context";
 import type { AuthUser } from "../types/auth";
 
+import type { AiAppPasses } from "./cli-credentials/ai-app-passes";
+import type { CliCredentialService } from "./cli-credentials/service";
 import { readAccessTokenCookie } from "./cookies/access-token-cookie";
 import { setPendingCookie } from "./cookies/pending-cookie";
 import { readCsrfCookie, readCsrfFromRequest } from "./csrf/csrf-cookie";
@@ -122,6 +124,14 @@ export interface PluginAuthApi {
   verifyCsrf(
     request: Request
   ): Promise<{ valid: true } | { valid: false; reason: string }>;
+  /**
+   * @experimental The passes AI apps hold, for a plugin that opens a door
+   * for them: core issues, checks, renews and ends each one and stores only
+   * hashes, so the plugin holds no token and can never name the person a
+   * pass acts for. See {@link AiAppPasses}. Present only for a plugin that
+   * declares `capabilities.auth.aiAppPasses`; undefined for any other.
+   */
+  aiAppPasses?: AiAppPasses;
 }
 
 /** Everything `completeLogin` needs, resolved lazily so services can initialise first. */
@@ -138,6 +148,12 @@ export interface CompleteLoginDeps extends IssueSessionDeps {
   pluginCtx: PluginContext;
   auditLog: AuditLogWriter;
   challengeTokenTTL: number;
+  /**
+   * The token service AI-app passes are issued from. Absent where no site
+   * database is wired in, as in a unit test of the login path; a call to
+   * `ctx.auth.aiAppPasses` is then refused as a fault of the site.
+   */
+  aiAppCredentials?: () => CliCredentialService;
 }
 
 /** Where a refused external login is sent. Generic on purpose: it names nothing. */

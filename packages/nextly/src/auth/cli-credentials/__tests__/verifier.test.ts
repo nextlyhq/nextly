@@ -1,7 +1,7 @@
 /**
  * The verifier per purpose: each door accepts only the purposes it is for,
  * and a credential is refused for any purpose but its own. The command door
- * takes CLI sign-ins and agent passes, the chat-app door chat-app passes
+ * takes CLI sign-ins and agent passes, the AI-app door AI-app passes
  * only, and neither takes an admin session; a CLI credential is no admin
  * session either.
  */
@@ -13,6 +13,7 @@ import { verifyAccessToken } from "../../jwt/verify";
 import { createCliCredentialService } from "../service";
 import type { CliCredentialRow } from "../store";
 
+import { CLIENT, EXCHANGE } from "./ai-app-client";
 import {
   credentialOf,
   memoryCliCredentialStore,
@@ -21,6 +22,8 @@ import {
 
 // A fixture signing key: long enough for HS256, plainly not a real one.
 const SECRET = "fixture-".repeat(6);
+// The resource the fixture AI-app pass is consented for.
+const AUDIENCE = "https://site.example/admin/api/mcp";
 
 async function setup() {
   const store = memoryCliCredentialStore();
@@ -32,34 +35,20 @@ async function setup() {
     machine: null,
   });
   if (!pass.ok) throw new Error("pass refused");
-  // Nothing issues chat-app passes yet; a row of that purpose stands in for
-  // the one the chat-app door will make.
-  const chatAppRow: CliCredentialRow = {
-    id: "ncc_00000000000000000000000000000c4a",
-    purpose: "chat-app-pass",
+  // A real AI-app pass, begun on consent and exchanged for its tokens.
+  const consent = await service.beginAiAppConsent({
     userId: "u1",
-    familyId: "ncc_00000000000000000000000000000c4a",
-    parentId: null,
-    agentName: "a chat app",
-    door: "chat-app",
-    machine: null,
-    refreshTokenHash: null,
-    refreshGeneration: 0,
-    sessionEpoch: 0,
-    createdAt: Date.now(),
-    lastUsedAt: null,
-    idleEndsAt: null,
-    endsAt: Date.now() + 60 * 60 * 1000,
-    revokedAt: null,
-    revokedReason: null,
-  };
-  await store.insert(chatAppRow);
-  const chatAppToken = await signAccessToken(
-    { sub: "u1", cid: chatAppRow.id },
-    SECRET,
-    900,
-    "chatAppPass"
-  );
+    connectionId: "connection-1",
+    appName: "An AI app",
+    audience: AUDIENCE,
+    ...CLIENT,
+  });
+  if (!consent.ok) throw new Error("consent refused");
+  const aiApp = await service.issueAiAppPass(consent.grantCode, EXCHANGE);
+  if (!aiApp.ok) throw new Error("AI-app pass refused");
+  const aiAppRow = store.rows.get(aiApp.credentialId);
+  if (!aiAppRow) throw new Error("AI-app pass not stored");
+  const aiAppToken = aiApp.accessToken;
   const sessionToken = await signAccessToken(
     buildClaims({
       userId: "u1",
@@ -75,8 +64,8 @@ async function setup() {
     service,
     signIn,
     pass,
-    chatAppRow,
-    chatAppToken,
+    aiAppRow,
+    aiAppToken,
     sessionToken,
   };
 }
@@ -95,6 +84,10 @@ describe("the command door", () => {
         parentId: null,
         agentName: null,
         machine: null,
+        connectionId: null,
+        audience: null,
+        clientId: null,
+        scope: null,
       },
     });
     expect(await service.verify(pass.accessToken, "command")).toMatchObject({
@@ -108,9 +101,9 @@ describe("the command door", () => {
     });
   });
 
-  it("refuses a chat-app pass", async () => {
-    const { service, chatAppToken } = await setup();
-    expect(await service.verify(chatAppToken, "command")).toEqual({
+  it("refuses an AI-app pass", async () => {
+    const { service, aiAppToken } = await setup();
+    expect(await service.verify(aiAppToken, "command")).toEqual({
       ok: false,
       reason: "wrong-door",
     });
@@ -125,19 +118,23 @@ describe("the command door", () => {
   });
 });
 
-describe("the chat-app door", () => {
-  it("accepts a chat-app pass", async () => {
-    const { service, chatAppToken, chatAppRow } = await setup();
-    expect(await service.verify(chatAppToken, "chat-app")).toMatchObject({
+describe("the AI-app door", () => {
+  it("accepts an AI-app pass", async () => {
+    const { service, aiAppToken, aiAppRow } = await setup();
+    expect(await service.verifyAiAppPass(aiAppToken, AUDIENCE)).toMatchObject({
       ok: true,
-      credential: { credentialId: chatAppRow.id, purpose: "chat-app-pass" },
+      credential: {
+        credentialId: aiAppRow.id,
+        purpose: "ai-app-pass",
+        audience: AUDIENCE,
+      },
     });
   });
 
   it("refuses a CLI sign-in and an agent pass", async () => {
     const { service, signIn, pass } = await setup();
     for (const token of [signIn.accessToken, pass.accessToken]) {
-      expect(await service.verify(token, "chat-app")).toEqual({
+      expect(await service.verify(token, "ai-app")).toEqual({
         ok: false,
         reason: "wrong-door",
       });
@@ -146,7 +143,7 @@ describe("the chat-app door", () => {
 
   it("refuses an admin session token", async () => {
     const { service, sessionToken } = await setup();
-    expect(await service.verify(sessionToken, "chat-app")).toEqual({
+    expect(await service.verify(sessionToken, "ai-app")).toEqual({
       ok: false,
       reason: "invalid",
     });
@@ -171,11 +168,11 @@ describe("a credential presented for a purpose not its own", () => {
   });
 
   it("is refused at a door its row is not for, whatever its token says", async () => {
-    const { service, store, chatAppRow } = await setup();
-    // A chat-app pass row signed under the agent pass purpose, which the
+    const { service, store, aiAppRow } = await setup();
+    // An AI-app pass row signed under the agent pass purpose, which the
     // command door takes: the row's own purpose and door still refuse it.
     const asAgent = await signAccessToken(
-      { sub: "u1", cid: chatAppRow.id },
+      { sub: "u1", cid: aiAppRow.id },
       SECRET,
       900,
       "agentPass"
@@ -184,7 +181,7 @@ describe("a credential presented for a purpose not its own", () => {
       ok: false,
       reason: "invalid",
     });
-    store.rows.set(chatAppRow.id, { ...chatAppRow, purpose: "agent-pass" });
+    store.rows.set(aiAppRow.id, { ...aiAppRow, purpose: "agent-pass" });
     expect(await service.verify(asAgent, "command")).toEqual({
       ok: false,
       reason: "wrong-door",
@@ -234,8 +231,8 @@ describe("a credential presented for a purpose not its own", () => {
   });
 
   it("is refused as an admin session", async () => {
-    const { signIn, pass, chatAppToken } = await setup();
-    for (const token of [signIn.accessToken, pass.accessToken, chatAppToken]) {
+    const { signIn, pass, aiAppToken } = await setup();
+    for (const token of [signIn.accessToken, pass.accessToken, aiAppToken]) {
       expect(await verifyAccessToken(token, SECRET)).toEqual({
         valid: false,
         reason: "invalid",
@@ -244,7 +241,7 @@ describe("a credential presented for a purpose not its own", () => {
   });
 
   it("for another door is refused by its header, before any row is read", async () => {
-    const { signIn, chatAppToken } = await setup();
+    const { signIn, aiAppToken } = await setup();
     const unreadable = {
       ...memoryCliCredentialStore(),
       async find(): Promise<CliCredentialRow[]> {
@@ -255,11 +252,11 @@ describe("a credential presented for a purpose not its own", () => {
       store: unreadable,
       secret: SECRET,
     });
-    expect(await service.verify(signIn.accessToken, "chat-app")).toEqual({
+    expect(await service.verify(signIn.accessToken, "ai-app")).toEqual({
       ok: false,
       reason: "wrong-door",
     });
-    expect(await service.verify(chatAppToken, "command")).toEqual({
+    expect(await service.verify(aiAppToken, "command")).toEqual({
       ok: false,
       reason: "wrong-door",
     });

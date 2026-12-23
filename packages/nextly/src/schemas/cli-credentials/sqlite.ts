@@ -38,10 +38,18 @@ export const nextlyCliCredentialsSqlite = sqliteTable(
     endsAt: integer("ends_at").notNull(),
     revokedAt: integer("revoked_at"),
     revokedReason: text("revoked_reason"),
+    connectionId: text("connection_id"),
+    allowedByRoles: text("allowed_by_roles"),
+    audience: text("audience"),
+    clientId: text("client_id"),
+    redirectUri: text("redirect_uri"),
+    codeChallenge: text("code_challenge"),
+    scope: text("scope"),
   },
   t => [
     index("ncc_user_id_idx").on(t.userId),
     index("ncc_family_id_idx").on(t.familyId),
     index("ncc_ends_at_idx").on(t.endsAt),
+    index("ncc_connection_id_idx").on(t.connectionId),
   ]
 );

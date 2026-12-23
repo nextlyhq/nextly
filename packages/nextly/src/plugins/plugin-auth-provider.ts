@@ -13,6 +13,10 @@
  * @since 1.0.0
  */
 import {
+  aiAppAudiences,
+  createAiAppPasses,
+} from "../auth/cli-credentials/ai-app-passes";
+import {
   createPluginAuthApi,
   type CompleteLoginDeps,
   type PluginAuthApi,
@@ -49,6 +53,11 @@ const state = processGlobal("pluginAuth", () => ({
    * call made the cheapest question — who is signed in — pay for all of it.
    */
   resolvedDeps: undefined as CompleteLoginDeps | undefined,
+  /**
+   * The audiences each plugin's AI-app door registered at this boot: one
+   * audience belongs to one plugin. Started again with each boot.
+   */
+  audiences: aiAppAudiences(),
 }));
 
 /** Register how to build the auth dependencies. Called once, during boot. */
@@ -61,6 +70,8 @@ export function setPluginAuthDepsResolver(
   // hooks added by a config reload would never apply.
   state.memoized = undefined;
   state.resolvedDeps = undefined;
+  // A new boot: each plugin's door registers its audiences again in `init`.
+  state.audiences = aiAppAudiences();
 }
 
 /** Drop the memos so the next call rebuilds. Used when the config reloads. */
@@ -69,23 +80,24 @@ export function resetPluginAuthApi(): void {
   state.resolvedDeps = undefined;
 }
 
-/** The shared `ctx.auth`. */
-export function getPluginAuthApi(): PluginAuthApi {
-  if (!state.memoized) {
-    state.memoized = createPluginAuthApi(() => {
-      if (!state.resolveDeps) {
-        throw NextlyError.internal({
-          logContext: {
-            reason:
-              "ctx.auth was used before the auth router was available; this is " +
-              "a boot-order problem in Nextly rather than in the plugin",
-          },
-        });
-      }
-      state.resolvedDeps ??= state.resolveDeps();
-      return state.resolvedDeps;
+/** The auth dependencies, built on first use and kept until the boot changes. */
+function resolvedDeps(): CompleteLoginDeps {
+  if (!state.resolveDeps) {
+    throw NextlyError.internal({
+      logContext: {
+        reason:
+          "ctx.auth was used before the auth router was available; this is " +
+          "a boot-order problem in Nextly rather than in the plugin",
+      },
     });
   }
+  state.resolvedDeps ??= state.resolveDeps();
+  return state.resolvedDeps;
+}
+
+/** The shared `ctx.auth`. */
+export function getPluginAuthApi(): PluginAuthApi {
+  if (!state.memoized) state.memoized = createPluginAuthApi(resolvedDeps);
   return state.memoized;
 }
 
@@ -115,6 +127,10 @@ export function getPluginAuthApi(): PluginAuthApi {
  *   back on. A bare `slug:` names the plugin but no method, so a plugin with
  *   two ways in could not be told apart on the rows; it is refused too.
  *
+ * `aiAppPasses` is there only for a plugin the boot recorded as declaring
+ * `capabilities.auth.aiAppPasses`, read from the same verdict for the same
+ * reason: a plugin that booted without it cannot turn it on in `init`.
+ *
  * A context built outside a boot holds no verdict (`NO_PLUGIN_GRANTS`), so it
  * holds no grant either. Built per context and cheap: the shared instance is
  * looked up on each call, so a config reload that rebuilds it is picked up.
@@ -128,7 +144,26 @@ export function getPluginAuthApiFor(
   // would be whatever the plugin made it.
   const pluginName = bootNameOf(plugin);
   const prefix = `${pluginAdminSlug(pluginName)}:`;
+  const aiAppPasses =
+    grants.aiAppPasses?.includes(pluginName) === true
+      ? createAiAppPasses({
+          plugin: pluginName,
+          credentials: () => {
+            const credentials = resolvedDeps().aiAppCredentials;
+            if (!credentials) {
+              throw NextlyError.internal({
+                logContext: { reason: "ai-app-passes-without-credentials" },
+              });
+            }
+            return credentials();
+          },
+          currentUser: request => getPluginAuthApi().currentUser(request),
+          verifyCsrf: request => getPluginAuthApi().verifyCsrf(request),
+          audiences: () => state.audiences,
+        })
+      : undefined;
   return {
+    ...(aiAppPasses === undefined ? {} : { aiAppPasses }),
     currentUser: request => getPluginAuthApi().currentUser(request),
     verifyCsrf: request => getPluginAuthApi().verifyCsrf(request),
     // Async, so a refusal arrives as a rejected promise like every other

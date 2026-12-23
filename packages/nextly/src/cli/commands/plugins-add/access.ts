@@ -125,6 +125,10 @@ const ACCESS_KINDS: readonly AccessKind[] = [
   },
   yesOrNo(({ access }) => access?.rawSql, "reaches the database directly"),
   yesOrNo(({ access }) => access?.login, "decides who is signed in"),
+  yesOrNo(
+    ({ access }) => access?.aiAppPasses,
+    "lets AI apps act for the people who connect them"
+  ),
 ];
 
 /** The access a declaration names, and its admin screens, as one comparable value. */

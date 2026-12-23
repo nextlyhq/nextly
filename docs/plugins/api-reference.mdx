@@ -908,6 +908,52 @@ Also `ctx.auth.currentUser(request)` and `ctx.auth.verifyCsrf(request)`. `curren
 
 A plugin that computes the `next` destination from something a caller sent reduces it with `sanitizeAdminPath` (`@experimental`, exported from the SDK): anything that is not a same-origin path under `/admin` answers `DEFAULT_ADMIN_PATH` (`/admin`) rather than raising, so a login route cannot be turned into an open redirect.
 
+#### AI-app passes (`@experimental`)
+
+`ctx.auth.aiAppPasses` is for a plugin that opens a door for AI apps, and is present only when the plugin declares `capabilities: { auth: { aiAppPasses: true } }` (and `access.aiAppPasses` in its declaration); for any other plugin it is `undefined`. Core issues, checks, renews and ends every pass and stores only hashes, so the plugin holds no token, and it never names the person a pass acts for.
+
+```ts
+const passes = ctx.auth.aiAppPasses!;
+const audience = "https://example.com/admin/api/mcp"; // the door's address
+// In init: the audiences this plugin's door serves. One audience belongs to
+// one plugin; another registering it fails its boot.
+passes.registerAudience(audience);
+
+// On the consent page's "Allow" (its POST, with the admin's CSRF token), as
+// the signed-in person:
+const consent = await passes.beginConsent(request, {
+  connectionId,
+  appName: "Claude",
+  audience,
+  clientId, // from the authorization request
+  redirectUri,
+  codeChallenge, // S256 only
+  scope: "content:read", // optional, kept and read back as given
+});
+// consent.grantCode is a one-use code, good for 10 minutes. At the token
+// endpoint, the app's code is exchanged:
+const tokens = await passes.issue(code, {
+  codeVerifier,
+  clientId,
+  redirectUri,
+});
+// On every call at the door:
+const checked = await passes.check(accessToken, { audience });
+// When the app renews, at the revocation endpoint, and when the connection is
+// revoked:
+await passes.rotate(refreshToken, { clientId });
+await passes.revoke(token);
+await passes.end({ connectionId });
+```
+
+`beginConsent` refuses anything but a POST that passes the admin's cross-site check, and an audience the plugin did not register. An audience is the door's own http(s) address, at most 512 characters; `registerAudience` throws for anything else, and for an audience another plugin registered. It reads the person from the admin session on the request, with the checks `currentUser` makes, and refuses a connection id that already has a pass. `audience` is the resource the pass is for, as the app named it in its `resource` parameter, at most 512 characters; every access token is signed for it as its `aud` claim, and `check` accepts a token only for the audience the door serves.
+
+The code is bound to the app that asked for it. `issue` exchanges it only for the same `clientId` and `redirectUri`, with the PKCE verifier whose SHA-256 is the `codeChallenge`. `rotate` renews only for that `clientId`. Any other client, address or verifier ends the connection, as a code or refresh token used twice does, so a wrong redeemer cannot try again. `check`, `issue` and `rotate` answer the pass's `clientId` and `scope`.
+
+The access token lasts 15 minutes, and `check` answers its expiry as `pass.expiresAt`. The refresh token is replaced on every use and ends 30 days after its last use, and the pass ends 90 days after consent. `check` refuses the next call once the connection is ended, the person is deactivated or an administrator sets their password, or the person no longer holds a role they held at consent.
+
+`revoke` takes an access token, a refresh token or a one-use code and ends that pass's connection. Anything else changes nothing and answers the same, so a revocation endpoint answers 200 whatever it is given. Each other answer is `{ ok: true, ... }` or `{ ok: false, reason }`; answer every refusal alike, as an invalid or expired token. An AI-app pass is refused at the command line's door, by the admin and by the REST API.
+
 ### `ctx.filters.decide`
 
 For a seam where handlers VETO rather than transform.

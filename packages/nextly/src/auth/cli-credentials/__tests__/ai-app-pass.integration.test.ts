@@ -1,0 +1,667 @@
+/**
+ * AI-app passes in a real database, on every dialect, through the token
+ * service and `ctx.auth.aiAppPasses` over it:
+ *
+ * - the store holds only hashes, never a code or a token;
+ * - the access token lasts 15 minutes, never the pass's 90 days; the one-use
+ *   code lasts 10 minutes; the refresh token is replaced on every use, ends
+ *   30 days after its last use, and the pass ends 90 days after consent;
+ * - a code or a refresh token presented a second time ends every token of
+ *   the connection, and the row records why;
+ * - ending the connection, deactivating the person, an administrator setting
+ *   their password, and the person losing a role they held at consent (taken
+ *   away, or lapsed by its expiry) each refuse the next call;
+ * - the audience a pass was consented for is kept on its row and signed
+ *   into each access token, through the exchange and every renewal;
+ * - revoking by a refresh token ends the connection, access token included.
+ *
+ * No assertion here prints a token or a hash when it fails: each compares
+ * them inside the test and asserts on the answer.
+ */
+import { randomUUID } from "node:crypto";
+
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import { getDialectTables } from "../../../database/index";
+import {
+  updateUserEndingSessions,
+  type PasswordWriteTx,
+} from "../../../domains/users/services/password-write";
+import { describeEachDialect } from "../../../plugins/__tests__/helpers/dialect-matrix";
+import {
+  createTestNextly,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { CLI_CREDENTIALS_TABLE } from "../../../schemas/cli-credentials";
+import {
+  aiAppAudiences,
+  createAiAppPasses,
+  type AiAppPasses,
+} from "../ai-app-passes";
+import { hashRefreshToken, parseRefreshToken } from "../refresh-token";
+import {
+  createCliCredentialService,
+  type AiAppPassTokens,
+  type CliCredentialService,
+} from "../service";
+import { cliCredentialStore } from "../store";
+
+import { CLIENT, EXCHANGE, RENEWAL } from "./ai-app-client";
+
+const SECRET = "an-integration-secret-of-plenty-of-characters";
+const PERSON = { id: "ai-app-pass-person", email: "ai-app@example.com" };
+const MINUTE = 60 * 1000;
+const DAY = 24 * 60 * MINUTE;
+const START = new Date("2026-11-27T09:00:00.000Z");
+// The resource the passes are consented for: the AI apps' door's address.
+const AUDIENCE = "https://site.example/admin/api/mcp";
+const IN_AUDIENCE = { audience: AUDIENCE };
+
+/** The Drizzle handle's own transaction, as core's services open theirs. */
+interface Transactor {
+  transaction<T>(work: (tx: PasswordWriteTx) => Promise<T>): Promise<T>;
+}
+
+/** Move the fake clock to `ms` after the start. */
+function at(ms: number) {
+  vi.setSystemTime(START.getTime() + ms);
+}
+
+describeEachDialect("AI-app passes", dialect => {
+  let current: TestNextly;
+  let service: CliCredentialService;
+  let passes: AiAppPasses;
+  let roleId: string;
+
+  /** Every stored row, every column, as the adapter reads it. */
+  const storedRows = async () =>
+    current.adapter.select<Record<string, unknown>>(CLI_CREDENTIALS_TABLE, {});
+  const storedRow = async (id: string) =>
+    (await storedRows()).find(row => row.id === id);
+
+  /** A role assignment for the person, lapsing at `expiresAt` when given. */
+  async function assignRole(expiresAt: Date | null): Promise<void> {
+    await current.adapter.insert("user_roles", {
+      id: randomUUID(),
+      userId: PERSON.id,
+      roleId,
+      expiresAt,
+      createdAt: new Date(),
+    });
+  }
+
+  async function removeRoles(): Promise<void> {
+    await current.adapter.delete("user_roles", {
+      and: [{ column: "userId", op: "=", value: PERSON.id }],
+    });
+  }
+
+  /**
+   * A pass for `connectionId`, consented to as the person and exchanged for
+   * its first tokens, as the AI apps' door would do it.
+   */
+  async function connected(connectionId: string): Promise<AiAppPassTokens> {
+    const consent = await service.beginAiAppConsent({
+      userId: PERSON.id,
+      connectionId,
+      appName: "An AI app",
+      audience: AUDIENCE,
+      ...CLIENT,
+    });
+    if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+    const issued = await service.issueAiAppPass(consent.grantCode, EXCHANGE);
+    if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
+    return issued;
+  }
+
+  beforeAll(async () => {
+    current = await createTestNextly({ dialect });
+    await current.adapter.insert("users", {
+      id: PERSON.id,
+      email: PERSON.email,
+      is_active: true,
+    });
+    roleId = `ai-app-pass-role-${dialect}`;
+    const now = new Date();
+    await current.adapter.insert("roles", {
+      id: roleId,
+      name: roleId,
+      slug: roleId,
+      level: 10,
+      isSystem: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    service = createCliCredentialService({
+      store: cliCredentialStore(current.adapter),
+      secret: SECRET,
+    });
+    const audiences = aiAppAudiences();
+    passes = createAiAppPasses({
+      plugin: "@acme/ai-door",
+      credentials: () => service,
+      currentUser: async () => ({ id: PERSON.id }),
+      verifyCsrf: async () => ({ valid: true }),
+      audiences: () => audiences,
+    });
+    passes.registerAudience(AUDIENCE);
+  });
+  afterAll(async () => {
+    await current?.destroy();
+  });
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(START);
+    await current.adapter.delete(CLI_CREDENTIALS_TABLE, {
+      and: [{ column: "userId", op: "=", value: PERSON.id }],
+    });
+    await removeRoles();
+    await assignRole(null);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  describe("the stored rows", () => {
+    it("hold only a hash of the current refresh token, and nothing of any code or token", async () => {
+      const consent = await service.beginAiAppConsent({
+        userId: PERSON.id,
+        connectionId: "store-connection",
+        appName: "An AI app",
+        audience: AUDIENCE,
+        ...CLIENT,
+      });
+      if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+      const issued = await service.issueAiAppPass(consent.grantCode, EXCHANGE);
+      if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
+      at(MINUTE);
+      const renewed = await service.renewAiAppPass(
+        issued.refreshToken,
+        RENEWAL
+      );
+      if (!renewed.ok) throw new Error(`renewal refused: ${renewed.reason}`);
+
+      const rows = await storedRows();
+      expect(rows).toHaveLength(1);
+      const [row] = rows;
+      // Every secret part of the code and each token, and each one whole.
+      const refreshes = [
+        consent.grantCode,
+        issued.refreshToken,
+        renewed.refreshToken,
+      ];
+      const accesses = [issued.accessToken, renewed.accessToken];
+      const secrets = [
+        ...refreshes,
+        ...accesses,
+        ...refreshes.flatMap(token => {
+          const parsed = parseRefreshToken(token, "ai-app-pass");
+          return parsed ? [parsed.random, parsed.tag] : [];
+        }),
+        ...accesses.map(token => token.split(".")[2]),
+        // The app's PKCE verifier: core keeps only its challenge.
+        EXCHANGE.codeVerifier,
+      ];
+      expect(secrets).toHaveLength(14);
+      expect(secrets.every(secret => secret.length >= 32)).toBe(true);
+      // The columns holding any of them, by name only, so a failure never
+      // prints a secret.
+      const holding = Object.entries(row ?? {})
+        .filter(([, value]) =>
+          secrets.some(secret => String(value).includes(secret))
+        )
+        .map(([column]) => column);
+      expect(holding).toEqual([]);
+      // The one hash is the current refresh token's, and it is a hash.
+      expect(
+        row?.refreshTokenHash === hashRefreshToken(renewed.refreshToken)
+      ).toBe(true);
+      expect(/^[0-9a-f]{64}$/.test(String(row?.refreshTokenHash))).toBe(true);
+      expect(row).toMatchObject({
+        purpose: "ai-app-pass",
+        door: "ai-app",
+        connectionId: "store-connection",
+        agentName: "An AI app",
+        audience: AUDIENCE,
+        refreshGeneration: 2,
+      });
+      expect(JSON.parse(String(row?.allowedByRoles))).toEqual([roleId]);
+    });
+  });
+
+  describe("its lifetimes", () => {
+    it("gives an access token that lasts 15 minutes, never the pass's 90 days", async () => {
+      const issued = await connected("access-connection");
+      expect(issued.accessTokenExpiresAt.getTime()).toBe(
+        START.getTime() + 15 * MINUTE
+      );
+      // The token's own `exp` says the same, read from its payload.
+      const payload = JSON.parse(
+        Buffer.from(
+          issued.accessToken.split(".")[1] ?? "",
+          "base64url"
+        ).toString("utf8")
+      ) as { exp?: number };
+      expect(payload.exp).toBe((START.getTime() + 15 * MINUTE) / 1000);
+      expect(issued.passEndsAt.getTime()).toBe(START.getTime() + 90 * DAY);
+
+      at(15 * MINUTE - 1000);
+      expect((await passes.check(issued.accessToken, IN_AUDIENCE)).ok).toBe(
+        true
+      );
+      at(15 * MINUTE);
+      expect(await passes.check(issued.accessToken, IN_AUDIENCE)).toEqual({
+        ok: false,
+        reason: "expired",
+      });
+    });
+
+    it("takes the one-use code only within 10 minutes of consent", async () => {
+      const early = await service.beginAiAppConsent({
+        userId: PERSON.id,
+        connectionId: "code-in-time",
+        appName: null,
+        audience: AUDIENCE,
+        ...CLIENT,
+      });
+      const late = await service.beginAiAppConsent({
+        userId: PERSON.id,
+        connectionId: "code-too-late",
+        appName: null,
+        audience: AUDIENCE,
+        ...CLIENT,
+      });
+      if (!early.ok || !late.ok) throw new Error("consent refused");
+      at(10 * MINUTE - 1000);
+      expect((await passes.issue(early.grantCode, EXCHANGE)).ok).toBe(true);
+      at(10 * MINUTE);
+      expect(await passes.issue(late.grantCode, EXCHANGE)).toEqual({
+        ok: false,
+        reason: "expired",
+      });
+    });
+
+    it("ends its refresh token 30 days after its last use, and renews it until then", async () => {
+      const issued = await connected("idle-connection");
+      at(29 * DAY);
+      const renewed = await passes.rotate(issued.refreshToken, RENEWAL);
+      if (!renewed.ok) throw new Error(`renewal refused: ${renewed.reason}`);
+      at(29 * DAY + 30 * DAY - 1000);
+      const again = await passes.rotate(renewed.refreshToken, RENEWAL);
+      if (!again.ok) throw new Error(`renewal refused: ${again.reason}`);
+      at(29 * DAY + 30 * DAY - 1000 + 30 * DAY);
+      expect(await passes.rotate(again.refreshToken, RENEWAL)).toEqual({
+        ok: false,
+        reason: "expired",
+      });
+    });
+
+    it("ends 90 days after consent, however recently it was renewed", async () => {
+      let tokens = await connected("absolute-connection");
+      for (let day = 20; day < 90; day += 20) {
+        at(day * DAY);
+        const renewed = await passes.rotate(tokens.refreshToken, RENEWAL);
+        if (!renewed.ok) throw new Error(`renewal refused: ${renewed.reason}`);
+        tokens = renewed;
+      }
+      at(90 * DAY - 1000);
+      const last = await passes.rotate(tokens.refreshToken, RENEWAL);
+      if (!last.ok) throw new Error(`renewal refused: ${last.reason}`);
+      // Its access token, issued a second before the end, ends with the pass.
+      expect(last.accessTokenExpiresAt.getTime()).toBeLessThanOrEqual(
+        START.getTime() + 90 * DAY
+      );
+      at(90 * DAY);
+      expect(await passes.rotate(last.refreshToken, RENEWAL)).toEqual({
+        ok: false,
+        reason: "expired",
+      });
+    });
+  });
+
+  describe("a code or refresh token presented twice", () => {
+    it("ends every token of the connection when a replaced refresh token returns, and records why", async () => {
+      const issued = await connected("replayed-connection");
+      const other = await connected("untouched-connection");
+      const renewed = await passes.rotate(issued.refreshToken, RENEWAL);
+      if (!renewed.ok) throw new Error(`renewal refused: ${renewed.reason}`);
+
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual({
+        ok: false,
+        reason: "reused",
+      });
+      expect(await passes.check(renewed.accessToken, IN_AUDIENCE)).toEqual({
+        ok: false,
+        reason: "revoked",
+      });
+      expect((await passes.rotate(renewed.refreshToken, RENEWAL)).ok).toBe(
+        false
+      );
+      const row = await storedRow(issued.credentialId);
+      expect(row?.revokedReason).toBe("refresh-reused");
+      expect(row?.revokedAt).not.toBeNull();
+      // Another connection of the same person stands.
+      expect((await passes.check(other.accessToken, IN_AUDIENCE)).ok).toBe(
+        true
+      );
+    });
+
+    it("ends the connection when its spent one-use code returns", async () => {
+      const consent = await service.beginAiAppConsent({
+        userId: PERSON.id,
+        connectionId: "code-replayed",
+        appName: null,
+        audience: AUDIENCE,
+        ...CLIENT,
+      });
+      if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+      const issued = await passes.issue(consent.grantCode, EXCHANGE);
+      if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
+
+      expect(await passes.issue(consent.grantCode, EXCHANGE)).toEqual({
+        ok: false,
+        reason: "reused",
+      });
+      expect((await passes.check(issued.accessToken, IN_AUDIENCE)).ok).toBe(
+        false
+      );
+      expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
+        "refresh-reused"
+      );
+    });
+  });
+
+  describe("the next call is refused", () => {
+    /**
+     * The write core makes for a new password or a deactivation, in a
+     * transaction opened as the user service opens it.
+     */
+    const endSessions = async (
+      set: { passwordHash: string } | { isActive: false; deactivatedAt: Date }
+    ) => {
+      const write = (tx: PasswordWriteTx) =>
+        updateUserEndingSessions(tx, getDialectTables(dialect), dialect, {
+          userId: PERSON.id,
+          set,
+          adapter: current.adapter,
+        });
+      if (dialect === "sqlite") {
+        await current.adapter.transaction(() =>
+          write(current.adapter.getDrizzle() as unknown as PasswordWriteTx)
+        );
+        return;
+      }
+      const db = current.adapter.getDrizzle() as unknown as Transactor;
+      await db.transaction(write);
+    };
+
+    afterEach(async () => {
+      // Back to an active person for the next test; the epoch stays raised,
+      // as it does on a real site, and each test consents afresh.
+      await current.adapter.update(
+        "users",
+        { is_active: true, deactivated_at: null },
+        { and: [{ column: "id", op: "=", value: PERSON.id }] }
+      );
+    });
+
+    it("once its connection is ended, and no other connection's", async () => {
+      const issued = await connected("ended-connection");
+      const other = await connected("standing-connection");
+      const checked = await passes.check(issued.accessToken, IN_AUDIENCE);
+      expect(checked).toMatchObject({
+        ok: true,
+        pass: {
+          credentialId: issued.credentialId,
+          connectionId: "ended-connection",
+          userId: PERSON.id,
+          appName: "An AI app",
+          audience: AUDIENCE,
+        },
+      });
+
+      await passes.end({ connectionId: "ended-connection" });
+
+      expect(await passes.check(issued.accessToken, IN_AUDIENCE)).toEqual({
+        ok: false,
+        reason: "revoked",
+      });
+      expect((await passes.rotate(issued.refreshToken, RENEWAL)).ok).toBe(
+        false
+      );
+      expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
+        "connection-revoked"
+      );
+      expect((await passes.check(other.accessToken, IN_AUDIENCE)).ok).toBe(
+        true
+      );
+    });
+
+    it("once its person is deactivated, and stays refused after a reactivation", async () => {
+      const issued = await connected("deactivated-connection");
+      await endSessions({ isActive: false, deactivatedAt: new Date() });
+      expect(await passes.check(issued.accessToken, IN_AUDIENCE)).toEqual({
+        ok: false,
+        reason: "account",
+      });
+      await current.adapter.update(
+        "users",
+        { is_active: true, deactivated_at: null },
+        { and: [{ column: "id", op: "=", value: PERSON.id }] }
+      );
+      expect(await passes.check(issued.accessToken, IN_AUDIENCE)).toEqual({
+        ok: false,
+        reason: "account",
+      });
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual({
+        ok: false,
+        reason: "account",
+      });
+      expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
+        "account-ended"
+      );
+    });
+
+    it("once an administrator sets its person's password", async () => {
+      const issued = await connected("password-connection");
+      await endSessions({ passwordHash: "a-new-password-hash" });
+      expect(await passes.check(issued.accessToken, IN_AUDIENCE)).toEqual({
+        ok: false,
+        reason: "account",
+      });
+      expect(await passes.rotate(issued.refreshToken, RENEWAL)).toEqual({
+        ok: false,
+        reason: "account",
+      });
+    });
+
+    it("once its person loses a role they held at consent, and a reassignment brings none of it back", async () => {
+      const issued = await connected("role-removed-connection");
+      expect((await passes.check(issued.accessToken, IN_AUDIENCE)).ok).toBe(
+        true
+      );
+
+      await removeRoles();
+
+      expect(await passes.check(issued.accessToken, IN_AUDIENCE)).toEqual({
+        ok: false,
+        reason: "account",
+      });
+      expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
+        "role-lost"
+      );
+      await assignRole(null);
+      expect((await passes.check(issued.accessToken, IN_AUDIENCE)).ok).toBe(
+        false
+      );
+      expect((await passes.rotate(issued.refreshToken, RENEWAL)).ok).toBe(
+        false
+      );
+    });
+
+    it("once a role they held at consent lapses by its expiry", async () => {
+      await removeRoles();
+      await assignRole(new Date(START.getTime() + 10 * MINUTE));
+      const issued = await connected("role-lapsed-connection");
+      expect(
+        JSON.parse(
+          String((await storedRow(issued.credentialId))?.allowedByRoles)
+        )
+      ).toEqual([roleId]);
+
+      at(10 * MINUTE - 1000);
+      expect((await passes.check(issued.accessToken, IN_AUDIENCE)).ok).toBe(
+        true
+      );
+      at(10 * MINUTE + 1000);
+      expect(await passes.check(issued.accessToken, IN_AUDIENCE)).toEqual({
+        ok: false,
+        reason: "account",
+      });
+      expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
+        "role-lost"
+      );
+    });
+  });
+
+  describe("the audience", () => {
+    /** The `aud` claim an access token was signed with. */
+    const audienceOf = (token: string): unknown =>
+      (
+        JSON.parse(
+          Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")
+        ) as { aud?: unknown }
+      ).aud;
+
+    it("is kept on the row and signed into every access token, through the exchange and each renewal", async () => {
+      const issued = await connected("audience-connection");
+      expect(audienceOf(issued.accessToken)).toBe(AUDIENCE);
+      at(MINUTE);
+      const renewed = await passes.rotate(issued.refreshToken, RENEWAL);
+      if (!renewed.ok) throw new Error(`renewal refused: ${renewed.reason}`);
+      expect(audienceOf(renewed.accessToken)).toBe(AUDIENCE);
+      expect((await storedRow(issued.credentialId))?.audience).toBe(AUDIENCE);
+      expect(
+        await passes.check(renewed.accessToken, IN_AUDIENCE)
+      ).toMatchObject({ ok: true, pass: { audience: AUDIENCE } });
+      expect(
+        await passes.check(renewed.accessToken, {
+          audience: "https://other.example/admin/api/mcp",
+        })
+      ).toEqual({ ok: false, reason: "invalid" });
+    });
+  });
+
+  describe("the one-use code's binding", () => {
+    it("refuses a victim's code with an attacker's own verifier, and ends the victim's connection", async () => {
+      const consent = await service.beginAiAppConsent({
+        userId: PERSON.id,
+        connectionId: "victim-connection",
+        appName: null,
+        audience: AUDIENCE,
+        ...CLIENT,
+      });
+      if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+
+      expect(
+        await passes.issue(consent.grantCode, {
+          ...EXCHANGE,
+          codeVerifier: "attacker-verifier-".repeat(3).slice(0, 43),
+        })
+      ).toEqual({ ok: false, reason: "invalid" });
+      const row = await storedRow(consent.credentialId);
+      expect(row?.revokedReason).toBe("binding-mismatch");
+      expect(row?.revokedAt).not.toBeNull();
+      // The victim's own exchange, with the right verifier, is refused too.
+      expect((await passes.issue(consent.grantCode, EXCHANGE)).ok).toBe(false);
+    });
+
+    it("issues with the app's own verifier, client and redirect address, and keeps the client and scope", async () => {
+      const issued = await connected("bound-connection");
+      expect(issued).toMatchObject({
+        clientId: CLIENT.clientId,
+        scope: CLIENT.scope,
+      });
+      expect(await storedRow(issued.credentialId)).toMatchObject({
+        clientId: CLIENT.clientId,
+        redirectUri: CLIENT.redirectUri,
+        codeChallenge: CLIENT.codeChallenge,
+        scope: CLIENT.scope,
+      });
+    });
+
+    it("refuses a renewal by another client, and ends the connection", async () => {
+      const issued = await connected("wrong-client-renewal");
+      expect(
+        await passes.rotate(issued.refreshToken, {
+          clientId: "https://evil.example/client.json",
+        })
+      ).toEqual({ ok: false, reason: "invalid" });
+      expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
+        "binding-mismatch"
+      );
+      expect(await passes.check(issued.accessToken, IN_AUDIENCE)).toEqual({
+        ok: false,
+        reason: "revoked",
+      });
+    });
+  });
+
+  describe("revoking by token", () => {
+    it("ends the connection by its refresh token, access token included, and nothing else", async () => {
+      const issued = await connected("revoked-by-token");
+      const other = await connected("not-revoked-by-token");
+
+      await passes.revoke(issued.refreshToken);
+      await passes.revoke("not-a-token-at-all");
+
+      expect(await passes.check(issued.accessToken, IN_AUDIENCE)).toEqual({
+        ok: false,
+        reason: "revoked",
+      });
+      expect((await storedRow(issued.credentialId))?.revokedReason).toBe(
+        "connection-revoked"
+      );
+      expect((await passes.check(other.accessToken, IN_AUDIENCE)).ok).toBe(
+        true
+      );
+      expect((await storedRow(other.credentialId))?.revokedAt).toBeNull();
+    });
+  });
+
+  describe("a consent", () => {
+    it("binds a connection to one pass only", async () => {
+      await connected("bound-once");
+      expect(
+        await service.beginAiAppConsent({
+          userId: PERSON.id,
+          connectionId: "bound-once",
+          appName: null,
+          audience: AUDIENCE,
+          ...CLIENT,
+        })
+      ).toEqual({ ok: false, reason: "invalid" });
+    });
+
+    it("is not listed among the person's command-line credentials", async () => {
+      const issued = await connected("not-listed");
+      const page = await service.listPageFor(PERSON.id, { page: 1, limit: 10 });
+      expect(page.items.map(item => item.credentialId)).not.toContain(
+        issued.credentialId
+      );
+      expect(page.total).toBe(0);
+      expect(
+        (await service.listFor(PERSON.id)).map(item => item.credentialId)
+      ).not.toContain(issued.credentialId);
+    });
+  });
+});

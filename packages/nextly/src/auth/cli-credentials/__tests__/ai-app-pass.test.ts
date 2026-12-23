@@ -1,0 +1,543 @@
+/**
+ * An AI-app pass on a memory store and a fake clock: what each step takes
+ * and refuses, apart from the database.
+ *
+ * - Its access token lasts 15 minutes, never to the pass's 90-day end.
+ * - A consent is begun only for the person signed in on the request.
+ * - The one-use code and the refresh token are each taken only where they
+ *   belong, and neither kind of refresh token is read as the other's: a CLI
+ *   sign-in's at the AI-app pass's renewal, or an AI-app pass's at the CLI's.
+ * - The AI apps' door takes no CLI credential.
+ * - A token is accepted only for the audience its pass was consented for,
+ *   and a check answers when it expires.
+ * - Revoking by token ends the connection for a token of this site's own,
+ *   and changes nothing for anything else.
+ *
+ * The database store, the account events and the replays are tested on
+ * every dialect in `ai-app-pass.integration.test.ts`.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { signAccessToken } from "../../jwt/sign";
+import { aiAppAudiences, createAiAppPasses } from "../ai-app-passes";
+import { createCliCredentialService } from "../service";
+
+import {
+  CLIENT,
+  CLIENT_ID,
+  CODE_VERIFIER,
+  EXCHANGE,
+  REDIRECT_URI,
+  RENEWAL,
+} from "./ai-app-client";
+import { memoryCliCredentialStore, signedIn } from "./memory-store";
+
+// A fixture signing key: long enough for HS256, plainly not a real one.
+const SECRET = "fixture-".repeat(6);
+const MINUTE = 60 * 1000;
+const START = new Date("2026-11-27T09:00:00.000Z");
+// The resource the passes are consented for, and another door's.
+const AUDIENCE = "https://site.example/admin/api/mcp";
+const OTHER_AUDIENCE = "https://other.example/admin/api/mcp";
+
+const PLUGIN = "@acme/ai-door";
+
+/** The consent page's POST, as the plugin's route receives it. */
+const consentPost = () =>
+  new Request("http://site/admin/api/consent", { method: "POST" });
+
+function setup(
+  options: { signedInAs?: string | null; csrfValid?: boolean } = {}
+) {
+  const signedInAs =
+    options.signedInAs === undefined ? "u1" : options.signedInAs;
+  const store = memoryCliCredentialStore();
+  store.roles.set("u1", ["role-editor"]);
+  const service = createCliCredentialService({ store, secret: SECRET });
+  const audiences = aiAppAudiences();
+  const passes = createAiAppPasses({
+    plugin: PLUGIN,
+    credentials: () => service,
+    currentUser: async () => (signedInAs === null ? null : { id: signedInAs }),
+    verifyCsrf: async () => ({ valid: options.csrfValid !== false }),
+    audiences: () => audiences,
+  });
+  passes.registerAudience(AUDIENCE);
+  return { store, service, passes, audiences };
+}
+
+/** A consent and its exchange, through `ctx.auth.aiAppPasses`. */
+async function connect(
+  passes: ReturnType<typeof setup>["passes"],
+  connectionId = "connection-1"
+) {
+  const consent = await passes.beginConsent(consentPost(), {
+    connectionId,
+    appName: "An AI app",
+    audience: AUDIENCE,
+    ...CLIENT,
+  });
+  if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+  const issued = await passes.issue(consent.grantCode, EXCHANGE);
+  if (!issued.ok) throw new Error(`exchange refused: ${issued.reason}`);
+  return { consent, issued };
+}
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(START);
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("an AI-app pass's access token", () => {
+  it("lasts 15 minutes, not to the pass's 90-day end", async () => {
+    const { passes } = setup();
+    const { issued } = await connect(passes);
+    expect(issued.accessTokenExpiresAt.getTime()).toBe(
+      START.getTime() + 15 * MINUTE
+    );
+    vi.setSystemTime(START.getTime() + 15 * MINUTE);
+    expect(
+      await passes.check(issued.accessToken, { audience: AUDIENCE })
+    ).toEqual({
+      ok: false,
+      reason: "expired",
+    });
+  });
+});
+
+describe("a consent", () => {
+  it("is begun for the person signed in on the request, with the roles they hold", async () => {
+    const { passes, store } = setup();
+    const { consent } = await connect(passes);
+    const row = store.rows.get(consent.credentialId);
+    expect(row).toMatchObject({
+      purpose: "ai-app-pass",
+      door: "ai-app",
+      userId: "u1",
+      connectionId: "connection-1",
+      allowedByRoles: ["role-editor"],
+      agentName: "An AI app",
+      audience: AUDIENCE,
+      clientId: CLIENT_ID,
+      redirectUri: REDIRECT_URI,
+      scope: "content:read",
+    });
+  });
+
+  it("is refused without a signed-in person, and records nothing", async () => {
+    const { passes, store } = setup({ signedInAs: null });
+    expect(
+      await passes.beginConsent(consentPost(), {
+        connectionId: "connection-1",
+        audience: AUDIENCE,
+        ...CLIENT,
+      })
+    ).toEqual({ ok: false, reason: "account" });
+    expect(store.rows.size).toBe(0);
+  });
+
+  it("is refused for a person who is not active", async () => {
+    const { passes, store } = setup();
+    store.accounts.set("u1", { isActive: false, sessionEpoch: 0 });
+    expect(
+      await passes.beginConsent(consentPost(), {
+        connectionId: "connection-1",
+        audience: AUDIENCE,
+        ...CLIENT,
+      })
+    ).toEqual({ ok: false, reason: "account" });
+    expect(store.rows.size).toBe(0);
+  });
+
+  it("is refused for a connection id that is empty or longer than its column", async () => {
+    const { passes, store } = setup();
+    for (const connectionId of ["", "c".repeat(65)]) {
+      expect(
+        await passes.beginConsent(consentPost(), {
+          connectionId,
+          audience: AUDIENCE,
+          ...CLIENT,
+        })
+      ).toEqual({ ok: false, reason: "invalid" });
+    }
+    expect(store.rows.size).toBe(0);
+  });
+});
+
+describe("each code and token is taken only where it belongs", () => {
+  it("takes the one-use code only at the exchange, and leaves it usable there", async () => {
+    const { passes } = setup();
+    const consent = await passes.beginConsent(consentPost(), {
+      connectionId: "connection-1",
+      audience: AUDIENCE,
+      ...CLIENT,
+    });
+    if (!consent.ok) throw new Error("consent refused");
+    expect(await passes.rotate(consent.grantCode, RENEWAL)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect((await passes.issue(consent.grantCode, EXCHANGE)).ok).toBe(true);
+  });
+
+  it("takes the refresh token only at a renewal, and leaves it usable there", async () => {
+    const { passes } = setup();
+    const { issued } = await connect(passes);
+    expect(await passes.issue(issued.refreshToken, EXCHANGE)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect((await passes.rotate(issued.refreshToken, RENEWAL)).ok).toBe(true);
+  });
+
+  it("reads neither kind of refresh token as the other's", async () => {
+    const { service, passes, store } = setup();
+    const { issued } = await connect(passes);
+    const signIn = await signedIn(service, { userId: "u1", machine: null });
+
+    expect(await service.renew(issued.refreshToken)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    expect(await passes.rotate(signIn.refreshToken, RENEWAL)).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    // Neither refusal ended anything: both still renew.
+    expect([...store.rows.values()].every(row => row.revokedAt === null)).toBe(
+      true
+    );
+    expect((await service.renew(signIn.refreshToken)).ok).toBe(true);
+    expect((await passes.rotate(issued.refreshToken, RENEWAL)).ok).toBe(true);
+  });
+
+  it("refuses a CLI sign-in at the AI apps' door", async () => {
+    const { service, passes } = setup();
+    const signIn = await signedIn(service, { userId: "u1", machine: null });
+    expect(
+      await passes.check(signIn.accessToken, { audience: AUDIENCE })
+    ).toEqual({
+      ok: false,
+      reason: "wrong-door",
+    });
+  });
+});
+
+describe("the audience", () => {
+  it("accepts a token only at the audience its pass was consented for", async () => {
+    const { passes } = setup();
+    const { issued } = await connect(passes);
+    expect(
+      await passes.check(issued.accessToken, { audience: OTHER_AUDIENCE })
+    ).toEqual({ ok: false, reason: "invalid" });
+    expect(
+      await passes.check(issued.accessToken, { audience: AUDIENCE })
+    ).toMatchObject({ ok: true, pass: { audience: AUDIENCE } });
+  });
+
+  it("refuses a token signed with no audience, and one asked about with none", async () => {
+    const { passes, service } = setup();
+    const { issued } = await connect(passes);
+    // The pass's own id and person, signed by the site but with no `aud`.
+    const unaimed = await signAccessToken(
+      { sub: "u1", cid: issued.credentialId },
+      SECRET,
+      900,
+      "aiAppPass"
+    );
+    expect(await passes.check(unaimed, { audience: AUDIENCE })).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+    // The door's generic check names no audience, so it never accepts one.
+    expect(await service.verify(issued.accessToken, "ai-app")).toEqual({
+      ok: false,
+      reason: "invalid",
+    });
+  });
+
+  it("is refused by the token service when empty or longer than its column", async () => {
+    const { service, store } = setup();
+    for (const audience of ["", "a".repeat(513)]) {
+      expect(
+        await service.beginAiAppConsent({
+          userId: "u1",
+          connectionId: "connection-1",
+          appName: null,
+          audience,
+          ...CLIENT,
+        })
+      ).toEqual({ ok: false, reason: "invalid" });
+    }
+    expect(store.rows.size).toBe(0);
+  });
+});
+
+describe("a check", () => {
+  it("answers when the access token expires", async () => {
+    const { passes } = setup();
+    const { issued } = await connect(passes);
+    const checked = await passes.check(issued.accessToken, {
+      audience: AUDIENCE,
+    });
+    if (!checked.ok) throw new Error(`check refused: ${checked.reason}`);
+    expect(checked.pass.expiresAt.getTime()).toBe(
+      issued.accessTokenExpiresAt.getTime()
+    );
+    expect(checked.pass.expiresAt.getTime()).toBe(
+      START.getTime() + 15 * MINUTE
+    );
+  });
+});
+
+describe("revoking by token", () => {
+  it("ends the connection by its refresh token, and its access token with it", async () => {
+    const { passes, store } = setup();
+    const { issued } = await connect(passes);
+    const other = await connect(passes, "connection-2");
+
+    await passes.revoke(issued.refreshToken);
+
+    expect(
+      await passes.check(issued.accessToken, { audience: AUDIENCE })
+    ).toEqual({ ok: false, reason: "revoked" });
+    expect(store.rows.get(issued.credentialId)?.revokedReason).toBe(
+      "connection-revoked"
+    );
+    expect(
+      (await passes.check(other.issued.accessToken, { audience: AUDIENCE })).ok
+    ).toBe(true);
+  });
+
+  it("ends the connection by its access token", async () => {
+    const { passes, store } = setup();
+    const { issued } = await connect(passes);
+    await passes.revoke(issued.accessToken);
+    expect(store.rows.get(issued.credentialId)?.revokedReason).toBe(
+      "connection-revoked"
+    );
+  });
+
+  it("changes nothing for a value that is not one of this site's AI-app tokens", async () => {
+    const { service, passes, store } = setup();
+    const { issued } = await connect(passes);
+    const signIn = await signedIn(service, { userId: "u1", machine: null });
+    // A token of the pass's shape and id, but not one the site made.
+    const madeUp = `nxapp_${issued.credentialId}.1.${"a".repeat(43)}.${"b".repeat(43)}`;
+    for (const value of [
+      "",
+      "garbage",
+      "a.b.c",
+      madeUp,
+      signIn.accessToken,
+      signIn.refreshToken,
+    ]) {
+      await expect(passes.revoke(value)).resolves.toBeUndefined();
+    }
+    expect([...store.rows.values()].every(row => row.revokedAt === null)).toBe(
+      true
+    );
+    expect(
+      (await passes.check(issued.accessToken, { audience: AUDIENCE })).ok
+    ).toBe(true);
+  });
+});
+
+describe("the one-use code is bound to the app that asked for it", () => {
+  /** A victim's consent, its code not yet exchanged. */
+  async function consented(passes: ReturnType<typeof setup>["passes"]) {
+    const consent = await passes.beginConsent(consentPost(), {
+      connectionId: "victim-connection",
+      audience: AUDIENCE,
+      ...CLIENT,
+    });
+    if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+    return consent;
+  }
+
+  it("issues with the app's own verifier, client and redirect address", async () => {
+    const { passes } = setup();
+    const consent = await consented(passes);
+    expect((await passes.issue(consent.grantCode, EXCHANGE)).ok).toBe(true);
+  });
+
+  it("refuses another verifier with a victim's code, and ends the victim's connection", async () => {
+    const { passes, store } = setup();
+    const consent = await consented(passes);
+    const attacker = "attacker-verifier-".repeat(3).slice(0, 43);
+    expect(attacker).not.toBe(CODE_VERIFIER);
+
+    expect(
+      await passes.issue(consent.grantCode, {
+        ...EXCHANGE,
+        codeVerifier: attacker,
+      })
+    ).toEqual({ ok: false, reason: "invalid" });
+    expect(store.rows.get(consent.credentialId)?.revokedReason).toBe(
+      "binding-mismatch"
+    );
+    // The victim's own valid exchange is refused too: the code is spent.
+    expect((await passes.issue(consent.grantCode, EXCHANGE)).ok).toBe(false);
+  });
+
+  it("refuses another client or another redirect address, and ends the connection", async () => {
+    for (const wrong of [
+      { ...EXCHANGE, clientId: "https://evil.example/client.json" },
+      { ...EXCHANGE, redirectUri: `${REDIRECT_URI}x` },
+      { ...EXCHANGE, codeVerifier: "short" },
+    ]) {
+      const { passes, store } = setup();
+      const consent = await consented(passes);
+      expect(await passes.issue(consent.grantCode, wrong)).toEqual({
+        ok: false,
+        reason: "invalid",
+      });
+      expect(store.rows.get(consent.credentialId)?.revokedReason).toBe(
+        "binding-mismatch"
+      );
+    }
+  });
+
+  it("is refused at consent without an S256 challenge, client or redirect address", async () => {
+    const { passes, store } = setup();
+    for (const wrong of [
+      { ...CLIENT, codeChallenge: "plain-challenge" },
+      { ...CLIENT, clientId: "" },
+      { ...CLIENT, redirectUri: "" },
+      { ...CLIENT, scope: "s".repeat(1025) },
+    ]) {
+      expect(
+        await passes.beginConsent(consentPost(), {
+          connectionId: "connection-1",
+          audience: AUDIENCE,
+          ...wrong,
+        })
+      ).toEqual({ ok: false, reason: "invalid" });
+    }
+    expect(store.rows.size).toBe(0);
+  });
+});
+
+describe("the pass's client and scope", () => {
+  it("are answered by check and rotate", async () => {
+    const { passes } = setup();
+    const { issued } = await connect(passes);
+    expect(issued).toMatchObject({
+      clientId: CLIENT_ID,
+      scope: "content:read",
+    });
+    expect(
+      await passes.check(issued.accessToken, { audience: AUDIENCE })
+    ).toMatchObject({
+      ok: true,
+      pass: { clientId: CLIENT_ID, scope: "content:read" },
+    });
+    expect(await passes.rotate(issued.refreshToken, RENEWAL)).toMatchObject({
+      ok: true,
+      clientId: CLIENT_ID,
+      scope: "content:read",
+    });
+  });
+
+  it("refuses a renewal by another client, and ends the connection", async () => {
+    const { passes, store } = setup();
+    const { issued } = await connect(passes);
+    expect(
+      await passes.rotate(issued.refreshToken, {
+        clientId: "https://evil.example/client.json",
+      })
+    ).toEqual({ ok: false, reason: "invalid" });
+    expect(store.rows.get(issued.credentialId)?.revokedReason).toBe(
+      "binding-mismatch"
+    );
+    expect((await passes.rotate(issued.refreshToken, RENEWAL)).ok).toBe(false);
+    expect(
+      await passes.check(issued.accessToken, { audience: AUDIENCE })
+    ).toEqual({ ok: false, reason: "revoked" });
+  });
+});
+
+describe("a consent is begun only on the consent page's own request", () => {
+  it("refuses a GET, and records nothing", async () => {
+    const { passes, store } = setup();
+    expect(
+      await passes.beginConsent(new Request("http://site/admin/api/consent"), {
+        connectionId: "connection-1",
+        audience: AUDIENCE,
+        ...CLIENT,
+      })
+    ).toEqual({ ok: false, reason: "invalid" });
+    expect(store.rows.size).toBe(0);
+  });
+
+  it("refuses a POST that fails the admin's cross-site check", async () => {
+    const { passes, store } = setup({ csrfValid: false });
+    expect(
+      await passes.beginConsent(consentPost(), {
+        connectionId: "connection-1",
+        audience: AUDIENCE,
+        ...CLIENT,
+      })
+    ).toEqual({ ok: false, reason: "invalid" });
+    expect(store.rows.size).toBe(0);
+  });
+
+  it("refuses an audience the plugin did not register", async () => {
+    const { passes, store } = setup();
+    expect(
+      await passes.beginConsent(consentPost(), {
+        connectionId: "connection-1",
+        audience: OTHER_AUDIENCE,
+        ...CLIENT,
+      })
+    ).toEqual({ ok: false, reason: "invalid" });
+    expect(store.rows.size).toBe(0);
+  });
+});
+
+describe("an audience registry", () => {
+  it("gives one audience to one plugin, and refuses a second registrant", () => {
+    const audiences = aiAppAudiences();
+    audiences.register(PLUGIN, AUDIENCE);
+    // The same plugin again is harmless.
+    audiences.register(PLUGIN, AUDIENCE);
+    expect(() => audiences.register("@other/door", AUDIENCE)).toThrow();
+    expect(audiences.owns(PLUGIN, AUDIENCE)).toBe(true);
+    expect(audiences.owns("@other/door", AUDIENCE)).toBe(false);
+  });
+
+  it("refuses an audience that is not an absolute address", () => {
+    const audiences = aiAppAudiences();
+    for (const audience of [
+      "",
+      "not an address",
+      `https://a.example/${"p".repeat(512)}`,
+    ]) {
+      expect(() => audiences.register(PLUGIN, audience)).toThrow();
+    }
+  });
+
+  it("refuses an absolute address that is not a web address, which no door serves", () => {
+    // An audience names the door a token is for, so it is an http(s)
+    // address: a javascript:, data: or custom-scheme value is refused.
+    const audiences = aiAppAudiences();
+    for (const audience of [
+      "javascript:alert(1)",
+      "data:text/plain,x",
+      "mailto:a@b.example",
+      "cursor://door",
+    ]) {
+      expect(() => audiences.register(PLUGIN, audience)).toThrow();
+    }
+    // The control: both web schemes register.
+    expect(() =>
+      audiences.register(PLUGIN, "https://a.example/mcp")
+    ).not.toThrow();
+    expect(() =>
+      audiences.register(PLUGIN, "http://localhost:3000/mcp")
+    ).not.toThrow();
+  });
+});

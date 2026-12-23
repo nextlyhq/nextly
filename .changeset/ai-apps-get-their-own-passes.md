@@ -1,0 +1,34 @@
+---
+"nextly": patch
+"create-nextly-app": patch
+"@nextlyhq/admin": patch
+"@nextlyhq/admin-css": patch
+"@nextlyhq/plugin-ai": patch
+"@nextlyhq/blocks-engine": patch
+"@nextlyhq/blocks-react": patch
+"@nextlyhq/ui": patch
+"@nextlyhq/adapter-drizzle": patch
+"@nextlyhq/adapter-postgres": patch
+"@nextlyhq/adapter-mysql": patch
+"@nextlyhq/adapter-sqlite": patch
+"@nextlyhq/storage-s3": patch
+"@nextlyhq/storage-vercel-blob": patch
+"@nextlyhq/plugin-accounts": patch
+"@nextlyhq/plugin-commerce": patch
+"@nextlyhq/plugin-form-builder": patch
+"@nextlyhq/plugin-mcp": patch
+"@nextlyhq/plugin-page-builder": patch
+"@nextlyhq/plugin-seo": patch
+"@nextlyhq/plugin-sdk": patch
+"@nextlyhq/eslint-config": patch
+"@nextlyhq/eslint-plugin": patch
+"@nextlyhq/prettier-config": patch
+"@nextlyhq/telemetry": patch
+"@nextlyhq/tsconfig": patch
+"@nextlyhq/builder": patch
+"@nextlyhq/module-specifiers": patch
+---
+
+AI apps get passes of their own from core, through `ctx.auth.aiAppPasses` (experimental), given only to a plugin that declares `capabilities.auth.aiAppPasses` (and `access.aiAppPasses` in its declaration, shown at install). A pass is begun only on the consent page's POST, past the admin's cross-site check, for the person signed in to the admin, who the plugin never names, and for an audience the plugin registered at boot; one audience belongs to one plugin. The one-use code is bound to the app that asked: it is exchanged within 10 minutes only by the same client, naming the same redirect address, with the PKCE (S256) verifier of its challenge, for a 15-minute access token and a refresh token. Each pass is for one audience, carried by its access tokens as their `aud` claim and checked by the door. The refresh token is replaced on every use and only for the same client, ends 30 days after its last use, and the pass ends 90 days after consent. A code or refresh token used twice, or by another client, address or verifier, ends every token of its connection and records why. Ending the connection, deactivating the person, an administrator setting their password, or the person losing a role they held at consent (taken away or lapsed) refuses the next call. A check answers when the access token expires and the pass's client and scope, and `revoke` ends a pass's connection by any of its own tokens, changing nothing for any other value. Only hashes are stored, and the pass is refused at the command line's door, by the admin and by the REST API.
+
+The pass store gains seven nullable columns on PostgreSQL, MySQL and SQLite: `connection_id` (indexed), `allowed_by_roles`, `audience`, `client_id`, `redirect_uri`, `code_challenge` and `scope`. `nextly migrate` adds them to an existing database. The pass, its door and its token type, which nothing issued before, are now spelled `ai-app-pass`, `ai-app` and `nextly-ai-app+jwt`.

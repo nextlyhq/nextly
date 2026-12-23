@@ -1,8 +1,7 @@
 /**
  * The one token service for the credentials the command line and agents
- * hold: CLI sign-ins, agent passes, and (once the chat-app door issues them)
- * chat-app passes. It issues them, renews sign-ins, revokes them, and
- * verifies an access token for one door.
+ * hold: CLI sign-ins, agent passes, and AI-app passes. It issues them, renews
+ * them, revokes them, and verifies an access token for one door.
  *
  * - A sign-in gets a 15-minute access token and a refresh token. Every
  *   renewal replaces the refresh token; an unused sign-in ends 30 days after
@@ -22,13 +21,21 @@
  *   their password, raises the epoch on the user row (as it ends the admin's
  *   sessions), and every credential made before is refused from then on;
  *   a renewal that meets one revokes its whole family.
+ * - An AI-app pass is issued in two steps for a connection an AI app's door
+ *   names. The person's consent records the pass and hands out a one-use
+ *   code, which the app exchanges within 10 minutes for a 15-minute access
+ *   token and a refresh token. From then on it is renewed as a sign-in is:
+ *   replaced on every use, ended 30 days after its last use and 90 days
+ *   after the consent. A code or refresh token presented again ends every
+ *   credential of the connection. The pass also records the roles the person
+ *   held when they consented, and stands only while they hold every one.
  *
  * Nothing here decides what the caller may do: the door that verifies a
  * token resolves its person and runs every check as that person.
  *
  * @module auth/cli-credentials/service
  */
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 
 import { decodeProtectedHeader } from "jose";
 
@@ -39,6 +46,7 @@ import { verifyToken } from "../jwt/verify";
 import {
   CLI_CREDENTIAL_LIFETIMES,
   doorOf,
+  isRenewed,
   purposeOfTokenTyp,
   purposesFor,
   tokenPurposeOf,
@@ -69,6 +77,40 @@ export interface CliSignInTokens {
   signInEndsAt: Date;
 }
 
+/**
+ * What an AI-app pass's exchange or renewal hands its door: the access
+ * token, the refresh token that replaces the one presented, and when the
+ * pass ends whatever its use.
+ *
+ * @experimental
+ */
+export interface AiAppPassTokens {
+  credentialId: string;
+  connectionId: string;
+  accessToken: string;
+  accessTokenExpiresAt: Date;
+  refreshToken: string;
+  /** When the pass ends whatever its use: 90 days after the consent. */
+  passEndsAt: Date;
+  /** The client the pass was issued to. */
+  clientId: string;
+  /** What the person allowed, in the door's own words, or null. */
+  scope: string | null;
+}
+
+/**
+ * What a person's consent to an AI-app pass hands its door: the one-use code
+ * the app exchanges for its first tokens, and when the code stops working.
+ *
+ * @experimental
+ */
+export interface AiAppConsent {
+  credentialId: string;
+  connectionId: string;
+  grantCode: string;
+  grantExpiresAt: Date;
+}
+
 /** Why a token was refused. Callers answer every reason alike. */
 export type CliCredentialRefusal =
   /** Not a token this site issued, or its credential is gone. */
@@ -83,7 +125,8 @@ export type CliCredentialRefusal =
   | "wrong-door"
   /**
    * The person is inactive, gone, or had their sessions ended (a new
-   * password set by an administrator, a deactivation) since it was made.
+   * password set by an administrator, a deactivation) since it was made,
+   * or, for an AI-app pass, no longer holds a role they held at consent.
    */
   | "account";
 
@@ -97,6 +140,14 @@ export interface VerifiedCliCredential {
   parentId: string | null;
   agentName: string | null;
   machine: string | null;
+  /** The AI-app connection an AI-app pass was issued for; null otherwise. */
+  connectionId: string | null;
+  /** The audience an AI-app pass was consented for; null otherwise. */
+  audience: string | null;
+  /** The client an AI-app pass was issued to; null otherwise. */
+  clientId: string | null;
+  /** What the person allowed an AI-app pass, in its door's words; or null. */
+  scope: string | null;
 }
 
 /** One credential a person holds, as the list of their devices shows it. */
@@ -165,6 +216,17 @@ export interface CliCredentialService {
     door: CliCredentialDoor
   ): Promise<CliCredentialResult<{ credential: VerifiedCliCredential }>>;
   /**
+   * Accept an AI-app pass's access token at the AI apps' door that serves
+   * `audience`: `verify` at that door, and the token must have been signed
+   * for that audience. Answers when the token expires too.
+   */
+  verifyAiAppPass(
+    accessToken: string,
+    audience: string
+  ): Promise<
+    CliCredentialResult<{ credential: VerifiedCliCredential; expiresAt: Date }>
+  >;
+  /**
    * The credentials a person holds that still stand, newest first: neither
    * revoked nor ended, made at the person's current session epoch, and, for
    * a pass, made from a sign-in that stands.
@@ -189,6 +251,73 @@ export interface CliCredentialService {
     input: { credentialId: string; userId: string },
     reason: CliCredentialRevokeReason
   ): Promise<boolean>;
+  /**
+   * A person's consent to an AI-app pass for `connectionId`, the id the
+   * AI-app door gave its connection: records the pass, with the roles the
+   * person holds now, and hands out the one-use code its door exchanges with
+   * {@link CliCredentialService.issueAiAppPass}. Refused for a person who is
+   * not active, or whose sessions were ended since `sessionEpoch` when given,
+   * and for a connection that already has a pass.
+   */
+  beginAiAppConsent(input: {
+    userId: string;
+    connectionId: string;
+    /** The app's name as its door gives it, for the person's records. */
+    appName: string | null;
+    /**
+     * The resource the pass is for, such as the AI apps' door's address:
+     * every access token is signed for it, and only a door serving it
+     * accepts one.
+     */
+    audience: string;
+    /**
+     * The AI app the code is for: its client id, the redirect address it
+     * gave, and its PKCE challenge (S256, 43 base64url characters). The code
+     * is exchanged only by that client, naming that address, with the
+     * verifier whose SHA-256 is the challenge.
+     */
+    clientId: string;
+    redirectUri: string;
+    codeChallenge: string;
+    /** What the person allowed, in the door's own words, at most 1024 characters. */
+    scope: string | null;
+    sessionEpoch?: number;
+  }): Promise<CliCredentialResult<AiAppConsent>>;
+  /**
+   * Exchange an AI-app pass's one-use code for its first access and refresh
+   * tokens, by the client it was consented for, naming the same redirect
+   * address, with the PKCE verifier of its challenge. A code presented again,
+   * or by any other client, address or verifier, ends every credential of its
+   * connection, so a wrong redeemer cannot try again.
+   */
+  issueAiAppPass(
+    grantCode: string,
+    binding: { codeVerifier: string; clientId: string; redirectUri: string }
+  ): Promise<CliCredentialResult<AiAppPassTokens>>;
+  /**
+   * Replace an AI-app pass's refresh token and issue a new access token, for
+   * the client it was issued to. A refresh token presented again, or by
+   * another client, ends every credential of its connection.
+   */
+  renewAiAppPass(
+    refreshToken: string,
+    binding: { clientId: string }
+  ): Promise<CliCredentialResult<AiAppPassTokens>>;
+  /**
+   * End every credential issued for an AI-app connection now, recording
+   * `reason`: from its next call, each is refused.
+   */
+  endAiAppConnection(
+    connectionId: string,
+    reason: CliCredentialRevokeReason
+  ): Promise<void>;
+  /**
+   * End the connection of an AI-app pass by one of its own tokens: an access
+   * token, a refresh token or its one-use code, one this site issued. Any
+   * other value, an expired token or one of another purpose changes nothing
+   * and answers the same, so a caller learns nothing from it.
+   */
+  revokeAiAppToken(token: string): Promise<void>;
   /** End every credential a person holds, sign-ins and passes alike. */
   revokeAllFor(
     userId: string,
@@ -251,6 +380,10 @@ interface AccessClaims {
   purpose: CliCredentialPurpose;
   sub: string;
   cid: string;
+  /** The audience the token was signed for, as its `aud` claim holds it. */
+  aud: unknown;
+  /** When it expires, from its `exp` claim. */
+  expiresAt: Date;
 }
 
 /**
@@ -270,11 +403,37 @@ async function readAccessToken(
   if (!verified.valid) {
     return refused(verified.reason === "expired" ? "expired" : "invalid");
   }
-  const { sub, cid } = verified.payload;
-  if (typeof sub !== "string" || typeof cid !== "string") {
+  const { sub, cid, exp, aud } = verified.payload;
+  if (
+    typeof sub !== "string" ||
+    typeof cid !== "string" ||
+    typeof exp !== "number"
+  ) {
     return refused("invalid");
   }
-  return { purpose, sub, cid };
+  return { purpose, sub, cid, aud, expiresAt: new Date(exp * 1000) };
+}
+
+/**
+ * Why an access token is refused for the audience a door serves, or null
+ * when it is the one: an AI-app pass is accepted only by a door that names
+ * the audience its pass was consented for, signed into the token's `aud`
+ * and kept on its row. A token with no audience, another audience, or
+ * asked about with none is refused as invalid, saying nothing more. Every
+ * other purpose has no audience and is not asked.
+ */
+function audienceRefusal(
+  row: CliCredentialRow,
+  claims: AccessClaims,
+  audience: string | undefined
+): CliCredentialRefusal | null {
+  if (row.purpose !== "ai-app-pass") return null;
+  return audience !== undefined &&
+    typeof claims.aud === "string" &&
+    claims.aud === audience &&
+    row.audience === audience
+    ? null
+    : "invalid";
 }
 
 /**
@@ -310,8 +469,12 @@ function holdsHashOf(row: CliCredentialRow, refreshToken: string): boolean {
   );
 }
 
-/** What a door learns of an accepted credential: who, through what, never a hash. */
-function verifiedOf(row: CliCredentialRow): VerifiedCliCredential {
+/**
+ * What a door learns of an accepted credential: who, through what, never a
+ * hash. The one mapping from a stored row: the approval page reads a held
+ * request's credential through it too, so the two never answer differently.
+ */
+export function verifiedOf(row: CliCredentialRow): VerifiedCliCredential {
   return {
     credentialId: row.id,
     purpose: row.purpose,
@@ -320,7 +483,89 @@ function verifiedOf(row: CliCredentialRow): VerifiedCliCredential {
     parentId: row.parentId,
     agentName: row.agentName,
     machine: row.machine,
+    connectionId: row.connectionId,
+    audience: row.audience,
+    clientId: row.clientId,
+    scope: row.scope,
   };
+}
+
+/**
+ * What every credential renewed alongside `row` shares, ended together when
+ * one of its tokens is presented twice: a sign-in's family, or every
+ * credential of an AI-app pass's connection.
+ */
+function familyOf(
+  row: CliCredentialRow
+): { familyId: string } | { connectionId: string } {
+  return row.purpose === "ai-app-pass" && row.connectionId !== null
+    ? { connectionId: row.connectionId }
+    : { familyId: row.familyId };
+}
+
+/** The longest connection id an AI-app door may give, as the column holds it. */
+const CONNECTION_ID_MAX = 64;
+
+/** An app name as a pass records it: trimmed, at most this long, or none. */
+const APP_NAME_MAX = 200;
+
+/** The longest audience an AI-app pass may be consented for, as its column holds it. */
+const AUDIENCE_MAX = 512;
+
+/** The longest client id an AI-app pass may be issued to, as its column holds it. */
+const CLIENT_ID_MAX = 512;
+
+/** The longest redirect address an AI-app consent may name. */
+const REDIRECT_URI_MAX = 2048;
+
+/** The longest scope an AI-app pass may keep, as its column holds it. */
+const SCOPE_MAX = 1024;
+
+/** A PKCE S256 challenge: the base64url SHA-256 of a verifier, 43 characters. */
+const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
+
+/** A PKCE verifier (RFC 7636): 43 to 128 unreserved characters. */
+const CODE_VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
+
+/** A text value given at consent: a string of 1 to `max` characters. */
+function isBoundedText(value: unknown, max: number): value is string {
+  return typeof value === "string" && value !== "" && value.length <= max;
+}
+
+/**
+ * Whether a presented PKCE verifier is the one the stored challenge was made
+ * from: base64url(SHA-256(verifier)), compared in constant time. A verifier
+ * of the wrong shape is not.
+ */
+function verifierMatches(verifier: unknown, challenge: string): boolean {
+  if (typeof verifier !== "string" || !CODE_VERIFIER.test(verifier)) {
+    return false;
+  }
+  const computed = Buffer.from(
+    createHash("sha256").update(verifier).digest("base64url")
+  );
+  const stored = Buffer.from(challenge);
+  return computed.length === stored.length && timingSafeEqual(computed, stored);
+}
+
+/**
+ * Whether what an exchange or a renewal presents is bound to the pass: the
+ * client it was issued to, and for the exchange the same redirect address
+ * and the verifier of its challenge.
+ */
+function bindingHolds(
+  row: CliCredentialRow,
+  phase: "grant" | "refresh",
+  binding: { codeVerifier?: unknown; clientId?: unknown; redirectUri?: unknown }
+): boolean {
+  if (row.clientId === null || binding.clientId !== row.clientId) return false;
+  if (phase === "refresh") return true;
+  return (
+    row.redirectUri !== null &&
+    binding.redirectUri === row.redirectUri &&
+    row.codeChallenge !== null &&
+    verifierMatches(binding.codeVerifier, row.codeChallenge)
+  );
 }
 
 /** The service over a store and the site's secret. */
@@ -337,17 +582,26 @@ export function createCliCredentialService(
   const lifetimes = CLI_CREDENTIAL_LIFETIMES;
 
   async function accessTokenFor(
-    row: Pick<CliCredentialRow, "id" | "userId" | "purpose" | "endsAt">
+    row: Pick<
+      CliCredentialRow,
+      "id" | "userId" | "purpose" | "endsAt" | "audience"
+    >
   ): Promise<{ token: string; expiresAt: Date }> {
-    // A sign-in's token lasts 15 minutes and is renewed with its refresh
-    // token. A pass has no refresh token, so its token is the pass and runs
-    // to the pass's end. Neither is ever valid past the credential's end.
-    const ttlSeconds =
-      row.purpose === "cli-sign-in"
-        ? lifetimes.accessTokenSeconds
-        : Math.max(0, Math.ceil((row.endsAt - Date.now()) / 1000));
+    // A sign-in's or an AI-app pass's token lasts 15 minutes and is renewed
+    // with its refresh token. An agent pass has no refresh token, so its
+    // token is the pass and runs to the pass's end. None is ever valid past
+    // the credential's end.
+    const ttlSeconds = isRenewed(row.purpose)
+      ? lifetimes.accessTokenSeconds
+      : Math.max(0, Math.ceil((row.endsAt - Date.now()) / 1000));
     return signAccessTokenWithExpiry(
-      { sub: row.userId, cid: row.id },
+      // An AI-app pass's token names the audience it was consented for, as
+      // its `aud` claim; no other purpose has one.
+      {
+        sub: row.userId,
+        cid: row.id,
+        ...(row.audience === null ? {} : { aud: row.audience }),
+      },
       secret,
       ttlSeconds,
       tokenPurposeOf(row.purpose),
@@ -388,6 +642,22 @@ export function createCliCredentialService(
   }
 
   /**
+   * Whether an AI-app pass's person still holds every role they held when
+   * they consented, read from their assignments in force on every call: a
+   * role removed, or one whose assignment has lapsed, ends the connection,
+   * so a later reassignment brings none of it back.
+   */
+  async function roleRefusal(
+    row: CliCredentialRow
+  ): Promise<CliCredentialRefusal | null> {
+    if (row.purpose !== "ai-app-pass") return null;
+    const held = new Set(await store.rolesInForce(row.userId));
+    if ((row.allowedByRoles ?? []).every(role => held.has(role))) return null;
+    await store.revoke(familyOf(row), Date.now(), "role-lost");
+    return "account";
+  }
+
+  /**
    * A refresh token that is not the sign-in's current one. One this site
    * issued at an earlier generation was replaced, and its return means two
    * holders: end the sign-in and everything issued from it. Anything else is
@@ -401,11 +671,7 @@ export function createCliCredentialService(
       parsed.generation < row.refreshGeneration &&
       refreshTokenTagHolds(secret, parsed)
     ) {
-      await store.revoke(
-        { familyId: row.familyId },
-        Date.now(),
-        "refresh-reused"
-      );
+      await store.revoke(familyOf(row), Date.now(), "refresh-reused");
       return refused("reused");
     }
     return refused("invalid");
@@ -419,7 +685,8 @@ export function createCliCredentialService(
     const replacement = mintRefreshToken(
       secret,
       row.id,
-      row.refreshGeneration + 1
+      row.refreshGeneration + 1,
+      row.purpose === "ai-app-pass" ? "ai-app-pass" : "cli-sign-in"
     );
     const moved = await store.rotate({
       id: row.id,
@@ -434,7 +701,7 @@ export function createCliCredentialService(
       // was presented twice: the same answer as a replay.
       const after = await findOne(row.id);
       if (!after || after.revokedAt !== null) return refused("revoked");
-      await store.revoke({ familyId: row.familyId }, now, "refresh-reused");
+      await store.revoke(familyOf(row), now, "refresh-reused");
       return refused("reused");
     }
     const access = await accessTokenFor(row);
@@ -445,6 +712,128 @@ export function createCliCredentialService(
       accessTokenExpiresAt: access.expiresAt,
       refreshToken: replacement,
       signInEndsAt: new Date(row.endsAt),
+    };
+  }
+
+  /**
+   * Accept an access token at a door, and for an AI-app pass at the audience
+   * it serves: a token of a purpose the door takes, signed by this site,
+   * whose credential and sign-in or connection still stand.
+   */
+  async function verifyAt(
+    accessToken: string,
+    door: CliCredentialDoor,
+    audience: string | undefined
+  ): Promise<
+    CliCredentialResult<{ credential: VerifiedCliCredential; expiresAt: Date }>
+  > {
+    const claims = await readAccessToken(accessToken, door, secret);
+    if ("ok" in claims) return claims;
+    const row = await findOne(claims.cid);
+    if (!row) return refused("invalid");
+    const refusal =
+      rowRefusal(row, claims, door, Date.now()) ??
+      audienceRefusal(row, claims, audience) ??
+      (await familyRefusal(row)) ??
+      (await accountRefusal(row)) ??
+      (await roleRefusal(row));
+    return refusal
+      ? refused(refusal)
+      : {
+          ok: true,
+          credential: verifiedOf(row),
+          expiresAt: claims.expiresAt,
+        };
+  }
+
+  /**
+   * The connection an AI-app pass's own token belongs to, or null for any
+   * value that is not one this site issued: an access token that verifies as
+   * an AI-app pass's and names its row's person, or a code or refresh token
+   * of the pass's shape whose hash is the row's or whose tag is the site's
+   * own, so a made-up token carrying a known id ends nothing.
+   */
+  async function connectionOfOwnToken(token: string): Promise<string | null> {
+    const parsed = parseRefreshToken(token, "ai-app-pass");
+    if (parsed) {
+      const row = await findOne(parsed.credentialId);
+      if (row?.purpose !== "ai-app-pass") return null;
+      return holdsHashOf(row, token) || refreshTokenTagHolds(secret, parsed)
+        ? row.connectionId
+        : null;
+    }
+    const claims = await readAccessToken(token, "ai-app", secret);
+    if ("ok" in claims) return null;
+    const row = await findOne(claims.cid);
+    return row?.purpose === "ai-app-pass" && row.userId === claims.sub
+      ? row.connectionId
+      : null;
+  }
+
+  /**
+   * Exchange an AI-app pass's one-use code (`grant`, generation 0) or renew
+   * it with its refresh token (`refresh`, a later generation). Each takes only
+   * its own: a code is not a refresh token, nor the other way round. Either
+   * presented again after it was spent ends the whole connection.
+   */
+  async function renewAiApp(
+    token: string,
+    phase: "grant" | "refresh",
+    binding: {
+      codeVerifier?: unknown;
+      clientId?: unknown;
+      redirectUri?: unknown;
+    }
+  ): Promise<CliCredentialResult<AiAppPassTokens>> {
+    const parsed =
+      typeof token === "string"
+        ? parseRefreshToken(token, "ai-app-pass")
+        : null;
+    const row = parsed ? await findOne(parsed.credentialId) : null;
+    if (
+      !parsed ||
+      !row ||
+      row.purpose !== "ai-app-pass" ||
+      row.connectionId === null ||
+      row.clientId === null
+    ) {
+      return refused("invalid");
+    }
+    if (!holdsHashOf(row, token)) return refuseStaleToken(row, parsed);
+    if ((parsed.generation === 0) !== (phase === "grant")) {
+      return refused("invalid");
+    }
+    if (!bindingHolds(row, phase, binding ?? {})) {
+      // The code or token is genuine but its redeemer is not the client it
+      // was issued to, at its address, with its verifier: one of the two
+      // holders is not the app, so the connection ends, as for a token
+      // presented twice, and a wrong redeemer cannot try again.
+      await store.revoke(familyOf(row), Date.now(), "binding-mismatch");
+      return refused("invalid");
+    }
+    const now = Date.now();
+    const standing = signInRefusal(row, now);
+    if (standing) return refused(standing);
+    if (await accountRefusal(row)) {
+      // The person's sessions were ended since the consent: the connection
+      // ends too, so a reactivation brings none of it back.
+      await store.revoke(familyOf(row), now, "account-ended");
+      return refused("account");
+    }
+    const roles = await roleRefusal(row);
+    if (roles) return refused(roles);
+    const rotated = await rotate(row, now);
+    if (!rotated.ok) return rotated;
+    return {
+      ok: true,
+      credentialId: row.id,
+      connectionId: row.connectionId,
+      accessToken: rotated.accessToken,
+      accessTokenExpiresAt: rotated.accessTokenExpiresAt,
+      refreshToken: rotated.refreshToken,
+      passEndsAt: new Date(row.endsAt),
+      clientId: row.clientId,
+      scope: row.scope,
     };
   }
 
@@ -479,6 +868,13 @@ export function createCliCredentialService(
         ),
         revokedAt: null,
         revokedReason: null,
+        connectionId: null,
+        allowedByRoles: null,
+        audience: null,
+        clientId: null,
+        redirectUri: null,
+        codeChallenge: null,
+        scope: null,
       };
       await store.insert(row);
       const access = await accessTokenFor(row);
@@ -552,6 +948,13 @@ export function createCliCredentialService(
         ),
         revokedAt: null,
         revokedReason: null,
+        connectionId: null,
+        allowedByRoles: null,
+        audience: null,
+        clientId: null,
+        redirectUri: null,
+        codeChallenge: null,
+        scope: null,
       };
       await store.insert(row);
       const access = await accessTokenFor(row);
@@ -564,17 +967,14 @@ export function createCliCredentialService(
     },
 
     async verify(accessToken, door) {
-      const claims = await readAccessToken(accessToken, door, secret);
-      if ("ok" in claims) return claims;
-      const row = await findOne(claims.cid);
-      if (!row) return refused("invalid");
-      const refusal =
-        rowRefusal(row, claims, door, Date.now()) ??
-        (await familyRefusal(row)) ??
-        (await accountRefusal(row));
-      return refusal
-        ? refused(refusal)
-        : { ok: true, credential: verifiedOf(row) };
+      const verified = await verifyAt(accessToken, door, undefined);
+      return verified.ok
+        ? { ok: true, credential: verified.credential }
+        : verified;
+    },
+
+    verifyAiAppPass(accessToken, audience) {
+      return verifyAt(accessToken, "ai-app", audience);
     },
 
     async listFor(userId) {
@@ -583,8 +983,12 @@ export function createCliCredentialService(
       if (account?.isActive !== true) return [];
       // Only what was made at the person's current epoch: anything older
       // was ended with their sessions, whether or not a call has met it yet.
+      // The command line's own credentials only: an AI-app pass is its
+      // door's to list.
       const rows = (await store.findUnrevokedFor(userId)).filter(
-        row => row.sessionEpoch === account.sessionEpoch
+        row =>
+          row.sessionEpoch === account.sessionEpoch &&
+          doorOf(row.purpose) === "command"
       );
       // A sign-in stands while it can still be renewed; a pass while it has
       // not ended and its sign-in stands, so a pass whose sign-in was
@@ -615,6 +1019,9 @@ export function createCliCredentialService(
         now,
         limit,
         offset: (page - 1) * limit,
+        // The command line's own credentials only: an AI-app pass is its
+        // door's to list.
+        door: "command",
       });
       // A pass stands only while its sign-in does: read the sign-ins this
       // page's passes came from, so one whose sign-in was ended is left out
@@ -662,6 +1069,103 @@ export function createCliCredentialService(
 
     async revokeAllFor(userId, reason) {
       await store.revoke({ userId }, Date.now(), reason);
+    },
+
+    async beginAiAppConsent({
+      userId,
+      connectionId,
+      appName,
+      audience,
+      clientId,
+      redirectUri,
+      codeChallenge,
+      scope,
+      sessionEpoch,
+    }) {
+      if (
+        !isBoundedText(connectionId, CONNECTION_ID_MAX) ||
+        !isBoundedText(audience, AUDIENCE_MAX) ||
+        !isBoundedText(clientId, CLIENT_ID_MAX) ||
+        !isBoundedText(redirectUri, REDIRECT_URI_MAX) ||
+        typeof codeChallenge !== "string" ||
+        !CODE_CHALLENGE.test(codeChallenge) ||
+        (scope !== null && !isBoundedText(scope, SCOPE_MAX))
+      ) {
+        return refused("invalid");
+      }
+      const account = await store.standingOf(userId);
+      if (account?.isActive !== true) return refused("account");
+      if (sessionEpoch !== undefined && sessionEpoch !== account.sessionEpoch) {
+        return refused("account");
+      }
+      // One pass per connection: a connection id already used, by anyone,
+      // is never bound to a second pass, so a door cannot move a connection
+      // onto another person's consent or revive an ended one.
+      if ((await store.findForConnection(connectionId)).length > 0) {
+        return refused("invalid");
+      }
+      const roles = [...new Set(await store.rolesInForce(userId))].sort();
+      const now = Date.now();
+      const id = newCredentialId();
+      const grantCode = mintRefreshToken(secret, id, 0, "ai-app-pass");
+      const name = appName?.trim().slice(0, APP_NAME_MAX) ?? "";
+      const endsAt = now + lifetimes.signInAbsoluteMs;
+      const row: CliCredentialRow = {
+        id,
+        purpose: "ai-app-pass",
+        userId,
+        familyId: id,
+        parentId: null,
+        agentName: name === "" ? null : name,
+        door: doorOf("ai-app-pass"),
+        machine: null,
+        // Generation 0 is the one-use code; its exchange moves the row to
+        // generation 1 and the first refresh token.
+        refreshTokenHash: hashRefreshToken(grantCode),
+        refreshGeneration: 0,
+        sessionEpoch: account.sessionEpoch,
+        createdAt: now,
+        lastUsedAt: null,
+        idleEndsAt: Math.min(now + lifetimes.aiAppGrantMs, endsAt),
+        endsAt,
+        revokedAt: null,
+        revokedReason: null,
+        connectionId,
+        allowedByRoles: roles,
+        audience,
+        clientId,
+        redirectUri,
+        codeChallenge,
+        scope,
+      };
+      await store.insert(row);
+      return {
+        ok: true,
+        credentialId: id,
+        connectionId,
+        grantCode,
+        grantExpiresAt: new Date(row.idleEndsAt ?? endsAt),
+      };
+    },
+
+    async issueAiAppPass(grantCode, binding) {
+      return renewAiApp(grantCode, "grant", binding);
+    },
+
+    async renewAiAppPass(refreshToken, binding) {
+      return renewAiApp(refreshToken, "refresh", binding);
+    },
+
+    async endAiAppConnection(connectionId, reason) {
+      if (typeof connectionId !== "string" || connectionId === "") return;
+      await store.revoke({ connectionId }, Date.now(), reason);
+    },
+
+    async revokeAiAppToken(token) {
+      if (typeof token !== "string") return;
+      const connectionId = await connectionOfOwnToken(token);
+      if (connectionId === null) return;
+      await store.revoke({ connectionId }, Date.now(), "connection-revoked");
     },
   };
 }

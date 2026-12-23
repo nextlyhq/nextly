@@ -498,6 +498,29 @@ export type {
 } from "nextly";
 
 /**
+ * The passes AI apps hold, for a plugin that opens a door for them.
+ * @experimental `AiAppPasses` (`ctx.auth.aiAppPasses`, present only for a
+ *   plugin declaring `capabilities.auth.aiAppPasses`: register its door's
+ *   audience, begin a pass on the signed-in person's consent, exchange its
+ *   one-use code by the app it is bound to, check an access token for that
+ *   audience, renew for that client, revoke by token, end a connection),
+ *   what its calls
+ *   answer (`AiAppPassResult`, `AiAppPassRefusal`, `AiAppConsent`,
+ *   `AiAppPassTokens`) and the pass a checked token belongs to
+ *   (`CheckedAiAppPass`). Core keeps every token and stores only hashes; the
+ *   plugin holds none. Held experimental until the AI apps' door is complete
+ *   (see STABILITY.md).
+ */
+export type {
+  AiAppConsent,
+  AiAppPasses,
+  AiAppPassRefusal,
+  AiAppPassResult,
+  AiAppPassTokens,
+  CheckedAiAppPass,
+} from "nextly";
+
+/**
  * @experimental One kind a plugin writes, as `contributes.audit.kinds` lists
  * it: `{ kind, metadataKeys?, type, label }`, where `type` is the Type the
  * kind's rows are filed under in the activity log and `label` says what the

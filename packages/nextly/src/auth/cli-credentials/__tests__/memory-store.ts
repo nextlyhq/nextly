@@ -20,14 +20,26 @@ export interface MemoryCliCredentialStore extends CliCredentialStore {
    * set here is active at epoch zero, where every account starts.
    */
   accounts: Map<string, SessionStanding | null>;
+  /** Each person's role ids in force; a person not set here holds none. */
+  roles: Map<string, readonly string[]>;
 }
 
 export function memoryCliCredentialStore(): MemoryCliCredentialStore {
   const rows = new Map<string, CliCredentialRow>();
   const accounts = new Map<string, SessionStanding | null>();
+  const roles = new Map<string, readonly string[]>();
   return {
     rows,
     accounts,
+    roles,
+    async rolesInForce(userId) {
+      return [...(roles.get(userId) ?? [])];
+    },
+    async findForConnection(connectionId) {
+      return [...rows.values()]
+        .filter(row => row.connectionId === connectionId)
+        .map(row => ({ ...row }));
+    },
     async standingOf(userId) {
       return accounts.has(userId)
         ? (accounts.get(userId) ?? null)
@@ -47,11 +59,12 @@ export function memoryCliCredentialStore(): MemoryCliCredentialStore {
         .filter(row => row.userId === userId && row.revokedAt === null)
         .map(row => ({ ...row }));
     },
-    async findStandingFor(userId, { sessionEpoch, now, limit, offset }) {
+    async findStandingFor(userId, { sessionEpoch, now, limit, offset, door }) {
       const standing = [...rows.values()]
         .filter(
           row =>
             row.userId === userId &&
+            row.door === door &&
             row.revokedAt === null &&
             row.sessionEpoch === sessionEpoch &&
             row.endsAt > now &&
@@ -85,7 +98,9 @@ export function memoryCliCredentialStore(): MemoryCliCredentialStore {
             ? row.id === match.id
             : "familyId" in match
               ? row.familyId === match.familyId
-              : row.userId === match.userId;
+              : "connectionId" in match
+                ? row.connectionId === match.connectionId
+                : row.userId === match.userId;
         if (matches && row.revokedAt === null) {
           row.revokedAt = at;
           row.revokedReason = reason;
