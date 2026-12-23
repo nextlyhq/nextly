@@ -1496,6 +1496,13 @@ export async function withNewRowDefaults(params: {
   stored: () => Promise<Record<string, unknown>>;
   fields: readonly FieldConfig[];
   fieldGroupFields: ReadonlyMap<string, readonly FieldConfig[]>;
+  /**
+   * Where the document is the shared part going live alone: each field group's fields kept per
+   * language. Its new rows hold each of those values as `null`, which its write leaves unset, so
+   * the save fills a declared default there; here too. A translated field with no default keeps
+   * its `null`, and a required one is refused; a shared value held `null` stays `null`.
+   */
+  translatedOf?: (slug: string) => Promise<ReadonlySet<string> | undefined>;
 }): Promise<Record<string, unknown>> {
   const { fields, fieldGroupFields } = params;
   // With no default to fill, every instance is judged as it is, new or stored.
@@ -1515,22 +1522,43 @@ export async function withNewRowDefaults(params: {
     filled,
     fields,
     fieldGroupFields,
-    reached => {
+    async reached => {
       // One held inline is judged with its defaults wherever it is judged.
-      if (reached.inline) return Promise.resolve();
+      if (reached.inline) return;
       const own = fieldGroupFields.get(reached.slug);
       if (own && rowStanding(reached, existing, identity).newRow) {
-        applyFieldDefaults(
-          reached.instance,
-          own,
-          getFieldFunctions("fieldGroup", reached.slug)
-        );
+        const functions = getFieldFunctions("fieldGroup", reached.slug);
+        const translated = await params.translatedOf?.(reached.slug);
+        if (translated) {
+          unsetNullsWithDefaults(reached.instance, own, functions, translated);
+        }
+        applyFieldDefaults(reached.instance, own, functions);
       }
-      return Promise.resolve();
     },
     { declaredComponentDecides: true }
   );
   return filled;
+}
+
+/**
+ * `instance` less each value of `translated` that is `null` where its field declares a default, so
+ * the default fills it (`applyFieldDefaults` fills only an absent key).
+ */
+function unsetNullsWithDefaults(
+  instance: Record<string, unknown>,
+  own: readonly FieldConfig[],
+  functions: ReturnType<typeof getFieldFunctions>,
+  translated: ReadonlySet<string>
+): void {
+  for (const field of own) {
+    const name = (field as { name?: unknown }).name;
+    if (typeof name !== "string" || !translated.has(name)) continue;
+    if (instance[name] !== null) continue;
+    const declared =
+      (field as { defaultValue?: unknown }).defaultValue ??
+      functions?.[name]?.defaultValue;
+    if (declared !== undefined) delete instance[name];
+  }
 }
 
 /** The one judgment both passes make, over the instances the walk reaches. */
