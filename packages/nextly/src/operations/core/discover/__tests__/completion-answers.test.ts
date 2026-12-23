@@ -51,7 +51,13 @@ describe("completion answers on the real program", () => {
   });
 
   it("completes a group's verbs, by its name and by its singular", () => {
-    expect(offered(["sites"], "")).toEqual(["add", "list", "remove"]);
+    expect(offered(["sites"], "")).toEqual([
+      "add",
+      "describe",
+      "diff",
+      "list",
+      "remove",
+    ]);
     expect(offered(["site"], "a")).toEqual(["add"]);
   });
 

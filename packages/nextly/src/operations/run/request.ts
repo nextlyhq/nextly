@@ -14,6 +14,7 @@ import type {
   OperationApiKeysContext,
   OperationHandOver,
   OperationPlan,
+  OperationSavedSites,
   OperationSite,
   OperationSiteFacts,
   RunPerson,
@@ -140,6 +141,14 @@ export interface OperationRunDependencies {
    * @experimental
    */
   readonly siteFacts?: OperationSiteFacts;
+  /**
+   * The project's saved sites: what an operation that declares
+   * `readsSavedSites` is handed. Given only by the command line on the
+   * person's machine.
+   *
+   * @experimental
+   */
+  readonly savedSites?: OperationSavedSites;
 }
 
 /**

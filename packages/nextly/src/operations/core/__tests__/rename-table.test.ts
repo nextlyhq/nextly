@@ -63,6 +63,18 @@ const RENAME_TABLE: readonly {
     becomes: "plugins search",
     operation: "plugins.search",
   },
+  // New with the list: comparing two saved sites, and the read each site answers for it. Each
+  // is its own name, with no older one to answer to.
+  ...["describe", "diff"].map(verb => ({
+    today: `sites ${verb}`,
+    becomes: `sites ${verb}`,
+    operation: `sites.${verb}`,
+  })),
+  ...["summary", "diff"].map(verb => ({
+    today: `data ${verb}`,
+    becomes: `data ${verb}`,
+    operation: `data.${verb}`,
+  })),
   // Kept under the names they have today, now run from the list.
   ...["list", "info"].map(verb => ({
     today: `plugins ${verb}`,

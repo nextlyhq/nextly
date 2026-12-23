@@ -1081,6 +1081,30 @@ const siteFactsMarkProblems: DefinitionCheck = op => {
 };
 
 /**
+ * The saved-sites mark: a yes, or left out, and only on one of core's project reads. It is handed
+ * a way to reach the project's saved sites as the person, so no plugin's operation, nothing that
+ * writes and nothing off the person's machine is handed one.
+ */
+const savedSitesMarkProblems: DefinitionCheck = op => {
+  const problems = yesOrLeftOut("saved-sites", op.readsSavedSites);
+  if (op.readsSavedSites !== true) return problems;
+  if (op.source?.kind !== "core") {
+    problems.push(
+      "it reads from the project's saved sites, which only Nextly's own operations may"
+    );
+  }
+  if (mayWrite(op)) {
+    problems.push("it reads from the project's saved sites, which only a read may");
+  }
+  if (op.permission?.kind !== "project") {
+    problems.push(
+      "it reads from the project's saved sites, which only project work on the person's machine may"
+    );
+  }
+  return problems;
+};
+
+/**
  * What it does to content: reads it, at the read level, or writes it, above it; or left out. A
  * write declared at the read level would let an agent change content under a read's approval.
  */
@@ -1168,6 +1192,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   personOnlyMarkProblems,
   pageOnlyMarkProblems,
   siteFactsMarkProblems,
+  savedSitesMarkProblems,
   contentMarkProblems,
   positionalProblems,
   exampleShapeProblems,

@@ -17,17 +17,18 @@
  */
 import { z } from "zod";
 
-import {
-  CHANGEABLE_DEFAULT_KINDS,
-  type ChangeableDefault,
-  type WebhookDefault,
-} from "../defaults";
+import type { ChangeableDefault, WebhookDefault } from "../defaults";
 import { SITE_ENVIRONMENTS } from "../environments";
 
-/** Whether `value` is a default a site's config may change, by the one list of them. */
-function isChangeableDefault(value: unknown): value is ChangeableDefault {
-  return CHANGEABLE_DEFAULT_KINDS.some(kind => kind === value);
-}
+/**
+ * The defaults a site's config may change, each by its own name: the type
+ * holds this to every `ChangeableDefault`, no more and no fewer, and as an
+ * enum it is described in the commands document's JSON Schema.
+ */
+const CHANGEABLE_DEFAULTS = {
+  email: "email",
+  webhooks: "webhooks",
+} as const satisfies { readonly [K in ChangeableDefault]: K };
 
 /** The webhook defaults, as `WebhookDefault` names them. */
 const WEBHOOK_DEFAULTS = [
@@ -69,9 +70,7 @@ export const siteSetupSummarySchema = z.object({
     fingerprint: z.string().nullable(),
   }),
   /** The safety defaults the site's config changed. */
-  changedDefaults: z.array(
-    z.custom<ChangeableDefault>(isChangeableDefault, "Not a changeable default")
-  ),
+  changedDefaults: z.array(z.enum(CHANGEABLE_DEFAULTS)),
 });
 
 /** @experimental */

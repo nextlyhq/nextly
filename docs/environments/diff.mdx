@@ -1,0 +1,150 @@
+---
+title: Comparing two sites
+description: See what content differs between two sites, and how their setup differs, from the command line, without moving anything.
+---
+
+<Callout type="info">
+  `nextly data diff`, `nextly sites diff`, and the two reads they make on each
+  site (`nextly data summary` and `nextly sites describe`) are `@experimental`:
+  their output may change before they are marked stable.
+</Callout>
+
+Two commands compare two [saved sites](/docs/cli/sites), such as production and staging. Both
+only read: they change nothing on either site, and they need no approval in any environment, for
+a person or for an agent.
+
+- `nextly data diff --from <site> --to <site>` shows what **content** differs.
+- `nextly sites diff <site> <site>` shows how the two sites are **set up** differently.
+
+Each command reaches both sites through their command doors, as you are signed in to each
+(`nextly login`), or with an agent's pass when an agent runs it. Each site decides by its own
+rules what you may read there.
+
+## What content differs
+
+```bash
+nextly data diff --from production --to staging
+```
+
+```text
+production → staging
+  schema version  20261201_init → 20261215_tags
+
+Collections
+  posts          3 → 4  2 added, 1 changed, 1 missing
+      + 0193f1c2-…  Autumn menu
+      + 0193f1c4-…  Winter menu
+      ~ 0193f1a8-…  Summer menu, edited  (title)
+      - 0193f1d0-…  Production's own post
+
+Singles
+  site-settings  1 → 1  1 changed
+      ~ site-settings  (tagline)
+
+2 of 2 collections and Singles differ. + added on staging, ~ changed, - missing from staging.
+```
+
+For every collection and Single, it shows the number of entries on each site, then the entries
+that differ. Entries are matched by their id, which a copy between sites keeps.
+
+- **Added**: on the second site (`--to`) and not the first.
+- **Changed**: on both, with a field whose value differs. The fields are named.
+- **Missing**: on the first site (`--from`) and not the second.
+
+Each site's schema version is shown beside its name, so a difference caused by an undeployed
+schema change is easy to spot.
+
+A collection that only one site has is shown as "only on" that site. Up to 20 entries of each
+kind are listed per collection. `--json` lists every one.
+
+### What you may not read stays hidden
+
+Each site sends only a short hash of each value, never the value. It hashes only the fields you
+may read there. So a field you may not read is never compared, and nothing in the output can tell
+you what it holds.
+
+- A field you may read on one site but not the other is listed as "not compared", never as
+  changed or the same.
+- A collection or Single you may not read on a site is shown as "not compared: you may not read it
+  on staging", with no count.
+
+An entry's own bookkeeping isn't compared: when it was created or last saved, and its revision.
+A save that changed nothing doesn't show up as a change.
+
+### A summary for a pull request
+
+```bash
+nextly data diff --from production --to staging --format markdown
+```
+
+This prints a Markdown table, one row per collection and Single, followed by the entries that
+differ. Paste it into a pull request so reviewers see what content the change would meet.
+
+`--json` gives the same comparison as one JSON document, for scripts.
+
+## How the setup differs
+
+```bash
+nextly sites diff production staging
+```
+
+```text
+                     production               staging
+  Nextly             0.0.2-alpha.106          0.0.2-alpha.106
+  Schema version     20261201_init            20261215_tags
+≠ Environment        production               staging
+  Plugin @nextlyhq/plugin-seo  0.0.2-alpha.106  0.0.2-alpha.106
+≠ Roles              admin, editor, super-admin  admin, super-admin
+  Email provider     Resend                   Resend
+≠ Catch-all address  not set                  set
+≠ Webhooks           normal                   one-by-one
+  Storage            s3                       s3
+  Changed defaults   none                     none
+
+4 of 10 facts differ.
+```
+
+Each fact is lined up for the two sites, and a `≠` marks each one that differs:
+
+- the Nextly version and the schema version;
+- the [environment](/docs/environments);
+- each plugin and its version, or "not installed";
+- the roles;
+- the email provider's kind, and whether a [catch-all address](/docs/environments/safety-defaults)
+  is set (never the address);
+- which webhooks the site sends;
+- the kind of storage;
+- the [safety defaults](/docs/environments/safety-defaults) the site's config changed.
+
+It never shows a secret, a key, an address or a connection string. Each site describes itself
+in a fixed set of facts with no place for one.
+
+Reading another site's setup needs the settings permission there (`read-settings`). Its roles
+also need the permission to read roles; without it, the roles show as "not readable".
+
+### Two sites sharing one storage folder
+
+When both sites keep their media in the same storage and folder, `sites diff` warns:
+
+```text
+Warning: production and staging keep their media in the same storage and folder: deleting a file on one deletes it for both.
+```
+
+Each site compares a fingerprint of where it keeps its media, never the location itself. Give
+each site its own folder, or its own storage, so deleting a file on staging can't remove it from
+production.
+
+`--json` gives the same comparison as one JSON document.
+
+## The reads on each site
+
+Both commands work from two reads that each site answers for itself. You can run them on one
+site with `--site`:
+
+- `nextly data summary --site <name>`: every collection and Single you may read there, with its
+  count. With `--collection <slug>`, that collection's entries a page at a time, each as its id,
+  its title where you may read it, and a hash per field you may read.
+- `nextly sites describe --site <name>`: the facts `sites diff` compares, for that site alone.
+
+Both need Nextly with these commands on the site. A site on an older Nextly says the command
+needs a newer version there.

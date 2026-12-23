@@ -161,6 +161,7 @@ import {
 import { localCaller } from "./local-door";
 import { LOCAL_SITE } from "./local-site";
 import { RUN_EXIT_CODES, type OperationRunOutcome } from "./request";
+import { savedSitesOf } from "./saved-sites-client";
 
 /** What a built command's run is handed: the operation, and the command Commander parsed. */
 type CommandRunner = (
@@ -743,7 +744,13 @@ async function projectOutcome(
             ? {}
             : { configPath: globals.config }),
         },
-        { approval: LOCAL_AND_DEPLOY_APPROVALS, activity: SITE_ACTIVITY_LOG }
+        {
+          approval: LOCAL_AND_DEPLOY_APPROVALS,
+          activity: SITE_ACTIVITY_LOG,
+          // The project's saved sites, made in the folder the run works in: the run path hands
+          // them only to an operation that declares it reads from them.
+          savedSites: savedSitesOf(process.cwd()),
+        }
       )
     );
     if (outcome.plan !== undefined) keepPlan(outcome.plan);

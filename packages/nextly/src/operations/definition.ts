@@ -414,6 +414,45 @@ export interface OperationSite {
 export type OperationSiteFacts = SiteFacts;
 
 /**
+ * A saved site, reached from the person's machine through its command door
+ * as the person signed in to it, or an agent's pass: what the site says of
+ * itself, and a way to run one of its reads there.
+ *
+ * @experimental
+ */
+export interface OperationReachedSite {
+  /** The name the project saves it under. */
+  readonly name: string;
+  /** Its address, as the project saves it. */
+  readonly url: string;
+  /** The schema version the site reports, or null where it says none. */
+  readonly schemaVersion: string | null;
+  /**
+   * Runs `operation` on the site with `input`, and answers its result. Only
+   * an operation the site lists as a read is run: anything else is refused
+   * before it is sent.
+   */
+  read(operation: string, input: unknown): Promise<unknown>;
+}
+
+/**
+ * The project's saved sites, as an operation that compares them is handed
+ * them on the person's machine.
+ *
+ * @experimental
+ */
+export interface OperationSavedSites {
+  /**
+   * The saved site `name`, reached and offering `operation`, or the refusal
+   * that says why not (not saved, not signed in, an older Nextly there).
+   */
+  reach(
+    name: string,
+    operation: { readonly id: string; readonly command: readonly string[] }
+  ): Promise<OperationReachedSite>;
+}
+
+/**
  * The approval requests made through the caller's own command-line sign-in
  * and the agent passes made from it, as an operation that declares the
  * `own-approval-requests` permission is handed them: held to that sign-in
@@ -577,6 +616,13 @@ export interface OperationContext {
    */
   readonly siteFacts?: OperationSiteFacts;
   /**
+   * The project's saved sites, to read from through their doors: given only
+   * to an operation that declares `readsSavedSites`, on the person's machine.
+   *
+   * @experimental
+   */
+  readonly savedSites?: OperationSavedSites;
+  /**
    * The configuration file the run was pointed at (`--config`), for project
    * work on the person's machine: an operation that reads the project's
    * configuration loads this file rather than the one its folder's search
@@ -728,6 +774,15 @@ export interface OperationDefinition<
    * @experimental
    */
   readonly readsSiteFacts?: true;
+  /**
+   * Set on a read of the person's machine that reads from the project's
+   * saved sites through their doors (`OperationContext.savedSites`), each
+   * site checking the person there. Core's project operations only, at the
+   * read level. Left out on every other operation.
+   *
+   * @experimental
+   */
+  readonly readsSavedSites?: true;
   /**
    * Whether it reads or writes a collection's or Single's content: its command takes
    * `--locale <code>`, for one language. Left out on an operation that touches no content.

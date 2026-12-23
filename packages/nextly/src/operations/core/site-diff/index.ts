@@ -24,12 +24,6 @@
 import { z } from "zod";
 
 import { terminalText } from "../../../cli/commands/login-site";
-import {
-  reachSite,
-  realSiteDoorDeps,
-  runOnSite,
-  type ReachedSite,
-} from "../../../cli/door-client/site-run";
 import { siteCallFailed } from "../../../cli/errors/areas/sites";
 import {
   compareContent,
@@ -55,6 +49,8 @@ import {
   type OperationContext,
   type OperationDefinition,
   type OperationEffects,
+  type OperationReachedSite,
+  type OperationSavedSites,
   type OperationSite,
   type OperationSiteFacts,
 } from "../../definition";
@@ -408,38 +404,39 @@ function safeText<T>(value: T): T {
   return value;
 }
 
-/** The two saved sites, reached as the person (or an agent's pass), each offering `operation`. */
-async function reachBoth(
-  names: readonly [string, string],
-  operation: { id: string; command: readonly string[] }
-): Promise<{
-  deps: ReturnType<typeof realSiteDoorDeps>;
-  from: ReachedSite;
-  to: ReachedSite;
-}> {
-  const deps = realSiteDoorDeps(process.cwd());
-  // One at a time: a sign-in renewal on the first may prompt before the second is asked.
-  const from = await reachSite(names[0], deps, operation);
-  const to = await reachSite(names[1], deps, operation);
-  return { deps, from, to };
+/** The project's saved sites, which the command line hands the two comparisons. */
+function savedSitesOf(context: OperationContext): OperationSavedSites {
+  if (context.savedSites === undefined) {
+    throw NextlyError.internal({
+      logContext: { reason: "site-diff-without-saved-sites", door: context.door },
+    });
+  }
+  return context.savedSites;
 }
 
-/** `operation`'s result from `site`, run with `input`, read by `schema`. */
+/** The two saved sites, reached as the person (or an agent's pass), each offering `operation`. */
+async function reachBoth(
+  context: OperationContext,
+  names: readonly [string, string],
+  operation: { id: string; command: readonly string[] }
+): Promise<{ from: OperationReachedSite; to: OperationReachedSite }> {
+  const sites = savedSitesOf(context);
+  // One at a time: a sign-in renewal on the first may prompt before the second is asked.
+  const from = await sites.reach(names[0], operation);
+  const to = await sites.reach(names[1], operation);
+  return { from, to };
+}
+
+/** `operation`'s result from `site`, run with `input`, read by `schema` and made safe to print. */
 async function resultFrom<S extends z.ZodType>(
-  site: ReachedSite,
-  deps: ReturnType<typeof realSiteDoorDeps>,
+  site: OperationReachedSite,
   operation: string,
   input: unknown,
   schema: S
 ): Promise<z.output<S>> {
-  const answer = await runOnSite(
-    site,
-    { operation, input, dryRun: false },
-    deps.fetch
-  );
-  const parsed = schema.safeParse(answer.result);
-  if (answer.status !== "done" || !parsed.success) {
-    throw siteCallFailed(site.saved.url, 200, {
+  const parsed = schema.safeParse(await site.read(operation, input));
+  if (!parsed.success) {
+    throw siteCallFailed(site.url, 200, {
       code: null,
       message: "Its answer is not one this command line can read.",
     });
@@ -452,12 +449,10 @@ const SUMMARY_CALL = { id: "data.summary", command: ["data", "summary"] };
 
 /** A site's whole summary: every scope, each readable collection's entries read page by page. */
 async function contentOf(
-  site: ReachedSite,
-  deps: ReturnType<typeof realSiteDoorDeps>
+  site: OperationReachedSite
 ): Promise<ContentScopeSummary[]> {
   const { scopes } = await resultFrom(
     site,
-    deps,
     SUMMARY_CALL.id,
     {},
     SUMMARY_OUTPUT
@@ -475,7 +470,6 @@ async function contentOf(
     for (let page: number | null = 1; page !== null; ) {
       const answer = await resultFrom(
         site,
-        deps,
         SUMMARY_CALL.id,
         { collection: scope.slug, page, limit: PAGE_MOST },
         SUMMARY_OUTPUT
@@ -529,6 +523,7 @@ const dataDiffOperation = defineOperation({
   effects: READS_SITES,
   doors: ["local"],
   permission: COMPARES_SITES,
+  readsSavedSites: true,
   dryRun: false,
   long: false,
   examples: [
@@ -544,22 +539,19 @@ const dataDiffOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
-  run: async (_context, input) => {
-    const { deps, from, to } = await reachBoth(
+  run: async (context, input) => {
+    const { from, to } = await reachBoth(
+      context,
       [input.from, input.to],
       SUMMARY_CALL
     );
     const [fromScopes, toScopes] = await Promise.all([
-      contentOf(from, deps),
-      contentOf(to, deps),
+      contentOf(from),
+      contentOf(to),
     ]);
     const diff = compareContent(
-      {
-        site: input.from,
-        schemaVersion: from.report.schemaVersion,
-        scopes: fromScopes,
-      },
-      { site: input.to, schemaVersion: to.report.schemaVersion, scopes: toScopes }
+      { site: input.from, schemaVersion: from.schemaVersion, scopes: fromScopes },
+      { site: input.to, schemaVersion: to.schemaVersion, scopes: toScopes }
     );
     return {
       ...diff,
@@ -588,6 +580,7 @@ const sitesDiffOperation = defineOperation({
   effects: READS_SITES,
   doors: ["local"],
   permission: COMPARES_SITES,
+  readsSavedSites: true,
   dryRun: false,
   long: false,
   positional: ["a", "b"],
@@ -600,14 +593,11 @@ const sitesDiffOperation = defineOperation({
   exitCodes: [],
   source: { kind: "core" },
   stability: "experimental",
-  run: async (_context, input) => {
-    const { deps, from, to } = await reachBoth(
-      [input.a, input.b],
-      DESCRIBE_CALL
-    );
+  run: async (context, input) => {
+    const { from, to } = await reachBoth(context, [input.a, input.b], DESCRIBE_CALL);
     const [fromSetup, toSetup] = await Promise.all([
-      resultFrom(from, deps, DESCRIBE_CALL.id, {}, siteSetupSummarySchema),
-      resultFrom(to, deps, DESCRIBE_CALL.id, {}, siteSetupSummarySchema),
+      resultFrom(from, DESCRIBE_CALL.id, {}, siteSetupSummarySchema),
+      resultFrom(to, DESCRIBE_CALL.id, {}, siteSetupSummarySchema),
     ]);
     return compareSetup(
       { site: input.a, setup: fromSetup },

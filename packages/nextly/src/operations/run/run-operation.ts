@@ -238,11 +238,15 @@ function contextFor(
   // reads them: no other operation's code is handed them.
   const siteFacts =
     op.readsSiteFacts === true ? dependencies.siteFacts : undefined;
+  // The project's saved sites only for an operation that declares it reads them.
+  const savedSites =
+    op.readsSavedSites === true ? dependencies.savedSites : undefined;
   const handed = {
     ...(runs === undefined ? {} : { runs }),
     ...(approvals === undefined ? {} : { approvals }),
     ...(apiKeys === undefined ? {} : { apiKeys }),
     ...(siteFacts === undefined ? {} : { siteFacts }),
+    ...(savedSites === undefined ? {} : { savedSites }),
   };
   if (access.kind === "project") {
     // Project work reads the project's own files: the configuration file the caller named, where

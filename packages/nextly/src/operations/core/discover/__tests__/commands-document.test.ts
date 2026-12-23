@@ -264,6 +264,9 @@ describe("a site's command door", () => {
       "approvals.get",
       "approvals.reject",
       "api-keys.request",
+      // The two reads each site answers for a comparison of two sites.
+      "data.summary",
+      "sites.describe",
       "pages.export",
       "pages.import",
       "pages.schedule",
