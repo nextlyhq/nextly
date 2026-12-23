@@ -527,7 +527,7 @@ export async function acceptSuggestion(
         acceptedValues(row, entry[REV]),
         asCaller
       );
-      await assertStored(ctx, row, entry[row.field], saved);
+      await assertStored(ctx, row, saved);
       // Accepted only while this accept's claim still holds it: one whose
       // lease lapsed during the save, and that was reopened or claimed
       // again, is someone else's to decide now, and the save goes with it.
@@ -653,38 +653,45 @@ async function mayWriteProposal(
 }
 
 /**
- * The final guard: refuses an accept whose save discarded the proposed
- * value: the save's own field rules strip a field the person may not change
- * without a word, so the stored entry the save answers is what says whether
- * the value was written. Thrown inside the accept's transaction, so the save
- * is undone with it; the claim is put back, and the suggestion stays open.
+ * The final guard: refuses an accept whose save kept back any part of the
+ * proposed value. The save's own field rules strip what the person may not
+ * change without a word: the whole field, or a child of a group or a list's
+ * row, whose stored value is kept while its siblings are saved. Thrown
+ * inside the accept's transaction, so the save is undone with it, the part
+ * it kept back and the parts it wrote alike; the claim is put back, and the
+ * suggestion stays open.
  *
- * A field that still holds the value it had, though another was proposed,
- * is the one outcome the stored entry can't decide: the field rules may
- * have stripped the proposal, or the save's hooks may have made of it the
- * value the field already held (a trimmed copy of it, say). Core's write
- * check is asked again for that one ({@link mayWriteProposal}, in the
- * suggestion's language): where the person may still write the proposal,
- * nothing stripped it, and the save went through as the hooks made it.
+ * A field stored exactly as proposed kept nothing back. One stored
+ * otherwise may have had a part stripped by the field rules, or may hold
+ * what the save's hooks made of the proposal (a trimmed copy of it, say),
+ * and the stored value alone can't tell which. Core's write check is asked
+ * again for that one ({@link mayWriteProposal}, in the suggestion's
+ * language, with the whole proposal, judged at every depth): where the
+ * person may still write all of it, nothing was stripped, and the save went
+ * through as the hooks made it.
  *
  * @throws NextlyError (`FORBIDDEN`) naming the field, never a value.
  */
 async function assertStored(
   ctx: PluginRouteContext,
   row: SuggestionRow,
-  previous: unknown,
   written: unknown
 ): Promise<void> {
   const item = isRecord(written) ? written["item"] : undefined;
   if (!isRecord(item) || !Object.hasOwn(item, row.field)) {
-    throw notWritable(row, "ai-suggestion-value-not-stored");
+    throw notStored(row);
   }
-  const unchanged =
-    isDeepStrictEqual(item[row.field], previous) &&
-    !isDeepStrictEqual(proposedOf(row), previous);
-  if (unchanged && !(await mayWriteProposal(ctx, row))) {
-    throw notWritable(row, "ai-suggestion-value-not-stored");
-  }
+  if (isDeepStrictEqual(item[row.field], proposedOf(row))) return;
+  if (!(await mayWriteProposal(ctx, row))) throw notStored(row);
+}
+
+/** The refusal of an accept whose save kept back a part of the proposal. */
+function notStored(row: SuggestionRow): NextlyError {
+  return new NextlyError({
+    code: "FORBIDDEN",
+    publicMessage: `Part of this suggestion couldn't be saved, as you may not change all of ${row.field}, so nothing was saved. It is still open.`,
+    logContext: { reason: "ai-suggestion-value-not-stored", id: row.id },
+  });
 }
 
 /**

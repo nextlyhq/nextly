@@ -96,6 +96,8 @@ function task(
 const altHiddenFrom = new Set<string>();
 /** The people the notes' `alt` field is closed to, by its update rule. */
 const altLockedFor = new Set<string>();
+/** The people the notes' list rows' `secret` child is closed to, by its update rule. */
+const rowSecretLockedFor = new Set<string>();
 /** The people the notes' `meta.secret` child is hidden from, by its read rule. */
 const secretHiddenFrom = new Set<string>();
 /** How many updates of a note its `beforeChange` hook was run for. */
@@ -2566,6 +2568,142 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "refuses an accept whose save kept part of the proposal back, a list row's child closing after the check before it, and saves nothing",
+        async () => {
+          const suggestions = await startedSuggestions();
+          /**
+           * A note with one public row, and a suggestion changing both of its
+           * values: its visibility, which the editor may always write, and
+           * its secret.
+           */
+          const noteWithRowSuggestion = async (secret: string) => {
+            const made = await site.t.nextly.create({
+              collection: "notes",
+              overrideAccess: true,
+              data: {
+                title: "A heron",
+                alt: "rows",
+                rows: [{ visibility: "public", secret: "old secret" }],
+              },
+            } as never);
+            const id = String(
+              (made as unknown as { item: { id: string | number } }).item.id
+            );
+            const rows = (await read("notes", id))["rows"] as {
+              id: string;
+            }[];
+            const { kept } = await keepSuggestion(
+              suggestions.db,
+              suggestions.dialect,
+              {
+                ...seedOf(id, "rows"),
+                proposedValue: {
+                  value: [{ id: rows[0]?.id, visibility: "private", secret }],
+                },
+              }
+            );
+            // The field as the editor is shown it, its hash the one they saw.
+            const shown = await route("GET", `suggestions/${kept.id}`, {
+              cookie: site.cookies.editor,
+            });
+            expect(shown.status, JSON.stringify(shown.json)).toBe(200);
+            return {
+              id,
+              suggestionId: kept.id,
+              seenHash: shown.json["currentHash"],
+            };
+          };
+          const secretOf = async (id: string) =>
+            ((await read("notes", id))["rows"] as { secret?: unknown }[])[0]
+              ?.secret;
+          // The control: a list the editor may write whole is accepted whole.
+          const whole = await noteWithRowSuggestion("a whole new secret");
+          const accepted = await route(
+            "POST",
+            `suggestions/${whole.suggestionId}/accept`,
+            { cookie: site.cookies.editor },
+            { seenHash: whole.seenHash }
+          );
+          expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+          expect(await secretOf(whole.id)).toBe("a whole new secret");
+          // The rows' secret closes to the editor once the accept has passed
+          // its check before the save, as it claims the suggestion.
+          const part = await noteWithRowSuggestion("a part kept back");
+          const claim = suggestionStore.claimForAccept;
+          const closing = vi
+            .spyOn(suggestionStore, "claimForAccept")
+            .mockImplementationOnce(async (db, claimed, set) => {
+              rowSecretLockedFor.add(site.ids.editor ?? "");
+              return claim(db, claimed, set);
+            });
+          let refused: Answer;
+          try {
+            refused = await route(
+              "POST",
+              `suggestions/${part.suggestionId}/accept`,
+              { cookie: site.cookies.editor },
+              { seenHash: part.seenHash }
+            );
+          } finally {
+            closing.mockRestore();
+            rowSecretLockedFor.delete(site.ids.editor ?? "");
+          }
+          expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+          // Nothing of it saved, not even the part the editor may write, and
+          // the suggestion still to decide.
+          const stored = (await read("notes", part.id))["rows"] as {
+            visibility?: unknown;
+            secret?: unknown;
+          }[];
+          expect(stored[0]).toMatchObject({
+            visibility: "public",
+            secret: "old secret",
+          });
+          expect((await rowsOf(part.id))[0]).toMatchObject({
+            state: "outdated",
+            reviewerId: null,
+          });
+        },
+        SLOW
+      );
+
+      it(
+        "accepts from an editor whose view of the entry is its working draft, the editable view itself",
+        async () => {
+          const suggestions = await startedSuggestions();
+          const id = await entry("articles", "live alt");
+          // A pending edit, held as the published article's draft, which an
+          // editor with no read filter is shown.
+          await site.t.nextly.update({
+            collection: "articles",
+            id,
+            overrideAccess: true,
+            data: { alt: "drafted alt", _overwrite: true },
+          } as never);
+          expect((await read("articles", id, true))["alt"]).toBe("drafted alt");
+          const { kept } = await keepSuggestion(
+            suggestions.db,
+            suggestions.dialect,
+            {
+              ...seedOf(id, "alt"),
+              collection: "articles",
+              contentHash: hashOf("drafted alt"),
+              proposedValue: { value: ANSWER },
+            }
+          );
+          const accepted = await route(
+            "POST",
+            `suggestions/${kept.id}/accept`,
+            { cookie: site.cookies.editor }
+          );
+          expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+          expect((await read("articles", id, true))["alt"]).toBe(ANSWER);
+          expect((await read("articles", id))["alt"]).toBe("live alt");
+        },
+        SLOW
+      );
+
+      it(
         "completes an accept whose save a hook turns back into the value the field already holds",
         async () => {
           const id = await entry("notes", "padded alt");
@@ -3319,6 +3457,8 @@ async function startSite(dialect: TestDialect): Promise<Site> {
                 access: {
                   read: ({ data }: { data?: Record<string, unknown> }) =>
                     data?.["visibility"] === "public",
+                  update: (args: { user?: unknown }) =>
+                    !rowSecretLockedFor.has(callerIdOf(args)),
                 },
               },
             ],
