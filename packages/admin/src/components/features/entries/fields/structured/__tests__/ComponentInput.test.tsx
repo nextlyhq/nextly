@@ -125,6 +125,23 @@ describe("ComponentInput", () => {
         caption: "Default Slide",
         visible: false,
       });
+      // With an id of its own, so the server never reads it as a stripped resend.
+      expect(typeof values.slides[0].id).toBe("string");
+      expect(values.slides[0].id).not.toBe("");
+    });
+
+    it("gives each new instance its own id", () => {
+      render(
+        <SingleHarness field={repeatableField} defaultValues={{ slides: [] }} />
+      );
+      const addButton = screen.getByRole("button", { name: /Add Slide/i });
+      fireEvent.click(addButton);
+      fireEvent.click(addButton);
+      const values = JSON.parse(
+        screen.getByTestId("form-values").textContent || "{}"
+      );
+      expect(values.slides).toHaveLength(2);
+      expect(values.slides[0].id).not.toBe(values.slides[1].id);
     });
 
     it("displays min-rows warning and max-rows information", () => {
