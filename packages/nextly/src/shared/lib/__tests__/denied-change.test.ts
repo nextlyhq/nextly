@@ -157,6 +157,99 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
   });
 });
 
+describe("rows named alike in every document the publish judges", () => {
+  /** Removes `field` from each row of `list`, as a field rule on a row's field would. */
+  const deniesInRows =
+    (list: string, field: string) =>
+    (document: Record<string, unknown>): Promise<void> => {
+      for (const row of (document[list] ?? []) as Record<string, unknown>[]) {
+        delete row[field];
+      }
+      return Promise.resolve();
+    };
+
+  it("judges a list stored without ids by place, though the held copy has since been given ids", async () => {
+    const promoted = await resolvePromotedDocument({
+      applyRules: deniesInRows("lines", "secret"),
+      slug: "posts",
+      live: { lines: [{ secret: "A", label: "x" }] },
+      before: { lines: [{ id: "new-id", secret: "A", label: "y" }] },
+    });
+    expect(promoted.lines).toEqual([{ id: "new-id", secret: "A", label: "y" }]);
+  });
+
+  it("keeps a row's key where the rules strip the row's own id field", async () => {
+    const promoted = await resolvePromotedDocument({
+      applyRules: deniesInRows("lines", "id"),
+      slug: "posts",
+      live: { lines: [{ id: "a", label: "old" }] },
+      before: { lines: [{ id: "a", label: "new" }] },
+    });
+    expect(promoted.lines).toEqual([{ id: "a", label: "new" }]);
+  });
+
+  it("refuses a protected list changed into an object holding its rows' keys", async () => {
+    await expect(
+      resolvePromotedDocument({
+        applyRules: denies("payload"),
+        slug: "posts",
+        live: { payload: [{ id: "a", value: "x" }] },
+        before: { payload: { "#a": { id: "a", value: "x" } } },
+      })
+    ).rejects.toBeInstanceOf(NextlyError);
+  });
+
+  it("names an object's key that starts as a row key does by the key itself", async () => {
+    await expect(
+      resolvePromotedDocument({
+        applyRules: denies("payload"),
+        slug: "posts",
+        live: { payload: { "#a": "x" } },
+        before: { payload: { "#a": "y" } },
+      })
+    ).rejects.toMatchObject({
+      publicData: { errors: [expect.objectContaining({ path: "payload.#a" })] },
+    });
+  });
+});
+
+describe("keepDeniedAtStored, a resend inside rows that repeat an id", () => {
+  it("judges each repeated row's own list, refusing id-less copies beside its kept rows", async () => {
+    const denyKidsSecret = (document: Record<string, unknown>) => {
+      for (const parent of (document.parents ?? []) as Record<
+        string,
+        unknown
+      >[]) {
+        for (const kid of (parent.kids ?? []) as Record<string, unknown>[]) {
+          delete kid.secret;
+        }
+      }
+      return Promise.resolve();
+    };
+    await expect(
+      keepDeniedAtStored({
+        update: {
+          parents: [
+            { id: "a", kids: [] },
+            { id: "a", kids: [{ words: "copy" }] },
+          ],
+        },
+        stored: {
+          parents: [
+            { id: "a", kids: [] },
+            { id: "a", kids: [{ id: "n", secret: "S" }] },
+          ],
+        },
+        applyRules: denyKidsSecret,
+      })
+    ).rejects.toMatchObject({
+      publicData: {
+        errors: [{ code: "ROW_ID_REQUIRED", path: "parents[1].kids" }],
+      },
+    });
+  });
+});
+
 describe("storedProvenance of a list with a row the caller adds without an id", () => {
   it("records only the stored row put back, never the caller's new row", () => {
     const putBack = { id: "s", secret: "kept" };
