@@ -381,11 +381,40 @@ function registerCommands(program: Command): void {
  * two cannot print different things.
  */
 function registerVersionCommand(program: Command): void {
-  program.command("version").description("Show version number");
+  const version = program
+    .command("version")
+    .description("Show version number")
+    .option(
+      "--json",
+      "Print the version as the one JSON document every command prints"
+    );
   program.on("command:version", () => {
+    // Text or JSON by the rule every command follows (`--json`, or `NEXTLY_OUTPUT=json`).
+    if (
+      outputModeOf(version.opts<{ json?: boolean }>(), process.env) === "json"
+    ) {
+      void printVersionDocument();
+      return;
+    }
     // A Command is an EventEmitter, whose `emit` Commander's typings leave out.
     EventEmitter.prototype.emit.call(program, "option:version");
   });
+}
+
+/**
+ * `nextly version --json`: the document every command's `--json` prints, its result the version
+ * `--version` prints. Its writer loads only here, so the plain answer and every other command
+ * load nothing more; like the plain answer it reads neither the configuration nor the
+ * environment files. The process ends with exit 0 once the document is written.
+ */
+async function printVersionDocument(): Promise<void> {
+  const { documentOf } = await import("./render/json-document");
+  const document = documentOf({
+    operation: { id: "version", version: 1 },
+    command: ["version"],
+    outcome: { exitCode: 0, result: { version: CLI_VERSION } },
+  });
+  process.stdout.write(`${JSON.stringify(document)}\n`);
 }
 
 /**

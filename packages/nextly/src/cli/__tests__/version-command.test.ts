@@ -71,6 +71,52 @@ describe("nextly version", () => {
     2 * NEXTLY_RUN_TIMEOUT
   );
 
+  it(
+    "with --json, prints the one document every command prints, its result the same version",
+    async () => {
+      const flag = await runNextly(["--version"], folder);
+      const json = await runNextly(["version", "--json"], folder);
+      expect(json.status).toBe(0);
+      expect(json.stderr).toBe("");
+      const document = JSON.parse(json.stdout) as Record<string, unknown>;
+      // The envelope of R-10's document, as `documentOf` writes it for every command.
+      expect(document).toMatchObject({
+        schema: "nextly.version/1",
+        command: "version",
+        nextlyVersion: CLI_VERSION,
+        operation: "version",
+        ok: true,
+        exitCode: 0,
+        result: { version: flag.stdout.trim() },
+        errors: [],
+        warnings: [],
+      });
+      expect(Object.keys(document).sort()).toEqual(
+        [
+          "schema",
+          "command",
+          "nextlyVersion",
+          "operation",
+          "ok",
+          "exitCode",
+          "target",
+          "actor",
+          "environment",
+          "held",
+          "result",
+          "plan",
+          "approval",
+          "job",
+          "page",
+          "declined",
+          "errors",
+          "warnings",
+        ].sort()
+      );
+    },
+    2 * NEXTLY_RUN_TIMEOUT
+  );
+
   it("answers as --version does, running none of a command's set-up", async () => {
     const beforeAction = vi.fn();
     const word = await answerOf(["version"], beforeAction);
@@ -86,7 +132,9 @@ describe("nextly version", () => {
   });
 
   it("is timed and read-checked with the other answer-only invocations", () => {
-    expect(answerOnlyInvocations(createProgram())).toContainEqual(["version"]);
+    const invocations = answerOnlyInvocations(createProgram());
+    expect(invocations).toContainEqual(["version"]);
+    expect(invocations).toContainEqual(["version", "--json"]);
   });
 
   it("is the only command answering to version, beside a versions group", () => {

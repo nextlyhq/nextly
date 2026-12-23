@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-`nextly version` prints the CLI's version, exactly as `nextly --version` does, and as quickly: it reads neither the project's configuration nor its environment files. No command group answers to `version`, so a `versions` group takes no singular alias.
+`nextly version` prints the CLI's version, exactly as `nextly --version` does, and as quickly: it reads neither the project's configuration nor its environment files. With `--json` (or `NEXTLY_OUTPUT=json`) it prints the one JSON document every command prints, its result `{ "version": … }`. No command group answers to `version`, so a `versions` group takes no singular alias.
