@@ -3,8 +3,6 @@ title: Security helpers
 description: Core's helpers for the people a plugin signs in itself — passwords, opaque secrets, and one-purpose links and codes — with their guarantees and bounds.
 ---
 
-# Security helpers
-
 > **Alpha (`0.x`) — `@experimental`.** Everything on this page is new and ships
 > `@experimental`: it works and is tested, but stays experimental until a
 > first-party plugin signs people in with it. Pin your `nextly` and
@@ -234,6 +232,48 @@ function addressKey(digests: KeyedDigests, email: string) {
 - A rotation also re-seals the key of a plugin you have removed but whose data
   you kept, so its digests still match if you install it again.
 
+## Sealed values
+
+`ctx.security.sealed` (`@experimental`) encrypts a secret your plugin keeps in
+its own tables, such as a provider's API key, under the site's
+`NEXTLY_SECRET`. Use it in place of encryption code of your own: your plugin
+never reads the site's secret, and rotation works as it does for secret
+settings.
+
+```ts
+import type { PluginSealedValues } from "@nextlyhq/plugin-sdk";
+
+/** The stored form of a provider's key, and the key back from it. */
+function apiKeyStore(sealed: PluginSealedValues, providerId: string) {
+  const path = ["providers", providerId, "apiKey"];
+  return {
+    seal: (apiKey: string) => sealed.seal(apiKey, path),
+    open: (stored: string) => sealed.open(stored, path),
+  };
+}
+```
+
+- `seal(plaintext, path)` returns a string to store. It is bound to your
+  plugin's name and to `path`, which you choose, typically the table, the
+  row's id and the column. A value copied to another row, another path or
+  another plugin does not open, and neither does one of your settings' encrypted
+  values. With no `NEXTLY_SECRET` set it throws an error that names it.
+- `open(stored, path)` never throws for a bad value. It answers
+  `{ readable: true, value, stale }`, where `value` is a `Secret` that shows
+  as `[redacted]` in logs and JSON until you call `value.reveal()`. Otherwise it
+  answers `{ readable: false, reason }`: `no-secret`, `malformed`,
+  `unknown-key` (sealed under a secret the site no longer has), or
+  `auth-failed` (changed, or sealed somewhere else).
+- `stale: true` means the value was sealed under the secret in
+  `NEXTLY_SECRET_PREVIOUS`. Seal it again and store the result, so the old
+  secret can be removed. Sealing again needs `NEXTLY_SECRET`, so while it is
+  unset, `stale` is always `false`.
+- The text you seal must be well-formed: a string with an unpaired surrogate
+  is refused.
+- Every plugin has it; no capability is needed, because it reaches only your
+  plugin's own values. A context built without a plugin, such as the one an
+  auth strategy receives, refuses both calls.
+
 ## One-purpose secrets
 
 `ctx.security.secrets` mints and spends secrets that do one thing once: a long
@@ -323,8 +363,50 @@ open: a wrong code's charge must stand even if a later step rolls back, or a
 visitor could guess without limit by making each attempt fail. The cost is that
 a code whose effect fails stays spent, and the person asks for a new one.
 
+### Sending a secret from a job
+
+Mail is usually sent from a job, so a page answers without waiting for the
+mail server. Queue the `ref` a mint returns, never the token or code: a job's
+input is stored in the jobs table, and is kept there after the job runs.
+`reveal` derives the secret again from its `ref` when the job runs, on any
+instance of the site.
+
+```ts
+import type { PluginContext } from "@nextlyhq/plugin-sdk";
+
+/** When the reset is asked for: queue the link's ref. */
+async function queueResetEmail(ctx: PluginContext, accountId: string) {
+  const { ref } = await ctx.security.secrets.mintToken({
+    purpose: "password-reset",
+    subject: accountId,
+    expiresInMs: 60 * 60 * 1000,
+  });
+  await ctx.services.jobs.queue({
+    task: "my-plugin:send-reset",
+    input: { accountId, ref },
+  });
+}
+
+/** In the job: the token again, while it can still be used. */
+async function resetLinkAtSend(ctx: PluginContext, ref: string) {
+  const revealed = await ctx.security.secrets.reveal({ ref });
+  // Spent, replaced or expired since it was queued: there is nothing to send.
+  if (!revealed.ok) return null;
+  return `https://shop.example/reset?token=${encodeURIComponent(revealed.secret)}`;
+}
+```
+
+`reveal` answers `invalid`, `expired` or `spent` once the secret can no longer
+be used, so a job queued before a newer link replaced it sends nothing stale.
+Only your plugin's own secrets can be revealed, and only while the install
+reads with the secret they were minted under. A `ref` is not itself a secret.
+
 ### What they guarantee
 
+- **Derived, never kept.** A token or code is derived from the `ref` a mint
+  returns, under a key derived from the install's secret for this use alone.
+  Neither the secrets table nor a job that queued the `ref` holds the secret,
+  and a copy of the database without the install's secret cannot derive it.
 - **Stored only as a keyed hash.** A token or code is kept as an HMAC under a
   key derived from the install's secret for this use alone, so a copy of the
   database cannot recover even a 6-digit code by trying every value. When the

@@ -5,8 +5,7 @@
  * A decision table, against a real database on each dialect. Each row is a road that creates,
  * changes, previews, repairs or deletes a collection's, a Single's or a field group's definition:
  * every builder route through the REST handler an app mounts, the schema routes an app can mount
- * on their own (`nextly/api/*`), the field-group Direct API, and a plugin's
- * `ctx.services.collections`. Under `NODE_ENV=production`, with `showBuilder: true` in the
+ * on their own (`nextly/api/*`), and a plugin's `ctx.services.collections`. Under `NODE_ENV=production`, with `showBuilder: true` in the
  * configuration, each is refused with `BUILDER_DISABLED` and the production refusal, and
  * afterwards nothing is written: every registry row, every entity's table and the app's files
  * (where a save writes its definition and migration) are as they were.
@@ -20,7 +19,7 @@
  * - in production, the admin is told the builder is off (`showBuilder: false` in the workspace
  *   answer), whatever the configuration says;
  * - in development with `showBuilder: false`, every builder route is refused as today, while the
- *   schema saves made in code (Direct API, plugin) go ahead: that setting is the admin's.
+ *   schema saves a plugin makes in code go ahead: that setting is the admin's.
  *
  * Each case owns its database: a throwaway database on PostgreSQL and MySQL, in-memory SQLite.
  */
@@ -59,7 +58,7 @@ import {
 } from "../plugins/test-nextly";
 import { _recordRegisteredLocalizationForTest } from "../route-handler/auth-handler";
 import { createDynamicHandlers } from "../routeHandler";
-import { STORAGE_FORMAT } from "../schemas/storage-format";
+import { MIGRATION_TARGET } from "../domains/field-groups/migration/target";
 import type { ServiceContainer } from "../services";
 import { sanitizeConfig } from "../shared/types/config";
 
@@ -81,7 +80,7 @@ const WITH_SUMMARY: Field[] = [...BASE, { name: "summary", type: "text" }];
 const REGISTRIES = [
   "dynamic_collections",
   "dynamic_singles",
-  STORAGE_FORMAT.registryTable,
+  MIGRATION_TARGET.registryTable,
 ] as const;
 
 /**
@@ -91,10 +90,10 @@ const REGISTRIES = [
 const TABLES = [
   "dc_posts",
   "single_home",
-  "comp_promo",
+  "fg_promo",
   "dc_drafts",
   "single_about",
-  "comp_cta",
+  "fg_cta",
 ] as const;
 
 /** The production refusal's message, which names migrations and no switch. */
@@ -383,7 +382,7 @@ const ROADS: Road[] = [
           fields: WITH_SUMMARY,
           confirmed: true,
           schemaVersion: await schemaVersionOf(
-            STORAGE_FORMAT.registryTable,
+            MIGRATION_TARGET.registryTable,
             "promo"
           ),
         }),
@@ -488,28 +487,6 @@ const ROADS: Road[] = [
     adminRoad: true,
   },
   // Schema saves made in code.
-  {
-    road: "the Direct API's fieldGroups.create",
-    send: () =>
-      t.nextly.fieldGroups.create({ slug: "cta", label: "CTA", fields: BASE }),
-    adminRoad: false,
-  },
-  {
-    road: "the Direct API's fieldGroups.update",
-    // A label: the Direct API sends a change to a field group's table to the preview and apply
-    // flow instead, so a label is the change this road would write.
-    send: () =>
-      t.nextly.fieldGroups.update({
-        slug: "promo",
-        data: { label: "Promo block" },
-      }),
-    adminRoad: false,
-  },
-  {
-    road: "the Direct API's fieldGroups.delete",
-    send: () => t.nextly.fieldGroups.delete({ slug: "promo" }),
-    adminRoad: false,
-  },
   {
     road: "a plugin's ctx.services.collections.createCollection",
     send: () =>
@@ -652,7 +629,7 @@ describe.each(getConfiguredTestDialects())(
       [
         "nextly/api/field-groups POST",
         ROADS.find(r => r.road === "nextly/api/field-groups POST"),
-        "comp_cta",
+        "fg_cta",
       ],
     ] as const)(
       "%s applies in development where showBuilder is true",

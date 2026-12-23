@@ -25,13 +25,25 @@ export function dialogOpenerOf(active: Element | null): HTMLElement | null {
 }
 
 /**
- * Focus the opener on close, where it is still on the page; otherwise leave
- * the dialog's own handling alone.
+ * Focus the opener on close, where it is still on the page; otherwise the
+ * control `fallback` names, where it names one (a step taken may redraw the
+ * header without its opener); otherwise leave the dialog's own handling alone.
  */
-export function returnFocusTo(opener: HTMLElement | null, event: Event): void {
-  if (opener === null || !opener.isConnected) return;
+export function returnFocusTo(
+  opener: HTMLElement | null,
+  event: Event,
+  fallback?: () => HTMLElement | null
+): void {
+  // The page's body is no control: focus that rested there has no place to go back to.
+  const back =
+    opener !== null &&
+    opener.isConnected &&
+    opener !== opener.ownerDocument.body
+      ? opener
+      : (fallback?.() ?? null);
+  if (back === null) return;
   event.preventDefault();
-  opener.focus();
+  back.focus();
 }
 
 /**
@@ -43,23 +55,26 @@ export function returnFocusTo(opener: HTMLElement | null, event: Event): void {
  * own effects move focus inside it before any effect of this component runs,
  * so by then the opener is no longer the focused element.
  */
-export function useReturnFocusOnClose(open: boolean): (event: Event) => void {
+export function useReturnFocusOnClose(
+  open: boolean,
+  fallback?: () => HTMLElement | null
+): (event: Event) => void {
   const opener = useRef<HTMLElement | null>(null);
   const wasOpen = useRef(false);
   if (open && !wasOpen.current && typeof document !== "undefined") {
     opener.current = dialogOpenerOf(document.activeElement);
   }
   wasOpen.current = open;
-  return event => returnFocusTo(opener.current, event);
+  return event => returnFocusTo(opener.current, event, fallback);
 }
 
 /**
  * Where focus goes once a schedule has landed: the place that shows its
  * outcome, where the opener sits inside one, otherwise the opener.
  *
- * The Publishing section's own offer is drawn under "Not scheduled." and so
- * goes the moment the new release shows, taking focus with it to the top of
- * the page. The section itself stays, and names the release next.
+ * An opener inside such a place may go the moment the new release shows,
+ * taking focus with it to the top of the page; the place itself stays, and
+ * names the release next.
  */
 export function focusAfterScheduling(
   opener: HTMLElement | null

@@ -51,6 +51,17 @@ describe("what a job row means to a person", () => {
     expect(status({ state: "done", attemptCount: 1 })).toBe("succeeded");
   });
 
+  it("lists a cancelled job as Cancelled, whatever its attempts, and as needing nobody", () => {
+    // A job cancelled before it ran has no attempts, one cancelled after it
+    // failed has many: read by count alone they would be "waiting" and
+    // "retrying", which says a stopped job is still going to run.
+    expect(status({ state: "cancelled", attemptCount: 0 })).toBe("cancelled");
+    expect(status({ state: "cancelled", attemptCount: 6 })).toBe("cancelled");
+    expect(jobNeedsAttention("cancelled")).toBe(false);
+    expect(storedStatesFor("cancelled")).toEqual(["cancelled"]);
+    expect(ATTENTION_STATES).not.toContain("cancelled");
+  });
+
   /*
    * The case the state column CANNOT express. `claim` takes the lease without
    * touching state and `markAttempt` raises the count before the handler runs,

@@ -86,6 +86,11 @@ export interface DesignSeoDeps {
   readonly pages: { readonly collection: string; readonly field: string };
   /** The templates collection, by its resolved slug. */
   readonly templatesCollection: string;
+  /**
+   * Where entries' picks of an alternate template are kept, by its resolved
+   * slug; the default slug where unsaid.
+   */
+  readonly templatePicksCollection?: string;
   /** The route's derivation. */
   readonly derive: DeriveDesignValues;
 }
@@ -136,6 +141,9 @@ export function designSeoService(deps: DesignSeoDeps): DesignSeoService {
     const content = pageBuilderContent({
       nextly,
       templatesCollection: deps.templatesCollection,
+      ...(deps.templatePicksCollection === undefined
+        ? {}
+        : { templatePicksCollection: deps.templatePicksCollection }),
     });
     const id = idOf(entry);
     // An entry never saved has no own design yet: its collection's

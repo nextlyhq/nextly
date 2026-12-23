@@ -6,13 +6,22 @@ import {
 
 import { test } from "../support/visible";
 import { signIn } from "../support/production-sign-in";
+import {
+  component,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+} from "../support/site-parts";
 
 /**
- * A published page is served inside its Layout, from a PRODUCTION build.
+ * A published page is served between its header and its footer, from a
+ * PRODUCTION build.
  *
- * The playground's page route turns Layouts on with the plugin's provider, so
- * a page naming no Layout is drawn inside the site's default: its header
- * component, the page, then its footer component. Everything is authored
+ * The playground's page route draws a page's parts with the plugin's
+ * provider, so a page that chooses neither part is drawn inside the site's
+ * default header and default footer: the header component, the page, then
+ * the footer component. Each part is the page's own to switch off, the other
+ * kept. Everything is authored
  * through the API the editor writes with, and read back as an anonymous
  * visitor, because the claim is about what the product serves for content the
  * product accepted.
@@ -27,15 +36,14 @@ import { signIn } from "../support/production-sign-in";
  */
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 
 /** Distinctive per run, so finding a text cannot be a coincidence. */
 const STAMP = Date.now().toString(36);
-const HEADER_ONE = `Layout header one ${STAMP}`;
-const HEADER_TWO = `Layout header two ${STAMP}`;
-const FOOTER = `Layout footer ${STAMP}`;
-const BODY = `Page inside its Layout ${STAMP}`;
-const SLUG = `in-its-layout-${STAMP}`;
+const HEADER_ONE = `Site header one ${STAMP}`;
+const HEADER_TWO = `Site header two ${STAMP}`;
+const FOOTER = `Site footer ${STAMP}`;
+const BODY = `Page between its parts ${STAMP}`;
+const SLUG = `in-its-parts-${STAMP}`;
 
 const headingDocument = (
   kind: "page" | "component",
@@ -104,8 +112,35 @@ async function servedOnceShown(
   return html;
 }
 
-test.describe("a page served inside its Layout", () => {
-  test("draws the default Layout's header and footer, drops them when switched off, and follows a header publish", async ({
+/**
+ * The drawn markup only. The response also carries the React payload in
+ * inline scripts, which names the page's title and its whole tree again,
+ * ahead of where the markup draws them, so positions are read without it.
+ */
+function drawnMarkup(html: string): string {
+  return html
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/g, "")
+    .replace(/<title>[\s\S]*?<\/title>/g, "");
+}
+
+/** The page's own None for each part, published. */
+async function switchParts(
+  api: APIRequestContext,
+  id: string,
+  parts: { noHeader: boolean; noFooter: boolean },
+  what: string
+): Promise<void> {
+  const answer = await api.patch(`${API}/collections/pages/entries/${id}`, {
+    data: { ...parts, status: "published", _overwrite: true },
+  });
+  expect(
+    answer.ok(),
+    `${what}: ${answer.status()} ${await answer.text()}`
+  ).toBe(true);
+}
+
+test.describe("a page served between its header and its footer", () => {
+  test("draws the site's default header and footer, drops each when switched off, and follows a header publish", async ({
     page,
     request,
   }, testInfo) => {
@@ -113,149 +148,140 @@ test.describe("a page served inside its Layout", () => {
     await signIn(page);
     const api = page.request;
 
-    // 2. A header and a footer component, a Layout naming them, and that
-    //    Layout made the site's default through the one route that may.
-    const header = await itemOf(
-      await api.post(`${API}/collections/components/entries`, {
-        data: {
-          title: `Header ${STAMP}`,
-          slug: `header-${STAMP}`,
-          content: headingDocument("component", "hdr", HEADER_ONE),
-          status: "published",
-        },
-      }),
-      "creating the header component"
-    );
-    const footer = await itemOf(
-      await api.post(`${API}/collections/components/entries`, {
-        data: {
-          title: `Footer ${STAMP}`,
-          slug: `footer-${STAMP}`,
-          content: headingDocument("component", "ftr", FOOTER),
-          status: "published",
-        },
-      }),
-      "creating the footer component"
-    );
-    const layout = await itemOf(
-      await api.post(`${API}/collections/layouts/entries`, {
-        data: {
-          title: `Main ${STAMP}`,
-          slug: `main-${STAMP}`,
-          areas: [
-            { area: "header", component: header.id },
-            { area: "footer", component: footer.id },
-          ],
-          status: "published",
-        },
-      }),
-      "creating the Layout"
-    );
-    // A plugin route checks the double-submit CSRF token, as the admin's own
-    // requests carry it; the collection routes above take the session alone.
-    const csrf = await api.get(`${API}/auth/csrf`);
-    expect(csrf.ok()).toBe(true);
-    const { token } = (await csrf.json()) as { token: string };
-    const made = await api.post(`${PLUGIN}/layouts/${layout.id}/make-default`, {
-      headers: { "x-csrf-token": token, origin: new URL(page.url()).origin },
-      data: {},
+    // 2. A header and a footer component, made the site's default header and
+    //    default footer through Settings' own save.
+    const header = await partComponent(api, {
+      title: `Header ${STAMP}`,
+      slug: `header-${STAMP}`,
+      area: "header",
+      nodes: headingDocument("component", "hdr", HEADER_ONE).nodes,
     });
-    expect(
-      made.ok(),
-      `make-default: ${made.status()} ${await made.text()}`
-    ).toBe(true);
-
-    // 3. A published page naming no Layout: it uses the default.
-    const created = await itemOf(
-      await api.post(`${API}/collections/pages/entries`, {
-        data: {
-          title: `In its Layout ${STAMP}`,
-          slug: SLUG,
-          content: headingDocument("page", "body", BODY),
-          status: "published",
-        },
-      }),
-      "creating the page"
-    );
-
-    const html = await served(request);
-    // Kept with the run, so a failure below can be read against what was served.
-    await testInfo.attach("served.html", {
-      body: html,
-      contentType: "text/html",
+    const footer = await partComponent(api, {
+      title: `Footer ${STAMP}`,
+      slug: `footer-${STAMP}`,
+      area: "footer",
+      nodes: headingDocument("component", "ftr", FOOTER).nodes,
     });
-    // The population first, so the region assertions cannot pass on an
-    // empty page.
-    expect(html).toContain(BODY);
-    expect(html).toContain('data-nextly-region="header"');
-    expect(html).toContain('data-nextly-region="footer"');
-    // Positions in the drawn markup only. The response also carries the React
-    // payload in inline scripts, which names the page's title and its whole
-    // tree again, ahead of where the markup draws them.
-    const drawn = html
-      .replace(/<script[^>]*>[\s\S]*?<\/script>/g, "")
-      .replace(/<title>[\s\S]*?<\/title>/g, "");
-    const at = (text: string) => drawn.indexOf(text);
-    expect(at(HEADER_ONE)).toBeGreaterThan(-1);
-    expect(at(HEADER_ONE)).toBeLessThan(at(BODY));
-    expect(at(FOOTER)).toBeGreaterThan(at(BODY));
-    // One site sheet for the header, the page and the footer together.
-    expect(drawn.match(/data-nx-site-sheet=/g) ?? []).toHaveLength(1);
-    // The landmarks a visitor's screen reader moves by, in the browser.
-    await page.goto(`/${SLUG}`);
-    await expect(
-      page.getByRole("banner").getByRole("heading", { name: HEADER_ONE })
-    ).toBeVisible();
-    await expect(
-      page.getByRole("contentinfo").getByRole("heading", { name: FOOTER })
-    ).toBeVisible();
+    const previous = await readSiteParts(api);
+    await setSiteParts(page, {
+      header: component(header),
+      footer: component(footer),
+    });
 
-    // 4. "No header or footer" switched on: neither is served.
-    const switchedOff = await api.patch(
-      `${API}/collections/pages/entries/${created.id}`,
-      { data: { noHeaderFooter: true, status: "published", _overwrite: true } }
-    );
-    expect(
-      switchedOff.ok(),
-      `switching off: ${switchedOff.status()} ${await switchedOff.text()}`
-    ).toBe(true);
-    const bare = await servedOnceShown(
-      request,
-      html => !html.includes("data-nextly-region")
-    );
-    expect(bare).toContain(BODY);
-    expect(bare).not.toContain("data-nextly-region");
-    expect(bare).not.toContain(HEADER_ONE);
-    expect(bare).not.toContain(FOOTER);
+    try {
+      // 3. A published page choosing neither part: it uses the defaults.
+      const created = await itemOf(
+        await api.post(`${API}/collections/pages/entries`, {
+          data: {
+            title: `Between its parts ${STAMP}`,
+            slug: SLUG,
+            content: headingDocument("page", "body", BODY),
+            status: "published",
+          },
+        }),
+        "creating the page"
+      );
 
-    // 5. Back on, then a new revision of the header published: the page
-    //    serves the new header, through the cached component read its publish
-    //    revalidated.
-    const switchedOn = await api.patch(
-      `${API}/collections/pages/entries/${created.id}`,
-      { data: { noHeaderFooter: false, status: "published", _overwrite: true } }
-    );
-    expect(switchedOn.ok()).toBe(true);
-    await servedOnceShown(request, html => html.includes(HEADER_ONE));
+      const html = await served(request);
+      // Kept with the run, so a failure below can be read against what was
+      // served.
+      await testInfo.attach("served.html", {
+        body: html,
+        contentType: "text/html",
+      });
+      // The population first, so the region assertions cannot pass on an
+      // empty page.
+      expect(html).toContain(BODY);
+      expect(html).toContain('data-nextly-region="header"');
+      expect(html).toContain('data-nextly-region="footer"');
+      const drawn = drawnMarkup(html);
+      const at = (text: string) => drawn.indexOf(text);
+      expect(at(HEADER_ONE)).toBeGreaterThan(-1);
+      expect(at(HEADER_ONE)).toBeLessThan(at(BODY));
+      expect(at(FOOTER)).toBeGreaterThan(at(BODY));
+      // One site sheet for the header, the page and the footer together.
+      expect(drawn.match(/data-nx-site-sheet=/g) ?? []).toHaveLength(1);
+      // The landmarks a visitor's screen reader moves by, in the browser.
+      await page.goto(`/${SLUG}`);
+      await expect(
+        page.getByRole("banner").getByRole("heading", { name: HEADER_ONE })
+      ).toBeVisible();
+      await expect(
+        page.getByRole("contentinfo").getByRole("heading", { name: FOOTER })
+      ).toBeVisible();
 
-    const revised = await api.patch(
-      `${API}/collections/components/entries/${header.id}`,
-      {
-        data: {
-          content: headingDocument("component", "hdr", HEADER_TWO),
-          status: "published",
-          _overwrite: true,
-        },
-      }
-    );
-    expect(
-      revised.ok(),
-      `publishing the header: ${revised.status()} ${await revised.text()}`
-    ).toBe(true);
-    const after = await servedOnceShown(request, html =>
-      html.includes(HEADER_TWO)
-    );
-    expect(after).toContain(HEADER_TWO);
-    expect(after).not.toContain(HEADER_ONE);
+      // 4. The header switched off on the page: the footer is still served
+      //    after the page, and no header is.
+      await switchParts(
+        api,
+        created.id,
+        { noHeader: true, noFooter: false },
+        "switching the header off"
+      );
+      const footerOnly = await servedOnceShown(
+        request,
+        html => !html.includes('data-nextly-region="header"')
+      );
+      expect(footerOnly).toContain(BODY);
+      expect(footerOnly).not.toContain(HEADER_ONE);
+      expect(footerOnly).toContain('data-nextly-region="footer"');
+      const footerOnlyDrawn = drawnMarkup(footerOnly);
+      expect(footerOnlyDrawn.indexOf(FOOTER)).toBeGreaterThan(
+        footerOnlyDrawn.indexOf(BODY)
+      );
+
+      // 5. The footer switched off too: neither is served.
+      await switchParts(
+        api,
+        created.id,
+        { noHeader: true, noFooter: true },
+        "switching the footer off"
+      );
+      const bare = await servedOnceShown(
+        request,
+        html => !html.includes("data-nextly-region")
+      );
+      expect(bare).toContain(BODY);
+      expect(bare).not.toContain("data-nextly-region");
+      expect(bare).not.toContain(HEADER_ONE);
+      expect(bare).not.toContain(FOOTER);
+
+      // 6. Both back on, then a new revision of the header published: the
+      //    page serves the new header, through the cached component read its
+      //    publish revalidated.
+      await switchParts(
+        api,
+        created.id,
+        { noHeader: false, noFooter: false },
+        "switching both back on"
+      );
+      await servedOnceShown(
+        request,
+        html => html.includes(HEADER_ONE) && html.includes(FOOTER)
+      );
+
+      const revised = await api.patch(
+        `${API}/collections/components/entries/${header}`,
+        {
+          data: {
+            content: headingDocument("component", "hdr", HEADER_TWO),
+            status: "published",
+            _overwrite: true,
+          },
+        }
+      );
+      expect(
+        revised.ok(),
+        `publishing the header: ${revised.status()} ${await revised.text()}`
+      ).toBe(true);
+      const after = await servedOnceShown(request, html =>
+        html.includes(HEADER_TWO)
+      );
+      expect(after).toContain(HEADER_TWO);
+      expect(after).not.toContain(HEADER_ONE);
+    } finally {
+      // The site's defaults as they were, so a later spec reads its own.
+      await setSiteParts(page, previous);
+    }
   });
 });

@@ -52,8 +52,11 @@ import {
 // templates. Eliminates the byte-identical-SQL drift risk.
 import { referenceConversionStatements } from "../reference-list-conversion";
 import { conversionForRename } from "../rename-conversion";
+import { assertSaveHoldKept } from "../save-hold-check";
 import { assertSchemaLockHeld, markedForSchemaLock } from "../schema-lock";
 import { generateSQL } from "../sql-templates/index";
+
+import { assertCollationsKeepValuesApart } from "./collation-keeps-values-apart";
 
 interface AsyncExecuteHandle {
   execute(query: unknown): Promise<unknown>;
@@ -81,11 +84,13 @@ export async function executePreResolutionOps(
    */
   leadingStatements: readonly string[] = [],
   /**
-   * Told after each leading statement and each op finishes, as it finishes. On MySQL and SQLite
-   * each commits as it runs, so a run stopped part-way knows how many stay applied; the count this
-   * returns is told only once every one has finished.
+   * Told of each statement it runs, as it starts and once it has finished: every leading
+   * statement, each of an op's statements (a reference-list conversion is three), and each
+   * conversion after the renames. On MySQL and SQLite each commits as it runs, so a run stopped
+   * part-way knows exactly what stays applied; the count this returns is told only once every one
+   * has finished.
    */
-  onFinished: () => void = () => undefined
+  record: RanStatements = NO_RECORD
 ): Promise<number> {
   const preOps = ops.filter(
     op => isPreResolutionOp(op) || isMysqlStringNarrowing(op, dialect)
@@ -102,15 +107,17 @@ export async function executePreResolutionOps(
   // safe moment to discover that the data will not convert is before the first statement.
   await assertConversionsAreSafe(txOrDb, ordered, dialect);
   await assertNarrowingsFit(txOrDb, ordered, dialect);
+  // A unique index rebuilt under a collation that pads trailing spaces would
+  // refuse `tail ` beside `tail` half way through; asked here instead.
+  await assertCollationsKeepValuesApart(txOrDb, ordered, dialect);
+  await record.refusalsPassed?.();
 
   for (const statement of leadingStatements) {
-    await runRaw(txOrDb, statement, dialect);
-    onFinished();
+    await runTold(txOrDb, statement, dialect, record);
   }
 
   for (const op of ordered) {
-    await runOrderedOp(txOrDb, op, dialect);
-    onFinished();
+    await runOrderedOp(txOrDb, op, dialect, record);
   }
 
   // A rename moves the column; it does not change what the column IS. When the two sides differ, the
@@ -129,7 +136,7 @@ export async function executePreResolutionOps(
   for (const op of ordered) {
     if (op.type !== "rename_column") continue;
     for (const conversion of conversionForRename(op, dialect)) {
-      await runConversion(txOrDb, conversion, dialect);
+      await runConversion(txOrDb, conversion, dialect, record);
     }
   }
 
@@ -140,31 +147,69 @@ export async function executePreResolutionOps(
 async function runOrderedOp(
   txOrDb: unknown,
   op: Operation,
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  record: RanStatements
 ): Promise<void> {
   if (isMysqlStringNarrowing(op, dialect)) {
     await runInStrictMysqlSession(
       txOrDb,
-      generateSQL(withLiveNullability(op), dialect)
+      generateSQL(withLiveNullability(op), dialect),
+      record
     );
     return;
   }
   for (const statement of statementsForOp(op, dialect)) {
-    await runRaw(txOrDb, statement, dialect);
+    await runTold(txOrDb, statement, dialect, record);
   }
+}
+
+/**
+ * What a caller recording an apply's statements is told: each statement's text as it starts and
+ * once it has run, so a failure counts only the ones that ran.
+ */
+export interface RanStatements {
+  starting(statement: string): void;
+  finished(statement: string): void;
+  /**
+   * Asked, and waited for, once every refusal has passed and before the first statement: what the
+   * caller records of an apply about to start. On MySQL, where a statement commits as it runs, it
+   * is the last moment a record can be made of an apply that a refusal would have undone.
+   */
+  refusalsPassed?(): Promise<void>;
+}
+
+const NO_RECORD: RanStatements = {
+  starting: () => undefined,
+  finished: () => undefined,
+};
+
+/**
+ * `runRaw`, telling `record` as the statement starts and once it has run. A save that lost its hold
+ * starts none; a session's setting put back (`runRaw` alone) is no statement of the save's.
+ */
+async function runTold(
+  txOrDb: unknown,
+  statement: string,
+  dialect: SupportedDialect,
+  record: RanStatements
+): Promise<void> {
+  record.starting(statement);
+  await runRaw(txOrDb, statement, dialect, assertSaveHoldKept);
+  record.finished(statement);
 }
 
 /** A rename's type change; a MySQL string narrowing runs strict, as its own narrowings do. */
 async function runConversion(
   txOrDb: unknown,
   conversion: Operation,
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  record: RanStatements
 ): Promise<void> {
   const statement = generateSQL(conversion, dialect);
   if (isMysqlStringNarrowing(conversion, dialect)) {
-    await runInStrictMysqlSession(txOrDb, statement);
+    await runInStrictMysqlSession(txOrDb, statement, record);
   } else {
-    await runRaw(txOrDb, statement, dialect);
+    await runTold(txOrDb, statement, dialect, record);
   }
 }
 
@@ -392,6 +437,10 @@ function orderForExecution(ops: Operation[]): Operation[] {
     ...dropIndexes,
     ...dropColumns,
     ...dropTables,
+    // A collation change restates the column as it stands, by the name every
+    // rename has left it, so it runs before any conversion or type change
+    // (which carries the collation) rather than undoing one.
+    ...ops.filter(op => op.type === "change_column_collation"),
     ...referenceListConversions,
     // Last, like the conversions and for the same reason: a MySQL string narrowing
     // (`isMysqlStringNarrowing`) names its column as every rename has left it.
@@ -533,8 +582,10 @@ function withLiveNullability(op: Operation): Operation {
  */
 async function runInStrictMysqlSession(
   txOrDb: unknown,
-  statement: string
+  statement: string,
+  record: RanStatements
 ): Promise<void> {
+  // The session's mode set and put back change nothing stored, so only the statement is told.
   await runRaw(txOrDb, "SET @nextly_sql_mode = @@SESSION.sql_mode", "mysql");
   await runRaw(
     txOrDb,
@@ -542,7 +593,7 @@ async function runInStrictMysqlSession(
     "mysql"
   );
   try {
-    await runRaw(txOrDb, statement, "mysql");
+    await runTold(txOrDb, statement, "mysql", record);
   } finally {
     await runRaw(txOrDb, "SET SESSION sql_mode = @nextly_sql_mode", "mysql");
   }
@@ -573,10 +624,13 @@ function statementsForOp(op: Operation, dialect: SupportedDialect): string[] {
 export async function runRaw(
   txOrDb: unknown,
   sqlString: string,
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  /** Asked last, just before the statement is sent. */
+  asked: () => Promise<void> = () => Promise.resolve()
 ): Promise<void> {
   // A run that lost the schema lock starts no further statement (`assertSchemaLockHeld`).
   await assertSchemaLockHeld();
+  await asked();
   if (dialect === "sqlite") {
     // better-sqlite3 / drizzle-orm/better-sqlite3 uses synchronous .run()
     // (and tx wrappers also expose .run()). The F3 pipeline runs SQLite

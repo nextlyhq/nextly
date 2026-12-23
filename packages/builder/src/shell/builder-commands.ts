@@ -26,8 +26,8 @@
  */
 
 import type { ToolbarAction, ToolbarActionId } from "../canvas/toolbar-actions";
-import { CONVERSION_WORDS } from "../editor-words";
-import { TURN_INTO_TARGETS } from "../turn-into-verb";
+import { TURN_INTO_TARGETS } from "../canvas/turn-into-verb";
+import { CONVERSION_WORDS } from "../glossary/editor-words";
 
 import type { BuilderCommand } from "./command-palette";
 
@@ -232,7 +232,7 @@ const BLOCK_COMMAND_COPY: Record<
     keywords: ["duplicate", "copy", "component", "fork", "variant"],
   },
   "update-pattern": {
-    label: "Update a saved section from the selection",
+    label: "Update a section from the selection",
     keywords: [
       "update",
       "section",

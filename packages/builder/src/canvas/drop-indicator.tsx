@@ -12,13 +12,20 @@ import { useIsomorphicLayoutEffect } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { CANVAS_ROOT_CLASS } from "./canvas";
+import type { InsertDragPreview } from "./canvas-drag-types";
 import { useCanvasFrame } from "./canvas-frame-context";
+import { DragPreview } from "./drag-preview";
 import { targetLineRect, type DropTarget } from "./drop-targets";
 import { overlaySpaceOf } from "./geometry-dom";
 
 export interface DropIndicatorProps {
   /** Where a drop would land, or null to draw nothing. */
   target: DropTarget | null;
+  /**
+   * The row a drag from a palette carries, drawn at the pointer beside the
+   * line (`useCanvasDrag`'s `preview`). Absent or null, the line alone.
+   */
+  preview?: InsertDragPreview | null | undefined;
 }
 
 /**
@@ -43,6 +50,7 @@ export interface DropIndicatorProps {
  */
 export function DropIndicator({
   target,
+  preview,
 }: DropIndicatorProps): React.JSX.Element | null {
   const line = React.useRef<HTMLDivElement | null>(null);
   // A zoom, or the frame's page arriving, moves the line on screen while the
@@ -68,11 +76,15 @@ export function DropIndicator({
   if (target === null) return null;
 
   return (
-    <div
-      ref={line}
-      className="nx-drop-indicator"
-      data-axis={target.axis}
-      aria-hidden="true"
-    />
+    <>
+      <div
+        ref={line}
+        className="nx-drop-indicator"
+        data-axis={target.axis}
+        aria-hidden="true"
+      />
+      {/* The row being dragged, at the pointer, while it has a line. */}
+      <DragPreview preview={preview} />
+    </>
   );
 }

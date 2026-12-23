@@ -19,7 +19,7 @@ service to start.
 | `src/collections/`     | code-first collection definitions, when this project uses them     |
 | `src/app/(frontend)/`  | the public site                                                    |
 | `src/app/admin/`       | the admin panel, served at `/admin`                                |
-| `migrations/`          | SQL migrations, in this project's dialect                          |
+| `{{migrationsDir}}/`   | SQL migrations, in this project's dialect                          |
 | `src/types/generated/` | generated types — never edit by hand                               |
 
 ## Commands
@@ -68,7 +68,7 @@ const slug = typeof doc.slug === "string" ? doc.slug : undefined;
   `search`; it does not support a `where` filter.
 - **A migration you generate is one file, in THIS project's dialect.**
   `{{execCommand}} nextly migrate:create <name>` (no package.json script exists for it) writes a
-  single `migrations/<timestamp>_<slug>.sql` containing **{{databaseDialect}}**
+  single `{{migrationsDir}}/<timestamp>_<slug>.sql` containing **{{databaseDialect}}**
   SQL — no `.mysql.sql` or `.sqlite.sql` beside it. Edit that file.
 - **A suffixed set means the migration was shipped, not generated.** A template
   that supports every dialect ships `0001_x.sql` (Postgres) alongside
@@ -91,9 +91,10 @@ const slug = typeof doc.slug === "string" ? doc.slug : undefined;
   **A shared cache entry is only safe if the read is public for EVERY reader.**
   Two independent things can make it not so, and each needs its own answer:
 
-  - **drafts** — `find()` defaults to `overrideAccess: true`, a trusted server
-    read, so a slug filter alone can return an unpublished row. `status:
-    "published"` is enforced even on a trusted read and fixes this one.
+  - **drafts** — a shared read is a trusted one (`overrideAccess: true`; a
+    call is checked as a signed-out visitor without it), so a slug filter
+    alone can return an unpublished row. `status: "published"` is enforced
+    even on a trusted read and fixes this one.
   - **access rules** — a code-defined `access.read` on the collection that
     decides on the caller (their roles, their permissions, whether they are
     signed in at all), or an API key's narrowed scope. `status` does NOT
@@ -102,10 +103,9 @@ const slug = typeof doc.slug === "string" ? doc.slug : undefined;
     query above.
 
   - **field-level read rules** — a field can carry its own `access.read` even
-    when the collection declares none. The shared branch below reads with the
-    Direct API's default `overrideAccess: true`, which bypasses field rules
-    too, so the cached row holds every field and the entry serves fields the
-    schema meant to redact. A collection with ANY field-level read rule takes
+    when the collection declares none. The shared branch below reads with
+    `overrideAccess: true`, which bypasses field rules too, so the cached row
+    holds every field and the entry serves fields the schema meant to redact. A collection with ANY field-level read rule takes
     the per-caller branch — or selects only fields known to be public.
 
   So the decision is: **does this collection declare a read rule, on the
@@ -123,6 +123,7 @@ const slug = typeof doc.slug === "string" ? doc.slug : undefined;
       (
         await nextly.find({
           collection: "posts",
+          overrideAccess: true,
           where: { slug: { equals: slug } },
           status: "published",
           limit: 1,
@@ -224,3 +225,21 @@ skills that match.
   applied file.
 
 <!-- nextly:managed:end -->
+
+<!-- BEGIN:nextjs-agent-rules -->
+
+## This is NOT the Next.js you know
+
+This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+
+This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+
+<!-- END:nextjs-agent-rules -->
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

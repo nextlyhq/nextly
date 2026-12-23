@@ -2,12 +2,14 @@
  * Starter pages in a browser, from the playground's test starter
  * ("Welcome": a Heading in the brand colour, an empty Image and a Button):
  *
- * - the New page dialog's "Start from" lists it beside Blank, its preview
- *   drawn in the site's own colours after the Primary colour is changed;
- * - a page made from it holds a copy of its blocks under new ids, with the
- *   header and footer the dialog chose;
- * - an empty page in the builder starts from it on the start area's row,
- *   and one Undo empties the page again;
+ * - an empty page's ready-made pages list it, its preview drawn in the
+ *   site's own colours after the Primary colour is changed (the New page
+ *   dialog asks only for a title and offers none);
+ * - a page made from it through the New page route holds a copy of its
+ *   blocks under new ids;
+ * - an empty page in the builder starts from it once its ready-made pages
+ *   are opened from the start area's one line, and one Undo empties the
+ *   page again, the start area folded as before;
  * - made and opened with every other site out of reach, no image is broken
  *   and nothing is asked of another site.
  *
@@ -36,7 +38,21 @@ const STARTER = {
 /** The Primary colour the site is changed to, and how a browser reads it. */
 const CHANGED_PRIMARY = { value: "#c2185b", rgb: "rgb(194, 24, 91)" };
 
-const dialog = (page: Page) => page.getByRole("dialog", { name: "New page" });
+const PLUGIN = "/admin/api/plugins/@nextlyhq/plugin-page-builder";
+
+/** Opens the builder on page `id`, and its start area's ready-made pages. */
+async function openReadyMade(page: Page, id: string) {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
+  await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible({
+    timeout: 60_000,
+  });
+  const area = page.locator(".nx-page-start");
+  await area
+    .getByRole("button", { name: /^Or start from a ready-made page \(\d+\)$/ })
+    .click({ timeout: 60_000 });
+  return area;
+}
 
 /** The site's stored variables, to put back once the suite is done. */
 async function storedTokens(request: APIRequestContext): Promise<unknown> {
@@ -149,7 +165,7 @@ test.describe("starter pages", () => {
     await writeTokens(request, tokensBefore);
   });
 
-  test("the dialog previews the starter in the site's changed colour, and a page made from it is a copy with the chosen header and footer", async ({
+  test("an empty page previews the starter in the site's changed colour, and a page made from it is a copy under new ids", async ({
     page,
   }) => {
     await writeTokens(page.request, {
@@ -161,46 +177,46 @@ test.describe("starter pages", () => {
         },
       ],
     });
-    await page.setViewportSize({ width: 1280, height: 720 });
-    await gotoAdmin(page, "/collections/pages", "light");
-    await page.getByRole("button", { name: /^New / }).click();
-    const form = dialog(page);
-    const row = form.getByRole("group", { name: "Start from" });
-    await expect(row.getByRole("radio", { name: "Blank" })).toBeChecked();
-    const welcome = row.getByRole("radio", { name: STARTER.label });
-    await expect(welcome).toBeVisible();
-    await expect(welcome).toHaveAccessibleDescription(
-      "A heading in your brand colour, an image to add and a button."
+    const area = await openReadyMade(
+      page,
+      await emptyPage(page.request, `Preview ${Date.now()}`)
     );
-
     // The preview is the starter's own blocks, drawn in the site's colour.
-    const preview = form.locator('[data-starter="e2e-welcome"] .nx-picture');
-    const heading = preview.getByText(STARTER.heading);
+    const tile = area
+      .locator(".nx-page-start__tile")
+      .filter({ has: page.getByRole("button", { name: STARTER.label }) });
+    const heading = tile
+      .locator(".nx-page-start__tile-thumb")
+      .getByText(STARTER.heading);
     await expect(heading).toBeAttached({ timeout: 30_000 });
     await expect(heading).toHaveCSS("color", CHANGED_PRIMARY.rgb);
 
-    const title = `From a starter ${Date.now()}`;
-    await form.getByRole("textbox", { name: "Title" }).fill(title);
-    // The radio is drawn as its tile: the tile is what a person clicks.
-    await row.locator('[data-starter="e2e-welcome"]').click();
-    await expect(welcome).toBeChecked();
-    await form.getByRole("combobox", { name: "Header & footer" }).click();
-    await page.getByRole("option", { name: /^None/ }).click();
-    await form.getByRole("button", { name: "Create and open builder" }).click();
-    await expect(page).toHaveURL(
-      /\/collections\/pages\/([^/]+)\/builder\?field=content$/,
-      { timeout: 60_000 }
-    );
-    const id = /\/collections\/pages\/([^/]+)\/builder/.exec(page.url())?.[1];
-    expect(id).toBeDefined();
+    // Made through the New page route, which takes a starter by id.
+    const csrf = (await (
+      await page.request.get("/admin/api/auth/csrf")
+    ).json()) as { token: string };
+    const created = await page.request.post(`${PLUGIN}/pages`, {
+      headers: {
+        "x-csrf-token": csrf.token,
+        origin: new URL(page.url()).origin,
+      },
+      data: {
+        collection: "pages",
+        title: `From a starter ${Date.now()}`,
+        starter: "e2e-welcome",
+      },
+    });
+    expect(
+      created.ok(),
+      `creating from the starter: ${created.status()} ${await created.text()}`
+    ).toBe(true);
+    const id = ((await created.json()) as { item: { id: string } }).item.id;
 
-    // The body is the starter's blocks under new ids; the header and footer
-    // are the dialog's choice.
-    const stored = await storedById(page.request, id as string);
-    expect(stored).toMatchObject({ noHeaderFooter: true });
-    const ids = idsIn(stored.content);
+    // The body is the starter's blocks under new ids.
+    const ids = idsIn((await storedById(page.request, id)).content);
     expect(ids).toHaveLength(STARTER.ids.length);
     for (const each of ids) expect(STARTER.ids).not.toContain(each);
+    await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
     await expect(
       (await canvasRoot(page)).getByText(STARTER.heading)
     ).toBeVisible({ timeout: 60_000 });
@@ -217,9 +233,18 @@ test.describe("starter pages", () => {
       timeout: 60_000,
     });
     const area = page.locator(".nx-page-start");
-    await expect(area.getByText("or start from a page")).toBeVisible({
-      timeout: 60_000,
+    // Folded behind one line: no starter tile until it is pressed.
+    const line = area.getByRole("button", {
+      name: /^Or start from a ready-made page \(\d+\)$/,
     });
+    await expect(line).toBeVisible({ timeout: 60_000 });
+    await expect(area.getByRole("button", { name: STARTER.label })).toHaveCount(
+      0
+    );
+    await line.click();
+    await expect(
+      area.getByRole("button", { name: "Hide ready-made pages" })
+    ).toHaveAttribute("aria-expanded", "true");
     await area.getByRole("button", { name: STARTER.label }).click();
 
     const canvas = await canvasRoot(page);
@@ -229,8 +254,11 @@ test.describe("starter pages", () => {
     // One step: a single Undo, and the page is empty again.
     await page.getByRole("button", { name: "Undo" }).click();
     await expect(canvas.getByText(STARTER.heading)).toHaveCount(0);
+    // Back, the start area opens folded again.
     await expect(
-      page.locator(".nx-page-start").getByText("or start from a page")
+      page.locator(".nx-page-start").getByRole("button", {
+        name: /^Or start from a ready-made page \(\d+\)$/,
+      })
     ).toBeVisible();
     await expect(page.getByRole("button", { name: "Undo" })).toBeDisabled();
   });
@@ -238,21 +266,11 @@ test.describe("starter pages", () => {
   test("with every other site out of reach, a page made from the starter shows no broken image and asks nothing of another site", async ({
     page,
   }) => {
-    await page.setViewportSize({ width: 1280, height: 720 });
+    const id = await emptyPage(page.request, `Offline ${Date.now()}`);
     await gotoAdmin(page, "/collections/pages", "light");
     const asked = await cutOffOtherSites(page, new URL(page.url()).origin);
-    await page.getByRole("button", { name: /^New / }).click();
-    const form = dialog(page);
-    await form
-      .getByRole("textbox", { name: "Title" })
-      .fill(`Offline ${Date.now()}`);
-    const row = form.getByRole("group", { name: "Start from" });
-    await row.locator('[data-starter="e2e-welcome"]').click();
-    await expect(row.getByRole("radio", { name: STARTER.label })).toBeChecked();
-    await form.getByRole("button", { name: "Create and open builder" }).click();
-    await expect(page).toHaveURL(/\/builder\?field=content$/, {
-      timeout: 60_000,
-    });
+    const area = await openReadyMade(page, id);
+    await area.getByRole("button", { name: STARTER.label }).click();
     const canvas = await canvasRoot(page);
     await expect(canvas.getByText(STARTER.heading)).toBeVisible({
       timeout: 60_000,

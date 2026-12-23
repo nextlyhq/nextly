@@ -32,8 +32,11 @@ import {
   copiesWantedUpTo,
   type ImageCopy,
   narrowForOwnSize,
+  narrowToHeight,
+  ownHeightAlone,
   sizesFor,
 } from "../image-slot";
+import { drawLink, type LinkComponent } from "../link-element";
 
 import { MEDIA } from "./categories";
 import {
@@ -177,8 +180,14 @@ export async function renderImage({
     return emptyPicture({ ctx, node, className, partClass, missing });
   }
   const { record: usable } = picture;
+  const caption = text(props.caption);
+  // Where a click enlarges the picture, the id of the lightbox it opens.
+  const enlarge = lightboxOf(props, node, ctx);
+  // The height that alone decides the picture's width, where nothing else can: read once, for both
+  // the copies offered and the width left to its proportions, so the two never disagree.
+  const heightAlone = drawnByHeightAlone(node, ctx, { caption, enlarge });
   // Sized to where it sits, where the site keeps copies; as it is otherwise.
-  const sized = await sizedPicture(picture, ctx, node, fetchable);
+  const sized = await sizedPicture(picture, ctx, node, fetchable, heightAlone);
 
   const decorative = flag(props.decorative);
   // Three states, not two, and `text()` collapses two of them: it answers `""`
@@ -198,7 +207,6 @@ export async function renderImage({
     : isAuthoredText(props.alt)
       ? text(props.alt)
       : (usable?.alt ?? "");
-  const caption = text(props.caption);
   // Where the picture links, read as the button reads it; the alt text is
   // what names the link. Only while a click follows it: an Image set to
   // Nothing or Enlarge keeps its link stored for when the author switches
@@ -209,9 +217,6 @@ export async function renderImage({
           ctx.resolveEntryPath(collection, id, claim)
         )
       : undefined;
-  // Where a click enlarges the picture, the id of the lightbox it opens.
-  const enlarge = lightboxOf(props, node, ctx);
-
   const image = (
     <img
       /*
@@ -233,6 +238,10 @@ export async function renderImage({
       {...(usable?.width === undefined ? {} : { width: usable.width })}
       {...(usable?.height === undefined ? {} : { height: usable.height })}
       {...(decorative ? { role: "presentation" } : {})}
+      // Its width left to its proportions under the height it is given, where that height alone
+      // decides it: its width attribute would otherwise hold it at the file's width, stretched,
+      // wider than the copies offered for it. The attributes stay, so its place is still kept.
+      {...(heightAlone === undefined ? {} : { style: { width: "auto" } })}
     />
   );
   if (enlarge !== undefined) {
@@ -254,6 +263,8 @@ export async function renderImage({
     link,
     partClass,
     linkName: linkNameOf(alt, caption, link),
+    // Read as `diagnostics` is above: a caller may draw an image with no context.
+    linkComponent: ctx?.link,
   });
 }
 
@@ -310,6 +321,8 @@ type ImageEmptyReason = "empty" | "missing";
  * a new Image is a place on the canvas rather than a line nothing can land
  * on; the editor draws its choices over it. The box carries the block's own
  * classes, so a size, a proportion or a corner set on the block shapes it.
+ * In a row (a header's, a footer's, any Layout › Row), where a picture is
+ * most often a logo, the box is logo-sized instead (the `in-row` part).
  *
  * A bound Image, by its media or its address, is left out: its picture is
  * its binding's, and what it shows without one is the binding's Fallback,
@@ -335,12 +348,89 @@ function emptyPicture({
   )
     return null;
   const reason: ImageEmptyReason = missing ? "missing" : "empty";
+  const parts = emptyBoxParts(ctx, node);
   return (
     <div
-      className={[className, partClass("empty")].filter(Boolean).join(" ")}
+      className={[className, ...parts.map(partClass)].filter(Boolean).join(" ")}
       {...{ [IMAGE_EMPTY_ATTRIBUTE]: reason }}
     />
   );
+}
+
+/**
+ * The parts the empty box wears: the 16:9 box, or in a row the logo-sized
+ * one with each floor the block does not size itself. A minimum outweighs
+ * any width or height, whatever its selector, so a floor is left off where
+ * the block sets that side.
+ */
+function emptyBoxParts(
+  ctx: PageContext,
+  node: BlockNode | undefined
+): readonly string[] {
+  if (node?.id === undefined || ctx.rowItems?.includes(node.id) !== true) {
+    return ["empty"];
+  }
+  return [
+    "in-row",
+    ...(setsOwnSize(node.styles, LEAST_WIDTH_GIVES_WAY_TO)
+      ? []
+      : ["in-row-least-width"]),
+    ...(setsOwnSize(node.styles, LEAST_HEIGHT_GIVES_WAY_TO)
+      ? []
+      : ["in-row-least-height"]),
+  ];
+}
+
+/** The size of its own that takes the place of the in-row box's least width. */
+const LEAST_WIDTH_GIVES_WAY_TO = ["width"] as const;
+
+/** The sizes of its own that take the place of its least height. */
+const LEAST_HEIGHT_GIVES_WAY_TO = ["height", "aspectRatio"] as const;
+
+/**
+ * Whether a block sets any of `properties` for itself at its base, in its
+ * resting state (`styles` is by state, then breakpoint): the size that holds
+ * at every width, as the layout is desktop-first. A size set only on one
+ * device or in one state leaves the others with none, and a maximum is a
+ * ceiling rather than a size, so neither takes a floor's place: with no
+ * floor an empty box alone on its line would have no height at all.
+ */
+function setsOwnSize(styles: unknown, properties: readonly string[]): boolean {
+  const resting = asRecord(asRecord(asRecord(styles).base).base);
+  return properties.some(property => givesASize(resting[property]));
+}
+
+/**
+ * Keywords that size a box by what it holds, or put back what the cascade
+ * would give: on an empty box they come to nothing, so they take no floor's
+ * place.
+ */
+const NO_SIZE_OF_ITS_OWN = new Set([
+  "",
+  "auto",
+  "none",
+  "fit-content",
+  "min-content",
+  "max-content",
+  "initial",
+  "unset",
+  "inherit",
+  "revert",
+  "revert-layer",
+]);
+
+/** Whether a stored size is one the box keeps when it holds nothing. */
+function givesASize(stored: unknown): boolean {
+  if (stored === undefined || stored === null) return false;
+  if (typeof stored !== "string") return true;
+  return !NO_SIZE_OF_ITS_OWN.has(stored.trim().toLowerCase());
+}
+
+/** A value that is a plain object, or an empty one. */
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
 }
 
 /** One place a picture may come from: a media id, or an address. */
@@ -443,7 +533,9 @@ interface SizedPicture {
 /**
  * The `<img>` attributes a sized picture sets: its sources, and how soon it
  * loads, at once and first in the page's first block, as the author chose
- * otherwise.
+ * otherwise. A picture loaded at once is asked for first too, a header's logo
+ * as much as the first block's picture: React's own preload of it then asks
+ * for it first as well, rather than leaving a preload at the default priority.
  */
 function pictureAttributes(
   sized: SizedPicture,
@@ -460,9 +552,9 @@ function pictureAttributes(
     ...(sized.srcSet === undefined
       ? {}
       : { srcSet: sized.srcSet, sizes: sized.sizes }),
-    ...(sized.eager
+    ...(sized.eager || oneOf(loading, IMAGE_LOADING, "lazy") === "eager"
       ? { loading: "eager", fetchPriority: "high" }
-      : { loading: oneOf(loading, IMAGE_LOADING, "lazy") }),
+      : { loading: "lazy" }),
   };
 }
 
@@ -483,14 +575,21 @@ function withOriginal(
   }
 }
 
+/** The picture's width over its height, where its media record states both. */
+function proportionsOf(record: ResolvedMedia | null): number | undefined {
+  const width = record?.width;
+  const height = record?.height;
+  return typeof width === "number" &&
+    width > 0 &&
+    typeof height === "number" &&
+    height > 0
+    ? width / height
+    : undefined;
+}
+
 /** Whether a media record states the picture's width and height. */
 function hasDimensions(record: ResolvedMedia | null): boolean {
-  return (
-    typeof record?.width === "number" &&
-    record.width > 0 &&
-    typeof record.height === "number" &&
-    record.height > 0
-  );
+  return proportionsOf(record) !== undefined;
 }
 
 /**
@@ -521,7 +620,9 @@ async function sizedPicture(
   picture: Picture,
   ctx: PageContext | undefined,
   node: BlockNode | undefined,
-  fetchable: (value: unknown) => string | undefined
+  fetchable: (value: unknown) => string | undefined,
+  /** The height that alone decides its width, where one does (`drawnByHeightAlone`). */
+  heightAlone: number | undefined
 ): Promise<SizedPicture> {
   const slot = ctx?.imageSlot;
   const original: SizedPicture = {
@@ -534,7 +635,11 @@ async function sizedPicture(
   // its intrinsic width to the slot's, and a small picture drawn at its own
   // width would grow to fill its container.
   if (!hasDimensions(picture.record)) return original;
-  const drawn = narrowForOwnSize(slot, node?.styles);
+  const proportions = proportionsOf(picture.record);
+  const drawn =
+    heightAlone !== undefined && proportions !== undefined
+      ? narrowToHeight(slot, heightAlone, proportions)
+      : narrowForOwnSize(slot, node?.styles);
   const upTo = copiesWantedUpTo(drawn);
   const copies = await ctx
     .imageCopies(picture.source, upTo)
@@ -563,6 +668,30 @@ async function sizedPicture(
  * from the root (where the node's classes land), plus the part that fills
  * the box of the link or button it is wrapped in.
  */
+/**
+ * The height that alone decides how wide the picture is drawn, or none where anything else could.
+ * Only certain cases count, since a width guessed too small draws the picture blurry: no caption
+ * (its figure would carry the height) and no lightbox button around it; no named class or custom
+ * CSS of the block's own, nor site defaults for the Image block or site classes that size blocks;
+ * and in the block's own styles a length of height at rest and nothing that sets a width or a
+ * proportion (`ownHeightAlone`). A link around it is drawn to the height and the picture fills it.
+ */
+function drawnByHeightAlone(
+  node: BlockNode | undefined,
+  ctx: PageContext | undefined,
+  around: { caption: string; enlarge: string | undefined }
+): number | undefined {
+  if (around.caption !== "" || around.enlarge !== undefined) return undefined;
+  if ((node?.classes?.length ?? 0) > 0 || Boolean(node?.customCss)) {
+    return undefined;
+  }
+  const slot = ctx?.imageSlot;
+  if (slot?.siteSizesBlocks === true || slot?.imageBaseShaped === true) {
+    return undefined;
+  }
+  return ownHeightAlone(node?.styles);
+}
+
 function pictureClass(
   className: string,
   caption: string,
@@ -596,27 +725,30 @@ function wrapPicture(
     link,
     partClass,
     linkName,
+    linkComponent,
   }: {
     className: string;
     caption: string;
     link: LinkAttributes | undefined;
     partClass: (part: string) => string;
     linkName: string | undefined;
+    /** The route's link component, for a page of the site (`link-element`). */
+    linkComponent: LinkComponent | undefined;
   }
 ): ReactElement {
   const rootClass = caption === "" ? className : "";
   const linked =
-    link === undefined ? (
-      image
-    ) : (
-      <a
-        {...link}
-        className={[rootClass, partClass("link")].filter(Boolean).join(" ")}
-        {...(linkName === undefined ? {} : { "aria-label": linkName })}
-      >
-        {image}
-      </a>
-    );
+    link === undefined
+      ? image
+      : drawLink(
+          linkComponent,
+          {
+            ...link,
+            className: [rootClass, partClass("link")].filter(Boolean).join(" "),
+            ...(linkName === undefined ? {} : { "aria-label": linkName }),
+          },
+          image
+        );
   if (caption === "") return linked;
   return (
     <figure
@@ -830,6 +962,35 @@ const IMAGE_PARTS = {
       },
     },
   },
+  // The same box in a row, where a picture is most often a logo: no wider
+  // than 200px, nor than the row, and as tall as the row's line, which its
+  // other blocks set, so it stands beside them rather than as a 16:9 band
+  // across the header. A size or a proportion set on the block still
+  // outweighs these.
+  "in-row": {
+    baseStyles: {
+      base: {
+        base: {
+          display: "block",
+          width: "200px",
+          maxWidth: "100%",
+          alignSelf: "stretch",
+        },
+      },
+    },
+  },
+  // Its floors, each drawn only where the block sets no size of its own on
+  // that side (`emptyPicture`), since a minimum would outweigh that size. In
+  // a row that does not wrap the box gives up width with the blocks beside
+  // it, down to the room the editor's three choices need, so the row never
+  // runs past its edge for it; and it is a line of text tall where it sits
+  // alone on a line.
+  "in-row-least-width": {
+    baseStyles: { base: { base: { minWidth: "5rem" } } },
+  },
+  "in-row-least-height": {
+    baseStyles: { base: { base: { minHeight: "1.5rem" } } },
+  },
   // The caption takes the block's text size itself, inside its figure: set
   // on the figure, a size would reach the caption scaled by its own smaller
   // default, so 20px would read 17.5px. The default stays its own.
@@ -1019,9 +1180,13 @@ export const image: BlockDefinition<ImageProps, PageContext> = defineBlock({
     shadow: true,
     position: true,
   },
-  // Interactive content while it links or enlarges, so a link (a linked box
-  // or card) cannot hold it, which would nest a link or a button in another.
-  // Link chosen with nothing to follow draws no link, so it is not.
+  // It draws a picture, so a style edited on its own offers the picture's
+  // fit and focal point, which have an effect on nothing else.
+  replacedContent: "picture",
+  // Interactive content while it links or enlarges, so nothing that refuses
+  // interactive content holds it. A linked box or card does not: its link is
+  // an element of its own, and the picture's link or button is drawn above
+  // that link's area. Link chosen with nothing to follow draws no link.
   contentModel: (props: ImageProps) => ({
     is: clickable(props) ? ["flow", "interactive"] : ["flow"],
   }),

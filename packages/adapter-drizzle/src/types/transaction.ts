@@ -92,7 +92,12 @@ export interface TransactionOptions {
  *
  * PostgreSQL applies both to each outermost transaction it opens in the
  * scope (`SET LOCAL lock_timeout` and `idle_in_transaction_session_timeout`).
- * MySQL and SQLite run the transactions as before.
+ * MySQL applies `lockWaitMs` (`innodb_lock_wait_timeout`, in whole seconds,
+ * put back when the transaction ends). SQLite runs the transactions as before.
+ *
+ * Each is a whole number of milliseconds; 0 turns that bound off for the
+ * scope. PostgreSQL then sets it to 0 for the transaction, which also lifts a
+ * timeout the database role sets; MySQL leaves the session's own setting.
  *
  * @experimental
  */
@@ -158,6 +163,24 @@ export interface TransactionInFlow {
    * rollback took away, whichever part wrote it and whichever read it.
    */
   undone(): boolean;
+  /**
+   * Whether a write made where this was asked has since been undone: the
+   * part of the transaction it was made in, or a part that part runs
+   * inside, rolled back to its savepoint, or the transaction's context
+   * rolled back to a savepoint it set before this was asked
+   * (`rollbackToSavepoint`). A rollback of a part the write was not in, or
+   * to a savepoint set after it, leaves it standing, unlike {@link undone}.
+   * Where that cannot be told, it answers true: asked from a part that has
+   * closed (its context's writes land in whatever part is open then), asked
+   * while a part it does not run in is open on the connection (its writes land
+   * inside that part), or after a rollback to a savepoint the transaction has
+   * no record of. A
+   * caller relying on it errs toward a write undone, never toward one kept.
+   * Take this `transactionInFlow()` once the write is made: a savepoint set
+   * before that call counts as holding the write. Retry attempts are told apart by `transaction`
+   * already.
+   */
+  madeHereUndone(): boolean;
   /**
    * Whether `executor` runs on this transaction's connection: a Drizzle
    * handle a context of this transaction built. A handle on the pool, or on
@@ -406,28 +429,36 @@ export interface TransactionContext {
   ): Promise<T>;
 
   /**
-   * Create a savepoint (PostgreSQL, SQLite only).
+   * Create a savepoint (PostgreSQL, SQLite, MySQL; undefined on TiDB).
    *
    * @remarks
-   * Savepoints allow partial rollback within a transaction.
-   * Not supported on MySQL.
+   * Savepoints allow partial rollback within a transaction. Undefined where
+   * the server may refuse them: TiDB refuses `SAVEPOINT` before 6.2, and in a
+   * pessimistic transaction unless in-place constraint checks are on. On
+   * MySQL a nested `transaction()` still joins flat, without one
+   * (`DatabaseCapabilities.supportsSavepoints`).
    *
    * @param name - Savepoint name
    */
   savepoint?(name: string): Promise<void>;
 
   /**
-   * Rollback to a savepoint (PostgreSQL, SQLite only).
+   * Rollback to a savepoint (PostgreSQL, SQLite, MySQL; undefined on TiDB).
    *
    * @remarks
-   * Discards all changes made after the savepoint was created.
+   * Discards all changes made after the savepoint was created, and drops the
+   * adapter's `afterCommit` effects registered since then, as a rolled-back
+   * nested transaction's are dropped. The `afterRollback` effects registered
+   * since then run once the outermost transaction ends, committed or rolled
+   * back: the changes they compensate for are undone either way. Each runs
+   * once.
    *
    * @param name - Savepoint name
    */
   rollbackToSavepoint?(name: string): Promise<void>;
 
   /**
-   * Release a savepoint (PostgreSQL, SQLite only).
+   * Release a savepoint (PostgreSQL, SQLite, MySQL; undefined on TiDB).
    *
    * @remarks
    * Commits the savepoint, making its changes permanent within the transaction.

@@ -1,52 +1,43 @@
 # nextly
 
-The core Nextly package: collection runtime, database services, REST and Direct APIs, RBAC, hooks, and the plugin system. Every Nextly project depends on this.
+Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha.
 
-<p align="center">
-  <a href="https://www.npmjs.com/package/nextly"><img alt="npm" src="https://img.shields.io/npm/v/nextly?style=flat-square&label=npm&color=cb3837" /></a>
-  <a href="https://github.com/nextlyhq/nextly/blob/main/LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/nextlyhq/nextly?style=flat-square&color=blue" /></a>
-  <a href="https://nextlyhq.com/docs"><img alt="Status" src="https://img.shields.io/badge/status-alpha-orange?style=flat-square" /></a>
-</p>
+This is the core package: the CMS runtime, the Direct API and REST API, roles and permissions, hooks and the plugin system. The admin is [`@nextlyhq/admin`](https://www.npmjs.com/package/@nextlyhq/admin). The visual page builder, SEO and Form Builder are official plugins.
 
 > [!IMPORTANT]
 > Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-## Why Nextly?
+## Quick start
 
-- **Code-first or visual schema.** Define collections in TypeScript, or build them in the Schema Builder. Same data model either way.
-- **Type-safe everywhere.** REST API, Direct API, and the admin UI are typed end-to-end.
-- **Pluggable databases.** PostgreSQL, MySQL, SQLite via official adapters.
-- **Pluggable storage.** Local disk by default; S3 (and R2, MinIO), Vercel Blob, or UploadThing for production.
-- **Granular access control.** Roles, permissions, and field-level access out of the box.
-- **Self-hosted, MIT-licensed.** Your stack, your data, no vendor lock-in.
-
-## Quickstart
-
-The fastest path is the CLI:
+One command creates a project with the admin and a database:
 
 ```bash
-pnpm create nextly-app@alpha my-app
+npx create-nextly-app@alpha my-app
 ```
 
-Or add Nextly to an existing Next.js app:
+Its default start adds the page builder, SEO and Form Builder plugins. Then `cd my-app && npm run dev`, open `http://localhost:3000/admin/setup` and create the first admin.
+
+## Install
+
+To add Nextly to an existing Next.js app instead:
 
 ```bash
 # Runtime, admin and the admin's peer dependencies
-pnpm add nextly @nextlyhq/admin @nextlyhq/ui @tanstack/react-query lucide-react
+npm install --save-exact nextly@alpha @nextlyhq/admin@alpha @nextlyhq/ui@alpha @tanstack/react-query lucide-react
 # Loads nextly.config.ts for the CLI and the dev server
-pnpm add -D esbuild
+npm install --save-dev esbuild
 
-# Plus the database adapter and driver you want
-pnpm add @nextlyhq/adapter-postgres pg               # PostgreSQL
-# or
-pnpm add @nextlyhq/adapter-mysql mysql2              # MySQL
-# or
-pnpm add @nextlyhq/adapter-sqlite better-sqlite3     # SQLite (local demos)
+# Plus one database adapter and its driver
+npm install --save-exact @nextlyhq/adapter-postgres@alpha pg            # PostgreSQL
+npm install --save-exact @nextlyhq/adapter-mysql@alpha mysql2           # MySQL
+npm install --save-exact @nextlyhq/adapter-sqlite@alpha better-sqlite3  # SQLite
 ```
 
-See the [installation guide](https://nextlyhq.com/docs/getting-started/installation) for the full setup: admin routes, environment variables, and the first-run migration.
+SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.
 
-## A tiny example
+The [installation guide](https://nextlyhq.com/docs/getting-started/installation) covers the rest: the admin routes, environment variables and the first migration.
+
+## Usage
 
 Define a `posts` collection in `nextly.config.ts`:
 
@@ -57,6 +48,8 @@ import { defineCollection, text, richText } from "nextly";
 const Posts = defineCollection({
   slug: "posts",
   fields: [text({ name: "title", required: true }), richText({ name: "body" })],
+  // Visitors may read posts, so a page can show them without a signed-in user.
+  access: { read: true },
 });
 
 export default defineConfig({
@@ -64,7 +57,7 @@ export default defineConfig({
 });
 ```
 
-Set `DATABASE_URL` in `.env`; Nextly selects the dialect from the URL protocol or from `DB_DIALECT`. See the [database docs](https://nextlyhq.com/docs/database) for adapter selection.
+Set `DATABASE_URL` in `.env`. Nextly picks the database from the URL, or from `DB_DIALECT`. Editors then manage posts in the admin.
 
 Read the collection from a Server Component or route handler via the Direct API:
 
@@ -80,44 +73,41 @@ export async function GET() {
 }
 ```
 
-The `@nextly-config` path alias is configured automatically by `create-nextly-app` and by the manual setup steps in the docs. It resolves to your project's `nextly.config.ts` from anywhere in your codebase, so you do not write fragile relative paths.
+`@nextly-config` is a path alias to your `nextly.config.ts`. `create-nextly-app` and the manual setup in the docs add it.
+
+## What's in the core
+
+- Create content types in code or in the admin. Both ways feed the same Nextly runtime, admin and APIs.
+- Read content straight from your database in your page code (the Direct API), or over REST.
+- `nextly generate:types` writes types for your collections, Singles and field groups, so a Direct API call is type-checked.
+- Role-based permissions for each collection and action, plus field-level read and write rules in code.
+- Drafts, version history, review before publishing, scheduled releases and translations.
+- Hooks in code run before and after a change, a read or a delete.
 
 ## Documentation
 
-- [**Installation**](https://nextlyhq.com/docs/getting-started/installation)
-- [**Configuration**](https://nextlyhq.com/docs/configuration/nextly-config)
-- [**Collections**](https://nextlyhq.com/docs/configuration/collections)
-- [**Singles**](https://nextlyhq.com/docs/configuration/singles)
-- [**Fields**](https://nextlyhq.com/docs/configuration/fields)
-- [**Direct API**](https://nextlyhq.com/docs/api-reference/direct-api)
-- [**REST API**](https://nextlyhq.com/docs/api-reference/rest-api)
-- [**Authentication & permissions**](https://nextlyhq.com/docs/guides/authentication)
-- [**Plugin development**](https://nextlyhq.com/docs/plugins)
+- [Installation](https://nextlyhq.com/docs/getting-started/installation)
+- [Configuration](https://nextlyhq.com/docs/configuration/nextly-config): [collections](https://nextlyhq.com/docs/configuration/collections), [Singles](https://nextlyhq.com/docs/configuration/singles) and [fields](https://nextlyhq.com/docs/configuration/fields)
+- [Direct API](https://nextlyhq.com/docs/api-reference/direct-api) and [REST API](https://nextlyhq.com/docs/api-reference/rest-api)
+- [Authentication and permissions](https://nextlyhq.com/docs/guides/authentication)
+- [Building plugins](https://nextlyhq.com/docs/plugins)
 
 ## Related packages
 
-- [`@nextlyhq/admin`](https://github.com/nextlyhq/nextly/tree/main/packages/admin): the admin dashboard and Schema Builder
-- [`@nextlyhq/ui`](https://github.com/nextlyhq/nextly/tree/main/packages/ui): the headless component library
-- [`@nextlyhq/adapter-postgres`](https://github.com/nextlyhq/nextly/tree/main/packages/adapter-postgres) (recommended), [`@nextlyhq/adapter-mysql`](https://github.com/nextlyhq/nextly/tree/main/packages/adapter-mysql), [`@nextlyhq/adapter-sqlite`](https://github.com/nextlyhq/nextly/tree/main/packages/adapter-sqlite): database adapters
-- [`@nextlyhq/storage-s3`](https://github.com/nextlyhq/nextly/tree/main/packages/storage-s3), [`@nextlyhq/storage-vercel-blob`](https://github.com/nextlyhq/nextly/tree/main/packages/storage-vercel-blob), [`@nextlyhq/storage-uploadthing`](https://github.com/nextlyhq/nextly/tree/main/packages/storage-uploadthing): media storage adapters
-- [`create-nextly-app`](https://github.com/nextlyhq/nextly/tree/main/packages/create-nextly-app): the project scaffolder
+- [`create-nextly-app`](https://www.npmjs.com/package/create-nextly-app): creates a Nextly project
+- [`@nextlyhq/admin`](https://www.npmjs.com/package/@nextlyhq/admin): the admin
+- [`@nextlyhq/plugin-page-builder`](https://www.npmjs.com/package/@nextlyhq/plugin-page-builder): the visual page builder
+- [`@nextlyhq/adapter-postgres`](https://www.npmjs.com/package/@nextlyhq/adapter-postgres), [`@nextlyhq/adapter-mysql`](https://www.npmjs.com/package/@nextlyhq/adapter-mysql), [`@nextlyhq/adapter-sqlite`](https://www.npmjs.com/package/@nextlyhq/adapter-sqlite): database adapters
+- [`@nextlyhq/storage-s3`](https://www.npmjs.com/package/@nextlyhq/storage-s3), [`@nextlyhq/storage-vercel-blob`](https://www.npmjs.com/package/@nextlyhq/storage-vercel-blob): file storage
 
-See the [monorepo](https://github.com/nextlyhq/nextly) for the full ecosystem.
-
-## Community
-
-- [**GitHub Discussions**](https://github.com/nextlyhq/nextly/discussions) for questions, ideas, and show-and-tell
-- [**Issues**](https://github.com/nextlyhq/nextly/issues) for bug reports and feature requests
-- [**Discord**](https://discord.gg/hJUg9AZMn) for real-time chat with the team and other users
-- [**Contributing guide**](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md) for local setup, the dev workflow, and PR conventions
-
-## Contributing
-
-Contributions of every size are welcome. Start with the [Contributing guide](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md) for local setup and PR conventions.
+Every Nextly package is released together, at the same version. See the [repository](https://github.com/nextlyhq/nextly) for all of them.
 
 ## License
 
-[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Free to use, modify, and distribute.
+[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Part of
+[Nextly](https://github.com/nextlyhq/nextly): [Discussions](https://github.com/nextlyhq/nextly/discussions) ·
+[Discord](https://discord.gg/t2qN6H5tMj) ·
+[Contributing](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md)
 
 ---
 

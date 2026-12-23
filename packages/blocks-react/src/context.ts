@@ -5,14 +5,19 @@ import type {
   BlockRenderArgs as EngineBlockRenderArgs,
   BlockDefinition as EngineBlockDefinition,
   ConditionIssue,
-  NamedQueryDeclaration,
-  NamedQueryDefinition,
   RemotePatternInput,
 } from "@nextlyhq/blocks-engine";
 import type { ReactNode } from "react";
 
+import {
+  emptyDataProvider,
+  type BlocksDataProvider,
+  type NamedQueryHost,
+  type ResolvedMedia,
+} from "./data-provider";
 import type { PageForms } from "./forms-context";
 import type { ImageCopies, ImageSlot } from "./image-slot";
+import type { LinkComponent } from "./link-element";
 import type { PageOutline } from "./outline";
 
 export type {
@@ -22,8 +27,35 @@ export type {
   FormFieldKind,
   FormReference,
   FormUnavailableDrawing,
+  FormWordsDrawing,
+  FormRefusedAnswer,
+  FormSendAction,
+  FormSendState,
+  PageFormSend,
   PageForms,
 } from "./forms-context";
+
+// Where a render's data comes from lives in its own module; it is exported
+// from here too, where every caller has always found it.
+export {
+  createDefaultDataProvider,
+  emptyDataProvider,
+  type BlocksDataProvider,
+  type BlocksDataProviderFactory,
+  type BlocksFilter,
+  type BlocksFilterOp,
+  type BlocksPublicReader,
+  type BlocksQuery,
+  type BlocksResult,
+  type DefaultDataProviderOptions,
+  type ListBaseReader,
+  type NamedQueryFailure,
+  type NamedQueryFailureCode,
+  type NamedQueryHost,
+  type NamedQueryLookup,
+  type NamedQueryRunData,
+  type ResolvedMedia,
+} from "./data-provider";
 
 /**
  * What a block render receives, and where the renderer gets its data.
@@ -42,321 +74,6 @@ export type {
  *
  * @module context
  */
-
-/** The operators a list's filter row may use, each meaning the same on every database. */
-export type BlocksFilterOp =
-  | "equals"
-  | "not_equals"
-  | "gt"
-  | "gte"
-  | "lt"
-  | "lte"
-  | "contains"
-  | "in"
-  | "not_in"
-  | "exists";
-
-/** One filter row: a field, an operator and a typed value. Never a raw query. */
-export interface BlocksFilter {
-  field: string;
-  op: BlocksFilterOp;
-  value: string | number | boolean | readonly (string | number | boolean)[];
-}
-
-/**
- * A query the renderer asks its host to answer.
- *
- * Data, not a database query: typed filter rows, sort keys and a window. It is
- * the shape `nextly/runtime`'s public reader takes, written out here because
- * this entry must not import `nextly`; a type test keeps the two the same.
- * Who may see what is not in it, on purpose: that is the reader's to fix.
- */
-export interface BlocksQuery {
-  collection: string;
-  filters?: readonly BlocksFilter[];
-  /** One key or several in order, `-field` descending; ties break by id. */
-  sort?: string | readonly string[];
-  /** 1 to 100. */
-  limit?: number;
-  /** Rows to skip, from 0. */
-  offset?: number;
-  /** A page of `limit` rows after the offset, from 1. */
-  page?: number;
-  locale?: string;
-  /** The fields each row carries, besides its id; a relationship as its id. */
-  select?: readonly string[];
-}
-
-/** What a host returns for a {@link BlocksQuery}. */
-export interface BlocksResult {
-  items: ReadonlyArray<Record<string, unknown>>;
-  total?: number;
-}
-
-/**
- * The data seam. The CMS supplies an implementation backed by its own read
- * path; a standalone consumer or a test supplies fixtures.
- *
- * Async by contract even where a host could answer synchronously, because a
- * host that later needs to await must not force every caller to change.
- */
-export interface BlocksDataProvider {
-  find(query: BlocksQuery): Promise<BlocksResult>;
-}
-
-/**
- * The reads a route hands a page's data provider: published entries and
- * public fields only, as an anonymous visitor reads them, in the route's
- * language.
- *
- * The shape of `nextly/runtime`'s `PublicReader`, written out for the same
- * reason as {@link BlocksQuery}. A query that tries to widen the read is
- * refused by the reader, not by the provider, so no provider can forget to.
- *
- * @experimental
- */
-export interface BlocksPublicReader {
-  /** Nextly's list envelope: the rows, and their pagination with the total. */
-  find(query: BlocksQuery): Promise<{
-    items: Record<string, unknown>[];
-    meta: { total: number };
-  }>;
-  count(
-    query: Pick<BlocksQuery, "collection" | "filters" | "locale">
-  ): Promise<number>;
-  /**
-   * One Single, published, with the fields the public may read, or `null`
-   * when there is nothing a visitor may see. Absent from a reader made over a
-   * source that cannot read Singles.
-   */
-  findSingle?(query: {
-    slug: string;
-    locale?: string;
-    select?: readonly string[];
-  }): Promise<Record<string, unknown> | null>;
-  /**
-   * One entry by its id, or `null` when there is none the reader may see.
-   * Given by an editor's reader, whose by-id read returns an entry's pending
-   * working draft where a list read returns its live row; the page's own entry
-   * and each entry a binding follows a relation to are read through it when
-   * it is there. A published page's reader has none, and reads them as a
-   * list does.
-   */
-  findById?(query: {
-    collection: string;
-    id: string | number;
-    locale?: string;
-    select?: readonly string[];
-  }): Promise<Record<string, unknown> | null>;
-}
-
-/**
- * The reader a named query's own reader wraps: the shape both a published
- * page and an editor's canvas supply. A published page passes the route's
- * public reader; a canvas passes one reading with the editing person's
- * access. Either way the strict key set holds (no status, no trusted read,
- * no raw `where`), hidden fields are stripped by this reader, and what a
- * query may read of it, and how many times, is decided by the wrapper.
- *
- * @experimental
- */
-export interface ListBaseReader extends BlocksPublicReader {
-  /** The site settings the reader's caller may read, when it can read them. */
-  siteSettings?(): Promise<Readonly<Record<string, unknown>>>;
-}
-
-/** What one run of a named query gave, as a page's cache keeps it. */
-export interface NamedQueryRunData {
-  /** Projected to what the query declares, the key checked. */
-  readonly rows: readonly Record<string, unknown>[];
-  readonly total?: number;
-  /** How many reads it made, claimed again from a page that reuses it. */
-  readonly reads: number;
-}
-
-/** Why a named query's list drew its empty state. */
-export type NamedQueryFailureCode =
-  | "unknown"
-  | "params"
-  | "undeclared-read"
-  | "trusted-read"
-  | "budget"
-  | "timeout"
-  | "bad-rows"
-  | "rows-hidden"
-  | "uncounted"
-  | "threw";
-
-/** A named query's failure, as the host logs it. */
-export interface NamedQueryFailure {
-  readonly code: NamedQueryFailureCode;
-  readonly query: string;
-  /** The list block that drew its empty state. */
-  readonly nodeId: string;
-  /** The reference the editor shows in place of the error, `NQ-` and 6 hex. */
-  readonly ref: string;
-  /** What failed, for the log only; never shown to an author. */
-  readonly error?: unknown;
-}
-
-/**
- * Where a site's named queries are looked up by name, run function included:
- * the page builder that registered them hands one out per site.
- *
- * @experimental
- */
-export interface NamedQueryLookup {
-  definitionOf(name: string): NamedQueryDefinition | undefined;
-}
-
-/**
- * What a page renders a collection list's named query with: where queries
- * are looked up, the reader each run wraps, and the host's cache, frame and
- * log. Absent, a list whose source is a named query draws its template once,
- * as a list with no data source does.
- *
- * @experimental
- */
-export interface NamedQueryHost {
-  /**
-   * The query registered under a name by the site this page belongs to:
-   * each site keeps its own, so two sites served from one process never
-   * resolve each other's.
-   */
-  readonly definitionOf: (name: string) => NamedQueryDefinition | undefined;
-  readonly reader: ListBaseReader;
-  /** Today in the site's time zone, `YYYY-MM-DD`, one answer per render. */
-  readonly today: () => Promise<string>;
-  /**
-   * The public field shapes of a collection, which rows that are its
-   * entries are projected to. A collection it cannot answer for keeps only
-   * each row's id and timestamps.
-   */
-  readonly fieldsOf?: (
-    collection: string
-  ) => Promise<readonly BindingFieldShape[] | undefined>;
-  /**
-   * The host's frame for one run of the query `name`: `run` executes the
-   * query inside it, where the host refuses every read but the reader's, and
-   * `read` is the door the reader handed to the query reads through.
-   */
-  readonly frame?: (name: string) => {
-    run<T>(operation: () => Promise<T>): Promise<T>;
-    read<T>(operation: () => Promise<T>): Promise<T>;
-  };
-  /**
-   * What an author is told about a run that succeeded, where a visitor's
-   * page would go without part of it: a query reading a collection visitors
-   * can't read. Shown only where an author is looking; an editor's canvas
-   * gives it, a published page does not.
-   */
-  readonly caution?: (declaration: NamedQueryDeclaration) => string | undefined;
-  /** Keep a run's result across renders, tagged by everything it declares. */
-  readonly cache?: (request: {
-    readonly declaration: NamedQueryDeclaration;
-    readonly key: readonly string[];
-    readonly read: () => Promise<NamedQueryRunData>;
-    /**
-     * The run as the list stores it: its inputs before they are judged, and
-     * its window. What a host that runs the query elsewhere (an editor's
-     * canvas, on its server) asks for, so the run is judged there as on a
-     * published page. Optional, so a host written before it was handed one
-     * is still a host; the renderer always hands it.
-     */
-    readonly asked?: {
-      readonly params: Readonly<Record<string, unknown>>;
-      readonly window: { readonly limit: number; readonly offset: number };
-      /**
-       * The reads the render has left, when its allowance can say: a run
-       * made elsewhere may spend no more, and none is started at 0.
-       */
-      readonly allowance?: number;
-      /** The list block the run is for, so a failure is logged under it. */
-      readonly node?: string;
-    };
-  }) => Promise<NamedQueryRunData>;
-  /**
-   * Told about each failed run, for the server log. The failure carries the
-   * error as thrown, which may hold whatever the query's code put in it:
-   * log it through `namedQueryFailureLine`, which leaves the error's
-   * message and values out.
-   */
-  readonly report?: (failure: NamedQueryFailure) => void;
-}
-
-/**
- * How a route builds its data provider: from the public reader it binds to
- * each render.
- *
- * A function rather than a provider, so a route never holds a reader of its
- * own: the one it is given is the one that decides who sees what.
- *
- * @experimental
- */
-export type BlocksDataProviderFactory = (
-  reader: BlocksPublicReader
-) => BlocksDataProvider;
-
-/** Options for {@link createDefaultDataProvider}. */
-export interface DefaultDataProviderOptions {
-  /**
-   * The collections a page's lists may read. A list naming another reads
-   * nothing. Absent means every collection the public may read.
-   */
-  collections?: readonly string[];
-}
-
-/**
- * The provider a route uses when it is given none: every list reads through
- * the public reader, optionally limited to some collections.
- *
- * @experimental
- */
-export function createDefaultDataProvider(
-  reader: BlocksPublicReader,
-  options: DefaultDataProviderOptions = {}
-): BlocksDataProvider {
-  const allowed =
-    options.collections === undefined
-      ? undefined
-      : new Set<string>(options.collections);
-  return {
-    find: async query => {
-      if (allowed !== undefined && !allowed.has(query.collection)) {
-        return { items: [], total: 0 };
-      }
-      const { items, meta } = await reader.find(query);
-      return { items, total: meta.total };
-    },
-  };
-}
-
-/**
- * A resolved media item.
- *
- * An object rather than a URL string because an image block needs alt text and
- * intrinsic dimensions to render without layout shift, and those travel with
- * the URL or they get looked up separately and inconsistently. This mirrors the
- * shape the existing renderer already settled on.
- */
-export interface ResolvedMedia {
-  url: string;
-  alt?: string;
-  width?: number;
-  height?: number;
-}
-
-/**
- * A provider that answers nothing.
- *
- * The default, so that rendering a document containing a dynamic block without
- * a configured host produces an empty result rather than a crash — the
- * forgiving-render posture the document model already takes for unknown block
- * types.
- */
-export const emptyDataProvider: BlocksDataProvider = {
-  find: () => Promise.resolve({ items: [], total: 0 }),
-};
 
 /**
  * How many more reads this page render may perform.
@@ -681,6 +398,11 @@ export interface BlockHostPolicy {
    * list gets exactly the behaviour it had before this existed.
    */
   remotePatterns?: readonly RemotePatternInput[];
+  /**
+   * The prefix the site's variables are written under, for words in one of the
+   * site's colours. The page sets it from its styles; absent, the engine's.
+   */
+  tokenPrefix?: string;
 }
 
 /**
@@ -746,6 +468,32 @@ export interface PageContext {
    * @experimental
    */
   entryCollection?: string;
+  /**
+   * The id the route's skip link points at, where the route draws one
+   * (`main: true`): a Section or Container drawn as the page's own `<main>`
+   * takes it, so the link still reaches the content.
+   *
+   * @experimental
+   */
+  mainLandmarkId?: string;
+  /**
+   * The page's own address where no entry names it: a page written in code,
+   * drawn inside the site frame with its `path`. A menu marks the link to it
+   * as the current page by it, by the same rule it marks an entry's
+   * (`markOf`).
+   *
+   * @experimental
+   */
+  pageAddress?: string;
+  /**
+   * The component a block draws a link to another page of the site with, so
+   * following it moves without a full reload (`link-element`). Set by the
+   * `/next` routes when the site turns on `links: "soft"`; absent, every
+   * block draws a plain `<a>`, as in the standalone renderer and the canvas.
+   *
+   * @experimental
+   */
+  link?: LinkComponent;
   /** The locale being rendered, when the host is localized. */
   locale?: string;
   /**
@@ -788,6 +536,23 @@ export interface PageContext {
    */
   resolveIcon?: (id: string) => Promise<ResolvedIcon | null>;
   /**
+   * The icon the block styles a block wears carry, if any: the style it
+   * wears of its type, else its type's ★ style, over its type's own style.
+   * A block's own icon goes over it (`drawnIcon`).
+   *
+   * Set by `PageRenderer` from the site's styles the page is compiled with,
+   * so the published page, a preview and the canvas draw the same icon.
+   * Absent where no style carries an icon.
+   *
+   * @experimental
+   */
+  styleIcon?: (block: {
+    readonly type: string;
+    readonly classes?: readonly string[] | undefined;
+  }) =>
+    | { readonly icon: string; readonly iconPlace: "before" | "after" }
+    | undefined;
+  /**
    * Resolve an entry reference to a path, or `null` when it has none.
    *
    * Async for the same reason: the path depends on the referenced entry's slug
@@ -798,6 +563,29 @@ export interface PageContext {
     id: string,
     claim?: ReadClaim
   ): Promise<string | null>;
+  /**
+   * Resolve many entry references at once to the address each is served at
+   * and its title, as a visitor reads the entry: `null` for one the visitor
+   * may not read (a draft, a deleted entry, one its collection's read access
+   * withholds) or that is served at no address. Answered in the order asked.
+   *
+   * For a block that names its links by their entries' titles, such as a
+   * Menu. The entries are read in one batch per collection, not one read per
+   * link, so a long menu costs a page few reads. The title is the field the
+   * collection names its entries with (its `useAsTitle`, else the
+   * conventional names the admin falls back to); absent where it has none.
+   *
+   * Optional: a host without it is asked `resolveEntryPath` for each link,
+   * and the links carry no titles.
+   *
+   * @experimental
+   */
+  resolveEntryLinks?(
+    refs: readonly { readonly collection: string; readonly id: string }[],
+    claim?: ReadClaim
+  ): Promise<
+    readonly ({ readonly path: string; readonly title?: string } | null)[]
+  >;
   /**
    * What a collection list reads ahead for the entries it draws. Absent, each
    * entry's reads are made as it is drawn.
@@ -943,6 +731,17 @@ export interface PageContext {
    */
   firstBlockId?: string;
   /**
+   * The ids of the blocks the container they sit in lines up as a row, set
+   * by that container beside its children (`childImageContext`), so an
+   * Image among them draws as one in a row does. A render is handed no
+   * parent, so the row's layout reaches its children this way.
+   *
+   * Absent outside a row.
+   *
+   * @experimental
+   */
+  rowItems?: readonly string[];
+  /**
    * The class the page's root carries beside `nx-pb-page` when its rules are
    * scoped (a page drawn inside its Layout), so a block writing a rule of its
    * own anchors it as the page's rules are. Set by the renderer, only on a
@@ -1026,6 +825,16 @@ export interface PageContext {
    * @experimental
    */
   listNoteActions?: boolean;
+  /**
+   * The editor's canvas, where a block is selected by a click on it. Unlike
+   * {@link diagnostics}, absent in a preview of a working draft, which must
+   * behave as the published page does. A disabled Button is drawn
+   * `aria-disabled` here rather than `disabled`, since a disabled control
+   * receives no clicks and could not be selected.
+   *
+   * @experimental
+   */
+  canvas?: boolean;
   /**
    * The page of the page's paginated list this render draws, and where each
    * of its pages is served. Given by a route that serves a list's pages at
@@ -1132,6 +941,23 @@ export interface EntryContentNote {
   /** Drawn in the page's full ink before {@link words}: the entry's title. */
   readonly lead?: string;
   readonly words: string;
+  /**
+   * The one thing the note offers to do about it, drawn as a button after
+   * its words. The canvas acts on a press of it by its `kind`.
+   */
+  readonly action?: EntryContentNoteAction;
+}
+
+/**
+ * What an Entry content block's note offers on the canvas: `use-rich-text`
+ * puts a Rich text block, connected to the collection's rich-text field, in
+ * the block's place. `label` is the button's words.
+ *
+ * @experimental Settles when collection templates ship.
+ */
+export interface EntryContentNoteAction {
+  readonly kind: "use-rich-text";
+  readonly label: string;
 }
 
 /**
@@ -1300,106 +1126,13 @@ export function isBindingIssue(issue: PageIssue): issue is BindingIssue {
   return !("kind" in issue && issue.kind === "condition");
 }
 
-/**
- * Reads one page render may perform when the route was given no number.
- *
- * Generous for a page and small against a database: a document would have to
- * nest loops to approach it, which is the shape the budget exists to bound. A
- * page that exceeds it renders what it could reach rather than failing, so the
- * cost of the default being low is visible content, while the cost of having no
- * default at all is an unbounded read amplification reachable by URL.
- *
- * @experimental
- */
-export const DEFAULT_MAX_QUERIES = 500;
-
-/**
- * A budget for ONE page render: `max` reads, then none.
- *
- * Here rather than beside the route, so every surface that draws a page
- * bounds its reads the same way: the published route and the editor's
- * canvas alike.
- *
- * Created per render rather than per route: the counter is spent, so a single
- * budget shared across requests would exhaust on the first few pages and serve
- * every later request truncated — a fault that grows with uptime and disappears
- * on restart, which is the hardest kind to attribute.
- */
-export function createQueryBudget(
-  max: number = DEFAULT_MAX_QUERIES,
-  options: QueryBudgetOptions = {}
-): QueryBudget & { remaining(): number; report(): PageReadReport } {
-  // `NaN` is what `Number(process.env.MAX_QUERIES)` produces for an unset or
-  // malformed variable, and every comparison against it is false — so
-  // `remaining <= 0` never fires and the budget silently becomes unlimited.
-  // That is the failure this exists to prevent, reached by a configuration
-  // mistake rather than by a document.
-  // A count of reads is a whole number, not below zero, so `take`,
-  // `remaining` and `report` agree on what a fractional or negative cap
-  // allows: 2.7 allows 2, and -1 none. Unlimited stays unlimited.
-  const cap = Number.isNaN(max)
-    ? DEFAULT_MAX_QUERIES
-    : max === Infinity
-      ? Infinity
-      : Math.max(0, Math.floor(max));
-  let remaining = cap;
-  // What was counted, for the editor's meter and the overrun warning. The
-  // count is the sum of the kinds, every granted claim adding to one, so the
-  // total and its breakdown cannot disagree.
-  let refused = 0;
-  const byKind: Partial<Record<ReadKind, number>> = {};
-  const unread = new Map<string, UnreadBlock>();
-  return {
-    remaining: () => Math.max(0, remaining),
-    take: (claim: ReadClaim = {}) => {
-      const kind = claim.kind ?? "page";
-      if (remaining <= 0) {
-        refused += 1;
-        noteUnread(unread, claim.nodeId, kind);
-        for (const nodeId of claim.nodeIds ?? []) {
-          noteUnread(unread, nodeId, kind);
-        }
-        options.onRefused?.(claim);
-        return false;
-      }
-      remaining -= 1;
-      byKind[kind] = (byKind[kind] ?? 0) + 1;
-      return true;
-    },
-    report: () => ({
-      cap,
-      used: sumOf(byKind),
-      refused,
-      byKind: { ...byKind },
-      unread: [...unread.values()],
-    }),
-  };
-}
-
-/** A refused block, kept once per block and kind, in the order it asked. */
-function noteUnread(
-  unread: Map<string, UnreadBlock>,
-  nodeId: string | undefined,
-  what: ReadKind
-): void {
-  if (nodeId === undefined) return;
-  const key = `${nodeId}\u0000${what}`;
-  if (!unread.has(key)) unread.set(key, { nodeId, what });
-}
-
-/** Options for {@link createQueryBudget}. */
-export interface QueryBudgetOptions {
-  /**
-   * Told of each claim refused, as it is refused: what a route logs the
-   * overrun from.
-   */
-  readonly onRefused?: (claim: ReadClaim) => void;
-}
-
-/** The reads counted, by kind, added up. */
-function sumOf(byKind: Partial<Record<ReadKind, number>>): number {
-  return Object.values(byKind).reduce((total, count) => total + count, 0);
-}
+// The budget for one page render lives in its own module; it is exported
+// from here too, where every caller has always found it.
+export {
+  createQueryBudget,
+  DEFAULT_MAX_QUERIES,
+  type QueryBudgetOptions,
+} from "./query-budget";
 
 /**
  * Which page of its list a render draws, and the address of each.

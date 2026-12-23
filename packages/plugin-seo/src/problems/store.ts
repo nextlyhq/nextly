@@ -39,26 +39,47 @@ export function problemsCollection(): CollectionConfig {
     labels: { singular: "SEO check", plural: "SEO checks" },
     // Bookkeeping the plugin keeps, never authored.
     internal: true,
+    // Every text value here is the plugin's own bookkeeping (keys, ids, languages,
+    // paths, states, actors), never translated: each says `localized: false`, so its
+    // column stays on the main table, where a lookup by it finds it in every language.
     fields: [
       // A hash of the page's type and id, or of the site's own row: the one
       // unique column, which keeps a page to one row however two checks of
       // it race.
-      text({ name: "rowKey", label: "Row key", required: true, unique: true }),
-      text({ name: "kind", label: "Kind", required: true, index: true }),
+      text({
+        name: "rowKey",
+        localized: false,
+        label: "Row key",
+        required: true,
+        unique: true,
+      }),
+      text({
+        name: "kind",
+        localized: false,
+        label: "Kind",
+        required: true,
+        index: true,
+      }),
       text({
         name: "holderCollection",
+        localized: false,
         label: "Holder collection",
         index: true,
       }),
       // Indexed with the collection, since a page's every language is read
       // together.
-      text({ name: "holderId", label: "Holder id", index: true }),
-      text({ name: "locale", label: "Language" }),
+      text({
+        name: "holderId",
+        localized: false,
+        label: "Holder id",
+        index: true,
+      }),
+      text({ name: "locale", localized: false, label: "Language" }),
       // Long text: a title or address of any length fits on every dialect.
-      textarea({ name: "label", label: "Label" }),
-      textarea({ name: "path", label: "Path" }),
-      textarea({ name: "title", label: "Title" }),
-      textarea({ name: "description", label: "Description" }),
+      textarea({ name: "label", localized: false, label: "Label" }),
+      textarea({ name: "path", localized: false, label: "Path" }),
+      textarea({ name: "title", localized: false, label: "Title" }),
+      textarea({ name: "description", localized: false, label: "Description" }),
       json({ name: "problems", label: "Problems" }),
       // The pages the page's content links to, and whether it is listed and
       // its language's home, for the site's link counts and orphan pages.
@@ -66,10 +87,14 @@ export function problemsCollection(): CollectionConfig {
       // On a page's row, when a check last found this page changed; on the
       // site's row, when the site was last checked in full. ISO text, which
       // orders and compares alike on every dialect.
-      text({ name: "checkedAt", label: "Checked at" }),
+      text({ name: "checkedAt", localized: false, label: "Checked at" }),
       checkbox({ name: "outOfDate", label: "Out of date" }),
       // When the full check was last marked out of date, as ISO text.
-      text({ name: "markedAt", label: "Marked out of date at" }),
+      text({
+        name: "markedAt",
+        localized: false,
+        label: "Marked out of date at",
+      }),
       number({ name: "pagesChecked", label: "Pages checked" }),
     ],
     access: {
@@ -251,10 +276,15 @@ async function writeRow(
   const slug = problemsSlug(ctx);
   if (knownId !== undefined) {
     try {
-      await ctx.services.collections.updateEntry(slug, knownId, {
-        ...fields,
-        _overwrite: true,
-      });
+      await ctx.services.collections.updateEntry(
+        slug,
+        knownId,
+        {
+          ...fields,
+          _overwrite: true,
+        },
+        { as: "system" }
+      );
       return;
     } catch (error) {
       if (!NextlyError.isCode(error, "NOT_FOUND")) throw error;
@@ -263,10 +293,22 @@ async function writeRow(
   const existing = await rowAt(ctx, key);
   if (existing === undefined) {
     try {
-      await ctx.services.collections.createEntry(slug, {
-        rowKey: key,
-        ...fields,
-      });
+      await ctx.services.collections.createEntry(
+        slug,
+        {
+          rowKey: key,
+          // The row's own slug is its key, given rather than left to Nextly
+          // to make from the page's title. A made slug is unique only by a
+          // check before the insert, so pages titled alike, checked at once,
+          // were each given the same slug and all but one refused; the key
+          // is one per page and language, so only two writes for one row
+          // ever meet, and the one that loses changes the row the other
+          // made, below.
+          slug: key,
+          ...fields,
+        },
+        { as: "system" }
+      );
       return;
     } catch (error) {
       if (!NextlyError.isCode(error, "DUPLICATE")) throw error;
@@ -274,10 +316,15 @@ async function writeRow(
   }
   const row = existing ?? (await rowAt(ctx, key));
   if (row === undefined) return;
-  await ctx.services.collections.updateEntry(slug, String(row.id), {
-    ...fields,
-    _overwrite: true,
-  });
+  await ctx.services.collections.updateEntry(
+    slug,
+    String(row.id),
+    {
+      ...fields,
+      _overwrite: true,
+    },
+    { as: "system" }
+  );
 }
 
 /**
@@ -335,7 +382,8 @@ export async function removePage(
   try {
     await ctx.services.collections.deleteEntry(
       problemsSlug(ctx),
-      String(found.id)
+      String(found.id),
+      { as: "system" }
     );
   } catch (error) {
     // Another check removed it first.
@@ -468,7 +516,8 @@ export async function saveSiteCheck(
     await ctx.services.collections.updateEntry(
       problemsSlug(ctx),
       String(row.id),
-      { outOfDate: true, _overwrite: true }
+      { outOfDate: true, _overwrite: true },
+      { as: "system" }
     );
   }
 }
@@ -489,6 +538,7 @@ export async function markOutOfDate(ctx: PluginContext): Promise<void> {
       outOfDate: true,
       markedAt: new Date().toISOString(),
       _overwrite: true,
-    }
+    },
+    { as: "system" }
   );
 }

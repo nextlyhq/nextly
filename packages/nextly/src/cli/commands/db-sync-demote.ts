@@ -5,28 +5,43 @@
 // collection in code hand off schema editing to the Visual Schema Builder
 // without re-creating anything.
 
-import { createHash } from "node:crypto";
-
 import * as p from "@clack/prompts";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import type { IndexConfig } from "../../collections/config/define-collection";
+import type { SupportedDialect } from "../../database/schema-registry";
 import {
   toCodeFirstCollectionConfig,
   type CodeFirstCollectionSource,
 } from "../../domains/collections/services/collection-sync-service";
 import { assertNoMigrationInFlight } from "../../domains/field-groups/migration/sync-guard";
+import { mainTableFields } from "../../domains/i18n/per-language-storage";
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
+import { pluginCollectionSources } from "../../domains/schema/migrate/plugin/plugin-collection-sources";
+import { DEMOTED_FROM_CODE } from "../../domains/schema/pipeline/demoted-from-code";
+import { desiredCollectionTable } from "../../domains/schema/pipeline/desired-collection-table";
+import { keyedIndexes } from "../../domains/schema/pipeline/diff/index-util";
+import { isHandedToBuilder } from "../../domains/schema/pipeline/registered-collections";
 import { serializeCollection } from "../../domains/schema/services/code-generator";
+import {
+  fieldsStoredOnRow,
+  getColumnDescriptor,
+} from "../../domains/schema/services/field-column-descriptor";
+import { calculateSchemaHash } from "../../domains/schema/services/schema-hash";
 import { resolveCollectionTableName } from "../../domains/schema/utils/resolve-table-name";
+import type { FieldDefinition } from "../../schemas/dynamic-collections";
 import type { DynamicCollectionInsert } from "../../schemas/dynamic-collections/types";
+import type { UpdateCollectionOptions } from "../../services/collections";
 import type { CollectionRegistryService } from "../../services/collections/collection-registry-service";
+import type { CommandContext } from "../context";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
-import { exitWithError } from "../errors";
+import { CliError, exitWithError } from "../errors";
 import {
   demoteCollectionNotFound,
+  demoteLosesUniqueIndex,
+  demotePluginCollection,
   syncConfirmationRequired,
 } from "../errors/areas/sync";
-import type { CommandContext } from "../program";
 // F1 PR 4: switched from the deleted wrapper/config-loader (jiti-based,
 // took a positional cwd arg) to the canonical cli/utils/config-loader
 // (bundle-require-based, takes an options object). The wrapper helper
@@ -46,7 +61,8 @@ import {
 } from "./db-sync-registry";
 
 async function loadNextlyConfig(cwd: string) {
-  return loadConfig({ cwd });
+  // Reads the app's entities: with no configuration file it refuses rather than act on none.
+  return loadConfig({ cwd, missing: "refuse" });
 }
 
 /**
@@ -70,13 +86,14 @@ export interface DemotedCollection extends CodeFirstCollectionSource<unknown> {
 /**
  * The options a code collection can set that no registry record holds, each with what it is.
  * Functions (access rules, hooks, endpoints, a workflow) cannot be stored as data, and the rest
- * have no column, so the Schema Builder's collection goes without them.
+ * have no column, so the Schema Builder's collection goes without them. Compound indexes are not
+ * listed here: they stop at the next schema sync rather than when the entry is removed, so the note
+ * names them on a line of their own (`droppedOnDemoteNote`).
  */
 const NOT_CARRIED_BY_A_RECORD = {
   access: "access rules",
   hooks: "hooks",
   endpoints: "endpoints",
-  indexes: "indexes",
   search: "search settings",
   workflow: "a workflow",
   db: "database options",
@@ -114,7 +131,8 @@ export async function demoteCollection(
   const fields = collection.fields ?? [];
 
   const confirmed = await registry.getCollectionBySlug(slug);
-  const note = droppedOnDemoteNote(collection);
+  assertNoUniqueIndexLost(collection, confirmed, args.adapter.dialect);
+  const note = droppedOnDemoteNote(collection, args.adapter.dialect);
   const preview = [
     serializeCollection({ slug, fields: fields as never[] }),
     ...note.map(line => `// ${line}`),
@@ -164,8 +182,30 @@ type DemotedWrite =
       kind: "update";
       slug: string;
       data: Parameters<CollectionRegistryService["updateCollection"]>[1];
+      /** How the update is written, and asked about (`handOverOf`). */
+      options: UpdateCollectionOptions;
     }
   | { kind: "register"; record: DynamicCollectionInsert };
+
+/**
+ * How a demote updates a record the registry already holds: as the hand-over of the
+ * configuration's own collection to the Schema Builder, which the registry takes for a record the
+ * code-first sync made and locked, writing its source and lock together. A record that is the
+ * Builder's already is updated as any other. A plugin's is refused, but one of its legacy
+ * `collections` key, which the registry records as the plugin's and a demote may hand over.
+ */
+function handOverOf(
+  current: Awaited<ReturnType<CollectionRegistryService["getCollectionBySlug"]>>
+): UpdateCollectionOptions {
+  return {
+    handOver: "builder",
+    // `demotedCollectionIn` refused a collection a plugin contributes, so a plugin's record here is
+    // its legacy `collections` key's.
+    ...(current?.source?.startsWith("plugin:") === true
+      ? { legacyPlugin: true }
+      : {}),
+  };
+}
 
 /** The write a demote of `collection` makes over `current`, the record the registry holds now. */
 function demotedWrite(
@@ -179,7 +219,24 @@ function demotedWrite(
     return {
       kind: "update",
       slug: collection.slug,
-      data: { ...options, source: "ui" },
+      options: handOverOf(current),
+      // Unlocked with it: a record the code-first sync made is locked, and the Schema Builder's
+      // is not (`handOverOf`). With the hash the registry compares fields by, so a collection
+      // whose fields are as they were is not marked as waiting for a schema change, and the path
+      // a newly registered demote records.
+      data: {
+        ...options,
+        // The table the record already names, where its entries are: a demote moves no table,
+        // so a `dbName` the configuration changed since is not written over it.
+        tableName: current.tableName,
+        // The timestamps setting the record already holds, for the same reason: it matches the
+        // table, which a demote adds no column to, whatever the configuration says since.
+        timestamps: current.timestamps,
+        source: "ui",
+        locked: false,
+        schemaHash: calculateSchemaHash(options.fields),
+        configPath: DEMOTED_FROM_CODE,
+      },
     };
   }
   return {
@@ -188,10 +245,10 @@ function demotedWrite(
       slug: collection.slug,
       ...options,
       source: "ui",
-      schemaHash: createHash("sha256")
-        .update(JSON.stringify(options.fields))
-        .digest("hex"),
-      configPath: "demoted-from-code",
+      // The hash the registry compares fields by, as the update above writes it: a hash of another
+      // kind made the Builder's first save of unchanged fields read as a schema change.
+      schemaHash: calculateSchemaHash(options.fields),
+      configPath: DEMOTED_FROM_CODE,
     },
   };
 }
@@ -205,28 +262,159 @@ async function assertDemotedWriteAllowed(
   write: DemotedWrite
 ): Promise<void> {
   if (write.kind === "update") {
-    await registry.assertUpdatable(write.slug, write.data);
+    await registry.assertUpdatable(write.slug, write.data, write.options);
     return;
   }
   await registry.assertRegistrable(write.record.slug);
 }
 
 /**
- * The lines that go with a demote when the collection sets options no registry record holds:
- * the Schema Builder's collection goes without them, so they stop applying once its code entry
- * is removed. None where it sets no such option.
+ * Refuses a demote that would lose a unique index the collection declares in `indexes`: no registry
+ * record holds one, so the next schema sync drops it and accepts duplicates from then on. Asked
+ * before the confirmation, so no answer (nor `--yes`) goes ahead with it.
+ *
+ * Not asked of a collection already handed to the Schema Builder: its schema syncs leave the code
+ * entry out already, so this demote loses nothing more.
  */
-export function droppedOnDemoteNote(collection: DemotedCollection): string[] {
+function assertNoUniqueIndexLost(
+  collection: DemotedCollection,
+  current: Awaited<
+    ReturnType<CollectionRegistryService["getCollectionBySlug"]>
+  >,
+  dialect: SupportedDialect
+): void {
+  if (current && isHandedToBuilder(current)) return;
+  const lost = uniqueIndexesLost(collection, dialect);
+  if (lost.length > 0) throw demoteLosesUniqueIndex(collection.slug, lost);
+}
+
+/**
+ * Each unique index declared in `indexes` that the Schema Builder's table for the collection lacks,
+ * by its fields as declared. Both tables come from the builder the schema pipeline describes a
+ * collection's table with (`desiredCollectionTable`), matched by the key its diff pairs indexes on
+ * (`keyedIndexes`), so this names exactly what a sync would drop: one that `unique: true` on the
+ * field declares too is the Builder's to keep.
+ */
+function uniqueIndexesLost(
+  collection: DemotedCollection,
+  dialect: SupportedDialect
+): string[][] {
+  const declared = (
+    Array.isArray(collection.indexes)
+      ? (collection.indexes as IndexConfig[])
+      : []
+  ).filter(index => index.unique === true);
+  if (declared.length === 0) return [];
+  const keysWith = (indexes: IndexConfig[], builderOwned: boolean) => {
+    const table = desiredCollectionTable(
+      {
+        slug: collection.slug,
+        tableName: resolveCollectionTableName(
+          collection.slug,
+          collection.dbName
+        ),
+        fields: (collection.fields ?? []) as never,
+        status: collection.status === true,
+        localized: collection.localized === true,
+        builderOwned,
+        indexes,
+      },
+      dialect
+    );
+    return new Set(keyedIndexes(table.indexes ?? [], table.columns).keys());
+  };
+  const kept = keysWith([], true);
+  return declared
+    .filter(index => {
+      const without = keysWith([], false);
+      return [...keysWith([index], false)].some(
+        key => !without.has(key) && !kept.has(key)
+      );
+    })
+    .map(index => [...index.fields]);
+}
+
+/**
+ * The lines that go with a demote: what changes for the collection that the Schema Builder's
+ * record cannot say. None where nothing does.
+ *
+ * - Options no registry record holds (`NOT_CARRIED_BY_A_RECORD`): the Builder's collection goes
+ *   without them, so they stop applying once its code entry is removed.
+ * - Its compound indexes: every schema sync ignores the code entry of a collection handed to the
+ *   Builder (`withoutHandedToBuilder`), so the indexes it declares are dropped at the next sync,
+ *   whether or not the entry is still there. So they are by a Schema Builder save of any
+ *   collection, which applies every collection the Builder owns. A unique one is refused instead
+ *   (`assertNoUniqueIndexLost`).
+ * - Its columns the Builder's column rules describe differently (`builderRulesChangeColumns`),
+ *   which the next sync changes, on the database's dialect when the run knows it.
+ */
+export function droppedOnDemoteNote(
+  collection: DemotedCollection,
+  dialect?: SupportedDialect
+): string[] {
   const dropped: string[] = Object.entries(NOT_CARRIED_BY_A_RECORD)
     .filter(([key]) => collection[key as keyof DemotedCollection] !== undefined)
     .map(([, what]) => what);
   const admin = collection.admin as { preview?: unknown } | undefined;
   if (admin?.preview !== undefined) dropped.push("its preview link");
-  if (dropped.length === 0) return [];
+  const changed =
+    dialect === undefined ? [] : builderRulesChangeColumns(collection, dialect);
   return [
-    "It sets options the Schema Builder cannot hold, which stop once its code entry is removed:",
-    `${dropped.join(", ")}.`,
+    ...(dropped.length === 0
+      ? []
+      : [
+          "It sets options the Schema Builder cannot hold, which stop once its code entry is removed:",
+          `${dropped.join(", ")}.`,
+        ]),
+    ...(!Array.isArray(collection.indexes) || collection.indexes.length === 0
+      ? []
+      : [
+          "Its compound indexes are dropped at the next schema sync (db:sync, a reload under next dev, or a Schema Builder save, of another collection too): the Schema Builder cannot hold them.",
+        ]),
+    ...(changed.length === 0
+      ? []
+      : [
+          "From the next schema sync its table follows the Schema Builder's column rules, which change:",
+          `${changed.join(", ")}.`,
+        ]),
   ];
+}
+
+/**
+ * Each of `collection`'s main-table columns that the Schema Builder's column rules describe
+ * differently from the code-first rules its table was built with, as `name (before to after)`. Once demoted, the schema
+ * syncs describe the table by the Builder's rules (`builtByFor`), so they change these columns:
+ * on MySQL, a text field stating no width is VARCHAR(255) from code and TEXT in the Builder.
+ * Both sides come from the one field-to-column mapping (`getColumnDescriptor`), so this names
+ * exactly what the sync's diff will see.
+ */
+function builderRulesChangeColumns(
+  collection: DemotedCollection,
+  dialect: SupportedDialect
+): string[] {
+  // The fields stored on the collection's row, by the walk the schema pipeline takes
+  // (`fieldsStoredOnRow`): a group with no name keeps its fields there, as columns of the table,
+  // and has no column of its own to describe. Then the main table's only: a field kept per
+  // language has its column in the collection's translations table instead (`mainTableFields`),
+  // which this note does not describe.
+  const fields = mainTableFields(
+    collection,
+    fieldsStoredOnRow((collection.fields ?? []) as FieldDefinition[])
+  );
+  const changed: string[] = [];
+  for (const field of fields) {
+    const fromCode = getColumnDescriptor(field, dialect, "codeFirst");
+    const inBuilder = getColumnDescriptor(field, dialect, "collection");
+    if (fromCode === null || inBuilder === null) continue;
+    // The type as the dialect states it, width included where the dialect has one (MySQL's
+    // `varchar(255)`); a width the dialect does not store, as on SQLite, changes no column.
+    const before = fromCode.dialectType.toLowerCase();
+    const after = inBuilder.dialectType.toLowerCase();
+    if (before !== after) {
+      changed.push(`${fromCode.name} (${before} to ${after})`);
+    }
+  }
+  return changed;
 }
 
 /**
@@ -244,8 +432,12 @@ async function writeDemotedRecord(
 ): Promise<void> {
   const write = demotedWrite(collection, current);
   if (write.kind === "update") {
-    await registry.updateCollection(write.slug, write.data);
-    logger.info(`Updated existing UI record for '${write.slug}'.`);
+    await registry.updateCollection(write.slug, write.data, write.options);
+    logger.info(
+      current?.source === "ui"
+        ? `Updated existing UI record for '${write.slug}'.`
+        : `Moved the registry record of '${write.slug}' to UI source.`
+    );
     return;
   }
   await registry.registerCollection(write.record);
@@ -253,11 +445,12 @@ async function writeDemotedRecord(
 
 /**
  * What `db:sync --demote <slug> --dry-run` reports: the registry write the real demote makes, from
- * the same record it reads, with the refusals it asks along the way, in its order (a field-group
- * storage migration in flight, then what the registry refuses the write on), and nothing asked,
+ * the same record it reads, with the refusals it asks along the way, in its order (a unique
+ * index it would lose, a field-group storage migration in flight, then what the registry refuses
+ * the write on), and nothing asked,
  * locked or written.
  */
-async function previewDemotion(args: {
+export async function previewDemotion(args: {
   collection: DemotedCollection;
   registry: CollectionRegistryService;
   adapter: DrizzleAdapter;
@@ -267,6 +460,7 @@ async function previewDemotion(args: {
     const current = await args.registry.getCollectionBySlug(
       args.collection.slug
     );
+    assertNoUniqueIndexLost(args.collection, current, args.adapter.dialect);
     await assertNoMigrationInFlight({
       adapter: args.adapter,
       logger: args.logger,
@@ -274,7 +468,7 @@ async function previewDemotion(args: {
     });
     const write = demotedWrite(args.collection, current);
     await assertDemotedWriteAllowed(args.registry, write);
-    const note = droppedOnDemoteNote(args.collection);
+    const note = droppedOnDemoteNote(args.collection, args.adapter.dialect);
     return {
       ...(note.length > 0 ? { notes: [note.join("\n")] } : {}),
       changes: [
@@ -309,7 +503,9 @@ async function previewDemotion(args: {
  * hash of its fields, which the caller adds.
  */
 function demotedOptions(collection: DemotedCollection) {
-  const config = toCodeFirstCollectionConfig(collection);
+  // The app's own: a plugin's collection is never demoted (`demotedCollectionIn`). The record's
+  // owner is the caller's to write, and is not taken from this projection.
+  const config = toCodeFirstCollectionConfig(collection, "code");
   return {
     labels: {
       singular:
@@ -345,21 +541,44 @@ async function askToDemote(slug: string, code: string): Promise<boolean> {
 }
 
 /**
- * The collection `nextly.config.ts` defines under `slug`, which a demote moves, or undefined when it
- * defines none, which a demote refuses. A configuration that cannot be loaded ends the run.
+ * The collection a demote of `slug` moves: the app's own, as `config` defines it. Refused when the
+ * configuration defines none under `slug`, or when a plugin contributes `slug` (by the rule a start
+ * gives a collection its origin by, `pluginCollectionSources`): a plugin registers its collection
+ * again at every start, so it has no hand-over to make, and under the address of a collection the
+ * Schema Builder holds a demote would mark that record as handed over from code.
+ */
+export function demotedCollectionIn(
+  slug: string,
+  config: {
+    collections?: readonly unknown[];
+    plugins?: Parameters<typeof pluginCollectionSources>[0];
+  }
+): DemotedCollection | CliError {
+  const plugin = pluginCollectionSources(config.plugins ?? []).get(slug);
+  if (plugin !== undefined) {
+    return demotePluginCollection(slug, plugin.slice("plugin:".length));
+  }
+  const collections = (config.collections ?? []) as DemotedCollection[];
+  return (
+    collections.find(c => c.slug === slug) ?? demoteCollectionNotFound(slug)
+  );
+}
+
+/**
+ * The collection `nextly.config.ts` defines under `slug`, which a demote moves, or the refusal of
+ * a demote of `slug` (`demotedCollectionIn`). A configuration that cannot be loaded ends the run.
  */
 async function findDemotedCollection(
   slug: string,
   context: CommandContext
-): Promise<DemotedCollection | undefined> {
+): Promise<DemotedCollection | CliError> {
   let config: Awaited<ReturnType<typeof loadNextlyConfig>>["config"];
   try {
     config = (await loadNextlyConfig(context.cwd)).config;
   } catch (err) {
     exitWithError(context.logger, err);
   }
-  const collections = (config.collections ?? []) as DemotedCollection[];
-  return collections.find(c => c.slug === slug);
+  return demotedCollectionIn(slug, config);
 }
 
 /**
@@ -374,11 +593,8 @@ export async function runDemoteDryRun(
 ): Promise<void> {
   const { logger } = context;
   const collection = await findDemotedCollection(slug, context);
-  if (!collection) {
-    reportDryRun(logger, {
-      changes: [],
-      refusals: [demoteCollectionNotFound(slug).what],
-    });
+  if (collection instanceof CliError) {
+    reportDryRun(logger, { changes: [], refusals: [collection.what] });
     return;
   }
   const opened = await openCollectionRegistry(logger, true);
@@ -406,8 +622,8 @@ export async function runDemote(
 
   // 1. Load user config so we can find the target collection.
   const collection = await findDemotedCollection(slug, context);
-  if (!collection) {
-    exitWithError(logger, demoteCollectionNotFound(slug));
+  if (collection instanceof CliError) {
+    exitWithError(logger, collection);
   }
 
   // Its confirmation cannot be asked and `--yes` did not answer it: stop

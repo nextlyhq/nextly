@@ -6,6 +6,7 @@ import type { JSX } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useForm, type Resolver, type SubmitHandler } from "react-hook-form";
 
+import { toast } from "@admin/components/ui";
 import { Form } from "@admin/components/ui/form";
 import { ROUTES } from "@admin/constants/routes";
 import { useEmailProviders } from "@admin/hooks/queries/useEmailProviders";
@@ -34,6 +35,7 @@ import { SendTestDialog } from "./SendTestDialog";
 import { PreviewPane } from "./TemplatePreview";
 import { useDerivedTemplateState } from "./useDerivedTemplateState";
 import { useOwnershipActs, type OwnershipActs } from "./useOwnershipActs";
+import { useSampleEdits } from "./useSampleEdits";
 import { useTemplateVariables } from "./useTemplateVariables";
 import { useVariableInsertion } from "./useVariableInsertion";
 import { VariableChips } from "./VariablesRail";
@@ -45,6 +47,8 @@ import {
   type RevealRequest,
   type SheetPanel,
 } from "./WorkbenchLayout";
+import { LazyWrittenBody } from "./written/LazyWrittenBody";
+import type { InsertVariable } from "./written/WrittenBody";
 
 // ============================================================
 // EmailTemplateForm — the template workbench
@@ -71,6 +75,8 @@ function ContentColumn({
   isLayoutRow,
   inbox,
   editor,
+  writtenInsert,
+  sampleData,
 }: {
   form: FormOf;
   template?: EmailTemplateRecord;
@@ -85,12 +91,21 @@ function ContentColumn({
     React.ComponentProps<typeof BodyEditor>,
     "control" | "isPending" | "readOnly" | "liquid"
   >;
+  /** Where the Variables rail puts a chip in a written email. */
+  writtenInsert: React.MutableRefObject<InsertVariable | null>;
+  /** The test data, or null while the sample JSON is invalid. */
+  sampleData: Record<string, unknown> | null;
 }) {
-  const [subject, preheader, fromOverride] = form.watch([
-    "subject",
-    "preheader",
-    "fromOverride",
-  ]);
+  const [subject, preheader, fromOverride, format, blocks, variables] =
+    form.watch([
+      "subject",
+      "preheader",
+      "fromOverride",
+      "format",
+      "blocks",
+      "variables",
+    ]);
+  const written = format === "written";
   return (
     // The column scrolls, so its cards keep their height (a shrunk card clips
     // its own fields); only the body grows into what is left.
@@ -124,17 +139,39 @@ function ContentColumn({
         />
       </div>
       <div className="flex min-h-105 flex-1 flex-col overflow-hidden rounded-lg border border-border">
-        <BodyEditor
-          control={form.control}
-          isPending={isPending}
-          readOnly={!owns}
-          liquid={!keptOnOldEngine}
-          suppliedNames={suppliedNamesFor(isLayoutRow)}
-          {...editor}
-        />
+        {written && blocks ? (
+          // A written email's body is its blocks, in place of the code editor.
+          <LazyWrittenBody
+            value={blocks}
+            readOnly={!owns || isPending}
+            variables={variables}
+            sampleData={sampleData}
+            insertRef={writtenInsert}
+            onChange={next =>
+              form.setValue("blocks", next, { shouldDirty: true })
+            }
+          />
+        ) : (
+          <BodyEditor
+            control={form.control}
+            isPending={isPending}
+            readOnly={!owns}
+            liquid={!keptOnOldEngine}
+            suppliedNames={suppliedNamesFor(isLayoutRow)}
+            {...editor}
+          />
+        )}
       </div>
     </div>
   );
+}
+
+/** The saved template's id: a template not yet created has none. */
+function savedIdOf(
+  mode: EmailTemplateFormProps["mode"],
+  template: EmailTemplateFormProps["template"]
+): string | undefined {
+  return mode === "edit" ? template?.id : undefined;
 }
 
 export function EmailTemplateForm({
@@ -156,7 +193,6 @@ export function EmailTemplateForm({
   });
   const reveal = (panel: RevealRequest["panel"]) =>
     setRevealRequest(previous => ({ panel, seq: previous.seq + 1 }));
-  const [sampleOverride, setSampleOverride] = useState<string | null>(null);
   const [sendTestOpen, setSendTestOpen] = useState(false);
 
   // The row being edited keeps its kind; layouts are wrappers, not bodies.
@@ -210,6 +246,8 @@ export function EmailTemplateForm({
     layoutId,
     fromOverride,
     replyTo,
+    watchedFormat,
+    watchedBlocks,
   ] = form.watch([
     "htmlContent",
     "plainTextContent",
@@ -222,6 +260,8 @@ export function EmailTemplateForm({
     "layoutId",
     "fromOverride",
     "replyTo",
+    "format",
+    "blocks",
   ]);
 
   useEffect(() => {
@@ -244,15 +284,39 @@ export function EmailTemplateForm({
   );
 
   // Insert a {{variable}} at the editor caret (falls back to append).
-  const insertVariable = useVariableInsertion({
+  const insertCodedVariable = useVariableInsertion({
     form,
     editorTab,
     bodyViewRef,
   });
+  // A written email's variables are chips in its blocks, put where the person
+  // was last typing; the code editor's insertion would go into HTML a written
+  // email doesn't have.
+  const writtenInsert = useRef<InsertVariable | null>(null);
+  const insertVariable = useCallback(
+    (name: string) => {
+      if (form.getValues("format") !== "written") {
+        insertCodedVariable(name);
+        return;
+      }
+      if (!writtenInsert.current?.(name)) {
+        toast.info(
+          "Click into a heading, text, button label or alt text, then add the variable."
+        );
+      }
+    },
+    [form, insertCodedVariable]
+  );
 
+  // The declared variables, none while the form holds none.
+  const declaredVariables = useMemo(() => variables ?? [], [variables]);
+  const sampleEditing = useSampleEdits(
+    declaredVariables,
+    savedIdOf(mode, template)
+  );
   const derived = useDerivedTemplateState({
     variables,
-    sampleOverride,
+    sampleEdits: sampleEditing.sampleEdits,
     subject,
     htmlContent,
     plainTextContent,
@@ -262,6 +326,7 @@ export function EmailTemplateForm({
     kind: currentKind,
     fromOverride,
     templateId: template?.id,
+    written: watchedFormat === "written" ? watchedBlocks : null,
   });
 
   // What the template uses but doesn't declare, and what would show blank.
@@ -270,7 +335,7 @@ export function EmailTemplateForm({
     // From address and Reply-To are always rendered by the Liquid engine,
     // even when the body is kept on the previous one.
     liquidSources: [fromOverride, replyTo],
-    declared: variables ?? [],
+    declared: declaredVariables,
     data: derived.sampleData,
     isLayoutRow,
     liquid: !keptOnOldEngine,
@@ -292,8 +357,8 @@ export function EmailTemplateForm({
   // What the editors complete: the declared variables, and the test data's
   // shape for their properties.
   const completion = useMemo(
-    () => ({ declared: variables ?? [], sample: derived.sampleData }),
-    [variables, derived.sampleData]
+    () => ({ declared: declaredVariables, sample: derived.sampleData }),
+    [declaredVariables, derived.sampleData]
   );
 
   const toggleSheet = (panel: SheetPanel) =>
@@ -364,6 +429,8 @@ export function EmailTemplateForm({
               acts={acts}
               isPending={isPending}
               isLayoutRow={isLayoutRow}
+              writtenInsert={writtenInsert}
+              sampleData={derived.sampleError ? null : derived.sampleData}
               inbox={
                 derived.hasPreview
                   ? {
@@ -380,7 +447,7 @@ export function EmailTemplateForm({
                 completion,
                 chips: (
                   <VariableChips
-                    declared={variables ?? []}
+                    declared={declaredVariables}
                     onInsert={insertVariable}
                   />
                 ),
@@ -401,11 +468,16 @@ export function EmailTemplateForm({
             isLayoutRow ? null : (
               <DataRail
                 sampleText={derived.sampleText}
-                onSampleChange={setSampleOverride}
-                onReset={() => setSampleOverride(null)}
+                sampleData={derived.sampleData}
+                variables={declaredVariables}
+                onFieldChange={sampleEditing.onFieldChange}
+                onJsonChange={sampleEditing.onJsonChange}
+                onReset={sampleEditing.onReset}
                 sampleError={derived.sampleError}
                 check={variableCheck}
                 onDeclare={owns ? declareVariable : undefined}
+                templateId={savedIdOf(mode, template)}
+                onRecord={sampleEditing.onRecord}
               />
             )
           }
@@ -417,7 +489,7 @@ export function EmailTemplateForm({
               isLayoutRow={isLayoutRow}
               providers={providersData?.data ?? []}
               layouts={layouts}
-              declared={variables ?? []}
+              declared={declaredVariables}
               onInsert={insertVariable}
               ownsContent={owns}
               carriesSecret={template?.carriesSecret === true}
@@ -452,6 +524,7 @@ export function EmailTemplateForm({
         <WorkbenchDialogs
           template={template}
           acts={acts}
+          source={derived.previewSource}
           onDiscardEdits={() => form.reset(templateToFormValues(template))}
         />
       ) : null}

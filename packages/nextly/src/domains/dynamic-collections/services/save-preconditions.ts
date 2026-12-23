@@ -93,7 +93,12 @@ export async function refusalsForCollectionSave(args: {
    */
   presentColumns: ReadonlySet<string>;
   /** The entity the table belongs to, and its Drizzle handle: asks the required-column count. */
-  requiredColumns?: { db: unknown; entity: RequiredColumnEntity };
+  requiredColumns?: {
+    db: unknown;
+    entity: RequiredColumnEntity;
+    /** Whether the collection kept, and keeps, Draft/Published; see `requiredColumnSaveRefusals`. */
+    keepsDrafts?: { before: boolean; after: boolean };
+  };
   /**
    * Ask only whether a column the save makes unique holds values that repeat. The push road's
    * apply narrows other columns and fills required ones by its own preconditions, and asks this

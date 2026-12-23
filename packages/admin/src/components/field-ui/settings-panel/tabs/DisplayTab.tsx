@@ -11,7 +11,11 @@ import type { FieldSurface } from "nextly/field-catalog";
 import type { JSX, ReactNode } from "react";
 
 import type { BuilderField } from "@admin/components/features/schema-builder/types";
-import { isSurfaceBuiltInType } from "@admin/lib/builder/field-type-label";
+
+import { hasPlaceholder } from "../placeholder-types";
+import { NEUTRAL_FIELD_SETTINGS_WORDS } from "../types";
+
+import { DRAWER_CONTROL } from "./drawer-control";
 
 type Props = {
   /** The surface the panel is on, which decides who owns a type's id. */
@@ -21,39 +25,11 @@ type Props = {
   onChange: (next: BuilderField) => void;
   /** Whether "Read only" and "Hidden" are offered; the surface decides. */
   switches?: boolean;
+  /** Where a hidden field is not shown, in the surface's words. */
+  hiddenHelp?: string;
   /** The type's and the surface's own display settings. */
   children?: ReactNode;
 };
-
-/**
- * The types whose input shows a placeholder. A dropdown's placeholder is one
- * of its own settings, beside its options, so it is not listed here.
- */
-const TYPES_WITH_PLACEHOLDER = new Set([
-  "text",
-  "textarea",
-  "richText",
-  "email",
-  "password",
-  "number",
-  "code",
-]);
-
-/**
- * The text-like inputs some surfaces build in (forms and user fields). They
- * show a placeholder only where the surface builds them in: elsewhere the same
- * id is a plugin's, whose own settings decide what it has.
- */
-const SURFACE_TYPES_WITH_PLACEHOLDER = new Set(["url", "phone"]);
-
-/** Whether the field's input on this surface shows a placeholder. */
-function hasPlaceholder(surface: FieldSurface, type: string): boolean {
-  if (TYPES_WITH_PLACEHOLDER.has(type)) return true;
-  return (
-    SURFACE_TYPES_WITH_PLACEHOLDER.has(type) &&
-    isSurfaceBuiltInType(surface, type)
-  );
-}
 
 export function DisplayTab({
   surface,
@@ -61,6 +37,7 @@ export function DisplayTab({
   readOnly = false,
   onChange,
   switches = true,
+  hiddenHelp = NEUTRAL_FIELD_SETTINGS_WORDS.hiddenHelp,
   children,
 }: Props): JSX.Element {
   const a = field.admin ?? {};
@@ -74,6 +51,7 @@ export function DisplayTab({
           <Label htmlFor="field-placeholder">Placeholder</Label>
           <Input
             id="field-placeholder"
+            className={DRAWER_CONTROL}
             value={a.placeholder ?? ""}
             disabled={readOnly}
             onChange={e => setA({ placeholder: e.target.value })}
@@ -94,7 +72,7 @@ export function DisplayTab({
           <SwitchRow
             ariaLabel="Hidden"
             label="Hidden"
-            help="Not shown in the record editor."
+            help={hiddenHelp}
             checked={a.hidden === true}
             disabled={readOnly}
             onChange={v => setA({ hidden: v })}

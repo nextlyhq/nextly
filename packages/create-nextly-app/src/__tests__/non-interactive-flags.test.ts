@@ -4,7 +4,7 @@
  * real program runs in-process against a temporary folder, with fake package
  * managers on PATH (see scaffold-harness).
  */
-import { mkdir, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,6 +21,7 @@ import {
   captureConsole,
   installFakeManagers,
   makeWorkdir,
+  removeWorkdir,
   printed,
   runCli,
 } from "./scaffold-harness";
@@ -31,6 +32,17 @@ vi.mock("@clack/prompts", async () =>
 vi.mock("@nextlyhq/telemetry", async () =>
   (await import("./clack-recorder")).telemetry()
 );
+// These runs are about other things than the connection: the server they
+// name is not there, so the test before writing answers "connected". What it
+// does with a real or an unreachable server is connection-test*.test.ts's.
+vi.mock("../connection-test", async importOriginal => ({
+  ...(await importOriginal<typeof import("../connection-test")>()),
+  testConnection: async () => ({
+    ok: true,
+    server: "PostgreSQL 17.2",
+    database: "app",
+  }),
+}));
 
 let dir: string;
 let fakes: FakeRun;
@@ -38,13 +50,16 @@ let fakes: FakeRun;
 beforeEach(async () => {
   ui.reset();
   captureConsole();
-  dir = await makeWorkdir("nextly-noninteractive-");
+  // A child process reports its folder with links resolved, and macOS's
+  // temporary folder sits behind one (/var is /private/var), so the folder
+  // is resolved here for the fake managers' recorded cwd to compare equal.
+  dir = await realpath(await makeWorkdir("nextly-noninteractive-"));
   fakes = await installFakeManagers(dir);
 });
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  await rm(dir, { recursive: true, force: true });
+  await removeWorkdir(dir);
 });
 
 const allOutput = () => [...ui.out, ...printed].join("\n");
@@ -52,6 +67,9 @@ const allOutput = () => [...ui.out, ...printed].join("\n");
 describe("create-nextly-app without a terminal", () => {
   it("stdin closed and no flags: nothing written, the flag named", async () => {
     vi.stubEnv("npm_config_user_agent", USER_AGENTS.pnpm);
+    // A DATABASE_URL on the machine running the tests would answer for a
+    // missing --database-url.
+    vi.stubEnv("DATABASE_URL", "");
     const work = path.join(dir, "work");
     await mkdir(work);
 
@@ -65,13 +83,16 @@ describe("create-nextly-app without a terminal", () => {
     expect(said).toContain("no terminal");
     for (const flag of [
       "a project folder",
-      "--template",
-      "--approach",
-      "--database <",
+      "--start <website|blank|plugin>",
+      "--db <sqlite|postgres|mysql>",
       "--database-url",
-      "--no-skills",
+      "--agents <claude-code,cursor,codex|none>",
     ]) {
       expect(said).toContain(flag);
+    }
+    // The schema approach is no longer asked, and the old names not taught.
+    for (const retired of ["--approach", "--template", "--no-skills"]) {
+      expect(said).not.toContain(retired);
     }
   });
 
@@ -88,8 +109,42 @@ describe("create-nextly-app without a terminal", () => {
     expect(await readdir(work)).toEqual([]);
     const said = allOutput();
     expect(said).toContain("--database-url");
-    expect(said).not.toContain("--template <");
-    expect(said).not.toContain("--database <");
+    expect(said).not.toContain("--start <");
+    expect(said).not.toContain("--db <");
+  });
+
+  it("names only what is missing, given in the new spellings", async () => {
+    const work = path.join(dir, "work");
+    await mkdir(work);
+
+    const code = await runCli(
+      ["my-app", "--start", "blank", "--db", "mysql", "--agents", "none"],
+      { cwd: work }
+    );
+
+    expect(code).toBe(1);
+    expect(await readdir(work)).toEqual([]);
+    const said = allOutput();
+    expect(said).toContain("--database-url");
+    expect(said).not.toContain("--agents <");
+  });
+
+  it("a preset answers everything it holds, and its defaults the rest", async () => {
+    const work = path.join(dir, "work");
+    await mkdir(work);
+    await writeFile(
+      path.join(work, "team.json"),
+      JSON.stringify({ version: 1, answers: { start: "blank" } })
+    );
+
+    const code = await runCli(
+      ["my-app", "--preset", "./team.json", "--dry-run"],
+      { cwd: work }
+    );
+
+    expect(allOutput()).not.toContain("these answers were not given");
+    expect(code).toBe(0);
+    expect(await readdir(work)).toEqual(["team.json"]);
   });
 
   it("a folder that already holds files is refused, even with --yes", async () => {
@@ -159,7 +214,7 @@ describe("create-nextly-app without a terminal", () => {
     const manifest = JSON.stringify({
       name: "app",
       dependencies: {
-        next: "^16.4.1",
+        next: "^16.5.1",
         react: "^19.3.0",
         "react-dom": "^19.3.0",
       },
@@ -191,7 +246,7 @@ describe("create-nextly-app without a terminal", () => {
       name: "app",
       packageManager: "yarn@4.9.2",
       dependencies: {
-        next: "^16.4.1",
+        next: "^16.5.1",
         react: "^19.3.0",
         "react-dom": "^19.3.0",
       },
@@ -225,7 +280,7 @@ describe("create-nextly-app without a terminal", () => {
       JSON.stringify({
         name: "app",
         dependencies: {
-          next: "^16.4.1",
+          next: "^16.5.1",
           react: "^19.3.0",
           "react-dom": "^19.3.0",
         },
@@ -294,7 +349,7 @@ describe("create-nextly-app without a terminal", () => {
       JSON.stringify({
         name: "app",
         dependencies: {
-          next: "^16.4.1",
+          next: "^16.5.1",
           react: "^19.3.0",
           "react-dom": "^19.3.0",
         },
@@ -321,7 +376,7 @@ describe("create-nextly-app without a terminal", () => {
       name: "app",
       packageManager: "pnpm@10.18.0",
       dependencies: {
-        next: "^16.4.1",
+        next: "^16.5.1",
         react: "^19.3.0",
         "react-dom": "^19.3.0",
       },

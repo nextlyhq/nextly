@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/admin-css",
-  "version": "0.0.2-alpha.78",
+  "version": "0.0.2-alpha.105",
   "description": "Build tooling to scope and compile Nextly admin CSS (shared by the admin build and third-party plugins).",
   "license": "MIT",
   "repository": {
@@ -27,14 +27,14 @@
     "test": "vitest run"
   },
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "dependencies": {
-    "@tailwindcss/cli": "^4.3.2"
+    "@tailwindcss/cli": "^4.3.5"
   },
   "devDependencies": {
-    "tailwindcss": "^4.3.2",
-    "vitest": "^5.0.5"
+    "tailwindcss": "^4.3.5",
+    "vitest": "^5.1.2"
   },
   "publishConfig": {
     "access": "public",

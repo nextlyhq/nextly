@@ -51,8 +51,22 @@ export interface DryRunPlan {
   /** Why the real run would refuse, each as the real run would say it. */
   refusals?: readonly string[];
   /** What the dry run cannot show, such as a plugin hook it does not run. */
-  notes?: readonly string[];
+  notes?: readonly string[] /**
+   * What a command that moves content lists of it, beyond the changes: what will move, what
+   * conflicts and how the real run settles it, and what an editor should check afterwards.
+   */;
+  report?: {
+    move: readonly string[];
+    conflicts: readonly string[];
+    check: readonly string[];
+  };
 }
+
+/**
+ * The line every dry run ends its report with; a dry run built from the operation list starts with
+ * it. A command that offers a dry run may begin with it (`render/project-first-line.ts`).
+ */
+export const DRY_RUN_DONE = "Dry run: nothing was changed.";
 
 /** The lines a dry run prints for `plan`, the last saying nothing changed. */
 export function dryRunLines(plan: DryRunPlan): string[] {
@@ -62,11 +76,25 @@ export function dryRunLines(plan: DryRunPlan): string[] {
   if (lines.length === 0 && (plan.refusals ?? []).length === 0) {
     lines.push("Nothing would change.");
   }
+  // Each list under its heading, every item on its own line, an empty one said to be empty.
+  if (plan.report) {
+    const sections = [
+      ["Would move:", plan.report.move],
+      ["Conflicts, and how a real run settles them:", plan.report.conflicts],
+      ["An editor should check:", plan.report.check],
+    ] as const;
+    for (const [heading, items] of sections) {
+      lines.push(heading);
+      lines.push(
+        ...(items.length > 0 ? items.map(item => `  - ${item}`) : ["  (none)"])
+      );
+    }
+  }
   for (const reason of plan.refusals ?? []) {
     lines.push(`A real run would refuse: ${reason}`);
   }
   lines.push(...(plan.notes ?? []));
-  lines.push("Dry run: nothing was changed.");
+  lines.push(DRY_RUN_DONE);
   return lines;
 }
 

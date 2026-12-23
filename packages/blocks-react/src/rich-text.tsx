@@ -1,5 +1,6 @@
 import {
   codeTokenClass,
+  isFollowedLink,
   isRichTextNode,
   isRichTextValue,
   type RichTextNode,
@@ -425,7 +426,12 @@ function LinkView({
   // wrapper the parser was going to take apart anyway — and taking it apart is
   // not a tidy failure: it leaves a second, empty anchor in the middle of the
   // row, which is focusable and announced with no name.
-  if (href === undefined || holdsInteractive(node.children))
+  // An address the author unlinked in the editor is its words alone too.
+  if (
+    href === undefined ||
+    !isFollowedLink(node) ||
+    holdsInteractive(node.children)
+  )
     return <>{children(draw.parts(node).inside, draw)}</>;
 
   // Only `_blank` is honoured. It is the one target the editor writes, and it
@@ -460,6 +466,21 @@ function TableCellView({
  * lookup makes "which types does this renderer know" answerable by reading one
  * list, where a chain of `if`s hides it in control flow.
  */
+
+/** The class of a table's scroll region, and the key its rule is written once by. */
+const TABLE_REGION_CLASS = "nextly-rich-text-table";
+const TABLE_REGION_STYLE_KEY = "nextly-rich-text-table";
+
+/**
+ * What a table's scroll region is called to a screen reader. A rich-text
+ * table holds no caption to name it by, so every one is called this; one
+ * constant, so a translation has one place to change.
+ */
+const TABLE_REGION_NAME = "Table";
+
+/** The region scrolls a wide table sideways, and shows a visible focus ring. */
+const TABLE_REGION_CSS = `.${TABLE_REGION_CLASS}{overflow-x:auto;max-width:100%}.${TABLE_REGION_CLASS}:focus-visible{outline:2px solid currentColor;outline-offset:2px}`;
+
 const NODE_VIEWS: Readonly<
   Record<string, (node: RichTextNode, draw: DrawSettings) => ReactNode>
 > = {
@@ -503,10 +524,29 @@ const NODE_VIEWS: Readonly<
   ),
   // `tbody` rather than bare rows: a browser inserts one anyway, and a React
   // tree that omits it does not match the DOM that results.
+  //
+  // Inside a scroll region: a table wider than a narrow screen scrolls
+  // sideways within it rather than widening the page, and a keyboard user can
+  // scroll only what takes focus (Safari moves none into a scroll box of its
+  // own accord), so the region is focusable, always, and named as the
+  // landmark a focusable region is. The rule that scrolls it and shows its
+  // focus is one for every table, written once a page.
   table: (node, draw) => (
-    <table>
-      <tbody>{children(draw.parts(node).inside, draw)}</tbody>
-    </table>
+    <>
+      <style href={TABLE_REGION_STYLE_KEY} precedence="default">
+        {TABLE_REGION_CSS}
+      </style>
+      <div
+        className={TABLE_REGION_CLASS}
+        role="region"
+        tabIndex={0}
+        aria-label={TABLE_REGION_NAME}
+      >
+        <table>
+          <tbody>{children(draw.parts(node).inside, draw)}</tbody>
+        </table>
+      </div>
+    </>
   ),
   tablecell: (node, draw) => <TableCellView node={node} draw={draw} />,
   "code-highlight": node => <CodeTokenView node={node} />,
@@ -576,7 +616,21 @@ function RichTextNodeView({
     // {@link PhrasingOnly} instead of by this table.
     const Element =
       declared === "p" && holdsBlockContent(node.children) ? "div" : declared;
-    return <Element>{children(draw.parts(node).inside, draw)}</Element>;
+    // An item that only holds a nested list is where the editor keeps that
+    // list, not an item of its own: its marker would sit beside the nested
+    // list's first one. The editor draws it with none, and so does the page.
+    const holdsOnlyAList =
+      node.type === "listitem" &&
+      kidsOf(node).length > 0 &&
+      // Guarded as every child is: stored JSON can hold a null here.
+      kidsOf(node).every(kid => isRichTextNode(kid) && kid.type === "list");
+    return (
+      <Element
+        {...(holdsOnlyAList ? { style: { listStyleType: "none" } } : {})}
+      >
+        {children(draw.parts(node).inside, draw)}
+      </Element>
+    );
   }
 
   if (Object.hasOwn(NODE_VIEWS, node.type)) {
@@ -585,7 +639,12 @@ function RichTextNodeView({
   }
 
   if (typeof node.text === "string")
-    return formatted(node.text, node.format, node.style);
+    return formatted(
+      node.text,
+      node.format,
+      node.style,
+      draw.host?.tokenPrefix
+    );
 
   // Unknown node: keep the words, lose the wrapper. See the module docblock.
   return <>{children(draw.parts(node).inside, draw)}</>;
@@ -595,7 +654,8 @@ export interface RichTextProps {
   /** The stored value. Anything that is not rich text renders nothing. */
   value: unknown;
   /**
-   * Site-operator decisions the media inside this value enforces.
+   * Site-operator decisions the media inside this value enforces, and the
+   * prefix its words' site colours are written under.
    *
    * Passed as a PROP rather than read from a React context, because this entry
    * renders on the server: a context would make every page drawing rich text a
@@ -691,13 +751,19 @@ function anchorsByNode(
  */
 export function RichTextParagraphContent({
   value,
+  hostPolicy,
 }: {
   /** A one-paragraph value, as `toOneParagraph` answers it. */
   value: unknown;
+  /**
+   * The policy the block was handed, for the prefix its words' site colours
+   * are written under. A paragraph draws no media, so nothing else is read.
+   */
+  hostPolicy?: BlockHostPolicy | undefined;
 }): ReactNode {
   if (!isRichTextValue(value)) return null;
   const first = value.root.children[0];
   if (!isRichTextNode(first) || first.type !== "paragraph") return null;
-  const draw: DrawSettings = { host: undefined, parts: partsReader() };
+  const draw: DrawSettings = { host: hostPolicy, parts: partsReader() };
   return <>{children(draw.parts(first).inside, draw)}</>;
 }

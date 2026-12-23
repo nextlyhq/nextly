@@ -16,11 +16,17 @@ import {
   setCancelEndsRun,
   setNonInteractive,
 } from "../domains/schema/migrate/can-prompt";
+import { CORE_OPERATIONS } from "../operations/core";
+import type { OperationDefinition } from "../operations/definition";
 import { getCoreVersion } from "../plugins/core-version";
 
 import { registerAddCommand } from "./commands/add.command";
+import { registerAISetupCommand } from "./commands/ai-setup.command";
+import { registerAIStatusCommand } from "./commands/ai-status.command";
+import { registerAICommand } from "./commands/ai-test.command";
 import { registerBuildCommand } from "./commands/build.command";
 import { registerClearPlaintextPasswordsCommand } from "./commands/clear-plaintext-passwords.command";
+import { registerCodemodsCommand } from "./commands/codemods.command";
 import { registerCreateAdminCommand } from "./commands/create-admin.command";
 // What: import the renamed one-shot sync command.
 import { registerDbSyncCommand } from "./commands/db-sync.command";
@@ -31,6 +37,7 @@ import { registerGenerateWidgetCommand } from "./commands/generate-widget.comman
 import { registerI18nConvertZonedDatesCommand } from "./commands/i18n-convert-zoned-dates.command";
 import { registerI18nRestoreCommand } from "./commands/i18n-restore.command";
 import { registerInitCommand } from "./commands/init.command";
+import { registerLoginCommands } from "./commands/login.command";
 import { createMediaCommand } from "./commands/media.command";
 import { registerMigrateBaselineCommand } from "./commands/migrate-baseline.command";
 import { registerMigrateCheckCommand } from "./commands/migrate-check.command";
@@ -49,13 +56,21 @@ import { registerPluginsCommand } from "./commands/plugins.command";
 import { registerPruneCommand } from "./commands/prune.command";
 import { registerRepairColumnsCommand } from "./commands/repair-columns.command";
 import { registerSetupTokenCommand } from "./commands/setup-token.command";
-import { registerTelemetryCommand } from "./commands/telemetry.command";
+import { registerTrashCommand } from "./commands/trash.command";
 import { registerUpgradeCommand } from "./commands/upgrade.command";
+import { createUsersCommand } from "./commands/users-create.command";
 import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command";
+import { registerWhoamiCommand } from "./commands/whoami.command";
 import { registerWorkflowStrandedCommands } from "./commands/workflow-stranded.command";
 import { createContext, type CommandContext } from "./context";
 import { CLI_MODES, setModeLineWriter } from "./environment";
 import { addExitCodesHelp } from "./exit-codes";
+import { declareFirstLine, ownLine } from "./first-line";
+import { printFirstLine } from "./first-line-print";
+import { beginLocalOwnerRun } from "./local-owner/setup-only";
+import { addOperationCommands } from "./render/build";
+import { outputModeOf } from "./render/output-mode";
+import { agentDetectedIn, jsonHintFor, promptsOff } from "./render/terminal";
 import { refuseHelpForUnknownCommands } from "./unknown-command-help";
 
 export {
@@ -100,18 +115,18 @@ export interface ProgramOptions {
    * `--version`, an unknown command) reads none.
    */
   beforeAction?: (program: Command) => void | Promise<void>;
-}
-
-/**
- * Whether `command` is `nextly telemetry` or one of its subcommands. A hook
- * installed on the program is handed the program itself as its first
- * argument, so the command that runs is the second, `actionCommand`.
- */
-function isTelemetryCommand(command: Command): boolean {
-  for (let at: Command | null = command; at !== null; at = at.parent) {
-    if (at.name() === "telemetry") return true;
-  }
-  return false;
+  /**
+   * The operations the program builds commands from: core's list unless given. Only a test
+   * gives another, to run a listed operation end to end while core's list is empty.
+   */
+  operations?: readonly OperationDefinition[];
+  /**
+   * Runs once a command's action is about to run, after its first line and
+   * the run's defaults, with the program and that command: the entry point
+   * opens the run's usage data here, so it is decided with the environment
+   * files read and before the command's own work is loaded.
+   */
+  onAction?: (program: Command, actionCommand: Command) => Promise<void>;
 }
 
 /**
@@ -173,6 +188,14 @@ ${pc.bold("Documentation:")}
 
   // Register all commands
   registerCommands(program);
+  // Then a command for each operation on the list, run through the one run path as the person
+  // the command line acts as. The runner loads only when a built command runs.
+  const operations = options.operations ?? CORE_OPERATIONS;
+  addOperationCommands(program, operations, () =>
+    import("../operations/run/cli").then(runner =>
+      runner.operationCommandRunner(operations)
+    )
+  );
   // Then end the program's help and every command's with what its exit
   // status means: last, so the block follows any help text added before it.
   addExitCodesHelp(program);
@@ -180,56 +203,62 @@ ${pc.bold("Documentation:")}
   // with the parent's help: once every command is attached, so all are.
   refuseHelpForUnknownCommands(program);
 
-  // Telemetry preAction/postAction hooks. We capture command_started before
-  // the action runs and command_completed after it returns. The telemetry
-  // sub-command itself manages its own init/shutdown so we skip it here.
-  let commandStartedAt: number | null = null;
-  let currentCommand = "";
-
   program.hook("preAction", async (thisCommand, actionCommand) => {
     // First, before anything a command loads: only an action reaches this
     // hook, so `--help`, `--version` and an unknown command never run it.
     await options.beforeAction?.(thisCommand);
-    // The run's `--non-interactive`, for every prompt the command may reach.
-    setNonInteractive(
-      thisCommand.opts<{ nonInteractive?: boolean }>().nonInteractive === true
-    );
     // A cancel at any prompt a command reaches ends the run with exit 130.
     setCancelEndsRun(true);
-    // The mode line goes to stderr, so a command's `--json` output stays one
+    // The line naming the database goes to stderr, so a command's `--json` output stays one
     // document, and `--quiet` keeps it to errors only.
     setModeLineWriter(
       thisCommand.opts<{ quiet?: boolean }>().quiet
         ? undefined
         : line => process.stderr.write(`${line}\n`)
     );
-    currentCommand = thisCommand.name();
-    // A telemetry command handles its own init, and its dry run must open no
-    // consent store at all.
-    if (isTelemetryCommand(actionCommand)) return;
-    commandStartedAt = Date.now();
-    // Loaded here, with the command, so declaring the program loads none of it.
-    const telemetry = await import("@nextlyhq/telemetry");
-    await telemetry.init({ cliName: "nextly", cliVersion: CLI_VERSION });
-    const flagsCount = Object.keys(thisCommand.opts()).length;
-    telemetry.capture("command_started", {
-      command: currentCommand,
-      flags_count: flagsCount,
-    });
-  });
-
-  program.hook("postAction", async (_thisCommand, actionCommand) => {
-    if (isTelemetryCommand(actionCommand)) return;
-    if (commandStartedAt === null) return;
-    const telemetry = await import("@nextlyhq/telemetry");
-    telemetry.capture("command_completed", {
-      command: currentCommand,
-      duration_ms: Date.now() - commandStartedAt,
-    });
-    await telemetry.shutdown();
+    // The command's first line, before any of its code is imported: loading it takes
+    // seconds, and the run should say at once what it is doing.
+    printFirstLine(actionCommand);
+    await applyRunDefaults(thisCommand, actionCommand);
+    // Which command runs, so that one needing a person meets the local owner rule at its first
+    // connection to a database on this machine, and setup work never does.
+    beginLocalOwnerRun(
+      actionCommand,
+      thisCommand.opts<{ verbose?: boolean; color?: boolean }>()
+    );
+    await options.onAction?.(thisCommand, actionCommand);
   });
 
   return program;
+}
+
+/**
+ * The defaults a run's caller decides: no prompt for `--non-interactive` or for a detected coding
+ * agent, which has no one at the keyboard even at a terminal; and for an agent running a command
+ * that takes `--json` as text, one line on standard error saying so. Detection chooses only these
+ * (`render/terminal.ts`): the output stays text until `--json` or `NEXTLY_OUTPUT=json` asks for
+ * JSON, and nothing a run may do changes with it.
+ */
+async function applyRunDefaults(
+  program: Command,
+  actionCommand: Command
+): Promise<void> {
+  const globals = program.opts<{ nonInteractive?: boolean; quiet?: boolean }>();
+  const agentDetected = await agentDetectedIn(process.env);
+  setNonInteractive(
+    promptsOff({
+      nonInteractive: globals.nonInteractive === true,
+      agentDetected,
+    })
+  );
+  const hint = jsonHintFor({
+    mode: outputModeOf(actionCommand.opts<{ json?: boolean }>(), process.env),
+    conditions: { agentDetected },
+    takesJson: actionCommand.options.some(option => option.long === "--json"),
+  });
+  if (hint !== undefined && globals.quiet !== true) {
+    process.stderr.write(`${hint}\n`);
+  }
 }
 
 // ============================================================================
@@ -273,6 +302,11 @@ function registerCommands(program: Command): void {
   registerRepairColumnsCommand(program, createContext); // report columns whose type or nullability differs from their field
   registerWebhooksPruneCommand(program); // manual webhook-queue retention pass
   registerEventsCommand(program); // report and abandon plugins' durable event deliveries
+  registerTrashCommand(program); // list, restore and empty deleted entries (experimental)
+  // Tests the site's AI keys as the local owner (experimental).
+  registerAICommand(program);
+  registerAISetupCommand(program);
+  registerAIStatusCommand(program);
   // Lists and moves documents in a workflow stage that no longer exists.
   registerWorkflowStrandedCommands(program);
   registerSetupTokenCommand(program, createContext); // replace or generate the production setup token
@@ -286,15 +320,26 @@ function registerCommands(program: Command): void {
   // Plan B — one-shot bookkeeping consolidation.
   registerUpgradeCommand(program);
 
+  // Reports the code in a project that a change in Nextly affects, changing
+  // no file (experimental).
+  registerCodemodsCommand(program);
+
   // Permissions commands
   attachCommand(program, createPermissionsCleanupCommand());
   attachCommand(program, createMediaCommand());
+  // `users create --role admin` and its alias `users create-admin`: the first
+  // administrator from the terminal, as `users:create-admin` makes it (experimental).
+  attachCommand(program, createUsersCommand(createContext));
 
-  // Plugin introspection (D48) — `nextly plugins list` / `info`.
+  // `nextly plugins add`, `update`, `install` and `uninstall`; `list`, `info` and `search` are
+  // built from the operation list under the same group.
   registerPluginsCommand(program);
 
-  // Telemetry sub-command (status/enable/disable/reset)
-  registerTelemetryCommand(program);
+  // Who the command line acts as on this project's database, and choosing them (experimental).
+  registerWhoamiCommand(program);
+
+  // Signing this command line in to a live site, and out (experimental).
+  registerLoginCommands(program);
 }
 
 /**
@@ -352,15 +397,18 @@ function notImplemented(commandName: string, context: CommandContext): void {
 // registerGenerateTypesCommand is imported from ./commands/generate-types.js
 
 function registerGenerateSchemaCommand(program: Command): void {
-  program
-    .command("generate:schema")
-    .description("Generate Drizzle ORM schema files from collections")
-    .option("-o, --output <path>", "Output directory path")
-    .action((_cmdOptions: Record<string, unknown>, cmd: Command) => {
-      const globalOpts = cmd.optsWithGlobals();
-      const context = createContext(globalOpts);
-      notImplemented("generate:schema", context);
-    });
+  declareFirstLine(
+    program
+      .command("generate:schema")
+      .description("Generate Drizzle ORM schema files from collections")
+      .option("-o, --output <path>", "Output directory path")
+      .action((_cmdOptions: Record<string, unknown>, cmd: Command) => {
+        const globalOpts = cmd.optsWithGlobals();
+        const context = createContext(globalOpts);
+        notImplemented("generate:schema", context);
+      }),
+    ownLine(/^⚠ Command 'generate:schema' is not yet implemented\./)
+  );
 }
 
 // ============================================================================

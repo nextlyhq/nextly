@@ -92,7 +92,7 @@ interface TemplateOwners {
 }
 
 async function boot(
-  dialect: Parameters<typeof createTestNextly>[0]["dialect"]
+  dialect: NonNullable<Parameters<typeof createTestNextly>[0]>["dialect"]
 ) {
   const fb = formBuilder();
   current = await createTestNextly({

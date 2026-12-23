@@ -75,6 +75,15 @@ import { BUILDER_CHROME_CLASS, CANVAS_ROOT_CLASS } from "../shell-state";
 export const EMPTY_CONTAINER_SELECTOR: string = `.${BUILDER_CHROME_CLASS} .${CANVAS_ROOT_CLASS} [${SLOTS_ATTRIBUTE}]:empty`;
 
 /**
+ * The least width the editor gives an empty container, in the page's own
+ * units: room for its dashed outline and the "＋ Add a block" control drawn
+ * over it (the control's words shorten to fit, the "+" stays whole). Applied
+ * by the frame's sheet as `min(100%, …)`, so it is never wider than what holds
+ * the container, and only in the editor.
+ */
+export const EMPTY_CONTAINER_MIN_WIDTH = "7.5rem";
+
+/**
  * An open disclosure whose slot holds nothing: a Question emptied of its
  * answer. Its root renders a `<summary>` beside the slot, so it is never
  * `:empty` and {@link EMPTY_CONTAINER_SELECTOR} cannot match it; this matches

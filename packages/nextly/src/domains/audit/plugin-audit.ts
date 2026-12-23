@@ -25,14 +25,8 @@ import { getNextlyLogger } from "../../observability/logger";
 import { principalRefOf } from "../../plugins/principals/ref";
 import { getPrincipalKind } from "../../plugins/principals/registry";
 import type { PrincipalRef } from "../../plugins/principals/types";
-import { resolutionError } from "../../plugins/resolution-error";
-import { AUDIT_KIND_LENGTH } from "../../schemas/audit/widths";
 
-/** What a plugin says it will write. */
-export interface PluginAuditKind {
-  kind: string;
-  metadataKeys?: string[];
-}
+import { reportDroppedFacts } from "./activity-types";
 
 /** One audit event a plugin asks to record. */
 export interface PluginAuditEvent {
@@ -51,19 +45,6 @@ export interface PluginAuditEvent {
 const MAX_VALUE_LENGTH = 256;
 
 /**
- * The longest kind the trail's own column can hold: the width the column's
- * declarations are written with, rather than a number restated beside them.
- *
- * Postgres and MySQL declare `kind` as a bounded varchar; SQLite declares
- * text, which holds anything, so the bounded declaration is the one that
- * decides. A kind longer than it is a declaration whose every write fails at
- * the column — and audit writes are fail-safe by design, so the failure is a
- * log line nobody reads and the security event the plugin promised to record
- * simply never exists.
- */
-const KIND_COLUMN_MAX = AUDIT_KIND_LENGTH;
-
-/**
  * Whether a metadata value is one the row can actually hold.
  *
  * The contribution contract says string, number or boolean, and everything
@@ -75,89 +56,6 @@ const KIND_COLUMN_MAX = AUDIT_KIND_LENGTH;
 function isStorableValue(value: unknown): value is string | number | boolean {
   if (typeof value === "string" || typeof value === "boolean") return true;
   return typeof value === "number" && Number.isFinite(value);
-}
-
-/** The whole shape a plugin's kind must have, under its own prefix. */
-function kindShape(pluginSlug: string): RegExp {
-  // The slug is `[a-z0-9-]` by construction; escaped anyway, so a change to
-  // how slugs are made cannot turn one into a pattern.
-  const prefix = pluginSlug.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return new RegExp(`^${prefix}\\.[a-z0-9][a-z0-9._-]*$`);
-}
-
-/**
- * Every kind a plugin may write, and the keys each kind may carry.
- *
- * A kind must start with the plugin's own prefix, so one plugin cannot write
- * rows that read as another's — or as core's.
- *
- * A mis-prefixed kind is REFUSED, not dropped. Dropping it let the application
- * boot with `ctx.audit` present and the declaration apparently accepted, while
- * every write of that kind was discarded at runtime behind a warning nobody
- * reads — so the operator has no trail for exactly the security event the
- * manifest said would be recorded, and nothing before the incident says so. A
- * misspelled prefix is a configuration error like an incompatible version, and
- * it is only observable here. Same treatment, and the same reason, as a hook
- * point declared outside its plugin's prefix.
- */
-export function collectPluginAuditKinds(
-  pluginSlug: string,
-  declared: readonly PluginAuditKind[],
-  pluginName: string = pluginSlug
-): Map<string, Set<string>> {
-  const kinds = new Map<string, Set<string>>();
-  for (const entry of declared) {
-    if (!entry.kind.startsWith(`${pluginSlug}.`)) {
-      throw resolutionError(
-        "plugin-audit-kind-outside-prefix",
-        `Plugin "${pluginName}" declares the audit kind "${entry.kind}", which must start with "${pluginSlug}.".`,
-        {
-          plugin: pluginName,
-          auditKind: entry.kind,
-          expectedPrefix: pluginSlug,
-        }
-      );
-    }
-    // The name after the prefix is held to one plain shape. A prefix check
-    // alone accepted `acme-auth.\nFAKE login-succeeded`, which renders in a
-    // log or an audit view as a second, forged line; nothing a kind names
-    // needs more than lowercase letters, digits, `.`, `_` and `-`.
-    if (!kindShape(pluginSlug).test(entry.kind)) {
-      throw resolutionError(
-        "plugin-audit-kind-invalid",
-        `Plugin "${pluginName}" declares the audit kind ${JSON.stringify(entry.kind)}; after "${pluginSlug}." a kind may use only lowercase letters, digits, ".", "_" and "-", starting with a letter or digit.`,
-        { plugin: pluginName, auditKind: entry.kind }
-      );
-    }
-    // A kind the column cannot hold is refused here, at the same place the
-    // prefix is, and for the same reason: this is the only point where the
-    // declaration is observable before it silently stops recording.
-    if (entry.kind.length > KIND_COLUMN_MAX) {
-      throw resolutionError(
-        "plugin-audit-kind-too-long",
-        `Plugin "${pluginName}" declares the audit kind "${entry.kind}", which is longer than the ${KIND_COLUMN_MAX} characters the audit trail's kind column holds.`,
-        {
-          plugin: pluginName,
-          auditKind: entry.kind,
-          maxLength: KIND_COLUMN_MAX,
-        }
-      );
-    }
-    // A kind declared TWICE is refused beside the other declarations, because
-    // keeping the last entry silently replaced the first one's allowlist: a
-    // metadata key only the first entry declared was dropped from every row,
-    // and the manifest promised a trail it did not keep. Which entry wins is
-    // not something an operator should have to know.
-    if (kinds.has(entry.kind)) {
-      throw resolutionError(
-        "plugin-audit-kind-declared-twice",
-        `Plugin "${pluginName}" declares the audit kind "${entry.kind}" more than once; declare it once with the full list of metadata keys.`,
-        { plugin: pluginName, auditKind: entry.kind }
-      );
-    }
-    kinds.set(entry.kind, new Set(entry.metadataKeys ?? []));
-  }
-  return kinds;
 }
 
 /**
@@ -193,6 +91,41 @@ function storableMetadataValue(
   return value;
 }
 
+/** How one plugin's events are projected. */
+export interface ProjectionOptions {
+  /**
+   * Report a kind's undeclared facts once per process rather than on every
+   * write. For a plugin on the older contract, whose undeclared keys were
+   * dropped silently before they were reported: one that habitually passes
+   * such a key would otherwise log on every write it makes.
+   */
+  reportUndeclaredOnce?: boolean;
+}
+
+/**
+ * The kinds whose undeclared facts were already reported, per plugin. Keyed
+ * by the plugin's own map of declared kinds, which is built once for the
+ * plugin's `ctx.audit` and lives as long as it does.
+ */
+const reportedUndeclared = new WeakMap<Map<string, Set<string>>, Set<string>>();
+
+/** Whether this write's undeclared facts are reported: always, or once per kind. */
+function shouldReportUndeclared(
+  kinds: Map<string, Set<string>>,
+  kind: string,
+  options: ProjectionOptions
+): boolean {
+  if (options.reportUndeclaredOnce !== true) return true;
+  let reported = reportedUndeclared.get(kinds);
+  if (!reported) {
+    reported = new Set();
+    reportedUndeclared.set(kinds, reported);
+  }
+  if (reported.has(kind)) return false;
+  reported.add(kind);
+  return true;
+}
+
 /**
  * Reduce an event to what its declaration allows, or null to drop it.
  *
@@ -203,7 +136,8 @@ function storableMetadataValue(
 export function projectPluginAuditEvent(
   event: PluginAuditEvent,
   kinds: Map<string, Set<string>>,
-  pluginName: string
+  pluginName: string,
+  options: ProjectionOptions = {}
 ): PluginAuditEvent | null {
   const allowedKeys = kinds.get(event.kind);
   if (!allowedKeys) {
@@ -222,14 +156,30 @@ export function projectPluginAuditEvent(
   if (!people) return null;
 
   const metadata: Record<string, string | number | boolean> = {};
+  const undeclared: string[] = [];
   for (const [key, value] of Object.entries(event.metadata ?? {})) {
-    if (!allowedKeys.has(key)) continue;
+    if (!allowedKeys.has(key)) {
+      undeclared.push(key);
+      continue;
+    }
     const kept = storableMetadataValue(value, {
       plugin: pluginName,
       auditKind: event.kind,
       metadataKey: key,
     });
     if (kept !== undefined) metadata[key] = kept;
+  }
+  // Reported as every writer reports a fact its kind does not declare: by
+  // name, naming the kind; the row is still written without it.
+  if (
+    undeclared.length > 0 &&
+    shouldReportUndeclared(kinds, event.kind, options)
+  ) {
+    reportDroppedFacts(
+      { trail: "audit", kind: event.kind },
+      undeclared,
+      "undeclared"
+    );
   }
 
   return {

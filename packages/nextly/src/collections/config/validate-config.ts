@@ -24,11 +24,15 @@
  * ```
  */
 
+import { unknownPresetSlugs } from "../../auth/preset-reach";
+import { PRESET_ROLE_SLUGS } from "../../auth/role-presets";
 import {
   COLLECTION_DB_OPTION_NAMES,
   COLLECTION_ID_TYPES,
+  COLLECTION_SLUG_LETTERS,
 } from "../../domains/collections/services/collection-db-options";
 import { resolveLocalizedFieldNames } from "../../domains/i18n/classify-fields";
+import { storesPerLanguage } from "../../domains/i18n/per-language-storage";
 import {
   publicAddressErrors,
   publicAddressFieldProblem,
@@ -53,6 +57,7 @@ import {
   isOwnableSystemColumn,
   isReservedSystemColumn,
 } from "../../lib/system-columns";
+import { isReservedPath } from "../../runtime/routing/reserved-paths";
 import {
   type BaseValidationError,
   validateComponentFieldRefShared,
@@ -75,6 +80,7 @@ import {
   SQL_RESERVED_KEYWORDS,
 } from "../../shared/sql-reserved";
 import { consoleLogger } from "../../shared/types";
+import { slugify } from "../../slugify";
 import { declaresOwnId } from "../fields/repeater-row-identity";
 // RESERVED_SLUGS and SQL_RESERVED_KEYWORDS used to live in this file. They
 // moved to shared/sql-reserved.ts to break a circular dependency with
@@ -83,6 +89,7 @@ import { declaresOwnId } from "../fields/repeater-row-identity";
 // C7/D16 — accept plugin-registered custom field types (must be registered
 // before the config is validated; see field-type-registry).
 
+import { filesProblems } from "./collection-files";
 import type { CollectionConfig } from "./define-collection";
 
 export { RESERVED_SLUGS, SQL_RESERVED_KEYWORDS };
@@ -114,6 +121,9 @@ export type ValidationErrorCode =
   | "FIELD_NAME_TOO_LONG"
   | "FIELD_NAME_SQL_KEYWORD"
   | "FIELD_NEVER_TRANSLATABLE"
+  // `localized: true` on a repeater, group or field group, which keeps one structure in every
+  // language: the fields inside are marked instead.
+  | "FIELD_STRUCTURE_NOT_TRANSLATABLE"
   | "FIELD_NAME_DUPLICATE"
   | "FIELD_NAME_RESERVED"
   // A name that reaches a system column under a different spelling. Allowed only as the
@@ -156,6 +166,10 @@ export type ValidationErrorCode =
   | "ACCESS_INVALID_TYPE"
   | "ACCESS_FUNCTION_INVALID"
   | "ACCESS_KEY_UNKNOWN"
+  // A `grants.presets` that is not a list of preset role slugs.
+  | "GRANTS_PRESETS_INVALID"
+  // A `closedToSuperAdmin` that is not `true` or `false`.
+  | "CLOSED_TO_SUPER_ADMIN_INVALID"
   // Index errors
   | "INDEX_INVALID_TYPE"
   | "INDEX_FIELDS_REQUIRED"
@@ -168,8 +182,13 @@ export type ValidationErrorCode =
   | "DB_ID_TYPE_INVALID"
   | "DB_ALLOW_ID_ON_CREATE_INVALID"
   | "DB_SLUG_PATHS_INVALID"
+  | "DB_SLUG_LETTERS_INVALID"
+  | "DB_SLUG_FALLBACK_INVALID"
   // Public address errors
-  | "PUBLIC_ADDRESS_INVALID";
+  | "PUBLIC_ADDRESS_INVALID"
+  // A `files` option that is malformed, or beside a setting a collection of
+  // files cannot have.
+  | "FILES_INVALID";
 
 /**
  * A single validation error with path and context.
@@ -186,6 +205,12 @@ export interface ValidationError {
 
   /** Machine-readable error code for programmatic handling. */
   code: ValidationErrorCode;
+
+  /**
+   * Whether a site declaring this still starts: the problem keeps something from being made
+   * and nothing from running. A start warns of it, and every command refuses it.
+   */
+  startsAnyway?: true;
 }
 
 /**
@@ -288,7 +313,7 @@ function optionValue(option: unknown): string {
 function validateIndexes(
   indexes: unknown,
   fields: unknown[],
-  collectionLocalized: boolean,
+  collection: { localized?: unknown },
   errors: ValidationError[]
 ): void {
   if (!indexes) {
@@ -314,9 +339,23 @@ function validateIndexes(
       typeof (field as { name?: unknown }).name === "string" &&
       typeof (field as { type?: unknown }).type === "string"
   );
+  // Where the collection's text fields are stored, as the schema build reads it
+  // (`storesPerLanguage`): per language on every site, a collection that is not
+  // translated included. Reading `localized` alone accepted an index the build
+  // then refused on every migrate:create and db:sync.
   const localizedNames = new Set(
-    collectionLocalized ? resolveLocalizedFieldNames(namedFields, true) : []
+    storesPerLanguage(collection)
+      ? resolveLocalizedFieldNames(namedFields, true)
+      : []
   );
+  // Whether an index on `fieldName` is one a running site may declare: refused
+  // only because the field is kept per language, in a collection that is not
+  // translated. Such a site starts and serves without the index. In a
+  // translated collection the same index has always stopped the start.
+  const startsWithout = (fieldName: string) =>
+    collection.localized !== true &&
+    resolveDeclaredIndexName(fieldName, namedFields, new Set()).kind !==
+      "refused";
 
   indexes.forEach((index, idx) => {
     const indexPath = `indexes[${idx}]`;
@@ -379,6 +418,7 @@ function validateIndexes(
           path: `${indexPath}.fields[${fieldIdx}]`,
           message: target.message,
           code: "INDEX_FIELD_UNKNOWN",
+          ...(startsWithout(fieldName) ? { startsAnyway: true as const } : {}),
         });
       }
     });
@@ -723,6 +763,45 @@ function validateAccess(access: unknown, errors: ValidationError[]): void {
 }
 
 /**
+ * Validates `grants.presets` where it is written: a list of the preset role
+ * slugs. A misspelt one (`"editors"`) would open the collection to nothing
+ * and say nothing, which is the silent half of a grant this check exists to
+ * prevent.
+ */
+function validateGrants(grants: unknown, errors: ValidationError[]): void {
+  if (grants === undefined) return;
+  if (!isPlainObject(grants)) {
+    errors.push({
+      path: "grants",
+      code: "GRANTS_PRESETS_INVALID",
+      message: 'grants must be an object, such as { presets: ["editor"] }.',
+    });
+    return;
+  }
+  const { presets } = grants as { presets?: unknown };
+  if (presets === undefined) return;
+  if (
+    !Array.isArray(presets) ||
+    !presets.every((slug): slug is string => typeof slug === "string")
+  ) {
+    errors.push({
+      path: "grants.presets",
+      code: "GRANTS_PRESETS_INVALID",
+      message: `grants.presets must be a list of preset role slugs: ${PRESET_ROLE_SLUGS.join(", ")}.`,
+    });
+    return;
+  }
+  const unknown = unknownPresetSlugs(presets);
+  if (unknown.length > 0) {
+    errors.push({
+      path: "grants.presets",
+      code: "GRANTS_PRESETS_INVALID",
+      message: `grants.presets names ${unknown.map(s => `"${s}"`).join(", ")}, which is not a preset role. The preset roles are ${PRESET_ROLE_SLUGS.join(", ")}.`,
+    });
+  }
+}
+
+/**
  * Validates the collection's `db` options where they are written.
  *
  * The write path reads them leniently: an `idType` it does not recognise
@@ -770,6 +849,68 @@ function validateDbOptions(db: unknown, errors: ValidationError[]): void {
       message: "db.slugPaths must be true or false.",
     });
   }
+  validateSlugRuleOptions(db, errors);
+}
+
+/**
+ * The address rule's two options: which letters a new address keeps, and
+ * the word an entry with nothing to make an address from gets. Read
+ * leniently by the write path (anything but `"latin"` keeps every script),
+ * so a misspelt value would quietly change which addresses are made. The
+ * fallback must already be an address by the collection's own rule, or the
+ * write would store a different one than the config names.
+ */
+function validateSlugRuleOptions(
+  db: Record<string, unknown>,
+  errors: ValidationError[]
+): void {
+  const letters: readonly unknown[] = COLLECTION_SLUG_LETTERS;
+  if (db.slugLetters !== undefined && !letters.includes(db.slugLetters)) {
+    errors.push({
+      path: "db.slugLetters",
+      code: "DB_SLUG_LETTERS_INVALID",
+      message: `db.slugLetters must be ${COLLECTION_SLUG_LETTERS.map(name => `"${name}"`).join(" or ")}.`,
+    });
+  }
+  if (db.slugFallback === undefined) return;
+  const problem = slugFallbackProblem(
+    db.slugFallback,
+    db.slugLetters === "latin" ? "latin" : "any"
+  );
+  if (problem !== undefined) {
+    errors.push({
+      path: "db.slugFallback",
+      code: "DB_SLUG_FALLBACK_INVALID",
+      message: problem,
+    });
+  }
+}
+
+/** The longest address the slug column holds. */
+const SLUG_COLUMN_MAX = 255;
+
+/**
+ * Why `fallback` cannot be the word a collection's entries fall back to, or
+ * undefined where it can: it must already be an address by the collection's
+ * rule, and one the write would store, so not a path the site keeps for
+ * itself nor longer than the column.
+ */
+function slugFallbackProblem(
+  fallback: unknown,
+  letters: "any" | "latin"
+): string | undefined {
+  const made =
+    typeof fallback === "string" ? slugify(fallback, { letters }) : "";
+  if (typeof fallback !== "string" || fallback === "" || made !== fallback) {
+    return `db.slugFallback must be an address made by the collection's rule, such as "page" or "post"${made !== "" ? `: use "${made}"` : ""}.`;
+  }
+  if (isReservedPath(`/${fallback}`)) {
+    return `db.slugFallback "${fallback}" is reserved for the site itself (its admin, API or framework files). Choose another word.`;
+  }
+  if (fallback.length > SLUG_COLUMN_MAX) {
+    return `db.slugFallback is ${String(fallback.length)} characters long. Keep it to ${String(SLUG_COLUMN_MAX)}.`;
+  }
+  return undefined;
 }
 
 /** A refusal for each name in `db` that is not an option. */
@@ -850,16 +991,31 @@ export function validateCollectionConfig(
     errsBase
   );
 
-  validateIndexes(
-    config.indexes,
-    config.fields,
-    config.localized === true,
-    errors
-  );
+  validateIndexes(config.indexes, config.fields, config, errors);
 
   validateAccess(config.access, errors);
 
+  validateGrants((config as { grants?: unknown }).grants, errors);
+
+  // A value other than a boolean would leave the collection open while the
+  // config reads as closing it.
+  const closed = (config as { closedToSuperAdmin?: unknown })
+    .closedToSuperAdmin;
+  if (closed !== undefined && typeof closed !== "boolean") {
+    errors.push({
+      path: "closedToSuperAdmin",
+      code: "CLOSED_TO_SUPER_ADMIN_INVALID",
+      message: "closedToSuperAdmin must be true or false.",
+    });
+  }
+
   validateDbOptions(config.db, errors);
+
+  // A collection whose entries are files: the option's own shape, the
+  // settings it cannot be beside, and the fields it needs for each file.
+  for (const problem of filesProblems(config)) {
+    errors.push({ ...problem, code: "FILES_INVALID" });
+  }
 
   // Judged by the rule every public address is, so a template a plugin
   // supplies for a Builder type and one declared here never disagree.

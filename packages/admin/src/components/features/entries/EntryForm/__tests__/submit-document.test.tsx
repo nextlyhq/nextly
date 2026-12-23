@@ -8,7 +8,7 @@
  * @module components/features/entries/EntryForm/__tests__/submit-document.test
  */
 import { act, renderHook } from "@testing-library/react";
-import { useForm } from "react-hook-form";
+import { useForm, type Resolver, type ResolverResult } from "react-hook-form";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useSnapshotAutosave } from "@admin/hooks/useSnapshotAutosave";
@@ -175,5 +175,81 @@ describe("submitDocument and values copied from another language", () => {
 
     await expect(outcome).resolves.toMatchObject({ ok: true });
     expect(sent[0]).not.toHaveProperty("_provenance");
+  });
+});
+
+describe("submitDocument when the form is started again while it validates", () => {
+  /**
+   * A form whose validation waits until `release` is called, so the test can
+   * reset it in between, as an arriving copy of the document does.
+   */
+  function validatingForm() {
+    let release: () => void = () => undefined;
+    const resolver: Resolver<Record<string, unknown>> = values =>
+      new Promise<ResolverResult<Record<string, unknown>>>(resolve => {
+        release = () => resolve({ values, errors: {} });
+      });
+    const form = renderHook(() =>
+      useForm<Record<string, unknown>>({
+        defaultValues: { title: "saved" },
+        resolver,
+      })
+    ).result.current;
+    return { form, release: () => release() };
+  }
+
+  async function abandonedWith(gates: {
+    mayWrite?: () => boolean;
+    stillShown?: () => boolean;
+  }) {
+    const { form, release } = validatingForm();
+    const write = vi.fn();
+    const outcome = submitDocument({
+      form,
+      toPayload: v => v,
+      write,
+      recordingsFor: null,
+      ...gates,
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => form.reset({ title: "newer" }));
+    release();
+    return { outcome: await outcome, write };
+  }
+
+  it("writes nothing, and says the document changed", async () => {
+    const { outcome, write } = await abandonedWith({
+      mayWrite: () => true,
+      stillShown: () => true,
+    });
+
+    expect(write).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      ok: false,
+      reason: "refused",
+      message: expect.stringMatching(/changed while it was being checked/),
+    });
+  });
+
+  it("says the document is held when writes are held by then", async () => {
+    const { outcome } = await abandonedWith({ mayWrite: () => false });
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      reason: "refused",
+      message: expect.stringMatching(/can't be saved right now/),
+    });
+  });
+
+  it("says the editor moved when it shows another document by then", async () => {
+    const { outcome } = await abandonedWith({ stillShown: () => false });
+
+    expect(outcome).toMatchObject({
+      ok: false,
+      reason: "refused",
+      message: expect.stringMatching(/moved to another language or document/),
+    });
   });
 });

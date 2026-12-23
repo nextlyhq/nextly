@@ -14,11 +14,14 @@ import { expect, type Page } from "@playwright/test";
 
 import {
   block,
+  boxOf,
   clickBlock,
   openEditorWith,
   openLayers,
+  selection,
 } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
+import { entryWrite, publishFromBar } from "./support/entry-writes";
 import { LOCK } from "./support/locks";
 import { storeSiteBreakpoints } from "./support/site-breakpoints";
 import { test } from "./support/test";
@@ -38,6 +41,23 @@ const NODES = [
   },
 ];
 
+/**
+ * A page several screens long whose sections wrap onto more lines as the
+ * width narrows, so a narrower device moves every block below the first.
+ */
+const LONG_PAGE = Array.from({ length: 24 }, (_, index) => ({
+  id: `long-${String(index)}`,
+  type: "core/text",
+  version: 1,
+  props: {
+    text: `Section ${String(index)}. ${"A paragraph long enough to wrap onto more lines on a narrower screen than on a wide one. ".repeat(4)}`,
+  },
+  styles: {
+    base: { base: { padding: { blockStart: "48px", blockEnd: "48px" } } },
+  },
+}));
+const MIDDLE = "long-12";
+
 const BLUE = "rgb(17, 85, 204)";
 const ENTRIES = "/admin/api/collections/pages/entries";
 
@@ -51,16 +71,6 @@ function zoomTrigger(page: Page) {
   return page.getByRole("button", { name: /^Canvas zoom:/ });
 }
 
-/** The write of one entry, and not the other requests under its path. */
-function entryWrite(page: Page, id: string) {
-  return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok()
-  );
-}
-
 /**
  * Save the builder's edits and publish them, from the top bar, as an author
  * does: on a published page, Save keeps the edit as a draft and "Publish
@@ -70,11 +80,7 @@ async function saveAndPublish(page: Page, id: string): Promise<void> {
   const saved = entryWrite(page, id);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await saved;
-  const published = entryWrite(page, id);
-  await page
-    .getByRole("button", { name: "Publish changes", exact: true })
-    .click();
-  await published;
+  await publishFromBar(page, id);
 }
 
 test.describe("the device being edited", () => {
@@ -117,7 +123,7 @@ test.describe("the device being edited", () => {
     }
     const color = page
       .getByRole("region", { name: /^Text(\s?has changes)?$/ })
-      .getByRole("textbox", { name: "Colour", exact: true });
+      .getByRole("textbox", { name: "Color", exact: true });
     await color.fill("#1155cc");
     await color.press("Enter");
     await expect(await block(page, TEXT_ID)).toHaveCSS("color", BLUE);
@@ -148,15 +154,17 @@ test.describe("the device being edited", () => {
     await openLayers(page);
     await expect(
       devices(page).getByRole("radio", { checked: true })
-    ).toHaveAccessibleName(/^Desktop · 1280px · /);
+    ).toHaveAccessibleName("Desktop · 1025px and wider · previewed at 1280px");
     await expect(page.locator("[data-nx-active-width]")).toHaveText("1280px");
 
     await devices(page)
       .getByRole("radio", { name: /^Tablet/ })
       .click();
     const chosen = devices(page).getByRole("radio", { checked: true });
-    await expect(chosen).toHaveAccessibleName(/^Tablet · 1024px · /);
-    await expect(page.locator("[data-nx-active-width]")).toHaveText("1024px");
+    await expect(chosen).toHaveAccessibleName(
+      "Tablet · up to 1024px · previewed at 820px"
+    );
+    await expect(page.locator("[data-nx-active-width]")).toHaveText("820px");
 
     await openLayers(page);
     await expect(chosen).toHaveAccessibleName(/^Tablet/);
@@ -229,10 +237,26 @@ test.describe("the zoom", () => {
     await expect(trigger).toHaveText(/^Fit · \d+%$/);
   });
 
-  test("goes back to fitting when the device changes", async ({ page }) => {
+  test("keeps the zoom when the device changes: Fit fits the new width, a chosen zoom stays", async ({
+    page,
+  }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await openEditorWith(page, NODES, TEXT_ID);
     const trigger = zoomTrigger(page);
+
+    // Fitting goes on fitting, at the new width's own percentage: Tablet's
+    // 820px fits the same room at a larger scale than Desktop's 1280px.
+    const fitPercent = async (): Promise<number> =>
+      Number((await trigger.textContent())?.match(/^Fit · (\d+)%$/)?.[1]);
+    await expect.poll(fitPercent).toBeGreaterThan(0);
+    const desktop = await fitPercent();
+    await devices(page)
+      .getByRole("radio", { name: /^Tablet/ })
+      .click();
+    await expect(
+      devices(page).getByRole("radio", { name: /^Tablet/ })
+    ).toBeChecked();
+    await expect.poll(fitPercent).toBeGreaterThan(desktop);
 
     await trigger.click();
     await page.getByRole("menuitemradio", { name: "150%" }).click();
@@ -241,7 +265,62 @@ test.describe("the zoom", () => {
     await devices(page)
       .getByRole("radio", { name: /^Mobile/ })
       .click();
-    await expect(trigger).toHaveText(/^Fit · \d+%$/);
+    await expect(
+      devices(page).getByRole("radio", { name: /^Mobile/ })
+    ).toBeChecked();
+    await expect(trigger).toHaveText("150%");
+  });
+
+  test("keeps the selected block selected and where it was when the device changes", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await openEditorWith(page, LONG_PAGE, "long-0");
+    const trigger = zoomTrigger(page);
+    await trigger.click();
+    await page.getByRole("menuitemradio", { name: "100%" }).click();
+    await expect(trigger).toHaveText("100%");
+
+    // Halfway down the page, in the middle of the canvas, selected.
+    await (
+      await block(page, MIDDLE)
+    ).evaluate(element => {
+      element.scrollIntoView({ block: "center", behavior: "instant" });
+    });
+    const region = await page.locator(".nx-canvas-scroller").boundingBox();
+    if (region === null) throw new Error("[e2e] no canvas region");
+    // At 100% Desktop's 1280px page is wider than the canvas, so the block's
+    // right edge, where `clickBlock` presses, is scrolled off to the side:
+    // pressed instead just inside the canvas's right edge, on the block.
+    const target = await boxOf(page, MIDDLE);
+    await page.mouse.click(
+      Math.min(target.x + target.width, region.x + region.width) - 24,
+      target.y + target.height / 2
+    );
+    await expect.poll(() => selection(page)).toEqual([MIDDLE]);
+    const before = await boxOf(page, MIDDLE);
+
+    for (const device of [/^Tablet/, /^Desktop/]) {
+      await devices(page).getByRole("radio", { name: device }).click();
+      await expect(
+        devices(page).getByRole("radio", { name: device })
+      ).toBeChecked();
+      await expect(trigger).toHaveText("100%");
+      await expect.poll(() => selection(page)).toEqual([MIDDLE]);
+      // In view, and at the same height on screen as before the switch, though
+      // its text wraps onto more lines at Tablet's width.
+      await expect
+        .poll(async () => Math.abs((await boxOf(page, MIDDLE)).y - before.y))
+        .toBeLessThanOrEqual(2);
+      const now = await boxOf(page, MIDDLE);
+      expect(now.y).toBeGreaterThanOrEqual(region.y);
+      expect(now.y).toBeLessThan(region.y + region.height);
+    }
+    // Choosing a device is not an edit: nothing to save, nothing to undo.
+    await expect(page.getByRole("button", { name: "Saved" })).toBeDisabled();
+    await expect(
+      page.getByRole("button", { name: "Undo", exact: true })
+    ).toBeDisabled();
   });
 });
 
@@ -293,11 +372,11 @@ test.describe("the device buttons", () => {
       await page.getByRole("menuitemradio", { name: /^Phone/ }).click();
 
       // The menu's button names the device being styled; no button is checked,
-      // and the canvas lays the page out at the phone's width.
+      // and the canvas lays the page out at a typical phone's width.
       await expect(more).toHaveAccessibleName(
-        "More devices, styling Phone · 480px · styles for 480px and narrower"
+        "More devices, styling Phone · up to 480px · previewed at 390px"
       );
-      await expect(page.locator("[data-nx-active-width]")).toHaveText("480px");
+      await expect(page.locator("[data-nx-active-width]")).toHaveText("390px");
       await expect(
         devices(page).getByRole("radio", { checked: true })
       ).toHaveCount(0);

@@ -17,6 +17,8 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { openMediaIn } from "./media-view-for-tests";
+
 import { renderWithProviders } from "@admin/__tests__/utils";
 
 const api = vi.hoisted(() => ({ fetchMedia: vi.fn() }));
@@ -72,6 +74,12 @@ afterEach(() => {
 const pageOfCall = (call: unknown[]) => (call[0] as { page: number }).page;
 
 describe("the media page's pager", () => {
+  // The list's pager, unless a test picks a view: Media opens in the grid
+  // for someone who never chose one.
+  beforeEach(() => {
+    openMediaIn("list");
+  });
+
   it("holds its controls while the next page loads", async () => {
     // Answered by page, not by call order: page one again (a refetch of the
     // settled result) must not take the answer meant for the next page.
@@ -157,7 +165,7 @@ describe("what the media page's pager says", () => {
   ])(
     "counts the files in the %s view, and says the page once",
     async (view, name) => {
-      window.localStorage.setItem("nextly:admin:media:view-mode", view);
+      openMediaIn(view);
       api.fetchMedia.mockImplementation(({ page }: { page: number }) =>
         Promise.resolve(pageOf(page))
       );

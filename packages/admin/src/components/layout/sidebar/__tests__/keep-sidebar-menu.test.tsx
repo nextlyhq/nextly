@@ -27,7 +27,8 @@ const POSTS = { name: "posts", label: "Posts" } as ApiCollection;
 const PRODUCTS = {
   name: "products",
   label: "Products",
-  admin: { sidebarGroup: "shop" },
+  // Its group as the server answers it: the `sidebarGroup` slug, named.
+  admin: { sidebarGroup: "shop", group: "Online shop" },
 } as ApiCollection;
 
 const lists = vi.hoisted(() => ({ collections: [] as unknown[] }));
@@ -39,12 +40,6 @@ vi.mock("@admin/hooks/useSidebarContentLists", () => ({
   }),
   useSidebarSingleList: () => ({ hasArrived: false, items: [] }),
 }));
-vi.mock("@admin/context/providers/BrandingProvider", () => ({
-  useBranding: () => ({
-    customGroups: [{ slug: "shop", name: "Online shop" }],
-  }),
-}));
-
 const RAIL: MainMenuItem[] = [
   { id: "dashboard", label: "Dashboard", icon: () => null, href: "/admin" },
 ];
@@ -99,8 +94,32 @@ describe("the kept Content panel", () => {
       {
         slug: "products",
         label: "Products",
-        group: { slug: "shop", label: "Online shop" },
+        // Kept by the group's key, its name with case ignored, so the fold
+        // remembered for it holds whichever spelling is shown.
+        group: { slug: "online shop", label: "Online shop" },
       },
+      { slug: "posts", label: "Posts" },
+    ]);
+  });
+});
+
+describe("the kept Content panel and removed collections", () => {
+  it("leaves out a collection removed from code, as the live lists do", () => {
+    // Drawn from what is kept while the live lists load, a removed collection
+    // would stand among the everyday ones, then jump into the Removed fold.
+    lists.collections = [
+      POSTS,
+      {
+        id: "c-old",
+        name: "journal",
+        label: "Journal",
+        removedFromCode: true,
+        removedFromCodeState: { state: "not-dropped" },
+      },
+    ];
+    render(keep(true));
+
+    expect(recallMenu()?.collections).toEqual([
       { slug: "posts", label: "Posts" },
     ]);
   });

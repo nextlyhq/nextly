@@ -10,6 +10,7 @@
 
 import {
   codeTokenClass,
+  isFollowedLink,
   isRichTextValue,
   formatsDrawnByStyle,
   TEXT_FORMAT,
@@ -42,6 +43,8 @@ interface LexicalSerializedNode {
   style?: string;
   tag?: string;
   url?: string;
+  /** On an `autolink`: the author took the link off, keeping the words. */
+  isUnlinked?: boolean;
   target?: string;
   rel?: string;
   title?: string;
@@ -161,11 +164,27 @@ export type RichTextStyles = "default" | "none";
 export interface RichTextHtmlOptions {
   /** @default "default" */
   styles?: RichTextStyles;
+  /**
+   * The prefix the site writes its own CSS variables under, for text in a
+   * color the site defines: such text is stored as a reference to the color
+   * and written as `var(<prefix><name>)`, which the page's CSS gives a value.
+   *
+   * Nothing here knows the site's own prefix, so a site that changed it must
+   * pass it: under the default, its CSS would define no such variable, and the
+   * text would be drawn in the color of what is around it.
+   *
+   * @default "--site-"
+   */
+  tokenPrefix?: string;
 }
 
-/** What every serializer is handed: whether Nextly's look is left out. */
+/**
+ * What every serializer is handed: whether Nextly's look is left out, and the
+ * prefix the site's own CSS variables are written under, when one was given.
+ */
 interface RenderContext {
   readonly classOnly: boolean;
+  readonly tokenPrefix?: string | undefined;
 }
 
 /** The class naming an element, in the namespace every class here shares. */
@@ -344,7 +363,9 @@ function serializeTextNode(
   // way; the point of sharing the reader is that they cannot differ.
   let inner = escapeHtml(text);
   if (node.style && typeof node.style === "string" && node.style.trim()) {
-    const safeStyle = sanitizeInlineStyle(node.style, format);
+    const safeStyle = sanitizeInlineStyle(node.style, format, {
+      tokenPrefix: ctx.tokenPrefix,
+    });
     if (safeStyle) {
       inner = `<span style="${escapeHtml(safeStyle)}">${inner}</span>`;
     }
@@ -914,7 +935,10 @@ function serializeNode(
 
     case "link":
     case "autolink":
-      return serializeLinkNode(node, ctx, serializeChildren);
+      // An address the author unlinked in the editor is its words alone.
+      return isFollowedLink(node)
+        ? serializeLinkNode(node, ctx, serializeChildren)
+        : serializeChildren(node.children || []);
 
     case "code":
       return serializeCodeNode(node, serializeChildren);
@@ -980,7 +1004,8 @@ function serializeNode(
  *
  * @param value - the stored Lexical document
  * @param options - `styles: "none"` for HTML a site styles with its own CSS:
- *   classes only, and no style Nextly adds (`RichTextStyles`)
+ *   classes only, and no style Nextly adds (`RichTextStyles`);
+ *   `tokenPrefix` for a site whose CSS variables have a prefix of their own
  * @returns the HTML, or `null` for a value with no document to read
  */
 export function convertRichTextToHtml(
@@ -992,7 +1017,10 @@ export function convertRichTextToHtml(
   }
 
   try {
-    return serializeNode(value.root, { classOnly: options.styles === "none" });
+    return serializeNode(value.root, {
+      classOnly: options.styles === "none",
+      tokenPrefix: options.tokenPrefix,
+    });
   } catch (error) {
     consoleLogger.error(
       "[RichTextHtmlConverter] Failed to convert rich text to HTML",

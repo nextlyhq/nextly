@@ -114,6 +114,11 @@ test.describe("history by keyboard alone", () => {
 
     // Next and Previous change: each lands on a changed field and says where.
     // They sit in the page above the history panel, so back from the panel.
+    // Each stays disabled, out of the Tab order, until the comparison has
+    // counted its changes, which can come after its heading names Version 2.
+    await expect(
+      page.getByRole("button", { name: "Next change", exact: true }).first()
+    ).toBeEnabled({ timeout: 30_000 });
     await tabTo(page, "Next change", "back");
     await expectFocusShown(page);
     await page.keyboard.press("Enter");
@@ -132,7 +137,7 @@ test.describe("history by keyboard alone", () => {
 
     // The restore dialog, opened by keyboard and closed with Escape: focus goes
     // back to the control that opened it, not to the top of the page.
-    await tabTo(page, "Restore this version", "back");
+    await tabTo(page, "Restore…", "back");
     await expectFocusShown(page);
     await page.keyboard.press("Enter");
     const dialog = page.getByRole("alertdialog");
@@ -141,9 +146,7 @@ test.describe("history by keyboard alone", () => {
     await page.keyboard.press("Escape");
     await expect(dialog).toHaveCount(0);
     await expect(
-      page
-        .getByRole("banner")
-        .getByRole("button", { name: "Restore this version" })
+      page.getByRole("banner").getByRole("button", { name: "Restore…" })
     ).toBeFocused();
   });
 });

@@ -174,6 +174,16 @@ const OPEN_SETUP = {
   claim: async () => ({ release: async () => {} }),
 };
 
+/**
+ * The usage-data switch on an unlocked server: the setup routes are handed
+ * it, rather than reading the server's own environment, so a variable set in
+ * the shell running the tests cannot change what they see.
+ */
+const PLAIN_USAGE_DATA = {
+  start: async () => ({ startsOn: true, lockedBy: null }),
+  save: async () => ({ undo: async () => {} }),
+};
+
 describe("login handler: respondAction shape", () => {
   it("returns { message, user, accessToken, refreshToken, expiresAt }", async () => {
     const fakeUser = {
@@ -853,6 +863,7 @@ describe("setup-status handler: respondData shape", () => {
       hasAdministrator: vi.fn().mockResolvedValue(false),
       setupToken: OPEN_SETUP,
       allowRegistration: false,
+      usageData: PLAIN_USAGE_DATA,
     };
     const req = new Request(
       "http://localhost:3000/admin/api/auth/setup-status"
@@ -866,6 +877,8 @@ describe("setup-status handler: respondData shape", () => {
       requiresSetupToken: false,
       allowRegistration: false,
       passwordRule: { minLength: 8, maxBytes: 72 },
+      // Where the first-admin screen's usage-data switch starts.
+      usageData: { startsOn: true, lockedBy: null },
     });
     expect(body).not.toHaveProperty("data");
     expect(body).not.toHaveProperty("isSetupComplete");
@@ -938,6 +951,7 @@ describe("setup handler: respondAction shape", () => {
       seedPermissions: vi.fn().mockResolvedValue(undefined),
       storeRefreshToken: vi.fn().mockResolvedValue(undefined),
       auditLog: { write: vi.fn().mockResolvedValue(undefined) },
+      usageData: PLAIN_USAGE_DATA,
     };
     const req = makeRequest("POST", {
       email: "a@example.com",

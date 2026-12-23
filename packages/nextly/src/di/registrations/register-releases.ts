@@ -23,9 +23,9 @@ import {
 } from "../../domains/collections/release-links";
 import type { JobRegistry } from "../../domains/jobs/job-registry";
 import { runSweepNow } from "../../domains/jobs/jobs-runner";
+import { audienceHolders } from "../../domains/notices/notice-audience";
 import { registerNoticeKind } from "../../domains/notices/notice-kinds";
 import { registerCoreReleaseCheckSources } from "../../domains/releases/readiness/core-sources";
-import { recordReleaseActivity } from "../../domains/releases/release-activity";
 import { RELEASE_OVERDUE_NOTICE } from "../../domains/releases/release-overdue-notice";
 import { RELEASE_STOPPED_NOTICE } from "../../domains/releases/release-stopped-notice";
 import type { ReleaseTargetCaller } from "../../domains/releases/release-targets";
@@ -57,6 +57,38 @@ import {
 } from "./release-document-checks";
 import type { RegistrationContext } from "./types";
 
+/**
+ * The releases repository as the install wires it: with the registered revalidator, and the
+ * opt-out and extra tags a release's flush must honour. The one construction every caller that
+ * moves or flushes a release takes, the service's and the drain job's alike, so neither can flush
+ * less than the other.
+ */
+export function wiredReleasesRepository(
+  adapter: RegistrationContext["adapter"]
+): ReleasesRepository {
+  return new ReleasesRepository(
+    adapter,
+    container.has("cacheRevalidator")
+      ? container.get<CacheRevalidator>("cacheRevalidator")
+      : undefined,
+    // The opt-out and extra tags a release's flush must honour, read as a
+    // language change reads them; none where the registered revalidator
+    // flushes nothing (no Next runtime, the CLI), so those read no registry.
+    async () =>
+      languageChangeContentCache().revalidator()
+        ? registryRevalidateConfigs()
+        : { collections: [], singles: [] },
+    // Who a stopped or overdue release alerts beside its creator: everyone
+    // who may publish releases, read on this same adapter as every notice
+    // audience is found.
+    () =>
+      audienceHolders(adapter, {
+        action: "publish",
+        resource: RELEASES_RESOURCE,
+      })
+  );
+}
+
 export function registerReleaseServices({
   adapter,
   logger,
@@ -81,19 +113,7 @@ export function registerReleaseServices({
         // stays cached with no transition bound and keeps serving pre-release
         // content past the instant. The repository takes it optionally, which is
         // exactly why omitting it here would have been silent.
-        repository: new ReleasesRepository(
-          adapter,
-          container.has("cacheRevalidator")
-            ? container.get<CacheRevalidator>("cacheRevalidator")
-            : undefined,
-          // The opt-out and extra tags a release's flush must honour, read as a
-          // language change reads them; none where the registered revalidator
-          // flushes nothing (no Next runtime, the CLI), so those read no registry.
-          async () =>
-            languageChangeContentCache().revalidator()
-              ? registryRevalidateConfigs()
-              : { collections: [], singles: [] }
-        ),
+        repository: wiredReleasesRepository(adapter),
 
         // The system resource, whose three authorities are seeded by
         // `permission-seed-service`. `hasPermission` fails CLOSED — it returns
@@ -250,11 +270,6 @@ export function registerReleaseServices({
           );
           return new Set(readable.map(member => member.id));
         },
-
-        // Renames and deletions go to the activity log through the settings
-        // seam, which resolves the log from the container per call, so this
-        // depends on no registration order.
-        recordActivity: recordReleaseActivity,
 
         // What the link check reads of content, held by this service so a
         // call reads through the registration that built it. Soft, so

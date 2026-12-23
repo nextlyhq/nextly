@@ -10,6 +10,8 @@
 import { NextlyError } from "../../../../errors/nextly-error";
 import { isPreResolutionOp } from "../diff/types";
 import type {
+  ChangeColumnDefaultOp,
+  ChangeColumnNullableOp,
   ChangeColumnTypeOp,
   IndexSpec,
   Operation,
@@ -103,6 +105,32 @@ function changeColumnTypeStatements(op: ChangeColumnTypeOp): string[] {
   ];
 }
 
+/** A column's nullability change, as this route spells it. */
+function changeColumnNullableStatements(op: ChangeColumnNullableOp): string[] {
+  // Postgres requires the verb (SET / DROP) on its own statement;
+  // there is no combined "SET NULLABLE" form.
+  const verb = op.toNullable ? "DROP NOT NULL" : "SET NOT NULL";
+  return [
+    `ALTER TABLE ${quoteIdent(op.tableName)} ` +
+      `ALTER COLUMN ${quoteIdent(op.columnName)} ${verb}`,
+  ];
+}
+
+/** A column's default change, as this route spells it. */
+function changeColumnDefaultStatements(op: ChangeColumnDefaultOp): string[] {
+  // `toDefault === undefined` means "remove default"; any other
+  // string is the raw default expression as written in DDL
+  // (matches build-from-fields output: `'draft'`, `now()`, `0`,
+  // `'{}'::jsonb`). We do not re-quote — callers own the literal
+  // form, same contract as `add_column` and `add_table` use.
+  const clause =
+    op.toDefault === undefined ? "DROP DEFAULT" : `SET DEFAULT ${op.toDefault}`;
+  return [
+    `ALTER TABLE ${quoteIdent(op.tableName)} ` +
+      `ALTER COLUMN ${quoteIdent(op.columnName)} ${clause}`,
+  ];
+}
+
 export function emitPostgresDdl(op: Operation): string[] {
   switch (op.type) {
     case "rename_table":
@@ -110,6 +138,7 @@ export function emitPostgresDdl(op: Operation): string[] {
     case "drop_index":
     case "drop_column":
     case "drop_table":
+    case "change_column_collation":
       // Already applied by executePreResolutionOps. Emit nothing.
       // drop_index moved into that set alongside drop_column: the index
       // must fall in the same phase as, and before, its column's drop
@@ -145,31 +174,11 @@ export function emitPostgresDdl(op: Operation): string[] {
     case "change_column_type":
       return changeColumnTypeStatements(op);
 
-    case "change_column_nullable": {
-      // Postgres requires the verb (SET / DROP) on its own statement;
-      // there is no combined "SET NULLABLE" form.
-      const verb = op.toNullable ? "DROP NOT NULL" : "SET NOT NULL";
-      return [
-        `ALTER TABLE ${quoteIdent(op.tableName)} ` +
-          `ALTER COLUMN ${quoteIdent(op.columnName)} ${verb}`,
-      ];
-    }
+    case "change_column_nullable":
+      return changeColumnNullableStatements(op);
 
-    case "change_column_default": {
-      // `toDefault === undefined` means "remove default"; any other
-      // string is the raw default expression as written in DDL
-      // (matches build-from-fields output: `'draft'`, `now()`, `0`,
-      // `'{}'::jsonb`). We do not re-quote — callers own the literal
-      // form, same contract as `add_column` and `add_table` use.
-      const clause =
-        op.toDefault === undefined
-          ? "DROP DEFAULT"
-          : `SET DEFAULT ${op.toDefault}`;
-      return [
-        `ALTER TABLE ${quoteIdent(op.tableName)} ` +
-          `ALTER COLUMN ${quoteIdent(op.columnName)} ${clause}`,
-      ];
-    }
+    case "change_column_default":
+      return changeColumnDefaultStatements(op);
 
     case "change_foreign_key_action":
     case "add_check":

@@ -6,7 +6,11 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { validateEntryData, type ValidatableField } from "../entry-validation";
+import {
+  numberRule,
+  validateEntryData,
+  type ValidatableField,
+} from "../entry-validation";
 
 const FIELDS: ValidatableField[] = [
   { name: "title", type: "text", required: true, minLength: 3, maxLength: 10 },
@@ -63,6 +67,29 @@ describe("validateEntryData", () => {
     const issues = await issuesFor({});
     expect(issues).toEqual([
       { path: "title", code: "REQUIRED", message: "title is required." },
+    ]);
+  });
+
+  it("names only the title when an entry's title and address are both empty", async () => {
+    // The address is made from the title once there is one, so the title is
+    // the field to fill; the address is named where the title is present.
+    const fields: ValidatableField[] = [
+      { name: "title", type: "text", required: true },
+      { name: "slug", type: "text", required: true, unique: true },
+    ];
+    expect(
+      await validateEntryData({ title: "", slug: null }, fields, {
+        mode: "create",
+      })
+    ).toEqual([
+      { path: "title", code: "REQUIRED", message: "title is required." },
+    ]);
+    expect(
+      await validateEntryData({ title: "Spring", slug: null }, fields, {
+        mode: "create",
+      })
+    ).toEqual([
+      { path: "slug", code: "REQUIRED", message: "slug is required." },
     ]);
   });
 
@@ -526,6 +553,126 @@ describe("validateEntryData", () => {
   });
 });
 
+// A draft of a collection with Draft/Published may be saved with a required field still empty;
+// only publishing holds the document to `required`. Every other rule still judges the values the
+// draft does hold.
+describe("validateEntryData: a draft's write", () => {
+  const DRAFT_FIELDS: ValidatableField[] = [
+    { name: "summary", type: "text", required: true },
+    { name: "rating", type: "number", required: true },
+    {
+      name: "tier",
+      type: "select",
+      required: true,
+      options: [{ value: "free" }, { value: "pro" }],
+    },
+    { name: "launch", type: "date", required: true },
+    {
+      name: "author",
+      type: "relationship",
+      relationTo: "users",
+      required: true,
+    },
+    {
+      name: "seo",
+      type: "group",
+      required: true,
+      fields: [{ name: "metaTitle", type: "text", required: true }],
+    },
+    {
+      name: "code",
+      type: "text",
+      validation: { pattern: "^[A-Z]+$", message: "Capitals only" },
+    },
+  ];
+  const REQUIRED_PATHS = [
+    "author",
+    "launch",
+    "rating",
+    "seo",
+    "summary",
+    "tier",
+  ];
+
+  it("accepts a draft whose required text, number, select, date, relation and group are empty", async () => {
+    const issues = await validateEntryData({}, DRAFT_FIELDS, {
+      mode: "create",
+      draft: true,
+    });
+    expect(issues).toEqual([]);
+  });
+
+  it("accepts a draft's required field inside a group left empty, and one cleared on update", async () => {
+    expect(
+      await validateEntryData({ seo: { metaTitle: "" } }, DRAFT_FIELDS, {
+        mode: "create",
+        draft: true,
+      })
+    ).toEqual([]);
+    expect(
+      await validateEntryData({ summary: "", rating: null }, DRAFT_FIELDS, {
+        mode: "update",
+        draft: true,
+      })
+    ).toEqual([]);
+  });
+
+  it("still refuses a draft's value of the wrong type, a failed pattern or an unknown option", async () => {
+    const issues = await validateEntryData(
+      { rating: "five", launch: "not a date", tier: "gold", code: "abc" },
+      DRAFT_FIELDS,
+      { mode: "create", draft: true }
+    );
+    expect(Object.fromEntries(issues.map(i => [i.path, i.code]))).toEqual({
+      rating: "INVALID_TYPE",
+      launch: "INVALID_FORMAT",
+      tier: "INVALID_OPTION",
+      code: "INVALID_FORMAT",
+    });
+  });
+
+  it("still requires a password on a draft, which publishing cannot read back", async () => {
+    const fields: ValidatableField[] = [
+      { name: "pin", type: "password", required: true },
+      {
+        name: "account",
+        type: "group",
+        fields: [{ name: "secret", type: "password", required: true }],
+      },
+    ];
+    const issues = await validateEntryData({ account: {} }, fields, {
+      mode: "create",
+      draft: true,
+    });
+    expect(issues.map(i => [i.path, i.code])).toEqual([
+      ["pin", "REQUIRED"],
+      ["account.secret", "REQUIRED"],
+    ]);
+  });
+
+  it("refuses the same empty fields on a write that is not a draft, naming each", async () => {
+    const issues = await validateEntryData({}, DRAFT_FIELDS, {
+      mode: "create",
+    });
+    expect(issues.every(i => i.code === "REQUIRED")).toBe(true);
+    expect(issues.map(i => i.path).sort()).toEqual(REQUIRED_PATHS);
+    expect(issues.find(i => i.path === "summary")?.message).toBe(
+      "summary is required."
+    );
+    // `draft: false` is the same as leaving it out.
+    expect(
+      (
+        await validateEntryData({}, DRAFT_FIELDS, {
+          mode: "create",
+          draft: false,
+        })
+      )
+        .map(i => i.path)
+        .sort()
+    ).toEqual(REQUIRED_PATHS);
+  });
+});
+
 describe("validateEntryData: icon fields", () => {
   const ICON_FIELDS: ValidatableField[] = [{ name: "badge", type: "icon" }];
   const iconIssues = (badge: unknown) =>
@@ -609,5 +756,120 @@ describe("validateEntryData: icon fields", () => {
         await validateEntryData({ title: "t" }, laidOut, { mode: "update" })
       ).toEqual([]);
     });
+  });
+});
+
+/**
+ * A bound is a JavaScript number, and a decimal's text is judged as the number
+ * it names. MySQL's driver hands a bound beyond 9007199254740991 in a stored
+ * definition back as text: it holds exactly as the number does.
+ */
+describe("validateEntryData: a decimal's bounds", () => {
+  const weigh = async (
+    bounds: Record<string, unknown>,
+    weight: number | string
+  ) =>
+    (
+      await validateEntryData(
+        { weight },
+        [
+          {
+            name: "weight",
+            type: "number",
+            dbType: "decimal",
+            ...bounds,
+          } as ValidatableField,
+        ],
+        { mode: "update", fieldGroupRow: true }
+      )
+    ).map(({ code }) => code);
+
+  it.each([
+    ["a number", 1e18],
+    ["its text", "1000000000000000000"],
+    ["its text with an exponent", "1e18"],
+  ])("hold a maximum and a minimum given as %s", async (_, bound) => {
+    const negative = typeof bound === "number" ? -bound : `-${bound}`;
+    for (const write of [(v: string) => v, Number]) {
+      const above = write("1000000000000001000");
+      const below = write("999999999999999000");
+      for (const max of [{ max: bound }, { validation: { max: bound } }]) {
+        expect(await weigh(max, above)).toEqual(["TOO_HIGH"]);
+        expect(await weigh(max, below)).toEqual([]);
+      }
+      expect(await weigh({ min: bound }, above)).toEqual([]);
+      expect(await weigh({ min: bound }, below)).toEqual(["TOO_LOW"]);
+      expect(
+        await weigh({ min: negative }, write("-1000000000000001000"))
+      ).toEqual(["TOO_LOW"]);
+      expect(
+        await weigh({ max: negative }, write("-999999999999999000"))
+      ).toEqual(["TOO_HIGH"]);
+    }
+    expect(await weigh({ max: bound }, Infinity)).toEqual(["TOO_HIGH"]);
+    // At the bound, and nearer to it than a JavaScript number can tell.
+    for (const at of [
+      "1000000000000000000",
+      "1000000000000000000.000001",
+      "999999999999999999.999999",
+    ]) {
+      expect(await weigh({ min: bound, max: bound }, at), at).toEqual([]);
+      const below = `-${at}`;
+      expect(
+        await weigh({ min: negative, max: negative }, below),
+        below
+      ).toEqual([]);
+    }
+  });
+
+  it("let the bound's own number pass, however SQLite spells it", async () => {
+    for (const [bound, read, beyond] of [
+      [98765432109876.7, "98765432109876.703", "98765432109876.8"],
+      [80198430807771.8, "80198430807771.797", "80198430807771.9"],
+      [0.000012, "1.2e-05", "1.3e-05"],
+    ] as const) {
+      expect(await weigh({ min: bound, max: bound }, read), read).toEqual([]);
+      expect(await weigh({ max: bound }, beyond), beyond).toEqual(["TOO_HIGH"]);
+      expect(await weigh({ min: -bound }, `-${beyond}`), beyond).toEqual([
+        "TOO_LOW",
+      ]);
+    }
+  });
+
+  it("is no rule where a number could hold it, or it is none, as before", async () => {
+    for (const bound of [
+      "5",
+      "-5",
+      "1.5",
+      "9007199254740991",
+      "-9007199254740991",
+      "",
+      " ",
+      "many",
+      "1,5",
+      "0x10",
+      "Infinity",
+      "1e999",
+    ]) {
+      for (const weight of ["-7", "7"]) {
+        expect(await weigh({ min: bound }, weight), bound).toEqual([]);
+        expect(await weigh({ max: bound }, weight), bound).toEqual([]);
+      }
+      expect(
+        numberRule({ name: "n", type: "number", max: bound } as never, "max"),
+        bound
+      ).toBeUndefined();
+    }
+  });
+
+  it("starts no length rule given as text", async () => {
+    const write = (maxLength: unknown) =>
+      validateEntryData(
+        { word: "longer" },
+        [{ name: "word", type: "text", maxLength } as ValidatableField],
+        { mode: "update" }
+      );
+    expect(await write("5")).toEqual([]);
+    expect((await write(5)).map(({ code }) => code)).toEqual(["TOO_LONG"]);
   });
 });

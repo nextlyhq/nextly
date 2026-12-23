@@ -110,4 +110,30 @@ describe("RoleTable columns", () => {
 
     expect(screen.getAllByText("Public").length).toBeGreaterThan(0);
   });
+
+  it("labels a role with no description where the list shows it, as the role holds none", () => {
+    // The role API hands the stored description on as it is, empty included,
+    // so the label is the list's alone and never the role's value.
+    useRoles.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: "role_2",
+            roleName: "Reviewers",
+            name: "Reviewers",
+            subtitle: "Custom role",
+            description: "",
+            type: "Custom" as const,
+            permissions: [],
+          },
+        ],
+        meta: { page: 1, pageSize: 10, totalItems: 1, totalPages: 1 },
+      },
+      isLoading: false,
+    });
+    render(<RoleTable />);
+    const table = screen.getByRole("table");
+
+    expect(within(table).getAllByText("No description").length).toBe(1);
+  });
 });

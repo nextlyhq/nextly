@@ -90,9 +90,12 @@ describe.skipIf(!TEST_DB_URL)("connect with a configured schema", () => {
     const creator = new pg.Client({ connectionString: TEST_DB_URL });
     await creator.connect();
     const url = new URL(urlAs(ROLE, PASSWORD));
+    // The URL's `options` replace the adapter's own, the configured schema's
+    // `search_path` with them, so the schema is named here as the adapter
+    // names it.
     url.searchParams.set(
       "options",
-      "-c default_transaction_isolation=serializable"
+      `-c default_transaction_isolation=serializable -c search_path=${RACED_SCHEMA}`
     );
     const adapter = new PostgresAdapter({
       url: url.toString(),

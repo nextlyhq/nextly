@@ -153,7 +153,7 @@ describe.each(getConfiguredTestDialects())(
           probePlugin(probe),
         ],
       });
-      // Joins the boot's own seed, which `onReady` starts without awaiting,
+      // The boot waited for its own seed, so the default is settled here,
       // with what the installed plugin seeds with.
       await ensureDefaultLayout({
         nextly: current.nextly,

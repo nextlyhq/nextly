@@ -100,10 +100,13 @@ export function usePreviewLink(
       // an older server, a proxy that reshapes JSON — must not reach the
       // clipboard as the string "undefined".
       if (link.url == null) {
+        // With nothing set, the server uses the address this admin was
+        // opened on only when the site has said it is its own, so the
+        // message also names the list that says so.
         throw new Error(
-          "This site has no address configured, so a preview link has nowhere " +
-            "to point. An administrator can set the Site URL in Settings, or a " +
-            "developer can set NEXT_PUBLIC_APP_URL."
+          "This site has no address a preview link can use. An administrator " +
+            "can set the Site URL in Settings, or a developer can set " +
+            "NEXT_PUBLIC_APP_URL, or list this address in NEXTLY_ALLOWED_ORIGINS."
         );
       }
 

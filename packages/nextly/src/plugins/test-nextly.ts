@@ -34,9 +34,9 @@ import {
   shutdownServices,
 } from "../di/register";
 import { getService } from "../di/service-access";
-import { requireNextly, resetNextlyInstance } from "../direct-api/nextly";
-import type { Nextly } from "../direct-api/nextly";
+import { Nextly, resetNextlyInstance } from "../direct-api/nextly";
 import { resetEmailProviderRegistry } from "../domains/email/services/email-provider-registry";
+import { forgetSiteEnvironmentDecisions } from "../domains/environments/current";
 import { normalizeLocalization } from "../domains/i18n/config/normalize";
 import type {
   LanguageAddressRule,
@@ -63,13 +63,22 @@ import {
   clearLiveSnapshots,
 } from "../init/schema-snapshot-cache";
 import { seedPermissionsAndRolePresets } from "../init/seed-permissions";
+import {
+  clearStart,
+  publishStart,
+  startInFlight,
+} from "../init/start-in-flight";
 import { companionReadinessWarmedForTests } from "../init/warm-companion-readiness";
 import { resetDispatcherForTests } from "../route-handler/auth-handler";
 import type { Logger } from "../services/shared";
 import { _resetEnvCache } from "../shared/lib/env";
-import type { SecurityConfig } from "../shared/types/config";
+import type {
+  AdminEnvironmentConfig,
+  SecurityConfig,
+} from "../shared/types/config";
 import type { SingleConfig } from "../singles/config/types";
 import { getImageProcessor } from "../storage/image-processor";
+import type { StoragePlugin } from "../storage/types";
 
 import {
   PG_ABORTED_TRANSACTION_SQLSTATE,
@@ -221,6 +230,19 @@ async function probeForAbortedTransaction(
  */
 const GUARDED = Symbol.for("nextly.abortedTransactionGuardInstalled");
 
+/** The adapter's dialect, as it reports it; undefined where it reports none. */
+function dialectOf(adapter: unknown): string | undefined {
+  const reporting = adapter as {
+    dialect?: unknown;
+    getCapabilities?: () => { dialect?: unknown };
+  };
+  const dialect =
+    typeof reporting.getCapabilities === "function"
+      ? reporting.getCapabilities().dialect
+      : reporting.dialect;
+  return typeof dialect === "string" ? dialect : undefined;
+}
+
 function guardAgainstAbortedTransactions<T extends TestAdapter>(adapter: T): T {
   // An adapter can be handed to `createTestNextly` more than once — that is how a test keeps an
   // in-memory database alive across boots. Wrapping the wrapper would nest a probe per boot, so a
@@ -229,14 +251,26 @@ function guardAgainstAbortedTransactions<T extends TestAdapter>(adapter: T): T {
   const marker = adapter as unknown as Record<symbol, boolean>;
   if (marker[GUARDED]) return adapter;
 
+  // Only PostgreSQL leaves a transaction aborted after a failed statement, so only there is
+  // there anything to record. Probing elsewhere can break a healthy transaction instead: on
+  // MySQL a schema statement commits the transaction it runs in, the probe's savepoint is gone
+  // by the time it is released, and a migration that applied would be reported as failed.
+  if (dialectOf(adapter) !== "postgresql") return adapter;
+
   const originalTransaction = adapter.transaction?.bind(adapter);
   if (!originalTransaction) return adapter;
+  // MySQL never poisons a transaction, so it has nothing for the probe to find, and the probe
+  // would break it: MySQL commits a transaction before a statement that changes a table's shape,
+  // and the savepoints go with it, so a callback that dropped a table leaves the probe's release
+  // naming a savepoint that no longer exists. SQLite keeps such statements inside the
+  // transaction, so it is probed as before.
+  const probes = adapter.getCapabilities().dialect !== "mysql";
   const wrapped = async (...args: unknown[]): Promise<unknown> => {
     const [callback, ...rest] = args;
     // Probe on the context the callback itself used, so the question reaches the transaction
     // that may have been poisoned rather than a fresh connection from the pool.
     const instrumented =
-      typeof callback === "function"
+      probes && typeof callback === "function"
         ? async (ctx: AbortProbeContext): Promise<unknown> => {
             const result = await (
               callback as (c: AbortProbeContext) => Promise<unknown>
@@ -292,6 +326,11 @@ export interface CreateTestNextlyOptions {
   /** Plugins to boot (their full lifecycle runs). */
   plugins?: PluginDefinition[];
   /**
+   * Storage plugins, as `storage` in `nextly.config.ts` lists them: for a test
+   * whose collections need storage of their own, such as private files.
+   */
+  storagePlugins?: StoragePlugin[];
+  /**
    * @experimental What the app lists plugins for, as `db.rawSqlPlugins` does
    * in `nextly.config.ts`. Absent, nothing is listed, as in an app that lists
    * nothing: a plugin declaring `rawSql` then refuses the boot, and the
@@ -308,10 +347,23 @@ export interface CreateTestNextlyOptions {
    * @experimental Until the widget SDK's test helpers settle.
    */
   widgets?: AdminDashboardConfig["widgets"];
+  /**
+   * The site's own name for its environment and the safety defaults its
+   * config changes, as `admin.environment` in a site config: read as a start
+   * reads them, so a test can check what a changed default does.
+   *
+   * @experimental With the environments.
+   */
+  environment?: AdminEnvironmentConfig;
   /** Code-first singles. */
   singles?: SingleConfig[];
   /** Code-first field groups. */
   fieldGroups?: FieldGroupConfig[];
+  /**
+   * The workflows the configuration lists (`defineConfig({ workflows })`), which a Schema Builder
+   * collection or Single may name whether or not the code attaches them.
+   */
+  workflows?: NonNullable<NextlyServiceConfig["workflows"]>;
   /** Content-localization config (i18n). Normalized and wired so localized reads resolve. */
   localization?: LocalizationConfig;
   /** How each language's public address is formed, as an app declares it. */
@@ -322,18 +374,21 @@ export interface CreateTestNextlyOptions {
    * Absent, the defaults (`./ui-schema.json`, `./migrations`).
    */
   db?: {
-    migrationsDir: string;
-    uiSchemaFile: string;
+    migrationsDir?: string;
+    uiSchemaFile?: string;
     /** Apply pending migrations at a production start, as `db.runMigrationsOnBoot` does. */
     runMigrationsOnBoot?: boolean;
     /** The app's schema hooks, as `db.schema.extend` declares them. */
     schema?: { extend?: SchemaHook[] };
+    /** What transactions through REST and the Direct API are held to (`db.transactionBounds`). */
+    transactionBounds?: { idleMs?: number; lockWaitMs?: number };
   };
   /**
-   * Keep every translatable field per language from the start, as a config's
-   * `experimental.perLanguageStorage` does. Off by default.
+   * The configuration's `experimental.perLanguageStorage`, which chooses no layout any longer:
+   * every installation keeps its translatable fields per language. Set, the start warns that it
+   * is deprecated. A test standing in for an earlier release uses `setPerLanguageStorage` instead.
    *
-   * @experimental
+   * @deprecated Has no effect but the warning.
    */
   perLanguageStorage?: boolean;
   /** Override the adapter (defaults to a fresh in-memory SQLite adapter). */
@@ -346,6 +401,8 @@ export interface CreateTestNextlyOptions {
   permissions?: PluginPermission[];
   /** An app's password hasher, as `getNextly()` takes it. */
   passwordHasher?: NextlyServiceConfig["passwordHasher"];
+  /** The app's `rateLimit` block, sanitized as `defineConfig` leaves it. */
+  rateLimit?: NextlyServiceConfig["rateLimit"];
   /**
    * Run the seeding a real boot runs once its services are registered, as
    * `getNextly()` runs it: every permission the config's collections, Singles
@@ -356,6 +413,14 @@ export interface CreateTestNextlyOptions {
    * own roles meets no preset of the same slug.
    */
   seedPublic?: boolean;
+  /**
+   * Boot as a command that starts the site only to run plugin hooks (`nextly migrate`,
+   * `nextly plugins install`) does, so plugins read `ctx.startPurpose` as `plugin-hooks`. Left
+   * out, the instance starts as a site that serves, or as `next build` inside one.
+   *
+   * @experimental
+   */
+  startPurpose?: "plugin-hooks";
   /**
    * The directory the instance writes generated files under, as
    * `registerServices` takes it: the Builder's migrations go to
@@ -369,13 +434,19 @@ export interface CreateTestNextlyOptions {
 
 export interface TestNextly {
   /**
-   * The booted direct-API facade for CRUD assertions.
+   * A trusted direct-API handle for the test's own setup and assertions.
    *
-   * Resolved on access. Resolving it registers the `nextlyDirectAPI` container
-   * binding as a side effect, and that binding is what a hook's `req.nextly`
-   * comes from — so a test that reads this property before asserting anything
-   * about `req.nextly` has supplied the answer itself. Assert the binding
-   * first, then read this.
+   * The test is trusted server code, so its calls skip access rules unless
+   * they say `overrideAccess: false`, as a site's own seeding asks for trust
+   * explicitly. It is NOT the handle product code reaches: `getNextly()`,
+   * `requireNextly()` and a hook's `req.nextly` are checked by default, so a
+   * plugin's or core's own call that relies on trust it never asked for
+   * still fails under this harness. Never hand this handle into code under
+   * test in place of those; for the checked view a site's code gets, call
+   * this one with `overrideAccess: false`, or use `requireNextly()`.
+   *
+   * Resolved on access, and built apart from the product instance, so reading
+   * it registers nothing in the container.
    */
   nextly: Nextly;
   /** Container accessor for inspecting any registered service. */
@@ -409,6 +480,28 @@ interface ProvisionedDatabase {
 }
 
 /**
+ * The variables besides `DATABASE_URL` that name a database (`shared/lib/database-url`): the
+ * direct URL paired with it, and `POSTGRES_URL` and its own direct URL.
+ */
+const OTHER_DATABASE_URLS = [
+  "DATABASE_URL_UNPOOLED",
+  "POSTGRES_URL",
+  "POSTGRES_URL_NON_POOLING",
+] as const;
+
+/**
+ * Removes the other variables naming a database for an instance's life, after `snapshotEnv`
+ * recorded them: a direct URL left in the environment (from `vercel env pull`, say) is paired
+ * with the `DATABASE_URL` a boot sets, so work that connects directly would reach the developer's
+ * database rather than the test's.
+ */
+function withoutOtherDatabaseUrls(): void {
+  for (const name of OTHER_DATABASE_URLS) {
+    Reflect.deleteProperty(process.env, name);
+  }
+}
+
+/**
  * Capture the environment variables a boot is about to change, and return the
  * function that puts them back.
  *
@@ -422,6 +515,10 @@ function snapshotEnv(): () => void {
   const previousUrl = process.env.DATABASE_URL;
   const previousDialect = process.env.DB_DIALECT;
   const previousSecret = process.env.NEXTLY_SECRET;
+  const previousEnvironment = process.env.NEXTLY_ENV;
+  const previousOtherUrls = OTHER_DATABASE_URLS.map(
+    name => [name, process.env[name]] as const
+  );
   // One-shot. `destroy()` may be called more than once, and a repeat must not
   // reapply a snapshot that has already been honoured — by then the values it
   // holds are stale, and whatever set the environment since (the next test's
@@ -437,6 +534,12 @@ function snapshotEnv(): () => void {
     else process.env.DB_DIALECT = previousDialect;
     if (previousSecret === undefined) delete process.env.NEXTLY_SECRET;
     else process.env.NEXTLY_SECRET = previousSecret;
+    if (previousEnvironment === undefined) delete process.env.NEXTLY_ENV;
+    else process.env.NEXTLY_ENV = previousEnvironment;
+    for (const [name, value] of previousOtherUrls) {
+      if (value === undefined) Reflect.deleteProperty(process.env, name);
+      else Object.assign(process.env, { [name]: value });
+    }
     _resetEnvCache();
   };
 }
@@ -448,6 +551,18 @@ function snapshotEnv(): () => void {
  */
 function giveTestSecret(): void {
   process.env.NEXTLY_SECRET ??= randomBytes(32).toString("hex");
+}
+
+/**
+ * The environment of a booted instance's site: production, unless the test
+ * names another in `NEXTLY_ENV` before the boot. The environment decides what
+ * a site sends (a local site writes its email to the log), and where the
+ * database is would otherwise decide it per dialect: a database on this
+ * machine makes a site local, and in-memory SQLite, which has no address,
+ * production. Put back by the instance's environment snapshot.
+ */
+function giveTestEnvironment(): void {
+  process.env.NEXTLY_ENV ??= "production";
 }
 
 /**
@@ -604,9 +719,11 @@ async function provisionDatabase(
   let server: TestAdapter | undefined;
   let databaseExists = false;
   try {
+    withoutOtherDatabaseUrls();
     process.env.DATABASE_URL = serverUrl;
     process.env.DB_DIALECT = dialect;
     giveTestSecret();
+    giveTestEnvironment();
     // Everything that reads the dialect through the `env` proxy — the boolean
     // conversion in `toDialectBool`, the schema services' fallback — would
     // otherwise answer for whichever dialect booted first in this process.
@@ -741,6 +858,10 @@ export async function createTestNextly(
   resetWebhookActivation();
   resetPluginRouteRegistry();
   resetNextlyInstance();
+  // The site's environment is decided once per adapter for the process; a
+  // boot is a start of its own, so an adapter the caller boots again is
+  // decided afresh, with this boot's config.
+  forgetSiteEnvironmentDecisions();
   // The REST dispatcher is cached for the process and keeps the adapter it was
   // built on. A previous instance's adapter is disconnected by now, so its
   // dispatcher would answer this instance's REST requests from a closed
@@ -869,7 +990,9 @@ async function defaultSqliteAdapter(
   // (env.DATABASE_URL access) passes without a configured database — SQLite
   // needs no DATABASE_URL, and production-only checks are skipped under test.
   process.env.DB_DIALECT = "sqlite";
+  withoutOtherDatabaseUrls();
   giveTestSecret();
+  giveTestEnvironment();
   // Same reason as the provisioned path: a previous boot on another dialect
   // would otherwise still be the one this process's `env` reports.
   _resetEnvCache();
@@ -889,6 +1012,75 @@ async function defaultSqliteAdapter(
   }
 }
 
+/** Where `getCachedNextly` keeps the started instance, as `init` keeps it. */
+const startedInstance = globalThis as unknown as {
+  __nextly_cachedInstance?: unknown;
+};
+
+/**
+ * Forget the instance an earlier boot in this process left, whose services
+ * that boot's `destroy()` shut down: it is not this boot's. Kept, it would be
+ * handed to work this boot's plugins begin before the boot is over, as the
+ * started Nextly, before this boot's own start (`seedingStart`) is waited
+ * for.
+ */
+function forgetEarlierInstance(): void {
+  startedInstance.__nextly_cachedInstance = null;
+}
+
+/**
+ * A start in flight for the length of the harness's registration and its
+ * seeding, published as `getNextly`'s own start is, so a caller asking for
+ * the instance meanwhile (`getCachedNextly`) waits for the seeding as it
+ * would at a development start, where the permissions are seeded before the
+ * instance is handed out. `settle` ends it: the instance is then read as a
+ * registration made without `getNextly` is read, or, where the registration
+ * failed, the start fails with it.
+ */
+function seedingStart(): { settle: (failure?: unknown) => void } {
+  let settle: (failure?: unknown) => void = () => {};
+  const settled = new Promise<unknown>(resolve => {
+    settle = failure => resolve(failure);
+  });
+  // Named before it runs, so the start can tell whether it is still the
+  // one in flight when it ends.
+  const own: { start?: Promise<unknown> } = {};
+  const start = (async () => {
+    const failure = await settled;
+    // Cleared before the instance is read, so the read does not wait on
+    // this very start.
+    if (startInFlight() === own.start) clearStart();
+    if (failure !== undefined) {
+      throw failure instanceof Error
+        ? failure
+        : NextlyError.fromUnexpected(failure);
+    }
+    const { getCachedNextly } = await import("../init");
+    return getCachedNextly();
+  })();
+  own.start = start;
+  // A caller that never asked meets a failed start on its own way in.
+  start.catch(() => undefined);
+  publishStart(start);
+  return { settle };
+}
+
+/**
+ * The site config's `admin` block a test's options give: its own widgets and
+ * its environment, where it names either; nothing otherwise.
+ */
+function adminConfigOf(
+  opts: Pick<CreateTestNextlyOptions, "widgets" | "environment">
+): { admin?: NextlyServiceConfig["admin"] } {
+  if (opts.widgets === undefined && opts.environment === undefined) return {};
+  return {
+    admin: {
+      ...(opts.widgets ? { dashboard: { widgets: opts.widgets } } : {}),
+      ...(opts.environment ? { environment: opts.environment } : {}),
+    },
+  };
+}
+
 /**
  * The boot itself, split out so a failure anywhere in it can release the
  * database its caller created.
@@ -901,62 +1093,78 @@ async function bootServices(
   restoreEnv: (() => void) | undefined,
   dirs: InstanceDirs
 ): Promise<TestNextly> {
+  // A test that asks for the boot's seeding gets it in the order a
+  // development start runs it: the instance is the start's answer, so work a
+  // plugin begins during registration and reads the instance with afterwards
+  // (a seed begun in `onReady`) waits until the seeding has run.
+  forgetEarlierInstance();
+  const seeding = opts.seedPublic === true ? seedingStart() : undefined;
   // A consent refusal names the `pluginConsent` option to pass rather than
   // the `nextly.config.ts` line a test has no file to write.
   try {
-    await registerServices({
-      adapter,
-      // Every generated-file path (migrations, schemas) is derived from this;
-      // left out, it would be the working directory.
-      basePath: dirs.basePath,
-      imageProcessor: getImageProcessor(),
-      logger,
-      // Wire the (freshly reset) global hook registry into the collection
-      // services so the entry/query/mutation/bulk paths run hooks — without it
-      // those services get `hookRegistry: undefined` and any read/bulk-write
-      // through `ctx.services.collections` throws "executeBeforeOperation is not
-      // a function". Mirrors production boot (registerServices always gets one).
-      hookRegistry: getHookRegistry(),
-      plugins: opts.plugins,
-      pluginConsent: opts.pluginConsent,
-      collections: opts.collections,
-      // A site's own widgets reach boot where a site config puts them.
-      ...(opts.widgets
-        ? { admin: { dashboard: { widgets: opts.widgets } } }
-        : {}),
-      singles: opts.singles,
-      fieldGroups: opts.fieldGroups,
-      ...(opts.db === undefined && opts.postgresSchema === undefined
-        ? {}
-        : {
-            db: {
-              migrationsDir: "./migrations",
-              uiSchemaFile: "./ui-schema.json",
-              ...opts.db,
-              ...(opts.postgresSchema === undefined
-                ? {}
-                : { postgres: { schema: opts.postgresSchema } }),
-            },
-          }),
-      localization: opts.localization
-        ? normalizeLocalization(opts.localization)
-        : undefined,
-      ...(opts.languageAddresses === undefined
-        ? {}
-        : { languageAddresses: opts.languageAddresses }),
-      security: opts.security,
-      ...(opts.permissions === undefined
-        ? {}
-        : { permissions: opts.permissions }),
-      passwordHasher: opts.passwordHasher,
-      // Record every event by default so machinery tests are independent of
-      // webhook endpoint setup; suites that exercise the endpoint gate turn this
-      // off. Passed through the config (not set after) so it is published before
-      // plugin init() runs, and boot-time plugin events are recorded too.
-      webhookAuditEnabled: true,
-      perLanguageStorage: opts.perLanguageStorage === true,
-    });
+    await registerServices(
+      {
+        adapter,
+        // Every generated-file path (migrations, schemas) is derived from this;
+        // left out, it would be the working directory.
+        basePath: dirs.basePath,
+        imageProcessor: getImageProcessor(),
+        logger,
+        // Wire the (freshly reset) global hook registry into the collection
+        // services so the entry/query/mutation/bulk paths run hooks — without it
+        // those services get `hookRegistry: undefined` and any read/bulk-write
+        // through `ctx.services.collections` throws "executeBeforeOperation is not
+        // a function". Mirrors production boot (registerServices always gets one).
+        hookRegistry: getHookRegistry(),
+        plugins: opts.plugins,
+        pluginConsent: opts.pluginConsent,
+        ...(opts.storagePlugins ? { storagePlugins: opts.storagePlugins } : {}),
+        collections: opts.collections,
+        // A site's own widgets and environment reach boot where a site config
+        // puts them.
+        ...adminConfigOf(opts),
+        singles: opts.singles,
+        fieldGroups: opts.fieldGroups,
+        ...(opts.workflows === undefined ? {} : { workflows: opts.workflows }),
+        ...(opts.db === undefined && opts.postgresSchema === undefined
+          ? {}
+          : {
+              db: {
+                migrationsDir: "./migrations",
+                uiSchemaFile: "./ui-schema.json",
+                ...opts.db,
+                ...(opts.postgresSchema === undefined
+                  ? {}
+                  : { postgres: { schema: opts.postgresSchema } }),
+              },
+            }),
+        localization: opts.localization
+          ? normalizeLocalization(opts.localization)
+          : undefined,
+        ...(opts.languageAddresses === undefined
+          ? {}
+          : { languageAddresses: opts.languageAddresses }),
+        security: opts.security,
+        ...(opts.permissions === undefined
+          ? {}
+          : { permissions: opts.permissions }),
+        passwordHasher: opts.passwordHasher,
+        ...(opts.rateLimit === undefined ? {} : { rateLimit: opts.rateLimit }),
+        // Record every event by default so machinery tests are independent of
+        // webhook endpoint setup; suites that exercise the endpoint gate turn this
+        // off. Passed through the config (not set after) so it is published before
+        // plugin init() runs, and boot-time plugin events are recorded too.
+        webhookAuditEnabled: true,
+        // Passed only where a test sets it: the setting chooses no layout, and a site that sets it
+        // is told it is deprecated, which a test of that warning reads.
+        ...(opts.perLanguageStorage === undefined
+          ? {}
+          : { perLanguageStorage: opts.perLanguageStorage }),
+      },
+      opts.startPurpose === "plugin-hooks" ? { forPluginHooks: true } : {}
+    );
   } catch (error) {
+    seeding?.settle(error);
     throw namingTestConsentOption(error, opts.pluginConsent);
   }
 
@@ -965,8 +1173,15 @@ async function bootServices(
   // applyDesiredSchema add_table fast-path), so no harness-side DDL is needed.
 
   // The boot's seeding, where the test asks for it (`seedPublic`). Each step
-  // logs its own failure, as at boot.
-  if (opts.seedPublic === true) await seedPermissionsAndRolePresets();
+  // logs its own failure, as at boot. Then the start is over, and what waited
+  // for the instance reads it.
+  if (seeding !== undefined) {
+    try {
+      await seedPermissionsAndRolePresets();
+    } finally {
+      seeding.settle();
+    }
+  }
 
   // A handle a caller assigned over `nextly`. The property was a plain data
   // property before it became lazy, and `TestNextly.nextly` is not declared
@@ -974,18 +1189,22 @@ async function bootServices(
   // a getter without a setter would turn that into a TypeError under the
   // strict mode ES modules always run in.
   let nextlyOverride: Nextly | undefined;
+  // The test's own trusted handle, made once per harness on first use.
+  let trustedNextly: Nextly | undefined;
 
   return {
-    // Resolved on access, not while assembling this object. `requireNextly()`
-    // registers the `nextlyDirectAPI` container binding as a side effect of
-    // building its instance, so calling it here made that binding exist under
-    // this harness whatever the code under test did. `req.nextly` resolves
-    // through exactly that binding, so a test asserting a hook receives the
-    // handle passed whether or not service registration had provided it --
-    // the harness was answering the question the test was asking. Deferring
-    // leaves the container the shape service registration alone gives it.
+    // Resolved on access, not while assembling this object, and built apart
+    // from the product instance. `requireNextly()` registers the
+    // `nextlyDirectAPI` container binding that `req.nextly` resolves through,
+    // so building that instance here made the binding exist whatever the code
+    // under test did -- the harness answering the question a test asks. And
+    // the product instance is checked by default while a test's own calls are
+    // trusted server code: one handle cannot be both.
     get nextly(): Nextly {
-      return nextlyOverride ?? requireNextly();
+      return (
+        nextlyOverride ??
+        (trustedNextly ??= new Nextly({ overrideAccess: true }))
+      );
     },
     set nextly(replacement: Nextly) {
       nextlyOverride = replacement;

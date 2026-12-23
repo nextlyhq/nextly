@@ -30,6 +30,14 @@ import {
 } from "../utils/resolve-catalog-name";
 
 import { queryLiveColumnTypes } from "./live-column-types";
+import {
+  pgRelationOf,
+  refuseRegclassOn,
+  storedNameOn,
+  type PgRegclassText,
+  type PgRelationName,
+  type StoredTableName,
+} from "./pg-visible-relation";
 
 interface PgForeignKeyRow {
   column_name: string;
@@ -108,6 +116,54 @@ async function probeReturnsRow(
   return (await rowsOf<unknown>(db, dialect, probe)).length > 0;
 }
 
+/**
+ * Of `names` (lower-cased), those some relation of the database already has, compared without
+ * regard to case: a table, a view, or anything else a `CREATE TABLE` of the name would meet.
+ * A `CREATE TABLE IF NOT EXISTS` of such a name makes nothing and says nothing, so only a name
+ * this leaves out is one the statement is sure to create.
+ *
+ * Every kind of relation counts, and more than the name could ever meet:
+ * - PostgreSQL: any `pg_class` entry outside the system schemas, whatever its kind (a table, a
+ *   partitioned table, a view, a materialised view, a foreign table, a sequence, an index, a
+ *   composite type) and whatever its schema, a session's temporary schema included;
+ * - MySQL: any `information_schema.TABLES` row of the database, a view among them;
+ * - SQLite: any entry of `sqlite_master` or `sqlite_temp_master`.
+ */
+export async function readTakenRelationNames(
+  db: unknown,
+  dialect: SupportedDialect,
+  names: readonly string[]
+): Promise<Set<string>> {
+  if (names.length === 0) return new Set();
+  const namesIn = sql.join(
+    names.map(name => sql`${name.toLowerCase()}`),
+    sql`, `
+  );
+  const query =
+    dialect === "postgresql"
+      ? // Folded under the "C" collation, letter by letter in ASCII alone, as the names asked
+        // are: the database's own locale may fold an ASCII letter to another (Turkish `I`), and
+        // a relation so named must not read as absent.
+        sql`SELECT lower(c.relname::text COLLATE "C") AS name FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE lower(c.relname::text COLLATE "C") IN (${namesIn})
+              AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND n.nspname NOT LIKE 'pg_toast%'`
+      : dialect === "mysql"
+        ? sql`SELECT lower(TABLE_NAME) AS name FROM information_schema.TABLES
+              WHERE TABLE_SCHEMA = DATABASE()
+                AND lower(TABLE_NAME) IN (${namesIn})`
+        : sql`SELECT lower(name) AS name FROM sqlite_master
+              WHERE lower(name) IN (${namesIn})
+              UNION ALL
+              SELECT lower(name) AS name FROM sqlite_temp_master
+              WHERE lower(name) IN (${namesIn})`;
+  const rows = await rowsOf<{ name?: unknown }>(db, dialect, query);
+  return new Set(
+    rows.flatMap(row => (typeof row.name === "string" ? [row.name] : []))
+  );
+}
+
 export async function tableHasRows(
   db: unknown,
   dialect: SupportedDialect,
@@ -129,7 +185,7 @@ export async function tableHasRows(
 export async function readDependentViews(
   db: unknown,
   dialect: SupportedDialect,
-  tableName: string
+  tableName: StoredTableName
 ): Promise<string[]> {
   if (dialect !== "postgresql") return [];
   const rows = await rowsOf<{ view_name: string }>(
@@ -139,7 +195,7 @@ export async function readDependentViews(
         FROM pg_depend d
         JOIN pg_rewrite r ON r.oid = d.objid
         JOIN pg_class v ON v.oid = r.ev_class
-        WHERE d.refobjid = to_regclass(${tableName}) AND v.oid <> d.refobjid`
+        WHERE d.refobjid = ${pgRelationOf(tableName)} AND v.oid <> d.refobjid`
   );
   return rows.map(row => row.view_name);
 }
@@ -301,18 +357,19 @@ export async function readColumnNullState(
 export async function readReferencingTables(
   db: unknown,
   dialect: SupportedDialect,
-  tableName: string
+  tableName: StoredTableName
 ): Promise<string[]> {
   const names = new Set<string>();
 
   if (dialect === "postgresql") {
     // Through the referenced relation, mirroring `readIndexNames`: `to_regclass` resolves the
-    // name the way the statements themselves will, across the whole search path.
+    // name the way the statements themselves will, across the whole search path, quoted
+    // (`pgRelationOf`) so a name with capitals is read as written.
     const result = (await (db as PgMysqlExecute).execute(
       sql`SELECT DISTINCT r.relname AS table_name
           FROM pg_constraint c
           JOIN pg_class r ON r.oid = c.conrelid
-          WHERE c.contype = 'f' AND c.confrelid = to_regclass(${tableName})`
+          WHERE c.contype = 'f' AND c.confrelid = ${pgRelationOf(tableName)}`
     )) as { rows: { table_name: string }[] };
     for (const row of result.rows) names.add(row.table_name);
     return [...names];
@@ -333,27 +390,28 @@ export async function readReferencingTables(
 
   // SQLite has no reverse foreign-key view, but `pragma_foreign_key_list` is a table-valued
   // function, so one join over `sqlite_master` reads every table's outgoing keys and filters to
-  // those aimed at the parent.
+  // those aimed at the parent, its name matched as SQLite matches names: ASCII letters folded, as
+  // its `lower` folds them, since a key may spell the parent in another case.
   const rows = (await (db as SqliteAll).all(
     sql`SELECT DISTINCT m.name AS table_name
         FROM sqlite_master AS m
         JOIN pragma_foreign_key_list(m.name) AS fk
-        WHERE m.type = 'table' AND fk."table" = ${tableName}`
+        WHERE m.type = 'table' AND lower(fk."table") = lower(${tableName})`
   )) as { table_name: string }[];
   for (const row of rows) names.add(row.table_name);
   return [...names];
 }
 
 /**
- * A relation as the next catalog read finds it again. PostgreSQL's is its `regclass` text in
- * `table` (schema-qualified, and quoted, exactly when its bare name would not resolve to it) and
- * no `schema`; MySQL's is its name in `table` and its database in `schema`, the current database
- * when unset.
+ * A relation as the next catalog read finds it again, in one of two kinds. A table by its stored
+ * name (`table`), with, on MySQL only, its database (`schema`; the current database when unset):
+ * on PostgreSQL the table an unqualified statement reaches. Or, on PostgreSQL only, its `regclass`
+ * text (`PgRegclassText`), which is how a key read from the catalog names its table, so a table in
+ * another schema is never confused with a same-named one the search path shows.
  */
-export interface RelationRef {
-  schema?: string;
-  table: string;
-}
+export type RelationRef =
+  | { schema?: string; table: StoredTableName }
+  | PgRegclassText;
 
 /** One foreign key referencing a table, as a removal of that table's rows reaches it. */
 export interface ReferencingKey {
@@ -367,6 +425,16 @@ export interface ReferencingKey {
   onDelete: "cascade" | "set null" | "set default" | "none";
   /** The referencing table's key columns, in key order. */
   columns: string[];
+  /** The key's constraint name. */
+  name: string;
+  /**
+   * The referencing table's own name, unquoted: bare where an unqualified name reaches it, else
+   * qualified by its schema (PostgreSQL) or database (MySQL). `child` is the same table as a
+   * statement spells it, quoted where its name needs quotes.
+   */
+  childTable: string;
+  /** The referenced table's columns the key points at, in key order. */
+  referencesColumns: string[];
 }
 
 /** PostgreSQL's `confdeltype` codes for the actions that touch the referencing rows. */
@@ -384,23 +452,44 @@ const MYSQL_DELETE_ACTIONS: Record<string, ReferencingKey["onDelete"]> = {
 };
 
 /**
- * Throws when `ref` resolves to no PostgreSQL relation, so a read through `to_regclass` that
+ * The `regclass` text of the PostgreSQL relation `name` resolves to, as a key read from the
+ * catalog names its table. Throws when it resolves to none, so a read through `to_regclass` that
  * would match nothing answers "unreadable" to its caller instead of "none".
  */
-async function requirePgRelation(db: unknown, ref: string): Promise<void> {
+export async function requirePgRelation(
+  db: unknown,
+  name: PgRelationName
+): Promise<PgRegclassText> {
   const result = (await (db as PgMysqlExecute).execute(
-    sql`SELECT to_regclass(${ref}) IS NULL AS missing`
-  )) as { rows: { missing: boolean }[] };
-  if (result.rows[0]?.missing !== false) {
+    sql`SELECT ${pgRelationOf(name)}::text AS regclass`
+  )) as { rows: { regclass: string | null }[] };
+  const regclass = result.rows[0]?.regclass;
+  if (typeof regclass !== "string") {
     throw NextlyError.internal({
-      logContext: { reason: "relation not resolved", relation: ref },
+      logContext: { reason: "relation not resolved", relation: name },
     });
   }
+  return { regclass };
+}
+
+/** `ref` as a PostgreSQL read names it: no database is named on PostgreSQL. */
+function pgNameOfRef(ref: RelationRef): PgRelationName {
+  if ("regclass" in ref) return ref;
+  if (ref.schema !== undefined) {
+    throw NextlyError.internal({
+      logContext: {
+        reason: "a PostgreSQL relation is named by regclass text, not a schema",
+        relation: ref.table,
+        schema: ref.schema,
+      },
+    });
+  }
+  return ref.table;
 }
 
 /**
- * Every foreign key referencing `parent`, with the referencing table it lives on, its ON DELETE
- * action and its columns, read in one pass from the keys themselves.
+ * Every foreign key referencing `parent`, with the referencing table it lives on, its name, its ON
+ * DELETE action, its columns and the columns it points at, read in one pass from the keys themselves.
  *
  * Read by relation identity rather than by name: a referencing table is found again through the
  * ref this returns, so one in another schema (PostgreSQL) or database (MySQL) is never confused
@@ -416,36 +505,55 @@ export async function readReferencingKeys(
 ): Promise<ReferencingKey[]> {
   const keys = new Map<string, ReferencingKey>();
   if (dialect === "postgresql") {
-    await requirePgRelation(db, parent.table);
+    const name = pgNameOfRef(parent);
+    await requirePgRelation(db, name);
     const result = (await (db as PgMysqlExecute).execute(
-      sql`SELECT c.oid::text AS key_id, c.conrelid::regclass::text AS child,
-                 c.confdeltype::text AS action, a.attname::text AS column_name
+      sql`SELECT c.oid::text AS key_id, c.conname::text AS key_name,
+                 c.conrelid::regclass::text AS child, c.confdeltype::text AS action,
+                 r.relname::text AS child_name, n.nspname::text AS child_schema,
+                 pg_table_is_visible(c.conrelid) AS child_visible,
+                 a.attname::text AS column_name, f.attname::text AS referenced_column
           FROM pg_constraint c
-          CROSS JOIN LATERAL unnest(c.conkey) WITH ORDINALITY AS k(attnum, ord)
+          JOIN pg_class r ON r.oid = c.conrelid
+          JOIN pg_namespace n ON n.oid = r.relnamespace
+          CROSS JOIN LATERAL unnest(c.conkey, c.confkey) WITH ORDINALITY AS k(attnum, fattnum, ord)
           JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
-          WHERE c.contype = 'f' AND c.confrelid = to_regclass(${parent.table})
+          JOIN pg_attribute f ON f.attrelid = c.confrelid AND f.attnum = k.fattnum
+          WHERE c.contype = 'f' AND c.confrelid = ${pgRelationOf(name)}
           ORDER BY c.oid, k.ord`
     )) as {
       rows: {
         key_id: string;
+        key_name: string;
         child: string;
+        child_name: string;
+        child_schema: string;
+        child_visible: boolean;
         action: string;
         column_name: string;
+        referenced_column: string;
       }[];
     };
     for (const row of result.rows) {
       const key = keys.get(row.key_id) ?? {
         child: row.child,
-        ref: { table: row.child },
+        ref: { regclass: row.child },
         onDelete: PG_DELETE_ACTIONS[row.action] ?? "none",
         columns: [],
+        name: row.key_name,
+        childTable: row.child_visible
+          ? row.child_name
+          : `${row.child_schema}.${row.child_name}`,
+        referencesColumns: [],
       };
       key.columns.push(row.column_name);
+      key.referencesColumns.push(row.referenced_column);
       keys.set(row.key_id, key);
     }
     return [...keys.values()];
   }
 
+  if ("regclass" in parent) refuseRegclassOn(dialect, parent);
   const schema =
     parent.schema === undefined ? sql`DATABASE()` : sql`${parent.schema}`;
   const rows = mysqlRows<{
@@ -454,12 +562,13 @@ export async function readReferencingKeys(
     TABLE_SCHEMA: string;
     TABLE_NAME: string;
     COLUMN_NAME: string;
+    REFERENCED_COLUMN_NAME: string;
     DELETE_RULE: string;
     CURRENT_DB: string | null;
   }>(
     await (db as PgMysqlExecute).execute(
       sql`SELECT k.CONSTRAINT_SCHEMA, k.CONSTRAINT_NAME, k.TABLE_SCHEMA, k.TABLE_NAME,
-                 k.COLUMN_NAME, r.DELETE_RULE, DATABASE() AS CURRENT_DB
+                 k.COLUMN_NAME, k.REFERENCED_COLUMN_NAME, r.DELETE_RULE, DATABASE() AS CURRENT_DB
           FROM information_schema.KEY_COLUMN_USAGE k
           JOIN information_schema.REFERENTIAL_CONSTRAINTS r
             ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA
@@ -482,8 +591,12 @@ export async function readReferencingKeys(
       ref: { schema: row.TABLE_SCHEMA, table: row.TABLE_NAME },
       onDelete: MYSQL_DELETE_ACTIONS[row.DELETE_RULE] ?? "none",
       columns: [],
+      name: row.CONSTRAINT_NAME,
+      childTable: child,
+      referencesColumns: [],
     };
     key.columns.push(row.COLUMN_NAME);
+    key.referencesColumns.push(row.REFERENCED_COLUMN_NAME);
     keys.set(id, key);
   }
   return [...keys.values()];
@@ -526,10 +639,10 @@ export interface HiddenCode {
 export async function readHiddenCode(
   db: unknown,
   dialect: SupportedDialect,
-  table: string
+  table: PgRelationName
 ): Promise<HiddenCode> {
   if (dialect === "postgresql") return readPgHiddenCode(db, table);
-  const lower = table.toLowerCase();
+  const lower = storedNameOn(dialect, table).toLowerCase();
   const probe =
     dialect === "mysql"
       ? sql`SELECT 1 FROM information_schema.TRIGGERS
@@ -544,11 +657,11 @@ export async function readHiddenCode(
 /** `readHiddenCode` on PostgreSQL. */
 async function readPgHiddenCode(
   db: unknown,
-  table: string
+  table: PgRelationName
 ): Promise<HiddenCode> {
   await requirePgRelation(db, table);
   const result = (await (db as PgMysqlExecute).execute(
-    sql`WITH rel AS (SELECT to_regclass(${table}) AS id),
+    sql`WITH rel AS (SELECT ${pgRelationOf(table)} AS id),
       user_fn AS (${PG_USER_FUNCTIONS}),
       user_ref AS (
         SELECT 'pg_proc'::regclass AS classid, oid AS objid FROM user_fn
@@ -602,12 +715,12 @@ async function readPgHiddenCode(
  */
 export async function readPgDescendants(
   db: unknown,
-  table: string
+  table: PgRelationName
 ): Promise<string[]> {
   await requirePgRelation(db, table);
   const result = (await (db as PgMysqlExecute).execute(
     sql`WITH RECURSIVE d(id) AS (
-          SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = to_regclass(${table})
+          SELECT i.inhrelid FROM pg_inherits i WHERE i.inhparent = ${pgRelationOf(table)}
           UNION
           SELECT i.inhrelid FROM pg_inherits i JOIN d ON i.inhparent = d.id
         )
@@ -645,7 +758,7 @@ export async function readDdlEventTriggers(
 export async function readIndexNames(
   db: unknown,
   dialect: SupportedDialect,
-  tableName: string
+  tableName: StoredTableName
 ): Promise<Set<string>> {
   const names = new Set<string>();
 
@@ -654,12 +767,13 @@ export async function readIndexNames(
     // resolves across the WHOLE search path, so a table in `public` reached from a search path of
     // `tenant, public` is found by the ALTER and missed by any predicate naming one schema —
     // including `current_schema()`, which is only the first entry. `to_regclass` answers the
-    // question the statements actually ask.
+    // question the statements actually ask, given the name quoted as they quote it
+    // (`pgRelationOf`): unquoted, a name with capitals folds to another table or none.
     const result = (await (db as PgMysqlExecute).execute(
       sql`SELECT c.relname AS indexname
           FROM pg_index i
           JOIN pg_class c ON c.oid = i.indexrelid
-          WHERE i.indrelid = to_regclass(${tableName})`
+          WHERE i.indrelid = ${pgRelationOf(tableName)}`
     )) as { rows: { indexname: string }[] };
     for (const row of result.rows) names.add(row.indexname);
     return names;
@@ -699,7 +813,7 @@ export function uniqueIndexNames(
 export async function readIndexUniqueness(
   db: unknown,
   dialect: SupportedDialect,
-  tableName: string
+  tableName: StoredTableName
 ): Promise<Map<string, { unique: boolean }>> {
   return new Map(
     (await readIndexes(db, dialect, tableName)).map(index => [
@@ -722,22 +836,43 @@ export async function readIndexUniqueness(
  * Each column comes with the name of the index that covers it, so turning Unique off drops the
  * index that is there rather than one of the names the generator would have used. The name is
  * null where no statement can drop it by name: the primary key, and SQLite's index for an inline
- * `UNIQUE`, which only a table rebuild removes.
+ * `UNIQUE`, which only a table rebuild removes. Where several cover one column, the last read
+ * (`readUniqueIndexesByColumn` has them all).
  */
 export async function readUniqueColumns(
   db: unknown,
   dialect: SupportedDialect,
-  tableName: string
+  tableName: StoredTableName
 ): Promise<Map<string, string | null>> {
-  const unique = (await readIndexes(db, dialect, tableName)).filter(
-    index => index.unique && index.wholeColumns && index.columns.length === 1
-  );
+  const byColumn = await readUniqueIndexesByColumn(db, dialect, tableName);
   return new Map(
-    unique.map(index => [
-      index.columns[0],
-      index.droppableByName ? index.name : null,
-    ])
+    [...byColumn].map(([column, names]) => [column, names[names.length - 1]])
   );
+}
+
+/**
+ * Every index that holds a column unique on its own, by the column, each by its name (null where
+ * no statement can drop it by name), read as `readUniqueColumns` reads them. A column can be held
+ * unique by more than one: an older table keeps an index under a name Nextly did not make beside
+ * the one Nextly declares, and a migration file written while both stand has to name the other.
+ */
+export async function readUniqueIndexesByColumn(
+  db: unknown,
+  dialect: SupportedDialect,
+  tableName: StoredTableName
+): Promise<Map<string, (string | null)[]>> {
+  const byColumn = new Map<string, (string | null)[]>();
+  for (const index of await readIndexes(db, dialect, tableName)) {
+    if (!index.unique || !index.wholeColumns || index.columns.length !== 1) {
+      continue;
+    }
+    const column = index.columns[0];
+    byColumn.set(column, [
+      ...(byColumn.get(column) ?? []),
+      index.droppableByName ? index.name : null,
+    ]);
+  }
+  return byColumn;
 }
 
 /** An object of the database holding a name an index is about to take. */
@@ -813,7 +948,7 @@ export async function readNameHoldersElsewhere(
 export async function readIndexColumns(
   db: unknown,
   dialect: SupportedDialect,
-  tableName: string
+  tableName: StoredTableName
 ): Promise<Map<string, string[]>> {
   return new Map(
     (await readIndexes(db, dialect, tableName))
@@ -823,7 +958,7 @@ export async function readIndexColumns(
 }
 
 /** One index of a live table, as the catalog describes it. */
-interface LiveIndex {
+export interface LiveIndex {
   name: string;
   columns: string[];
   unique: boolean;
@@ -835,6 +970,12 @@ interface LiveIndex {
   wholeColumns: boolean;
   /** False for the primary key, and SQLite's index for an inline `UNIQUE`, which only a rebuild removes. */
   droppableByName: boolean;
+  /**
+   * The index's definition as the catalog holds it, read by `readTableIndexes` for an index that
+   * does not stand on whole columns (an expression, a partial or a prefix index), whose `columns`
+   * alone cannot say every column it reads. Absent where it could not be read.
+   */
+  definition?: string;
 }
 
 /** A PostgreSQL collation, with the schema that holds it. */
@@ -890,7 +1031,7 @@ export interface PgCollation {
  */
 export async function readPgColumnCollations(
   db: unknown,
-  tableName: string
+  tableName: StoredTableName
 ): Promise<Map<string, PgCollation>> {
   const result = (await (db as PgMysqlExecute).execute(
     sql`SELECT a.attname AS column_name, n.nspname AS collation_schema,
@@ -899,7 +1040,7 @@ export async function readPgColumnCollations(
         JOIN pg_collation co ON co.oid = a.attcollation
         JOIN pg_namespace n ON n.oid = co.collnamespace
         JOIN pg_type t ON t.oid = a.atttypid
-        WHERE a.attrelid = to_regclass(${tableName}) AND a.attnum > 0
+        WHERE a.attrelid = ${pgRelationOf(tableName)} AND a.attnum > 0
           AND NOT a.attisdropped AND a.attcollation <> t.typcollation`
   )) as {
     rows: {
@@ -916,11 +1057,66 @@ export async function readPgColumnCollations(
   );
 }
 
+/**
+ * Every index on `tableName` with what it covers (`LiveIndex`): what a change that drops one of
+ * the table's columns reads, to drop an index that stands on that column alone before it and to
+ * refuse one that stands on more.
+ */
+export async function readTableIndexes(
+  db: unknown,
+  dialect: SupportedDialect,
+  tableName: StoredTableName
+): Promise<LiveIndex[]> {
+  const indexes = await readIndexes(db, dialect, tableName);
+  // An index on more than whole columns names what else it reads only in its definition.
+  return Promise.all(
+    indexes.map(async index => {
+      if (index.wholeColumns) return index;
+      const definition = await readIndexDefinition(
+        db,
+        dialect,
+        tableName,
+        index.name
+      ).catch(() => undefined);
+      return definition === undefined ? index : { ...index, definition };
+    })
+  );
+}
+
+/** One index's definition from the dialect's catalog, or undefined where it holds none. */
+async function readIndexDefinition(
+  db: unknown,
+  dialect: SupportedDialect,
+  tableName: string,
+  indexName: string
+): Promise<string | undefined> {
+  if (dialect === "postgresql") {
+    const result = (await (db as PgMysqlExecute).execute(
+      sql`SELECT indexdef AS definition FROM pg_indexes WHERE schemaname = current_schema() AND tablename = ${tableName} AND indexname = ${indexName}`
+    )) as { rows?: { definition?: string }[] } | { definition?: string }[];
+    const rows = Array.isArray(result) ? result : (result.rows ?? []);
+    return rows[0]?.definition ?? undefined;
+  }
+  if (dialect === "mysql") {
+    const rows = mysqlRows<{ part: string | null }>(
+      await (db as PgMysqlExecute).execute(
+        sql`SELECT COALESCE(EXPRESSION, COLUMN_NAME) AS part FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ${tableName} AND INDEX_NAME = ${indexName} ORDER BY SEQ_IN_INDEX`
+      )
+    );
+    const parts = rows.flatMap(row => (row.part === null ? [] : [row.part]));
+    return parts.length === 0 ? undefined : parts.join(", ");
+  }
+  const rows = (await (db as SqliteAll).all(
+    sql`SELECT sql AS definition FROM sqlite_master WHERE type = 'index' AND name = ${indexName}`
+  )) as { definition: string | null }[];
+  return rows[0]?.definition ?? undefined;
+}
+
 /** Every index on `tableName`, read once from the catalog of the dialect. */
 async function readIndexes(
   db: unknown,
   dialect: SupportedDialect,
-  tableName: string
+  tableName: StoredTableName
 ): Promise<LiveIndex[]> {
   if (dialect === "postgresql") return readPgIndexes(db, tableName);
   if (dialect === "mysql") return readMysqlIndexes(db, tableName);
@@ -929,7 +1125,7 @@ async function readIndexes(
 
 async function readPgIndexes(
   db: unknown,
-  tableName: string
+  tableName: StoredTableName
 ): Promise<LiveIndex[]> {
   const result = (await (db as PgMysqlExecute).execute(
     sql`SELECT c.relname AS index_name, a.attname AS column_name, i.indisunique AS is_unique,
@@ -938,7 +1134,7 @@ async function readPgIndexes(
         FROM pg_index i
         JOIN pg_class c ON c.oid = i.indexrelid
         LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)
-        WHERE i.indrelid = to_regclass(${tableName})`
+        WHERE i.indrelid = ${pgRelationOf(tableName)}`
   )) as {
     rows: {
       index_name: string;
@@ -1036,7 +1232,7 @@ async function readSqliteIndexes(
 export async function readForeignKeyColumns(
   db: unknown,
   dialect: SupportedDialect,
-  tableName: string
+  tableName: StoredTableName
 ): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
   const record = (column: string, constraint: string | null) => {
@@ -1053,7 +1249,7 @@ export async function readForeignKeyColumns(
           FROM pg_constraint c
           JOIN unnest(c.conkey) AS k(attnum) ON true
           JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
-          WHERE c.contype = 'f' AND c.conrelid = to_regclass(${tableName})`
+          WHERE c.contype = 'f' AND c.conrelid = ${pgRelationOf(tableName)}`
     )) as { rows: PgForeignKeyRow[] };
     for (const row of result.rows) record(row.column_name, row.constraint_name);
     return out;
@@ -1092,7 +1288,7 @@ export async function readForeignKeyColumns(
 export async function readForeignKeyTargets(
   db: unknown,
   dialect: SupportedDialect,
-  tableName: string
+  table: PgRelationName
 ): Promise<Map<string, string[]>> {
   const out = new Map<string, string[]>();
   const record = (column: string, target: string) => {
@@ -1105,12 +1301,13 @@ export async function readForeignKeyTargets(
           FROM pg_constraint c
           JOIN unnest(c.conkey) AS k(attnum) ON true
           JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = k.attnum
-          WHERE c.contype = 'f' AND c.conrelid = to_regclass(${tableName})`
+          WHERE c.contype = 'f' AND c.conrelid = ${pgRelationOf(table)}`
     )) as { rows: { column_name: string; target: string }[] };
     for (const row of result.rows) record(row.column_name, row.target);
     return out;
   }
 
+  const tableName = storedNameOn(dialect, table);
   if (dialect === "mysql") {
     const rows = mysqlRows<{
       COLUMN_NAME: string;
@@ -1163,7 +1360,7 @@ export interface ReceivingDefaults {
 export async function readColumnExtras(
   db: unknown,
   dialect: SupportedDialect,
-  table: string,
+  table: StoredTableName,
   columns: readonly string[]
 ): Promise<Map<string, ColumnExtras>> {
   const found = new Map<string, ColumnExtras>();
@@ -1182,7 +1379,7 @@ export async function readColumnExtras(
           JOIN pg_type t ON t.oid = a.atttypid
           LEFT JOIN pg_collation co ON co.oid = a.attcollation
           LEFT JOIN pg_namespace n ON n.oid = co.collnamespace
-          WHERE a.attrelid = to_regclass(${table}) AND a.attnum > 0
+          WHERE a.attrelid = ${pgRelationOf(table)} AND a.attnum > 0
             AND NOT a.attisdropped AND a.attname IN (${names})`
     )) as {
       rows: {

@@ -1,0 +1,101 @@
+/*
+ * A page's History in the editor: the list of saved versions beside the
+ * middle, a chosen version's strip under the top bar, and the version's page
+ * drawn read-only. Colours are the admin's and the builder's tokens, so both
+ * schemes follow.
+ */
+
+/* ------------------------------------------------------ the frame in Details */
+.nx-pb-history-frame {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background-color: var(--nx-background);
+}
+
+.nx-pb-history-frame__row {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* What the middle shows scrolls on its own, beside a list that stays put. */
+.nx-pb-history-frame__main {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+
+.nx-pb-history-frame__details {
+  min-height: 100%;
+}
+
+/* The list's column, the right panel's width, as it is drawn in Page. */
+.nx-pb-history-frame__side {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  width: 22.5rem;
+  min-height: 0;
+  border-inline-start: 1px solid var(--nx-builder-border);
+}
+
+/* The right panel's own content while the list takes its place in Page. */
+.nx-pb-history-inspector {
+  display: contents;
+}
+
+.nx-pb-history-inspector[hidden] {
+  display: none;
+}
+
+/* The element the list is drawn into: the panel's whole height. */
+.nx-pb-history-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+/* ------------------------------------------------------ the version's strip */
+.nx-pb-history-strip {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--nx-info-border);
+  background-color: var(--nx-info-surface);
+}
+
+.nx-pb-history-strip__text {
+  flex: 1;
+  min-width: 12rem;
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-foreground);
+}
+
+.nx-pb-history-strip__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+/* ------------------------------------------------------- the version's page */
+.nx-pb-history-version {
+  padding: 1.5rem;
+}
+
+.nx-pb-history-version__note {
+  margin: 0;
+  padding: 1.5rem;
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  color: var(--nx-builder-text-muted);
+}

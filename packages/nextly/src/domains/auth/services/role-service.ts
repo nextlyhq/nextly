@@ -10,6 +10,7 @@ import {
   RoleMutationService,
 } from "./role/role-mutation-service";
 import { RoleQueryService } from "./role/role-query-service";
+import type { RoleChangeBy } from "./role-change-rows";
 
 /**
  * RoleService handles all role CRUD operations.
@@ -134,6 +135,19 @@ export class RoleService extends BaseService {
   }
 
   /**
+   * Find the roles carrying any of the given slugs, in one read
+   * (`RoleQueryService.findRoleIdsBySlugs`).
+   *
+   * @param slugs - The role slugs to search for
+   * @returns The id and slug of every role carrying one of them
+   */
+  findRoleIdsBySlugs(
+    slugs: readonly string[]
+  ): Promise<Array<{ id: string; slug: string }>> {
+    return this.queryService.findRoleIdsBySlugs(slugs);
+  }
+
+  /**
    * Ensure super admin role exists (idempotent).
    *
    * @returns Role ID and whether it was newly created
@@ -196,6 +210,8 @@ export class RoleService extends BaseService {
    *
    * @param roleId - The role ID to update
    * @param changes - Fields to update
+   * @param by - Who is changing it, named by its security rows
+   *   (`role-change-rows`)
    * @throws NextlyError(NOT_FOUND) if no role has this id.
    * @throws NextlyError(FORBIDDEN) if the role is a system role.
    */
@@ -208,19 +224,22 @@ export class RoleService extends BaseService {
       level?: number;
       permissionIds?: string[];
       childRoleIds?: string[];
-    }
+    },
+    by?: RoleChangeBy
   ): Promise<void> {
-    return this.mutationService.updateRole(roleId, changes);
+    return this.mutationService.updateRole(roleId, changes, by);
   }
 
   /**
    * Delete a role and cascade delete related data.
    *
    * @param roleId - The role ID to delete
+   * @param by - Who is deleting it, named by its security row
+   *   (`role-change-rows`)
    * @throws NextlyError(NOT_FOUND) if no role has this id.
    * @throws NextlyError(FORBIDDEN) if the role is a system role.
    */
-  deleteRole(roleId: string): Promise<void> {
-    return this.mutationService.deleteRole(roleId);
+  deleteRole(roleId: string, by?: RoleChangeBy): Promise<void> {
+    return this.mutationService.deleteRole(roleId, by);
   }
 }

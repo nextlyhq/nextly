@@ -26,8 +26,16 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { randomUUID } from "node:crypto";
-import { linkSync, readFileSync, renameSync, rmSync } from "node:fs";
 import {
+  constants,
+  copyFileSync,
+  linkSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+} from "node:fs";
+import {
+  copyFile,
   link,
   mkdir,
   open,
@@ -43,6 +51,16 @@ import { basename, dirname, resolve } from "node:path";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import { describeHolder } from "../pipeline/schema-lock";
+
+import {
+  WRITER_HOLD_HELD_REASON,
+  WRITER_HOLD_LOST_REASON,
+  WRITER_NOT_WRITTEN_REASON,
+  WRITER_START_MOVED_REASON,
+} from "./writer-hold-reasons";
+
+// Read here by the Builder's save, which refuses a lost hold as a writer does.
+export { WRITER_HOLD_LOST_REASON };
 
 /** The hold's file, in the project's migration folder. */
 export const WRITER_LOCK_FILE = ".nextly-writer.lock";
@@ -119,12 +137,6 @@ export interface WriterHold {
 
 /** How a writer that finds the folder held behaves. */
 type WhenHeld = "wait" | "refuse";
-
-/** The `logContext.reason` of a refusal over a held folder. */
-export const WRITER_HOLD_HELD_REASON = "migration files held by another writer";
-
-/** The `logContext.reason` of a writer that lost its hold. */
-export const WRITER_HOLD_LOST_REASON = "migration writer hold lost while held";
 
 /** Whether `error` is the refusal of a writer that found the folder held. */
 export function isWriterHoldHeld(error: unknown): error is NextlyError {
@@ -262,6 +274,33 @@ function alreadyThere(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "EEXIST";
 }
 
+/** Whether `error` says the file system has no hard links. */
+function noLinks(error: unknown): boolean {
+  return NO_LINKS.has((error as NodeJS.ErrnoException).code ?? "");
+}
+
+/**
+ * Puts a hold's file, moved to `aside`, back at `path`, unless the folder
+ * was taken again meanwhile: a link where the file system has them, which
+ * keeps the file it is, and otherwise a copy made only where nothing is at
+ * the path. Never a move, which would replace another writer's hold. The
+ * copy is a new file with a new time, so the hold put back starts a lease
+ * afresh, and its holder knows it by its token (`renewOwn`).
+ */
+async function putBack(aside: string, path: string): Promise<void> {
+  try {
+    await link(aside, path);
+  } catch (error) {
+    if (alreadyThere(error)) return;
+    if (!noLinks(error)) throw error;
+    await copyFile(aside, path, constants.COPYFILE_EXCL).catch(
+      (failed: unknown) => {
+        if (!alreadyThere(failed)) throw failed;
+      }
+    );
+  }
+}
+
 /**
  * Takes the hold's file from its path where `wanted` says it is the one to
  * take, and answers whether it did. The file is moved to a name of its own
@@ -284,11 +323,7 @@ async function takeFromPath(
   }
   const moved = await readHold(aside);
   const take = moved !== undefined && (await wanted(moved));
-  if (!take) {
-    await link(aside, path).catch((error: unknown) => {
-      if (!alreadyThere(error)) throw error;
-    });
-  }
+  if (!take) await putBack(aside, path);
   await rm(aside, { force: true });
   return take;
 }
@@ -333,9 +368,14 @@ async function renewOwn(
       // time itself, by its own clock, as it does for every writer's.
       await handle.write("{", 0);
       const there = await stat(path).catch(() => undefined);
-      return there?.ino === held.file.ino && there.dev === held.file.dev
-        ? true
-        : other();
+      if (there?.ino === held.file.ino && there.dev === held.file.dev) {
+        return true;
+      }
+      // Another file is at the path. It is this taking's all the same where
+      // it carries its token: its own, put back as a copy on a file system
+      // with no hard links (`putBack`).
+      const now = await other();
+      return now?.token === token ? true : now;
     },
     "r+"
   );
@@ -444,6 +484,16 @@ export function writerLostError(
   });
 }
 
+/** `putBack`, in the calls an exit handler may make. */
+function putBackSync(aside: string, path: string): void {
+  try {
+    linkSync(aside, path);
+  } catch (error) {
+    if (!noLinks(error)) throw error;
+    copyFileSync(aside, path, constants.COPYFILE_EXCL);
+  }
+}
+
 /** Holds this process took and has not released, removed if the process exits holding them. */
 const held = new Map<string, { path: string; token: string }>();
 let exitHookSet = false;
@@ -464,7 +514,7 @@ function releaseOnExit(): void {
       try {
         renameSync(path, aside);
         if (recordOf(readFileSync(aside, "utf-8"))?.token !== token) {
-          linkSync(aside, path);
+          putBackSync(aside, path);
         }
       } catch {
         // Gone already, unreadable, or taken again: the lease ends it.
@@ -489,7 +539,7 @@ async function placeHold(path: string, text: string): Promise<void> {
     await writeFile(whole, text, { encoding: "utf-8", flag: "wx" });
     await link(whole, path);
   } catch (error) {
-    if (!NO_LINKS.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    if (!noLinks(error)) throw error;
     await writeFile(path, text, { encoding: "utf-8", flag: "wx" });
   } finally {
     await rm(whole, { force: true });
@@ -792,10 +842,6 @@ export async function holdInBuilderChange(
   );
 }
 
-/** The `logContext.reason` of a writer whose starting snapshot is no longer the newest. */
-export const WRITER_START_MOVED_REASON =
-  "another writer wrote a migration after this one read the newest";
-
 /**
  * The refusal of a writer that read the newest snapshot before it held the
  * folder and finds another there now: a migration written from the one it
@@ -887,18 +933,115 @@ export async function writeWhole(path: string, text: string): Promise<void> {
  */
 function leftInPlaceError(
   command: string,
-  files: readonly string[]
+  files: readonly string[],
+  /** Where a move failed too: the migration files that never got to their names. */
+  unfinished?: { notPlaced: readonly string[]; cause: unknown }
 ): NextlyError {
   const named = files.map(file => basename(file)).join(", ");
+  const missing = (unfinished?.notPlaced ?? []).map(file => basename(file));
   return NextlyError.serviceUnavailable({
     publicMessage:
       `\`${command}\` lost its hold on this project's migration files as it wrote ${named}. ` +
       "It stopped for longer than its lease, so another run may have written a migration " +
       "from the same snapshot. What it wrote was left in place, since a migration file may " +
-      "already be applied. Run it again once the newest migrations are compared: where two " +
+      "already be applied." +
+      (missing.length === 0
+        ? ""
+        : ` It could not put ${missing.join(", ")} in place, so what it left is part of a migration.`) +
+      " Run it again once the newest migrations are compared: where two " +
       "make the same change, delete the one `nextly migrate:status` does not show applied.",
-    logContext: { reason: WRITER_HOLD_LOST_REASON, command, left: files },
+    ...(unfinished?.cause instanceof Error ? { cause: unfinished.cause } : {}),
+    logContext: {
+      reason: WRITER_HOLD_LOST_REASON,
+      command,
+      left: files,
+      ...(missing.length === 0 ? {} : { notPlaced: missing }),
+    },
   });
+}
+
+/**
+ * The refusal of a writer one of whose files could not be moved to its name
+ * once others were in place, and which took those back out (`publishHeld`).
+ * `left` names any it could not take back. A command is told the file and
+ * what to run, in three parts (`logContext.parts`, which the CLI prints); a
+ * Builder change is told to save again, the file and the system's code kept
+ * for the log.
+ */
+export function notWrittenError(args: {
+  command: string;
+  whenHeld?: WhenHeld;
+  failed: string;
+  left: readonly string[];
+  cause: unknown;
+}): NextlyError {
+  const code = (args.cause as { code?: unknown } | null)?.code;
+  const failed = basename(args.failed);
+  const left = args.left.map(file => basename(file));
+  const parts = {
+    what:
+      `The migration was not written: moving ${failed} into place failed` +
+      `${typeof code === "string" ? ` (${code})` : ""}.`,
+    why:
+      left.length === 0
+        ? "The files already placed were removed; the folder is as it was."
+        : `These were already placed and could not be removed: ${left.join(", ")}. ` +
+          "They are part of a migration that was not finished, so delete them.",
+    next: `Check that the migrations folder can be written to and has room, then run \`${args.command}\` again.`,
+  };
+  const logContext = {
+    reason: WRITER_NOT_WRITTEN_REASON,
+    command: args.command,
+    failed,
+    left,
+    parts,
+  };
+  const cause = args.cause instanceof Error ? { cause: args.cause } : {};
+  if (args.whenHeld === "refuse") {
+    return NextlyError.serviceUnavailable({
+      publicMessage:
+        "This change was not saved: a migration file could not be put in place. Save it again.",
+      logMessage: `${args.command} refused: ${parts.what} ${parts.why}`,
+      ...cause,
+      logContext,
+    });
+  }
+  return NextlyError.serviceUnavailable({
+    publicMessage: `${parts.what} ${parts.why} ${parts.next}`,
+    ...cause,
+    logContext,
+  });
+}
+
+/**
+ * Removes each of `files` waiting aside, as far as it can: one that cannot
+ * be removed stops neither the rest nor the report of what failed before.
+ */
+async function discardAll(files: readonly PreparedFile[]): Promise<void> {
+  for (const file of files) {
+    try {
+      await file.discard();
+    } catch {
+      // Left waiting under its temporary name, which no reader counts.
+    }
+  }
+}
+
+/**
+ * Each of `steps`' files written aside, in turn. Where one cannot be, those
+ * before it are removed: nothing is left waiting for a move that will not come.
+ */
+export async function prepareAll(
+  steps: ReadonlyArray<() => Promise<PreparedFile>>
+): Promise<PreparedFile[]> {
+  const prepared: PreparedFile[] = [];
+  try {
+    for (const step of steps) prepared.push(await step());
+  } catch (error) {
+    await discardAll(prepared);
+    throw error;
+  }
+  return prepared;
 }
 
 /**
@@ -906,56 +1049,155 @@ function leftInPlaceError(
  *
  * `prepare` writes each file in full under another name. The hold is checked
  * before that, and again with `stillCurrent` (the caller's own last check)
- * immediately before the files are put in place, in the order given, with
- * `alongside` (files written straight to their names, which it answers)
- * right after: a writer overtaken at any point before that puts nothing in
- * place.
+ * immediately before the files are put in place, in the order given, a
+ * snapshot just before its migration file: a writer overtaken at any point
+ * before that puts nothing in place.
+ *
+ * A file that cannot be moved to its name once others are there would leave
+ * part of a migration, which the next run reads as a whole one and never
+ * completes. The writer takes back what it placed in this step, and only
+ * that, while the folder is still its own (`notWrittenError`): the one case
+ * in which a writer removes a migration file, moments after placing it and
+ * with no other writer able to have built on it. The last placed goes first,
+ * so a migration file leaves before its snapshot and is never there without
+ * it; one that cannot be removed keeps its snapshot, and both are named.
+ *
+ * A snapshot whose migration file was not placed counts for nothing and would
+ * describe a migration that does not exist, so it goes in every case.
  *
  * What is left is a writer stopped past its lease between that last check
- * and its files. The hold is checked once more after them, and a writer
- * overtaken by then stops and names what it wrote (`leftInPlaceError`). It
- * removes none of it: a migration file in the folder may already be applied
- * and recorded, and a writer never deletes one.
- *
- * Only a snapshot whose migration file then failed to follow it is
- * withdrawn: no reader counts it, and left it would describe a migration
- * that does not exist.
+ * and its files. The hold is checked once more after them, or after a move
+ * that failed, and a writer overtaken by then, or unable to tell, stops and
+ * names what it wrote (`leftInPlaceError`). It removes no migration file: one
+ * in the folder may already be built on, applied and recorded.
  */
 export async function publishHeld(
   migrationsDir: string,
   prepare: () => Promise<readonly PreparedFile[]>,
   options: {
     stillCurrent?: () => Promise<void>;
-    alongside?: () => readonly string[];
   } = {}
 ): Promise<void> {
   await assertWriterHold(migrationsDir);
   const files = await prepare();
   const placed: string[] = [];
+  const running = () => scope.getStore();
+  const command = () => running()?.command ?? "migrate:create";
+  const placedMigrations = () => placed.filter(isMigrationFile);
+  let moving: string | undefined;
   try {
     await assertWriterHold(migrationsDir);
     await options.stillCurrent?.();
     for (const file of files) {
+      moving = file.path;
       await file.place();
       placed.push(file.path);
     }
-    placed.push(...(options.alongside?.() ?? []));
   } catch (error) {
-    for (const file of files) await file.discard();
-    // A snapshot whose migration file did not follow it. Once that file is
-    // in place nothing is removed, the snapshot beside it included.
-    if (!placed.some(path => path.endsWith(".sql"))) {
-      for (const path of placed) await rm(path, { force: true });
-    }
+    await discardAll(files);
+    await takeBack(error);
     throw error;
   }
   try {
     await assertWriterHold(migrationsDir);
   } catch (error) {
     if (!isWriterHoldLost(error)) throw error;
-    throw leftInPlaceError(
-      scope.getStore()?.command ?? "migrate:create",
-      placed.filter(path => path.endsWith(".sql"))
-    );
+    throw leftInPlaceError(command(), placedMigrations());
   }
+
+  /**
+   * Removes what this step placed, after `error` stopped it, and throws what
+   * the writer is told where a migration file was among them.
+   */
+  async function takeBack(error: unknown): Promise<void> {
+    const migrationPlaced = placedMigrations().length > 0;
+    // A migration file is taken back only from a folder known to be this
+    // writer's still. Where it is not, only the snapshots it placed without
+    // their files go.
+    if (migrationPlaced && !(await holdsStill(migrationsDir))) {
+      await removeLoneSnapshots(files, placed);
+      throw leftInPlaceError(command(), placedMigrations(), {
+        notPlaced: files
+          .map(file => file.path)
+          .filter(path => isMigrationFile(path) && !placed.includes(path)),
+        cause: error,
+      });
+    }
+    const left = await removePlaced(files, placed);
+    if (!migrationPlaced || moving === undefined) return;
+    throw notWrittenError({
+      command: command(),
+      whenHeld: running()?.whenHeld,
+      failed: moving,
+      left,
+      cause: error,
+    });
+  }
+}
+
+/** A migration file, as against the snapshot that goes with it. */
+function isMigrationFile(path: string): boolean {
+  return path.endsWith(".sql");
+}
+
+/**
+ * The migration file a snapshot at `path` belongs to, among `files` in the
+ * order they are put in place: the one it is put in place just before.
+ */
+function migrationOf(
+  files: readonly PreparedFile[],
+  path: string
+): string | undefined {
+  const at = files.findIndex(file => file.path === path);
+  return files.slice(at + 1).find(file => isMigrationFile(file.path))?.path;
+}
+
+/** Whether `migrationsDir` is still this writer's; one it cannot tell is not. */
+function holdsStill(migrationsDir: string): Promise<boolean> {
+  return assertWriterHold(migrationsDir).then(
+    () => true,
+    () => false
+  );
+}
+
+/**
+ * Removes each snapshot of `placed` whose own migration file was not placed,
+ * as far as it can: it counts for nothing without that file.
+ */
+async function removeLoneSnapshots(
+  files: readonly PreparedFile[],
+  placed: readonly string[]
+): Promise<void> {
+  for (const path of placed) {
+    if (isMigrationFile(path)) continue;
+    const own = migrationOf(files, path);
+    if (own !== undefined && placed.includes(own)) continue;
+    await rm(path, { force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * Removes each of `placed`, the last placed first, so a migration file goes
+ * before its snapshot, and answers those it could not remove. The snapshot
+ * of a migration file that stays, stays with it and is answered too.
+ */
+async function removePlaced(
+  files: readonly PreparedFile[],
+  placed: readonly string[]
+): Promise<string[]> {
+  const left: string[] = [];
+  for (const path of [...placed].reverse()) {
+    const own = isMigrationFile(path) ? undefined : migrationOf(files, path);
+    const staysWithItsFile = own !== undefined && left.includes(own);
+    if (staysWithItsFile || !(await removed(path))) left.push(path);
+  }
+  return left;
+}
+
+/** Whether the file at `path` is gone. */
+function removed(path: string): Promise<boolean> {
+  return rm(path, { force: true }).then(
+    () => true,
+    () => false
+  );
 }

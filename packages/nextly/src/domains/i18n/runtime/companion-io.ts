@@ -17,14 +17,12 @@ import type {
   SupportedDialect,
   TransactionContext,
 } from "@nextlyhq/adapter-drizzle/types";
-import { and, eq, getColumns, isTable, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import type { RequestActor } from "../../../auth/request-actor";
 import { isUniqueViolation } from "../../../database/errors";
 import { NextlyError } from "../../../errors/nextly-error";
-import type { FieldDefinition } from "../../../schemas/dynamic-collections";
 import type { VersionScopeKind } from "../../../schemas/versions/types";
-import { readsOnTransaction } from "../../../shared/lib/read-transaction-scope";
 import type { ColumnSpec } from "../../schema/pipeline/diff/types";
 import {
   readIndexUniqueness,
@@ -33,10 +31,6 @@ import {
 import { quoteIdent } from "../../schema/pipeline/sql-templates/identifier-quoting";
 import { restatedColumn } from "../../schema/pipeline/sql-templates/mysql-live-restate";
 import type { ColumnOrigin } from "../../schema/services/field-column-descriptor";
-import {
-  classifyFieldKind,
-  toSnakeCase as toCanonicalSnakeCase,
-} from "../../schema/services/field-column-descriptor";
 import { languageRevisionTable } from "../../schema/services/runtime-schema-generator";
 import {
   CHANGED_AT_COLUMN,
@@ -66,8 +60,23 @@ import type {
   TransitionStateStore,
 } from "../migration/transition-state";
 import { storesPerLanguage } from "../per-language-storage";
+import {
+  hasTranslationColumn,
+  keepsTranslationsInside,
+  pruneOverlay,
+  sameShare,
+  splitStoredValue,
+  type SharedStructureShape,
+} from "../shared-structure";
 
-import { buildCompanionRuntimeTable } from "./companion-registration";
+import {
+  companionHasColumn,
+  companionTableExists,
+  mainTableHasColumns,
+  type CompanionIntrospectAdapter,
+  type CompanionWriteAdapter,
+} from "./companion-probes";
+import { toColumn, type CompanionFieldLike } from "./companion-schema-build";
 import { encodeStamp } from "./companion-stamp-column";
 import { localizableConfigEntities } from "./localizable-config-entities";
 
@@ -83,188 +92,25 @@ interface CompanionClaim {
   guard: { key: string; value: string };
 }
 
-/** Minimal field shape the companion I/O needs. */
-interface CompanionFieldLike {
-  name: string;
-  type: string;
-  localized?: boolean;
-  unique?: boolean;
-}
-
-/**
- * The companion `_locales` runtime schema for a localized entity — the queryable Drizzle table
- * plus the metadata the read/write helpers need. Identical shape for every entity type.
- */
-export interface CompanionSchema {
-  /** Queryable Drizzle table object for `<mainTable>_locales`. */
-  table: unknown;
-  /** Physical companion table name (e.g. `single_settings_locales`). */
-  companionTableName: string;
-  /** Translatable fields (API name + snake_case companion column). */
-  localizedFields: LocalizedFieldRef[];
-  /** Whether the companion carries a per-locale `_status` column (entity has Draft/Published). */
-  hasStatus: boolean;
-  /**
-   * Whether the companion carries the per-locale `_updated_at` column.
-   *
-   * Unconditionally `true`, because unlike `_status` this column is part of every companion's
-   * declared shape rather than a consequence of the entity's configuration. It is still a FIELD
-   * rather than a literal at each reader, for two reasons: readers then treat it exactly as they
-   * treat `hasStatus`, so neither can be passed while the other is forgotten; and if it ever
-   * becomes conditional, one definition changes instead of every call site.
-   *
-   * This is the DECLARED shape, not an introspection — the same contract `hasStatus` reports. A
-   * database whose companion physically predates the column is brought into step by
-   * `reconcileCompanionColumns`; until it is, a staleness query against that collection fails, and
-   * the worklist already reports a collection whose read failed as one this answer did not cover.
-   * That is the honest outcome: it never claims a clean backlog for a collection it could not ask.
-   */
-  hasUpdatedAt: boolean;
-}
-
-/**
- * snake_case a field name for its physical companion column (`metaTitle` → `meta_title`). Reuses
- * the canonical descriptor conversion so the companion column name matches exactly what the
- * DDL/runtime-schema path produces — otherwise a field with an uppercase acronym like `URLTitle`
- * would be created as `u_r_l_title` by the DDL but looked up as `urltitle` here, and reads/writes
- * would miss the companion column entirely.
- */
-function toColumn(name: string): string {
-  return toCanonicalSnakeCase(name);
-}
-
-/**
- * The translatable fields of `fields`, each with its companion column, and
- * marked where it is unique, so a read never fills it from another language
- * (`LocalizedFieldRef.unique`). The one mapping every companion schema is
- * built with.
- */
-export function localizedFieldRefs(
-  fields: readonly CompanionFieldLike[]
-): LocalizedFieldRef[] {
-  const unique = new Set(
-    fields.filter(field => field.unique === true).map(field => field.name)
-  );
-  // Read off the descriptor every column is built from, as the companion's own column spec reads
-  // it: a field whose storage is JSON, which some databases hand back as text.
-  const json = new Set(
-    fields
-      .filter(
-        field =>
-          classifyFieldKind(field as FieldDefinition, "codeFirst") === "json"
-      )
-      .map(field => field.name)
-  );
-  return resolveLocalizedFieldNames([...fields], true).map(name => ({
-    name,
-    column: toColumn(name),
-    ...(unique.has(name) ? { unique: true } : {}),
-    ...(json.has(name) ? { json: true } : {}),
-  }));
-}
-
-/**
- * `fields` with each one whose companion column does not store text on this
- * dialect marked `nonText`, read off the companion table built for them: a
- * number, a boolean, a date or JSON is never blank text, and comparing such a
- * column with an empty string fails the query on PostgreSQL and is coerced on
- * MySQL, where it can read `0` or `false` as blank.
- */
-export function markNonTextFields(
-  fields: readonly LocalizedFieldRef[],
-  table: unknown
-): LocalizedFieldRef[] {
-  const nonText = new Set(
-    isTable(table)
-      ? Object.values(getColumns(table))
-          // Drizzle spells a text column's data type `string` alone; a
-          // decimal is `string numeric`, and every other type names its own.
-          .filter(column => column.dataType !== "string")
-          .map(column => column.name)
-      : []
-  );
-  return fields.map(field =>
-    nonText.has(field.column) ? { ...field, nonText: true } : field
-  );
-}
-
-/**
- * Companion schemas already built, by everything that decides one. A Single's and a component's
- * reads ask for their companion on every read, once per dynamic-zone row for a component, and
- * building one makes a Drizzle table. The schema is a function of its inputs alone, so keying it
- * on them needs no invalidation: a changed field list is another key, on any connection and in any
- * transaction. Bounded, oldest first out, since every schema change in a process adds a key.
- */
-const builtCompanionSchemas = new Map<string, CompanionSchema | null>();
-const BUILT_COMPANION_SCHEMA_LIMIT = 500;
-
-/**
- * Build the companion schema for a localized entity from its physical inputs. Entity-agnostic:
- * the caller supplies the resolved table name (`dc_*` / `single_*` / `comp_*`) and fields, so this
- * works for collections, singles, and components alike. Returns `null` when the entity has no
- * translatable fields (nothing lives in a companion). Built once per set of inputs; each caller
- * gets its own copy of the field list, sharing the Drizzle table, which nothing changes.
- */
-export function buildCompanionSchema(args: {
-  slug: string;
-  tableName: string;
-  fields: CompanionFieldLike[];
-  dialect: SupportedDialect;
-  status?: boolean;
-}): CompanionSchema | null {
-  const key = JSON.stringify([
-    args.slug,
-    args.tableName,
-    args.dialect,
-    args.status === true,
-    args.fields,
-  ]);
-  let built = builtCompanionSchemas.get(key);
-  if (built === undefined && !builtCompanionSchemas.has(key)) {
-    built = companionSchemaOf(args);
-    if (builtCompanionSchemas.size >= BUILT_COMPANION_SCHEMA_LIMIT) {
-      const oldest = builtCompanionSchemas.keys().next().value;
-      if (oldest !== undefined) builtCompanionSchemas.delete(oldest);
-    }
-    builtCompanionSchemas.set(key, built);
-  }
-  return built
-    ? {
-        ...built,
-        localizedFields: built.localizedFields.map(field => ({ ...field })),
-      }
-    : null;
-}
-
-/** The companion schema for `args`, built now. */
-function companionSchemaOf(args: {
-  slug: string;
-  tableName: string;
-  fields: CompanionFieldLike[];
-  dialect: SupportedDialect;
-  status?: boolean;
-}): CompanionSchema | null {
-  const localizedFields = localizedFieldRefs(args.fields);
-  if (localizedFields.length === 0) return null;
-
-  const companion = buildCompanionRuntimeTable({
-    slug: args.slug,
-    tableName: args.tableName,
-    fields: args.fields,
-    dialect: args.dialect,
-    localized: true,
-    status: args.status === true,
-  });
-  if (!companion) return null;
-
-  return {
-    table: companion.table,
-    companionTableName: companion.companionTableName,
-    localizedFields: markNonTextFields(localizedFields, companion.table),
-    hasStatus: args.status === true,
-    hasUpdatedAt: true,
-  };
-}
+// The schema builder is a module of its own (`./companion-schema-build`), so a read path
+// that needs only a companion's schema does not load this module's write, reconcile and
+// seeding paths, nor what those load. Re-exported here so this module's surface is unchanged.
+export {
+  buildCompanionSchema,
+  localizedFieldRefs,
+  markNonTextFields,
+} from "./companion-schema-build";
+export type { CompanionSchema } from "./companion-schema-build";
+// The physical probes are a module of their own (`./companion-probes`) for the same reason:
+// readiness (`./companion-readiness`) asks them on every localized read and write, and must
+// not load this module's write, reconcile and seeding paths to ask. Re-exported here so this
+// module's surface is unchanged.
+export {
+  companionHasColumn,
+  companionTableExists,
+  mainTableHasColumns,
+} from "./companion-probes";
+export type { CompanionIntrospectAdapter } from "./companion-probes";
 
 /**
  * Split a write payload into the values that stay on the main table (shared) and the values that
@@ -274,33 +120,45 @@ function companionSchemaOf(args: {
 export function splitLocalizedWrite(
   data: Record<string, unknown>,
   localizedFields: LocalizedFieldRef[]
-): { main: Record<string, unknown>; companion: Record<string, unknown> } {
+): {
+  main: Record<string, unknown>;
+  companion: Record<string, unknown>;
+  /**
+   * The structures of the repeaters and groups keeping one structure in every language, as
+   * `main` holds them: each goes to the main row and its translatable values inside to the
+   * companion's overlay column, and every language's overlay is pruned against it
+   * (`pruneOverlaysOfRemovedRows`) once the write lands.
+   */
+  sharedStructures: SharedStructureWritten[];
+} {
   // Match a payload key by EITHER the camelCase field name or the snake_case companion column.
   // Component writes pass camelCase field names; single/collection writes pass a payload that has
   // already been `keysToSnakeCase`-converted, so a field like `metaTitle` arrives as `meta_title`.
   // Recognizing both routes translatable values to the companion in every path.
-  const columnByKey = new Map<string, string>();
+  const refByKey = new Map<string, LocalizedFieldRef>();
   for (const f of localizedFields) {
-    columnByKey.set(f.name, f.column);
-    columnByKey.set(f.column, f.column);
+    refByKey.set(f.name, f);
+    refByKey.set(f.column, f);
   }
   const main: Record<string, unknown> = {};
   const companion: Record<string, unknown> = {};
+  const sharedStructures: SharedStructureWritten[] = [];
   for (const [key, value] of Object.entries(data)) {
-    const column = columnByKey.get(key);
-    if (column) {
-      companion[column] = value;
+    const ref = refByKey.get(key);
+    if (ref?.sharedStructure) {
+      // The structure stays on the main row for every language; this language's translatable
+      // values inside go to its overlay.
+      const split = splitSharedStructureWrite(ref, ref.sharedStructure, value);
+      main[key] = split.written.structure;
+      companion[ref.column] = split.overlay;
+      sharedStructures.push(split.written);
+    } else if (ref) {
+      companion[ref.column] = value;
     } else {
       main[key] = value;
     }
   }
-  return { main, companion };
-}
-
-/** Minimal adapter surface the write helpers need — matches DrizzleAdapter. */
-interface CompanionWriteAdapter {
-  dialect: SupportedDialect;
-  executeQuery<T = unknown>(sql: string, params?: unknown[]): Promise<T[]>;
+  return { main, companion, sharedStructures };
 }
 
 /**
@@ -688,13 +546,184 @@ export function companionWriteVia(
   };
 }
 
+/** A repeater's or group's structure as one write put it on the main row. */
+export interface SharedStructureWritten {
+  /** The field's name, which its rows' provenance records are kept under. */
+  field: string;
+  /** The overlay column on the translation table. */
+  column: string;
+  /** The structure written, as stored (JSON text allowed). */
+  structure: unknown;
+  shape: SharedStructureShape;
+  /**
+   * The structure the main row held before the write, where the writer read it
+   * (`withStructuresBefore`): a component instance whose type changed since then
+   * loses every language's text of it (`pruneOverlay`).
+   */
+  before?: unknown;
+}
+
 /**
- * Adapter surface for asking about a table's PHYSICAL shape: the Drizzle handle, which the
- * shared introspection helper needs. Separate from {@link CompanionWriteAdapter} so the
- * read/write helpers, which never introspect, keep their narrower contract.
+ * `written` with the structure each container held before the write, read off `stored` (the main
+ * row before it), under the field's name or its column as the row spells it. What lets a prune
+ * tell a component instance that changed type (`pruneOverlay`).
  */
-export interface CompanionIntrospectAdapter extends CompanionWriteAdapter {
-  getDrizzle<T = unknown>(): T;
+export function withStructuresBefore(
+  written: readonly SharedStructureWritten[],
+  stored: Readonly<Record<string, unknown>> | undefined
+): SharedStructureWritten[] {
+  if (stored === undefined) return [...written];
+  return written.map(entry => ({
+    ...entry,
+    before: storedStructureOf(stored, entry),
+  }));
+}
+
+/**
+ * A container's structure as a stored row holds it: under its field's name, as a row read through
+ * the runtime model keys it, else under its column, as a statement's row does. The one lookup
+ * every reader of a container's stored structure takes.
+ */
+export function storedStructureOf(
+  stored: Readonly<Record<string, unknown>>,
+  field: { field: string; column: string }
+): unknown {
+  return Object.hasOwn(stored, field.field)
+    ? stored[field.field]
+    : stored[field.column];
+}
+
+/**
+ * One written value of a repeater or group keeping one structure in every language
+ * (`splitStoredValue`): the structure for the main row, as the write prunes every language's
+ * overlay against it, and this language's overlay for the translation row. The one split every
+ * write path takes.
+ */
+export function splitSharedStructureWrite(
+  ref: Pick<LocalizedFieldRef, "name" | "column">,
+  shape: SharedStructureShape,
+  value: unknown
+): { written: SharedStructureWritten; overlay: unknown } {
+  const { structure, overlay } = splitStoredValue(value, shape);
+  return {
+    written: { field: ref.name, column: ref.column, structure, shape },
+    overlay: storedOverlay(overlay),
+  };
+}
+
+/**
+ * An overlay as it is stored: one holding no text (every value blank, or none) is no translation,
+ * stored as none, so every reader that asks whether a language is translated (status, filters, the
+ * source a value came from) reads this language as untranslated, as a read falling back already
+ * does. The one rule every write of an overlay keeps, a write's and a removed row's prune alike.
+ */
+function storedOverlay(overlay: unknown): unknown {
+  return sameShare(overlay, {}) ? null : overlay;
+}
+
+/**
+ * The shared structures `payload` puts on the main row: one for each repeater or group of
+ * `localizedFields` that keeps one structure in every language, found under its field name or
+ * its column, as the main row's write carries it. What a write that holds no split of its own
+ * prunes every language's overlay against (`pruneOverlaysOfRemovedRows`).
+ */
+export function sharedStructuresIn(
+  payload: Record<string, unknown>,
+  localizedFields: readonly LocalizedFieldRef[]
+): SharedStructureWritten[] {
+  return localizedFields.flatMap(field => {
+    if (!field.sharedStructure) return [];
+    const key = Object.hasOwn(payload, field.column)
+      ? field.column
+      : Object.hasOwn(payload, field.name)
+        ? field.name
+        : null;
+    return key === null
+      ? []
+      : [
+          {
+            field: field.name,
+            column: field.column,
+            structure: payload[key],
+            shape: field.sharedStructure,
+          },
+        ];
+  });
+}
+
+/** Minimal Drizzle-select surface the overlay pruning reads translation rows through. */
+interface OverlaySelectDb {
+  select: (projection: Record<string, unknown>) => {
+    from: (table: unknown) => {
+      where: (cond: unknown) => Promise<Record<string, unknown>[]>;
+    };
+  };
+}
+
+/**
+ * Drop, from every language's translation row of `parentId`, the overlay entries of rows a write
+ * removed from a repeater's structure (`pruneOverlay`), on the write's transaction. A structure
+ * is one for every language, so its rows' translations go with them everywhere at once, rather
+ * than lingering until a row given the same id reads them back.
+ *
+ * Only a row whose overlay changed is rewritten, and without moving its `_updated_at`, its
+ * version or its changer: removing a row in one language is not a new translation in another.
+ */
+export async function pruneOverlaysOfRemovedRows(
+  tx: {
+    getDrizzle<T = unknown>(): T;
+    execute<T = unknown>(sql: string, params?: SqlParam[]): Promise<T[]>;
+  },
+  dialect: SupportedDialect,
+  args: {
+    companionTable: unknown;
+    companionTableName: string;
+    parentId: string;
+    written: readonly SharedStructureWritten[];
+    /**
+     * The languages whose overlay this write put down itself: theirs is the new structure's
+     * text already, so a changed component type takes nothing of it.
+     */
+    writtenLocales?: readonly string[];
+  }
+): Promise<void> {
+  if (args.written.length === 0) return;
+  const fresh = new Set(args.writtenLocales ?? []);
+  const table = args.companionTable as Record<string, unknown>;
+  const projection: Record<string, unknown> = { _locale: table._locale };
+  for (const { column } of args.written) projection[column] = table[column];
+  const rows = await tx
+    .getDrizzle<OverlaySelectDb>()
+    .select(projection)
+    .from(args.companionTable)
+    .where(eq(table._parent as never, args.parentId));
+  for (const row of rows) {
+    const changed: Record<string, unknown> = {};
+    const isFresh = fresh.has(String(row._locale));
+    for (const { column, structure, shape, before } of args.written) {
+      const stored = row[column];
+      if (stored === null || stored === undefined) continue;
+      const pruned = pruneOverlay(
+        stored,
+        structure,
+        shape,
+        isFresh ? undefined : before
+      );
+      if (!pruned.changed) continue;
+      const kept = storedOverlay(pruned.overlay);
+      changed[column] = kept === null ? null : JSON.stringify(kept);
+    }
+    if (Object.keys(changed).length === 0) continue;
+    await upsertCompanionRow(
+      companionWriteVia(tx, dialect),
+      args.companionTableName,
+      args.parentId,
+      String(row._locale),
+      changed,
+      undefined,
+      { updatedAt: "omit" }
+    );
+  }
 }
 
 /**
@@ -749,37 +778,63 @@ export async function survivingCompanionRefusal(
 export async function refuseCompanionColumnsThatCannotHold(
   adapter: CompanionIntrospectAdapter,
   config: Parameters<typeof localizableConfigEntities>[0],
-  recordedBefore: RecordedEntities | undefined
+  recordedBefore: RecordedEntities | undefined,
+  /**
+   * The table each field group is stored in, by slug: on a site whose storage moved to the
+   * current names, a group's translations table is `fg_<slug>_locales`, which no slug alone says.
+   * Absent, the legacy derivation.
+   */
+  fieldGroupTable?: (slug: string) => string
 ): Promise<void> {
   if (recordedBefore === undefined) return;
   const reasons: string[] = [];
   const errors: { path: string; code: string; message: string }[] = [];
+  const judged: {
+    kind: I18nTransitionKind;
+    slug: string;
+    entity: ReturnType<typeof localizableConfigEntities>[number][1][number];
+    tableName: string;
+  }[] = [];
   for (const [kind, group, resolveTableName] of localizableConfigEntities(
-    config
+    config,
+    fieldGroupTable
   )) {
     for (const entity of group) {
       // Every entity kept per language: a translated one, or any under
       // `experimental.perLanguageStorage`, whose translatable fields live in its companion too.
       if (!entity.slug || !storesPerLanguage(entity)) continue;
-      const tableName = resolveTableName(entity);
-      const live = await liveCompanionColumns(adapter, tableName);
-      if (live.length === 0) continue;
-      const fields = entity.fields ?? [];
-      const translated = new Set(resolveLocalizedFieldNames(fields, true));
-      const { refused } = judgeCompanionColumns({
-        fields: fields.filter(f => translated.has(f.name)),
-        recordedBefore:
-          recordedBeforeOf(recordedBefore, kind, entity.slug) ?? null,
-        live,
-        dialect: adapter.dialect,
-        builtBy: "codeFirst",
+      judged.push({
+        kind,
+        slug: entity.slug,
+        entity,
+        tableName: resolveTableName(entity),
       });
-      for (const { refusal } of refused) {
-        errors.push({ ...refusal, path: `${entity.slug}.${refusal.path}` });
-        reasons.push(
-          `The translations table for "${entity.slug}" (${tableName}_locales): ${refusal.message}`
-        );
-      }
+    }
+  }
+  // Every companion's columns from one read of the catalog (`liveColumnsOfEach`): this only
+  // judges, changing no table, so the read holds for each of them, where reading companion by
+  // companion cost a round trip per translated entity.
+  const liveByTable = await liveColumnsOfEach(
+    adapter,
+    judged.map(({ tableName }) => `${tableName}_locales`)
+  );
+  for (const { kind, slug, entity, tableName } of judged) {
+    const live = liveByTable.get(`${tableName}_locales`) ?? [];
+    if (live.length === 0) continue;
+    const fields = entity.fields ?? [];
+    const translated = new Set(resolveLocalizedFieldNames(fields, true));
+    const { refused } = judgeCompanionColumns({
+      fields: fields.filter(f => translated.has(f.name)),
+      recordedBefore: recordedBeforeOf(recordedBefore, kind, slug) ?? null,
+      live,
+      dialect: adapter.dialect,
+      builtBy: "codeFirst",
+    });
+    for (const { refusal } of refused) {
+      errors.push({ ...refusal, path: `${slug}.${refusal.path}` });
+      reasons.push(
+        `The translations table for "${slug}" (${tableName}_locales): ${refusal.message}`
+      );
     }
   }
   if (errors.length === 0) return;
@@ -929,15 +984,22 @@ export async function reconcileCompanionColumns(
      * caller that judges nothing.
      */
     recordedBefore?: RecordedEntity | null;
+    /**
+     * The site's default language: a container's overlay column added here, for a container whose
+     * text is on the main table already, is seeded with it as that language's
+     * (`buildOverlaySeedStatements`). Left out, nothing is seeded.
+     */
+    defaultLocale?: string;
   },
   onError?: (error: unknown) => void,
   /** Told of a column left as it is that cannot hold its field, which fails nothing. */
   onWarning?: (message: string) => void
 ): Promise<boolean> {
   const companionTableName = `${args.tableName}_locales`;
-  // Hoisted so the concurrency recheck in the catch can reuse it.
-  const localizedNames = new Set(resolveLocalizedFieldNames(args.fields, true));
-  const desired = args.fields.filter(f => localizedNames.has(f.name));
+  // Every column the companion holds: translated fields', and the overlay columns of repeaters and
+  // groups keeping translations inside, added like any other missing column. Hoisted so the
+  // concurrency recheck in the catch can reuse it.
+  const desired = args.fields.filter(f => hasTranslationColumn(f, true));
   // Whether the companion's columns are left in step: false once a failure is reported, so the
   // caller builds nothing more on them, such as a unique index over a column this run refused.
   let failed = false;
@@ -1085,6 +1147,55 @@ export async function reconcileCompanionColumns(
     for (const stmt of statements) {
       await adapter.executeQuery(stmt);
     }
+    // A container whose overlay column was added now and whose text is on the main table already
+    // (one an earlier release kept shared, now keeping its text apart): the default language's
+    // overlay is seeded from it, as `migrate:create` and the Builder seed it. Left empty, a first
+    // save in another language writes the structure without that text, and the default
+    // language's text is gone. Run once: the column is present on every later run, so a seed
+    // that fails takes its columns back out (`withdrawUnseededOverlays`) and fails the run, and
+    // the next run finds them missing, adds them again and seeds them.
+    if (args.defaultLocale !== undefined) {
+      const added = desired
+        .filter(f => keepsTranslationsInside(f, true))
+        .map(f => toColumn(f.name))
+        .filter(column => !present.has(column));
+      if (added.length > 0) {
+        const onMain = new Set(
+          (await liveColumnsOf(adapter, args.tableName)).map(c => c.name)
+        );
+        const seeded = added.filter(column => onMain.has(column));
+        const { buildOverlaySeedStatements } = await import(
+          "../migration/generate-up"
+        );
+        try {
+          for (const stmt of buildOverlaySeedStatements(
+            {
+              dialect: args.dialect,
+              mainTable: args.tableName,
+              companionTable: companionTableName,
+              defaultLocale: args.defaultLocale,
+            },
+            seeded,
+            { status: hasStatus && onMain.has("status") }
+          )) {
+            await adapter.executeQuery(stmt);
+          }
+        } catch (error) {
+          // Not left to the catch below, which takes the columns' presence as success: here the
+          // columns are present and the seed they were added for is not done.
+          fail(
+            await withdrawUnseededOverlays(
+              adapter,
+              companionTableName,
+              seeded,
+              args.dialect,
+              error
+            )
+          );
+          return !failed;
+        }
+      }
+    }
   } catch (error) {
     // Same check-then-act window as the create path: a concurrent sync or reload may have added
     // the very columns this run was adding, and `ADD COLUMN` is not idempotent. Treat "the shape
@@ -1099,6 +1210,41 @@ export async function reconcileCompanionColumns(
     fail(error);
   }
   return !failed;
+}
+
+/**
+ * Takes out the overlay columns a failed seed was owed, so the next reconcile finds them missing,
+ * adds them and seeds them again: with the columns left in place, every later run would read the
+ * companion as in step and never seed them. Each was added by this run and holds only what the
+ * failed seed may have copied in, which the next run copies again. Returns the error to report:
+ * the seed's, or, when a column cannot be taken out, one naming the columns left unseeded, since
+ * the next run will not seed those by itself.
+ */
+async function withdrawUnseededOverlays(
+  adapter: CompanionReconcileAdapter,
+  companionTableName: string,
+  columns: readonly string[],
+  dialect: SupportedDialect,
+  seedError: unknown
+): Promise<unknown> {
+  const left: string[] = [];
+  for (const column of columns) {
+    try {
+      await adapter.executeQuery(
+        `ALTER TABLE ${quoteIdent(companionTableName, dialect)} DROP COLUMN ${quoteIdent(column, dialect)}`
+      );
+    } catch {
+      left.push(column);
+    }
+  }
+  if (left.length === 0) return seedError;
+  const reason =
+    seedError instanceof Error ? seedError.message : String(seedError);
+  return new Error(
+    `The default language's text was not copied into ${companionTableName} (${left.join(", ")}): ` +
+      `${reason}. The columns could not be taken out again, so a later run will not copy it: ` +
+      `drop them and run again.`
+  );
 }
 
 /**
@@ -1133,122 +1279,6 @@ async function companionShapeIsPresent(
     );
   } catch {
     return false;
-  }
-}
-
-/**
- * Whether the main table still physically carries ALL of `columnNames`.
- *
- * This answers one question for every entity type: **can the pre-companion fallback actually
- * persist anything?** While the companion is missing, a write in the default language is meant
- * to stay on the main table — but that is only true for an entity whose columns are still
- * there. An entity localized from creation (or one whose migration has run) keeps them only on
- * the companion, and its registered runtime table omits them, so the write carries keys the
- * table has no columns for. Measured on all three dialects, that surfaces as a driver error
- * and a 500 rather than a wrong value — the write does not quietly commit. Answering the
- * question up front turns that opaque failure into a refusal the caller can act on.
- *
- * Goes through the same introspection the schema pipeline uses rather than a `SELECT ... LIMIT 0`
- * probe. That matters beyond convention: a probe cannot tell "this column does not exist" from
- * "the database is unreachable", so a transient failure would read as a missing column and
- * produce a misleading "translations are not ready" refusal instead of the real error.
- * Introspection fails loudly, and this deliberately does not catch.
- *
- * MUST be called before the caller opens its transaction. It borrows a connection from the pool,
- * so running it inside one waits for a connection that cannot be released until that transaction
- * finishes — starvation on a small pool. Resolving it first also keeps a refusal exactly as
- * raised: errors leaving a transaction callback pass through the adapter's error classification,
- * which rewraps anything that is not already a `DatabaseError`.
- */
-export async function mainTableHasColumns(
-  adapter: CompanionIntrospectAdapter,
-  tableName: string,
-  columnNames: readonly (string | undefined)[]
-): Promise<boolean> {
-  const wanted = columnNames.filter((c): c is string => Boolean(c));
-  if (wanted.length === 0) return false;
-  const { introspectLiveSnapshot } = await import(
-    "../../schema/pipeline/diff/introspect-live"
-  );
-  const snapshot = await introspectLiveSnapshot(
-    adapter.getDrizzle(),
-    adapter.dialect,
-    [tableName]
-  );
-  const table = snapshot.tables.find(t => t.name === tableName);
-  if (!table) return false;
-  const present = new Set(table.columns.map(c => c.name));
-  // EVERY column, not just one. A partially migrated main table — an older field keeping its
-  // legacy column while a newer localized field never had one — would otherwise pass on the
-  // first column and then fail at the driver on a later one, which is the opaque 500 this
-  // check exists to replace with an actionable refusal.
-  return wanted.every(c => present.has(c));
-}
-
-// Whether a probe error is a verified "this TABLE does not exist" for the
-// current dialect, as opposed to a transient/connection/permission error or a
-// different missing resource (a missing DATABASE, schema, column, or role). The
-// match is table-specific on purpose: a bare `does not exist` substring also
-// matches `database "x" does not exist`, which must propagate rather than be
-// misread as an absent companion table. The wording is the dialect's own:
-// Postgres `relation "x" does not exist`, SQLite `no such table: x`, MySQL
-// `Table 'db.x' doesn't exist`.
-function isMissingTableError(error: unknown): boolean {
-  const message = (
-    error instanceof Error ? error.message : String(error)
-  ).toLowerCase();
-  return (
-    /relation .* does not exist/.test(message) ||
-    message.includes("no such table") ||
-    /table .* doesn't exist/.test(message)
-  );
-}
-
-/** Whether `adapter` can ask the catalog for a table. */
-function hasTableExists(
-  adapter: object
-): adapter is { tableExists(tableName: string): Promise<boolean> } {
-  return (
-    typeof (adapter as { tableExists?: unknown }).tableExists === "function"
-  );
-}
-
-/**
- * Whether the companion `_locales` table physically exists (its migration has
- * run). Returns false ONLY for a verified missing-table error; any other probe
- * failure (transient, connection, permission) is rethrown, so a caller gating a
- * write on this never mistakes an unavailable database for an absent table and
- * silently skips the write.
- *
- * Stays a plan-only probe while its column-level sibling reads the catalog, and the difference
- * is the call frequency rather than a preference. This one backs the cached readiness verdict
- * that every localized write consults, so it runs once per entity per cache window on the
- * request path; a catalog read there would reintroduce exactly the per-write introspection cost
- * `companion-readiness` exists to remove. The column probes run on schema changes and
- * migrations, where one extra round trip is not measurable. It is also already safe in the way
- * a bare `catch` is not: {@link isMissingTableError} verifies the dialect's own wording for an
- * absent RELATION, and everything else propagates.
- */
-export async function companionTableExists(
-  adapter: CompanionWriteAdapter,
-  companionTableName: string
-): Promise<boolean> {
-  // Inside a read routed to a transaction, asked of the catalog: on
-  // PostgreSQL a statement naming a missing table aborts the transaction it
-  // runs in, and the read's caller holds that transaction open for its write.
-  if (readsOnTransaction(adapter) && hasTableExists(adapter)) {
-    return adapter.tableExists(companionTableName);
-  }
-  const q =
-    adapter.dialect === "mysql"
-      ? `\`${companionTableName}\``
-      : `"${companionTableName}"`;
-  try {
-    await adapter.executeQuery(`SELECT 1 FROM ${q} LIMIT 0`);
-    return true;
-  } catch (error) {
-    if (isMissingTableError(error)) return false;
-    throw error;
   }
 }
 
@@ -1293,15 +1323,32 @@ export async function liveColumnsOf(
   adapter: CompanionIntrospectAdapter,
   tableName: string
 ): Promise<readonly ColumnSpec[]> {
+  return (await liveColumnsOfEach(adapter, [tableName])).get(tableName) ?? [];
+}
+
+/**
+ * `liveColumnsOf` for several tables from one read of the catalog: each name's columns, empty for
+ * one that is missing. For a caller that reads many tables with no change to them in between,
+ * which table by table cost a round trip of each catalog query per table.
+ */
+async function liveColumnsOfEach(
+  adapter: CompanionIntrospectAdapter,
+  tableNames: readonly string[]
+): Promise<Map<string, readonly ColumnSpec[]>> {
   const { introspectLiveSnapshot } = await import(
     "../../schema/pipeline/diff/introspect-live"
   );
   const snapshot = await introspectLiveSnapshot(
     adapter.getDrizzle(),
     adapter.dialect,
-    [tableName]
+    [...new Set(tableNames)]
   );
-  return snapshot.tables.find(t => t.name === tableName)?.columns ?? [];
+  return new Map(
+    tableNames.map(name => [
+      name,
+      snapshot.tables.find(t => t.name === name)?.columns ?? [],
+    ])
+  );
 }
 
 /**
@@ -1411,53 +1458,6 @@ export async function translatedColumnsOnCompanion(
       : undefined;
     return column && present.has(column) ? [column] : [];
   });
-}
-
-/**
- * Whether an EXISTING companion physically carries `column`.
- *
- * Answered by reading the table's column list, through the same introspection the companion
- * reconcile uses. The alternative — a plan-only `SELECT … LIMIT 0` and a `catch` — is cheaper by
- * one round trip and wrong in two ways that matter here.
- *
- * 🔴 A `catch` cannot tell ABSENT from UNREACHABLE, and the two want opposite behaviour. A
- * transient connection failure, or a role that may write but not select, would answer `false` —
- * "this companion has no such column" — and every caller treats that as a fact about the schema.
- * The archive replay is where it bites: `false` makes it choose `"omit"` over `"clear"`, so an
- * existing locale row keeps its NEWER timestamp while its content is replaced with OLDER archived
- * material, and the translation reads as current when it is not. A column list has no such
- * ambiguity — the column is in it or it is not — and anything that stops the question being
- * answered at all propagates instead of being flattened into a schema claim.
- *
- * The second reason is the repository's: database access is Drizzle only, and this was the last
- * hand-built statement on the localization write path.
- *
- * 🔴 MUST NOT be called inside an open transaction. A failed query marks the whole PostgreSQL
- * transaction aborted, after which the real statement dies with `current transaction is aborted`
- * and the error names an innocent one. That is the same hazard `companion-readiness` documents,
- * and it is why callers probe BEFORE they open one.
- *
- * A companion that does not exist has no columns, so it answers `false` — unchanged from the
- * probe this replaces, where the statement failed on the missing relation.
- */
-export async function companionHasColumn(
-  adapter: CompanionIntrospectAdapter,
-  companionTableName: string,
-  column: string
-): Promise<boolean> {
-  const { introspectLiveSnapshot } = await import(
-    "../../schema/pipeline/diff/introspect-live"
-  );
-  const snapshot = await introspectLiveSnapshot(
-    adapter.getDrizzle(),
-    adapter.dialect,
-    [companionTableName]
-  );
-  return (
-    snapshot.tables
-      .find(t => t.name === companionTableName)
-      ?.columns.some(c => c.name === column) ?? false
-  );
 }
 
 /**
@@ -1791,6 +1791,20 @@ async function runStatementsInOrder(
   statements: readonly string[],
   afterEach?: () => void
 ): Promise<void> {
+  if (adapter.dialect === "sqlite") {
+    // One transaction of the adapter (`inOneSqliteTransaction`): a statement SQLite refuses
+    // part-way leaves nothing of the move applied.
+    const { inOneSqliteTransaction } = await import(
+      "../migration/sqlite-transaction"
+    );
+    await inOneSqliteTransaction(adapter, async () => {
+      for (const statement of statements) {
+        await adapter.executeQuery(statement);
+        afterEach?.();
+      }
+    });
+    return;
+  }
   if (adapter.dialect !== "mysql") {
     for (const statement of statements) {
       await adapter.executeQuery(statement);
@@ -1850,9 +1864,14 @@ async function resumeInterruptedSeed(
   // The guard belongs to THIS path: it has read the transition record, so it knows the rows the
   // companion already holds are an interrupted copy to be kept rather than the stale remains of a
   // disable. The initial-create path has no such record and asks for the plain seed.
-  const plan = await buildSeedingCreateStatements(adapter, args, newLocalized, {
-    guardSeed: true,
-  });
+  // No overlay columns: only the copy is taken from the plan, never its CREATE.
+  const plan = await buildSeedingCreateStatements(
+    adapter,
+    args,
+    newLocalized,
+    [],
+    { guardSeed: true }
+  );
   if (!plan) return false;
 
   // Everything the plan emits except the CREATE, which the interrupted run already ran.
@@ -1987,6 +2006,8 @@ async function buildSeedingCreateStatements(
     requireColumnsOnMain?: boolean;
   },
   newLocalized: CompanionFieldLike[],
+  /** Repeaters and groups keeping translations inside: their overlay columns are created empty. */
+  overlays: readonly CompanionFieldLike[],
   options: { guardSeed?: boolean } = {}
 ): Promise<string[] | null> {
   if (!args.sourceLocale) return null;
@@ -1998,13 +2019,15 @@ async function buildSeedingCreateStatements(
   );
   const present = new Set(onMain.map(c => c.name));
 
-  const { deriveCompanionSpec } = await import(
+  const { deriveCompanionTableSpec } = await import(
     "../migration/derive-companion-spec"
   );
-  const spec = deriveCompanionSpec({
+  // The table with its overlay columns; only the translated fields' columns on main are copied
+  // (`columnsOnMain`, read from `newLocalized` alone).
+  const spec = deriveCompanionTableSpec({
     slug: args.slug,
     dbName: args.tableName,
-    fields: newLocalized,
+    fields: [...newLocalized, ...overlays],
     dialect: args.dialect,
     builtBy: args.builtBy,
     defaultLocale: args.sourceLocale,
@@ -2029,9 +2052,18 @@ async function buildSeedingCreateStatements(
     }),
   };
 
+  // A container whose column is on the main table already holds its text there: copied whole into
+  // the default language's overlay with the seed, as `migrate:create` seeds it. Its column on main
+  // is its structure, and stays (nothing is dropped here). Left empty, a first save in another
+  // language writes the structure without that text, and the default language's text is gone.
+  const overlaysOnMain = new Set(
+    overlays
+      .map(f => toColumn(f.name))
+      .filter(column => liveMain.some(main => main.name === column))
+  );
   const columnsOnMain = spec.columns
     .map(c => c.name)
-    .filter(name => present.has(name));
+    .filter(name => present.has(name) || overlaysOnMain.has(name));
   // Whether the main table has been reshaped for Draft/Published YET, which is a different
   // question from whether the entity has it. This copy runs before the schema push, so one
   // configuration edit turning on both localization and Draft/Published reaches here with
@@ -2048,9 +2080,11 @@ async function buildSeedingCreateStatements(
   // for exactly that case, so only bail when there is no readable status either.
   if (columnsOnMain.length === 0 && !statusOnMain) return null;
 
-  const { buildLocalizationUpStatements } = await import(
-    "../migration/generate-up"
-  );
+  const [{ buildLocalizationUpStatements }, { readTableIndexes }] =
+    await Promise.all([
+      import("../migration/generate-up"),
+      import("../../schema/pipeline/live-table-facts"),
+    ]);
   // Additive only: this runs unattended from boot and `db:sync`, where a dropped column is not
   // something the next boot can put back. The copies left on main are inert once reads resolve
   // through the companion, and `nextly migrate` removes them under supervision.
@@ -2063,6 +2097,17 @@ async function buildSeedingCreateStatements(
       // transition fails: the value now goes to the companion, so the main insert omits it.
       relaxColumns: onMain.filter(c => !c.nullable).map(c => c.name),
       statusOnMain,
+      // SQLite drops a required column it cannot relax, so its indexes are read: one standing on
+      // the column alone goes first, and any other is refused before anything runs.
+      ...(args.dialect === "sqlite"
+        ? {
+            mainIndexes: await readTableIndexes(
+              adapter.getDrizzle(),
+              args.dialect,
+              args.tableName
+            ),
+          }
+        : {}),
     }
   );
 }
@@ -2166,6 +2211,9 @@ async function createOrCompleteCompanionTable(
   let claimToken: string | undefined;
   const localizedNames = new Set(resolveLocalizedFieldNames(args.fields, true));
   const newLocalized = args.fields.filter(f => localizedNames.has(f.name));
+  // Created with the companion, never seeded: an overlay column holds translations kept apart
+  // from a structure that stays on the main table, so nothing on main is copied into it.
+  const overlays = args.fields.filter(f => keepsTranslationsInside(f, true));
   try {
     if (await companionTableExists(adapter, companionTableName)) {
       // An existing companion normally means there is nothing to do. It means the opposite when a
@@ -2224,20 +2272,31 @@ async function createOrCompleteCompanionTable(
       );
       return false;
     }
-    // Ordered ahead of every statement below. See `recordTransition`.
-    claimToken = await args.recordTransition?.();
+    // Planned before anything is recorded: planning only reads the database.
     const statements =
-      (await buildSeedingCreateStatements(adapter, args, newLocalized)) ??
+      (await buildSeedingCreateStatements(
+        adapter,
+        args,
+        newLocalized,
+        overlays
+      )) ??
       buildCompanionReconcileStatements({
         slug: args.slug,
         tableName: args.tableName,
         builtBy: args.builtBy,
         oldLocalized: [],
-        newLocalized,
+        newLocalized: [...newLocalized, ...overlays],
         dialect: args.dialect,
         status: args.status === true,
         companionExists: false,
       });
+    // An entity with nothing to keep per language (no translatable field, no per-language
+    // status) has no translations table to make, so there is no transition to record. A
+    // finished one recorded for it would never match a table, and the next run, finding the
+    // table still absent, would try to begin it again and be refused.
+    if (statements.length === 0) return false;
+    // Ordered ahead of every statement below. See `recordTransition`.
+    claimToken = await args.recordTransition?.();
     await runStatementsInOrder(adapter, statements, () => {
       created = true;
     });

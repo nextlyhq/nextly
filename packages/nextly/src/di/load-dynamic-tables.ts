@@ -24,7 +24,17 @@ import {
 } from "../domains/field-groups/storage/resolve-storage-names";
 import { storesPerLanguage } from "../domains/i18n/per-language-storage";
 import { tableExistsAtStart } from "../domains/schema/pipeline/diff/start-catalog-scope";
-import { isCodeOwned } from "../domains/schema/pipeline/registered-collections";
+import {
+  configTheCodeOwns,
+  configWithRecordedHandOvers,
+  isCodeOwned,
+} from "../domains/schema/pipeline/registered-collections";
+import {
+  builderWorkflowTarget,
+  judgeWorkflowAttachments,
+  type BuilderWorkflowTarget,
+  type WorkflowJudgement,
+} from "../domains/workflows/registry";
 import { NextlyError } from "../errors/nextly-error";
 import { STORAGE_FORMAT } from "../schemas/storage-format";
 
@@ -40,6 +50,10 @@ export type DynamicTableRow = {
   fields: string;
   slug: string;
   status?: boolean | number | null;
+  /** The stored history setting, read for the workflows registry (`loadBuilderEntities`). */
+  versions?: unknown;
+  /** The review workflow a Builder entity names, where the registry has the column. */
+  workflow?: string | null;
   localized?: boolean | number | null;
   /**
    * Ownership, as the registry recorded it. These tables hold code-first and plugin-owned rows
@@ -48,6 +62,11 @@ export type DynamicTableRow = {
    */
   source?: string | null;
   locked?: boolean | number | null;
+  /**
+   * Where the row's definition came from. `demoted-from-code` on a Schema Builder row marks a
+   * collection a demote handed over (`isHandedToBuilder`), whose code entry is then ignored.
+   */
+  config_path?: string | null;
 };
 
 /**
@@ -100,8 +119,7 @@ export interface DynamicTableLoadOptions {
   /**
    * The slugs the running configuration declares for this registry's kind.
    *
-   * Given, a row removed from code (its source is the app's code and its slug
-   * is not declared) is registered only while every table it owns exists: its
+   * Given, a row removed from code (`isRemovedFromCode`) is registered only while every table it owns exists: its
    * main table and, where it has translatable columns, its translation table. Registering a
    * localized entity creates a missing translation table, so registering one
    * whose tables a migration dropped would bring part of it back, empty. One
@@ -207,7 +225,9 @@ export async function loadDynamicTables(
      * caller that emits DDL has to describe a column the way its creator built it, and these
      * tables hold both kinds. `undefined` where the registry is too old to say.
      */
-    builderOwned: boolean | undefined
+    builderOwned: boolean | undefined,
+    /** The entity's slug, which its content and history are addressed by. */
+    slug: string
   ) => Promise<void>,
   options: DynamicTableLoadOptions = {}
 ): Promise<DynamicTableLoadResult> {
@@ -310,7 +330,11 @@ export async function loadDynamicTables(
         // unregistered: see `DynamicTableLoadOptions.declaredSlugs`.
         if (
           options.declaredSlugs !== undefined &&
-          isRemovedFromCode(row, options.declaredSlugs) &&
+          isRemovedFromCode(
+            sourceTable === "dynamic_singles" ? "single" : "collection",
+            row,
+            options.declaredSlugs
+          ) &&
           !(await ownedTablesExist(
             adapter,
             { slug: row.slug, tableName: row.table_name },
@@ -335,7 +359,8 @@ export async function loadDynamicTables(
           fields,
           hasStatus,
           localized,
-          builderOwned
+          builderOwned,
+          String(row.slug)
         );
         result.registered += 1;
       } catch (err) {
@@ -426,37 +451,117 @@ export interface LoadedBuilderEntity {
    * row an uninstalled plugin left behind still names that plugin.
    */
   source?: string;
+  /**
+   * Where the row's definition came from, where the registry records it. With `source`, it tells a
+   * collection a demote handed to the Schema Builder (`isHandedToBuilder`): the checks a start, a
+   * reload and `db:sync` make of the configuration leave such a collection's code entry out.
+   */
+  configPath?: string;
+  /**
+   * The stored history setting, as resolved (collections and Singles): what the workflows
+   * registry judges whether a named workflow keeps the drafts it needs by. Absent on components.
+   */
+  versions?: { drafts?: { enabled?: boolean } } | null;
+  /**
+   * The review workflow the entity names, by slug (collections and Singles, where the registry
+   * has the column); absent where it names none.
+   */
+  workflow?: string;
+}
+
+/**
+ * `config` as code still owns it (`configTheCodeOwns`), judged from the registry's collections as
+ * the configuration checks read them (`loadBuilderEntities`): a collection a demote handed to the
+ * Schema Builder is left out, so a pass reading the configuration's entities ignores its code entry
+ * as the schema syncs do. A registry that cannot be read yields no rows, which leaves every entry
+ * in.
+ */
+export async function configTheCodeOwnsIn<
+  C extends Parameters<typeof configTheCodeOwns>[0],
+>(adapter: DrizzleAdapter, config: C): Promise<C> {
+  const registered = await loadBuilderEntities(adapter);
+  return configTheCodeOwns(config, registered.collections);
+}
+
+/**
+ * `config` with each collection a demote handed to the Schema Builder described by its registry row
+ * (`configWithRecordedHandOvers`), for a compile of the extension schema. Reads the registry as the
+ * configuration checks do (`loadBuilderEntities`); one that cannot be read yields no rows, which
+ * leaves every entry as the configuration declares it.
+ */
+export async function configWithRecordedHandOversIn<
+  C extends Parameters<typeof configWithRecordedHandOvers>[0],
+>(adapter: DrizzleAdapter, config: C): Promise<C> {
+  const registered = await loadBuilderEntities(adapter);
+  return configWithRecordedHandOvers(config, registered.collections);
 }
 
 export interface LoadedBuilderEntities {
   collections: LoadedBuilderEntity[];
   singles: LoadedBuilderEntity[];
   components: LoadedBuilderEntity[];
+  /**
+   * The collection and Single registries a read could not read for a reason other than their not
+   * being there: their entities above are unknown, not absent. Absent where every read landed. Work
+   * that removes what the Builder's entities no longer name must not run on such a read.
+   */
+  unreadRegistries?: string[];
 }
 
 /**
- * Every row of a registry table, with `localized` and `source` where the
- * registry has them. Each is dropped only when the registry has no such
- * column, so an older registry still yields its entities rather than none;
- * any other failure is not a missing column and is thrown.
+ * The columns a registry read keeps where the registry has them, each independent of the others.
+ * A registry too old to have one still yields its entities, without it.
+ */
+const OPTIONAL_REGISTRY_COLUMNS = ["localized", "source", "config_path"];
+
+/**
+ * The optional columns of a collection or Single registry: those every registry has, and the
+ * review workflow a Builder entity names, which a registry `nextly migrate` has not brought up to
+ * this release yet lacks (its entities then name none). A field group has none, so its registry
+ * is never asked for one, which would cost every read of it a refused statement first.
+ */
+const OPTIONAL_ENTITY_REGISTRY_COLUMNS = [
+  ...OPTIONAL_REGISTRY_COLUMNS,
+  "workflow",
+];
+
+/**
+ * Each set of the optional columns, as the `, a, b` a SELECT appends, largest first: a read keeps
+ * every one the registry has, dropping only those it lacks.
+ */
+function optionalColumnTries(optional: readonly string[]): string[] {
+  let sets: string[][] = [[]];
+  for (const column of optional) {
+    sets = [...sets, ...sets.map(set => [...set, column])];
+  }
+  return sets
+    .sort((a, b) => b.length - a.length)
+    .map(set => set.map(column => `, ${column}`).join(""));
+}
+
+/**
+ * Every row of a registry table, with each of its optional columns (`optional`) where the
+ * registry has it. Each is dropped only when the registry has no such column, so an older registry
+ * still yields its entities rather than none; any other failure is not a missing column and is
+ * thrown.
  */
 async function readRegistryRows(
   adapter: DrizzleAdapter,
   table: string,
   columns: string,
-  registry: StartRegistry | undefined
+  registry: StartRegistry | undefined,
+  optional: readonly string[] = OPTIONAL_REGISTRY_COLUMNS
 ): Promise<DynamicTableRow[]> {
-  // Each optional column kept where the registry has it, as the tries below settle on:
-  // `localized` and `source` are independent of each other.
+  // Each optional column kept where the registry has it, as the tries below settle on.
   const shared = registry
     ? await startRegistryRows(registry, table, has => {
         const required = columns.split(",").map(column => column.trim());
         if (!required.every(has)) return undefined;
-        return [...required, ...["localized", "source"].filter(has)];
+        return [...required, ...optional.filter(has)];
       })
     : undefined;
   if (shared !== undefined) return shared;
-  const tries = [", localized, source", ", localized", ", source", ""];
+  const tries = optionalColumnTries(optional);
   for (const [at, extra] of tries.entries()) {
     try {
       return await adapter.executeQuery<DynamicTableRow>(
@@ -465,7 +570,7 @@ async function readRegistryRows(
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       const missingColumn =
-        /localized|source|no such column|does not exist|unknown column/i.test(
+        /localized|source|config_path|workflow|no such column|does not exist|unknown column/i.test(
           msg
         );
       if (!missingColumn || at === tries.length - 1) throw err;
@@ -485,41 +590,44 @@ async function readRegistryRows(
 export async function loadBuilderEntities(
   adapter: DrizzleAdapter,
   /** The registries a production start read once, when it is one (`di/start-reads`). */
-  registry?: StartRegistry
+  registry?: StartRegistry,
+  options: {
+    /**
+     * Throw where a collection or Single registry cannot be read for any reason but its not being
+     * there, rather than answer none: for work that removes what the entities no longer name.
+     */
+    strict?: boolean;
+  } = {}
 ): Promise<LoadedBuilderEntities> {
+  const unread: string[] = [];
+  /** Note `table` as unread, unless it is confirmed not there; throw for a strict read. */
+  const unreadRegistry = async (table: string, error: unknown) => {
+    if (await registryTableMissing(adapter, table)) return;
+    unread.push(table);
+    if (options.strict === true) throw error;
+  };
   const read = async (
     table: "dynamic_collections" | "dynamic_singles" | FieldGroupRegistryName,
     hasStatusColumn: boolean
   ): Promise<LoadedBuilderEntity[]> => {
     const columns = hasStatusColumn
-      ? "slug, table_name, fields, status"
+      ? "slug, table_name, fields, status, versions"
       : "slug, table_name, fields";
     try {
-      const rows = await readRegistryRows(adapter, table, columns, registry);
-      const out: LoadedBuilderEntity[] = [];
-      for (const row of rows) {
-        try {
-          const fields =
-            typeof row.fields === "string"
-              ? JSON.parse(row.fields)
-              : row.fields;
-          if (!Array.isArray(fields)) continue;
-          out.push({
-            slug: row.slug,
-            tableName: row.table_name,
-            fields,
-            // Same dialect-boolean coercion as loadDynamicTables.
-            status: row.status === 1 || row.status === true,
-            localized: row.localized === 1 || row.localized === true,
-            ...(typeof row.source === "string" ? { source: row.source } : {}),
-          });
-        } catch {
-          // Skip a row whose fields JSON is malformed.
-        }
-      }
-      return out;
-    } catch {
-      // Table may not exist yet (fresh database).
+      const rows = await readRegistryRows(
+        adapter,
+        table,
+        columns,
+        registry,
+        hasStatusColumn
+          ? OPTIONAL_ENTITY_REGISTRY_COLUMNS
+          : OPTIONAL_REGISTRY_COLUMNS
+      );
+      return rows.flatMap(row => builderEntityOfRow(row, hasStatusColumn));
+    } catch (error) {
+      // A table not there yet (a fresh database) has no entities. Any other failure leaves a
+      // collection or Single registry's unknown: said, and thrown for a strict read.
+      if (hasStatusColumn) await unreadRegistry(table, error);
       return [];
     }
   };
@@ -537,9 +645,189 @@ export async function loadBuilderEntities(
     }
   };
 
+  const collections = await read("dynamic_collections", true);
+  const singles = await read("dynamic_singles", true);
   return {
-    collections: await read("dynamic_collections", true),
-    singles: await read("dynamic_singles", true),
+    collections,
+    singles,
     components: await readComponents(),
+    ...(unread.length > 0 ? { unreadRegistries: unread } : {}),
   };
+}
+
+/**
+ * Whether a registry table is confirmed not to be there: asked of the catalog, and false where
+ * the catalog cannot be read either, since that confirms nothing.
+ */
+async function registryTableMissing(
+  adapter: DrizzleAdapter,
+  table: string
+): Promise<boolean> {
+  try {
+    return !(await adapter.tableExists(table));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A stored history setting as a registry read returns it: a JSON string on SQLite and from a raw
+ * read, an object elsewhere; null when there is none or it cannot be read.
+ */
+function storedVersions(
+  value: unknown
+): { drafts?: { enabled?: boolean } } | null {
+  let parsed: unknown = value;
+  if (typeof value === "string") {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  return parsed !== null && typeof parsed === "object" ? parsed : null;
+}
+
+/**
+ * The two sides the workflows registry judges, from the configuration and the registry's rows:
+ * `config` as code still owns it (`configTheCodeOwns`), so a collection a demote handed to the
+ * Schema Builder (`isHandedToBuilder`) is no longer judged as code's even while its old entry
+ * remains; and the Builder's own collections and Singles, each row made in the Builder (or handed
+ * to it) that the code does not own, with its fields (as `fieldsOf` gives them, plugin extensions
+ * included, else as stored) and the workflow it names. A row whose source is code or a plugin is
+ * the code's, and so is a Builder row whose slug a code entry has since taken.
+ */
+export function workflowSidesOf<
+  C extends Parameters<typeof configTheCodeOwns>[0] & {
+    singles?: ReadonlyArray<{ slug: string }>;
+  },
+>(
+  config: C,
+  rows: Pick<LoadedBuilderEntities, "collections" | "singles">,
+  fieldsOf: {
+    collections?: (slug: string) => FieldConfig[] | undefined;
+    singles?: (slug: string) => FieldConfig[] | undefined;
+  } = {}
+): {
+  config: C;
+  builder: {
+    collections: BuilderWorkflowTarget[];
+    singles: BuilderWorkflowTarget[];
+  };
+} {
+  const code = configTheCodeOwns(config, rows.collections);
+  const owned = (entries: readonly unknown[] | undefined) =>
+    new Set(
+      (entries ?? []).flatMap(entry =>
+        typeof entry === "object" &&
+        entry !== null &&
+        "slug" in entry &&
+        typeof entry.slug === "string"
+          ? [entry.slug]
+          : []
+      )
+    );
+  const targets = (
+    list: readonly LoadedBuilderEntity[],
+    codeOwns: ReadonlySet<string>,
+    fields: ((slug: string) => FieldConfig[] | undefined) | undefined
+  ) =>
+    list
+      .filter(
+        row =>
+          (row.source === undefined || row.source === "ui") &&
+          !codeOwns.has(row.slug)
+      )
+      .map(row =>
+        builderWorkflowTarget({
+          ...row,
+          fields: fields?.(row.slug) ?? row.fields,
+        })
+      );
+  return {
+    config: code,
+    builder: {
+      collections: targets(
+        rows.collections,
+        owned(code.collections),
+        fieldsOf.collections
+      ),
+      singles: targets(rows.singles, owned(code.singles), fieldsOf.singles),
+    },
+  };
+}
+
+/**
+ * The workflows judgement for `config` with the Schema Builder's collections and Singles as
+ * `adapter`'s registry holds them: what a command that runs after `nextly migrate` wrote the rows
+ * (the permissions it seeds, the review state it follows) and a reload judge, as a start does. A
+ * registry that is not there holds no Builder entity; one that cannot be read throws, since what
+ * follows this judgement removes the review state of every entity it leaves out.
+ */
+export async function judgeWorkflowsWithBuilderRows(
+  adapter: DrizzleAdapter,
+  config: Parameters<typeof judgeWorkflowAttachments>[0],
+  configPath: string | null,
+  source: Parameters<typeof judgeWorkflowAttachments>[2] = {}
+): Promise<WorkflowJudgement> {
+  // A strict read: these judgements are followed by work that removes the review state of every
+  // entity they leave out, so an unreadable registry must stop it, never read as no entities.
+  const rows = await loadBuilderEntities(adapter, undefined, { strict: true });
+  const sides = workflowSidesOf(config, rows);
+  return judgeWorkflowAttachments(
+    sides.config,
+    configPath,
+    source,
+    sides.builder
+  );
+}
+
+/**
+ * What the workflows registry reads of a collection's or Single's row: its history setting and
+ * the workflow it names. Nothing for a field group, which has neither.
+ */
+function workflowSettingsOf(
+  row: DynamicTableRow,
+  hasSettings: boolean
+): Pick<LoadedBuilderEntity, "versions" | "workflow"> {
+  if (!hasSettings) return {};
+  return {
+    versions: storedVersions(row.versions),
+    ...(typeof row.workflow === "string" && row.workflow !== ""
+      ? { workflow: row.workflow }
+      : {}),
+  };
+}
+
+/**
+ * One registry row as the boot reconciler reads it, or none where its fields JSON is not a list or
+ * cannot be read: the row is skipped, as `loadDynamicTables` skips it.
+ */
+function builderEntityOfRow(
+  row: DynamicTableRow,
+  hasStatusColumn: boolean
+): LoadedBuilderEntity[] {
+  let fields: unknown;
+  try {
+    fields =
+      typeof row.fields === "string" ? JSON.parse(row.fields) : row.fields;
+  } catch {
+    return [];
+  }
+  if (!Array.isArray(fields)) return [];
+  return [
+    {
+      slug: row.slug,
+      tableName: row.table_name,
+      fields,
+      // Same dialect-boolean coercion as loadDynamicTables.
+      status: row.status === 1 || row.status === true,
+      localized: row.localized === 1 || row.localized === true,
+      ...(typeof row.source === "string" ? { source: row.source } : {}),
+      ...(typeof row.config_path === "string"
+        ? { configPath: row.config_path }
+        : {}),
+      ...workflowSettingsOf(row, hasStatusColumn),
+    },
+  ];
 }

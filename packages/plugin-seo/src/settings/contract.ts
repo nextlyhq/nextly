@@ -13,8 +13,17 @@ export const SEO_PLUGIN_NAME = "@nextlyhq/plugin-seo";
 /** The Single the settings live in. */
 export const SEO_SETTINGS_SLUG = "seo-settings";
 
-/** The kinds of site setup asks about, which decide what Google is told. */
-export const SITE_KINDS = ["company", "blog", "shop", "local"] as const;
+/**
+ * The kinds of site setup asks about, which decide what Google is told. A
+ * person's site (`person`) is published by that person, not a company.
+ */
+export const SITE_KINDS = [
+  "company",
+  "blog",
+  "shop",
+  "local",
+  "person",
+] as const;
 export type SiteKind = (typeof SITE_KINDS)[number];
 
 /** What AI tools are asked to do with the site's pages. */
@@ -89,6 +98,27 @@ export interface PatternField {
 export interface MappableField {
   name: string;
   label: string;
+  /**
+   * Where the field comes from, where it is not one the type declares:
+   * `built-in` for a date every entry holds by itself (when it was created,
+   * last saved or first published), and `seo` for a field of the plugin's own
+   * SEO group. Each is a field the page reads, so a mapping to one reads
+   * something; the screen offers only those that suit the detail.
+   */
+  kind?: "built-in" | "seo";
+}
+
+/**
+ * A top-level field of a type as the "In plain-text copies" list offers it:
+ * its name and label, and why it is left out whatever the site chooses
+ * there: the site's code leaves it out (`custom: { seo: { copy: false } }`),
+ * or a copy doesn't write its kind of field (a number, a date, code, JSON,
+ * a Page Builder layout, whose words come from the rendered page).
+ */
+export interface CopyFieldChoice {
+  name: string;
+  label: string;
+  leftOut?: "code" | "kind";
 }
 
 /** A page of a type a pattern is previewed with: its title and fields. */
@@ -127,6 +157,8 @@ export interface SeoContentType {
   count?: number;
   /** The type's own fields a structured data detail may be read from. */
   mappableFields: MappableField[];
+  /** Its top-level fields, as its plain-text copies read or leave them out. */
+  copyFields?: CopyFieldChoice[];
   /** Whether its pages have a public address yet. */
   public: boolean;
 }

@@ -20,10 +20,12 @@ import {
 import { getDialectTables } from "../../../database/index";
 import { container } from "../../../di/container";
 import { PUBLIC_ROLE_SLUG } from "../../../domains/auth/services/public-role";
+import type { EmailTemplateService } from "../../../domains/email/services/email-template-service";
 import { getWidget, registerWidget } from "../../../domains/widgets/registry";
 import type { RateLimitStore } from "../../../middleware/rate-limit";
 import type { Principal } from "../../../plugins/principals/types";
 import type { PluginRouteContext } from "../../../plugins/routes/route-types";
+import type { PluginEmailTemplate } from "../../../plugins/contributions";
 import { definePlugin } from "../../../plugins/plugin-context";
 import {
   createTestNextly,
@@ -60,14 +62,24 @@ export const ORIGIN = "http://localhost";
  * `PUBLIC_HOLDS`, so that grant never reaches the targets every other setup
  * asks; `no-service` and `bound` ask `service`'s.
  */
-const TARGET_SETS = ["service", "public"] as const;
+const TARGET_SETS = ["service", "public", "closed"] as const;
 type TargetSet = (typeof TARGET_SETS)[number];
 
+/**
+ * A `closed` row asks collections of its own, marked closed to super-admin,
+ * so the mark never reaches the targets every other setup asks.
+ */
 const setOf = (setup: Setup): TargetSet =>
-  setup === "public" ? "public" : "service";
+  setup === "public" ? "public" : setup === "closed" ? "closed" : "service";
 
 /** What a set's slugs start with, so no slug names a target of two sets. */
-const prefixOf = (setup: Setup) => (setOf(setup) === "public" ? "p" : "");
+const prefixOf = (setup: Setup) =>
+  ({ service: "", public: "p", closed: "x" })[setOf(setup)];
+
+/** The sets with Singles: a Single cannot be closed, so `closed` has none. */
+const SINGLE_SETS: readonly TargetSet[] = TARGET_SETS.filter(
+  set => set !== "closed"
+);
 
 /** The slug of the collection, and of the Single, declaring `rule`. */
 export const collectionOf = (rule: Rule, setup: Setup) =>
@@ -79,7 +91,7 @@ export const pubSingleOf = (rule: Rule, setup: Setup) =>
   `${prefixOf(setup)}s_pub_${rule.replace(/-/g, "_")}`;
 /** The slug of the collection whose relationships a setup's rows populate. */
 export const refsOf = (setup: Setup) =>
-  setOf(setup) === "public" ? "p_refs" : "refs";
+  `${prefixOf(setup)}${prefixOf(setup) ? "_" : ""}refs`;
 
 /**
  * The filter a `list` and a `count` ask with: it matches the two published
@@ -251,6 +263,7 @@ function ruleCollections(setup: TargetSet) {
     const config = defineCollection({
       slug: collectionOf(rule, setup),
       status: true,
+      ...(setup === "closed" ? { closedToSuperAdmin: true } : {}),
       access: accessFor(rule, COLLECTION_OPERATIONS) as never,
       fields: [
         text({ name: "title" }),
@@ -500,6 +513,17 @@ function probePlugin() {
               })
             ),
         },
+        {
+          method: "GET" as const,
+          // The call a plugin makes when it names no caller and asks for no
+          // trust: no options at all.
+          path: "/default-service/:slug/:action",
+          public: true,
+          handler: (req: Request, ctx: PluginRouteContext) =>
+            outcome(() =>
+              serviceCall(ctx, ctx.params, new URL(req.url).searchParams, {})
+            ),
+        },
       ],
     },
   });
@@ -571,6 +595,11 @@ export interface World {
   seeded: Map<string, Seeded>;
   /** The id of the one row of each `refsOf` collection, by its slug. */
   refIds: Map<string, string>;
+  /**
+   * The email template whose real records are read from each target the
+   * `sample` door asks, by the target's slug.
+   */
+  sampleTemplates: Map<string, string>;
 }
 
 type Db = {
@@ -587,13 +616,17 @@ async function permissionIds(t: TestNextly, keep: (slug: string) => boolean) {
   }
 }
 
-/** Every permission `user-with` and `custom-role` hold: all but users'. */
+/**
+ * Every permission `user-with` and `custom-role` hold: all but users'. They
+ * read email templates, so the `sample` door's answer is the target's read.
+ */
 function heldByStaff(slug: string): boolean {
   return (
-    /^(create|read|update|delete|publish|unpublish)-(c|s)_/.test(slug) ||
+    /^(create|read|update|delete|publish|unpublish)-(x?c|s)_/.test(slug) ||
     /^(create|read|update|delete)-(roles|email-providers)$/.test(slug) ||
     slug === "read-email-deliveries" ||
-    slug === "read-refs" ||
+    slug === "read-email-templates" ||
+    /^read-(x_)?refs$/.test(slug) ||
     slug === "read-media"
   );
 }
@@ -601,10 +634,11 @@ function heldByStaff(slug: string): boolean {
 /** What `user-partial` holds: read, update and publish, and nothing else. */
 function heldByPartial(slug: string): boolean {
   return (
-    /^(read|update|publish)-(c|s)_/.test(slug) ||
+    /^(read|update|publish)-(x?c|s)_/.test(slug) ||
     /^(read|update)-(roles|email-providers)$/.test(slug) ||
     slug === "read-email-deliveries" ||
-    slug === "read-refs" ||
+    slug === "read-email-templates" ||
+    /^read-(x_)?refs$/.test(slug) ||
     slug === "read-media"
   );
 }
@@ -689,6 +723,7 @@ async function inBatches<T, R>(
 const CALLERS_OF: Record<TargetSet, readonly Caller[]> = {
   service: CALLERS,
   public: ["visitor"],
+  closed: CALLERS,
 };
 
 async function seedCollections(
@@ -754,7 +789,7 @@ async function seedCollections(
       own,
     });
   }
-  for (const rule of RULES) {
+  for (const rule of SINGLE_SETS.includes(setup) ? RULES : []) {
     // Seeded over whatever each Single holds.
     await t.nextly.updateSingle({
       slug: singleOf(rule, setup),
@@ -802,7 +837,7 @@ async function seedUsers(t: TestNextly) {
   const chiefRole = await makeRole(
     t,
     "chief",
-    await permissionIds(t, slug => slug === "read-refs"),
+    await permissionIds(t, slug => /^read-(x_)?refs$/.test(slug)),
     [superAdminRole]
   );
   // `user-without` holds nothing on any target the table judges, but may read
@@ -812,7 +847,7 @@ async function seedUsers(t: TestNextly) {
   const refsReaderRole = await makeRole(
     t,
     "refs-reader",
-    await permissionIds(t, slug => slug === "read-refs")
+    await permissionIds(t, slug => /^read-(x_)?refs$/.test(slug))
   );
 
   const users: Record<string, SeededUser> = {
@@ -867,7 +902,10 @@ const PERMISSION_ACTIONS: readonly Action[] = [
  */
 function publicPermissions(setup: TargetSet): Set<Slug> {
   const held = new Set<Slug>([`read-${refsOf(setup)}`]);
-  for (const target of TARGETS) {
+  // `closed` holds collections alone; its related rows are theirs.
+  const targets: readonly Target[] =
+    setup === "closed" ? ["collection", "related", "media"] : TARGETS;
+  for (const target of targets) {
     for (const rule of RULES) {
       for (const action of PERMISSION_ACTIONS) {
         if (publicHolds(setup, target, rule, action)) {
@@ -1191,6 +1229,63 @@ const UNCOUNTED_LIMITS: RateLimitStore = {
     }),
 };
 
+/** The slug of the template whose records are read from `collection`. */
+const sampleTemplateOf = (collection: string) =>
+  `sample-${collection.replace(/_/g, "-")}`;
+
+/**
+ * A plugin's template offering real records read from `collection`. The
+ * loader answers one record whatever it is asked: the door's question is
+ * whether the caller reaches it at all.
+ */
+function sampleTemplate(collection: string): PluginEmailTemplate {
+  return {
+    slug: sampleTemplateOf(collection),
+    name: `Records of ${collection}`,
+    subject: "A record",
+    htmlContent: "<p>{{ title }}</p>",
+    sampleRecords: {
+      label: "A record",
+      reads: { collection },
+      list: () => Promise.resolve([{ id: "probe", label: "Probe" }]),
+      load: () => Promise.resolve({ title: "Probe" }),
+    },
+  };
+}
+
+/**
+ * The template asked about each target the `sample` door reads: one per rule
+ * collection of the sets it asks, registered as a running plugin's, and
+ * core's welcome email, whose records are users.
+ */
+async function seedSampleTemplates(
+  t: TestNextly
+): Promise<Map<string, string>> {
+  const collections = (["service", "closed"] as const).flatMap(setup =>
+    RULES.map(rule => collectionOf(rule, setup))
+  );
+  const templates = t.getService(
+    "emailTemplateService"
+  ) as unknown as EmailTemplateService;
+  templates.configureOwnership({
+    plugins: [
+      { name: "access-records", templates: collections.map(sampleTemplate) },
+    ],
+  });
+  await templates.ensureBuiltInTemplates();
+  const ids = new Map<string, string>();
+  const bySlug: [string, string][] = [
+    ...collections.map((c): [string, string] => [c, sampleTemplateOf(c)]),
+    ["users", "welcome"],
+  ];
+  for (const [target, slug] of bySlug) {
+    const found = await t.nextly.emailTemplates.findBySlug({ slug });
+    if (!found) throw new Error(`no template ${slug}`);
+    ids.set(target, String(found.id));
+  }
+  return ids;
+}
+
 export async function boot(dialect: TestDialect): Promise<World> {
   const t = await createTestNextly({
     ...(dialect === "sqlite" ? {} : { dialect }),
@@ -1198,7 +1293,7 @@ export async function boot(dialect: TestDialect): Promise<World> {
       ...ruleCollections(set),
       refsCollection(set),
     ]),
-    singles: TARGET_SETS.flatMap(set => ruleSingles(set)),
+    singles: SINGLE_SETS.flatMap(set => ruleSingles(set)),
     // The boot's seeding: every target's permissions, the preset roles, the
     // Public role and what boot grants it.
     seedPublic: true,
@@ -1225,7 +1320,8 @@ export async function boot(dialect: TestDialect): Promise<World> {
       for (const [slug, ids] of own) seeded.set(slug, ids);
       refIds.set(refsOf(set), await seedRefs(t, seeded, set, owner));
     }
-    return { t, callers, seeded, refIds };
+    const sampleTemplates = await seedSampleTemplates(t);
+    return { t, callers, seeded, refIds, sampleTemplates };
   } catch (error) {
     await t.destroy();
     throw error;

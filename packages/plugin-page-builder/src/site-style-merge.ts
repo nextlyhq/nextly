@@ -409,7 +409,13 @@ function mergedClass(
   theirs: unknown,
   settle: MergeSettle
 ): unknown {
-  const merged = mergedValue(base, mine, theirs, settle);
+  const merged = withIconUnit(
+    mergedValue(base, mine, theirs, settle),
+    base,
+    mine,
+    theirs,
+    settle
+  );
   const devices = ownKeysOf(
     ...[base, mine, theirs].map(side => ownValueAt(side, "fluidSizes"))
   );
@@ -424,6 +430,40 @@ function mergedClass(
     );
     out = withFluidUnit(out, device, kept);
   }
+  return out;
+}
+
+/** A block style's icon and its place, the keys a merge takes together. */
+const ICON_KEYS = ["icon", "iconPlace"] as const;
+
+/**
+ * The merged class with its icon and place taken together from one side, as
+ * a fluid unit is: one side's place never lands beside the other side's
+ * icon, or beside no icon, which the stored site style refuses. The class
+ * as merged where no side has either.
+ */
+function withIconUnit(
+  merged: unknown,
+  base: unknown,
+  mine: unknown,
+  theirs: unknown,
+  settle: MergeSettle
+): unknown {
+  const sides = [base, mine, theirs];
+  const has = sides.some(side =>
+    ICON_KEYS.some(key => ownValueAt(side, key) !== undefined)
+  );
+  if (!has || !isPlainRecord(merged)) return merged;
+  const unitOf = (side: unknown) =>
+    ownRecordOf(
+      ICON_KEYS.flatMap((key): [string, unknown][] => {
+        const value = ownValueAt(side, key);
+        return value === undefined ? [] : [[key, value]];
+      })
+    );
+  const kept = mergedLeaf(unitOf(base), unitOf(mine), unitOf(theirs), settle);
+  let out: Record<string, unknown> = merged;
+  for (const key of ICON_KEYS) out = withKey(out, key, ownValueAt(kept, key));
   return out;
 }
 

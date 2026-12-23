@@ -32,7 +32,10 @@
 
 import { isDeepStrictEqual } from "node:util";
 
-import { readFieldGroupType } from "../../domains/field-groups/storage/field-group-type-key";
+import {
+  fieldGroupTypeKeys,
+  readFieldGroupType,
+} from "../../domains/field-groups/storage/field-group-type-key";
 import { NextlyError } from "../../errors";
 
 import { detachData } from "./detach";
@@ -129,6 +132,12 @@ export interface PromotionAccessInput {
    * that has no schema to hand.
    */
   authoredFieldNames?: ReadonlySet<string>;
+  /**
+   * What the definitions say of a field: whether it offers several field groups, where alone the
+   * one instance in a list and by itself are the same value, and whether it holds field groups at
+   * all. Omitted, no shapes are lined up.
+   */
+  definitions?: ShapeDefinitions;
   slug: string;
   /** The language being published, for the log context; `null` when there is none. */
   locale?: string | null;
@@ -141,8 +150,28 @@ export interface PromotionAccessInput {
  * whole pending change or none of it.
  */
 export async function resolvePromotedDocument(
-  input: PromotionAccessInput
+  asked: PromotionAccessInput
 ): Promise<Record<string, unknown>> {
+  // The four documents come from a read, a draft and a request, which need not hold a field's one
+  // instance in the same shape; a path of one would then be no path of another. Lined up only where
+  // the definitions say the field offers several field groups: elsewhere, a JSON value among them,
+  // a list of one is not the object, and changing one into the other is a change.
+  const { definitions } = asked;
+  const alike = (document: Record<string, unknown>) =>
+    definitions === undefined
+      ? document
+      : (inShapeOf(document, asked.before, {
+          definitions,
+          path: [],
+        }) as Record<string, unknown>);
+  const input: PromotionAccessInput = {
+    ...asked,
+    live: alike(asked.live),
+    ...(asked.pending === undefined ? {} : { pending: alike(asked.pending) }),
+    ...(asked.callerSupplied === undefined
+      ? {}
+      : { callerSupplied: alike(asked.callerSupplied) }),
+  };
   // Deep copies, because the rules delete in place and a shallow one shares
   // every nested group, repeater row and component with the original: the
   // deletion would land on both and leave nothing to compare against.
@@ -215,6 +244,11 @@ export async function resolvePromotedDocument(
  * column is not written, so the row keeps it without being handed it back.
  * The row is narrowed to the update's own keys for the same reason, so a field
  * the update does not name is never written.
+ *
+ * A value inside a container that the writer may not READ is kept too, where
+ * they send none (`unread`): the container they read had no such key, so one
+ * they send back without it removes nothing. A value they do send there is
+ * theirs to write, as their update rules decide.
  */
 export async function keepDeniedAtStored(input: {
   /** The update as the caller sent it, before any rule has run. */
@@ -223,6 +257,10 @@ export async function keepDeniedAtStored(input: {
   stored: Record<string, unknown>;
   /** Applies the field rules to the document it is given, in place. */
   applyRules: (document: Record<string, unknown>) => Promise<void>;
+  /** What the writer may not read; absent where nothing inside a container is hidden from anyone. */
+  unread?: UnreadValues;
+  /** Rows of `update` an earlier pass settled, which stay as they are. */
+  settled?: WeakSet<object>;
 }): Promise<{
   /** The document to write: the update, with denied values kept from the row. */
   kept: Record<string, unknown>;
@@ -237,7 +275,9 @@ export async function keepDeniedAtStored(input: {
   await input.applyRules(permitted);
   const stored: Record<string, unknown> = {};
   for (const key of Object.keys(input.update)) {
-    if (hasOwn(input.stored, key)) stored[key] = input.stored[key];
+    if (hasOwn(input.stored, key)) {
+      stored[key] = inShapeOf(input.stored[key], input.update[key]);
+    }
   }
   // Judged too, so a denied child the update omits is told from an allowed
   // one it deletes: only the first is put back.
@@ -254,12 +294,215 @@ export async function keepDeniedAtStored(input: {
     input.update,
     permitted,
     stored,
-    permittedStored
+    permittedStored,
+    input.settled
   ) as Record<string, unknown>;
   for (const key of Object.keys(input.update)) {
     if (!hasOwn(permitted, key)) delete out[key];
   }
-  return { kept: out, permitted };
+  return {
+    kept: input.unread ? await withUnread(out, input.unread) : out,
+    permitted,
+  };
+}
+
+/** What a writer was not shown of the document they save, and what decides it. */
+export interface UnreadValues {
+  /** The document as it stands, with the pending change its editors are shown. */
+  stored: Record<string, unknown>;
+  /**
+   * `stored` as an ordinary read serves it: built by the caller, which knows
+   * the schema and opens every value the schema stores as JSON, at the level
+   * its field declares — the entry's own columns and, through a field group's
+   * schema, what one of its instances holds. The rules below judge this
+   * document, so a rule reads each value the way a read serves it: a text
+   * field as the string it holds, whatever the text is.
+   */
+  openStored: (document: Record<string, unknown>) => Record<string, unknown>;
+  /** Applies the writer's field READ rules to the document it is given, in place. */
+  applyRules: (document: Record<string, unknown>) => Promise<void>;
+}
+
+/**
+ * `update` with each value its writer was not shown, and sends none of, put back in the container
+ * it sits in. A value counts as unread where the read rules hide it on the document as it stands,
+ * the one its writer was shown, or on the document as this update leaves it. A read rule reads
+ * its siblings too, and a save that changes one shows its writer nothing it hid from them: a
+ * value hidden before the save was never sent back, so the save must not be taken to delete it.
+ */
+async function withUnread(
+  update: Record<string, unknown>,
+  unread: UnreadValues
+): Promise<Record<string, unknown>> {
+  // The document as a read serves it, so a rule judges each stored value the
+  // way a read serves it: the schema decides what opens, at every level. The
+  // rules read it in its own shape, a sibling instance in its list included.
+  const stored = unread.openStored(unread.stored);
+  // Copies, since what is put back must reach neither the row nor the caller's own values.
+  const kept = detachData(update);
+  // The document as this update leaves it, its values lined up with the stored shape, so the
+  // update's own change reaches the rules wherever it sends an instance in the other shape.
+  const leaves: Record<string, unknown> = {};
+  for (const key of Object.keys(kept)) {
+    leaves[key] = hasOwn(stored, key)
+      ? inShapeOf(kept[key], stored[key])
+      : kept[key];
+  }
+  const views = [stored, overlayRecord(stored, leaves)].map(detachData);
+  for (const readable of views) await unread.applyRules(readable);
+  // Compared in the shape the update sends each value in: a field's one instance comes by
+  // itself or in a list of one, and in two shapes the value it hides would read as one taken out.
+  for (const readable of views) {
+    for (const key of Object.keys(kept)) {
+      if (hasOwn(stored, key)) {
+        keepUnread(
+          kept[key],
+          inShapeOf(stored[key], kept[key]),
+          inShapeOf(valueIn(readable, key), kept[key])
+        );
+      }
+    }
+  }
+  return kept;
+}
+
+/** The value at `key` where a record holds it, and nothing where it was taken out. */
+function valueIn(record: unknown, key: string): unknown {
+  return isRecord(record) && hasOwn(record, key) ? record[key] : undefined;
+}
+
+/** {@link withUnread} for one value the update holds, in place. */
+function keepUnread(kept: unknown, stored: unknown, readable: unknown): void {
+  if (Array.isArray(kept)) {
+    if (Array.isArray(stored)) keepUnreadInRows(kept, stored, readable);
+    return;
+  }
+  if (
+    isRecord(kept) &&
+    isRecord(stored) &&
+    sameFieldGroupType(kept, stored) &&
+    !anotherInstance(kept, stored)
+  ) {
+    keepUnreadInRecord(kept, stored, readable);
+  }
+}
+
+/**
+ * Whether the update sends another instance than the stored one, in whichever shape either came:
+ * both name the field group they are of and the id they are stored under, and the ids differ. Such
+ * an instance is a new one, which inherits nothing the stored one's writer was not shown. One
+ * that names no field group is a field's one instance, replaced in place under any id.
+ */
+function anotherInstance(
+  kept: Record<string, unknown>,
+  stored: Record<string, unknown>
+): boolean {
+  if (!readFieldGroupType(kept) || !readFieldGroupType(stored)) return false;
+  const id = rowId(kept);
+  const storedId = rowId(stored);
+  return id !== undefined && storedId !== undefined && id !== storedId;
+}
+
+/** Whether two records are of one field group, or either is of none: another's fields are not its. */
+function sameFieldGroupType(
+  kept: Record<string, unknown>,
+  stored: Record<string, unknown>
+): boolean {
+  const type = readFieldGroupType(kept);
+  const storedType = readFieldGroupType(stored);
+  return !type || !storedType || type === storedType;
+}
+
+/** {@link withUnread} for a group: each of its stored fields the update leaves out, or reaches into. */
+function keepUnreadInRecord(
+  kept: Record<string, unknown>,
+  stored: Record<string, unknown>,
+  readable: unknown
+): void {
+  for (const key of Object.keys(stored)) {
+    const judged = valueIn(readable, key);
+    if (hasOwn(kept, key)) {
+      keepUnread(kept[key], stored[key], judged);
+      continue;
+    }
+    const hidden = hiddenPart(stored[key], judged);
+    // Put back as it is stored, whatever shape it was lined up in to compare.
+    if (hidden !== undefined) assign(kept, key, detachData(asStored(hidden)));
+  }
+}
+
+/**
+ * {@link withUnread} for a list: each row the update keeps, as {@link isStoredRow} knows it. A row
+ * the update drops goes with what it held.
+ */
+function keepUnreadInRows(
+  kept: readonly unknown[],
+  stored: readonly unknown[],
+  readable: unknown
+): void {
+  const pairing = rowPairing(kept, stored);
+  const known = isStoredRow(stored);
+  for (const [index, row] of kept.entries()) {
+    const at = pairing(index);
+    if (at === undefined || !known(row, stored[at])) continue;
+    keepUnread(row, stored[at], itemAt(readable, at));
+  }
+}
+
+/**
+ * Whether a row the update sends is the stored row {@link rowPairing} pairs it with.
+ *
+ * Where the stored rows carry ids, only by its own: a row sent without one is not known to be the
+ * row at its place, and a hidden value taken from there could land on a row it never belonged
+ * to. Where none does (rows saved before rows were given ids, or whose own field is called `id`),
+ * there is only position, as the update rules pair them, and the row must send the `id` the
+ * stored one holds, or none where it holds none: a row moved among rows that name themselves is
+ * not taken for the row at its new place.
+ */
+function isStoredRow(
+  stored: readonly unknown[]
+): (row: unknown, storedRow: unknown) => boolean {
+  if (stored.some(row => rowId(row) !== undefined)) {
+    return (row, storedRow) =>
+      rowId(row) !== undefined && rowId(row) === rowId(storedRow);
+  }
+  return (row, storedRow) =>
+    isRecord(row) &&
+    isRecord(storedRow) &&
+    isDeepStrictEqual(row.id, storedRow.id);
+}
+
+/**
+ * What of `value` its reader was not shown: all of it where the rules took it out, the hidden
+ * fields of a group they left, and nothing of a list they left, whose rows the reader saw. Nothing
+ * is kept of an empty value.
+ */
+function hiddenPart(value: unknown, readable: unknown): unknown {
+  if (value === null || value === undefined) return undefined;
+  if (readable === undefined) return value;
+  if (!isRecord(value) || !isRecord(readable)) return undefined;
+  const hidden: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    const part = hiddenPart(value[key], valueIn(readable, key));
+    if (part !== undefined) assign(hidden, key, part);
+  }
+  if (Object.keys(hidden).length === 0) return undefined;
+  return { ...identityOf(value), ...hidden };
+}
+
+/**
+ * What names a field-group instance: its id and the type it announces, where it holds them. A
+ * hidden part kept of one is that instance's, so it keeps both, or a field group of either type
+ * would be kept with no type, and one of a single type under an id of its own.
+ */
+function identityOf(value: Record<string, unknown>): Record<string, unknown> {
+  const identity: Record<string, unknown> = {};
+  for (const key of ["id", ...fieldGroupTypeKeys]) {
+    if (value[key] !== undefined && hasOwn(value, key)) {
+      assign(identity, key, value[key]);
+    }
+  }
+  return identity;
 }
 
 /**
@@ -681,19 +924,21 @@ function restoreDenied(
   before: unknown,
   permitted: unknown,
   live: unknown,
-  permittedLive: unknown
+  permittedLive: unknown,
+  settled?: WeakSet<object>
 ): unknown {
   if (Array.isArray(before)) {
-    return restoreArray(before, permitted, live, permittedLive);
+    return restoreArray(before, permitted, live, permittedLive, settled);
   }
   if (!isRecord(before)) return before;
   // The rules removed this whole level, so the row keeps what it has.
-  if (!isRecord(permitted)) return live;
+  if (!isRecord(permitted)) return asStored(live);
   return restoreRecord(
     before,
     permitted,
     recordOrUndefined(live),
-    recordOrUndefined(permittedLive)
+    recordOrUndefined(permittedLive),
+    settled
   );
 }
 
@@ -701,10 +946,11 @@ function restoreArray(
   before: unknown[],
   permitted: unknown,
   live: unknown,
-  permittedLive: unknown
+  permittedLive: unknown,
+  settled?: WeakSet<object>
 ): unknown {
   // The rules removed the whole list, so the row keeps what it has.
-  if (!Array.isArray(permitted)) return live;
+  if (!Array.isArray(permitted)) return asStored(live);
   // Paired by row identity, not by position: a list that is merely reordered
   // pairs each row with whatever row now sits at its index, and a denied value
   // taken from there is written onto a row it never belonged to — the
@@ -715,11 +961,13 @@ function restoreArray(
   const out = before.map((row, index) => {
     const at = pairing(index);
     if (at !== undefined) paired.add(at);
+    if (isRecord(row) && settled?.has(row)) return row;
     return restoreDenied(
       row,
       permitted[index],
       at === undefined ? undefined : rows[at],
-      at === undefined ? undefined : itemAt(permittedLive, at)
+      at === undefined ? undefined : itemAt(permittedLive, at),
+      settled
     );
   });
   keepDeniedLiveOnlyRows(out, rows, paired, permittedLive);
@@ -741,7 +989,7 @@ function keepDeniedLiveOnlyRows(
   for (const [index, row] of rows.entries()) {
     if (paired.has(index)) continue;
     if (!removedAValue(row, itemAt(permittedLive, index))) continue;
-    out.splice(Math.min(index, out.length), 0, row);
+    out.splice(Math.min(index, out.length), 0, asStored(row));
   }
 }
 
@@ -755,9 +1003,15 @@ function keepDeniedLiveOnlyRows(
  */
 export function rowPairing(
   from: readonly unknown[],
-  to: readonly unknown[]
+  to: readonly unknown[],
+  /**
+   * A row's identity: its own `id` ({@link rowId}) unless the caller pairs
+   * rows by another rule, as a restore pairs a list's rows by the key their
+   * translations are stored under.
+   */
+  keyOf: (row: unknown) => string | undefined = rowId
 ): (index: number) => number | undefined {
-  const byId = idIndex(to);
+  const byId = idIndex(to, keyOf);
   const byPosition = (index: number) => (index < to.length ? index : undefined);
   if (byId === undefined) return byPosition;
   // The rows another row names by id are that row's, in order: the first
@@ -770,7 +1024,7 @@ export function rowPairing(
   const named = new Set<number>();
   const repeats = new Map<string, number>();
   const pairs = from.map(row => {
-    const id = rowId(row);
+    const id = keyOf(row);
     if (id === undefined) return undefined;
     const nth = repeats.get(id) ?? 0;
     repeats.set(id, nth + 1);
@@ -779,7 +1033,7 @@ export function rowPairing(
     return at;
   });
   return index => {
-    if (rowId(from[index]) !== undefined) return pairs[index];
+    if (keyOf(from[index]) !== undefined) return pairs[index];
     const at = byPosition(index);
     return at === undefined || named.has(at) ? undefined : at;
   };
@@ -806,10 +1060,13 @@ export function rowId(row: unknown): string | undefined {
  * rest, so an id-less row inserted among identified ones leaves them paired
  * by id.
  */
-function idIndex(rows: readonly unknown[]): Map<string, number[]> | undefined {
+function idIndex(
+  rows: readonly unknown[],
+  keyOf: (row: unknown) => string | undefined
+): Map<string, number[]> | undefined {
   const map = new Map<string, number[]>();
   for (const [index, row] of rows.entries()) {
-    const id = rowId(row);
+    const id = keyOf(row);
     if (id === undefined) continue;
     // Appended in place: a list repeating one id many times is copied once.
     const indices = map.get(id);
@@ -818,6 +1075,140 @@ function idIndex(rows: readonly unknown[]): Map<string, number[]> | undefined {
   }
   return map.size > 0 ? map : undefined;
 }
+
+/**
+ * `value` with each field that holds one of several field groups in the shape `like` holds it in:
+ * a read gives the one instance in a list, and the form sends the instance itself. Every comparison
+ * here goes by key and by row, so in two shapes the same instance would read as one taken out and
+ * another added. Only a value that names its field group is one; every other is left as it is.
+ */
+function inShapeOf(
+  value: unknown,
+  like: unknown,
+  where: ShapePlace = { path: [] }
+): unknown {
+  const given = Array.isArray(value) === Array.isArray(like);
+  const shaped = given ? value : inOtherShape(value, like, where);
+  const lined =
+    Array.isArray(shaped) && Array.isArray(like)
+      ? rowsInShapeOf(shaped, like, where)
+      : isRecord(shaped) && isRecord(like)
+        ? fieldsInShapeOf(shaped, like, where)
+        : shaped;
+  if (lined !== value && typeof lined === "object" && lined !== null) {
+    storedAs.set(lined, value);
+  }
+  return lined;
+}
+
+/**
+ * What each value {@link inShapeOf} lined up was before: the shapes are lined up only to be
+ * compared, and a value the rules deny goes back as it is stored. Without the definitions here,
+ * an object that names a field group could be a JSON value's, where a list of one is not the object.
+ */
+const storedAs = new WeakMap<object, unknown>();
+
+/** `value` as it was before it was lined up, or as it is. */
+function asStored(value: unknown): unknown {
+  return typeof value === "object" && value !== null && storedAs.has(value)
+    ? storedAs.get(value)
+    : value;
+}
+
+/**
+ * Where a value sits, for the definitions to say whether its field offers several field groups:
+ * the field group whose instance holds it (none for the document's own fields) and the field's
+ * name through the plain groups and repeaters around it, rows left out. Without the definitions, a
+ * value that names a field group is taken for one by its shape alone.
+ */
+interface ShapePlace {
+  readonly definitions?: ShapeDefinitions;
+  readonly owner?: string;
+  readonly path: readonly string[];
+}
+
+/**
+ * What the definitions say of the field at `path` of the field group `owner`, or of the document
+ * where there is none: the field's name through the plain groups and repeaters around it.
+ */
+export interface ShapeDefinitions {
+  /** Whether the field offers several field groups and holds one. */
+  readonly oneOfSeveral: (
+    owner: string | undefined,
+    path: readonly string[]
+  ) => boolean;
+  /**
+   * Whether the field holds field groups at all. Only in such a field is a value that names a field
+   * group an instance of it, whose fields are that group's; inside a JSON value it is JSON.
+   */
+  readonly holdsGroups: (
+    owner: string | undefined,
+    path: readonly string[]
+  ) => boolean;
+}
+
+/** One instance out of its list, or in one, where `like` holds it so; anything else as it is. */
+function inOtherShape(
+  value: unknown,
+  like: unknown,
+  where: ShapePlace
+): unknown {
+  if (
+    where.definitions &&
+    !where.definitions.oneOfSeveral(where.owner, where.path)
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const [one] = value as unknown[];
+    return value.length === 1 && isRecord(like) && isInstance(one)
+      ? one
+      : value;
+  }
+  return Array.isArray(like) && like.length === 1 && isInstance(value)
+    ? [value]
+    : value;
+}
+
+function rowsInShapeOf(
+  rows: readonly unknown[],
+  like: readonly unknown[],
+  where: ShapePlace
+): unknown[] {
+  const pairing = rowPairing(rows, like);
+  return rows.map((row, index) => {
+    const at = pairing(index);
+    return at === undefined ? row : inShapeOf(row, like[at], where);
+  });
+}
+
+function fieldsInShapeOf(
+  value: Record<string, unknown>,
+  like: Record<string, unknown>,
+  where: ShapePlace
+): Record<string, unknown> {
+  // Inside an instance, its fields are its field group's: where the definitions say the field
+  // holding it holds field groups. A JSON value's object that names one is the JSON's own.
+  const named = readFieldGroupType(value) ?? readFieldGroupType(like);
+  const group =
+    named !== undefined &&
+    (where.definitions?.holdsGroups(where.owner, where.path) ?? true)
+      ? named
+      : undefined;
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(value)) {
+    const held = value[key];
+    const at: ShapePlace =
+      group === undefined
+        ? { ...where, path: [...where.path, key] }
+        : { ...where, owner: group, path: [key] };
+    assign(out, key, hasOwn(like, key) ? inShapeOf(held, like[key], at) : held);
+  }
+  return out;
+}
+
+const isInstance = (value: unknown): boolean =>
+  isRecord(value) && readFieldGroupType(value) !== undefined;
 
 /**
  * The row as an update leaves it: its stored values, with every change the
@@ -869,7 +1260,8 @@ function restoreRecord(
   before: Record<string, unknown>,
   permitted: Record<string, unknown>,
   live: Record<string, unknown> | undefined,
-  permittedLive: Record<string, unknown> | undefined
+  permittedLive: Record<string, unknown> | undefined,
+  settled?: WeakSet<object>
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(before)) {
@@ -881,12 +1273,13 @@ function restoreRecord(
           before[key],
           permitted[key],
           live?.[key],
-          permittedLive?.[key]
+          permittedLive?.[key],
+          settled
         )
       );
     } else if (live && hasOwn(live, key)) {
       // Denied: the row keeps what it has.
-      assign(out, key, live[key]);
+      assign(out, key, asStored(live[key]));
     }
   }
   keepDeniedLiveOnlyKeys(out, before, live, permittedLive);
@@ -911,7 +1304,7 @@ function keepDeniedLiveOnlyKeys(
   for (const key of Object.keys(live)) {
     if (hasOwn(before, key)) continue;
     if (!holdsDenied(live[key], permittedLive, key)) continue;
-    assign(out, key, live[key]);
+    assign(out, key, asStored(live[key]));
   }
 }
 
@@ -1135,7 +1528,7 @@ function hasOwn(record: object, key: string): boolean {
  * them. Only an object made from `{}` or from a null prototype carries
  * children worth descending into.
  */
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
     return false;
   }

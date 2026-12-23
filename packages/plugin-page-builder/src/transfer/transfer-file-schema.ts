@@ -13,7 +13,12 @@
  *
  * @module transfer/transfer-file-schema
  */
-import { isDefaultLook } from "@nextlyhq/blocks-engine";
+import {
+  isDefaultLook,
+  isTokenPurpose,
+  resolveTokenPrefix,
+  type TokenPurpose,
+} from "@nextlyhq/blocks-engine";
 import { z } from "nextly/zod";
 
 import {
@@ -122,6 +127,12 @@ const TransferFileSchema = z
           id: id.optional(),
           name: id,
           kind: id,
+          // One this version does not know, from a newer site's file, is left
+          // out and the value is still imported.
+          purpose: z
+            .custom<TokenPurpose>(isTokenPurpose)
+            .optional()
+            .catch(undefined),
           values: z.looseObject({
             light: z.string(),
             dark: z.string().optional(),
@@ -129,6 +140,15 @@ const TransferFileSchema = z
         })
       )
       .max(MAX_ITEMS),
+    // A prefix by the engine's own rule, the one a site's prefix is held to,
+    // since every `var()` an import writes is written under one.
+    tokenPrefix: z
+      .string()
+      .max(MAX_TEXT)
+      .refine(prefix => resolveTokenPrefix(prefix).prefix === prefix, {
+        message: "The file's variable prefix is not one a site can use.",
+      })
+      .optional(),
     breakpoints: z.array(breakpoint).max(14),
     media: z.array(media).max(MAX_ITEMS),
     blockTypes: z.array(text).max(MAX_ITEMS),

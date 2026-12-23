@@ -106,7 +106,9 @@ export interface SiteCodeDirectApi {
     overrideAccess: true;
     context: Record<string, unknown>;
     user: { id: string };
-  }): Promise<unknown>;
+    // The Direct API answers a mutation with its envelope, the stored
+    // document under `item`.
+  }): Promise<{ readonly item: unknown }>;
 }
 
 /** What the route reads of its request's context. */
@@ -641,9 +643,10 @@ async function changeSiteCode(
   });
   return respondMutation<SiteCodeSaved>(
     "The site code was saved. It runs on every published page.",
-    // The version this write made, from its own answer: a read made after it
-    // could already be someone else's save.
-    { ...judged.checked, version: documentVersionOf(saved) ?? null }
+    // The version this write made, from its own answer's document (the
+    // envelope's `item`): a read made after it could already be someone
+    // else's save.
+    { ...judged.checked, version: documentVersionOf(saved.item) ?? null }
   );
 }
 

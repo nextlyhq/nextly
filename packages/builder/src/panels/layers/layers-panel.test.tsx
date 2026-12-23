@@ -27,21 +27,21 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import * as React from "react";
 
-import { PreviewedEntryProvider } from "../../previewed-entry";
+import { PreviewedEntryProvider } from "../../canvas/previewed-entry";
 import {
   clearBlocks,
   hasBlock,
   registerBlocks,
   type BlockDocument,
   type BlockNode,
+  type ComponentDocument,
 } from "@nextlyhq/blocks-engine";
 
-import { keyHint } from "../../key-hint";
-import { labelNotInName } from "../../label-in-name.fixture";
-import { MOVE_KEYS } from "../../keyboard-actions";
+import { labelNotInName } from "../../shared/label-in-name.fixture";
 import { LAYERS_DEPTH_PX } from "./layers-drop";
 import { LayersPanel } from "./layers-panel";
-import { useEditorState, type EditorState } from "../../editor-state";
+import { componentTitles } from "./layers";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 
 afterEach(() => {
   cleanup();
@@ -167,23 +167,23 @@ function renderPanel(
 }
 
 /**
- * The legend, found the way assistive technology finds it.
- *
- * Through the tree's own `aria-describedby` rather than by a known id: the id
- * is per instance now, so a fixed one would be a second answer to which element
- * describes this tree — and looking it up by that fixed name is exactly what
- * would keep passing if the wiring broke.
+ * What a screen reader reads of an element: its text, less what is hidden
+ * from it, such as the two drawn parts of a name cut in the middle.
  */
-function hintFor(tree: HTMLElement): HTMLElement | null {
-  const id = tree.getAttribute("aria-describedby");
-  return id === null ? null : window.document.getElementById(id);
+function readName(element: Element | null): string | undefined {
+  if (element === null) return undefined;
+  const read = element.cloneNode(true) as Element;
+  for (const hidden of read.querySelectorAll('[aria-hidden="true"]')) {
+    hidden.remove();
+  }
+  return read.textContent ?? "";
 }
 
 /** The rows currently on screen, by their accessible name. */
 function rows(): string[] {
   return screen
     .queryAllByRole("treeitem")
-    .map(element => element.textContent ?? "");
+    .map(element => readName(element) ?? "");
 }
 
 describe("LayersPanel", () => {
@@ -213,7 +213,7 @@ describe("LayersPanel", () => {
     // title is not mistaken for a block's own name. The fallback is already
     // the word, so it carries no second one.
     const label = (id: string) =>
-      window.document.querySelector(`[data-nx-layer="${id}"]`)?.textContent;
+      readName(window.document.querySelector(`[data-nx-layer="${id}"]`));
     const tags = () =>
       [...window.document.querySelectorAll(".nx-layer-row__tag")].map(
         tag => tag.textContent
@@ -234,55 +234,26 @@ describe("LayersPanel", () => {
     expect(label("hero")).toBe("Hero banner");
   });
 
-  it("says how to reorder, in the keys this platform carries", () => {
-    /*
-     * The bindings already work while this panel holds focus — the tree takes
-     * the keystroke and the editor acts on the selection — so what was missing
-     * was never the capability, only any way to find it.
-     */
+  it("is titled Layers, as every panel on the rail is", () => {
     renderPanel();
-
-    const hint = hintFor(screen.getByRole("tree"));
-    expect(hint).not.toBeNull();
-    // The DESCRIPTION every binding already carries, not a second wording.
-    expect(hint?.textContent).toContain("Move the selected block up");
-    expect(hint?.textContent).toContain("Move the selected block out of its");
+    expect(
+      screen.getByRole("heading", { level: 2, name: "Layers" })
+    ).toBeTruthy();
   });
 
-  it("derives the hint from the bindings rather than restating them", () => {
+  it("draws no lines of keys under the tree; each key is named at its action", () => {
     /*
-     * The property that matters, and the one a fixed string cannot have: every
-     * binding the editor registers is named here, and nothing else is. A
-     * retyped legend passes an assertion about its own text on the day it is
-     * written and teaches a dead keystroke the day someone rebinds one.
+     * The four move lines are gone even where the host binds the moves: the
+     * moves' keys are named in the row menu and in Help. Bound, so a panel
+     * that still drew the legend for bound keys fails here.
      */
-    renderPanel();
-
-    const hint = hintFor(screen.getByRole("tree"));
-    const rendered = Array.from(
-      hint?.querySelectorAll(".nx-layers-panel__hint-row") ?? []
-    );
-    expect(rendered).toHaveLength(MOVE_KEYS.length);
-    MOVE_KEYS.forEach(({ keys, description }, index) => {
-      const shown = keyHint(keys, false);
-      expect(shown).not.toBeNull();
-      const row = rendered[index];
-      /*
-       * The KEY as drawn, beside its own description. Asserting only that the
-       * descriptions appear leaves the keystrokes unchecked, so a legend that
-       * iterated these bindings and printed fixed labels beside them would
-       * pass — which is the exact implementation this claims not to be.
-       */
-      expect(
-        row?.querySelector(".nx-layers-panel__hint-key")?.textContent
-      ).toBe(shown);
-      expect(row?.textContent).toContain(description);
-    });
-    // As many keystrokes drawn as there are bindings, so a binding added to the
-    // table cannot quietly go unmentioned here.
-    expect(hint?.querySelectorAll(".nx-layers-panel__hint-key").length).toBe(
-      MOVE_KEYS.length
-    );
+    renderPanel(nestedDocument(), "bound");
+    const panel = screen.getByRole("tree").closest(".nx-layers-panel");
+    expect(panel?.querySelector("ul, kbd")).toBeNull();
+    expect(panel?.textContent).not.toContain("Move up");
+    expect(
+      screen.getByRole("tree").getAttribute("aria-describedby")
+    ).toBeNull();
   });
 
   it("emits no keystroke at all in a SERVER render", () => {
@@ -306,94 +277,6 @@ describe("LayersPanel", () => {
     expect(html).not.toContain("Move up");
     expect(html).not.toContain("Alt");
     expect(html).not.toContain("\u2325");
-  });
-
-  it("gives each panel its own description to point at", () => {
-    /*
-     * A host can mount two editors on one page. With a fixed id both trees
-     * point at the same element and the lookup is ambiguous, so assistive
-     * technology can read one panel's tree the OTHER panel's description —
-     * which is worse than no description, because it is confidently wrong.
-     *
-     * Two panels is the whole of the case: one panel with a fixed id behaves
-     * perfectly, which is why a single-panel fixture cannot see this.
-     */
-    register();
-    /*
-     * BOTH bound. With one panel unbound its description is absent, so the
-     * comparison is against a `null` that differs from anything — green with a
-     * shared constant id, which is the regression this is for.
-     */
-    render(
-      <>
-        <Host document={nestedDocument()} keys="bound" />
-        <Host document={nestedDocument()} keys="bound" />
-      </>
-    );
-
-    const [first, second] = screen.getAllByRole("tree");
-    if (first === undefined || second === undefined) {
-      throw new Error("expected two trees");
-    }
-    const firstId = first.getAttribute("aria-describedby");
-    const secondId = second.getAttribute("aria-describedby");
-    expect(firstId).not.toBeNull();
-    expect(secondId).not.toBeNull();
-    expect(firstId).not.toBe(secondId);
-    // And each id resolves to a legend inside ITS OWN panel — two different
-    // strings alone do not establish that either points at the right element.
-    for (const tree of [first, second]) {
-      const hint = hintFor(tree);
-      expect(hint).not.toBeNull();
-      expect(hint?.closest(".nx-layers-panel")).toBe(
-        tree.closest(".nx-layers-panel")
-      );
-    }
-  });
-
-  it("says nothing about keys nothing is listening for", () => {
-    /*
-     * A host may mount this panel with no bindings above it at all. Advertising
-     * the keystrokes there is not a cosmetic slip — it is the editor telling an
-     * author to press something that does nothing, which is worse than the
-     * silence this replaced, because silence at least does not mislead.
-     */
-    renderPanel(nestedDocument(), "absent");
-
-    expect(hintFor(screen.getByRole("tree"))).toBeNull();
-    expect(
-      screen.getByRole("tree").getAttribute("aria-describedby")
-    ).toBeNull();
-  });
-
-  it("says nothing while the bindings are turned off", () => {
-    /*
-     * The other way the same claim goes false, and the one a presence check
-     * alone would miss: the provider IS above this, and a host has disabled it
-     * because something modal is over the canvas. The keystrokes reach nothing
-     * until it closes.
-     */
-    renderPanel(nestedDocument(), "disabled");
-
-    expect(hintFor(screen.getByRole("tree"))).toBeNull();
-  });
-
-  it("makes the hint the tree's own description", () => {
-    /*
-     * Text near the tree is read by whoever can see it. As the tree's
-     * description it is announced on entering the tree, which is the moment an
-     * author asks the question it answers.
-     */
-    renderPanel();
-
-    const tree = screen.getByRole("tree");
-    const id = tree.getAttribute("aria-describedby");
-    expect(id).not.toBeNull();
-    // It points at an element that EXISTS and is the legend, which a bare
-    // string comparison against a known id never established.
-    expect(
-      hintFor(tree)?.querySelectorAll(".nx-layers-panel__hint-row").length
-    ).toBe(MOVE_KEYS.length);
   });
 
   it("shows the top level, and hides what is inside a collapsed block", () => {
@@ -706,16 +589,226 @@ describe("LayersPanel", () => {
     expect(padding("Title") - padding("Hero")).toBe(LAYERS_DEPTH_PX);
   });
 
-  it("points an empty document at the panel that fills it", () => {
+  it("teaches an empty page its first block, with a button that opens Add", () => {
+    register();
+    const onAddBlock = vi.fn();
+    function Empty(): React.JSX.Element {
+      const editor = useEditorState({
+        initialDocument: {
+          formatVersion: 1,
+          kind: "page",
+          nodes: [],
+        } as BlockDocument,
+      });
+      return <LayersPanel editor={editor} onAddBlock={onAddBlock} />;
+    }
+    render(<Empty />);
+
+    const empty = document.querySelector('[data-empty="layers"]');
+    expect(empty?.textContent).toContain("This page has no blocks yet.");
+    fireEvent.click(screen.getByRole("button", { name: "Add a block" }));
+    expect(onAddBlock).toHaveBeenCalledTimes(1);
+  });
+
+  it("names the region edited in place when it has no blocks, and offers no button where the host gives none", () => {
+    register();
+    function Empty(): React.JSX.Element {
+      const editor = useEditorState({
+        initialDocument: {
+          formatVersion: 1,
+          kind: "page",
+          nodes: [],
+        } as BlockDocument,
+      });
+      return (
+        <LayersPanel editor={editor} editedRegion={{ label: "Site header" }} />
+      );
+    }
+    render(<Empty />);
+
+    expect(screen.getByText("Site header has no blocks yet.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add a block" })).toBeNull();
+  });
+
+  it("keeps its explanation behind the ⓘ beside its title, opened by a click", async () => {
+    renderPanel();
+
+    expect(screen.queryByText(/Every block on the page, in order/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "About Layers" }));
+    expect(
+      await screen.findByText(/Every block on the page, in order/)
+    ).toBeTruthy();
+  });
+});
+
+describe("a long name in a Layers row", () => {
+  // A component with one text property, so a copy is named by its text.
+  const chip = {
+    formatVersion: 1,
+    kind: "component",
+    nodes: [
+      { id: "t", type: "core/heading", version: 1, props: { text: "Default" } },
+    ],
+    exposed: [
+      {
+        id: "label",
+        label: "Label",
+        nodeId: "t",
+        propPath: "text",
+        type: "text",
+      },
+    ],
+  } as unknown as ComponentDocument;
+
+  function renderCopies(title: string, nodes: BlockNode[]) {
+    register();
+    render(
+      <Host
+        document={{ formatVersion: 1, kind: "page", nodes } as BlockDocument}
+        componentTitle={componentTitles([
+          { id: "cmp-chip", title, document: chip },
+        ])}
+      />
+    );
+  }
+
+  const copy = (id: string, label: string) =>
+    node(id, "nextly/component-instance", {
+      props: { componentId: "cmp-chip", overrides: { label } },
+    });
+
+  function labelOf(id: string): HTMLElement {
+    const label = window.document.querySelector<HTMLElement>(
+      `.nx-layer-row__label[data-nx-layer="${id}"]`
+    );
+    if (label === null) throw new Error(`no row label for ${id}`);
+    return label;
+  }
+
+  it("cuts a copy's name where its own text starts, with the whole name on hover", () => {
+    // The title holds the joint too: the cut is at the copy's text, not at
+    // the first " · " in the name.
+    const title = "Marketing · seasonal promotions";
+    renderCopies(title, [copy("a", "Excavators")]);
+    const label = labelOf("a");
+    const whole = `${title} · Excavators`;
+    expect(label.getAttribute("title")).toBe(whole);
+    expect(readName(label)).toBe(whole);
+    // The copy's text in the part that never shrinks, so it stays.
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      " · Excavators"
+    );
+    expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
+      title
+    );
+  });
+
+  it("keeps an author's words in their own writing direction inside the row's name", () => {
+    renderCopies("Category chip", [copy("a", "ہمارے بارے میں")]);
+    const label = labelOf("a");
+    // The name takes its direction from its own first letters, and the
+    // copy's words are set apart, so Urdu reads right to left after an
+    // English title without reordering the punctuation around it.
+    expect(label.getAttribute("dir")).toBe("auto");
+    const words = label.querySelector(".nx-layer-row__label-end [dir]");
+    expect(words?.getAttribute("dir")).toBe("auto");
+    expect(words?.textContent).toBe("ہمارے بارے میں");
+  });
+
+  it("cuts a short copy's name at its text too", () => {
+    renderCopies("Category chip", [copy("a", "Wheels")]);
+    const label = labelOf("a");
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      " · Wheels"
+    );
+    expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
+      "Category chip"
+    );
+  });
+
+  it("names a copy by its heading's words when they are formatted", () => {
+    // The copy's text set with bold on some of its words, as a heading's
+    // text now holds them: one paragraph, named by its words.
+    renderCopies("Category chip", [
+      node("a", "nextly/component-instance", {
+        props: {
+          componentId: "cmp-chip",
+          overrides: {
+            label: {
+              root: {
+                type: "root",
+                children: [
+                  {
+                    type: "paragraph",
+                    children: [
+                      { type: "text", text: "Business", format: 1 },
+                      { type: "text", text: " Growth", format: 0 },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      }),
+    ]);
+    expect(
+      labelOf("a").querySelector(".nx-layer-row__label-end")?.textContent
+    ).toBe(" · Business Growth");
+  });
+
+  it("keeps a long typed name's last characters, wherever a dot falls in it", () => {
+    // A name an author typed is not a copy's: no text was appended to it.
+    const long = "Testimonials carousel · with quotes and photos";
     renderPanel({
       formatVersion: 1,
       kind: "page",
-      nodes: [],
+      nodes: [node("a", "core/heading", { name: long })],
     } as BlockDocument);
-
-    expect(screen.getByText(/no blocks yet/i).className).toContain(
-      "nx-layers-panel__note"
+    const label = labelOf("a");
+    expect(label.getAttribute("title")).toBe(long);
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      long.slice(-10)
     );
+    expect(label.querySelector(".nx-layer-row__label-start")?.textContent).toBe(
+      long.slice(0, -10)
+    );
+  });
+
+  it("splits a short name too, since a narrow row can still hide its end", () => {
+    // 18 characters: short by count, yet a deep or narrow row can cut it, so
+    // its end is kept in its own part whatever the count.
+    const name = "Testimonials strip";
+    renderPanel({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [node("a", "core/heading", { name })],
+    } as BlockDocument);
+    const label = labelOf("a");
+    expect(label.querySelector(".nx-layer-row__label-end")?.textContent).toBe(
+      name.slice(-10)
+    );
+    expect(readName(label)).toBe(name);
+    // Read whole, and the two drawn parts not at all: a screen reader reads
+    // the parts, flex items, as two words.
+    expect(label.querySelector(".nx-sr-only")?.textContent).toBe(name);
+    for (const part of label.querySelectorAll(
+      ".nx-layer-row__label-start, .nx-layer-row__label-end"
+    )) {
+      expect(part.getAttribute("aria-hidden")).toBe("true");
+    }
+  });
+
+  it("keeps a name no longer than its kept end whole, in one piece", () => {
+    renderPanel({
+      formatVersion: 1,
+      kind: "page",
+      nodes: [node("a", "core/heading", { name: "Page title" })],
+    } as BlockDocument);
+    const label = labelOf("a");
+    expect(label.querySelector(".nx-layer-row__label-end")).toBeNull();
+    expect(label.textContent).toBe("Page title");
+    expect(label.getAttribute("title")).toBe("Page title");
   });
 });
 
@@ -841,7 +934,7 @@ describe("a collection list's regions in Layers", () => {
     );
     await waitFor(() =>
       expect(rows()).toEqual([
-        "Collection list",
+        "Collection list 1",
         "Each entry1 block",
         "When emptyempty",
       ])
@@ -978,5 +1071,95 @@ describe("an Entry content block's row", () => {
       "Words for body no longer exists in this collection"
     );
     expect(row?.querySelector(".nx-layer-row__tag")).toBeNull();
+  });
+});
+
+describe("a Menu's row in Layers", () => {
+  /** A link to a page, as a Menu stores it. */
+  const link = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    label: "",
+    entryCollection: "pages",
+    entryId: id,
+    ...extra,
+  });
+
+  function menuDocument(links: unknown[], name?: string): BlockDocument {
+    return {
+      formatVersion: 1,
+      kind: "page",
+      nodes: [
+        node("nav", "core/menu", {
+          props: { links },
+          ...(name === undefined ? {} : { name }),
+        }),
+      ],
+    } as BlockDocument;
+  }
+
+  function registerMenu() {
+    register();
+    if (hasBlock("core/menu")) return;
+    registerBlocks(
+      [
+        { ...base, name: "core/menu", editor: { label: "Menu", icon: "link" } },
+      ] as never,
+      { source: "layers-panel-test-menu" }
+    );
+  }
+
+  const label = (id: string) =>
+    readName(window.document.querySelector(`[data-nx-layer="${id}"]`));
+
+  it('is one row, "Menu · 5 links", whatever its links hold', () => {
+    registerMenu();
+    render(
+      <Host
+        document={menuDocument([
+          link("home"),
+          link("about"),
+          // A link with sub-links is still one link of the menu's row, and
+          // its sub-links are no rows of their own.
+          link("services", {
+            children: [link("repairs"), link("parts")],
+          }),
+          link("blog"),
+          { id: "contact", label: "Contact", href: "/contact" },
+        ])}
+      />
+    );
+    expect(screen.getAllByRole("treeitem")).toHaveLength(1);
+    expect(label("nav")).toBe("Menu · 5 links");
+    // Nothing to open under it: the links are the menu's, not blocks.
+    expect(
+      screen.getByRole("treeitem").getAttribute("aria-expanded")
+    ).toBeNull();
+  });
+
+  it("counts one link as one, and says a menu with none has none", () => {
+    registerMenu();
+    const { unmount } = render(
+      <Host document={menuDocument([link("home")])} />
+    );
+    expect(label("nav")).toBe("Menu · 1 link");
+    unmount();
+    render(<Host document={menuDocument([])} />);
+    expect(label("nav")).toBe("Menu · No links");
+  });
+
+  it("keeps a name the author gave it, with its count after", () => {
+    registerMenu();
+    render(
+      <Host
+        document={menuDocument([link("home"), link("about")], "Main nav")}
+      />
+    );
+    expect(label("nav")).toBe("Main nav · 2 links");
+    // Cut where the count starts, so a narrow row keeps the count in view.
+    expect(
+      window.document.querySelector(
+        '[data-nx-layer="nav"] .nx-layer-row__label-end'
+      )?.textContent
+    ).toBe(" · 2 links");
   });
 });

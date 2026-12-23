@@ -6,7 +6,7 @@ description: Deploy a Nextly application to Vercel (recommended) or self-host on
 A Nextly application is a standard Next.js app, so anywhere Next.js runs is fair game. This guide covers the two paths Nextly is built around:
 
 - **Vercel** (recommended) -- the default target. Zero-config Next.js, first-class Vercel Blob storage, build-step migrations.
-- **Self-host** -- Node.js 22.12+ or 24+ behind a process manager and reverse proxy. Linked out for the operator-side details rather than reproduced here.
+- **Self-host** -- Node.js `^22.22.2 || ^24.15.0 || >=26.0.0` behind a process manager and reverse proxy. Linked out for the operator-side details rather than reproduced here.
 
 Whichever you choose, run database migrations on a CI/CD step (or your laptop) **before** the new app code takes traffic. The deployed app never touches schema -- see [Production migrations](/docs/guides/production-migrations) for why.
 
@@ -14,19 +14,20 @@ Whichever you choose, run database migrations on a CI/CD step (or your laptop) *
 
 Before you ship, set the following:
 
-| Variable | Required | Purpose |
-|---|---|---|
-| `NODE_ENV` | yes | Set to `production`. |
-| `DB_DIALECT` | yes | `postgresql`, `mysql`, or `sqlite`. PostgreSQL recommended. |
-| `DATABASE_URL` | yes (Postgres / MySQL) | Database connection string. |
-| `NEXTLY_SECRET` | yes | JWT signing secret, **at least 32 characters**. Generate with `openssl rand -base64 32`. |
-| `NEXT_PUBLIC_APP_URL` | yes | The public URL of your deployment (used in client code and email links). |
-| `NEXTLY_SETUP_TOKEN` | no | The token that opens `/admin/setup` in production, at least 43 characters with at least 16 distinct ones. Unset, Nextly generates one and prints it to the server's output. See [The first administrator](#the-first-administrator). |
-| `NEXTLY_ALLOWED_ORIGINS` | self-hosted | Comma-separated additional CSRF origins: the origin browsers use whenever it differs from the address a self-hosted server listens on -- behind a proxy, by IP or hostname, or in a container (the origin check otherwise sees only that address, and refuses sign-in and plugin-route writes with `CSRF_FAILED`), plus any other origin such as a separate frontend domain. |
+| Variable                 | Required               | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------ | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NODE_ENV`               | yes                    | Set to `production`.                                                                                                                                                                                                                                                                                                                                                                                                                                              |
+| `DB_DIALECT`             | yes                    | `postgresql`, `mysql`, or `sqlite`. PostgreSQL recommended.                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `DATABASE_URL`           | yes (Postgres / MySQL) | The connection string the deployed app uses: the pooled one where your provider pools. On PostgreSQL, `POSTGRES_URL` is read when `DATABASE_URL` is unset. See [Database](#5-database).                                                                                                                                                                                                                                                                           |
+| `DATABASE_URL_UNPOOLED`  | no                     | The direct connection string, past any pooler. `nextly migrate`, the other `nextly` commands and `next dev` connect with it; unset, they use `DATABASE_URL`.                                                                                                                                                                                                                                                                                                      |
+| `NEXTLY_SECRET`          | yes                    | JWT signing secret, **at least 32 characters**. Generate with `openssl rand -base64 32`.                                                                                                                                                                                                                                                                                                                                                                          |
+| `NEXT_PUBLIC_APP_URL`    | no                     | The public URL of your deployment. Set, every outbound link (emails, invites, preview links) uses it. Unset, a link uses the address the request came in on when it is one your site has said is its own: an origin in `NEXTLY_ALLOWED_ORIGINS`, or Vercel's own addresses. Otherwise the send is refused with the exact value to set. An invite is still created: its link is a path the admin completes with the address it is open on, and nothing is emailed. |
+| `NEXTLY_SETUP_TOKEN`     | no                     | The token that opens `/admin/setup` in production, at least 43 characters with at least 16 distinct ones. Unset, Nextly generates one and prints it to the server's output. See [The first administrator](#the-first-administrator).                                                                                                                                                                                                                              |
+| `NEXTLY_ALLOWED_ORIGINS` | self-hosted            | Comma-separated additional CSRF origins: the origin browsers use whenever it differs from the address a self-hosted server listens on -- behind a proxy, by IP or hostname, or in a container (the origin check otherwise sees only that address, and refuses sign-in and plugin-route writes with `CSRF_FAILED`), plus any other origin such as a separate frontend domain.                                                                                      |
 
 Plus storage env vars if you're using cloud storage (see [Media & Storage](/docs/guides/media-storage)) and email env vars if you're using a real provider (see [Email](/docs/guides/email)).
 
-> **Note:** Boot-time validation refuses to start in production unless `NEXTLY_SECRET` is at least 32 characters and `NEXT_PUBLIC_APP_URL` is set.
+> **Note:** Boot-time validation refuses to start in production unless `NEXTLY_SECRET` is at least 32 characters. A site starts without `NEXT_PUBLIC_APP_URL` and works on whatever address it is served on.
 
 ## Deploy to Vercel
 
@@ -51,18 +52,18 @@ A scaffolded Nextly project ships this `build` script in `package.json`:
 ```json
 {
   "scripts": {
-    "build": "nextly migrate && next build"
+    "build": "nextly migrate --mode production && next build"
   }
 }
 ```
 
-The `nextly migrate` step runs against the database referenced by `DATABASE_URL` during the Vercel build, so pending migrations are applied as part of every deploy. Keep it before the deploy serves: a production start writes no registry rows, permissions or role grants and creates or changes no table, so a new collection, field or permission reaches the database only through `nextly migrate` (see [What a production start writes](/docs/guides/production-migrations#what-a-production-start-writes) and [A production start changes no table](/docs/guides/production-migrations#a-production-start-changes-no-table)). A first deploy against an empty database needs it too: a production start there creates nothing and refuses with `NEXTLY_DATABASE_NOT_SET_UP`, naming `nextly migrate`. Migrations are forward-only -- to undo, write a new corrective migration. See [Production migrations](/docs/guides/production-migrations) for the deeper trade-offs (build-time vs. CI-step migrations) and recovery patterns.
+The `nextly migrate` step runs during the Vercel build, over the direct connection (`DATABASE_URL_UNPOOLED`, or `DATABASE_URL` where that is unset; see [Database](#5-database)), so pending migrations are applied as part of every deploy. Keep it before the deploy serves: a production start writes no registry rows, permissions or role grants and creates or changes no table, so a new collection, field or permission reaches the database only through `nextly migrate` (see [What a production start writes](/docs/guides/production-migrations#what-a-production-start-writes) and [A production start changes no table](/docs/guides/production-migrations#a-production-start-changes-no-table)). A first deploy against an empty database needs it too: a production start there creates nothing and refuses with `NEXTLY_DATABASE_NOT_SET_UP`, naming `nextly migrate`. Migrations are forward-only -- to undo, write a new corrective migration. See [Production migrations](/docs/guides/production-migrations) for the deeper trade-offs (build-time vs. CI-step migrations) and recovery patterns.
 
 If you'd rather run migrations in a separate CI job before the Vercel deploy promotes (recommended once you have multiple developers / preview deploys), wire it into a GitHub Actions workflow as described in the migrations guide and remove `nextly migrate` from `build`.
 
 ### 4. Storage on Vercel
 
-The default zero-config local-disk adapter does **not** work on Vercel -- serverless function instances are ephemeral, so `./public/uploads/` is wiped on cold start. Pick one of:
+The default zero-config local-disk adapter does **not** work on Vercel -- serverless function instances are ephemeral, so `./.nextly/uploads/` is wiped on cold start. Pick one of:
 
 - **Vercel Blob** (easiest) -- install `@nextlyhq/storage-vercel-blob`, set `BLOB_READ_WRITE_TOKEN`. The auto-detection picks it up:
 
@@ -108,32 +109,80 @@ See [Media & Storage](/docs/guides/media-storage) for the full storage reference
 
 ### 5. Database
 
-Use a managed PostgreSQL service that's reachable from Vercel's IP ranges:
+Use PostgreSQL from the [Vercel Marketplace](https://vercel.com/marketplace?category=storage&search=postgres). Vercel has no Postgres of its own any more: Vercel Postgres [moved to Neon](https://vercel.com/docs/postgres) in December 2024. A Marketplace database connected to your project sets its connection strings as environment variables, and Nextly reads them as they are:
 
-- [Vercel Postgres](https://vercel.com/storage/postgres)
-- [Neon](https://neon.tech)
-- [Supabase](https://supabase.com)
-- [PlanetScale](https://planetscale.com) (MySQL)
+- **[Neon](https://vercel.com/marketplace/neon)** (recommended) sets `DATABASE_URL` and `DATABASE_URL_UNPOOLED`.
+- **[Supabase](https://vercel.com/marketplace/supabase)** sets `POSTGRES_URL` and `POSTGRES_URL_NON_POOLING`, and no `DATABASE_URL`.
+- **[Prisma Postgres](https://vercel.com/marketplace/prisma)** sets `DATABASE_URL` to its direct connection. See [Prisma Postgres](#prisma-postgres) below.
 
-SQLite is **not** suitable for Vercel deployments -- the file would be wiped on every cold start. See [Database](/docs/database) for adapter-specific guidance.
+SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL, because a function's file would be wiped on every cold start. See [Database](/docs/database) for adapter-specific guidance.
+
+#### Pooled and direct connection strings
+
+A provider gives two connection strings. The pooled one goes through its connection pooler, so many function instances share a few database connections. The direct one reaches the database itself. Each provider says to run migrations over the direct one: a pooler in transaction mode gives each transaction whichever connection is free, and a migration needs one session from start to end.
+
+Nextly uses each where it belongs:
+
+- **The deployed app** (its functions, `next build` and `next start`) connects with `DATABASE_URL`, and with `POSTGRES_URL` where `DATABASE_URL` is unset.
+- **`nextly migrate` and the other `nextly` commands** connect with the direct URL paired with the app's: `DATABASE_URL_UNPOOLED` beside `DATABASE_URL`, `POSTGRES_URL_NON_POOLING` beside `POSTGRES_URL`. Where it is unset, they use the app's URL.
+- **`next dev`** connects with the direct URL too. In development the app changes the schema itself: the Schema Builder runs its migration files, and a changed `nextly.config.ts` is applied when you save it.
+
+A direct URL is only read beside its own pair's app URL, so a `POSTGRES_URL_NON_POOLING` that another integration left is never used with your `DATABASE_URL`. On MySQL and SQLite, and where `DB_DIALECT` names one of them, `POSTGRES_URL` is not read.
+
+| Provider                                                                     | The app connects with   | `nextly migrate` connects with                                |
+| ---------------------------------------------------------------------------- | ----------------------- | ------------------------------------------------------------- |
+| [Neon](https://neon.com/docs/guides/vercel-managed-integration)              | `DATABASE_URL` (pooled) | `DATABASE_URL_UNPOOLED` (direct)                              |
+| [Supabase](https://supabase.com/docs/guides/integrations/vercel-marketplace) | `POSTGRES_URL` (pooled) | `POSTGRES_URL_NON_POOLING`                                    |
+| [Prisma Postgres](https://www.prisma.io/docs/guides/postgres/vercel)         | `DATABASE_URL` (direct) | `DATABASE_URL` (direct)                                       |
+| Your own PostgreSQL, or another provider                                     | `DATABASE_URL`          | `DATABASE_URL_UNPOOLED` where you set it, else `DATABASE_URL` |
+
+Neon also sets `POSTGRES_URL` and the other `POSTGRES_*` names for Vercel Postgres templates; Nextly reads `DATABASE_URL` first, so they change nothing.
+
+#### Prisma Postgres
+
+Prisma's integration sets `DATABASE_URL` (and `POSTGRES_URL` and `PRISMA_DATABASE_URL`, with the same value) to the direct connection, and `DATABASE_URL_POOLED` to the pooled one. Nextly does not read `DATABASE_URL_POOLED`, so an app on Prisma Postgres connects directly, within the small pool Nextly keeps on Vercel (below).
+
+To send the app's traffic through Prisma's pooler, connect the database with a prefix, so its names don't take `DATABASE_URL` (`vercel integration resource connect <database> --prefix PPG_`), then add `DATABASE_URL` with the value of `PPG_DATABASE_URL_POOLED` and `DATABASE_URL_UNPOOLED` with the value of `PPG_DATABASE_URL`. Copied values don't follow a password change: copy them again after one.
 
 #### Database connections on Vercel
 
 A Vercel function instance serves many requests and is suspended between them, and a suspended instance keeps the database connections it holds open. A pool sized for a long-running server, ten connections kept for thirty seconds, can then use up a small database's connection limit across a handful of instances, and new connections fail with "too many connections".
 
-So on Vercel (where `VERCEL` is set, in functions and builds) the PostgreSQL and MySQL adapters default to a small pool: at most 3 connections, none kept open, and an idle connection closed after 5 seconds. Install `@vercel/functions` in the app as well:
+So on Vercel (where `VERCEL` is set, in functions and builds) the PostgreSQL and MySQL adapters default to a small pool: at most 3 connections, none kept open, an idle connection closed after 5 seconds, and, in a function, a request that finds all three held waiting at most 5 seconds for one (`pool.connectionTimeoutMs`; a Neon database keeps its 20). Install `@vercel/functions` in the app as well:
 
 ```bash
 pnpm add @vercel/functions
 ```
 
+A project made by `create-nextly-app` for Vercel with PostgreSQL or MySQL (`--host vercel`, or Vercel chosen at "Where will the site run?") already has it, and so does an existing app it adds Nextly to with `--host vercel`.
+
 With it installed, the adapter hands its pool to [`attachDatabasePool`](https://vercel.com/docs/functions/functions-api-reference/vercel-functions-package#attachdatabasepool), which keeps an instance alive until its idle connections have closed, rather than suspending it with them open. Without it the adapter logs one warning when it connects and relies on the short idle timeout alone.
 
-To size the pool yourself, set `DB_POOL_MAX`, `DB_POOL_MIN` or `DB_POOL_IDLE_TIMEOUT`, or pass `pool` to the adapter. Each setting replaces only its own default, so `DB_POOL_MAX=10` gives a larger pool that still closes idle connections after 5 seconds. Setting all three (`DB_POOL_MAX=10`, `DB_POOL_MIN=0`, `DB_POOL_IDLE_TIMEOUT=30000`) returns to the defaults of a long-running server, on PostgreSQL and MySQL alike.
+To size the pool yourself, set `DB_POOL_MAX`, `DB_POOL_MIN`, `DB_POOL_IDLE_TIMEOUT` or `DB_POOL_CONNECTION_TIMEOUT`, or pass `pool` to the adapter. Each setting replaces only its own default, so `DB_POOL_MAX=10` gives a larger pool that still closes idle connections after 5 seconds. Setting the first three (`DB_POOL_MAX=10`, `DB_POOL_MIN=0`, `DB_POOL_IDLE_TIMEOUT=30000`) returns to the defaults of a long-running server, on PostgreSQL and MySQL alike.
 
 To check the budget, multiply the pool's maximum by the function instances you expect at peak, and add the build: each Next.js build worker opens its own pool while it prerenders. Keep the total under your database's connection limit, with room for migrations and your own tools.
 
-Nextly does not ship a connection pooler. When the budget does not fit, because traffic runs many instances or the plan allows few connections, put the provider's pooler in front of the database and point `DATABASE_URL` at it:
+#### The pool during `next build`
+
+`next build` prerenders several pages at once in each build worker (eight in Next.js 16), and each page reads the database many times, all on that worker's pool of 3 connections. Reads queue for a connection there, and on a slow or distant database the queue can pass 5 seconds without anything being wrong. So while `next build` runs (`NEXT_PHASE` is `phase-production-build`), a read waits up to 45 seconds for a connection instead, on Vercel and on any other machine, and on Neon too. The pool keeps its size, so the build uses no more of your database's connections than before; only the wait changes. Functions serving requests keep the 5-second wait.
+
+A database that refuses the connection still fails the build at once, with the database-unavailable error: a page is never prerendered without its content. One that does not answer at all fails a page after the 45 seconds.
+
+`DB_POOL_CONNECTION_TIMEOUT` (milliseconds, at least 1000), or `pool.connectionTimeoutMs` in code, replaces the wait everywhere, the build included. Keep it under 60000 for the build: Next.js abandons and retries a page that takes longer than 60 seconds.
+
+If a build still waits too long on a very slow database, you can prerender fewer pages at once in `next.config`. Nextly does not set this for you, since it slows every build:
+
+```ts title="next.config.ts"
+const nextConfig = {
+  experimental: {
+    staticGenerationMaxConcurrency: 2,
+  },
+};
+
+export default nextConfig;
+```
+
+Nextly does not ship a connection pooler. When the budget does not fit, because traffic runs many instances or the plan allows few connections, put the provider's pooler in front of the database, point `DATABASE_URL` at it, and set `DATABASE_URL_UNPOOLED` to the direct connection for `nextly migrate` (see [Pooled and direct connection strings](#pooled-and-direct-connection-strings)):
 
 - **Neon**: the pooled connection string (its host ends in `-pooler`).
 - **Supabase**: the Supavisor pooler's connection string from the project's database settings.
@@ -141,17 +190,21 @@ Nextly does not ship a connection pooler. When the budget does not fit, because 
 
 A transaction-mode pooler hands each transaction whichever server connection is free, so session state does not carry from one transaction to the next. If you set the adapter's `schema`, Nextly sends `search_path` as a connection startup option; check that your pooler passes it through. See [PostgreSQL connection pool](/docs/database/postgres#connection-pool) and [MySQL connection pool](/docs/database/mysql#connection-pool).
 
+#### Keep functions in the database's region
+
+Run your functions in the region your database is in (on Vercel, the project's **Functions Region** setting, or `regions` in `vercel.json`). Every query is a round trip, and a request makes many: a function in the US reading a database in Europe waits about 90 ms or more for each one. Pages slow down, and so does each counted sign-in, which is a short transaction of several statements. Sign-in is refused while the [limit store](/docs/configuration/limit-store#when-a-store-does-not-answer) does not answer within `rateLimit.storeTimeoutMs`: 5 seconds by default, enough for a database in another region with round trips up to about 150 ms.
+
 ### 6. Client addresses
 
 Set `security.trustProxy: true` in `nextly.config.ts`, so sign-in is rate limited per client and audit records carry real addresses. Vercel's edge makes this safe: see [On Vercel](#on-vercel).
 
 ## Self-host with Node.js
 
-Run Nextly on any host that supports Node.js 22.12+ or 24+. The deployment shape is intentionally boring: build the app, run it under a process manager, put a reverse proxy in front for SSL.
+Run Nextly on any host that supports Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`. The deployment shape is intentionally boring: build the app, run it under a process manager, put a reverse proxy in front for SSL.
 
 ### Requirements
 
-- **Node.js 22.12+ or 24+** (matches the `serverExternalPackages` and `sharp` ABI requirements).
+- **Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`** (matches the `serverExternalPackages` and `sharp` ABI requirements).
 - **A process manager** -- pm2, systemd, Docker, or similar. Keep the Node process supervised so crashes auto-restart.
 - **A reverse proxy** -- nginx or Caddy in front for TLS termination, HTTP/2, and access logging.
 
@@ -163,7 +216,7 @@ pnpm build
 pnpm start
 ```
 
-The scaffolded `build` script runs `nextly migrate && next build`, and `pnpm start` is `next start`. If you'd rather run migrations as a separate step (recommended for production with zero-downtime deploys), drop `nextly migrate` from `build` and run it via your CI pipeline before promoting the new release.
+The scaffolded `build` script runs `nextly migrate --mode production && next build`, and `pnpm start` is `next start`. `--mode production` makes `nextly migrate` read `.env.production` as `next build` does, even when the host builds with `NODE_ENV` unset. If you'd rather run migrations as a separate step (recommended for production with zero-downtime deploys), drop `nextly migrate --mode production` from `build` and run it via your CI pipeline before promoting the new release.
 
 ### Environment variables
 
@@ -175,17 +228,27 @@ Use a process manager (pm2, systemd, Docker, etc.) and a reverse proxy (nginx, C
 
 To rate-limit sign-in per client and record real client addresses, let Nextly read the address your proxy reports: see [Client addresses and the auth rate limit](#client-addresses-and-the-auth-rate-limit).
 
+### Local disk storage
+
+With no cloud storage configured, Nextly keeps your site's files below the app's folder in `.nextly/`: uploads in `.nextly/uploads`, [private files](/docs/guides/private-files) in `.nextly/private`. **Persist and back up `.nextly/`**: it is your site's data, not a cache, and a deploy must never replace or empty it.
+
+- On a server you deploy to in place (pm2, systemd), keep `.nextly/` out of whatever your deploy wipes, and add it to your backups.
+- In Docker, mount a volume at the app's `.nextly/` folder, as you would for a database file: `docker run -v nextly-data:/app/.nextly ...`, or in Compose, `volumes: ["nextly-data:/app/.nextly"]`.
+- With `output: "standalone"`, the server changes into its own folder as it starts, so `.nextly/` is read below the folder `server.js` is in: `.next/standalone/.nextly`, or `/app/.nextly` in an image that copies the standalone output to `/app`. Mount the volume there.
+
+Uploads are served by your app's `src/app/uploads/[...path]/route.ts`, not as static files, so a CDN in front of the site caches them by the headers the route sends (see [How local uploads are served](/docs/guides/media-storage#how-local-uploads-are-served)). Each request the route answers itself costs a little more than a static file (about a millisecond on one process), so for heavy media traffic put a CDN in front: it keeps each uploaded file for a year and your server sends it once per CDN location. If you move `.nextly/uploads` to another disk while the server runs, restart it. A site upgraded from a version that kept uploads in `public/uploads` moves them with `nextly media move-uploads`: see [Moving uploads out of `public/`](/docs/guides/media-storage#moving-uploads-out-of-public-on-an-existing-site).
+
 ### Migrations on deploy
 
-For self-hosted deploys, the same forward-only model applies. Run `nextly migrate` against the production database **before** the new app binary takes traffic. A production start does not bring the registry, the permissions, the role grants or the tables up to date itself: until `nextly migrate` runs, a declared field the database lacks answers `ENTITY_NOT_MIGRATED`, and against an empty database the start refuses, naming `nextly migrate`. A changed `dbName` needs a migration of its own (see [A changed `dbName`](/docs/guides/production-migrations#a-changed-dbname)), and a site whose tables its starts made before this release takes a baseline before upgrading (see [Upgrading a site whose starts made its tables](/docs/guides/production-migrations#upgrading-a-site-whose-starts-made-its-tables)).
+For self-hosted deploys, the same forward-only model applies. Run `nextly migrate --mode production` against the production database **before** the new app binary takes traffic. A production start does not bring the registry, the permissions, the role grants or the tables up to date itself: until `nextly migrate` runs, a declared field the database lacks answers `ENTITY_NOT_MIGRATED`, and against an empty database the start refuses, naming `nextly migrate`. A changed `dbName` needs a migration of its own (see [A changed `dbName`](/docs/guides/production-migrations#a-changed-dbname)), and a site whose tables its starts made before this release takes a baseline before upgrading (see [Upgrading a site whose starts made its tables](/docs/guides/production-migrations#upgrading-a-site-whose-starts-made-its-tables)).
 
 Do not move production back to a Nextly release from before the one where starts stopped writing this bookkeeping: such a release seeds the permissions and the preset role grants at every production start, from its own configuration, and nothing turns that off. See [Production migrations](/docs/guides/production-migrations) for GitHub Actions, Railway, Render, Fly.io, and AWS examples.
 
 ## When the database is busy
 
-A request waits for a database connection for at most `pool.connectionTimeoutMs`, 15 seconds by default (20 on Neon, from the PostgreSQL adapter's provider defaults), on every dialect: for a free pooled connection on PostgreSQL and MySQL, and on SQLite for the one connection behind the transactions ahead of it. A request still waiting after that fails with the code `DATABASE_BUSY`, status 503, and a `Retry-After: 5` header. The statement or transaction that waited did not run, but anything the request committed before it stays committed: a request that does its writing in one transaction can be sent again as it is, and one that writes in several steps is safe to repeat only where those steps are.
+A request waits for a database connection for at most `pool.connectionTimeoutMs`: 15 seconds by default, 5 on Vercel, and 20 on Neon, from the PostgreSQL adapter's provider defaults. The wait applies on every dialect: for a free pooled connection on PostgreSQL and MySQL, and on SQLite for the one connection behind the transactions ahead of it. A request still waiting after that fails with the code `DATABASE_BUSY`, status 503, and a `Retry-After: 5` header. The statement or transaction that waited did not run, but anything the request committed before it stays committed: a request that does its writing in one transaction can be sent again as it is, and one that writes in several steps is safe to repeat only where those steps are.
 
-A steady stream of `DATABASE_BUSY` means the pool is too small for the traffic, or something holds its connections too long. Look for long transactions first, then raise `pool.max` within your database's connection limit, or raise `pool.connectionTimeoutMs` if a longer wait suits your traffic better than a retry. Both are set on the adapter: see the connection pool sections for [PostgreSQL](/docs/database/postgres#connection-pool), [MySQL](/docs/database/mysql#connection-pool) and [SQLite](/docs/database/sqlite#sqlite-specific-options).
+Each such wait is logged as a warning ("A PostgreSQL request waited 15000 ms for a database connection and none was free"), even where the request answers without the failure: the check of the stored schema version that every admin request makes, for one, is waited for at most 2 seconds and then serves the schema the process already has, logging that it did. A steady stream of these warnings, or of `DATABASE_BUSY`, means the pool is too small for the traffic, or something holds its connections too long. Look for long transactions first, then raise `pool.max` within your database's connection limit, or raise `pool.connectionTimeoutMs` if a longer wait suits your traffic better than a retry. Both are set on the adapter: see the connection pool sections for [PostgreSQL](/docs/database/postgres#connection-pool), [MySQL](/docs/database/mysql#connection-pool) and [SQLite](/docs/database/sqlite#sqlite-specific-options).
 
 ## Client addresses and the auth rate limit
 
@@ -255,10 +318,10 @@ A production install with no administrator does not hand setup to whoever reache
 
 **With the setup token**, in the browser:
 
-1. Find the token. Either set your own before deploying, `NEXTLY_SETUP_TOKEN` (generate one with `pnpm nextly setup-token --generate`), or let Nextly generate one: at the first production start it prints a line starting with `[nextly] SETUP TOKEN` to the server's output. On Vercel, search the deployment's runtime logs for that prefix.
+1. Find the token. Either set your own before deploying, `NEXTLY_SETUP_TOKEN` (generate one with `pnpm nextly setup token --generate --reveal`), or let Nextly generate one: at the first production start it prints a line starting with `[nextly] SETUP TOKEN` to the server's output. On Vercel, search the deployment's runtime logs for that prefix.
 2. Open `/admin/setup` on the site, enter the token, and create the account.
 
-A generated token lasts 24 hours and one setup. If you lost it, `pnpm nextly setup-token`, run with the production environment, replaces it and prints the new one. The token is spent by the setup it opens, so nothing opens setup again afterwards.
+A generated token lasts 24 hours and one setup. If you lost it, `pnpm nextly setup token --reveal`, run with the production environment, replaces it and prints the new one. The token is spent by the setup it opens, so nothing opens setup again afterwards.
 
 **From the command line**, with no browser and no token:
 
@@ -277,13 +340,13 @@ Before going live, verify:
 
 - [ ] `NODE_ENV=production`.
 - [ ] `NEXTLY_SECRET` is at least 32 characters (generated with `openssl rand -base64 32`).
-- [ ] `DATABASE_URL` points to a production database (not localhost / SQLite).
-- [ ] `NEXT_PUBLIC_APP_URL` is the public URL of your deployment.
+- [ ] `DATABASE_URL` points to your production database, not one on your own machine, and `DATABASE_URL_UNPOOLED`, where set, to the same database. SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.
+- [ ] Emails, invites and preview links can name your site: `NEXT_PUBLIC_APP_URL` is its public URL, or the address browsers use is listed in `NEXTLY_ALLOWED_ORIGINS` (on Vercel, the deployment's own addresses count already).
 - [ ] `NEXTLY_ALLOWED_ORIGINS` lists the origin browsers use whenever it differs from the address the self-hosted server listens on (behind a proxy, by IP or hostname, or in a container), and any additional CSRF origins (separate frontend domain, mobile bundle, etc.).
-- [ ] Storage adapter is configured for non-ephemeral filesystems (no local disk on serverless).
+- [ ] Storage adapter is configured for non-ephemeral filesystems (no local disk on serverless). On local disk, `.nextly/` is on a persistent volume and in your backups.
 - [ ] An email provider is configured (Resend, SMTP, or SendLayer) -- without one, password-reset and verification tokens are returned in the API response as a development fallback.
 - [ ] The first administrator exists: created at `/admin/setup` with the setup token, or with `nextly users:create-admin`.
-- [ ] All pending migrations have been applied (`nextly migrate:status` reports zero pending and zero unfinished), by a `nextly migrate` that runs before each deploy serves: a production start writes no registry rows, permissions or role grants itself, and creates or changes no table.
+- [ ] All pending migrations have been applied (`nextly migrate:status` reports zero pending and zero unfinished), by a `nextly migrate --mode production` that runs before each deploy serves: a production start writes no registry rows, permissions or role grants itself, and creates or changes no table.
 - [ ] The reverse proxy / load balancer terminates TLS and forwards real client headers.
 - [ ] `security.trustProxy` is `true` on Vercel or behind a proxy every request passes through, with `TRUSTED_PROXY_IPS` listing any hops in front of it (see [Client addresses and the auth rate limit](#client-addresses-and-the-auth-rate-limit)).
 - [ ] Database backups are configured (your hosting provider's snapshots, point-in-time recovery, etc.).
@@ -294,7 +357,7 @@ Before going live, verify:
 
 - [Production migrations](/docs/guides/production-migrations) -- forward-only migration model, GitHub Actions and other CI examples.
 - [Authentication](/docs/guides/authentication) -- session, RBAC, and API key configuration.
-- [Media & Storage](/docs/guides/media-storage) -- adapter-specific configuration for S3, Vercel Blob, Uploadthing, local disk.
+- [Media & Storage](/docs/guides/media-storage) -- adapter-specific configuration for S3, Vercel Blob, local disk.
 - [Email](/docs/guides/email) -- provider setup and local Mailpit testing.
 - [Environment Variables](/docs/configuration/environment) -- full environment variable reference.
 - [Database](/docs/database) -- adapter setup and connection options.

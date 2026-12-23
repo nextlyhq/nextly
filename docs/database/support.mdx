@@ -22,11 +22,14 @@ If your database reports a version below the minimum, the adapter's `connect()` 
 | Provider | Status | Notes |
 |----------|--------|-------|
 | Standard PostgreSQL (self-hosted, Docker, RDS, Cloud SQL) | Supported | Any 15.0+ build works without configuration. |
-| [Neon](https://neon.tech) | Supported | Auto-detected from URL pattern (`*.neon.tech`). Cold-start retries built into the adapter. SSL on by default. Vercel projects also reach Postgres through Neon since the [Vercel Postgres -> Neon migration](https://neon.com/docs/guides/vercel-postgres-transition-guide) in late 2024. |
-| [Supabase](https://supabase.com) | Supported | Auto-detected from URL pattern (`*.supabase.com` / `*.supabase.co`). SSL on by default. Use the connection-pooler endpoint from **Project Settings -> Database**. |
+| Behind a connection pooler (PgBouncer, Supavisor, Neon's pooled host) | Supported in transaction mode | Set a statement timeout and a custom `search_path` on the database role rather than in the adapter's config; connect fails with an error that says so when the pooler refuses or drops one. See [Behind a connection pooler](/docs/database/postgres#behind-a-connection-pooler). |
+| [Neon](https://neon.com) | Supported | Auto-detected from the host (`*.neon.tech`). Cold-start retries built into the adapter. SSL on by default. Use the pooled (`-pooler`) host for the app and the direct host for migrations. Vercel Postgres [moved to Neon](https://vercel.com/docs/postgres) in December 2024. |
+| [Supabase](https://supabase.com) | Supported | Auto-detected from the host (`*.supabase.co`, `*.supabase.com`). SSL on by default. Use the transaction pooler (port 6543) for a serverless app and the direct connection for migrations. |
+| [Prisma Postgres](https://www.prisma.io/postgres), [PlanetScale Postgres](https://planetscale.com/docs/postgres) | Works, not regularly tested | Standard PostgreSQL over TCP. Use the pooled connection (PgBouncer, transaction mode) for the app and the direct one for migrations. |
 | AWS RDS / Aurora PostgreSQL (PG-flavored, not MySQL Aurora) | Supported | RDS reports as standard PostgreSQL; PG-compatible Aurora majors pass the version check. |
 | Railway | Supported | Standard PostgreSQL image. |
 | Cloud SQL (Postgres) | Supported | Standard PostgreSQL with SSL recommended. |
+| AWS Aurora PostgreSQL through the Vercel Marketplace | Not supported yet | It signs in with short-lived IAM tokens only, and the adapter takes a fixed password. |
 
 ### MySQL — supported with warnings for variants
 
@@ -37,7 +40,7 @@ Nextly is regression-tested against **real MySQL 8.0+** only. MySQL-protocol-com
 | **MariaDB** (any version) | Warning + proceed. Wire-compatible with MySQL; most operations work but feature drift is possible on advanced SQL. |
 | **TiDB** | Warning + proceed. Advertises MySQL 5.7 protocol; modern TiDB versions support enough MySQL 8 features for typical CMS workloads. |
 | **AWS Aurora MySQL** | Warning + proceed. Internal version reporting differs from upstream MySQL. |
-| **PlanetScale / Vitess** | Warning + proceed. Vitess-based MySQL-compatible layer. Caveat: PlanetScale's serverless connection model (no foreign keys by default, branched schemas) may surface other issues. |
+| **PlanetScale / Vitess** | Warning + proceed. Vitess-based MySQL-compatible layer. Caveat: foreign key constraints are opt-in per database and only on unsharded ones ([PlanetScale](https://planetscale.com/docs/vitess/foreign-key-constraints)), and branched schemas may surface other issues. |
 
 The warning text routes through your adapter's configured logger and looks like:
 
@@ -50,6 +53,10 @@ https://nextlyhq.com/docs/database/support.
 
 MariaDB and TiDB reject `SELECT ... FOR SHARE` as a syntax error, so the detected variant also decides which row lock Nextly takes. The writes that check an account still exists (audit and activity entries) take `FOR SHARE` on MySQL 8, Aurora and Vitess, and `FOR UPDATE` on MariaDB, on TiDB and on a server whose variant is not yet known; sign-in and token refresh take `FOR UPDATE` on every MySQL-compatible server. The adapter reports which it can take as `getCapabilities().sharedRowLock` (experimental).
 
+A `slug` column compares exactly by the server's own collation for it, which Nextly asks the server for at connect rather than reading from its version: `utf8mb4_0900_bin` on MySQL 8.0.17 and later, Aurora MySQL 3, Vitess and TiDB 7.4 and later, and `utf8mb4_nopad_bin` on MariaDB (MariaDB 11.4.5 also answers to `utf8mb4_0900_bin`, but there it ignores trailing spaces). On a server with neither, Nextly uses `utf8mb4_bin` and refuses a change that would make two stored addresses differing only in trailing spaces one ([How addresses are compared](/docs/configuration/collections#how-addresses-are-compared)). The adapter reports the collation as `getCapabilities().exactCollation` (experimental).
+
+TiDB refuses `SAVEPOINT` before 6.2, and in a pessimistic transaction unless `tidb_constraint_check_in_place_pessimistic` is on, so on TiDB a transaction takes no savepoint: a batch create that fails part way after an item's row is written rolls the whole batch back, where MySQL and the other variants undo that item alone and keep the rest.
+
 If a MySQL response is **completely unparseable** -- no version number AND no variant token detected -- Nextly hard-fails at boot.
 
 If you hit a variant-specific bug, please file an issue with your variant + version. v2 will add opt-in regression coverage for individual variants.
@@ -58,7 +65,7 @@ If you hit a variant-specific bug, please file an issue with your variant + vers
 
 | Provider | Status | Notes |
 |----------|--------|-------|
-| `better-sqlite3` (default) | Supported | Bundled SQLite ships with the pinned `better-sqlite3` (currently 3.45+). |
+| `better-sqlite3` (default) | Supported | SQLite is bundled with `better-sqlite3`, well above the 3.38 minimum; `SELECT sqlite_version()` reports the one you have. |
 | `bun:sqlite` | Not yet supported | No adapter. |
 | `libSQL` / Turso | Not yet supported | No adapter. |
 
@@ -125,5 +132,5 @@ try {
 - [Database overview](/docs/database) -- feature comparison across dialects
 - [PostgreSQL setup](/docs/database/postgres) -- recommended for production
 - [MySQL setup](/docs/database/mysql) -- supported with caveats
-- [SQLite setup](/docs/database/sqlite) -- local demo only
+- [SQLite setup](/docs/database/sqlite) -- works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL
 - [Production migrations](/docs/guides/production-migrations) -- forward-only deploy patterns

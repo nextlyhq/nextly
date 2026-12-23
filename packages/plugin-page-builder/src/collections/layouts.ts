@@ -67,8 +67,6 @@ import {
   textarea,
 } from "nextly/config";
 
-import { LAYOUT_LIST_TOOLS_COMPONENT } from "../builder-view";
-
 import { layoutAreaOptions } from "./areas";
 import { COMPONENTS_SLUG } from "./components";
 
@@ -91,10 +89,9 @@ function rejectRepeatedAreas(value: RepeaterFieldValue): string | true {
 
   const seen = new Set<string>();
   for (const area of chosen) {
-    // Names the offending area rather than reporting that "an area" repeats.
-    // The rows carry no visible index, so a message without the name leaves
-    // the author scanning a list to find which two they have to reconcile.
-    if (seen.has(area)) return `Two rows both fill the ${area} area`;
+    // Names the part chosen twice rather than reporting that "an area"
+    // repeats, so the author knows which picker to look at.
+    if (seen.has(area)) return `The ${area} is chosen twice`;
     seen.add(area);
   }
   return true;
@@ -110,10 +107,12 @@ function rejectRepeatedAreas(value: RepeaterFieldValue): string | true {
 export function layoutsCollection(): CollectionConfig {
   return defineCollection({
     slug: LAYOUTS_SLUG,
-    labels: { singular: "Header & footer set", plural: "Header & footer" },
+    labels: { singular: "Header & footer", plural: "Header & footer" },
     fields: [
       text({ name: "title", required: true }),
-      text({ name: "slug", required: true, unique: true }),
+      // Kept once for every language: an identifier the set's write routes
+      // and other documents name, unique on the set's own table.
+      text({ name: "slug", localized: false, required: true, unique: true }),
       textarea({ name: "description" }),
       repeater({
         name: "areas",
@@ -124,6 +123,7 @@ export function layoutsCollection(): CollectionConfig {
         // header on every page carrying the Layout. Refused at the write
         // instead, where the author is still looking at the two rows.
         validate: rejectRepeatedAreas,
+        label: "Header & footer",
         fields: [
           select({
             name: "area",
@@ -167,10 +167,6 @@ export function layoutsCollection(): CollectionConfig {
     admin: {
       useAsTitle: "title",
       hidden: true,
-      // Above the list: "Import from file", where a file exported from
-      // another site is brought in after its preview, and the rows' "Make
-      // site default", the one place the site default is chosen.
-      components: { BeforeListTable: LAYOUT_LIST_TOOLS_COMPONENT },
     },
   });
 }

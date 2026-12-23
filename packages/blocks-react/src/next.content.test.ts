@@ -41,6 +41,8 @@ const runtime = vi.hoisted(() => ({
   // runtime answers when set.
   structuredPaths: [] as string[],
   structuredData: undefined as string | undefined,
+  // The options each content read was made with, by its collection.
+  contentReads: [] as [string, Record<string, unknown>][],
 }));
 // Whether the request in hand is in Next's draft mode, as the public route
 // reads it before asking its draft gate.
@@ -87,6 +89,13 @@ vi.mock("nextly/runtime", async importOriginal => {
       return (
         runtime.structuredData ?? actual.contentPageStructuredData(...args)
       );
+    },
+    resolveContent: (...args: Parameters<typeof actual.resolveContent>) => {
+      runtime.contentReads.push([
+        args[0],
+        args[2] as unknown as Record<string, unknown>,
+      ]);
+      return actual.resolveContent(...args);
     },
     readPublicSiteSettings: async () => {
       throw new Error("no site settings");
@@ -290,6 +299,7 @@ beforeEach(() => {
   runtime.metadataPaths = [];
   runtime.structuredPaths = [];
   runtime.structuredData = undefined;
+  runtime.contentReads = [];
 });
 
 afterEach(() => {
@@ -489,6 +499,36 @@ describe("the content route", () => {
     await expect(
       route.generateMetadata({ params: { slug: ["blog", "none"] } })
     ).rejects.toMatchObject(NOT_FOUND);
+  });
+
+  it("says which title the document's own SEO states, apart from a heading its blocks offer", async () => {
+    // A route that names a page by its own title rather than by a heading
+    // reads `documentTitle`, so a template's own title still reaches it.
+    const seen: { title?: string; documentTitle?: string }[] = [];
+    const options = config();
+    const route = createContentPage({
+      ...options,
+      pages: {
+        ...options.pages,
+        metadata: (_entry, _context, derived) => {
+          seen.push({
+            title: derived.title,
+            documentTitle: derived.documentTitle,
+          });
+          return {};
+        },
+      },
+    });
+    await route.generateMetadata({ params: { slug: ["blog", "hello"] } });
+    await route.generateMetadata({ params: { slug: ["about"] } });
+    // The template states its own title: both read it.
+    expect(seen[0]).toEqual({
+      title: "Hello world | Blog",
+      documentTitle: "Hello world | Blog",
+    });
+    // The page states none, so none is stated, whatever its blocks offer.
+    expect(seen).toHaveLength(2);
+    expect(seen[1]?.documentTitle).toBeUndefined();
   });
 
   it("asks for an entry's head through the runtime, at the address it was served", async () => {
@@ -811,6 +851,25 @@ describe("an entry's own design", () => {
       ["nextly:templates"],
       ["nextly:templates"],
       ["nextly:templates"],
+    ]);
+  });
+
+  it("tags an entry's design with each collection the provider says `readFor` reads, so a write to any of them refreshes it", async () => {
+    runtime.designCache = new Map();
+    const { options } = withOwnDesigns();
+    const route = createPublicContentPage({
+      ...options,
+      templates: {
+        ...options.templates,
+        readForCollections: ["template-picks"],
+      },
+    });
+    await served(route, ["blog", "hello"]);
+    const designReads = runtime.keys.flatMap((key, at) =>
+      key[0] === "nextly-content-design" ? [runtime.tags[at]] : []
+    );
+    expect(designReads).toEqual([
+      ["nextly:templates", "nextly:template-picks"],
     ]);
   });
 
@@ -1361,5 +1420,277 @@ describe("a site's own not-found handler", () => {
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+});
+
+describe("the homepage at the root", () => {
+  it("is read with the route's own trusted collections, not its own collection's alone", async () => {
+    // A public route over two page collections, trusting both, as it does
+    // by default: the homepage's read keeps that trust for what it embeds.
+    const find = vi.fn(async (args: Record<string, unknown>) => {
+      const items =
+        args.collection === "pages"
+          ? [{ id: "p1", slug: "home", title: "Home", content: PAGE }]
+          : [];
+      return { items, meta: { total: items.length, hasNext: false } };
+    });
+    const nextly = {
+      find,
+      findByID: vi.fn(async () => null),
+      findSingle: vi.fn(async () => null),
+      media: { findByID: vi.fn(async () => null) },
+    };
+    const route = createPublicContentPage({
+      pages: {
+        collections: ["pages", "landing"],
+        field: "content",
+        blocks,
+        nextly: nextly as never,
+      },
+      resolveAddress: async (_locale, path) =>
+        path === "/"
+          ? { collection: "pages", id: "p1", kind: "address" as const }
+          : null,
+      templates: { collection: "templates", read: async () => null },
+    });
+    // Drawing the page past its read is not what is asked here.
+    await route.ContentPage({ params: { slug: [] } }).catch(() => undefined);
+    const home = runtime.contentReads.find(
+      ([collection]) => collection === "pages"
+    );
+    expect(home?.[1].trustedCollections).toEqual(["pages", "landing"]);
+  });
+
+  it("is found on a public route whose pages the anonymous API may not read", async () => {
+    // The pages route reads trusted on a public route, so the homepage's
+    // own address is served; the root is served the same way.
+    const find = vi.fn(async (args: Record<string, unknown>) => {
+      const items =
+        args.collection === "pages" && args.overrideAccess !== false
+          ? [{ id: "p1", slug: "home", title: "Home", content: PAGE }]
+          : [];
+      return { items, meta: { total: items.length, hasNext: false } };
+    });
+    const route = createPublicContentPage({
+      pages: {
+        collections: ["pages"],
+        field: "content",
+        blocks,
+        nextly: {
+          find,
+          findByID: vi.fn(async () => null),
+          findSingle: vi.fn(async () => null),
+          media: { findByID: vi.fn(async () => null) },
+        } as never,
+      },
+      resolveAddress: async (_locale, path) =>
+        path === "/"
+          ? { collection: "pages", id: "p1", kind: "address" as const }
+          : null,
+      templates: { collection: "templates", read: async () => null },
+    });
+    // Drawing the page past its read is not what is asked here.
+    await route.ContentPage({ params: { slug: [] } }).catch(() => undefined);
+    expect(
+      runtime.contentReads.find(([collection]) => collection === "pages")
+    ).toBeDefined();
+  });
+});
+
+describe("a preview grant naming one document", () => {
+  /** The Direct API a route reads through, as `config` made it. */
+  let nextly: ReturnType<typeof instance>;
+
+  /** The by-id reads the route made, as it asked for them. */
+  const byIdReads = () =>
+    (nextly.findByID.mock.calls as unknown as [Record<string, unknown>][]).map(
+      ([args]) => args
+    );
+
+  /** Whether the pages route was asked to read the granted page, by its id. */
+  const pageReadFor = (entryId: string) =>
+    byIdReads().some(
+      read => read.collection === "pages" && read.id === entryId
+    );
+
+  /** A route whose gate grants the page `p-draft`, served at `at`. */
+  function grantingPage(at: string | undefined) {
+    const options = config();
+    nextly = options.pages.nextly as unknown as ReturnType<typeof instance>;
+    return createContentPage({
+      ...options,
+      pages: {
+        ...options.pages,
+        draft: async ({ collection }) =>
+          collection === "pages"
+            ? { entryId: "p-draft", ...(at === undefined ? {} : { at }) }
+            : false,
+      },
+    });
+  }
+
+  it("leaves a path an entry holds to that entry, so a page's preview never takes it over", async () => {
+    const route = grantingPage("/draft-page");
+    const html = await served(route, ["blog", "hello"]);
+    expect(html).toContain("Hello world");
+    expect(pageReadFor("p-draft")).toBe(false);
+  });
+
+  it.each([
+    ["as it is", "/draft-page"],
+    ["with a trailing slash", "/draft-page/"],
+    ["with a query and a fragment", "/draft-page?ref=mail#top"],
+    ["percent-encoded", "/dr%61ft-page"],
+  ])("serves the granted page at the path it names, %s", async (_how, at) => {
+    await served(grantingPage(at), ["draft-page"]).catch(() => undefined);
+    expect(pageReadFor("p-draft")).toBe(true);
+  });
+
+  it("serves the granted page at its path under the route's language prefix", async () => {
+    const route = grantingPage("/en/draft-page");
+    await throughBoundary<PageRendererProps>(
+      route.ContentPage({ params: { locale: "en", slug: ["draft-page"] } })
+    ).catch(() => undefined);
+    expect(pageReadFor("p-draft")).toBe(true);
+  });
+
+  it("serves nothing as the granted page at a path it does not name", async () => {
+    await expect(
+      served(grantingPage("/draft-page"), ["other-page"])
+    ).rejects.toMatchObject(NOT_FOUND);
+    expect(pageReadFor("p-draft")).toBe(false);
+  });
+
+  it("takes a site's own grant naming no path only where no document holds the path", async () => {
+    const route = grantingPage(undefined);
+    expect(await served(route, ["blog", "hello"])).toContain("Hello world");
+    expect(pageReadFor("p-draft")).toBe(false);
+    await served(route, ["draft-page"]).catch(() => undefined);
+    expect(pageReadFor("p-draft")).toBe(true);
+  });
+
+  describe("an entry drawn by its collection's template", () => {
+    const DRAFT = {
+      id: "post-9",
+      slug: "new-post",
+      title: "A post not yet out",
+    };
+
+    /** A route whose gate grants the post `post-9`, served at `at`. */
+    function grantingPost(
+      at: string | undefined,
+      overrides: Partial<ContentPageConfig> = {}
+    ) {
+      const options = config({
+        addressCollections: async () => ["posts"],
+        ...overrides,
+      });
+      nextly = options.pages.nextly as unknown as ReturnType<typeof instance>;
+      nextly.findByID.mockImplementation((async (args: {
+        collection: string;
+        id: string;
+      }) =>
+        args.collection === "posts" && args.id === DRAFT.id
+          ? DRAFT
+          : null) as never);
+      return createContentPage({
+        ...options,
+        pages: {
+          ...options.pages,
+          draft: async ({ collection }) =>
+            collection === "posts"
+              ? { entryId: DRAFT.id, ...(at === undefined ? {} : { at }) }
+              : false,
+        },
+      });
+    }
+
+    it("shows the entry's draft at the path its preview names", async () => {
+      const html = await served(grantingPost("/blog/new-post"), [
+        "blog",
+        "new-post",
+      ]);
+      expect(html).toContain("A post not yet out");
+    });
+
+    it("leaves every other entry's path as published", async () => {
+      const route = grantingPost("/blog/new-post");
+      const html = await served(route, ["blog", "hello"]);
+      expect(html).toContain("Hello world");
+      expect(html).not.toContain("A post not yet out");
+      await expect(served(route, ["blog", "elsewhere"])).rejects.toMatchObject(
+        NOT_FOUND
+      );
+    });
+
+    it("draws a grant that says no path only where the path holds that entry", async () => {
+      const route = grantingPost(undefined);
+      // Its draft's own address, which no published entry holds: not drawn,
+      // since nothing ties this path to the entry.
+      await expect(served(route, ["blog", "new-post"])).rejects.toMatchObject(
+        NOT_FOUND
+      );
+      // Another entry's address: that entry, published.
+      const html = await served(route, ["blog", "hello"]);
+      expect(html).toContain("Hello world");
+      expect(html).not.toContain("A post not yet out");
+    });
+
+    it("asks the gate for the collection of the entry holding the path, listed or not", async () => {
+      const route = grantingPost(undefined, {
+        addressCollections: async () => [],
+        resolveAddress: async (_locale, path) =>
+          path === "/blog/new-post"
+            ? { collection: "posts", id: DRAFT.id, kind: "address" as const }
+            : null,
+      });
+      expect(await served(route, ["blog", "new-post"])).toContain(
+        "A post not yet out"
+      );
+    });
+
+    it("reads every other thing the design draws as published", async () => {
+      // The design binds the entry's title and lists posts: the title is the
+      // draft's, the list's posts are read as the public reads them.
+      const design = JSON.parse(
+        JSON.stringify({
+          formatVersion: DOCUMENT_FORMAT_VERSION,
+          kind: "template",
+          nodes: [
+            {
+              id: "h",
+              type: "core/heading",
+              version: 1,
+              props: { text: "Own", level: "h1" },
+              bindings: { text: { $bind: "title", fallback: "No title" } },
+            },
+            {
+              id: "list",
+              type: "core/collection-loop",
+              version: 1,
+              props: { collection: "posts", limit: 5 },
+              slots: { children: [], empty: [] },
+            },
+          ],
+        })
+      ) as BlockDocument;
+      const route = grantingPost("/blog/new-post", {
+        templates: {
+          collection: "templates",
+          read: async collection =>
+            collection === "posts" ? { id: "t1", document: design } : null,
+        },
+      });
+      expect(await served(route, ["blog", "new-post"])).toContain(
+        "A post not yet out"
+      );
+      const posts = nextly.find.mock.calls
+        .map(([args]) => args)
+        .filter(args => args.collection === "posts");
+      expect(posts.length).toBeGreaterThan(0);
+      expect(posts.every(args => isPublicRead(args))).toBe(true);
+      // The draft is read by its id alone, never by a list.
+      expect(byIdReads().every(read => read.id === DRAFT.id)).toBe(true);
+    });
   });
 });

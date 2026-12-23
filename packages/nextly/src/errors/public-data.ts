@@ -3,8 +3,12 @@
  *
  * `publicData` lives in HTTP response bodies and Server Action results.
  * It is safe by construction — never contains rejected values, identifiers
- * the caller didn't already provide, or operator-only context.
+ * the caller didn't already provide, or operator-only context. The one kind
+ * of identifier it may add is a name the caller may already read, offered as
+ * a suggestion (`UnknownNamePublicData`).
  */
+
+import type { JobActionRefusalReason } from "../domains/jobs/job-action-refusal";
 
 export type ValidationPublicData = {
   errors: Array<{
@@ -17,6 +21,13 @@ export type ValidationPublicData = {
     /** The language the issue is in, where it is about one language's own value. */
     locale?: string;
   }>;
+  /**
+   * What a description was made from, where it was refused for want of approval alone: the
+   * version a move of the same parts sends past the review (`_rev`), and a mark of each part.
+   *
+   * @experimental
+   */
+  described?: { _rev: string; marks: unknown };
 };
 
 /**
@@ -86,10 +97,14 @@ export type ReleaseProblemsPublicData = {
  *   components are kept per language and hold shared parts a change edited,
  *   which each language's copy would write over the others'. Publishing one
  *   language at a time settles it.
+ * - `restored-text-not-placed`: a version restored before an update left its
+ *   text for these fields without a language, and `locales` wait without a
+ *   text of their own. Restoring it again, or typing the text in, settles it.
  *
  * @experimental
  */
 export type SharedFieldsConflictReason =
+  | "restored-text-not-placed"
   | "shared-fields-out-of-date"
   | "shared-edits-unordered"
   | "shared-edits-unmergeable";
@@ -106,6 +121,8 @@ export type SharedFieldsConflictPublicData = {
   reason: SharedFieldsConflictReason;
   fields: string[];
   hiddenCount?: number;
+  /** The languages it is over, those the caller may read, where the reason names any. */
+  locales?: string[];
 };
 
 /**
@@ -116,6 +133,16 @@ export type SharedFieldsConflictPublicData = {
 export type RemovedFromCodePublicData = {
   kind: "collection" | "single";
   slug: string;
+};
+
+/**
+ * Which permission a `TRASH_PERMISSION_HELD_BY_ANOTHER` refusal names, as
+ * stored (`restore-posts`), and the collection it is the trash's on: both
+ * follow from what the caller asked of the trash.
+ */
+export type TrashPermissionHeldByAnotherPublicData = {
+  permission: string;
+  collection: string;
 };
 
 /**
@@ -161,8 +188,6 @@ export type SampleContentPublicData = {
  * review state moved since the caller saw it; or the changed fields an approval would cover that
  * a read rule hides from the reviewer, with who could approve instead. A part is a language, or
  * null for the shared part.
- *
- * @experimental
  */
 export type WorkflowRefusalPublicData =
   | { reason: "no-permission"; permission: string }
@@ -224,12 +249,117 @@ export type VersionRequiredPublicData = {
   revsKey?: string;
 };
 
+/**
+ * What a submit for review refused over its step tells its caller: the step it named, which is
+ * not a submit, or the part named and the stage it stands in, which no submit step leaves. Each
+ * is the caller's own word or what a read of the part already tells them.
+ */
+export type WorkflowSubmitPublicData =
+  | { step: string }
+  | { part: string | null; stage: string };
+
+/**
+ * What a Builder save that stopped part way names: each change it asked for, by field, and whether
+ * the database holds it. A rename names its field by the name it took, with the name it had. Field
+ * names only, which the caller sent; statements and tables stay in the log.
+ */
+export type StoppedSavePublicData = {
+  changes: Array<{
+    field: string;
+    change: "add" | "drop" | "rename" | "retype" | "settings";
+    applied: boolean;
+    from?: string;
+  }>;
+};
+
+/**
+ * What a Builder save refused after part of it applied names: the refusal, by its code and, for a
+ * count that changed, its issues by field. Kept under `refused` rather than as issues at the top,
+ * which a client shows in the message's place: the message says the save stopped part way and how
+ * to settle it.
+ */
+export type RefusedPartwayPublicData = {
+  refused: { code: string; errors?: ValidationPublicData["errors"] };
+};
+
+/**
+ * Why a person's Retry or Cancel of a background job was refused, beside the
+ * refusal's words. The reasons are the jobs rule's own list.
+ *
+ * @experimental
+ */
+export type JobActionRefusalPublicData = {
+  reason: JobActionRefusalReason;
+};
+
+/**
+ * What a refusal of a name that does not exist says: which kind of name it was,
+ * the name as the caller gave it, and the nearest names the caller may use
+ * instead, so a person or an agent can correct a typo in one step.
+ *
+ * `choices` holds only names the caller may already read: a collection or
+ * Single only when the read filter allows it (`readableSlugAllowlist`), a field
+ * or block only of an entity the caller may read. A name the caller cannot see
+ * never appears, so the suggestions cannot be used to learn what exists.
+ *
+ * @experimental
+ */
+export type UnknownNamePublicData = {
+  unknown: {
+    kind: "field" | "collection" | "single" | "block";
+    name: string;
+    choices: string[];
+  };
+};
+
+/**
+ * Which command door protocol versions a site serves, newest first, and the
+ * one a refused call named (null when it named none, or not a whole number).
+ * Carried by PROTOCOL_VERSION_UNSUPPORTED, so a command line can say which
+ * side to upgrade without reading the message.
+ *
+ * @experimental
+ */
+export type ProtocolVersionPublicData = {
+  served: number[];
+  asked: number | null;
+};
+
+/**
+ * Why the approval page can't take an approval now, while the request still
+ * waits and a refusal still goes through: the person no longer holds a
+ * permission the request needs, AI access is Off in Settings, or AI is turned
+ * off where the site is deployed. Carried beside the refusal's words, so the
+ * page can say what changed and what can still be done without reading them.
+ *
+ * @experimental
+ */
+export type ApprovalBlockedPublicData = {
+  approvalBlocked: "permission" | "ai-access-off" | "ai-access-locked";
+};
+
+/**
+ * Which failure kept Nextly from starting, carried by a `SERVICE_UNAVAILABLE`
+ * outside production only, so the admin can say Nextly could not start rather
+ * than that it cannot reach the server, and show the error's message, which
+ * names the fix. A production response carries none.
+ */
+export type StartFailurePublicData = {
+  startFailure: "sqlite-driver-not-built" | "sqlite-driver-other-build";
+};
+
 export type PublicData =
   | ValidationPublicData
+  | StartFailurePublicData
+  | JobActionRefusalPublicData
+  | UnknownNamePublicData
+  | StoppedSavePublicData
+  | RefusedPartwayPublicData
   | StaleVersionPublicData
   | VersionRequiredPublicData
   | SampleContentPublicData
   | RemovedFromCodePublicData
+  | TrashPermissionHeldByAnotherPublicData
   | NotMigratedPublicData
   | ReleaseNotDeletablePublicData
   | RateLimitPublicData
@@ -238,4 +368,7 @@ export type PublicData =
   | ReleaseProblemsPublicData
   | SharedFieldsConflictPublicData
   | WorkflowRefusalPublicData
+  | WorkflowSubmitPublicData
+  | ProtocolVersionPublicData
+  | ApprovalBlockedPublicData
   | undefined;

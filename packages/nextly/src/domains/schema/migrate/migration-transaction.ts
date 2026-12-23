@@ -34,13 +34,20 @@ import {
 
 import { commitsOnMysql } from "./mysql-implicit-commit";
 import { requiredColumnCheckpoint } from "./required-column-guard";
+import {
+  retirementCheckpoint,
+  type RetirementContext,
+} from "./retired-documents";
+import { tableHold, type UnitConnection } from "./retirement-hold";
 import { leadingWords } from "./split-sql";
 import {
+  assertForeignKeysOff,
   refusingNewDanglingReferences,
-  sqliteForeignKeysOn,
+  sqliteSchemaTransaction,
   withSqliteForeignKeysOff,
   type SqliteForeignKeySession,
 } from "./sqlite-foreign-keys";
+import { reachStopPoint } from "./stop-points";
 import { uniqueIndexCheckpoint } from "./unique-column-guard";
 
 /**
@@ -73,6 +80,45 @@ export interface MigrationTransaction {
 export interface StatementTryBound {
   /** How long one try may wait for locks, in milliseconds. */
   readonly tryMs: number;
+  /**
+   * Run on every try before the unit's first statement, with the handle its statements run on:
+   * inside the unit's transaction where it has one, under the try's bounds (`lock_timeout` on
+   * PostgreSQL, the busy timeout on SQLite), else on the session the statements run on. What it
+   * reads or locks there is what the statements then change, with nothing between. A wait for a
+   * lock that ends here ends the try as a statement's would; any other failure is thrown as it is,
+   * before any statement ran. A try resumed after statements that committed (outside a
+   * transaction, or MySQL's schema statements, which commit on their own) does not run it again.
+   */
+  readonly before?: (db: unknown) => Promise<void>;
+  /**
+   * Run after every try that ran `before`, with the same handle, however the try ends: its
+   * statements all ran, one failed, or it ended waiting. Inside the unit's transaction it runs
+   * before the commit or the rollback, so the connection is still the try's: what `before` took that
+   * belongs to the connection rather than to the transaction (a MySQL named lock) is let go there,
+   * before the pool hands the connection to other work. A cancel the try's watch decided lands
+   * before it, never on it. Its failure after a try that failed is passed over, so the try's own
+   * failure is what the caller sees; after a try that succeeded it is thrown. Absent, or on a try
+   * that did not run `before`, nothing runs.
+   */
+  readonly settled?: (db: unknown) => Promise<void>;
+  /**
+   * Run on a try that resumes past statements an earlier try made durable (`from` above 0), in
+   * `before`'s place and as `before` runs: before the try's first statement, with the handle its
+   * statements run on, under the try's bounds, and followed by `settled` however the try ends.
+   * What `before` took on an earlier try was let go when that try ended, so a caller whose hold
+   * must cover the statements still to run takes it again here. Absent, a resumed try runs as it
+   * always has.
+   */
+  readonly beforeResume?: (db: unknown) => Promise<void>;
+  /**
+   * Run on MySQL where a schema statement's implicit commit ended the unit's transaction and the
+   * transaction opens again for the statements after it: with the handle they run on, before the
+   * next of them. A row lock `before` took was let go by that commit, so a caller whose lock must
+   * come before what those statements lock takes it again here. Not run after the unit's last
+   * statement, which leaves the session in autocommit, nor on another dialect. Absent, nothing
+   * runs.
+   */
+  readonly reopened?: (db: unknown) => Promise<void>;
   /** Told the id of the connection the unit's statements run on, once it is known. */
   readonly onSession?: (session: string) => void;
   /**
@@ -239,42 +285,29 @@ export async function executeTransaction<T>(
     );
   }
 
-  // The adapter outside the transaction for the pragma switch, which
-  // SQLite ignores inside one; the transaction's own connection for the
-  // reads that must see the unit's state.
-  const outside: SqliteForeignKeySession = {
-    read: statement => adapter.executeQuery(statement),
-    run: async statement => {
-      await adapter.executeQuery(statement);
+  // SQLite's contract for a change to a table's shape, shared with the dev push
+  // (`sqliteSchemaTransaction`); a busy answer inside it is this process
+  // waiting for its own lock (`refusingOwnWriteLockWait`).
+  return sqliteSchemaTransaction(
+    adapter,
+    ctx =>
+      work({
+        execute: async statement => {
+          await ctx.execute(statement);
+        },
+        db: ctx.getDrizzle(),
+        // SQLite has no setting a statement can change that reroutes a
+        // table name: ATTACH and DETACH are refused before anything runs.
+        restoreSession: () => Promise.resolve(),
+        // SQLite names no connection: its busy timeout bounds the one write lock.
+        session: () => Promise.resolve(undefined),
+      }),
+    {
+      subject: "this migration",
+      dangling: (count, pairs) =>
+        `This migration would leave ${String(count)} row(s) referencing rows that do not exist (${pairs}). It was rolled back, and nothing was applied.`,
     },
-  };
-  return withSqliteForeignKeysOff(outside, () =>
-    adapter.transaction(ctx =>
-      refusingOwnWriteLockWait(change, async () => {
-        const inside = {
-          read: <R>(statement: string) =>
-            ctx.queryStatement<R>(sql.raw(statement)),
-        };
-        await assertForeignKeysOff(inside);
-        return refusingNewDanglingReferences(
-          inside,
-          () =>
-            work({
-              execute: async statement => {
-                await ctx.execute(statement);
-              },
-              db: ctx.getDrizzle(),
-              // SQLite has no setting a statement can change that reroutes a
-              // table name: ATTACH and DETACH are refused before anything runs.
-              restoreSession: () => Promise.resolve(),
-              // SQLite names no connection: its busy timeout bounds the one write lock.
-              session: () => Promise.resolve(undefined),
-            }),
-          (count, pairs) =>
-            `This migration would leave ${String(count)} row(s) referencing rows that do not exist (${pairs}). It was rolled back, and nothing was applied.`
-        );
-      })
-    )
+    run => refusingOwnWriteLockWait(change, run)
   );
 }
 
@@ -338,23 +371,6 @@ export function ownWriteLockError(
   });
 }
 
-/**
- * Refuses a unit before its first statement when foreign-key enforcement is
- * still on after the runner switched it off: another transaction was open on
- * SQLite's one connection, so the pragma did nothing.
- */
-async function assertForeignKeysOff(
-  session: Pick<SqliteForeignKeySession, "read">
-): Promise<void> {
-  if (!(await sqliteForeignKeysOn(session))) return;
-  throw new NextlyError({
-    code: "NEXTLY_MIGRATION_FOREIGN_KEY_VIOLATION",
-    publicMessage:
-      "Foreign-key enforcement could not be switched off for this migration, because another transaction was open on the connection. Nothing was applied; re-run it once that transaction has finished.",
-    logContext: { reason: "enforcement-still-on" },
-  });
-}
-
 /** One migration unit as its runner needs it: a name, and how it runs. */
 export interface MigrationUnit {
   /** The file or ledger key, as the operator reads it. */
@@ -366,10 +382,17 @@ export interface MigrationUnit {
   transaction: boolean;
   /**
    * Which way the unit runs: its UP, the default, or a DOWN undoing it. Read
-   * only by the advice a failure outside a transaction gives, because
-   * recording a unit applied is the recovery for an UP alone.
+   * by the advice a failure outside a transaction gives, because recording a
+   * unit applied is the recovery for an UP alone, and by the capture of the
+   * documents a DOWN's drop retires (`retired-documents.ts`).
    */
   direction?: "up" | "down";
+  /**
+   * The entities the unit retires, whose documents end with it (`retired-documents.ts`): given by a
+   * run of `nextly migrate` or `migrate:down`, absent for a Builder save, whose delete records its
+   * own.
+   */
+  retirements?: RetirementContext;
 }
 
 /**
@@ -608,6 +631,9 @@ async function reopenAfterMysqlImplicitCommit(
   await bound?.beforeStatement?.();
   if (at.index === at.total - 1) return true;
   await tx.execute("START TRANSACTION");
+  // The commit let go of every row lock the transaction held, so what must be locked before the
+  // statements still to run is locked again here, first in the new transaction.
+  await bound?.reopened?.(tx.db);
   return false;
 }
 
@@ -773,6 +799,64 @@ export async function boundSessionTry<T>(
   }
 }
 
+/**
+ * One try's `before` (or `beforeResume`) and `settled` (`StatementTryBound`): `bound` is `given`
+ * with each noting the handle it ran on, and `around` runs `settled` on that same handle once the
+ * try's work has ended, however it ended, where either ran.
+ */
+function heldTry(given: StatementTryBound | undefined): {
+  bound: StatementTryBound | undefined;
+  around<T>(work: () => Promise<T>): Promise<T>;
+} {
+  // The handle `before` ran on, once it has: `settled` runs on it.
+  let heldOn: { db: unknown } | undefined;
+  const settle = async (failed: boolean): Promise<void> => {
+    const held = heldOn;
+    heldOn = undefined;
+    if (held === undefined || given?.settled === undefined) return;
+    const { settled } = given;
+    // A cancel the try's watch decided is finished first, so it never ends this.
+    const settling = (async () => {
+      await given.beforeStatement?.();
+      await settled(held.db);
+    })();
+    // After a failed try its own failure is what the caller sees.
+    if (failed) await settling.catch(() => undefined);
+    else await settling;
+  };
+  // `before` and `beforeResume`, each noting the handle it ran on.
+  const noting = (hook: ((db: unknown) => Promise<void>) | undefined) =>
+    hook === undefined
+      ? undefined
+      : async (db: unknown) => {
+          heldOn = { db };
+          await hook(db);
+        };
+  const before = noting(given?.before);
+  const beforeResume = noting(given?.beforeResume);
+  return {
+    bound:
+      given === undefined
+        ? given
+        : {
+            ...given,
+            ...(before === undefined ? {} : { before }),
+            ...(beforeResume === undefined ? {} : { beforeResume }),
+          },
+    async around(work) {
+      let failed = false;
+      try {
+        return await work();
+      } catch (error) {
+        failed = true;
+        throw error;
+      } finally {
+        await settle(failed);
+      }
+    },
+  };
+}
+
 /** `runMigrationStatements`'s unit, run once, bounded as one try where `bound` is given. */
 async function runUnitStatements(
   adapter: DrizzleAdapter,
@@ -781,8 +865,12 @@ async function runUnitStatements(
   after:
     | ((db: unknown, statementsExecuted: number) => Promise<void>)
     | undefined,
-  bound: StatementTryBound | undefined
+  boundGiven: StatementTryBound | undefined
 ): Promise<number> {
+  // This try's `before` and `settled`, on the handle its statements run on (`heldTry`): `bound`
+  // is the one given, with its `before` noting that handle.
+  const held = heldTry(boundGiven);
+  const { bound } = held;
   const dialect = adapter.getCapabilities().dialect;
   // A column made required after an earlier statement of the unit filled its rows is counted at
   // its statement, after the fill, through the handle the statements run on; undefined when the
@@ -791,12 +879,23 @@ async function runUnitStatements(
   // way (`uniqueIndexCheckpoint`).
   const required = requiredColumnCheckpoint(statements, dialect, unit);
   const unique = uniqueIndexCheckpoint(statements, dialect, unit);
+  // The documents of each entity the unit retires are named just before the statement that drops
+  // its table, after whatever the unit's own statements wrote there (`retirementCheckpoint`).
+  const retirement = retirementCheckpoint(
+    statements,
+    dialect,
+    unit,
+    unit.transaction,
+    // Made here, before the unit's transaction opens (`tableHold`).
+    tableHold(adapter, dialect)
+  );
   const checkpoint =
-    required === undefined && unique === undefined
+    required === undefined && unique === undefined && !retirement.retires
       ? undefined
       : async (db: unknown, index: number) => {
           await required?.(db, index);
           await unique?.(db, index);
+          await retirement.before(db, index);
         };
   // Each statement is marked with the lock's claim on the servers, where a run taking over a
   // lapsed lock looks for an earlier holder's statements still running. SQLite runs one writer at
@@ -808,6 +907,19 @@ async function runUnitStatements(
     dialect === "sqlite"
       ? statement
       : markedForSchemaLock(statement, unit.source);
+  /** The connection the unit's statements run on, for a hold of the tables it drops. */
+  const connectionOf = (
+    db: unknown,
+    execute: (statement: string) => Promise<unknown>,
+    index: number
+  ): UnitConnection => ({
+    db,
+    send: statement => execute(sent(statement)),
+    sending: () => bound?.onSend?.(index),
+    idle: async () => {
+      await bound?.beforeStatement?.();
+    },
+  });
   // A try that resumes starts at `from`; the settings made before it are made again first.
   const from = Math.max(0, Math.min(bound?.from ?? 0, statements.length));
   const settingsBefore = statements
@@ -834,6 +946,11 @@ async function runUnitStatements(
       withMysqlTryBackstop(tx, dialect, bound, async () => {
         await boundTransactionTry(tx, dialect, bound);
         for (const setting of settingsBefore) await tx.execute(sent(setting));
+        // Inside the transaction, before the first statement, on every try that starts there: a
+        // MySQL try resumed after statements that committed on their own skips it, as below.
+        if (from > 0) await bound?.beforeResume?.(tx.db);
+        if (from === 0) await bound?.before?.(tx.db);
+        await retirement.begin(tx.db, from);
         // Whether the ledger write is left outside the unit's transaction (MySQL only).
         let outside = await commitBeforeLedgerOnlyTry(
           tx,
@@ -845,6 +962,7 @@ async function runUnitStatements(
           const index = from + offset;
           // A run that lost the lock starts no further statement (`assertSchemaLockHeld`).
           await assertSchemaLockHeld();
+          await reachStopPoint(`${unit.source}: before statement ${index + 1}`);
           await bound?.beforeStatement?.();
           // Told before the statement's checkpoint, which belongs to it: a wait the checkpoint
           // ends on is the statement's, so a try that resumes starts at it, never before it.
@@ -853,21 +971,23 @@ async function runUnitStatements(
           // A cancel the checkpoint's wait drew is settled before the statement is sent.
           await bound?.beforeStatement?.();
           await sqliteWaitLeft(statement => tx.execute(statement));
-          bound?.onSend?.(index);
-          await executeTolerated(
-            tx,
-            sent(statement),
-            statement,
-            dialect,
-            bound
+          await retirement.sending(
+            connectionOf(tx.db, marked => tx.execute(marked), index),
+            index,
+            () =>
+              executeTolerated(tx, sent(statement), statement, dialect, bound)
           );
           outside = await reopenAfterMysqlImplicitCommit(tx, dialect, bound, {
             statement,
             index,
             total: statements.length,
           });
+          await retirement.after(tx.db, index);
+          await reachStopPoint(`${unit.source}: after statement ${index + 1}`);
         }
         bound?.onStatement?.(statements.length);
+        // A capture whose table the drop left standing goes with the unit's own commit.
+        await retirement.done(tx.db);
         // A unit may rewrite registry rows (a schema save's upsert of its own
         // row): what the transaction read of them before is read again.
         clearRegistryRowCache();
@@ -887,8 +1007,11 @@ async function runUnitStatements(
         // here would report it as not recorded.
         if (dialect !== "mysql") await assertSchemaLockHeld();
       });
+    // `settled` runs inside the transaction, before its commit or rollback, on the try's connection.
+    const inTransactionHeld = (tx: MigrationTransaction) =>
+      held.around(() => inTransaction(tx));
     // A stop for this process's own write lock names the unit, as the operator knows it.
-    await executeTransaction(adapter, inTransaction, unit.source);
+    await executeTransaction(adapter, inTransactionHeld, unit.source);
     return statements.length;
   }
   // On SQLite outside a transaction each statement takes the write lock anew: the try's one
@@ -902,10 +1025,17 @@ async function runUnitStatements(
     checkpointDb: unknown
   ): Promise<void> => {
     for (const setting of settingsBefore) await execute(sent(setting));
+    // Before the first statement, on the session the statements run on, on every try that starts
+    // there. A try resumed past statements that committed as they ran skips it: what it read is
+    // already changed by them, and a refusal now would undo none of them.
+    if (from > 0) await bound?.beforeResume?.(checkpointDb);
+    if (from === 0) await bound?.before?.(checkpointDb);
+    await retirement.begin(checkpointDb, from);
     for (const [offset, statement] of statements.slice(from).entries()) {
       const index = from + offset;
       // Asked before the statement, outside the failure below: refused here, nothing of it ran.
       await assertSchemaLockHeld();
+      await reachStopPoint(`${unit.source}: before statement ${index + 1}`);
       await bound?.beforeStatement?.();
       // Told before the statement's checkpoint, which belongs to it: the statements before it
       // committed as they ran, so a try that ends in the checkpoint resumes at this statement and
@@ -917,18 +1047,31 @@ async function runUnitStatements(
       await checkpoint?.(checkpointDb, index);
       // A cancel the checkpoint's wait drew is settled before the statement is sent.
       await bound?.beforeStatement?.();
-      bound?.onSend?.(index);
       await sqliteWaitLeft(statement => adapter.executeQuery(statement));
       try {
-        await execute(sent(statement));
+        await retirement.sending(
+          connectionOf(checkpointDb, execute, index),
+          index,
+          async run => {
+            await run(statement);
+          }
+        );
       } catch (error) {
         if (passesOver(bound, error, statement, dialect)) continue;
         throw partialFailure(unit, index, statements.length, error);
       }
+      await retirement.after(checkpointDb, index);
+      await reachStopPoint(`${unit.source}: after statement ${index + 1}`);
     }
     bound?.onStatement?.(statements.length);
+    await retirement.done(checkpointDb);
     await bound?.settle?.();
   };
+  // `settled` follows on the handle the statements ran on, however they ended.
+  const runEachHeld = (
+    execute: (statement: string) => Promise<unknown>,
+    checkpointDb: unknown
+  ): Promise<void> => held.around(() => runEach(execute, checkpointDb));
   const onPool = (statement: string) => adapter.executeQuery(statement);
   if (dialect === "sqlite") {
     const session: SqliteForeignKeySession = {
@@ -938,25 +1081,28 @@ async function runUnitStatements(
       },
     };
     await withSqliteForeignKeysOff(session, async () => {
-      await assertForeignKeysOff(session);
+      await assertForeignKeysOff(session, "this migration");
       await refusingNewDanglingReferences(
         session,
-        () => runEach(onPool, adapter.getDrizzle()),
+        () => runEachHeld(onPool, adapter.getDrizzle()),
         (count, pairs) =>
           `${unit.source} ran outside a transaction, and left ${String(count)} row(s) referencing rows that do not exist (${pairs}). Its statements stayed applied: repair or remove those rows${unit.direction === "down" ? "" : `, then ${markAppliedAdvice(unit.source)}`}.`
       );
     });
-  } else if (dialect === "mysql") {
-    // Strict mode, as `executeTransaction` gives a unit run in a transaction:
-    // a statement that would cut a value short, such as a column narrowed
-    // below a stored value's length, fails instead of applying with a
-    // warning nobody reads. A session setting covers only its own
-    // connection, so every statement runs on the one connection the session
-    // holds, which is closed afterwards rather than pooled.
+  } else if (dialect === "mysql" || bound !== undefined || retirement.retires) {
+    // On MySQL, strict mode, as `executeTransaction` gives a unit run in a
+    // transaction: a statement that would cut a value short, such as a column
+    // narrowed below a stored value's length, fails instead of applying with a
+    // warning nobody reads. A session setting covers only its own connection,
+    // so every statement runs on the one connection the session holds, which
+    // is closed afterwards rather than pooled.
+    // On PostgreSQL, a try is watched on one session, so a bounded unit runs on
+    // one too, rather than each statement on whichever pooled one is free; and
+    // a drop's short transaction (`retirement.sending`) is that session's.
     await adapter.withSession(
       session => {
         const each = () =>
-          runEach(
+          runEachHeld(
             statement => session.execute(statement),
             sessionReader(session, dialect)
           );
@@ -964,21 +1110,10 @@ async function runUnitStatements(
           ? each()
           : boundSessionTry(session, dialect, bound, each);
       },
-      { strictSqlMode: true }
-    );
-  } else if (bound !== undefined) {
-    // A try is watched on one session, so a bounded unit runs on one connection the session
-    // holds and closes afterwards, rather than each statement on whichever pooled one is free.
-    await adapter.withSession(session =>
-      boundSessionTry(session, dialect, bound, () =>
-        runEach(
-          statement => session.execute(statement),
-          sessionReader(session, dialect)
-        )
-      )
+      dialect === "mysql" ? { strictSqlMode: true } : undefined
     );
   } else {
-    await runEach(onPool, adapter.getDrizzle());
+    await runEachHeld(onPool, adapter.getDrizzle());
   }
   if (after !== undefined) {
     await assertSchemaLockHeld();

@@ -72,8 +72,9 @@ export default defineConfig({
    * sheet as an app's own import of it would. The admin entry fetches that
    * module on demand, so it is emitted as a chunk of its own wherever the
    * build places it, and the build rewrites the relative path from there.
+   * `deps.neverBundle` is the name tsdown gives what was `external`.
    */
-  external: [/\.css$/],
+  deps: { neverBundle: [/\.css$/] },
   onSuccess() {
     // Copy the editor stylesheet. Only the sheets: a test kept beside them in
     // `src/styles` is not part of the package and stays out of `dist`.

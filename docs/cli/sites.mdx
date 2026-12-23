@@ -1,0 +1,183 @@
+---
+title: Saved sites
+description: Save a live site once under a name the whole team shares, and list and remove saved sites.
+---
+
+<Callout type="warn">
+  `nextly sites`, the `nextly.sites.json` file, `--site`, `NEXTLY_SITE`, the
+  command door's discovery document and caller route, and the
+  `Nextly-Protocol-Version` header are experimental. Their names and shapes may
+  change before they are marked stable.
+</Callout>
+
+A project saves each live site it works with once, under a short name, in `nextly.sites.json` at the project's root. The file is meant to be committed: everyone on the team, and every coding agent working in the project, then names a site the same way.
+
+```bash
+nextly sites add live https://example.com
+```
+
+```text
+Saved "live": https://example.com, running Nextly 0.0.2-alpha.90.
+Sign in to it with `nextly login https://example.com`.
+```
+
+## What `sites add` checks
+
+Before it saves anything, `nextly sites add` reads the site's discovery document (below). That checks three things:
+
+- the address is a Nextly site, reached over `https` (or `http` on this machine, for local testing);
+- the site's AI access is on: while it is Off, the site answers as if it had no command door, and the command says "AI access is off on example.com: an owner turns it on in Settings › AI › Access";
+- the site serves a command protocol version this command line speaks.
+
+It then saves the name, the address and the site's sign-in issuer. Nothing else is saved, and nothing secret: your sign-in is your own, kept in your system keychain by `nextly login`, and never in the project.
+
+A name is lowercase letters, digits and dashes, such as `live` or `staging`. A name already saved is refused; remove it first to point it somewhere else.
+
+## Saving the environment you expect
+
+`--env` saves the environment you expect the site to be in: `local`, `staging` or `production`.
+
+```bash
+nextly sites add staging https://staging.example.com --env staging
+```
+
+It is your expectation only. A run on the site names the environment the site itself says it is in, and if that differs from the saved one, it prints both and how to update the saved entry:
+
+```text
+● PRODUCTION staging.example.com · as Sara Malik
+  The site says it is production; nextly.sites.json saves "staging" as staging. The site's own environment is the one used.
+  To save what the site says: nextly sites remove staging && nextly sites add staging https://staging.example.com --env production
+```
+
+The saved environment never stands in for the site's own: a site that doesn't say which environment it is in shows none.
+
+A project has one production. Saving a second site as `production` is refused with `SITE_PRODUCTION_TAKEN`, naming the one already saved.
+
+`--dry-run` says what `sites add` would do and calls no site.
+
+## The file
+
+```json title="nextly.sites.json"
+{
+  "sites": {
+    "live": {
+      "url": "https://example.com",
+      "issuer": "https://example.com",
+      "env": "production"
+    }
+  }
+}
+```
+
+A site a teammate saved appears for you once you pull their change. Each person still signs in for themselves.
+
+When the command line writes the file, it keeps any key it doesn't know, so a teammate on an older or a newer version of Nextly doesn't drop a field yours wrote, or the other way round.
+
+## Listing and removing
+
+```bash
+nextly sites list
+nextly sites remove staging
+```
+
+`sites list` prints each saved site's name, address and the environment it was saved as (`saved as staging`); with `--json`, one document with each site's name, address, issuer and saved `env` (null where none was saved). It reads only the file and reaches no site, so it doesn't show a site's own environment or version: a run on the site, or `nextly whoami --site <name>`, does. `sites remove` removes a site from the file. It does not sign you out of the site: `nextly logout <url>` does that.
+
+## Running a command on a saved site
+
+Name a saved site with `--site`, and a command runs on it, through its command door, as you:
+
+```bash
+nextly posts list --site live
+```
+
+```text
+● PRODUCTION example.com · as Sara Malik
+```
+
+That line goes to standard error before anything is sent, so `--json` output stays one document. It names the environment the site says it is in: local in blue, staging in amber, production in red. While the site is held, `HELD` follows the environment, in red. With colour off (`NO_COLOR`, `--no-color`, or output that isn't a terminal), the words are the same. A site on an older version of Nextly doesn't say its environment, and the line names none: `● LIVE example.com · as Sara Malik`. With an agent pass, the line names the agent and the person it acts for: `● PRODUCTION example.com · an agent, for Sara Malik`.
+
+Under `--json`, the document carries the same two facts as `environment` (`"local"`, `"staging"` or `"production"`) and `held` (`true` or `false`), each `null` where the site doesn't say.
+
+A command run on this machine names its database first. Once connected, it names the environment the database is stamped with, `● LOCAL · this database's environment stamp`, with `HELD` where a site started with the same settings would be held. Whether a database on this machine is held can depend on whether the site runs under `next dev` or `next start`, which a command can't know: then the line leaves `HELD` out and the document's `held` is `null`. A database with no stamp yet gets no such line.
+
+`NEXTLY_SITE=live` in the process environment does the same for every command run where it is set, as a CI job might. It is never read from an environment file: a `NEXTLY_SITE` in `.env` names no site, so a project's files can't point your commands at a live site. Without either, every command works on the local project. There is no remembered "current" site.
+
+Before it sends the command, the command line:
+
+- reads the site's discovery document. While the site's AI access is Off it stops with "AI access is off on example.com: an owner turns it on in Settings › AI › Access". It never falls back to a database, even with a live `DATABASE_URL` set;
+- checks that the site's command door offers the command. One it doesn't is refused before anything is sent, with "needs Nextly 0.0.2-alpha.90 or later on example.com": upgrade Nextly on the site, or install the plugin that adds the command;
+- finds your sign-in to the site, renewing it when it is due. Without one, it stops and names `nextly login live`. A sign-in is sent only to the address it was made at: a saved site whose address and issuer name different places is refused, and nothing is sent to either.
+- uses your own sign-in only when you run the command at a terminal and no coding agent is running it. When an agent runs it (Claude Code, Cursor, Codex and others are recognised from their environment), or no terminal is attached, it asks the site for an agent pass made from your sign-in and sends only that pass. The pass lasts 4 hours and is named for the agent, or "an agent". It is kept beside your sign-in, so that agent's next commands use the same pass and count as one agent session on the site. A pass the site has revoked is replaced once. While the site's AI access is Off, no pass is issued and the command stops with the site's message.
+
+### When a run waits for approval
+
+Some runs on a live site wait for a person's yes on the site's approval page before anything changes. Such a run is held as an approval request, and the command line says so:
+
+```text
+Waiting for approval: Publish 3 posts, delete 1 post
+Approve or refuse it at https://example.com/admin/approvals/0193b1f4-…
+Request 0193b1f4-…, open until 2026-12-18T10:00:00.000Z.
+```
+
+Nothing a terminal can send approves it: no answer, flag or command. The request waits one hour.
+
+- **In your own terminal**, the command line also draws the page's address as a QR code, to open it on your phone, and opens the page in your browser. Then it waits. Once the request is decided it ends as the request did: 0 when it ran, 1 when its run failed, and 2 when it never ran (refused, withdrawn, expired, or out of date because what it would change changed meanwhile). Press Ctrl-C to stop waiting: the request stays open, and the command ends with 5.
+- **Anywhere else** (output that isn't a terminal, `--json` or `NEXTLY_OUTPUT=json`, `--no-wait`, CI, an agent pass, or a coding agent's run, even in a terminal) it prints the summary and the link and ends at once with 5, for you or the agent to follow. An agent is never kept waiting on a person. Under `--json` the document's `approval` carries the request's `id`, `link`, `expiresAt`, `state` and `summary`.
+
+Only an address on the site's own origin is opened or drawn. A link to anywhere else is printed and nothing more.
+
+### When a run asks first
+
+A change you run on a live site from your own terminal asks before it is sent. The command line asks the site for the run's plan with a dry run, prints it, then asks:
+
+```text
+Plan 0193b1f4-… · level change
+  - Publish post 128
+Run this on example.com? [y/N]
+```
+
+Only `y` or `yes` runs it. Enter, `n` and the end of input are all no: nothing is sent to run, and the command ends with 2 (`SITE_RUN_DECLINED`). Ctrl-C stops the command instead, as it stops any other: nothing is sent to run, and it ends with 130. Where the site can't answer the dry run, the command line says so in one line and asks on a summary of the command and its input instead, with any value that looks like a password, token or key shown as `[redacted]`.
+
+A run that removes content or media asks you to type the site's saved name instead of y/N:
+
+```text
+This removes content or media on example.com. Type the site's name, live, to run it:
+```
+
+Anything but the name exactly is no.
+
+Only a change asks. A read or a draft asks nothing, and a critical run waits for approval on the site, as above. Nothing is asked of an agent, with an agent pass or as a coding agent, whose runs the site's own rules decide. A run with no terminal on standard input is an agent's: it goes out on an agent pass, never on your own sign-in.
+
+Where your own run can't be asked (output that isn't a terminal, CI, or `--non-interactive`), it is never sent unasked: give `--yes` to answer the y/N question, or the command ends with 2 (`SITE_RUN_CONFIRMATION_REQUIRED`). A run that removes content or media needs you at the terminal, since `--yes` never answers the typed name. This includes `--json` with its output piped (`nextly … --site live --json | jq`): standard output isn't a terminal, so give `--yes`.
+
+Under `--json` the question goes to standard error, and the document's `declined` is `true` when you answered no, so a script can tell a declined run from one that failed. After Ctrl-C it is `false`, with exit code 130.
+
+`--yes` answers the y/N question without asking. It never types the name for a run that removes content or media (exit 1), and an agent's `--yes` answers nothing on a live site (exit 2): both end with `YES_NOT_ACCEPTED` and send nothing to run. Commands that can't change anything on a site don't take `--yes`, and a run with no site refuses it (exit 2, `INPUT_REFUSED`): only a live site's run asks.
+
+A command that runs only on this machine is refused with `--site`, or with `NEXTLY_SITE` set. Commands that change only files in the project, such as `nextly sites add`, ignore `NEXTLY_SITE`.
+
+`nextly whoami --site live` names who you are signed in to the site as:
+
+```text
+PRODUCTION example.com · as Sara Malik
+```
+
+`nextly login` and `nextly logout` take a saved name too: `nextly login live`.
+
+## The discovery document
+
+Each site publishes a discovery document at `GET /admin/api/command/discovery`, beside its command door. It names:
+
+- the site's Nextly version;
+- the command protocol versions it serves (`protocol.current` and `protocol.served`);
+- how a command line signs in to it: its sign-in issuer, and whether phone sign-in is allowed;
+- each operation its command door offers, with its risk level and whether it runs in the background;
+- its limits: the largest request the door takes, and how files move through it.
+
+It holds nothing about any person and needs no token. Like the command door, it answers 404 while the site's AI access is Off.
+
+`GET /admin/api/command/caller`, with a sign-in's token, names who the door takes the token to be: the person, the kind of credential, and for an agent pass the agent's name. It also names the site's `environment`, whether it is `held`, and its `schemaVersion`, the newest migration its database's schema version names, as `nextly migrate status` reports it. The command line reads it for the line above. The discovery document carries none of these: they go only to a signed-in caller.
+
+## Protocol versions
+
+Every call the command line makes to a site's command door names the protocol version it speaks, in the `Nextly-Protocol-Version` header. A site serves its current version and the one before it, so a command line one version ahead of or behind the site keeps working while either is upgraded. A call naming any other version, or none, is refused with `400 PROTOCOL_VERSION_UNSUPPORTED`, which names the versions the site serves and whether to upgrade the command line or the site.

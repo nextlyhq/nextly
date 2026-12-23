@@ -5,7 +5,6 @@ import { Alert, AlertDescription, Button, Input } from "@nextlyhq/ui";
 import type { JSX } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FormProvider, useForm } from "react-hook-form";
-import { z } from "zod";
 
 import {
   OFFER_RETRY_AFTER_MS,
@@ -39,6 +38,7 @@ import { apiErrorMessage, type ApiError } from "@admin/lib/api/parseApiError";
 import type { ActionResponse } from "@admin/lib/api/response-types";
 import { landingAfterSignIn } from "@admin/lib/auth/return-address";
 import { rememberSignedInHere } from "@admin/lib/device-memory/device-memory";
+import { emailCheck, z } from "@admin/lib/forms/form-zod";
 
 import {
   AuthUiExtras,
@@ -52,13 +52,17 @@ import { useChallengeFlow } from "./use-resume-login";
 const formSchema = z.object({
   email: z
     .string()
-    .min(1, "Email is required")
-    .email("Please enter a valid email address")
-    .trim(),
+    .check(
+      z.minLength(1, "Email is required"),
+      emailCheck("Please enter a valid email address"),
+      z.trim()
+    ),
   password: z
     .string()
-    .min(1, "Password is required")
-    .min(8, "Password must be at least 8 characters"),
+    .check(
+      z.minLength(1, "Password is required"),
+      z.minLength(8, "Password must be at least 8 characters")
+    ),
 });
 
 /**
@@ -202,7 +206,9 @@ function SignUpOffer(): JSX.Element | null {
         Don&apos;t have an account?{" "}
         <Link
           href={ROUTES.REGISTER}
-          className="text-primary cursor-pointer font-medium transition-colors"
+          // In the text colour, underlined: a brand's primary is a fill and
+          // can fall under AA as small text.
+          className="text-foreground underline underline-offset-2 cursor-pointer font-medium transition-colors"
         >
           Sign up
         </Link>
@@ -585,7 +591,7 @@ export function Login(): JSX.Element {
                 // is still taken, and the sign-in sent once it can be. It
                 // reads as unavailable meanwhile, to the eye and to a reader.
                 aria-disabled={wait.unavailable}
-                className="w-full h-11 rounded-md shadow-none bg-primary text-primary-foreground hover:bg-primary/90 active:scale-[0.98] transition-all duration-100 mt-2 aria-disabled:opacity-50"
+                className="w-full h-11 rounded-md shadow-none active:scale-[0.98] transition-all duration-100 mt-2 aria-disabled:opacity-50"
               >
                 {isLoading ? (
                   <Loader2 className="h-4 w-4 animate-spin" />

@@ -52,7 +52,7 @@ describe("which hrefs may become links", () => {
   });
 
   it("decodes a reference no code point can hold the way a browser does, rather than throwing", () => {
-    // 🔴 The library decodes `&#1114112;` by throwing a RangeError. Judged
+    // 🔴 Lexical before 0.53 decoded `&#1114112;` by throwing a RangeError. Judged
     // here by the same rule the whole card is decoded with -- HTML's, which
     // yields U+FFFD -- the destination is a string like any other, and the
     // link is a link to it.
@@ -79,10 +79,10 @@ describe("which hrefs may become links", () => {
   });
 
   it("decodes an ESCAPED reference no code point can hold, too", () => {
-    // 🔴 The library drops a backslash before punctuation before it decodes
-    // references, and `#` and `;` are punctuation -- so these reach its
-    // decoder as `&#1114112;` and threw there, past a decode that matched
-    // only the unescaped spelling.
+    // 🔴 Lexical before 0.53 dropped a backslash before punctuation before it
+    // decoded references, and `#` and `;` are punctuation -- so these reached
+    // its decoder as `&#1114112;` and threw there, past a decode that matched
+    // only the unescaped spelling. They still decode as the reference.
     expect(representableMarkdown("&\\#1114112;")).toBe("\uFFFD");
     expect(representableMarkdown("&#1114112\\;")).toBe("\uFFFD");
     expect(representableMarkdown("\\&\\#1114112\\;")).toBe("\uFFFD");

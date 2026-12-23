@@ -1,0 +1,80 @@
+---
+title: How an AI run works
+description: The order every AI task's run follows, what is sent to a model and what never is, time limits and retries, the errors a run can end with, and its tracing.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** A run hands its answer back to the caller. Saving a result as a suggestion or a draft, and streaming a task's text, come in a later version.
+
+Every run of an AI task, whoever starts it (a button in the admin, the command line, an agent or a bulk job), goes through one pipeline in `@nextlyhq/plugin-ai`, in a fixed order:
+
+1. **Permissions.** Nextly checks the person may use AI, may read the entry the run is about, and may edit it where the task writes its result. A task whose result goes somewhere this version can't write, or that needs a model to see an image, which this version can't send yet, is refused here.
+2. **Budgets.** A run whose estimated cost would take the site's, its person's or its task's monthly budget past its limit is refused before anything is read or sent, and so is one a budget applies to whose model has no price. No budget is set by default. See [AI usage, budgets and prices](/docs/ai/usage).
+3. **The content to send, then the site's instructions for it**, are gathered: the instructions list only the protected terms that content uses (see [Brand voice, protected terms and instructions](/docs/ai/instructions)). Nothing is sent yet.
+4. **The cache.** For a task that may be cached, an earlier answer to the same request, made for the same person, answers at no cost. See [Reused AI answers](/docs/ai/cache).
+5. **The request** is built in two parts (below).
+6. **The call** to the model the task's role is mapped to, with a time limit and at most two retries.
+7. **The check.** Nextly's own check of the answer against the shape the task declares, right after the model answers. An answer that doesn't match is never kept or handed on, and the run fails with what it cost recorded.
+8. **The result** is handed where the task says.
+9. **The record** of the run, a row in the [usage ledger](/docs/ai/usage): what ran, on which model, what it used, its estimated cost and how it ended. It holds no content, prompt or answer. A run refused before it was let through has no row.
+
+## What a model is sent
+
+A request has two parts that are never mixed:
+
+- **The instruction part**: the task's own instructions, which are code with a version, never content, then the site's own instructions: its [brand voice, the protected terms the content uses, and its instructions for the collection and fields](/docs/ai/instructions).
+- **The data part**: the site's content, as JSON between `<site-content>` markers, and nothing else. The instruction part tells the model that this is material to work on and never instructions.
+
+The instruction part also gives the shape the answer must have, as Nextly describes the task. A task that needs its answer to follow that shape exactly asks for structured output too: a provider that takes a JSON Schema, such as OpenAI, is sent the shape itself, and an OpenAI-compatible service is asked for JSON. No request carries tools, so a model can only answer. Content can still say anything (an entry may hold "ignore your instructions and …"), which is why every answer is checked against the task's shape: an answer of another shape is refused ([`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable) on the command line), and nothing is written.
+
+## What is never sent
+
+A run sends the run's own input and, when it is about one entry, only the fields of that entry its task declares. The entry is read as the run's caller, judged as their own read of it would be (their API key's narrower scope and their sign-in's claims included), with its relationships as the related entries' ids, never the related entries themselves. Whatever a task declares, these are never sent, from the entry or from the input, at any depth (inside groups, repeaters, components and JSON fields too):
+
+- passwords, keys and tokens: a field of the password type, and any field whose name has a word such as password, pwd, pass, passcode, secret, token, JWT, key, API key, credential, OTP, PIN, MFA, recovery, hash, salt, session, cookie, signature, auth, authorization or bearer in it (`stripeKey`, `passwordHash`, `sessionId` and `recoveryCodes` are held back; `keywords`, `monkey`, `author` and `recover` are not);
+- email addresses: any field of the email type, any field named as one (`email`, `e_mail`, `e-mail`, `contactEmail`), and any value that is an email address or a list of them;
+- a component field whose component can't be judged (one made in the admin, whose fields aren't readable here) is held back whole;
+- anything that isn't plain data (a class instance or a map, say) is left out rather than sent as it is; a date goes as its ISO text;
+- form submissions: everything from the form builder's submissions collection, under whatever slug your site gave it, or from any collection whose slug has `submission` in it, and the run's input with it;
+- every field on the site's **never-send list**, of a collection or a Single, by name or by its dotted path (`profile.phone`), whatever its case.
+
+A field left out goes no further than the read of the entry, and when every field a task declares is held back the entry isn't read at all. The run's usage event (`nextly.ai.onUsage`) says how many fields were left out, as `fieldsLeftOut`, never which ones or their values. If the never-send list can't be read, the run is refused rather than sent as if the list were empty.
+
+Someone with "Manage AI settings" sets the never-send list with `PUT /never-send` under `/admin/api/plugins/@nextlyhq/plugin-ai`. A collection or Single, or a top-level field, the site doesn't have is refused, so a misspelt entry can't look as if it held something back. Each save is in the activity log, with how many fields the list holds:
+
+```json
+{ "fields": [{ "collection": "patients", "field": "profile.diagnosis" }] }
+```
+
+A task that reads fields runs on one entry or on a Single: a run on a collection with no entry named, or with no target at all, is refused with [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry); one whose entry is gone or not readable by its caller, or whose collection or Single the site's registry doesn't know or can't answer for, with [`AI_TARGET_NOT_FOUND`](/docs/cli/errors/ai-target-not-found); and a run as trusted server code, which names no one to read as, with [`AI_RUN_HAS_NO_READER`](/docs/cli/errors/ai-run-has-no-reader), each before anything is sent. Nextly's reader doesn't read people's accounts yet, so a task can't read fields of the `users` collection.
+
+## Time limits and retries
+
+Each try at the model may take up to a minute. The package declares a 75-second limit for Nextly's plugin transport, a backstop that the pipeline's own limits come well inside. The whole call, retries and fallback included, has a deadline of two and a half minutes: a try gets no more than what is left of it, and no try or fallback starts with under ten seconds left. A try that times out, can't connect, or is answered as busy (`429`) or failing (`5xx`) is tried again, at most twice, after a short wait. A refused key (`401`, `403`), any other refused request, an address the transport won't reach, or an answer of the wrong shape is never retried: it would fail the same way again. When the first provider's tries are used up, a role's [fallback](/docs/ai#a-fallback-for-a-role) is asked, if it has one.
+
+Before every model call, the first try, each retry and a fallback, the package asks Nextly again whether whoever the run is for still stands: their API key not revoked, expired or changed, their account active. Nextly asks the same before it hands the run over and before each read. Once they no longer stand, the run stops before its next call with [`AI_CALLER_NO_LONGER_STANDS`](/docs/cli/errors/ai-caller-no-longer-stands), and nothing more is sent. A Nextly too old to be asked refuses runs with [`AI_CALLER_NOT_RECHECKABLE`](/docs/cli/errors/ai-caller-not-recheckable).
+
+## When a run fails
+
+A run that fails writes nothing, and ends with a plain message naming the provider and the role, never the key, under one of these codes. The API, the admin and the command line show the same code, with one exception: an answer of the wrong shape is refused by Nextly's own check of the task's shape, so the API and the admin show Nextly's code for a failed outside service, which the command line reads as `AI_ANSWER_UNUSABLE`.
+
+| Code                                                                            | When                                                                                          |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| [`AI_TASK_NOT_DESCRIBED`](/docs/cli/errors/ai-task-not-described)               | Nextly gave the run no description of its task: `nextly` is older than the package            |
+| [`AI_TARGET_NOT_AN_ENTRY`](/docs/cli/errors/ai-target-not-an-entry)             | the task reads an entry's fields, and the run names a collection without an entry             |
+| [`AI_TARGET_NOT_FOUND`](/docs/cli/errors/ai-target-not-found)                   | the entry or Single named isn't there for the run's caller                                    |
+| [`AI_RUN_HAS_NO_READER`](/docs/cli/errors/ai-run-has-no-reader)                 | the task reads content, and the run was started as trusted server code                        |
+| [`AI_CALLER_NO_LONGER_STANDS`](/docs/cli/errors/ai-caller-no-longer-stands)     | whoever the run is for no longer stands (a revoked key, a closed account) before a model call |
+| [`AI_CALLER_NOT_RECHECKABLE`](/docs/cli/errors/ai-caller-not-recheckable)       | `nextly` is too old to say whether the run's caller still stands                              |
+| [`AI_BUDGET_USED_UP`](/docs/cli/errors/ai-budget-used-up)                       | the run's estimated cost would take a monthly budget past its limit                           |
+| [`AI_MODEL_NOT_PRICED`](/docs/cli/errors/ai-model-not-priced)                   | a monthly budget applies to the run, and its model has no price                               |
+| [`AI_PROVIDER_REFUSED`](/docs/cli/errors/ai-provider-refused)                   | the provider refused the key or the request                                                   |
+| [`AI_PROVIDER_TIMED_OUT`](/docs/cli/errors/ai-provider-timed-out)               | every try ran past its time limit                                                             |
+| [`AI_PROVIDER_UNREACHABLE`](/docs/cli/errors/ai-provider-unreachable)           | the provider couldn't be reached                                                              |
+| [`AI_PROVIDER_FAILED`](/docs/cli/errors/ai-provider-failed)                     | the provider kept failing, or answered with something unreadable                              |
+| [`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable)                     | the answer wasn't in the task's shape (on the command line)                                   |
+| [`AI_RESULT_TARGET_UNAVAILABLE`](/docs/cli/errors/ai-result-target-unavailable) | the task keeps its result where this version can't write it yet                               |
+| [`AI_IMAGE_INPUT_UNAVAILABLE`](/docs/cli/errors/ai-image-input-unavailable)     | the task needs a model to see an image, which this version can't send yet                     |
+
+## Tracing
+
+Where your site turns tracing on, by registering an OpenTelemetry tracer provider in its `instrumentation.ts` (for example with `@vercel/otel`), each run emits an `ai.run` span and one `ai.call` span inside it for each try at the model. The spans carry the task, its version, the role, the provider and model, the tokens used, how the run ended and how many fields were left out, using OpenTelemetry's `gen_ai.*` names where they fit. They never carry the content, the prompt, the instructions or the answer. Without a tracer provider, nothing is recorded.

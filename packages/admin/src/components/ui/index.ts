@@ -2,7 +2,8 @@
  * UI Components Barrel Export
  *
  * Moved components are re-exported from @nextlyhq/ui.
- * Staying components (form, link, table/DataTable) are local.
+ * Staying components (link, table/DataTable, toaster) are local; the form
+ * components are imported from their own modules.
  */
 
 // ─── Re-exported from @nextlyhq/ui ────────────────────────────
@@ -159,6 +160,8 @@ export {
 } from "@nextlyhq/ui";
 
 // ─── Local (staying in admin) ──────────────────────────────────
-export * from "./form";
-export * from "./form-label-with-tooltip";
+// The form components are not re-exported here: they bring react-hook-form,
+// and a barrel that re-exports them makes every route importing anything from
+// it load that library too. A form imports them from `./form` and
+// `./form-label-with-tooltip` directly.
 export { Toaster, toast } from "./toaster";

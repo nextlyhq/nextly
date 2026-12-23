@@ -18,7 +18,7 @@
  *
  * @module blocks/form-parts
  */
-import type { BlockPart } from "@nextlyhq/blocks-engine";
+import { blockPartClassName, type BlockPart } from "@nextlyhq/blocks-engine";
 
 import { BUTTON_BASE_STYLES } from "./button";
 
@@ -158,6 +158,81 @@ export const FORM_PARTS: Readonly<Record<string, BlockPart>> = {
       },
     },
   },
+  /**
+   * A choice's words where it has a description: its label, with the
+   * description on its own line under it. A choice with none draws its label
+   * alone, with no part of its own.
+   */
+  "choice-label": {
+    baseStyles: {
+      base: {
+        base: {
+          display: "flex",
+          flexDirection: "column",
+          gap: "0.125rem",
+        },
+      },
+    },
+  },
+  /** The second line under a choice's label, quieter than the label. */
+  "choice-description": { baseStyles: { base: { base: { ...QUIET } } } },
+  /**
+   * A choice drawn with a picture: a card, its control in sight at its
+   * start and its picture, label and description beside it, the whole card
+   * the target. Its border clears 3:1 as a field's does; a chosen card and a
+   * focused one are marked by the choice rules (`FORM_CHOICE_CSS`).
+   */
+  "choice-card": {
+    baseStyles: {
+      base: {
+        base: {
+          display: "flex",
+          alignItems: "flex-start",
+          gap: "0.75rem",
+          boxSizing: "border-box",
+          minHeight: "2.75rem",
+          padding: {
+            blockStart: "0.75rem",
+            blockEnd: "0.75rem",
+            inlineStart: "0.75rem",
+            inlineEnd: "0.75rem",
+          },
+          backgroundColor: { $token: "color.background" },
+          color: { $token: "color.text" },
+          borderRadius: "8px",
+          border: outline("color.border-strong"),
+          fontSize: "1rem",
+        },
+      },
+    },
+  },
+  /**
+   * A choice's image or icon, above its label: an icon at twice the text's
+   * size, an image at the card's width.
+   */
+  "choice-picture": {
+    baseStyles: {
+      base: {
+        base: {
+          display: "block",
+          fontSize: "2rem",
+          lineHeight: "0",
+          margin: { blockEnd: "0.5rem" },
+        },
+      },
+    },
+  },
+  /** The "Other" choice and its box under it, close together. */
+  "choice-other": {
+    baseStyles: {
+      base: {
+        base: {
+          display: "grid",
+          gap: "0.375rem",
+        },
+      },
+    },
+  },
   /** The box of a checkbox or a radio, large enough to see and press. */
   tick: {
     baseStyles: {
@@ -220,9 +295,10 @@ export const FORM_PARTS: Readonly<Record<string, BlockPart>> = {
   /**
    * The submit, wearing `core/button`'s own appearance: the WHOLE envelope,
    * so a hover or a breakpoint the button grows reaches the form's submit
-   * too. Sized to its words rather than to the grid's column, and at least
-   * 44px tall. (`justify-self: start` would say the first, and is a grid
-   * item property the button's own styles do not need.)
+   * too. Sized to its words rather than to the grid's column, never wider
+   * than the form, and at least 44px tall. (`justify-self: start` would say
+   * the first, and is a grid item property the button's own styles do not
+   * need.) One long word wraps inside it (`FORM_WORDS_CSS`).
    */
   submit: {
     baseStyles: {
@@ -232,6 +308,7 @@ export const FORM_PARTS: Readonly<Record<string, BlockPart>> = {
         base: {
           ...BUTTON_BASE_STYLES.base.base,
           width: "fit-content",
+          maxWidth: "100%",
           minHeight: "2.75rem",
         },
       },
@@ -250,3 +327,27 @@ export const FORM_PARTS: Readonly<Record<string, BlockPart>> = {
    */
   trap: { baseStyles: { base: { base: { ...OFF_SCREEN } } } },
 };
+
+/**
+ * Where an author's words on the form may break inside a word: each field
+ * (its label or legend, its choices, its help), the button and the message
+ * a send comes back to. One long unbroken word (a long compound, an address
+ * typed as a label, an 80-letter test) otherwise runs past the form's edge
+ * on a phone. `anywhere` rather than `break-word`, because only `anywhere`
+ * counts those breaks in the element's smallest width, which is what lets
+ * the button, sized to its words, shrink to the form and wrap.
+ *
+ * Outside the parts' own styles because the style catalog carries no
+ * `overflow-wrap`, and an author never needs to change it. Each selector is
+ * in `:where()`, so it weighs nothing against any style a site sets.
+ * Hoisted once per page by the block's render.
+ */
+export const FORM_WORDS_CSS: string = ["field", "submit", "message"]
+  .map(
+    part =>
+      `:where(.${blockPartClassName("core/form", part)}){overflow-wrap:anywhere}`
+  )
+  .join("");
+
+/** The key the words rule is hoisted under, once per page. */
+export const FORM_WORDS_STYLE_KEY = "nx-form-words";

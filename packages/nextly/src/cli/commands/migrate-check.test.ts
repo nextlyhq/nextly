@@ -9,10 +9,10 @@
 //
 // Drives all five outcomes:
 //   - clean state -> exit 0, success log
-//   - CHECKSUM_MISMATCH -> exit 1
-//   - MISSING_SNAPSHOT -> exit 1
-//   - MISSING_MIGRATION -> exit 1
-//   - SCHEMA_DRIFT -> exit 1
+//   - CHECKSUM_MISMATCH -> exit 2
+//   - MISSING_SNAPSHOT -> exit 2
+//   - MISSING_MIGRATION -> exit 2
+//   - SCHEMA_DRIFT -> exit 2
 //
 // Plus assertion that the runChecks helper does NOT call createAdapter
 // (verified at the top of this file via the absence of any adapter
@@ -24,10 +24,23 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { planCompanionTypeChange } from "../../domains/i18n/migration/plan-companion-type-change";
+import { prepareCompanionMigrationFile } from "../../domains/i18n/migration/write-migration-file";
+import { blankLineHeader } from "../../domains/schema/migrate/history-line";
 import { settingsOf } from "../../domains/schema/migrate-create/entity-settings";
-import type { MinimalConfigField } from "../../domains/schema/migrate-create/generate";
+import {
+  formatBlankFile,
+  formatMigrationFile,
+} from "../../domains/schema/migrate-create/format-file";
+import {
+  buildDesiredSnapshotFromConfig,
+  type MinimalConfigField,
+} from "../../domains/schema/migrate-create/generate";
 import { writeSnapshot } from "../../domains/schema/migrate-create/snapshot-io";
+import { unwrittenOver } from "../../domains/schema/pending/__tests__/helpers/unwritten-over";
 import type { NextlySchemaSnapshot } from "../../domains/schema/pipeline/diff/types";
+
+import type { UnwrittenChanges } from "../../domains/schema/migrate/unwritten-changes";
 
 import { runChecks } from "./migrate-check";
 
@@ -48,20 +61,43 @@ function makeLogger() {
   };
 }
 
-const POSTS_TABLE = {
-  name: "dc_posts",
-  columns: [
-    { name: "id", type: "text", nullable: false },
-    { name: "created_at", type: "timestamp", nullable: true },
-    { name: "description", type: "text", nullable: false },
-    { name: "slug", type: "text", nullable: false },
-    { name: "title", type: "text", nullable: false },
-    { name: "updated_at", type: "timestamp", nullable: true },
-  ],
+/** `posts` as a configuration declares it. */
+const POSTS_ENTITY = {
+  slug: "posts",
+  tableName: "dc_posts",
+  fields: [{ name: "headline", type: "text" }],
 };
 
-const POSTS_DESIRED: NextlySchemaSnapshot = { tables: [POSTS_TABLE] };
+/** The tables `entities` make, as `migrate:create` records them. */
+const tablesOf = (
+  entities: Parameters<typeof buildDesiredSnapshotFromConfig>[0]
+): NextlySchemaSnapshot =>
+  buildDesiredSnapshotFromConfig(entities, [], [], "postgresql");
+
+const POSTS_DESIRED = tablesOf([POSTS_ENTITY]);
+
+/**
+ * The changes not yet in a migration as the comparison answers them (`unwrittenChangesOf`),
+ * naming `tables` as added: what the check reports, the comparison itself being
+ * `migrate:create`'s plan, tested on its own (`pending-changes.test.ts`).
+ */
+const driftOf =
+  (tables: NextlySchemaSnapshot["tables"], noSnapshot = false) =>
+  (): Promise<UnwrittenChanges> =>
+    Promise.resolve({
+      tables: tables.map(table => ({ type: "add_table" as const, table })),
+      beside: [],
+      settings: [],
+      permissions: [],
+      noSnapshot,
+    });
 const EMPTY_DESIRED: NextlySchemaSnapshot = { tables: [] };
+
+/**
+ * A comparison that names nothing, for the statement cases over a hand-written table no
+ * configuration declares, which a real one would name as dropped.
+ */
+const NOTHING_PENDING = driftOf([]);
 
 describe("runChecks (F11 PR 4)", () => {
   let migrationsDir: string;
@@ -103,62 +139,11 @@ describe("runChecks (F11 PR 4)", () => {
 
       const logger = makeLogger();
       await runChecks({
-        migrationsDir,
-        desiredSnapshot: POSTS_DESIRED,
-        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
-      });
-
-      expect(exitSpy).not.toHaveBeenCalled();
-      expect(logger.success).toHaveBeenCalledWith(
-        expect.stringContaining("migrate:check OK")
-      );
-    });
-
-    it("exits 0 when the config carries the per-document columns a snapshot from before them lacks", async () => {
-      // A site's latest snapshot predates the version counter and the last
-      // changer, while the config now declares them on every content table.
-      // `nextly migrate` adds them itself, so this is no schema drift.
-      const sqlContent = "-- placeholder";
-      await writeFile(
-        join(migrationsDir, "20260101_120000_001_initial.sql"),
-        sqlContent,
-        "utf-8"
-      );
-      await writeSnapshot(
-        join(migrationsDir, "meta"),
-        "20260101_120000_001_initial",
-        POSTS_DESIRED,
-        sqlContent
-      );
-      const withDocumentColumns: NextlySchemaSnapshot = {
-        tables: [
-          {
-            ...POSTS_TABLE,
-            columns: [
-              ...POSTS_TABLE.columns,
-              {
-                name: "_revision",
-                type: "int4",
-                nullable: false,
-                default: "1",
-              },
-              { name: "_changed_by_kind", type: "varchar", nullable: true },
-              { name: "_changed_by_id", type: "text", nullable: true },
-              {
-                name: "_changed_by_principal_kind",
-                type: "varchar",
-                nullable: true,
-              },
-              { name: "_changed_at", type: "timestamp", nullable: true },
-            ],
-          },
-        ],
-      };
-
-      const logger = makeLogger();
-      await runChecks({
-        migrationsDir,
-        desiredSnapshot: withDocumentColumns,
+        migrationsDir, // Compared for real: `migrate:create`'s own plan against the folder's snapshot.
+        unwritten: unwrittenOver({
+          migrationsDir,
+          collections: [POSTS_ENTITY],
+        }),
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
@@ -172,7 +157,7 @@ describe("runChecks (F11 PR 4)", () => {
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: EMPTY_DESIRED,
+        unwritten: unwrittenOver({ migrationsDir }),
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
       expect(exitSpy).not.toHaveBeenCalled();
@@ -195,17 +180,16 @@ describe("runChecks (F11 PR 4)", () => {
       await writeSnapshot(join(migrationsDir, "meta"), name, snapshot, content);
     }
 
-    // The dialect and desired schema default to PostgreSQL with no tables; a
-    // SQLite rebuild test passes its own, the desired one matching the latest
-    // snapshot so no drift is reported.
+    // The dialect defaults to PostgreSQL; a test of another dialect's statements passes its own.
+    // Compared for real, with nothing declared, unless a case's table is one no configuration makes.
     const run = async (
-      dialect: "postgresql" | "sqlite" = "postgresql",
-      desiredSnapshot: NextlySchemaSnapshot = EMPTY_DESIRED
+      dialect: "postgresql" | "mysql" | "sqlite" = "postgresql",
+      unwritten = unwrittenOver({ migrationsDir, dialect })
     ) => {
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot,
+        unwritten,
         dialect,
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
@@ -259,7 +243,7 @@ describe("runChecks (F11 PR 4)", () => {
         rebuildNotes(["id", "title"]),
         notesWith("id", "title")
       );
-      const logger = await run("sqlite", notesWith("id", "title"));
+      const logger = await run("sqlite", NOTHING_PENDING);
       expect(logger.warn).toHaveBeenCalledWith(
         expect.stringMatching(
           /DESTRUCTIVE: 20260101_120000_002_drop_body\.sql \(UP\) deletes data: column notes\.body\. nextly migrate runs it only with --accept-data-loss/
@@ -268,6 +252,50 @@ describe("runChecks (F11 PR 4)", () => {
       expect(exitSpy).not.toHaveBeenCalled();
     });
 
+    // A dialect's variant leaves the schema its group's snapshot records
+    // (`meta/<base>.snapshot.json`): the file after it is judged against that.
+    it("names the column a SQLite rebuild leaves out after a migration written with a SQLite variant", async () => {
+      await createNotes();
+      await writeFile(
+        join(migrationsDir, "20260101_120000_001_notes.sqlite.sql"),
+        '-- UP\nCREATE TABLE "notes" ("id" integer PRIMARY KEY NOT NULL, "title" text, "body" text);\n\n-- DOWN\n',
+        "utf-8"
+      );
+      await writeGenerated(
+        "20260101_120000_002_drop_body",
+        rebuildNotes(["id", "title"]),
+        notesWith("id", "title")
+      );
+      const logger = await run("sqlite", NOTHING_PENDING);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringMatching(
+          /DESTRUCTIVE: 20260101_120000_002_drop_body\.sql \(UP\) deletes data: column notes\.body\./
+        )
+      );
+    });
+
+    it.each(["postgresql", "mysql", "sqlite"] as const)(
+      "judges the file after a %s variant by its group's snapshot: a column it adds and drops again deletes nothing",
+      async dialect => {
+        await createNotes();
+        await writeFile(
+          join(migrationsDir, `20260101_120000_001_notes.${dialect}.sql`),
+          "-- UP\nCREATE TABLE notes (id integer PRIMARY KEY NOT NULL, title text, body text);\n\n-- DOWN\n",
+          "utf-8"
+        );
+        await writeGenerated(
+          "20260101_120000_002_scratch",
+          "-- UP\nALTER TABLE notes ADD COLUMN scratch text;\nALTER TABLE notes DROP COLUMN scratch;\n\n-- DOWN\n",
+          notesWith("id", "title", "body")
+        );
+        const logger = await run(dialect, NOTHING_PENDING);
+        expect(logger.warn).not.toHaveBeenCalledWith(
+          expect.stringContaining("DESTRUCTIVE")
+        );
+        expect(exitSpy).not.toHaveBeenCalled();
+      }
+    );
+
     it("reports nothing for a SQLite rebuild that carries every column", async () => {
       await createNotes();
       await writeGenerated(
@@ -275,7 +303,7 @@ describe("runChecks (F11 PR 4)", () => {
         rebuildNotes(["id", "title", "body"]),
         notesWith("id", "title", "body")
       );
-      const logger = await run("sqlite", notesWith("id", "title", "body"));
+      const logger = await run("sqlite", NOTHING_PENDING);
       expect(logger.warn).not.toHaveBeenCalledWith(
         expect.stringContaining("DESTRUCTIVE")
       );
@@ -355,11 +383,11 @@ describe("runChecks (F11 PR 4)", () => {
   });
 
   describe("a new address the rule refuses", () => {
-    it("names it, then exits 1 through the error shape", async () => {
+    it("names it, then exits 2 through the error shape", async () => {
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: EMPTY_DESIRED,
+        unwritten: unwrittenOver({ migrationsDir }),
         // `admin` is a reserved slug, and with no migrations yet it is new.
         entities: {
           collections: [{ slug: "admin", tableName: "dc_admin", fields: [] }],
@@ -380,17 +408,17 @@ describe("runChecks (F11 PR 4)", () => {
         )
       );
       // Then it ends as every other failed check does: the error shape, here
-      // the code migrate:create ends the same refusal with, and exit 1.
+      // the code migrate:create ends the same refusal with, and exit 2.
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(CONFIG_INVALID)")
       );
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(logger.success).not.toHaveBeenCalled();
     });
   });
 
   describe("CHECKSUM_MISMATCH", () => {
-    it("exits 1 when a .sql file is edited after generation", async () => {
+    it("exits 2 when a .sql file is edited after generation", async () => {
       const original = "CREATE TABLE foo (id text);";
       await writeFile(
         join(migrationsDir, "20260101_120000_001_initial.sql"),
@@ -414,11 +442,14 @@ describe("runChecks (F11 PR 4)", () => {
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: POSTS_DESIRED,
+        unwritten: unwrittenOver({
+          migrationsDir,
+          collections: [POSTS_ENTITY],
+        }),
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(CHECKSUM_MISMATCH)")
       );
@@ -426,7 +457,7 @@ describe("runChecks (F11 PR 4)", () => {
   });
 
   describe("MISSING_SNAPSHOT", () => {
-    it("exits 1 when a .sql file has no paired snapshot", async () => {
+    it("exits 2 when a .sql file has no paired snapshot", async () => {
       // SQL exists, but no snapshot in meta/.
       await writeFile(
         join(migrationsDir, "20260101_120000_001_orphan.sql"),
@@ -437,19 +468,465 @@ describe("runChecks (F11 PR 4)", () => {
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: EMPTY_DESIRED,
+        unwritten: unwrittenOver({ migrationsDir }),
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(MISSING_SNAPSHOT)")
       );
     });
   });
 
+  // A translated field's translations column taking its new type is a companion file of its own,
+  // written without a snapshot as every companion file is: it is passed by the marker the writer
+  // gives it, not reported as a migration missing its snapshot.
+  describe("a retypes companion file, which has no snapshot by design", () => {
+    it("passes the file the writer prepares for a translations column's new type", async () => {
+      const planned = planCompanionTypeChange({
+        slug: "posts",
+        kind: "collection",
+        tableName: "dc_posts",
+        dialect: "postgresql",
+        defaultLocale: "en",
+        fields: [
+          {
+            from: { name: "price", type: "text", localized: true },
+            to: { name: "price", type: "number", localized: true },
+          },
+        ],
+        builtBy: "collection",
+      });
+      if (planned === undefined) throw new Error("no retypes file planned");
+      const prepared = await prepareCompanionMigrationFile(
+        migrationsDir,
+        planned.spec,
+        {
+          kind: "retypes",
+          entity: "collection",
+          upSql: planned.upSql,
+          downSql: planned.downSql,
+          now: new Date("2026-01-01T12:00:00Z"),
+        }
+      );
+      await prepared.place();
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({ migrationsDir }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(printed).not.toHaveBeenCalledWith(
+        expect.stringContaining("(MISSING_SNAPSHOT)")
+      );
+      expect(exitSpy).not.toHaveBeenCalledWith(1);
+    });
+  });
+
+  describe("a blank migration, which has no snapshot by design", () => {
+    it("passes a project whose blank migrations are of both styles", async () => {
+      // As `migrate:create --blank` writes them: one stating no place, as it did earlier, and
+      // one stating the migration it was written after.
+      await writeFile(
+        join(migrationsDir, "20260101_120000_001_seed.sql"),
+        formatBlankFile("seed", "postgresql", new Date("2026-01-01T12:00:00Z")),
+        "utf-8"
+      );
+      await writeFile(
+        join(migrationsDir, "20260102_120000_001_backfill.sql"),
+        formatBlankFile(
+          "backfill",
+          "postgresql",
+          new Date("2026-01-02T12:00:00Z"),
+          {
+            line: blankLineHeader({
+              parent: "20260101_120000_001_seed",
+              merges: [],
+            }),
+          }
+        ),
+        "utf-8"
+      );
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({ migrationsDir }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(printed).not.toHaveBeenCalled();
+      expect(exitSpy).not.toHaveBeenCalledWith(1);
+    });
+
+    it("passes a blank migration whose author kept its place and removed the template's comments", async () => {
+      await writeFile(
+        join(migrationsDir, "20260101_120000_001_seed.sql"),
+        "-- Migration: seed\n-- Parent: none\n\n-- UP\nSELECT 1;\n",
+        "utf-8"
+      );
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({ migrationsDir }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(printed).not.toHaveBeenCalled();
+      expect(exitSpy).not.toHaveBeenCalledWith(1);
+    });
+
+    it("still refuses a file that only mentions a blank migration, and says how each kind of file is put right", async () => {
+      // Neither mark: the words are in the file, but not as the template's line, and the
+      // header states no place.
+      await writeFile(
+        join(migrationsDir, "20260101_120000_001_add_posts.sql"),
+        "-- Migration: add_posts\n--   -- This is a blank migration file for custom SQL.\n-- Parents: none\n\n-- UP\nCREATE TABLE posts (id text);\n",
+        "utf-8"
+      );
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({ migrationsDir }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(exitSpy).toHaveBeenCalledWith(2);
+      const message = String(printed.mock.calls[0]?.[0]);
+      expect(message).toContain("(MISSING_SNAPSHOT)");
+      expect(message).toContain("nextly migrate:create --blank");
+      expect(message).toContain(
+        "nextly migrate:resolve --applied '20260101_120000_001_add_posts' --skip-verify"
+      );
+    });
+
+    it("holds a file that has a snapshot to it, whatever the file says of itself", async () => {
+      const original = "CREATE TABLE foo (id text);";
+      await writeSnapshot(
+        join(migrationsDir, "meta"),
+        "20260101_120000_001_initial",
+        POSTS_DESIRED,
+        original
+      );
+      // Edited since, and given the blank template's line.
+      await writeFile(
+        join(migrationsDir, "20260101_120000_001_initial.sql"),
+        `-- This is a blank migration file for custom SQL.\n${original} -- TAMPERED`,
+        "utf-8"
+      );
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({
+          migrationsDir,
+          collections: [POSTS_ENTITY],
+        }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(exitSpy).toHaveBeenCalledWith(2);
+      expect(printed).toHaveBeenCalledWith(
+        expect.stringContaining("(CHECKSUM_MISMATCH)")
+      );
+    });
+
+    // Each spelling `nextly migrate` opens the UP section with (`isUpMarker`), so the header ends
+    // where the runner's statements begin.
+    it.each(["-- UP", "-- UP: create", "-- UP create comments", "  -- UP  "])(
+      "reads the marks in the file's header only, not in a comment among its statements (%j)",
+      async upLine => {
+        await writeFile(
+          join(migrationsDir, "20260101_120000_001_add_comments.sql"),
+          `-- Migration: add_comments\n\n${upLine}\n-- Parent: posts\n-- This is a blank migration file for custom SQL.\nCREATE TABLE comments (id text);\n`,
+          "utf-8"
+        );
+
+        const logger = makeLogger();
+        await runChecks({
+          migrationsDir,
+          unwritten: unwrittenOver({ migrationsDir }),
+          logger: logger as unknown as Parameters<
+            typeof runChecks
+          >[0]["logger"],
+        });
+
+        expect(exitSpy).toHaveBeenCalledWith(2);
+        expect(printed).toHaveBeenCalledWith(
+          expect.stringContaining("(MISSING_SNAPSHOT)")
+        );
+      }
+    );
+
+    it("reads the template's line as the runner reads a line, with the spaces around it trimmed", async () => {
+      await writeFile(
+        join(migrationsDir, "20260101_120000_001_seed.sql"),
+        "-- Migration: seed\n  -- This is a blank migration file for custom SQL. \t\r\n\n-- UP\nSELECT 1;\n",
+        "utf-8"
+      );
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({ migrationsDir }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(printed).not.toHaveBeenCalled();
+      expect(exitSpy).not.toHaveBeenCalledWith(1);
+    });
+
+    it("names a dialect's variant to migrate:resolve as that command finds it", async () => {
+      await writeFile(
+        join(migrationsDir, "20260101_120000_001_seed.mysql.sql"),
+        "INSERT INTO foo (id) VALUES ('a');",
+        "utf-8"
+      );
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({ migrationsDir }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      const message = String(printed.mock.calls[0]?.[0]);
+      expect(message).toContain("(MISSING_SNAPSHOT)");
+      // The path looked at is the group's snapshot, the one a variant pairs with.
+      expect(message).toContain(
+        "Nothing is at `20260101_120000_001_seed.snapshot.json`"
+      );
+      expect(message).toContain(
+        "nextly migrate:resolve --applied '20260101_120000_001_seed' --skip-verify"
+      );
+      expect(message).toContain("delete the file");
+      // One dialect's SQL keeps its variant file: `migrate:create --blank` writes a file every
+      // dialect runs.
+      expect(message).toContain(
+        "For SQL you wrote yourself for this dialect, add the line `-- This is a blank migration file for custom SQL.` to its header"
+      );
+      expect(message).not.toContain("migrate:create --blank");
+    });
+
+    it("quotes the name in the command it advises, so a name with a space or a quote stays one argument", async () => {
+      await writeFile(
+        join(migrationsDir, "20260101_120000_001_owner's seed.sql"),
+        "INSERT INTO foo (id) VALUES ('a');",
+        "utf-8"
+      );
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({ migrationsDir }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      const message = String(printed.mock.calls[0]?.[0]);
+      expect(message).toContain(
+        "nextly migrate:resolve --applied '20260101_120000_001_owner'\\''s seed' --skip-verify"
+      );
+    });
+
+    it("holds a generated migration beside a blank one to its snapshot", async () => {
+      await writeFile(
+        join(migrationsDir, "20260101_120000_001_seed.sql"),
+        formatBlankFile("seed", "postgresql", new Date("2026-01-01T12:00:00Z")),
+        "utf-8"
+      );
+      // A generated file whose snapshot is gone carries neither mark.
+      await writeFile(
+        join(migrationsDir, "20260102_120000_001_add_posts.sql"),
+        formatMigrationFile({
+          name: "add_posts",
+          dialect: "postgresql",
+          sqlStatements: ["CREATE TABLE posts (id text)"],
+          downSqlStatements: ["DROP TABLE posts"],
+          collections: ["posts"],
+          singles: [],
+          components: [],
+          hasUserExt: false,
+        }),
+        "utf-8"
+      );
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({ migrationsDir }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(exitSpy).toHaveBeenCalledWith(2);
+      expect(printed).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "`20260102_120000_001_add_posts.sql` has no paired snapshot"
+        )
+      );
+    });
+  });
+
+  // A dialect's variant (`<base>.mysql.sql`) runs in place of `<base>.sql` on that dialect and
+  // is the same migration: its snapshot is its group's, `meta/<base>.snapshot.json`, as the
+  // runner and every reader of `meta/` pair them. No `<base>.mysql.snapshot.json` is written.
+  describe("a dialect's variant, paired with its group's snapshot", () => {
+    it("passes a variant beside its group's snapshot, which holds the base file to its hash", async () => {
+      const base = "20260101_120000_001_initial";
+      await writeFile(join(migrationsDir, `${base}.sql`), "-- base", "utf-8");
+      await writeFile(
+        join(migrationsDir, `${base}.mysql.sql`),
+        "-- written for MySQL",
+        "utf-8"
+      );
+      await writeSnapshot(
+        join(migrationsDir, "meta"),
+        base,
+        POSTS_DESIRED,
+        "-- base"
+      );
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({
+          migrationsDir,
+          collections: [POSTS_ENTITY],
+        }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(printed).not.toHaveBeenCalled();
+      expect(exitSpy).not.toHaveBeenCalled();
+    });
+
+    /** The checks over the folder as written, with no tables declared. */
+    const check = async () => {
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({ migrationsDir }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+    };
+
+    // A migration says once that it is blank, in any of its files: a variant that says nothing
+    // is a file of its migration, as the history reads it.
+    it("passes a blank migration's variant that carries no mark of its own", async () => {
+      const base = "20260101_120000_001_seed";
+      await writeFile(
+        join(migrationsDir, `${base}.sql`),
+        formatBlankFile("seed", "postgresql", new Date("2026-01-01T12:00:00Z")),
+        "utf-8"
+      );
+      await writeFile(
+        join(migrationsDir, `${base}.mysql.sql`),
+        "-- UP\nINSERT INTO foo (id) VALUES ('a');\n",
+        "utf-8"
+      );
+
+      await check();
+
+      expect(printed).not.toHaveBeenCalled();
+      expect(exitSpy).not.toHaveBeenCalled();
+    });
+
+    it("passes a migration whose blank mark only its variant carries", async () => {
+      const base = "20260101_120000_001_seed";
+      await writeFile(
+        join(migrationsDir, `${base}.sql`),
+        "-- UP\nINSERT INTO foo (id) VALUES ('a');\n",
+        "utf-8"
+      );
+      await writeFile(
+        join(migrationsDir, `${base}.mysql.sql`),
+        formatBlankFile("seed", "mysql", new Date("2026-01-01T12:00:00Z")),
+        "utf-8"
+      );
+
+      await check();
+
+      expect(printed).not.toHaveBeenCalled();
+      expect(exitSpy).not.toHaveBeenCalled();
+    });
+
+    // Two files of one migration that state different places: the check fails as `nextly
+    // migrate` refuses, naming both, rather than ending on an unexpected error.
+    it("fails a migration whose base and variant state different places, naming both", async () => {
+      const seed = "20260101_120000_001_seed";
+      const tune = "20260102_120000_001_tune";
+      await writeFile(
+        join(migrationsDir, `${seed}.sql`),
+        formatBlankFile("seed", "postgresql", new Date("2026-01-01T12:00:00Z")),
+        "utf-8"
+      );
+      for (const [file, parent] of [
+        [`${tune}.sql`, seed],
+        [`${tune}.mysql.sql`, null],
+      ] as const) {
+        await writeFile(
+          join(migrationsDir, file),
+          formatBlankFile(
+            "tune",
+            "postgresql",
+            new Date("2026-01-02T12:00:00Z"),
+            {
+              line: blankLineHeader({ parent, merges: [] }),
+            }
+          ),
+          "utf-8"
+        );
+      }
+
+      // Both pass their pairing (a blank migration); the line's reading refuses, as `nextly
+      // migrate` refuses it: a finding, reported with the others in its own code, exit 2.
+      await check();
+      expect(exitSpy).toHaveBeenCalledWith(2);
+      expect(printed).toHaveBeenCalledWith(
+        expect.stringContaining("(MIGRATION_PLACE_STATED_TWICE)")
+      );
+      expect(printed).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `\`${tune}.sql\` states \`-- Parent: ${seed}\`, and \`${tune}.mysql.sql\` states \`-- Parent: none\`.`
+        )
+      );
+    });
+
+    it("passes a migration written only as a variant, whose snapshot is its group's", async () => {
+      const base = "20260101_120000_001_initial";
+      await writeFile(
+        join(migrationsDir, `${base}.sqlite.sql`),
+        "-- written for SQLite",
+        "utf-8"
+      );
+      await writeSnapshot(
+        join(migrationsDir, "meta"),
+        base,
+        POSTS_DESIRED,
+        "-- base"
+      );
+
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: unwrittenOver({
+          migrationsDir,
+          collections: [POSTS_ENTITY],
+        }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      expect(printed).not.toHaveBeenCalled();
+      expect(exitSpy).not.toHaveBeenCalled();
+    });
+  });
+
   describe("INVALID_SNAPSHOT (F11 PR 4 review fix #3)", () => {
-    it("exits 1 with INVALID_SNAPSHOT when a paired snapshot is malformed JSON", async () => {
+    it("exits 2 with INVALID_SNAPSHOT when a paired snapshot is malformed JSON", async () => {
       // .sql exists; paired snapshot exists but is invalid JSON.
       await writeFile(
         join(migrationsDir, "20260101_120000_001_initial.sql"),
@@ -469,11 +946,11 @@ describe("runChecks (F11 PR 4)", () => {
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: EMPTY_DESIRED,
+        unwritten: unwrittenOver({ migrationsDir }),
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(INVALID_SNAPSHOT)")
       );
@@ -482,7 +959,7 @@ describe("runChecks (F11 PR 4)", () => {
       );
     });
 
-    it("exits 1 with INVALID_SNAPSHOT when a snapshot has wrong version", async () => {
+    it("exits 2 with INVALID_SNAPSHOT when a snapshot has wrong version", async () => {
       // .sql exists; paired snapshot has version 2 (future format).
       await writeFile(
         join(migrationsDir, "20260101_120000_001_initial.sql"),
@@ -496,7 +973,7 @@ describe("runChecks (F11 PR 4)", () => {
           "20260101_120000_001_initial.snapshot.json"
         ),
         JSON.stringify({
-          version: 2,
+          version: 3,
           migrationHash: "a".repeat(64),
           snapshot: { tables: [] },
         }),
@@ -506,22 +983,22 @@ describe("runChecks (F11 PR 4)", () => {
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: EMPTY_DESIRED,
+        unwritten: unwrittenOver({ migrationsDir }),
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(INVALID_SNAPSHOT)")
       );
       expect(printed).toHaveBeenCalledWith(
-        expect.stringContaining("expected version: 1, got 2")
+        expect.stringContaining("expected version: 1 or 2, got 3")
       );
     });
   });
 
   describe("MISSING_MIGRATION", () => {
-    it("exits 1 when a snapshot has no paired .sql", async () => {
+    it("exits 2 when a snapshot has no paired .sql", async () => {
       await writeSnapshot(
         join(migrationsDir, "meta"),
         "20260101_120000_001_orphan_snapshot",
@@ -532,11 +1009,14 @@ describe("runChecks (F11 PR 4)", () => {
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: POSTS_DESIRED,
+        unwritten: unwrittenOver({
+          migrationsDir,
+          collections: [POSTS_ENTITY],
+        }),
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(MISSING_MIGRATION)")
       );
@@ -544,17 +1024,19 @@ describe("runChecks (F11 PR 4)", () => {
   });
 
   describe("SCHEMA_DRIFT", () => {
-    it("exits 1 when config has uncommitted changes (no snapshots at all)", async () => {
-      // Empty migrations + meta. desiredSnapshot has the posts table, so
-      // the diff is non-empty (add_table dc_posts).
+    it("exits 2 when config has uncommitted changes (no snapshots at all)", async () => {
+      // Empty migrations + meta, and a comparison naming the posts table added.
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: POSTS_DESIRED,
+        unwritten: unwrittenOver({
+          migrationsDir,
+          collections: [POSTS_ENTITY],
+        }),
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(SCHEMA_DRIFT)")
       );
@@ -563,8 +1045,8 @@ describe("runChecks (F11 PR 4)", () => {
       );
     });
 
-    it("exits 1 when config diverges from the latest snapshot", async () => {
-      // Seed a snapshot with EMPTY tables; pass desiredSnapshot with posts.
+    it("exits 2 when config diverges from the latest snapshot", async () => {
+      // Seed a snapshot with EMPTY tables; the comparison names posts added.
       const sqlContent = "-- placeholder";
       await writeFile(
         join(migrationsDir, "20260101_120000_001_initial.sql"),
@@ -581,22 +1063,26 @@ describe("runChecks (F11 PR 4)", () => {
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: POSTS_DESIRED,
+        unwritten: unwrittenOver({
+          migrationsDir,
+          collections: [POSTS_ENTITY],
+        }),
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(SCHEMA_DRIFT)")
       );
       expect(printed).toHaveBeenCalledWith(
-        expect.stringContaining("Run `nextly migrate:create")
+        expect.stringContaining(
+          "Create a migration for them: `nextly migrate:create`."
+        )
       );
     });
 
-    it("caps drift output at 10 ops with a 'and X more' indicator", async () => {
-      // Seed an empty snapshot; pass a desired snapshot with 15 tables to
-      // produce 15 add_table ops.
+    it("names every change, as `nextly migrate` names them", async () => {
+      // Seed an empty snapshot; the comparison names 15 tables added.
       const sqlContent = "-- placeholder";
       await writeFile(
         join(migrationsDir, "20260101_120000_001_initial.sql"),
@@ -610,29 +1096,225 @@ describe("runChecks (F11 PR 4)", () => {
         sqlContent
       );
 
-      const manyTables: NextlySchemaSnapshot = {
-        tables: Array.from({ length: 15 }, (_, i) => ({
-          name: `dc_t${i.toString().padStart(2, "0")}`,
-          columns: [{ name: "id", type: "text", nullable: false }],
-        })),
-      };
+      const collections = Array.from({ length: 15 }, (_, i) => {
+        const slug = `t${i.toString().padStart(2, "0")}`;
+        return { slug, tableName: `dc_${slug}`, fields: [] };
+      });
 
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: manyTables,
+        unwritten: unwrittenOver({ migrationsDir, collections }),
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(printed).toHaveBeenCalledWith(
-        expect.stringContaining("... and 5 more")
+        expect.stringContaining("15 schema changes are not in a migration yet:")
       );
+      // Each of them, and nothing else: one line per table, in the diff's order.
+      expect(
+        [
+          ...printed.mock.calls
+            .flat()
+            .join("\n")
+            .matchAll(/([+~-] .*)$/gm),
+        ].map(([, line]) => line)
+      ).toEqual(collections.map(({ tableName }) => `+ add_table ${tableName}`));
+      // The check reads no database, so it says nothing of one, nor of running `nextly migrate`.
+      const said = printed.mock.calls.flat().join("\n");
+      expect(said).not.toContain("The database is not reported");
+      expect(said).not.toContain("run `nextly migrate` again");
+    });
+
+    it("names settings alone as settings, in its own words", async () => {
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: () =>
+          Promise.resolve({
+            tables: [],
+            beside: [],
+            settings: [
+              { kind: "collection", slug: "posts", changes: ["description"] },
+            ],
+            permissions: [],
+            noSnapshot: false,
+          }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      const said = printed.mock.calls.flat().join("\n");
+      expect(said).toContain("(SETTINGS_CHANGE_WITHOUT_MIGRATION)");
+      expect(said).toContain("1 entity's settings changed with no migration.");
+      expect(said).toContain("~ posts: description");
+      expect(said).not.toContain("The database is not reported");
+    });
+
+    describe("permissions alone", () => {
+      const ofOwner = (owner: string, ...added: string[]) => ({
+        kind: "owner" as const,
+        owner,
+        added,
+        removed: [],
+      });
+
+      /** What the check prints over these changes, with no table or file among them. */
+      const said = async (
+        permissions: UnwrittenChanges["permissions"],
+        settings: UnwrittenChanges["settings"] = []
+      ) => {
+        printed.mockClear();
+        const logger = makeLogger();
+        await runChecks({
+          migrationsDir,
+          unwritten: () =>
+            Promise.resolve({
+              tables: [],
+              beside: [],
+              settings,
+              permissions,
+              noSnapshot: false,
+            }),
+          logger: logger as unknown as Parameters<
+            typeof runChecks
+          >[0]["logger"],
+        });
+        return printed.mock.calls.flat().join("\n");
+      };
+
+      /** The listed lines, whose number is the count said. */
+      const listed = (text: string) =>
+        [...text.matchAll(/([+~-] permissions .*)$/gm)].map(([, line]) => line);
+
+      it("counts one change in the singular", async () => {
+        const text = await said([ofOwner("@acme/reports", "export")]);
+
+        expect(exitSpy).toHaveBeenCalledWith(2);
+        expect(text).toContain("(SCHEMA_DRIFT)");
+        expect(text).toContain("1 pending permission change detected.");
+        expect(listed(text)).toEqual([
+          expect.stringContaining("@acme/reports: + export"),
+        ]);
+      });
+
+      it("counts each owner's line, and two in the plural", async () => {
+        const text = await said([
+          ofOwner("@acme/reports", "export"),
+          ofOwner("@acme/forms", "archive"),
+        ]);
+
+        expect(text).toContain("2 pending permission changes detected.");
+        // Both owners, and so not one of them listed twice.
+        expect(listed(text)).toEqual([
+          expect.stringContaining("@acme/reports: + export"),
+          expect.stringContaining("@acme/forms: + archive"),
+        ]);
+      });
+
+      it("counts one owner's two permissions once, as the one line it lists them in", async () => {
+        const text = await said([
+          ofOwner("@acme/reports", "export", "archive"),
+        ]);
+
+        expect(text).toContain("1 pending permission change detected.");
+        expect(listed(text)).toEqual([
+          expect.stringContaining("@acme/reports: + export, + archive"),
+        ]);
+      });
+
+      it("says nothing of a database, which the check does not read", async () => {
+        const text = await said([ofOwner("@acme/reports", "export")]);
+
+        expect(text).not.toContain("The database is not reported");
+        expect(text).not.toContain("run `nextly migrate` again");
+        expect(text).not.toContain("schema change");
+      });
+
+      it("keeps the schema text where settings changed with them", async () => {
+        const text = await said(
+          [ofOwner("@acme/reports", "export")],
+          [{ kind: "collection", slug: "posts", changes: ["description"] }]
+        );
+
+        expect(text).toContain("2 schema changes are not in a migration yet:");
+        expect(text).not.toContain("pending permission change");
+      });
+    });
+
+    it("lists a file beside the main migration with the settings it comes from, labelled", async () => {
+      const logger = makeLogger();
+      await runChecks({
+        migrationsDir,
+        unwritten: () =>
+          Promise.resolve({
+            tables: [],
+            beside: [{ kind: "translations column types", table: "dc_posts" }],
+            settings: [
+              {
+                kind: "collection",
+                slug: "posts",
+                changes: ["fields.price.type"],
+              },
+            ],
+            permissions: [],
+            noSnapshot: false,
+          }),
+        logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
+      });
+
+      const said = printed.mock.calls.flat().join("\n");
+      expect(said).toContain("(SCHEMA_DRIFT)");
+      expect(said).toContain("2 schema changes are not in a migration yet:");
+      expect(said).toContain("~ translations column types dc_posts");
+      expect(said).toContain("~ settings posts: fields.price.type");
+    });
+
+    it("asks a migration for the other change where several fields move from one table", async () => {
+      const move = {
+        table: "dc_posts",
+        localesTable: "dc_posts_locales",
+        columns: ["title", "summary"],
+        fields: [
+          { name: "title", type: "text" },
+          { name: "summary", type: "text" },
+        ],
+      };
+      const over = async (tables: UnwrittenChanges["tables"]) => {
+        printed.mockClear();
+        const logger = makeLogger();
+        await runChecks({
+          migrationsDir,
+          unwritten: () =>
+            Promise.resolve({
+              tables,
+              beside: [{ kind: "translations table", table: "dc_posts" }],
+              settings: [],
+              permissions: [],
+              noSnapshot: false,
+              perLanguageMoves: [move],
+            }),
+          logger: logger as unknown as Parameters<
+            typeof runChecks
+          >[0]["logger"],
+        });
+        return printed.mock.calls.flat().join("\n");
+      };
+
+      expect(
+        await over([
+          {
+            type: "add_column",
+            tableName: "dc_posts",
+            column: { name: "views", type: "int4", nullable: true },
+          },
+        ])
+      ).toContain("For the other changes listed");
+      expect(await over([])).not.toContain("For the other changes listed");
     });
   });
 
   describe("addresses, by the one address rule", () => {
-    const ADMIN_TABLE = { ...POSTS_TABLE, name: "dc_admin" };
     const entity = (slug: string, tableName: string) => ({
       slug,
       tableName,
@@ -656,12 +1338,15 @@ describe("runChecks (F11 PR 4)", () => {
 
     it("warns once for an existing address the rule refuses, and passes", async () => {
       // A Builder collection made under `admin` before the rule: its table is in the snapshot.
-      await seed({ tables: [ADMIN_TABLE] });
+      await seed(tablesOf([entity("admin", "dc_admin")]));
 
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: { tables: [ADMIN_TABLE] },
+        unwritten: unwrittenOver({
+          migrationsDir,
+          collections: [entity("admin", "dc_admin")],
+        }),
         entities: {
           collections: [entity("admin", "dc_admin")],
           singles: [],
@@ -679,13 +1364,18 @@ describe("runChecks (F11 PR 4)", () => {
     });
 
     it("fails a new address the rule refuses, naming it and the reason, before the drift", async () => {
-      await seed(POSTS_DESIRED);
-      const CASCADE_TABLE = { ...POSTS_TABLE, name: "dc_cascade" };
+      await seed(tablesOf([entity("posts", "dc_posts")]));
 
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: { tables: [POSTS_TABLE, CASCADE_TABLE] },
+        unwritten: unwrittenOver({
+          migrationsDir,
+          collections: [
+            entity("posts", "dc_posts"),
+            entity("cascade", "dc_cascade"),
+          ],
+        }),
         entities: {
           collections: [
             entity("posts", "dc_posts"),
@@ -697,7 +1387,7 @@ describe("runChecks (F11 PR 4)", () => {
         logger: logger as unknown as Parameters<typeof runChecks>[0]["logger"],
       });
 
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(logger.error.mock.calls[0]?.[0]).toMatch(
         /^SLUG_SQL_KEYWORD: Collection address 'cascade' is a reserved SQL word/
       );
@@ -723,6 +1413,10 @@ describe("runChecks (F11 PR 4)", () => {
       slug: "posts",
       tableName: "dc_posts",
       fields,
+      settings: {
+        source: "code" as const,
+        settings: settingsOf({ slug: "posts", fields }, "code"),
+      },
     });
 
     /** The latest snapshot, recording `posts` with `fields` as declared. */
@@ -736,7 +1430,7 @@ describe("runChecks (F11 PR 4)", () => {
       await writeSnapshot(
         join(migrationsDir, "meta"),
         "20260101_120000_001_initial",
-        POSTS_DESIRED,
+        tablesOf([postsWith(fields)]),
         sqlContent,
         undefined,
         {
@@ -756,7 +1450,10 @@ describe("runChecks (F11 PR 4)", () => {
       const logger = makeLogger();
       await runChecks({
         migrationsDir,
-        desiredSnapshot: POSTS_DESIRED,
+        unwritten: unwrittenOver({
+          migrationsDir,
+          collections: [postsWith(fields)],
+        }),
         entities: {
           collections: [postsWith(fields)],
           singles: [],
@@ -782,12 +1479,14 @@ describe("runChecks (F11 PR 4)", () => {
       expect(printed).toHaveBeenCalledWith(
         expect.stringContaining("(CONFIG_INVALID)")
       );
-      expect(exitSpy).toHaveBeenCalledWith(1);
+      expect(exitSpy).toHaveBeenCalledWith(2);
       expect(logger.warn).not.toHaveBeenCalled();
       expect(logger.success).not.toHaveBeenCalled();
     });
 
-    it("passes a pair the latest snapshot records, warning exactly once per pair", async () => {
+    // Two fields reading and writing one column or key are refused, however long the snapshot has
+    // recorded them, naming the value they share.
+    it("fails a pair the latest snapshot records that shares a column or a key", async () => {
       const fields = [
         text("fooBar"),
         text("foo_bar"),
@@ -797,11 +1496,30 @@ describe("runChecks (F11 PR 4)", () => {
 
       const logger = await check(fields);
 
+      expect(logger.error.mock.calls.map(([line]) => line)).toEqual([
+        "Collection 'posts': fields 'fooBar' and 'foo_bar' at the top level share the column 'foo_bar'. Rename one of them so each has its own column.",
+        "Collection 'posts': fields 'headline' and 'headline' in group 'seo' share the key 'headline'. Rename one of them so each has its own key.",
+      ]);
+      expect(printed).toHaveBeenCalledWith(
+        expect.stringContaining("(CONFIG_INVALID)")
+      );
+      expect(exitSpy).toHaveBeenCalledWith(2);
+      expect(logger.warn).not.toHaveBeenCalled();
+      expect(logger.success).not.toHaveBeenCalled();
+    });
+
+    // Two names that differ only in case inside a group are two keys of its value: recorded, they
+    // keep working, and the check warns once.
+    it("passes a recorded pair sharing no stored value, warning exactly once", async () => {
+      const fields = [text("title"), seo(["Ab", "aB"])];
+      await seedRecording(fields);
+
+      const logger = await check(fields);
+
       expect(exitSpy).not.toHaveBeenCalled();
       expect(logger.error).not.toHaveBeenCalled();
       expect(logger.warn.mock.calls.map(([line]) => line)).toEqual([
-        "Collection 'posts': fields 'fooBar' and 'foo_bar' at the top level already share the column 'foo_bar'. They keep working; rename one of them so each keeps its own value.",
-        "Collection 'posts': fields 'headline' and 'headline' in group 'seo' already share the key 'headline'. They keep working; rename one of them so each keeps its own value.",
+        "Collection 'posts': fields 'Ab' and 'aB' in group 'seo' differ only in letter case. They keep working; rename one of them.",
       ]);
       expect(logger.success).toHaveBeenCalledWith(
         expect.stringContaining("migrate:check OK")

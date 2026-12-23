@@ -96,10 +96,11 @@ export class CollapsibleContainerNode extends ElementNode {
 
   exportJSON(): SerializedCollapsibleContainerNode {
     return {
+      // `version` comes from the base class, which still writes the field
+      // Lexical deprecated as 1 for older readers; it is not repeated here.
       ...super.exportJSON(),
       type: "collapsible-container",
       open: this.__open,
-      version: 1,
     };
   }
 
@@ -176,9 +177,10 @@ export class CollapsibleTitleNode extends ElementNode {
 
   exportJSON(): SerializedCollapsibleTitleNode {
     return {
+      // `version` comes from the base class, which still writes the field
+      // Lexical deprecated as 1 for older readers; it is not repeated here.
       ...super.exportJSON(),
       type: "collapsible-title",
-      version: 1,
     };
   }
 
@@ -231,9 +233,10 @@ export class CollapsibleContentNode extends ElementNode {
 
   exportJSON(): SerializedCollapsibleContentNode {
     return {
+      // `version` comes from the base class, which still writes the field
+      // Lexical deprecated as 1 for older readers; it is not repeated here.
       ...super.exportJSON(),
       type: "collapsible-content",
-      version: 1,
     };
   }
 

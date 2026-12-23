@@ -30,35 +30,37 @@ bun create nextly-app@alpha my-app -y && cd my-app && bun run dev
 </Tab>
 </Tabs>
 
-`-y` takes the defaults: the blank template, SQLite, local storage and the Nextly agent skills. To choose instead, see [Choose instead of the defaults](#choose-instead-of-the-defaults). Each step below says what you should see before you move on.
+`-y` takes the defaults: the Website start, SQLite, uploads kept in the project folder, and the Nextly skills for coding agents. This release makes the Website start as a Blank project with the page builder, SEO and forms plugins added, and the CLI says so as it runs; the Website start's own pages come in a later release. To choose instead, see [Choose instead of the defaults](#choose-instead-of-the-defaults). Each step below says what you should see before you move on.
 
 ## Create the project
 
-When the project is ready, the CLI ends with its next steps. With npm, `create-nextly-app` 0.0.2-alpha.69 prints:
+The CLI writes the project from the Blank template and installs its packages. Then it adds Page Builder, SEO and Forms, each through the project's own `nextly plugins add`, so each is added the way you would add it later: the plugin's package, its line in `nextly.config.ts` (`plugins: [pageBuilder(), seoPlugin(), formBuilderPlugin]`) and the files it adds to the project. Page Builder adds the route that serves your pages, `src/app/(frontend)/[[...slug]]/page.tsx`, with `@nextlyhq/blocks-react` beside it, and takes `/` from the Blank template's welcome page. SEO adds `src/proxy.ts`, which serves redirects, and wraps `next.config.ts` in `withNextly()`, which sends `/robots.txt`, `/sitemap.xml` and `/llms.txt` to the plugin. The new database is not migrated yet, so the installer makes no tables: the plugins' tables come later, with the rest of the schema. It writes the types and the first migration and, when the folder is not already inside a git repository, makes a git repository with a first commit.
+
+It also writes the skills for coding agents in `.agents/skills/` and `.claude/skills/`, and a `.env`, which it adds to `.gitignore`. Every new Nextly project also ships with an AGENTS.md and CLAUDE.md written for coding agents.
+
+When the project is ready, the CLI ends with its next steps. With npm they read:
 
 <YouShouldSee>
 
 ```txt
-◇  Next steps ──────────────────────────────────────────────────────────────╮
-│                                                                           │
-│    cd my-app                                                              │
-│    npm run dev                                                            │
-│                                                                           │
-│    Your database (SQLite) is stored at ./data/nextly.db                   │
-│    npm run dev will create system tables on first run.                    │
-│    Visit http://localhost:3000/admin/setup to create your admin account.  │
-│                                                                           │
-│    Storage: Using local disk (./public/uploads) by default.               │
-│    See docs to configure S3, Vercel Blob, or other providers.             │
-│                                                                           │
-├───────────────────────────────────────────────────────────────────────────╯
-│
-└  Docs: https://nextlyhq.com/docs
+cd my-app
+npm run dev
+
+Your database (SQLite) is stored at ./data/nextly.db
+npm run dev will create system tables on first run.
+Visit http://localhost:3000/admin/setup to create your admin account.
+
+While you develop, npm run dev applies schema changes to your database at once; npx nextly migrate:check lists the changes not yet in a migration.
+Before you deploy, capture them with npx nextly migrate:create <name>, and commit the src/db/migrations folder with your config.
+To deploy, npm run build runs nextly migrate against the production database first, then next build.
+
+Storage: Using local disk (./.nextly/uploads) by default.
+See docs to configure S3, Vercel Blob, or other providers.
 ```
 
 </YouShouldSee>
 
-Above it, the CLI lists what it wrote: the skills for coding agents in `.agents/skills/` and `.claude/skills/`, and a `.env`, which it adds to `.gitignore`. Every new Nextly project also ships with an AGENTS.md and CLAUDE.md written for coding agents.
+While anonymous usage data is on, a last line says how to turn it off for the project.
 
 ## Start the dev server
 
@@ -66,7 +68,7 @@ Above it, the CLI lists what it wrote: the skills for coding agents in `.agents/
 
 <YouShouldSee>
 
-Next.js reports `Local: http://localhost:3000`, and on the first run Nextly logs `[nextly] Setting up database schema...`. [http://localhost:3000](http://localhost:3000) shows "Welcome to your new Nextly project."
+Next.js reports `Local: http://localhost:3000`. [http://localhost:3000](http://localhost:3000) shows "Welcome to your new site", what the page builder's route shows at `/` until you set a page as the homepage (see [Homepage](/docs/page-builder/home-page)). Each page you publish is served at its own address, and [http://localhost:3000/sitemap.xml](http://localhost:3000/sitemap.xml) lists them. A Blank start without the page builder shows "Welcome to your new Nextly project." instead.
 
 </YouShouldSee>
 
@@ -90,13 +92,17 @@ Leave off `-y` and the CLI asks. Each question also has a flag, and a flag answe
 
 | Question | Choices | Flag |
 | --- | --- | --- |
-| What should your project be called? | The folder to create. `.` uses the current folder. | The first argument, `my-app` |
-| Pick a starting template | Blank project (an empty config), Blog (posts, authors, categories and public pages) or Plugin (a reusable Nextly plugin with a `/dev` playground) | `-t blank`, `-t blog`, `-t plugin` |
-| How would you like to define your content schema? | Code-first or the Visual Schema Builder, for templates that offer both | `-a code-first`, `-a visual` |
-| Which database will you use? | SQLite, PostgreSQL or MySQL. PostgreSQL and MySQL need a running server and its connection string, which the CLI asks for next; with `-y` it writes a placeholder to `.env` for you to replace. | `-d sqlite`, `-d postgresql`, `-d mysql` |
-| Add Nextly skills for coding agents (Claude Code, Codex, Cursor)? | Yes by default. A plugin project is not asked and gets none. | `--no-skills` leaves them out |
+| Project name | The folder to create. `.` uses the current folder. | The first argument, `my-app` |
+| How do you want to start? | Website (the default; made as a Blank project with Page Builder, SEO and Forms in this release), Blank (just the CMS; you build the front end in code) or Plugin (a Nextly plugin with a `/dev` playground) | `--start website`, `--start blank`, `--start plugin` |
+| Where will the site run? | Not sure yet (the default), Vercel, or your own server or Docker. Vercel makes PostgreSQL the default database. | `--host unsure`, `--host vercel`, `--host server` |
+| Database | SQLite, PostgreSQL or MySQL. PostgreSQL and MySQL need a running server and its connection string, which the CLI asks for next; with `-y` it writes a placeholder to `.env` for you to replace, and prints the commands that add the features once it is set. | `--db sqlite`, `--db postgres`, `--db mysql` |
+| Features | Page Builder, SEO, Forms, and more than one language. Website ticks the first three; Blank none. | `--features page-builder,seo,forms`, or `--features none` |
+| Where are uploaded images kept? | The project's folder (the default), Vercel Blob, Amazon S3, or decide later. This release sets up only the project's folder when it creates the project; see [Media & Storage](/docs/guides/media-storage) for the others. | `--images local` |
+| Set up coding tools? | Claude Code, Cursor and Codex, all ticked. The same skills are written where the tools you tick read them: `.claude/skills/` for Claude Code, `.agents/skills/` for Cursor and Codex. A Plugin project gets none. | `--agents none` leaves them out |
 
-For example, `npx create-nextly-app@alpha my-blog -t blog -y` creates a blog on SQLite. See [Templates](/docs/templates) for what each template ships with.
+The full list of flags, presets and what each answer sets up in this release is in [Installation](/docs/getting-started/installation#flags).
+
+For example, `npx create-nextly-app@alpha my-app --start blank -y` creates a Blank project on SQLite with no plugins added. See [Templates](/docs/templates) for what each template ships with, and [Build your front end in code](/docs/guides/build-your-front-end-in-code) to write a site's pages, a blog's among them.
 
 To add Nextly to an app you already have, run the CLI inside it instead: see [Add to an existing Next.js project](/docs/getting-started/installation#option-b-add-to-an-existing-nextjs-project).
 
@@ -104,12 +110,12 @@ To add Nextly to an app you already have, run the CLI inside it instead: see [Ad
 
 | Requirement | Version |
 | --- | --- |
-| Node.js | 22.12+ or 24+ (Node 24 LTS recommended) |
+| Node.js | `^22.22.2 \|\| ^24.15.0 \|\| >=26.0.0` (not 23 or 25; Node 24 LTS recommended) |
 | Next.js | The supported range in [Requirements](/docs/getting-started/installation#requirements), with the App Router |
 | React and React DOM | The supported range in [Requirements](/docs/getting-started/installation#requirements) |
-| Database | PostgreSQL 15 or later, MySQL 8 or later, or SQLite 3.38 or later for local work |
+| Database | PostgreSQL 15 or later, MySQL 8 or later, or SQLite 3.38 or later |
 
-SQLite is the default, so the quick start needs no database server. See [Database](/docs/database) before you deploy.
+SQLite is the default, so the quick start needs no database server. SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL. See [Database](/docs/database) before you deploy.
 
 ## Next steps
 

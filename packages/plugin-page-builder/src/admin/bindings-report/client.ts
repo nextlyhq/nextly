@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * The admin's read of the "Bindings to fix" report, and where each document
+ * The admin's read of the "Missing fields" report, and where each document
  * and binding opens in the editor.
  *
  * @module admin/bindings-report/client
@@ -19,8 +19,9 @@ import { PAGE_BUILDER_PLUGIN_NAME } from "../../library-contract";
 import {
   blockAddress,
   documentBuilderPath,
+  pickAddress,
   singleBuilderPath,
-} from "../editor/builder-address";
+} from "../editor/mount/builder-address";
 
 /** The route's answer. */
 export interface BindingsToFixAnswer {
@@ -127,4 +128,37 @@ export function editorAddressOf(
   return row === undefined || row.nodeId === ""
     ? href
     : blockAddress(href, row.nodeId);
+}
+
+/**
+ * Where "Pick another field" opens: the binding's editor address, asking for
+ * its setting's field picker on arrival. None where the editor opens at no
+ * block of this document (the document's own metadata, a Layout region's
+ * component, another language), nor at a component's placement, whose own
+ * settings are not those of the block inside it the row names, nor where the
+ * block no longer has the setting, so there is no picker to open.
+ */
+export function pickAddressOf(
+  item: Pick<BindingsToFixItem, "kind" | "slug" | "documentId">,
+  row: Pick<
+    BindingsToFixRow,
+    | "nodeId"
+    | "blocksField"
+    | "opens"
+    | "component"
+    | "inAnotherLanguage"
+    | "prop"
+    | "codes"
+  >
+): string | undefined {
+  if (
+    row.nodeId === "" ||
+    row.opens !== undefined ||
+    row.component !== undefined
+  ) {
+    return undefined;
+  }
+  if (row.codes.includes("binding-prop-missing")) return undefined;
+  const href = editorAddressOf(item, row);
+  return href === undefined ? undefined : pickAddress(href, row.prop);
 }

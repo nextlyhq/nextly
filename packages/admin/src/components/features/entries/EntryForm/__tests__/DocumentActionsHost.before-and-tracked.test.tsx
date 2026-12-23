@@ -598,3 +598,56 @@ describe("an editor drawn inside another document's, such as a quick create", ()
     expect(onSaveDraft).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("steps run right before the editor's Publish puts the work live", () => {
+  it("runs them before a Publish of the one language there is", async () => {
+    const order: string[] = [];
+    const probe = renderHost(
+      {
+        onPublish: () => {
+          order.push("publish");
+          return Promise.resolve(saved);
+        },
+      },
+      (action, store) => {
+        order.push(`handler before ${action}`);
+        store.beforeGoingLive(() => {
+          order.push("step");
+        });
+      }
+    );
+
+    await expect(runAction(probe, "publish")).resolves.toEqual(saved);
+    expect(order).toEqual(["handler before publish", "step", "publish"]);
+  });
+
+  it("hands them to a Publish that runs them itself, as a smart Publish does", async () => {
+    const order: string[] = [];
+    const probe = renderHost(
+      {
+        publishDefersGoingLive: true,
+        onPublish: async goingLive => {
+          order.push("stored");
+          const refused = await goingLive();
+          if (refused !== null) return refused;
+          order.push("publish");
+          return saved;
+        },
+      },
+      (action, store) => {
+        order.push(`handler before ${action}`);
+        store.beforeGoingLive(() => {
+          order.push("step");
+        });
+      }
+    );
+
+    await expect(runAction(probe, "publish")).resolves.toEqual(saved);
+    expect(order).toEqual([
+      "handler before publish",
+      "stored",
+      "step",
+      "publish",
+    ]);
+  });
+});

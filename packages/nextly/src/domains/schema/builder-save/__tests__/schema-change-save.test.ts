@@ -137,3 +137,158 @@ describe("a field change's answers", () => {
     }
   });
 });
+
+// A collection the definition file does not list is read from its registry row, translation
+// included: where its values are before the save decides where a removal counts them.
+describe("a collection the definition lacks", () => {
+  it("keeps the registry's translation in the entity before the save", () => {
+    const fields = [
+      { name: "title", type: "text" },
+    ] as unknown as FieldDefinition[];
+    const { save } = saveOfSchemaChange({
+      slug: "people",
+      table: "dc_people",
+      definition,
+      row: { fields, localized: true },
+      fields,
+      localized: true,
+      answers: {},
+    });
+
+    expect(save.previous).toMatchObject({ slug: "people", localized: true });
+  });
+});
+
+// The definition file refuses an entity whose title field or list columns name no field of its
+// own, so a save that renames or removes one takes the options along.
+describe("the admin options that name fields", () => {
+  const named = (name: string) =>
+    ({ name, type: "text", label: name }) as unknown as FieldDefinition;
+  const rename = (fromColumn: string, toColumn: string) => ({
+    tableName: "dc_people",
+    fromColumn,
+    toColumn,
+    choice: "rename" as const,
+  });
+  const before = {
+    icon: "Link",
+    useAsTitle: "fullName",
+    defaultColumns: ["fullName", "city", "note"],
+    order: 5,
+  };
+
+  /** What `admin` a save leaves of `admin`, over the fields fullName, city and note. */
+  const adminAfter = (
+    fields: FieldDefinition[],
+    answers: SchemaChangeAnswers = {},
+    admin: Record<string, unknown> | null = before,
+    kind: "collection" | "single" | "fieldGroup" = "collection"
+  ) => {
+    const entity = {
+      slug: "people",
+      fields: ["fullName", "city", "note"].map(named),
+      ...(admin === null ? {} : { admin }),
+    };
+    return saveOfSchemaChange({
+      kind,
+      slug: "people",
+      table: "dc_people",
+      definition: {
+        ...definition,
+        [kind === "collection"
+          ? "collections"
+          : kind === "single"
+            ? "singles"
+            : "components"]: [entity],
+      } as unknown as UiSchemaManifest,
+      row: { fields: [] },
+      fields,
+      localized: false,
+      answers,
+    }).save.entity?.admin;
+  };
+
+  it.each(["collection", "single", "fieldGroup"] as const)(
+    "follow a renamed field, by its own name rather than its column's (%s)",
+    kind => {
+      expect(
+        adminAfter(
+          ["wholeName", "city", "note"].map(named),
+          { renameResolutions: [rename("full_name", "whole_name")] },
+          before,
+          kind
+        )
+      ).toEqual({
+        ...before,
+        useAsTitle: "wholeName",
+        defaultColumns: ["wholeName", "city", "note"],
+      });
+    }
+  );
+
+  it.each(["collection", "single", "fieldGroup"] as const)(
+    "let a removed field go, and keep the rest as it was, in its order (%s)",
+    kind => {
+      expect(adminAfter(["note", "city"].map(named), {}, before, kind)).toEqual(
+        { icon: "Link", defaultColumns: ["city", "note"], order: 5 }
+      );
+    }
+  );
+
+  it("let a field go that moves into a group, named or not", () => {
+    for (const name of [{ name: "about" }, {}]) {
+      const group = {
+        ...name,
+        type: "group",
+        label: "About",
+        fields: [named("fullName")],
+      } as unknown as FieldDefinition;
+      expect(adminAfter([group, named("city"), named("note")])).toEqual({
+        icon: "Link",
+        defaultColumns: ["city", "note"],
+        order: 5,
+      });
+    }
+  });
+
+  it("say no list columns at all once none is left, as a title field that went", () => {
+    expect(adminAfter([named("added")])).toEqual({ icon: "Link", order: 5 });
+  });
+
+  it("follow the field through a rename onto the name of one removed in the same save", () => {
+    expect(
+      adminAfter(["city", "note"].map(named), {
+        renameResolutions: [rename("full_name", "city")],
+      })
+    ).toEqual({
+      ...before,
+      useAsTitle: "city",
+      defaultColumns: ["city", "note"],
+    });
+  });
+
+  it("follow the field, not a new one that takes its old name", () => {
+    expect(
+      adminAfter(["wholeName", "fullName", "city", "note"].map(named), {
+        renameResolutions: [rename("full_name", "whole_name")],
+      })
+    ).toEqual({
+      ...before,
+      useAsTitle: "wholeName",
+      defaultColumns: ["wholeName", "city", "note"],
+    });
+  });
+
+  it("stay as they are where the fields they name do, an empty one too", () => {
+    const same = ["note", "fullName", "city", "added"].map(named);
+    expect(adminAfter(same)).toEqual(before);
+    const empty = { useAsTitle: "", defaultColumns: [] };
+    expect(adminAfter(same, {}, empty)).toEqual(empty);
+    expect(adminAfter(same, {}, null)).toBeUndefined();
+  });
+
+  it("keep a name no field had before the save either, for the file's own rule to refuse", () => {
+    const unknown = { useAsTitle: "nowhere", defaultColumns: ["nowhere"] };
+    expect(adminAfter([named("city")], {}, unknown)).toEqual(unknown);
+  });
+});

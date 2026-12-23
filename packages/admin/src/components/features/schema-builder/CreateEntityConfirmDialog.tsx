@@ -96,7 +96,7 @@ export function CreateEntityConfirmDialog({
           </div>
         )}
 
-        <SettingChangesList changes={settingChanges} />
+        <SettingChangesList changes={settingChanges} saved={false} />
 
         <AlertDialogFooter>
           <AlertDialogCancel disabled={isApplying}>Cancel</AlertDialogCancel>

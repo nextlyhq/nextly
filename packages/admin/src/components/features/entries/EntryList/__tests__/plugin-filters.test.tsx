@@ -37,21 +37,31 @@ interface EntriesRead {
 
 const LOADING: EntriesRead = { data: undefined, isLoading: true };
 
-const { useEntries, tableProps, plugins, table, branding } = vi.hoisted(() => ({
-  useEntries: vi.fn(
-    (_options: {
-      params: Record<string, unknown>;
-      enabled?: boolean;
-    }): EntriesRead => ({ data: undefined, isLoading: true })
-  ),
-  tableProps: vi.fn((_props: Record<string, unknown>) => undefined),
-  plugins: { list: [] as unknown[] },
-  // Whether the stubbed table draws the real one: the toolbar's own test
-  // needs it, the list's tests only what the list hands it.
-  table: { real: false },
-  // Whether the signed-in meta, which declares the filters, is still on its way.
-  branding: { pending: false, unavailable: false },
-}));
+const { useEntries, tableProps, plugins, table, branding, collectionRead } =
+  vi.hoisted(() => ({
+    useEntries: vi.fn(
+      (_options: {
+        params: Record<string, unknown>;
+        enabled?: boolean;
+      }): EntriesRead => ({ data: undefined, isLoading: true })
+    ),
+    tableProps: vi.fn((_props: Record<string, unknown>) => undefined),
+    plugins: { list: [] as unknown[] },
+    // Whether the stubbed table draws the real one: the toolbar's own test
+    // needs it, the list's tests only what the list hands it.
+    table: { real: false },
+    // Whether the signed-in meta, which declares the filters, is still on its way.
+    branding: { pending: false, unavailable: false },
+    // The collection's metadata as the list reads it: a workflow's review filters are offered
+    // from it.
+    collectionRead: {
+      data: { name: "tickets", label: "Tickets", fields: [] } as Record<
+        string,
+        unknown
+      >,
+      isLoading: false,
+    },
+  }));
 
 // Hoisted, so it applies to the whole file: the stub records what the list
 // hands its table, and draws the real table where a case asks for it.
@@ -73,13 +83,21 @@ vi.mock("@admin/hooks/queries", () => ({
   useBulkDeleteEntries: () => ({ mutate: vi.fn(), isPending: false }),
   useBulkUpdateEntries: () => ({ mutate: vi.fn(), isPending: false }),
 }));
+// The Content menu's headings, which the list's trail reads for the group it
+// sits under; none here, so the trail starts at Content alone.
+vi.mock("@admin/hooks/queries/useContentMenu", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("@admin/hooks/queries/useContentMenu")
+  >()),
+  useContentMenuGroups: () => ({ data: undefined, isPending: false }),
+}));
 vi.mock("@admin/hooks/queries/useCollections", () => ({
+  // The sidebar's collections read, which the list's trail follows.
+  useCollections: () => ({ data: undefined }),
+  NAV_COLLECTIONS_PARAMS: {},
   // The list opens rows by its own copy of the collection.
   useEveryNavCollection: () => ({ data: undefined }),
-  useCollection: () => ({
-    data: { name: "tickets", label: "Tickets", fields: [] },
-    isLoading: false,
-  }),
+  useCollection: () => collectionRead,
 }));
 vi.mock("@admin/hooks/useCanRequest", () => ({
   useAsksTranslationStatus: () => false,
@@ -403,5 +421,111 @@ describe("the entry list with a plugin's filter", () => {
       (tableProps.mock.calls.at(-1)?.[0] as { pluginFilters?: unknown })
         .pluginFilters
     ).toEqual([]);
+  });
+});
+
+describe("the entry list with a workflow's review filter", () => {
+  const PLAIN = { name: "tickets", label: "Tickets", fields: [] };
+
+  beforeEach(() => {
+    useEntries.mockClear();
+    useEntries.mockImplementation(() => LOADING);
+    tableProps.mockClear();
+    plugins.list = [];
+    branding.pending = false;
+    branding.unavailable = false;
+    collectionRead.data = {
+      ...PLAIN,
+      workflow: {
+        slug: "review",
+        label: "Review",
+        stages: [{ name: "draft", label: "Draft" }],
+      },
+    };
+    collectionRead.isLoading = false;
+  });
+
+  afterEach(() => {
+    collectionRead.data = PLAIN;
+    collectionRead.isLoading = false;
+  });
+
+  it("reads a review filter's link while the plugins' filters are still on their way", () => {
+    // The review filters come from the collection, not from the plugins' meta: nothing to wait for.
+    branding.pending = true;
+    at("?pf=nextly.review:waiting");
+    render(<EntryList collectionSlug="tickets" />);
+
+    expect(useEntries.mock.calls.at(-1)?.[0].enabled).toBe(true);
+    expect(lastRead().where).toEqual({ _waitingForMe: true });
+  });
+
+  it("reads a review filter's link when the plugins' filters never arrive", () => {
+    branding.unavailable = true;
+    at("?pf=nextly.review:waiting");
+    render(<EntryList collectionSlug="tickets" />);
+
+    expect(useEntries.mock.calls.at(-1)?.[0].enabled).toBe(true);
+    expect(lastRead().where).toEqual({ _waitingForMe: true });
+    expect(screen.queryByText(/filters\s+couldn.t be loaded/)).toBeNull();
+  });
+
+  it("still waits for the collection a review filter is offered from", () => {
+    collectionRead.isLoading = true;
+    at("?pf=nextly.review:waiting");
+    render(<EntryList collectionSlug="tickets" />);
+
+    expect(useEntries.mock.calls.every(([o]) => o.enabled === false)).toBe(
+      true
+    );
+  });
+
+  it("still holds a link that chooses a plugin's filter beside a review filter", () => {
+    branding.unavailable = true;
+    at("?pf=nextly.review:waiting&pf=acme-support.state:open");
+    render(<EntryList collectionSlug="tickets" />);
+
+    expect(useEntries.mock.calls.every(([o]) => o.enabled === false)).toBe(
+      true
+    );
+    expect(screen.getByText(/filters\s+couldn.t be loaded/)).toBeTruthy();
+  });
+});
+
+describe("a filter in the list's address", () => {
+  const whereOf = (state: string): string =>
+    `?where=${encodeURIComponent(JSON.stringify({ state: { equals: state } }))}`;
+
+  it("returns to the first page when the address moves to another filter", () => {
+    // A plugin's tabs above the list lead to the same list under another
+    // `where`; a narrower one must not ask for a page past its last.
+    at(whereOf("open"));
+    render(<EntryList collectionSlug="tickets" />);
+    const props = tableProps.mock.calls.at(-1)?.[0] as {
+      onPageChange: (page: number) => void;
+    };
+    act(() => props.onPageChange(2));
+    expect(lastRead().page).toBe(3);
+
+    act(() => {
+      at(whereOf("closed"));
+      window.dispatchEvent(new Event("locationchange"));
+    });
+    expect(lastRead().where).toEqual({ state: { equals: "closed" } });
+    expect(lastRead().page).toBe(1);
+  });
+
+  it("keeps its page while the filter stands", () => {
+    at(whereOf("open"));
+    render(<EntryList collectionSlug="tickets" />);
+    const props = tableProps.mock.calls.at(-1)?.[0] as {
+      onPageChange: (page: number) => void;
+    };
+    act(() => props.onPageChange(2));
+    act(() => {
+      at(`${whereOf("open")}&other=1`);
+      window.dispatchEvent(new Event("locationchange"));
+    });
+    expect(lastRead().page).toBe(3);
   });
 });

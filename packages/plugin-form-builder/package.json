@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-form-builder",
-  "version": "0.0.2-alpha.78",
+  "version": "0.0.2-alpha.105",
   "description": "Visual form builder plugin for Nextly with Code-First and Schema Builder support",
   "license": "MIT",
   "type": "module",
@@ -23,10 +23,52 @@
     "dist",
     "README.md"
   ],
+  "nextly": {
+    "format": 1,
+    "core": ">=0.0.2-alpha.21",
+    "databases": [
+      "postgresql",
+      "mysql",
+      "sqlite"
+    ],
+    "plugin": {
+      "export": "formBuilderPlugin"
+    },
+    "access": {
+      "outbound": [
+        "www.google.com",
+        "challenges.cloudflare.com"
+      ]
+    },
+    "collections": [
+      "forms",
+      "form-submissions",
+      "form-submission-sends",
+      "form-uploads",
+      "form-files",
+      "form-submission-resends"
+    ],
+    "singles": [
+      "form-visitor-words"
+    ],
+    "sendsEmail": {
+      "reason": "your forms send email"
+    },
+    "admin": {
+      "pages": [
+        {
+          "path": "visitor-words",
+          "place": "standalone"
+        }
+      ],
+      "icon": "FileText",
+      "tint": "green"
+    }
+  },
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
-    "check-types": "node ../../scripts/tsc.mjs --noEmit",
+    "check-types": "node ../../scripts/tsc.mjs --noEmit && node ../../scripts/tsc.mjs --noEmit -p tsconfig.tests.json",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:watch": "vitest"
@@ -38,13 +80,13 @@
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@nextlyhq/admin": "0.0.2-alpha.78",
+    "@nextlyhq/admin": "0.0.2-alpha.105",
     "@nextlyhq/plugin-sdk": "workspace:*",
     "@nextlyhq/ui": "workspace:^",
     "@tanstack/react-query": ">=5.0.0",
     "lucide-react": ">=0.400.0",
-    "next": "^16.4.1",
-    "nextly": "0.0.2-alpha.78",
+    "next": "^16.5.1",
+    "nextly": "0.0.2-alpha.105",
     "react": "^19.3.0"
   },
   "devDependencies": {
@@ -54,10 +96,10 @@
     "@nextlyhq/ui": "workspace:*",
     "@tanstack/react-query": "^5.62.0",
     "@testing-library/jest-dom": "^6.9.1",
-    "@testing-library/react": "^16.3.0",
-    "@testing-library/user-event": "^14.6.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/node": "^22.20.5",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "jsdom": "^27.1.0",
     "lucide-react": "^0.544.0",
     "nextly": "workspace:*",
@@ -65,10 +107,10 @@
     "react-dom": "19.3.1",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "keywords": [
     "nextly",

@@ -47,8 +47,15 @@ const ANCHORS: Record<string, string> = {
 };
 
 /** The rail id of a standalone plugin's entry, by the plugin's slug. */
-export function standaloneEntryId(slug: string): MainMenuCategory {
+export function standaloneEntryId(slug: string): `standalone-${string}` {
   return `standalone-${slug}`;
+}
+
+/** Whether a rail id is a standalone plugin's entry. */
+export function isStandaloneEntryId(
+  id: MainMenuCategory
+): id is `standalone-${string}` {
+  return id.startsWith("standalone-");
 }
 
 /**

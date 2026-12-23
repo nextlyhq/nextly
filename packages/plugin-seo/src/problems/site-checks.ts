@@ -7,6 +7,8 @@
  * @module problems/site-checks
  */
 import { indexNowLine, type ConnectionAttempt } from "../connections/contract";
+import type { CopyFailure } from "../outputs/copy-failures";
+import type { FullFileCut } from "../outputs/full-file-cut";
 import type { ListingProblem } from "../outputs/listing";
 import type { ProxyStatus } from "../redirects/contract";
 
@@ -126,23 +128,30 @@ export function productionAddressProblems(
 
 /** What a developer adds so the site's Proxy hands requests to Nextly. */
 export const PROXY_WIRING_NOTE =
-  'Redirects are saved but not served: proxy.ts is not wired. Add src/proxy.ts with `export const proxy = createNextlyProxy(nextlyConfig)` (from "nextly/runtime") and a matcher that leaves out _next/static and _next/image, or call it from the proxy.ts the site has. See the SEO plugin guide, "Running redirects".';
+  'Redirects and plain-text copies are saved but not served: proxy.ts is not wired. Add src/proxy.ts with `export const proxy = composeProxy(createNextlyProxy(nextlyConfig), siteProxy)` (both from "nextly/runtime"; leave out siteProxy where the site has no Proxy of its own) and `export const config = { matcher: [...] }` with the pattern `nextlyProxyMatcher` holds, written out. See the SEO plugin guide, "Running redirects".';
 
 /**
- * The site's redirects going unserved, where `redirects` are saved and the
- * Proxy never ran or has been quiet for a week. A site with no redirect
- * saved has nothing unserved yet, so nothing is listed.
+ * What goes unserved while the Proxy never ran or has been quiet for a week:
+ * the `redirects` saved, and the plain-text copies where `copies` are on. A
+ * site with neither has nothing unserved yet, so nothing is listed.
  */
 export function proxyProblems(
   status: ProxyStatus,
-  redirects: number
+  redirects: number,
+  copies = false
 ): Problem[] {
-  if (status.state === "running" || redirects === 0) return [];
+  if (status.state === "running" || (redirects === 0 && !copies)) return [];
   const count = `${redirects} ${redirects === 1 ? "redirect is" : "redirects are"}`;
+  const unserved =
+    redirects === 0
+      ? "Plain-text copies are switched on but not served"
+      : copies
+        ? `${count} saved and plain-text copies switched on, but neither is served`
+        : `${count} saved but not served`;
   const what =
     status.state === "not-wired"
-      ? `${count} saved but not served: proxy.ts is not wired, so no request has reached the site's Proxy.`
-      : `${count} saved but not served: no request has reached the site's Proxy since ${status.lastSeen?.slice(0, 10) ?? "it last ran"}.`;
+      ? `${unserved}: proxy.ts is not wired, so no request has reached the site's Proxy.`
+      : `${unserved}: no request has reached the site's Proxy since ${status.lastSeen?.slice(0, 10) ?? "it last ran"}.`;
   return [
     {
       kind: "proxyNotWired",
@@ -297,4 +306,41 @@ export function connectionProblems(report: ConnectionsReport): Problem[] {
     });
   }
   return problems;
+}
+
+/**
+ * Each page whose plain-text copy could not be made from the rendered page,
+ * named by its address, with why: fixed by asking for the copy again once
+ * the page renders, which takes it off the list.
+ */
+export function plainCopyProblems(failures: readonly CopyFailure[]): Problem[] {
+  return failures.map(failure => ({
+    kind: "plainCopy",
+    subject: { label: failure.url, detail: failure.reason },
+    what: `${failure.url}: ${failure.reason}`,
+    action: "Try again",
+    fix: { place: "site", href: failure.retry },
+  }));
+}
+
+/** A size in bytes as the list says it: in megabytes, to one place where needed. */
+const megabytes = (size: number): string =>
+  `${Number((size / (1024 * 1024)).toFixed(1))} MB`;
+
+/**
+ * Each llms-full.txt that stopped short at its size, named by its address,
+ * with how many pages it left out: fixed in the settings, by a larger size
+ * or fewer pages, and taken off once the file fits.
+ */
+export function llmsFullCutProblems(cuts: readonly FullFileCut[]): Problem[] {
+  return cuts.map(cut => ({
+    kind: "llmsFullCut",
+    subject: {
+      label: cut.file,
+      detail: `Stopped at ${megabytes(cut.limit)}`,
+    },
+    what: `${cut.file} stopped at ${megabytes(cut.limit)}, leaving out ${cut.leftOut} ${cut.leftOut === 1 ? "page" : "pages"}.`,
+    action: "Open Search engines and AI",
+    fix: { place: "settings", tab: "crawlers" },
+  }));
 }

@@ -42,6 +42,7 @@ export function ListColumnsMenu<Row extends object>({
   isColumnVisible,
   onToggleColumn,
   onReset,
+  options = [],
 }: ListColumnsControl<Row>): JSX.Element {
   return (
     <DropdownMenu>
@@ -72,6 +73,20 @@ export function ListColumnsMenu<Row extends object>({
               {columnLabel(column)}
             </DropdownMenuCheckboxItem>
           ))
+        )}
+        {options.length > 0 && (
+          <>
+            <DropdownMenuSeparator />
+            {options.map(option => (
+              <DropdownMenuCheckboxItem
+                key={option.name}
+                checked={isColumnVisible(option.name)}
+                onCheckedChange={() => onToggleColumn(option.name)}
+              >
+                {option.label}
+              </DropdownMenuCheckboxItem>
+            ))}
+          </>
         )}
         {onReset && columns.length > 0 && (
           <>

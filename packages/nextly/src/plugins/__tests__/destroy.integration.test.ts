@@ -394,11 +394,15 @@ describe.each(getConfiguredTestDialects())(
 
       const ownList = vi.spyOn(startedWith, "list").mockResolvedValue([]);
       const nextList = vi.spyOn(next, "list").mockResolvedValue([]);
-      await kept?.services.versions.list({
-        scopeKind: "collection",
-        scopeSlug: "posts",
-        entryId: "1",
-      });
+      await kept?.services.versions.list(
+        {
+          scopeKind: "collection",
+          scopeSlug: "posts",
+          entryId: "1",
+        },
+        undefined,
+        { as: "system" }
+      );
 
       expect(ownList).toHaveBeenCalledTimes(1);
       expect(nextList).not.toHaveBeenCalled();

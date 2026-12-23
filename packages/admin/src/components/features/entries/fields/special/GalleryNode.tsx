@@ -22,6 +22,7 @@ import type React from "react";
 import { Suspense, useState } from "react";
 
 import { X } from "@admin/components/icons";
+import { adminMediaSrc } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 
 // ============================================================
@@ -86,7 +87,7 @@ function GalleryComponent({ images, columns, caption }: GalleryComponentProps) {
             onClick={() => setLightboxIndex(index)}
           >
             <img
-              src={image.src}
+              src={adminMediaSrc(image.src)}
               alt={image.alt}
               title={image.title}
               className="w-full h-full object-cover"
@@ -137,7 +138,7 @@ function GalleryComponent({ images, columns, caption }: GalleryComponentProps) {
             )}
 
             <img
-              src={images[lightboxIndex].src}
+              src={adminMediaSrc(images[lightboxIndex].src)}
               alt={images[lightboxIndex].alt}
               title={images[lightboxIndex].title}
               className="max-w-full max-h-[85vh] object-contain rounded-md"
@@ -209,8 +210,10 @@ export class GalleryNode extends DecoratorNode<React.JSX.Element> {
   // Serialization
   exportJSON(): SerializedGalleryNode {
     return {
-      type: "gallery",
-      version: 1,
+      // `type` and `version` from the base class rather than written here:
+      // Lexical deprecated `version` (nothing reads it), and the base still
+      // writes it as 1 for older readers, so the stored JSON is unchanged.
+      ...super.exportJSON(),
       images: this.__images,
       columns: this.__columns,
       caption: this.__caption,

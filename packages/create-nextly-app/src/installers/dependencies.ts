@@ -8,6 +8,7 @@ import {
   isNextlyPackage,
   type NextlySource,
 } from "../lib/nextly-release";
+import type { Host } from "../plan/values";
 import type {
   DatabaseConfig,
   PackageManager,
@@ -17,6 +18,7 @@ import type {
 import {
   CONFIG_TOOLING_DEV_DEPENDENCIES,
   FORM_BUILDER_PACKAGES,
+  hostingDependencies,
   projectUsesFormBuilder,
 } from "../utils/template";
 
@@ -149,7 +151,12 @@ export async function installDependencies(
   isFreshProject: boolean = false,
   projectType?: ProjectType,
   /** `--package-manager` named the installer: pin its own version. */
-  packageManagerSelected: boolean = false
+  packageManagerSelected: boolean = false,
+  /**
+   * Where the site will run. An existing app gets the packages that host
+   * needs added; a fresh scaffold already declares them in its package.json.
+   */
+  host?: Host
 ): Promise<string[]> {
   const pm = projectInfo.packageManager;
   const pluginPackages = templatePluginPackages(projectType);
@@ -162,7 +169,8 @@ export async function installDependencies(
       database,
       source,
       pluginPackages,
-      packageManagerSelected
+      packageManagerSelected,
+      host
     );
   }
 
@@ -208,7 +216,8 @@ export async function installDependencies(
  * Existing project: add Nextly's packages to its package.json, plus the dev
  * dependencies reading `nextly.config.ts` needs, which a fresh scaffold writes
  * into its package.json and nothing else installs: `nextly` takes esbuild only
- * as an optional peer.
+ * as an optional peer. The packages the chosen host needs are added too, by
+ * the same rule a fresh scaffold's package.json is written from.
  *
  * On pnpm and Bun, the native packages' install scripts are approved first:
  * pnpm 11 and later refuse an install while one is unapproved, and Bun skips
@@ -220,7 +229,8 @@ async function installIntoExistingApp(
   database: DatabaseConfig,
   source: NextlySource,
   pluginPackages: string[],
-  packageManagerSelected: boolean
+  packageManagerSelected: boolean,
+  host: Host | undefined
 ): Promise<string[]> {
   // First, so the pnpm version the approvals read and the version that
   // installs are the one recorded.
@@ -240,7 +250,7 @@ async function installIntoExistingApp(
     )),
   ];
   try {
-    await installPackages(cwd, pm, database, source, pluginPackages);
+    await installPackages(cwd, pm, database, source, pluginPackages, host);
   } catch (error) {
     // The notes are printed after a successful install, so a failed one
     // carries them: a version-scoped rule the app kept is what makes pnpm
@@ -258,7 +268,8 @@ async function installPackages(
   pm: PackageManager,
   database: DatabaseConfig,
   source: NextlySource,
-  pluginPackages: string[]
+  pluginPackages: string[],
+  host: Host | undefined
 ): Promise<void> {
   const allPackages = getPackagesToInstall(database);
   if (source.kind === "yalc") {
@@ -287,6 +298,18 @@ async function installPackages(
   const tooling = await notYetDeclared(cwd, CONFIG_TOOLING_DEV_DEPENDENCIES);
   if (tooling.length > 0) {
     await runInstall(DEV_INSTALL_COMMANDS[pm], tooling, cwd);
+  }
+  // What the host needs, from the rule a fresh scaffold's package.json reads,
+  // as regular dependencies: a function loads them at run time. One the app
+  // already declares stays at the version it chose.
+  const hosting = await notYetDeclared(
+    cwd,
+    Object.entries(hostingDependencies(host, database.type)).map(
+      ([name, range]) => `${name}@${range}`
+    )
+  );
+  if (hosting.length > 0) {
+    await runInstall(INSTALL_COMMANDS[pm], hosting, cwd);
   }
 }
 

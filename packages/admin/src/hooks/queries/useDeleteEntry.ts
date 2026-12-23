@@ -32,7 +32,7 @@ import {
 } from "@tanstack/react-query";
 
 import { toast } from "@admin/components/ui/toaster";
-import { apiErrorMessage } from "@admin/lib/api/parseApiError";
+import { failureWords } from "@admin/lib/api/no-answer";
 import {
   toastMutationResult,
   type MutationResult,
@@ -197,7 +197,7 @@ export function useDeleteEntry<T = Entry>({
       if (showToast) {
         // The server's message already says what was refused ("You can't
         // delete this post."), so it is shown as it is, with nothing in front.
-        toast.error(apiErrorMessage(error, "The entry couldn't be deleted."));
+        toast.error(failureWords(error, "The entry couldn't be deleted."));
       }
 
       onError?.(error);

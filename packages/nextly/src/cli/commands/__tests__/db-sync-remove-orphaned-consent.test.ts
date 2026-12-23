@@ -42,7 +42,7 @@ vi.mock("@clack/prompts", () => ({
 }));
 
 // `../program` imports every command; the action needs only its context factory.
-vi.mock("../../program", () => {
+vi.mock("../../context", () => {
   const push = (m: unknown) => {
     lines.push(String(m));
   };
@@ -113,8 +113,14 @@ vi.mock("../../../database/schema-registry", () => ({
     registerStaticSchemas() {}
   },
 }));
+// An empty registry, in the shape the reader answers: the sync reads its
+// collections to leave out any a demote handed to the Schema Builder.
 vi.mock("../../../di/load-dynamic-tables", () => ({
-  loadBuilderEntities: async () => [],
+  loadBuilderEntities: async () => ({
+    collections: [],
+    singles: [],
+    components: [],
+  }),
 }));
 vi.mock("../../../domains/field-groups/migration/sync-guard", () => ({
   withMigrationExcluded: async (_args: unknown, work: () => Promise<unknown>) =>
@@ -162,7 +168,9 @@ vi.mock("../../../shared/lib/assert-plugin-field-declarations", () => ({
   assertPluginFieldDeclarations: () => {},
 }));
 vi.mock("../../../domains/schema/extension/publish", () => ({
+  // Nothing declares a schema hook here, so nothing is compiled.
   compileAndPublishExtensionSchema: async () => {},
+  declaresExtensionSchema: () => false,
 }));
 vi.mock("../../../domains/schema/services/schema-change-exclusion", () => ({
   withSchemaChangeExcluded: async (
@@ -175,6 +183,7 @@ vi.mock("../../../domains/dashboard/dashboard-pins", () => ({
 }));
 vi.mock("../../../domains/versions/entity-teardown", () => ({
   mediaUsageTablePresent: async () => false,
+  recentItemsPresent: async () => false,
   deleteEntityRegistryRow: async (_tx: unknown, kind: string, slug: string) => {
     events.push(`delete registry entry of ${kind} ${slug}`);
     return { deleted: 1, expire: undefined };
@@ -224,6 +233,7 @@ vi.mock("../../../services/collections/collection-sync-service", () => ({
 
 vi.mock("../../../services/singles/single-registry-service", () => ({
   SingleRegistryService: class {
+    async claimDeclared() {}
     async syncCodeFirstSingles() {
       return emptySync;
     }
@@ -235,6 +245,7 @@ vi.mock("../../../services/singles/single-registry-service", () => ({
 
 vi.mock("../../../services/field-groups/field-group-registry-service", () => ({
   FieldGroupRegistryService: class {
+    async claimDeclared() {}
     async syncCodeFirstComponents() {
       return emptySync;
     }
@@ -253,6 +264,17 @@ vi.mock("../../../services/users/user-field-definition-service", () => ({
 }));
 vi.mock("../../../services/users/user-ext-schema-service", () => ({
   UserExtSchemaService: class {},
+}));
+
+// The seeding lends its connection to the service container for its writes; with the database
+// and the permission service faked, there is nothing real to lend, so the lending runs the seeding
+// as it is.
+vi.mock("../../utils/lend-command-services", () => ({
+  withCommandServicesLent: <T>(
+    _adapter: unknown,
+    _logger: unknown,
+    run: () => Promise<T>
+  ): Promise<T> => run(),
 }));
 
 vi.mock("../../../domains/auth/services/permission-seed-service", () => {

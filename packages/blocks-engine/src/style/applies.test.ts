@@ -107,7 +107,6 @@ describe("applies, judged by what the block is", () => {
       "flexWrap",
       "justifyContent",
       "alignItems",
-      "gap",
       "rowGap",
       "columnGap",
       "gridTemplateColumns",
@@ -205,7 +204,22 @@ describe("applies, judged by what the block is", () => {
       applies("gridTemplateColumns", { ...BLOCK, display: "inline grid" })
     ).toBe(true);
     expect(applies("gap", { ...BLOCK, display: " Flex " })).toBe(true);
-    expect(applies("gap", { ...BLOCK, display: "flow-root" })).toBe(false);
+    expect(applies("columnGap", { ...BLOCK, display: "flow-root" })).toBe(
+      false
+    );
+  });
+
+  it("gives a container in block flow its gap, which spaces its blocks, and no row or column gap", () => {
+    // The compiler writes a block-flow container's gap as the top margin of
+    // each block after the first, so a Stack's gap is in use; rows and columns
+    // set apart are a Grid's, unused in flow.
+    for (const display of ["block", "flow-root", "block flow"]) {
+      expect(applies("gap", { ...BLOCK, display }), display).toBe(true);
+      expect(applies("rowGap", { ...BLOCK, display }), display).toBe(false);
+      expect(applies("columnGap", { ...BLOCK, display }), display).toBe(false);
+    }
+    // An inline box lays out no blocks.
+    expect(applies("gap", { ...BLOCK, display: "inline" })).toBe(false);
   });
 
   it("gives a Stack's child (block flow) no child sizing", () => {

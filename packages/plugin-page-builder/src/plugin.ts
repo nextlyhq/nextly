@@ -13,8 +13,14 @@ import { definePlugin, type PluginDefinition } from "@nextlyhq/plugin-sdk";
 // value. A static JSON import is inlined by the bundler, so unlike a
 // `createRequire` lookup it adds no Node builtin to this entry — which is
 // isomorphic and reachable from a browser bundle.
-import { version as PLUGIN_VERSION } from "../package.json";
+// The Nextly range is the declaration's beside it, so the definition and what
+// `nextly plugins add` reads before any code runs are one range.
+import {
+  nextly as PLUGIN_DECLARATION,
+  version as PLUGIN_VERSION,
+} from "../package.json";
 
+import { pageBuilderArchive } from "./archive";
 import {
   bindingsToFixAttention,
   bindingsToFixWidget,
@@ -24,31 +30,42 @@ import {
   registerDeclaredBlocks,
   runningBlocks,
 } from "./blocks/registration-service";
+import { clientRoles } from "./client-roles";
 import { collectionReach } from "./collection-reach";
+import { ensureCompositionGraphRow } from "./composition-graph-lock";
 import {
   SITE_CSS_SERVICE,
   siteCssReader,
   siteCssService,
   sitesCss,
 } from "./custom-css";
+import { customWordColoursRoutes } from "./custom-word-colours";
 import {
+  endSeedAtStart,
   installDefaultLayout,
   seedDefaultLayoutAtStart,
 } from "./default-layout/install";
+import {
+  siteDefaultsRoute,
+  sitePartsRoutes,
+} from "./default-layout/site-parts-route";
 import { embedThumbnailRoute } from "./embed-thumbnail/route";
 import { blocksFieldType } from "./fields/blocksField";
+import { ROLE_RIGHT_DECLARATIONS } from "./fields/role-rights";
 import { editorFormsRoutes } from "./forms/editor-forms-route";
+import { placementReadsOf } from "./forms/placement-reads";
 import {
   createFormProviders,
   FORM_SERVICE,
   startFormProviders,
 } from "./forms/providers";
-import { FORM_SEND_LIMITS, formReceiverRoute } from "./forms/route";
+import { formReceiverRoute, formSendLimits } from "./forms/route";
 import { SITE_FORMS_SERVICE_NAME, siteForms } from "./forms/site-forms";
 import { PAGE_BUILDER_PLUGIN_NAME } from "./library-contract";
 import { registerNamedQueriesAtBoot } from "./named-queries";
 import { warnNestedBlocksFields } from "./nested-blocks-fields";
 import { PAGE_BUILDER_PLACEMENT } from "./overview/admin-panel";
+import { PAGE_BUILDER_LABEL } from "./overview/contract";
 import {
   createPageCheckProviders,
   PAGE_CHECKS_SERVICE,
@@ -90,6 +107,7 @@ import {
 } from "./plugin-definition/layouts";
 import {
   componentStoreOf,
+  hostStoreOf,
   refreshCodeTier,
   refuseStoreSharingAPluginSlug,
   type PageBuilderOptions,
@@ -98,11 +116,13 @@ import {
   installAddressClaims,
   routesForPages,
   startAddressClaims,
+  stopAddressClaims,
 } from "./plugin-definition/pages";
 import { pluginJobs, pluginServices } from "./plugin-definition/services";
 import { routesForSiteCode } from "./plugin-definition/site-code";
 import {
   installSiteStyleLocks,
+  judgeDesignStarter,
   routesForSiteStyle,
 } from "./plugin-definition/site-style";
 import {
@@ -134,7 +154,7 @@ import {
   SITE_CSS_SAVED_AUDIT,
   SITE_CSS_SAVED_METADATA,
 } from "./site-code/css-route";
-import { appOrigin } from "./site-code/page-code";
+import { siteOwnOrigin } from "./site-code/page-code";
 import {
   DOCUMENT_CSS_SAVED_AUDIT,
   DOCUMENT_CSS_SAVED_METADATA,
@@ -146,6 +166,7 @@ import {
   SITE_CODE_SAVED_AUDIT,
   SITE_CODE_SAVED_METADATA,
 } from "./site-code/route";
+import { siteFontsStylesheetRoute } from "./site-fonts/stylesheet";
 import {
   BREAKPOINT_REMOVED_AUDIT,
   BREAKPOINT_REMOVED_METADATA,
@@ -182,6 +203,7 @@ export const pageBuilder = (
   const pageForms = siteForms({
     providers: formProviders,
     componentStore: componentStoreOf(opts),
+    ...(opts.limits === undefined ? {} : { limits: opts.limits }),
   });
   const { state, templateAddresses, configStyle, configClassIds, fonts } = def;
   // The site's CSS as this page builder's routes read it, once its boot has
@@ -235,16 +257,19 @@ export const pageBuilder = (
     // Against a core older than either, the import resolves to nothing and the
     // failure is a crash while the config is evaluated or the field mounts.
     //
-    // Written from this package's OWN version rather than a literal, because
+    // Read from the package's declaration, which the release stamps with this
+    // package's OWN version (`scripts/release/plugin-declarations.mjs`), because
     // every published package here versions in lockstep: a plugin at version X
     // and a core at version X are always released together, so requiring a core
     // at least as new as this build is exactly the compatibility this needs. A
-    // literal cannot say that. The APIs above land in the same release as the
-    // plugin build that first calls them, and that version does not exist while
-    // the change is being written — naming the next one guesses at a release
-    // that has not happened, and leaves the source tree, where core carries the
-    // CURRENT version, unable to satisfy its own plugin.
-    nextly: `>=${PLUGIN_VERSION}`,
+    // hand-typed floor cannot say that. The APIs above land in the same release
+    // as the plugin build that first calls them, and that version does not exist
+    // while the change is being written — naming the next one guesses at a
+    // release that has not happened, and leaves the source tree, where core
+    // carries the CURRENT version, unable to satisfy its own plugin. The version
+    // step stamps the floor as it cuts the release, and its check refuses a
+    // Version PR whose floor names any other version.
+    nextly: PLUGIN_DECLARATION.core,
     // Identity metadata for the admin plugins page, mirroring package.json.
     author: "Nextly",
     homepage: "https://nextlyhq.com",
@@ -264,7 +289,7 @@ export const pageBuilder = (
       // shown where the form builder shows "Forms". `Layout` is the feature's
       // own mark rather than any one menu entry's, so the plugins list and the
       // sidebar heading draw the same feature the same way.
-      appearance: { icon: "Layout", label: "Page Builder" },
+      appearance: { icon: "Layout", label: PAGE_BUILDER_LABEL, tint: "violet" },
       description:
         "Build pages visually from blocks with drag-and-drop editing",
       // Its own rail item after Forms, opening the overview: see
@@ -273,7 +298,7 @@ export const pageBuilder = (
     },
     // A deploy's `nextly migrate`, and `nextly plugins install`, count the
     // pages into the usage index, so a deployed site starts counted rather
-    // than refusing every removal until someone presses Count now
+    // than refusing every removal until a count has finished
     // (`usage-count-after-migrate`). The install covers a first deploy that
     // migrates before the plugin is installed, which skips `onMigrate`.
     // Bounded, and safe beside another run, as `onMigrate` must be.
@@ -323,7 +348,7 @@ export const pageBuilder = (
       startFormProviders(ctx.services);
       // And this boot's page check providers, the same way.
       startPageCheckProviders(ctx.services);
-      pageForms.start(ctx.self);
+      pageForms.start(ctx.self, ctx);
       // The site's named queries and the ones plugins declare, into a
       // registry emptied for this boot.
       state.namedQueries = registerNamedQueriesAtBoot(ctx, opts.namedQueries);
@@ -401,7 +426,10 @@ export const pageBuilder = (
         mayHoldBlocks: collection =>
           def.state.writeReach.mayHoldBlocks(collection),
         options: opts.siteCode,
-        siteOrigin: () => appOrigin(process.env.NEXT_PUBLIC_APP_URL),
+        siteOrigin: siteOwnOrigin,
+        // The bounds pages are drawn under, so CSS on every block a page
+        // draws is recorded.
+        ...(opts.limits === undefined ? {} : { limits: opts.limits }),
       });
       installBreakpointRemoval(
         ctx,
@@ -419,10 +447,24 @@ export const pageBuilder = (
       const removed = removedSiteStyleOption(opts.siteStyle);
       if (removed !== undefined) ctx.logger.warn(removed);
     },
+    // The start's background work, ended before the services are cleared
+    // and the site's database closes under it: the seed of the default
+    // header and footer first (`endSeedAtStart`), whose writes may still
+    // reach the address store, then the address store's own passes
+    // (`stopAddressClaims`).
+    destroy: async () => {
+      await endSeedAtStart();
+      await stopAddressClaims(state);
+    },
     // Seed the default Layout once the system is assembled, so a fresh site
     // has one before its first page is drawn. Deliberately not awaited:
     // `seedDefaultLayoutAtStart` says why, and catches every failure itself.
-    onReady: async () => {
+    onReady: async ctx => {
+      // The graph lock's row, where no data migration put it, in place before
+      // the site serves a write and before the seed below writes, so the
+      // first writes made at once take turns at it.
+      await ensureCompositionGraphRow(ctx.db, ctx.dialect);
+      await judgeDesignStarter(ctx, def);
       await startAddressClaims(state);
       const setup = state.defaultLayoutSetup;
       if (setup !== null) void seedDefaultLayoutAtStart(setup);
@@ -434,6 +476,7 @@ export const pageBuilder = (
       // and the dirty mark. Tables rather than collections, so no admin
       // screen, REST route or Direct API call reaches them.
       schema: pageBuilderSchema,
+      archive: pageBuilderArchive(def), // Its data in archives (`archive`).
       // The audit rows this plugin writes: one per breakpoint removed, with
       // what removing it dropped, and one per removal undone.
       audit: {
@@ -476,7 +519,8 @@ export const pageBuilder = (
       // And `forms`, the channel a plugin adds a form provider through.
       services: {
         ...pluginServices(def, { removalService, readRetiredFor }),
-        [FORM_SERVICE]: () => formProviders.start(),
+        [FORM_SERVICE]: ctx =>
+          formProviders.start(placementReadsOf(ctx, def.requireInstalled)),
         // And `pageChecks`, the channel a plugin adds page checks through.
         [PAGE_CHECKS_SERVICE]: () => pageCheckProviders.start(),
         [SITE_FORMS_SERVICE_NAME]: () => pageForms.service(),
@@ -484,8 +528,9 @@ export const pageBuilder = (
         // started (`pageBuilderCustomCss({ plugin })`).
         [SITE_CSS_SERVICE]: ctx => siteCssService(ctx.db),
       },
-      // The form receiver's send limit per visitor address.
-      limits: FORM_SEND_LIMITS,
+      // The form receiver's send limit per visitor address, as the site
+      // sets it or the default.
+      limits: formSendLimits(opts.formSendsPerMinute),
       // The backfill sweep. Contributed unconditionally beside the index it
       // fills: the work is owed from the moment this plugin meets existing
       // content, and no request or hook ever becomes the moment to enqueue it.
@@ -504,7 +549,7 @@ export const pageBuilder = (
       // formats, and only this one is a format anything else understands.
       // Built against the configured breakpoints, so a document write is
       // validated against the same set the canvas draws with. With none
-      // configured this is the empty set, which the engine treats permissively.
+      // configured this is the built-in screen sizes, as on the canvas.
       fieldTypes: [
         blocksFieldType(
           siteBreakpoints(configStyle),
@@ -518,7 +563,7 @@ export const pageBuilder = (
           // judging it.
           {
             options: opts.siteCode,
-            siteOrigin: () => appOrigin(process.env.NEXT_PUBLIC_APP_URL),
+            siteOrigin: siteOwnOrigin,
           }
         ),
       ],
@@ -541,6 +586,8 @@ export const pageBuilder = (
       // plugin route declares one permission, so the tier a role may read
       // without the other has to be reachable without the other's gate.
       routes: [
+        // The site's fonts as a stylesheet of their own, at `/_site/`.
+        siteFontsStylesheetRoute(),
         // Other plugins' page checks about the page being edited.
         providedChecksRoute(() => pageCheckProviders.all()),
         components.blocksList,
@@ -551,6 +598,7 @@ export const pageBuilder = (
         pages.publishReadiness,
         pages.publishDependencies,
         components.componentFacts,
+        components.componentUsedOn,
         ...components.removalHolds,
         components.variantUse,
         components.componentFromSelection,
@@ -565,6 +613,7 @@ export const pageBuilder = (
         templates.templateCollectionChoices,
         templates.entryDesigns,
         templates.templatesPanel,
+        templates.templateUses,
         components.manifest,
         ...components.componentActions,
         pages.entries,
@@ -582,21 +631,31 @@ export const pageBuilder = (
         pages.pageAddress,
         pages.addressWaiting,
         ...pages.pagesWrite,
+        ...pages.homePage,
         // The starter pages an empty page offers.
         starterPages.starterPages,
-        layouts.makeDefault,
-        layouts.removeLayout,
         ...components.componentDelete,
         layouts.layoutChoices,
-        layouts.layoutCounts,
         layouts.fillNotices,
-        ...layouts.layoutWrites,
-        ...layouts.layoutArea,
-        layouts.setAreaChoices,
-        layouts.areaComponent,
-        layouts.createInArea,
+        // Why the header & footer conversion has not finished, for the
+        // admin's notice to those who may manage the site.
+        layouts.carryOverNotice,
+        layouts.areaComponents,
         pages.pageCollection,
         breakpoints.siteSettings,
+        ...customWordColoursRoutes(),
+        // Settings' General tab: the site's default header and footer.
+        // Refused where the site's own code draws its header and footer.
+        ...sitePartsRoutes(
+          componentStoreOf(opts),
+          def.siteHeaderFooter === "code"
+        ),
+        // Which components are the site's default header and footer, for
+        // the Components list's mark, to every reader of components.
+        siteDefaultsRoute(
+          componentStoreOf(opts),
+          def.siteHeaderFooter === "code"
+        ),
         breakpoints.siteBreakpoints,
         breakpoints.siteCssPrefix,
         breakpoints.siteBreakpointRemoval,
@@ -634,7 +693,7 @@ export const pageBuilder = (
           resource: "page-builder-site",
           label: "Manage page builder site settings",
           description:
-            "Change the site's breakpoints, and choose its default header & footer set.",
+            "Change the site's screen sizes, and choose its default header & footer.",
         },
         // Locking a shared style is its own grant, distinct from changing
         // Design (`update-site-style`), so a lock protects a style from every
@@ -645,13 +704,20 @@ export const pageBuilder = (
         // templates. Asked by the address field's rules and the template
         // action.
         MANAGE_TEMPLATE_ROUTING_DECLARATION,
+        // What a role may change in the page editor, one switch per kind of
+        // change, each judged on the server inside every page write
+        // (`fields/role-rights`).
+        ...ROLE_RIGHT_DECLARATIONS,
       ],
+      // Two ready-made client roles, Content editor and Page builder, each an
+      // Editor narrowed by those switches, kept in step with the site's
+      // Editor. Defined, never given to anyone.
+      roles: clientRoles(hostStoreOf(componentStoreOf(opts))),
 
-      // No `publish` permission. One was declared here and nothing ever read
-      // it: publishing a page is a status change on the entry, which
-      // `update-pages` already covers, and no code path asked whether the user
-      // could publish. Granting it did nothing and withholding it prevented
-      // nothing. Declare it again alongside the check that reads it.
+      // No `publish` permission of its own: publishing a page is each
+      // collection's own Can publish level (`publish-<collection>`), which
+      // core asks on every path a status moves to published, so a second one
+      // here would be a switch that can be on while nothing happens.
       // The "Bindings to fix" card, for those who edit pages, hidden while
       // they may see no broken binding.
       dashboard: {

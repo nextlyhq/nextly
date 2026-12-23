@@ -19,7 +19,7 @@ import { toDbError } from "../../../database/errors";
 // NextlyError API. Public messages follow §13.8 — generic, no identifiers,
 // no constraint hints — and identifying detail moves to logContext.
 import type { PermissionSeedService } from "../../../domains/auth/services/permission-seed-service";
-import { NextlyError, describeError, immediateMessage } from "../../../errors";
+import { NextlyError, describeError } from "../../../errors";
 import type {
   DynamicCollectionInsert,
   DynamicCollectionRecord,
@@ -35,12 +35,16 @@ import type {
 } from "../../../shared/base-registry-service";
 import { canonicalJson } from "../../../shared/lib/canonical-json";
 import { fieldDefaultsSignature } from "../../../shared/lib/field-defaults";
+import { isDuplicate } from "../../../shared/lib/unique-violation";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
 import { flushContentChange } from "../../flush-content-change";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { getActiveExtensionSchema } from "../../schema/extension/active-schema";
+import { declarationTakesRow } from "../../schema/migrate/plugin/declared-owner";
 import { settingsOf } from "../../schema/migrate-create/entity-settings";
 import type { ExtensionSchemaRecord } from "../../schema/ownership/dependent-elements";
+import { DEMOTED_FROM_CODE } from "../../schema/pipeline/demoted-from-code";
+import { isHandedToBuilder } from "../../schema/pipeline/registered-collections";
 import {
   calculateSchemaHash,
   schemaHashesMatch,
@@ -59,6 +63,103 @@ import { resolveDescription } from "./collection-sync-service";
 export interface UpdateCollectionOptions {
   /** Source making the update. Used to enforce locking rules. */
   source?: CollectionSource;
+  /**
+   * Hands a collection the configuration defines to the Schema Builder: the one change a locked
+   * row takes from a caller that is not the sync, and the one update that writes the row's
+   * source, with its lock, in the same statement (`handsOverToBuilder`). It takes the app's own
+   * row (`source: "code"`), and one that is the Builder's already and was locked again by a sync
+   * of an earlier release. A plugin's row is refused as any other change to it is.
+   */
+  handOver?: "builder";
+  /**
+   * With `handOver`: the row is a plugin's by the plugin's legacy `collections` key, whose
+   * collection a demote may hand over as the app's own. Set by the demote, which refuses a
+   * collection a plugin contributes.
+   */
+  legacyPlugin?: true;
+  /**
+   * Gives the row to the declaration the code-first sync writes (`source`) where the row records
+   * another owner the declaration takes it from (`declarationClaims`): its source, lock and
+   * config path written together, as a hand-over writes them. Set by the code-first sync alone,
+   * whose `source` is the declaration's origin.
+   */
+  claim?: true;
+}
+
+/**
+ * Whether an update hands a collection to the Schema Builder: asked for, of a row the app's
+ * configuration made or one that is the Builder's already. A plugin registers its collection
+ * again at every start, so its row has nobody to be handed over by.
+ */
+function handsOverToBuilder(
+  existing: Pick<DynamicCollectionRecord, "source">,
+  options: UpdateCollectionOptions | undefined
+): boolean {
+  return (
+    options?.handOver === "builder" &&
+    (existing.source === "code" ||
+      existing.source === "ui" ||
+      (options.legacyPlugin === true && isPipelineSource(existing.source)))
+  );
+}
+
+/**
+ * Whether the configuration's declaration of a collection, by `declared` (`code` or
+ * `plugin:<name>`), takes a row that records another owner. What the configuration declares owns
+ * the row, at a start and a reload alike:
+ * - a row code or a plugin owns takes the declaration's origin, so a plugin's collection an earlier
+ *   reload recorded as the app's own (`code`) is recorded as the plugin's, and the other way round;
+ * - a row a demote handed to the Schema Builder is taken by a plugin's declaration, which registers
+ *   its collection at every start whoever holds the address; the app's own entry over it is
+ *   ignored instead (`builderOwnsDeclared`);
+ * - a row made in the Schema Builder, without the demote's mark, keeps its owner.
+ */
+function declarationClaims(
+  declared: CollectionSource,
+  existing: Pick<DynamicCollectionRecord, "source" | "configPath">
+): boolean {
+  return (
+    declarationTakesRow(declared, existing) ||
+    (isHandedToBuilder(existing) && declared.startsWith("plugin:"))
+  );
+}
+
+/**
+ * Whether a collection the app's configuration declares is one that was handed to the Schema
+ * Builder: its row is the Builder's and carries the hand-over's mark, and the entry is the app's
+ * own. The sync then writes nothing to the row, in a real run and in the plan of one alike. A
+ * collection made in the Builder carries no such mark, and a code entry under its address is
+ * applied to it as before; so is a plugin's entry, but one of its legacy `collections` key
+ * (`yieldsToBuilder`) leaves a handed-over record as the app's own entry does.
+ */
+function builderOwnsDeclared(
+  config: Pick<CodeFirstCollectionConfig, "source" | "yieldsToBuilder">,
+  existing:
+    | Pick<DynamicCollectionRecord, "source" | "configPath">
+    | null
+    | undefined
+): boolean {
+  // The pipeline's answer to "handed to the Builder", so the registry and every road that builds a
+  // desired schema leave the same entries to the Builder.
+  return (
+    !!existing &&
+    isHandedToBuilder(existing) &&
+    ((config.source ?? "code") === "code" || config.yieldsToBuilder === true)
+  );
+}
+
+/**
+ * Whether the code-first sync's decision for `config` leaves the row unchanged although its owner
+ * differs from the declaration's (`declarationClaims`): a write of its owner alone is owed.
+ */
+function ownerOnlyChange(
+  config: Pick<CodeFirstCollectionConfig, "source">,
+  decision: CodeFirstSyncStep
+): boolean {
+  return (
+    decision.step === "unchanged" &&
+    declarationClaims(config.source ?? "code", decision.existing)
+  );
 }
 
 /** Input for registering a code-first collection during sync. */
@@ -89,21 +190,12 @@ function tableRenameRefused(
 
 /**
  * Whether a code-first sync's failure is a registration an earlier sync already made, which the
- * sync recovers from by reading the row back. Classified on the thrown error's own message: a
- * description concatenates the cause chain, so a genuine failure that merely wraps something
- * saying "already exists" would enter duplicate recovery and mask the real error. The structured
- * `DUPLICATE` code is preferred, with the message read for an error that bubbles up from a deeper
- * layer without one. A refused `dbName` move is never one: it is reported as it is.
+ * sync recovers from by reading the row back. Asked of the thrown error itself (`isDuplicate`),
+ * so a genuine failure that merely wraps a duplicate is reported rather than recovered from. A
+ * refused `dbName` move is never one: it is reported as it is.
  */
 function isDuplicateRegistration(error: unknown): boolean {
-  if (isTableRenameRefusal(error)) return false;
-  if (NextlyError.is(error) && error.code === "DUPLICATE") return true;
-  const immediate = immediateMessage(error).toLowerCase();
-  return (
-    immediate.includes("already exists") ||
-    immediate.includes("duplicate") ||
-    immediate.includes("unique constraint")
-  );
+  return !isTableRenameRefusal(error) && isDuplicate(error);
 }
 
 /** Whether `error` is a refused `dbName` move (`tableRenameRefused`). */
@@ -149,6 +241,12 @@ export interface CodeFirstCollectionConfig {
    * for plugin-contributed ones. Defaults to `"code"` when omitted.
    */
   source?: CollectionSource;
+  /**
+   * Whether a record a demote handed to the Schema Builder stays the Builder's under a plugin's
+   * declaration, as it does under the app's: a collection of the plugin's legacy `collections` key
+   * (`PluginEntitySources.legacyCollections`), which a demote can hand over.
+   */
+  yieldsToBuilder?: true;
 }
 
 /**
@@ -390,6 +488,18 @@ function isPipelineSource(source: CollectionSource | undefined): boolean {
   return source === "code" || (!!source && source.startsWith("plugin:"));
 }
 
+/** `{ plugin }` where a plugin is named, nothing otherwise. */
+function withPlugin(plugin: string | undefined): { plugin?: string } {
+  return plugin === undefined ? {} : { plugin };
+}
+
+/** The plugin a registry row's `source` names (`plugin:<name>`), or none for any other source. */
+function pluginOfSource(source: string | null | undefined): string | undefined {
+  return source?.startsWith("plugin:") === true
+    ? source.slice("plugin:".length)
+    : undefined;
+}
+
 /**
  * What a code-first sync does with one collection (`codeFirstSyncStep`), with the record it acts
  * on when the registry holds one, the schema hash it records and the table it addresses.
@@ -459,6 +569,19 @@ export class CollectionRegistryService extends BaseRegistryService<
 
   async getCollection(slug: string): Promise<DynamicCollectionRecord> {
     return this.getRecordOrThrow(slug);
+  }
+
+  /**
+   * A collection's record, or null, from the registry row cache outside a transaction
+   * (`getRecordBySlugForRead`): for a read that decides no write. A write decides from
+   * `getCollectionBySlug`, which reads the row as stored.
+   */
+  // Reached only through the DI container, which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async getCollectionBySlugForRead(
+    slug: string
+  ): Promise<DynamicCollectionRecord | null> {
+    return this.getRecordBySlugForRead(slug);
   }
 
   /**
@@ -608,7 +731,11 @@ export class CollectionRegistryService extends BaseRegistryService<
         existing.fields ?? [],
         // The configuration's and plugins' sync writes `define*` output, with its added
         // system fields; every other caller writes fields as it was sent.
-        isPipelineSource(options?.source) ? { definedInCode: "collection" } : {}
+        // A hand-over writes the fields the configuration defined too.
+        isPipelineSource(options?.source) ||
+          handsOverToBuilder(existing, options)
+          ? { definedInCode: "collection" }
+          : {}
       );
     }
 
@@ -618,7 +745,11 @@ export class CollectionRegistryService extends BaseRegistryService<
       currentResourceId: existing.id,
     });
 
-    if (existing.locked && !isPipelineSource(options?.source)) {
+    if (
+      existing.locked &&
+      !isPipelineSource(options?.source) &&
+      !handsOverToBuilder(existing, options)
+    ) {
       // Defined in code: the caller is told so, which is a fact about the
       // thing and not about their permissions; slug and source go to the log.
       throw NextlyError.definedInCode({
@@ -840,7 +971,27 @@ export class CollectionRegistryService extends BaseRegistryService<
     if (data.locked !== undefined) {
       updateData.locked = data.locked;
     }
-    if (data.configPath !== undefined) {
+    // The one update that moves a row between owners: source and lock written together, so the
+    // row is never the Builder's and locked, nor unlocked and still the configuration's, which
+    // `findOrphanedCollections` would list once its code entry is gone.
+    if (handsOverToBuilder(existing, options)) {
+      updateData.source = "ui";
+      updateData.locked = false;
+      // Marked as handed over, whatever path the caller sent: what a later sync knows it by.
+      updateData.config_path = DEMOTED_FROM_CODE;
+    } else if (
+      options?.claim === true &&
+      options.source !== undefined &&
+      isPipelineSource(options.source) &&
+      declarationClaims(options.source, existing)
+    ) {
+      // The other move between owners: the declaration takes the row (`declarationClaims`). Its
+      // source and lock together, and its config path, so a handed-over row loses the demote's mark
+      // and is not taken for the Builder's again.
+      updateData.source = options.source;
+      updateData.locked = true;
+      updateData.config_path = data.configPath ?? null;
+    } else if (data.configPath !== undefined) {
       updateData.config_path = data.configPath;
     }
     if (data.hooks !== undefined) {
@@ -978,6 +1129,8 @@ export class CollectionRegistryService extends BaseRegistryService<
       collections.push({
         slug,
         tables: collectionOwnTables(record.tableName, record.fields ?? []),
+        // A plugin's collection: what the same plugin added to its tables goes with it.
+        ...withPlugin(pluginOfSource(record.source)),
       });
     }
     await assertNothingDependsOn(
@@ -1147,7 +1300,16 @@ export class CollectionRegistryService extends BaseRegistryService<
       const existing = registryPresent
         ? await this.getCollectionBySlug(config.slug)
         : null;
-      const { step } = this.codeFirstSyncStep(config, existing);
+      // The Schema Builder's collection is left as it is, as the sync leaves it.
+      if (builderOwnsDeclared(config, existing)) {
+        planned.unchanged.push(config.slug);
+        continue;
+      }
+      const decision = this.codeFirstSyncStep(config, existing);
+      // As the sync writes it: a row whose owner alone differs is written (`ownerOnlyChange`).
+      const step = ownerOnlyChange(config, decision)
+        ? "metadata"
+        : decision.step;
       if (step === "create") planned.created.push(config.slug);
       else if (step === "unchanged") planned.unchanged.push(config.slug);
       else planned.updated.push(config.slug);
@@ -1170,13 +1332,30 @@ export class CollectionRegistryService extends BaseRegistryService<
    */
   async writeRecordedCollection(
     recorded: CodeFirstCollectionConfig,
-    origin: { source: CollectionSource; locked: boolean },
+    {
+      yieldsToBuilder,
+      ...origin
+    }: {
+      source: CollectionSource;
+      locked: boolean;
+      yieldsToBuilder?: true;
+    },
     options: RecordedWriteOptions<DynamicCollectionRecord> = {}
   ): Promise<"created" | "updated" | "unchanged"> {
     const existing =
       options.existing === undefined
         ? await this.getCollectionBySlug(recorded.slug)
         : options.existing;
+    // The Schema Builder's collection, still declared in code: its row is the Builder's to change,
+    // as the code-first sync leaves it, so a recorded declaration is not written over it. A judged
+    // write only answers, as the sync's plan does, and says nothing.
+    if (
+      builderOwnsDeclared({ source: origin.source, yieldsToBuilder }, existing)
+    ) {
+      if (options.judgeOnly !== true)
+        this.warnStillDeclaredInCode(recorded.slug);
+      return "unchanged";
+    }
     const config =
       options.leavesUnsaid === true
         ? withUnsaidKept(recorded, existing, options.cleared)
@@ -1205,6 +1384,24 @@ export class CollectionRegistryService extends BaseRegistryService<
       { source: decision.existing.source }
     );
     return "updated";
+  }
+
+  /** The addresses already named as the Schema Builder's and still declared in code. */
+  private readonly warnedStillInCode = new Set<string>();
+
+  /**
+   * Says, once for each address in this process, that a collection the Schema Builder owns is
+   * still declared in the configuration. The sync and `nextly migrate` leave its registry record
+   * to the Builder, and the roads that apply schema build its table from that record
+   * (`withoutHandedToBuilder`), so the entry is ignored there; this names it, so it is removed.
+   */
+  private warnStillDeclaredInCode(slug: string): void {
+    if (this.warnedStillInCode.has(slug)) return;
+    this.warnedStillInCode.add(slug);
+    this.logger.warn(
+      `Collection "${slug}" belongs to the Schema Builder and is still declared in nextly.config. Its registry record and its table follow the Schema Builder, and the configuration's entry is ignored for both: remove it from the configuration's collections.`,
+      { slug }
+    );
   }
 
   async syncCodeFirstCollections(
@@ -1237,11 +1434,22 @@ export class CollectionRegistryService extends BaseRegistryService<
 
     for (const config of configs) {
       try {
-        const decision = this.codeFirstSyncStep(
-          config,
-          await recordOf(config.slug)
-        );
+        const held = await recordOf(config.slug);
+        if (builderOwnsDeclared(config, held)) {
+          // The Schema Builder's collection, still declared in code: its row is the Builder's to
+          // change, so the sync writes nothing to it, and says which entry to remove.
+          this.warnStillDeclaredInCode(config.slug);
+          await seedFor(config.slug);
+          result.unchanged.push(config.slug);
+          continue;
+        }
+        const decision = this.codeFirstSyncStep(config, held);
         const { schemaHash, desiredTableName } = decision;
+        // A row whose only difference is its owner is written too, its owner alone
+        // (`declarationClaims`): the field-level comparison never asks who owns the row.
+        const step = ownerOnlyChange(config, decision)
+          ? "metadata"
+          : decision.step;
 
         if (decision.step === "create") {
           await this.registerCollection(
@@ -1275,15 +1483,19 @@ export class CollectionRegistryService extends BaseRegistryService<
               configPath: config.configPath,
               locked: true,
             },
-            { source: config.source ?? "code" }
+            { source: config.source ?? "code", claim: true }
           );
           result.updated.push(config.slug);
           await seedFor(config.slug);
-        } else if (decision.step === "metadata") {
+        } else if (step === "metadata") {
           await this.updateCollection(
             config.slug,
-            { ...declaredMetadata(config), locked: true },
-            { source: config.source ?? "code" }
+            {
+              ...declaredMetadata(config),
+              configPath: config.configPath,
+              locked: true,
+            },
+            { source: config.source ?? "code", claim: true }
           );
           result.updated.push(config.slug);
         } else {
@@ -1600,6 +1812,9 @@ export class CollectionRegistryService extends BaseRegistryService<
           : webhooks
         : null,
       localized: r.localized === 1 || r.localized === true,
+      // The workflow a Builder collection names; null when none, or on a row written before the
+      // column existed.
+      workflow: typeof r.workflow === "string" ? r.workflow : null,
       configPath,
       schemaHash,
       schemaVersion,

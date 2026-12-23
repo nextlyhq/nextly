@@ -14,9 +14,12 @@
 
 import type { FieldConfig } from "nextly/config";
 
+import { holdsTranslatedText } from "@admin/components/features/entries/container-text";
+import { fieldLabel } from "@admin/lib/field-label";
+
 import { sameFieldValue } from "./same-form-value";
 import {
-  formFieldsOf,
+  formFieldsWithin,
   snapshotToFormValues,
   type NamedField,
 } from "./snapshot-to-form-values";
@@ -27,12 +30,19 @@ export type RestoreRowDisabled =
   | "hidden"
   | "read-only"
   | "removed"
-  | "no-language";
+  | "no-language"
+  | "other-language";
 
 /** One field the version holds differently from the editor. */
 export interface RestoreRow {
   name: string;
+  /** The field's name as the editor shows it: its label, else its key made readable. */
   label: string;
+  /**
+   * The named containers the editor lays the field out in, outermost first,
+   * so the list names it as the form places it ("Search result › Meta title").
+   */
+  place?: readonly string[];
   /** Chosen for the restore; a disabled field never is. */
   chosen: boolean;
   disabled?: RestoreRowDisabled;
@@ -70,6 +80,12 @@ export interface RestorePlanInput {
    * restore of it does.
    */
   versionLocale?: string | null;
+  /**
+   * The language the editor writes. A version of another language is restored
+   * here only for its shared fields (a translation page hands one over), as
+   * its translated values belong to that language.
+   */
+  editorLocale?: string;
 }
 
 /** The reasons R-8 gives the person, as they read them. */
@@ -78,17 +94,21 @@ const REASONS: Record<RestoreRowDisabled, string> = {
   "read-only": "You can't edit this field",
   removed: "No longer in this content type",
   "no-language": "This version holds no language for this field",
+  "other-language": "Restored on its language's translation page",
 };
 
 export function restorePlan(input: RestorePlanInput): RestoreRow[] {
   const withheld = new Set(input.withheld.map(path => path.split(".")[0]));
   const versionValues = snapshotToFormValues(input.fields, input.snapshot);
-  const formFields = formFieldsOf(input.fields);
+  const laidOut = formFieldsWithin(input.fields);
+  const formFields = laidOut.map(entry => entry.field);
   const rows: RestoreRow[] = [];
 
-  for (const field of formFields) {
-    const row = rowFor(field, input, withheld, versionValues);
-    if (row) rows.push(row);
+  for (const { field, within } of laidOut) {
+    const row = rowFor(field, within, input, withheld, versionValues);
+    if (!row) continue;
+    const place = placeOf(within);
+    rows.push(place.length > 0 ? { ...row, place } : row);
   }
 
   // A field the version holds that the content type no longer has, as the
@@ -99,7 +119,9 @@ export function restorePlan(input: RestorePlanInput): RestoreRow[] {
     if (known.has(key) || !Object.hasOwn(input.snapshot, key)) continue;
     rows.push({
       name: key,
-      label: key,
+      // Named as the comparison names a field gone from the content type:
+      // its key made readable, since no label survives it.
+      label: fieldLabel({ name: key }),
       replacesUnsaved: false,
       shared: false,
       ...disabledAs("removed"),
@@ -114,6 +136,7 @@ export function restorePlan(input: RestorePlanInput): RestoreRow[] {
  */
 function rowFor(
   field: NamedField,
+  within: readonly FieldConfig[],
   input: RestorePlanInput,
   withheld: ReadonlySet<string>,
   versionValues: Record<string, unknown>
@@ -139,17 +162,167 @@ function rowFor(
   // Compared as the field holds its values: a JSON field's empty values
   // apart, a relationship by the ids it names.
   if (sameFieldValue(field.type, value, input.current[name])) return undefined;
-  // A translated value of a version that holds no language belongs to no
-  // language, so it is never put into the language being edited.
-  if (input.versionLocale === null && input.translatable?.has(name) === true) {
-    return { ...base, ...disabledAs("no-language") };
-  }
+  const notThisLanguage = languageHeldBack(field, within, input);
+  if (notThisLanguage) return { ...base, ...disabledAs(notThisLanguage) };
   // A field the person may read but not change now keeps the version's value:
   // what stops the change (another editor holding the document, a condition)
   // can clear while the version is on screen, and the field is offered then.
   return input.canEdit(name)
     ? { ...base, chosen: true, value }
     : { ...base, ...disabledAs("read-only"), value };
+}
+
+/**
+ * Why a translated value is not the language's being edited, or undefined
+ * where it is (or the field is shared).
+ */
+function languageHeldBack(
+  field: NamedField,
+  within: readonly FieldConfig[],
+  input: RestorePlanInput
+): "no-language" | "other-language" | undefined {
+  const name = field.name;
+  // A version that holds no language: a translated value of its belongs to
+  // no language, so it is never put into the language being edited.
+  if (input.versionLocale === null && input.translatable?.has(name) === true) {
+    return "no-language";
+  }
+  // Another language's version: a translated value of its belongs to that
+  // language, never to the one this editor writes. A container is shared by
+  // its name, yet the text inside it is translated row by row, so restoring
+  // it whole would put that language's text into this editor; it is held
+  // back with the fields it holds translated.
+  const other =
+    typeof input.versionLocale === "string" &&
+    input.editorLocale !== undefined &&
+    input.versionLocale !== input.editorLocale &&
+    (input.translatable?.has(name) === true ||
+      holdsTranslatedText(
+        asTheWalkerReads(field, within),
+        input.translatable !== undefined
+      ));
+  return other ? "other-language" : undefined;
+}
+
+/**
+ * The field, as the translated-text walker may read it: under the unnamed
+ * groups that lay it out, as they really declare themselves — one saying it
+ * is not translated shares what it lays out — with a repeater's row `id`
+ * left out, which is the key storage files each row's translations under,
+ * never text. An ordinary field named `id` stays.
+ */
+function asTheWalkerReads(
+  field: NamedField,
+  within: readonly FieldConfig[]
+): Parameters<typeof holdsTranslatedText>[0] {
+  const under = within.reduceRight<FieldConfig>(
+    (inner, wrapper) => ({ ...asGroupForTheWalk(wrapper), fields: [inner] }),
+    field
+  );
+  return { type: "group", fields: [withoutRowIdentity(under)] };
+}
+
+/**
+ * The wrapper as the walker reads it: a layout row is a wrapper, not a value
+ * level, and is read through as the group its children stand in for — left
+ * as a row, the text beneath it is never examined.
+ */
+function asGroupForTheWalk(wrapper: FieldConfig): FieldConfig {
+  if (!isNamedField(wrapper) && (wrapper as { type: string }).type === "row") {
+    return { ...wrapper, type: "group" };
+  }
+  return wrapper;
+}
+
+/**
+ * A repeater's child with the row `id` left out through the unnamed
+ * wrappers that lay it out: a named child that is one is the row key, and
+ * one under an unnamed wrapper is the same key, so moving it under a row
+ * must not make the repeater's shared fields read as translated text. A
+ * named wrapper is left alone: an `id` inside it is its own field.
+ */
+function withoutRowKey(field: FieldConfig): FieldConfig {
+  if (isNamedField(field)) return field;
+  const own = field as { fields?: unknown };
+  if (!Array.isArray(own.fields)) return field;
+  return {
+    ...field,
+    fields: (own.fields as unknown[])
+      .filter(child => !isNamedField(child) || child.name !== "id")
+      .map(child => withoutRowKey(asGroupForTheWalk(child as FieldConfig))),
+  };
+}
+
+/** `field` with every repeater's row `id` left out, down the tree. */
+function withoutRowIdentity(field: FieldConfig): FieldConfig {
+  const own = field as {
+    fields?: unknown;
+    componentFields?: unknown;
+    componentSchemas?: unknown;
+    type: string;
+  };
+  if (own.type === "repeater" && Array.isArray(own.fields)) {
+    const kept = (own.fields as unknown[])
+      .filter(child => !isNamedField(child) || child.name !== "id")
+      .map(child =>
+        withoutRowIdentity(
+          withoutRowKey(asGroupForTheWalk(child as FieldConfig))
+        )
+      );
+    return { ...field, fields: kept } as FieldConfig;
+  }
+  if (Array.isArray(own.fields)) {
+    const kept = (own.fields as unknown[]).map(child =>
+      withoutRowIdentity(asGroupForTheWalk(child as FieldConfig))
+    );
+    return { ...field, fields: kept } as FieldConfig;
+  }
+  if (Array.isArray(own.componentFields)) {
+    const kept = (own.componentFields as unknown[]).map(child =>
+      withoutRowIdentity(asGroupForTheWalk(child as FieldConfig))
+    );
+    return { ...field, componentFields: kept } as unknown as FieldConfig;
+  }
+  if (isRecord(own.componentSchemas)) {
+    const schemas = Object.fromEntries(
+      Object.entries(own.componentSchemas).map(([type, schema]) => {
+        if (!isRecord(schema) || !Array.isArray(schema.fields)) {
+          return [type, schema];
+        }
+        return [
+          type,
+          {
+            ...schema,
+            fields: (schema.fields as unknown[]).map(child =>
+              withoutRowIdentity(asGroupForTheWalk(child as FieldConfig))
+            ),
+          },
+        ];
+      })
+    );
+    return { ...field, componentSchemas: schemas } as unknown as FieldConfig;
+  }
+  return field;
+}
+
+/** An unnamed record wrapper around unknown data. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Whether an unknown child is a named field, by the form's own walk's rule: a
+ * name counts only as a non-empty string, so a wrapper named `""` is a layout
+ * wrapper like one with no name.
+ */
+function isNamedField(child: unknown): child is { name: string } {
+  return (
+    typeof child === "object" &&
+    child !== null &&
+    "name" in child &&
+    typeof child.name === "string" &&
+    child.name.length > 0
+  );
 }
 
 /** An empty value as the version stored it: its own "" or [], else null. */
@@ -173,9 +346,30 @@ export function restoreRowReason(disabled: RestoreRowDisabled): string {
   return REASONS[disabled];
 }
 
+/**
+ * A field's name as the editor shows it, by the editor's own rule: its label,
+ * else its key made readable. The key itself ("metaTitle") is what the person
+ * never sees in the form.
+ */
 function labelOf(field: NamedField): string {
   const label = (field as { label?: unknown }).label;
-  return typeof label === "string" && label.length > 0 ? label : field.name;
+  return fieldLabel({
+    name: field.name,
+    ...(typeof label === "string" ? { label } : {}),
+  });
+}
+
+/**
+ * The containers a field is laid out in, by their labels, outermost first.
+ * One nobody labelled draws no heading in the form, so it adds no step.
+ */
+function placeOf(within: readonly FieldConfig[]): string[] {
+  return within.flatMap(container => {
+    const label = (container as { label?: unknown }).label;
+    return typeof label === "string" && label.trim() !== ""
+      ? [label.trim()]
+      : [];
+  });
 }
 
 /**

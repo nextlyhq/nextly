@@ -73,7 +73,9 @@ export const Posts = defineCollection({
     // marked factory.
     blocks({
       name: "sections",
-      blocks: { allow: ["core/*"] },
+      // The core blocks and the site's placed components: `core/*` is exact
+      // and names no component, whose type is the engine's own.
+      blocks: { allow: ["core/*", "nextly/component-instance"] },
       admin: { condition: { field: "editorMode", equals: "page-builder" } },
     }),
     relationship({
@@ -110,12 +112,16 @@ export const Posts = defineCollection({
   versions: { drafts: true },
   admin: {
     useAsTitle: "title",
-    // Where a post previews: the address its `(frontend)/[...slug]` route
+    // A post's fields come first: its Page Builder field is one of two ways
+    // to write the body, chosen per post, so a post opens in the form rather
+    // than in the page editor, where an entry with such a field otherwise
+    // opens wherever the field sits.
+    opensIn: "form",
+    // Where a post previews: the address its `(frontend)/[[...slug]]` route
     // serves it at, so the editor's Preview, beside the form or in a tab,
-    // shows the post as its template draws it. That route draws published
-    // posts only: its draft gate speaks for pages, so a post never published
-    // previews as not found, and a published post's unpublished edits are
-    // not in its preview.
+    // shows the post as its template draws it. The route's draft gate grants
+    // a preview link's own post there, its working draft, never published or
+    // not; every other post stays published.
     preview: { url: previewUrlFromTemplate("/blog/{slug}") },
   },
 });

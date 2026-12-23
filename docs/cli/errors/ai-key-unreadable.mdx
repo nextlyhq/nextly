@@ -1,0 +1,25 @@
+---
+title: AI_KEY_UNREADABLE
+description: "A key test found a key saved in the AI settings that can no longer be opened, because the site's secret changed since it was saved."
+---
+
+## Cause
+
+A key test found a key saved in the AI settings that can no longer be opened, because the site's secret changed since it was saved.
+
+A key saved in **Settings › AI** is sealed under the site's secret, `NEXTLY_SECRET`. When the secret changes, a key sealed under the old one can no longer be opened, so the provider can't be asked anything. The key at the provider is unharmed.
+
+## Fix
+
+- Enter the key again in **Settings › AI**.
+- Or set the old secret as `NEXTLY_SECRET_PREVIOUS`: the key opens again and is sealed under the new secret the next time it is read.
+- Run `nextly ai test` again.
+
+## Example
+
+```text
+✗ The stored key for "openai" can't be read since the site secret changed. Enter it again in Settings › AI.
+  Why:  A saved key is sealed under the site's secret, `NEXTLY_SECRET`. Sealed under another secret, it can't be opened, so nothing could be sent to the provider. The key itself is unharmed at the provider.
+  Next: Enter the key again in Settings › AI, or put the previous secret in `NEXTLY_SECRET_PREVIOUS` so the key opens and is sealed again, then test again with `nextly ai test`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-key-unreadable  (AI_KEY_UNREADABLE)
+```

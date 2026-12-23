@@ -8,17 +8,19 @@
  *
  * ## A header is a component
  *
- * There is no separate document kind for a site header or footer. A Layout
- * names which component fills each of its areas, so the ROLE lives on the
- * placement rather than on the document, and a header inherits everything a
- * component has: per-instance editable fields, variants, drafts, a usage count.
+ * There is no separate document kind for a site header or footer. The site
+ * and each page name which component they draw as their header and footer,
+ * so the ROLE lives on that choice rather than on the document, and a header
+ * inherits everything a component has: per-instance editable fields,
+ * variants, drafts, a usage count. Headers and footers are listed with every
+ * other component, under the Components list's Headers and Footers tabs.
  *
  * The alternative — a second document type for regions — was measured against
  * the products that ship it, and the same complaint follows every one of them:
  * a region built as a weaker thing cannot be edited by the people who need to
  * edit it, because the machinery that makes a component editable was never
- * built twice. Adding an announcement bar or a sidebar later is a new AREA on
- * the Layout, not a new kind of document.
+ * built twice. Adding an announcement bar or a sidebar later is a new area,
+ * not a new kind of document.
  *
  * `area` below is the hint that keeps the two uses apart in the UI without
  * making them different things.
@@ -43,11 +45,18 @@ import { layoutAreaOptions } from "./areas";
 export const COMPONENTS_SLUG = "components";
 
 /**
+ * What the form draws "Use as" with: Anywhere, Header and Footer, each a
+ * choice (`admin/components-list/UseAsField`).
+ */
+export const USE_AS_FIELD_COMPONENT =
+  "@nextlyhq/plugin-page-builder/admin#UseAsField";
+
+/**
  * The plugin-owned `components` collection.
  *
  * Takes no preview options, for the reason patterns takes none: a component
  * is never served at an address of its own. It reaches a visitor only inside
- * a page or a Layout, so it has no preview path.
+ * a page, so it has no preview path.
  *
  * `isStore` says whether this collection is where the site's components are
  * kept, which it is unless the host names a store of its own
@@ -63,20 +72,24 @@ export function componentsCollection(
     labels: { singular: "Component", plural: "Components" },
     fields: [
       text({ name: "title", required: true }),
-      text({ name: "slug", required: true, unique: true }),
+      // Kept once for every language: an identifier code and other documents
+      // name, not a translated address as a page's slug is.
+      text({ name: "slug", localized: false, required: true, unique: true }),
       textarea({ name: "description" }),
       text({ name: "category" }),
-      // Which area of a header & footer set this component suits, if any,
-      // read as what it is used as. It orders the pickers and does not gate
-      // them: a component used as the header can still be placed inline on a
-      // page that wants its navigation baked in. Empty is "Anywhere": no hint,
-      // an ordinary in-page component offered everywhere. The stored values
-      // stay `header`, `footer` and empty.
+      // What this component is used as: a header, a footer, or anywhere. It
+      // sorts the Components list into its Headers, Footers and Other tabs
+      // and orders the pickers; it does not gate them: a component used as
+      // the header can still be placed inline on a page that wants its
+      // navigation baked in. Empty is "Anywhere": an ordinary in-page
+      // component offered everywhere. The stored values stay `header`,
+      // `footer` and empty; the form's control offers Anywhere as a choice of
+      // its own, so a header can be set back to it.
       select({
         name: "area",
         label: "Use as",
         options: layoutAreaOptions(),
-        admin: { placeholder: "Anywhere", isClearable: true },
+        admin: { component: USE_AS_FIELD_COMPONENT },
       }),
       blocks({
         name: "content",
@@ -115,6 +128,10 @@ export function componentsCollection(
     admin: {
       useAsTitle: "title",
       hidden: true,
+      // The list's columns until the reader chooses in Columns: the name,
+      // what it is for and its category. Slug is every row's id for code
+      // and other documents, so it is offered in Columns, not shown.
+      defaultColumns: ["title", "description", "category"],
       // The store's components are deleted only through Delete component,
       // which turns their copies into plain blocks first: the store refuses
       // any other delete, so its list offers no Delete of its own. The plugin

@@ -25,7 +25,7 @@ import type {
 import { assertSchemaLockHeld } from "../pipeline/schema-lock";
 
 import { pluginOfLedgerRow } from "./ledger-scope";
-import { standingOf } from "./migration-state";
+import { appliedFromOneRead, standingOf } from "./migration-state";
 import { newestEventsByFilename } from "./newest-event";
 import { asRepositoryDb, type RepositoryDb } from "./repository-db";
 
@@ -51,6 +51,11 @@ export interface SchemaEventRow {
   startedAt: Date;
   endedAt: Date | null;
   durationMs: number | null;
+  /**
+   * Who the change was made by, as the journal spells it (`journal/applied-by`).
+   * Optional, as a row built by hand rather than read leaves it out.
+   */
+  appliedBy?: string | null;
   note: string | null;
   statementsExecuted: number | null;
   supersededEventIds: string[] | null;
@@ -64,6 +69,8 @@ export interface RecordStartInput {
   sha256?: string | null;
   scopeKind?: SchemaEventScopeKind | null;
   scopeSlug?: string | null;
+  /** Who the change was made by, as the journal spells it (`journal/applied-by`). */
+  appliedBy?: string | null;
 }
 
 export interface MarkAppliedInput {
@@ -229,6 +236,8 @@ export class SchemaEventsRepository {
     if (input.sha256 !== undefined) values.sha256 = input.sha256;
     if (input.scopeKind !== undefined) values.scopeKind = input.scopeKind;
     if (input.scopeSlug !== undefined) values.scopeSlug = input.scopeSlug;
+    // In the same insert, so a row is never seen without the person it names.
+    if (input.appliedBy !== undefined) values.appliedBy = input.appliedBy;
 
     await this.db.insert(this.table).values(values);
     return id;
@@ -390,6 +399,14 @@ export class SchemaEventsRepository {
   async isFileApplied(filename: string): Promise<boolean> {
     const rows = await this.findFileApplies(filename);
     return standingOf(filename, rows).state === "applied";
+  }
+
+  /**
+   * `isFileApplied` for many files from one read of the ledger (`appliedFromOneRead`): for a pass
+   * that asks about each migration of a folder and records nothing between its questions.
+   */
+  appliedFileReader(): (filename: string) => Promise<boolean> {
+    return appliedFromOneRead(() => this.listFileApplies());
   }
 
   /** Find a row by id. */

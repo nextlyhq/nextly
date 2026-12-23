@@ -29,6 +29,9 @@ import type {
   TimeseriesArgs,
   TimeseriesResult,
   CreateArgs,
+  CreateFromSourceArgs,
+  CollectionReadRow,
+  StatusOption,
   RowFromCollectionSlug,
   DeleteArgs,
   DeleteResult,
@@ -53,6 +56,7 @@ import {
   createErrorFromSingleResult,
   isNotFoundError,
   mergeConfig,
+  suppliedByCall,
 } from "./helpers";
 import { hiddenFieldRead } from "./hidden-fields";
 
@@ -67,10 +71,13 @@ import { hiddenFieldRead } from "./hidden-fields";
  *
  * @throws {NextlyError} If the operation fails.
  */
-export async function find<TSlug extends CollectionSlug>(
+export async function find<
+  TSlug extends CollectionSlug,
+  TStatus extends StatusOption | undefined = undefined,
+>(
   ctx: NextlyContext,
-  args: FindArgs<TSlug>
-): Promise<ListResult<RowFromCollectionSlug<TSlug>>> {
+  args: FindArgs<TSlug> & { status?: TStatus }
+): Promise<ListResult<CollectionReadRow<TSlug, TStatus>>> {
   const config = mergeConfig(ctx.defaultConfig, args);
   // One per call: the refusal and every row returned read each source's
   // declarations once.
@@ -105,6 +112,7 @@ export async function find<TSlug extends CollectionSlug>(
     fallbackLocale: config.fallbackLocale,
     sourceLocales: args.sourceLocales,
     translations: args.translations,
+    ...(args.reviewState === true ? { reviewState: true } : {}),
     context: config.context,
   });
 
@@ -116,7 +124,9 @@ export async function find<TSlug extends CollectionSlug>(
   // the canonical ListResult envelope (`{ items, meta }`). Default missing
   // pagination fields so this still produces a valid meta block when the
   // service returns a slim payload (some test fixtures omit them).
-  const legacy = result.data as PaginatedResponse<RowFromCollectionSlug<TSlug>>;
+  const legacy = result.data as PaginatedResponse<
+    CollectionReadRow<TSlug, TStatus>
+  >;
   const total = legacy.totalDocs ?? legacy.docs.length;
   const limit = legacy.limit ?? args.limit ?? legacy.docs.length;
   const page = legacy.page ?? args.page ?? 1;
@@ -134,6 +144,10 @@ export async function find<TSlug extends CollectionSlug>(
       totalPages,
       hasNext: legacy.hasNextPage ?? page < totalPages,
       hasPrev: legacy.hasPrevPage ?? page > 1,
+      // A total counted no further than it had to, or a filter that read no further than it
+      // may: a floor, said as REST says it. Carried only when set, so an exact total's meta is
+      // unchanged.
+      ...(legacy.totalCapped ? { totalCapped: true as const } : {}),
     },
   };
 }
@@ -141,10 +155,14 @@ export async function find<TSlug extends CollectionSlug>(
 /**
  * Find a single document by ID.
  */
-export async function findByID<TSlug extends CollectionSlug>(
+export async function findByID<
+  TSlug extends CollectionSlug,
+  TStatus extends StatusOption | undefined = undefined,
+  TDraft extends boolean | undefined = undefined,
+>(
   ctx: NextlyContext,
-  args: FindByIDArgs<TSlug>
-): Promise<RowFromCollectionSlug<TSlug> | null> {
+  args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
+): Promise<CollectionReadRow<TSlug, TStatus, TDraft> | null> {
   const config = mergeConfig(ctx.defaultConfig, args);
   try {
     const result = await ctx.collectionsHandler.getEntry({
@@ -181,7 +199,7 @@ export async function findByID<TSlug extends CollectionSlug>(
     }
 
     return await hiddenFieldRead(config).without(
-      result.data as RowFromCollectionSlug<TSlug>,
+      result.data as CollectionReadRow<TSlug, TStatus, TDraft>,
       { kind: "collection", slug: args.collection }
     );
   } catch (error) {
@@ -220,13 +238,26 @@ export async function create<TSlug extends CollectionSlug>(
       args.data
     )
   );
+  return createdEnvelope<TSlug>(args.collection, result, warnings);
+}
 
+/**
+ * A create's answer as the wire's `respondMutation` envelope: its row, and
+ * the side-effect warnings collected around it; a refused create thrown as
+ * its error. One shape for `create` and `createFromSource`.
+ */
+function createdEnvelope<TSlug extends CollectionSlug>(
+  collection: TSlug,
+  result: Awaited<
+    ReturnType<NextlyContext["collectionsHandler"]["createEntry"]>
+  >,
+  warnings: MutationResult<unknown>["warnings"]
+): MutationResult<RowFromCollectionSlug<TSlug>> {
   if (!result.success) {
     throw createErrorFromResult(result);
   }
-
   return {
-    message: buildMutationMessage(args.collection, "created"),
+    message: buildMutationMessage(collection, "created"),
     item: result.data as RowFromCollectionSlug<TSlug>,
     ...(warnings ? { warnings } : {}),
   };
@@ -721,6 +752,41 @@ export async function duplicate<TSlug extends CollectionSlug>(
 }
 
 /**
+ * @experimental Create a document that copies a stored one: the source is
+ * read as the caller first, and refused as that read refuses it, before
+ * anything is created; the new document's field validators are then told
+ * what it copies (`PluginFieldWrite.copiedFrom`). Intended to become stable.
+ * Returns the `respondMutation` envelope.
+ */
+export async function createFromSource<TSlug extends CollectionSlug>(
+  ctx: NextlyContext,
+  args: CreateFromSourceArgs<TSlug>
+): Promise<MutationResult<RowFromCollectionSlug<TSlug>>> {
+  const config = mergeConfig(ctx.defaultConfig, args);
+
+  const { result, warnings } = await collectingWarnings(() =>
+    ctx.collectionsHandler.createEntryFromSource({
+      collectionName: args.collection,
+      // Copied field by field, so nothing else of the caller's object rides
+      // along with the entry it names.
+      source: {
+        collection: args.source.collection,
+        id: args.source.id,
+        ...(args.source.field === undefined
+          ? {}
+          : { field: args.source.field }),
+      },
+      data: args.data,
+      ...accessOptions(config),
+      locale: config.locale,
+      context: config.context,
+      disableRevalidate: config.disableRevalidate,
+    })
+  );
+  return createdEnvelope<TSlug>(args.collection, result, warnings);
+}
+
+/**
  * @experimental Rewrite one field of an entry, or of a Single, on its live
  * copy and on every pending draft that holds it, in one transaction, without
  * publishing: each draft stays a draft and the status is unchanged. Refused with
@@ -732,7 +798,9 @@ export async function rewriteField(
   ctx: NextlyContext,
   args: RewriteFieldArgs | RewriteSingleFieldArgs
 ): Promise<MutationResult<FieldRewriteResult>> {
-  const config = mergeConfig(ctx.defaultConfig, args);
+  // Read as the access check reads a call: an `undefined` it forwards keeps
+  // the instance's setting rather than replacing it.
+  const config = mergeConfig(ctx.defaultConfig, suppliedByCall(args));
   // The request is the call's own fields alone: the instance's default
   // language would otherwise reach a shared field, which takes none.
   const request = parseFieldRewrite({
@@ -748,8 +816,8 @@ export async function rewriteField(
   const access = accessOptions(config);
   const caller = {
     user: access.user,
-    // Trusted unless the call says otherwise, as every Direct API call is.
-    overrideAccess: access.overrideAccess !== false,
+    // Trusted only where asked, as every Direct API call is.
+    overrideAccess: access.overrideAccess === true,
     authenticatedScope: access.authenticatedScope,
   };
   // A Single's rewrite goes through the Single's own write path.

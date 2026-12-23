@@ -84,7 +84,8 @@ function formsPlugin(newer: boolean) {
 function appEntities(newer: boolean) {
   const fields = [
     text({ name: "title" }),
-    ...(newer ? [text({ name: "subtitle" })] : []),
+    // At most 5 characters, so a save of it is seen to be judged by its rules.
+    ...(newer ? [text({ name: "subtitle", maxLength: 5 })] : []),
   ];
   return {
     collections: [defineCollection({ slug: "pssm_posts", fields })],
@@ -288,7 +289,10 @@ describe.each(getConfiguredTestDialects())(
 
       // The collection is served as its registry row describes it, without
       // the field, so a read that does not reach the field is answered.
-      const listed = await nextly.find({ collection: "pssm_posts" });
+      const listed = await nextly.find({
+        overrideAccess: true,
+        collection: "pssm_posts",
+      });
       expect(listed.items).toEqual([]);
 
       // A write of the field reaches its column: trusted server code is told
@@ -296,6 +300,7 @@ describe.each(getConfiguredTestDialects())(
       expect(
         await nextly
           .create({
+            overrideAccess: true,
             collection: "pssm_posts",
             data: { title: "First", subtitle: "One" },
           })
@@ -306,7 +311,7 @@ describe.each(getConfiguredTestDialects())(
       // is told the field.
       expect(
         await nextly
-          .findSingle({ slug: "pssm_banner" })
+          .findSingle({ overrideAccess: true, slug: "pssm_banner" })
           .then(() => ({ code: "answered" }), answer)
       ).toEqual({ code: "ENTITY_NOT_MIGRATED", field: "subtitle" });
 
@@ -386,9 +391,34 @@ describe.each(getConfiguredTestDialects())(
       // The first call follows the stored version: the definitions it loads keep the field the
       // configuration declares, as the start's did.
       await nextly.updateSingle({
+        overrideAccess: true,
         slug: "pssm_banner",
         data: { title: "Banner", subtitle: "Kept", _overwrite: true },
       } as never);
+      // Judged by the rules the configuration declares for it, as any field of the Single is:
+      // refused for its length, not as a key the Single does not have.
+      const tooLong = (await nextly
+        .updateSingle({
+          overrideAccess: true,
+          slug: "pssm_banner",
+          data: { subtitle: "Too long", _overwrite: true },
+        } as never)
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        )) as
+        | {
+            code?: string;
+            publicData?: { errors?: { path?: string; code?: string }[] };
+          }
+        | undefined;
+      expect(tooLong?.code).toBe("VALIDATION_ERROR");
+      expect(tooLong?.publicData?.errors?.map(e => e.path)).toContain(
+        "subtitle"
+      );
+      expect(tooLong?.publicData?.errors?.map(e => e.code)).not.toContain(
+        "UNKNOWN_FIELD"
+      );
 
       // Another copy's registry write moves the stored version; once the read interval has passed
       // this copy follows it, loading the definitions again.
@@ -399,7 +429,10 @@ describe.each(getConfiguredTestDialects())(
         setTimeout(resolve, SCHEMA_VERSION_READ_INTERVAL_MS + 250)
       );
 
-      const read = (await nextly.findSingle({ slug: "pssm_banner" })) as {
+      const read = (await nextly.findSingle({
+        overrideAccess: true,
+        slug: "pssm_banner",
+      })) as {
         subtitle?: unknown;
       };
       expect(read.subtitle).toBe("Kept");

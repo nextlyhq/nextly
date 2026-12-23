@@ -305,17 +305,24 @@ export async function migrationFilesInRunOrder(
 }
 
 /**
- * Each migration's file `dialect` runs, in run order, with its text: a
- * migration with no such file, or one that cannot be read, is left out. For
- * a reader that only lists or compares the files and has nothing to say
- * about one it cannot read.
+ * Each migration's file `dialect` runs, in run order, with its text, and
+ * apart from them each file that is there and could not be read, with the
+ * error. A migration with no file for `dialect` is in neither. For a reader
+ * that must tell "no such migration" from "a migration it could not read",
+ * as a check that answers "in step" must.
  */
-export async function readableMigrationFiles(
+export async function migrationFilesWithText(
   migrationsDir: string,
   dialect: SupportedDialect,
   declared?: DeclaredNames
-): Promise<{ baseName: string; filePath: string; content: string }[]> {
-  const files: { baseName: string; filePath: string; content: string }[] = [];
+): Promise<{
+  readable: { baseName: string; filePath: string; content: string }[];
+  unreadable: { baseName: string; filePath: string; error: unknown }[];
+}> {
+  const readable: { baseName: string; filePath: string; content: string }[] =
+    [];
+  const unreadable: { baseName: string; filePath: string; error: unknown }[] =
+    [];
   for (const { baseName, filePath } of await migrationFilesInRunOrder(
     migrationsDir,
     dialect,
@@ -323,16 +330,31 @@ export async function readableMigrationFiles(
   )) {
     if (filePath === undefined) continue;
     try {
-      files.push({
+      readable.push({
         baseName,
         filePath,
         content: await readFile(filePath, "utf-8"),
       });
-    } catch {
-      // Unreadable: left out, as the readers this serves always have.
+    } catch (error) {
+      unreadable.push({ baseName, filePath, error });
     }
   }
-  return files;
+  return { readable, unreadable };
+}
+
+/**
+ * Each migration's file `dialect` runs, in run order, with its text: a
+ * migration with no such file, or one that cannot be read, is left out
+ * (`migrationFilesWithText`'s readable files). For a reader that only lists
+ * or compares the files and has nothing to say about one it cannot read.
+ */
+export async function readableMigrationFiles(
+  migrationsDir: string,
+  dialect: SupportedDialect,
+  declared?: DeclaredNames
+): Promise<{ baseName: string; filePath: string; content: string }[]> {
+  return (await migrationFilesWithText(migrationsDir, dialect, declared))
+    .readable;
 }
 
 /**
@@ -388,19 +410,7 @@ export function getSortedBaseNames(
 // imports; re-exported here, where readers of the folder have always found it.
 export { compareMigrationBaseNames };
 
-/**
- * What to tell an operator about a Builder-written file with no snapshot: it
- * is not applied as written, and the file to commit instead is the one
- * `migrate:create` writes for the same change, which carries the snapshot
- * `nextly migrate` checks the database against.
- */
-export function builderMigrationRemedy(filename: string): string {
-  return (
-    `${filename} was written by the Schema Builder and has no snapshot beside it ` +
-    `(meta/${filename.replace(/\.sql$/, "")}.snapshot.json), so nothing ` +
-    `says what the database should look like once it has run. Replace it with the ` +
-    `migration \`nextly migrate:create\` writes for that change: delete ${filename}, ` +
-    `run \`nextly migrate:create --name=<name>\`, and commit the .sql file and its snapshot; ` +
-    `or delete it, if the change is already in a migration or not wanted.`
-  );
-}
+// In a module that imports nothing, so the CLI's error table names the remedy
+// without this module's imports; re-exported here, where the commands that
+// discover migrations read it.
+export { builderMigrationRemedy } from "../../domains/schema/migrate/builder-migration-remedy";

@@ -1,14 +1,14 @@
 /**
- * In-memory `ui-schema.json` mutations for the dev write API (spec §4.12.3).
+ * In-memory `ui-schema.json` mutations for the Schema Builder's save.
  *
  * `mutateManifest` applies one upsert/delete by slug and re-validates the whole
- * manifest through the shared Zod schema (validation Layer 4) — throwing
+ * manifest through the shared Zod schema — throwing
  * NEXTLY_UI_SCHEMA_INVALID before the caller writes anything. Pure: no HTTP, no
- * filesystem. The HTTP handler (route-handler/dev-schema-handler.ts) loads the
- * current manifest, calls this, then serializes + writes the result.
+ * filesystem. The save's writer (`builder-save/collection-save`), the one writer of the file,
+ * loads the current manifest, calls this, then serializes + writes the result with the migration.
  *
  * @module domains/schema/ui-schema/mutate
- * @since v0.0.3-alpha (Plan D3)
+ * @since v0.0.3-alpha
  */
 import { NextlyError } from "../../../errors";
 import {
@@ -62,15 +62,15 @@ export function mutateManifest(
     const slug = slugOf(mutation.entity);
     const idx =
       slug === undefined ? -1 : list.findIndex(e => slugOf(e) === slug);
-    // Full-replace by slug is intentional: callers (the admin builder via
-    // settings-to-manifest.ts) send a COMPLETE entity, so replacing lets a
-    // user unset an optional flag (e.g. turn Draft/Published off). We do not
-    // merge with the stored entity — a shallow merge would make unsetting
-    // impossible (an omitted key would silently retain the old value).
-    // Structurally-partial entities (missing slug/fields) are already
+    // Full-replace by slug is intentional: the save hands over a COMPLETE
+    // entity, so replacing lets a user unset an optional flag (e.g. turn
+    // Draft/Published off). We do not merge with the stored entity: a shallow
+    // merge would make unsetting impossible (an omitted key would silently
+    // retain the old value). Structurally-partial entities (missing slug/fields) are already
     // rejected by the Zod re-validation below (NEXTLY_UI_SCHEMA_INVALID).
     // The manifest is this road's record of the entity, so a pair of sibling fields its stored
-    // entry already holds keeps working and only a pair this write creates is refused.
+    // entry already holds keeps working and only a pair this write creates is refused, except a
+    // pair sharing a stored value, which is refused held or not.
     assertNoNewSiblingClashes(
       { kind: SIBLING_KIND[mutation.kind], slug: slug ?? "" },
       (mutation.entity as { fields?: unknown }).fields ?? [],
@@ -104,8 +104,7 @@ export function mutateManifest(
   const next = restorePluginFieldOptions(result.data, draft);
 
   // The upserted entity's own field types get to judge their declarations
-  // before this reaches the file. `dev-schema-handler` writes whatever comes
-  // back, so without this a declaration its plugin rejects lands in
+  // before this reaches the file. The save writes whatever comes back, so without this a declaration its plugin rejects lands in
   // `ui-schema.json` and is refused later — by HMR, or by the next boot, at a
   // point that no longer names the request that wrote it.
   //

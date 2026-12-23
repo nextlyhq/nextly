@@ -11,15 +11,17 @@
  * never declared them, and their contributor is not there to decide.
  *
  * So the push records who added each element (`ownerRowsToRecord`), as
- * `nextly migrate` does, and keeps the elements whose recorded owner no longer
- * declares any schema (`keptElements`): they are added to the desired state
+ * `nextly migrate` does, and keeps the elements whose recorded owner the
+ * configuration no longer lists (`keptElements`): they are added to the desired state
  * as the database has them, so no route plans their drop. A plugin removed
- * from the configuration keeps what it added, as it keeps its tables, until
- * `nextly plugins uninstall` removes them or the plugin returns.
+ * from the configuration keeps what it added, as it keeps its tables. An
+ * uninstall leaves in place what the app's migrations carry, with the rows that
+ * say it is the plugin's, so it is kept after that as well.
  *
  * A contributor that is still configured and stops declaring one of its
  * elements has removed it, and the push drops that one (it is the
- * contributor's own change). The app is always configured.
+ * contributor's own change), whether or not it still declares a schema. The
+ * app is always configured.
  *
  * What the push would still change of a kept owner's element — another owner
  * declaring an element of the same name with a different shape — is refused
@@ -136,26 +138,18 @@ function hiddenColumnElements(
 }
 
 /**
- * The owners the configuration still has a schema declaration from, as owner
- * rows spell them: the app always, and every plugin that declares a table or
- * adds an element to one.
+ * The owners the configuration still has, as owner rows spell them: the app always, and every
+ * plugin it lists (`configuredPluginNames`), whatever the plugin declares.
  *
- * A plugin that declares nothing any more is read as removed. Its tables are
- * already kept (the push manages only the tables the configuration declares),
- * and its elements on other owners' tables are kept the same way.
+ * A plugin the configuration no longer lists is read as removed. Its tables are already kept (the
+ * push manages only the tables the configuration declares), and its elements on other owners'
+ * tables are kept the same way. One still listed that declares no schema any more has removed what
+ * it added, as one that stops declaring an element has.
  */
-export function declaringOwners(
-  schema: ContributionSource | null | undefined,
-  dialect: SupportedDialect
+export function configuredOwners(
+  configuredPlugins: ReadonlySet<string>
 ): Set<string> {
-  const owners = new Set<string>(["app"]);
-  for (const owner of schema?.owners.values() ?? []) {
-    owners.add(ownerIdOf(owner));
-  }
-  for (const element of contributedElements(schema, dialect)) {
-    owners.add(ownerIdOf(element.owner));
-  }
-  return owners;
+  return new Set(["app", ...configuredPlugins]);
 }
 
 /**
@@ -224,7 +218,7 @@ function byName(snapshot: NextlySchemaSnapshot): Map<string, TableSpec> {
 
 /**
  * The elements the push keeps: each one an owner row records for a plugin
- * that declares no schema any more, that the database has on a table the
+ * the configuration no longer lists, that the database has on a table the
  * push manages, and that the desired state leaves out.
  *
  * A dimension the desired table does not track (`undefined`) plans no drop,
@@ -255,8 +249,8 @@ export function keptElements(input: {
 }
 
 /**
- * The elements the owner rows record for a plugin that declares no schema
- * any more: what a push neither drops nor changes.
+ * The elements the owner rows record for a plugin the configuration no longer
+ * lists: what a push neither drops nor changes.
  */
 function removedOwnersElements(
   rows: readonly OwnerRecord[],
@@ -417,7 +411,7 @@ function keptElementRefusal(
         message:
           `This schema change would ${change.act} the ${noun} "${change.name}" that the plugin "${ownerId}" added to the table "${change.table}"${why ?? ""}. ` +
           `"${ownerId}" is no longer in the configuration, so its ${noun} is kept as it is and nothing was applied. ` +
-          `Add "${ownerId}" back to the configuration, or run \`nextly plugins uninstall ${ownerId}\` to remove what it added, then apply the change again.`,
+          `Change the app's schema so that it leaves the ${noun} as it is: keep the column it stands on.`,
       },
     ],
     logContext: {
@@ -433,7 +427,7 @@ function keptElementRefusal(
 
 /**
  * Refuse a push that would drop, rename or change an element an owner row
- * records for a plugin that declares no schema any more.
+ * records for a plugin the configuration no longer lists.
  *
  * The kept elements are already in the desired state, so what reaches here
  * is a change another owner's declaration plans for one: a field of the same
@@ -507,31 +501,44 @@ function refuseKeptOverDroppedColumns(
 
 /**
  * Whether a kept element goes with `column`: an index or foreign key naming
- * it, or a check whose expression mentions it as a word. A check is read as
- * text, so a mention inside a string literal counts too: refusing then is the
- * safe side.
+ * it, an index whose expression or partial predicate mentions it, or a check
+ * whose expression mentions it. Expressions and predicates are read as text,
+ * so a mention inside a string literal counts too: going with the column is
+ * the safe side, since the database drops or refuses such an element with it.
+ * Also asked by the history roads (`plugin-owners.ts`), so a part kept for a
+ * departed plugin goes with the column as the push judges it.
  */
-function dependsOnColumn(
+export function dependsOnColumn(
   table: TableSpec | undefined,
-  element: KeptElement,
+  element: Pick<KeptElement, "kind" | "name">,
   column: string
 ): boolean {
   const named = <T extends { name: string }>(list: readonly T[] | undefined) =>
     list?.find(e => e.name === element.name);
   if (element.kind === "index") {
-    return named(table?.indexes)?.columns.includes(column) ?? false;
+    const index = named(table?.indexes);
+    return (
+      (index?.columns.includes(column) ?? false) ||
+      mentions(index?.expression, column) ||
+      mentions(index?.where, column)
+    );
   }
   if (element.kind === "fk") {
     return named(table?.foreignKeys)?.columns.includes(column) ?? false;
   }
   if (element.kind === "check") {
-    const sql = named(table?.checks)?.sql ?? "";
-    const escaped = column.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(^|[^A-Za-z0-9_])${escaped}($|[^A-Za-z0-9_])`, "i").test(
-      sql
-    );
+    return mentions(named(table?.checks)?.sql, column);
   }
   return false;
+}
+
+/** Whether `sql` names `column` as a whole word. */
+function mentions(sql: string | undefined, column: string): boolean {
+  if (sql === undefined || sql === "") return false;
+  const escaped = column.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^A-Za-z0-9_])${escaped}($|[^A-Za-z0-9_])`, "i").test(
+    sql
+  );
 }
 
 /** The kept elements on one table, by kind. */
@@ -580,7 +587,7 @@ export function describeKept(kept: readonly KeptElement[]): string {
   return [...byOwner]
     .map(
       ([owner, list]) =>
-        `kept what the plugin "${owner}" added, which is no longer configured (${list.join(", ")}); \`nextly plugins uninstall ${owner}\` removes it`
+        `kept what the plugin "${owner}" added, which is no longer configured (${list.join(", ")})`
     )
     .join("; ");
 }
@@ -618,17 +625,23 @@ export function assertNoContributedOwnerChange(
   assertNoOwnerChange(claims, recorded);
 }
 
-/** What the push read and wrote of the owner rows, for the steps after it. */
+/** What the push read of the owner rows, and what it records, for the steps after it. */
 export interface PushElementOwners {
   /** Every owner row, as it stands once the push has recorded its own. */
   rows: OwnerRecord[];
-  /** The owners the configuration still declares schema for. */
+  /** The owners the configuration still has (`configuredOwners`). */
   declaring: Set<string>;
+  /**
+   * Writes what `rows` already counts: retires the rows it left out and records the new ones, on
+   * `db` where given (the apply's own transaction). Run once the push has passed every refusal, so a
+   * refused push leaves no owner row claiming an element it never built.
+   */
+  write(db?: unknown): Promise<void>;
 }
 
 /**
- * Read the owner rows a push judges by, and bring the element rows up to date
- * first when `record` is set.
+ * Read the owner rows a push judges by, and plan bringing the element rows up
+ * to date when `record` is set; `write` makes those changes.
  *
  * Retires the element rows on the tables the push introspected whose element
  * is gone from both the configuration and the database (`retiredElementRows`),
@@ -645,6 +658,8 @@ export async function pushElementOwners(input: {
   db: unknown;
   dialect: SupportedDialect;
   schema: ContributionSource | null;
+  /** The plugins the configuration lists, whatever each declares (`configuredPluginNames`). */
+  configuredPlugins: ReadonlySet<string>;
   /** The tables the push introspected (`live` holds the ones that exist). */
   managedTables: readonly string[];
   live: NextlySchemaSnapshot;
@@ -655,11 +670,13 @@ export async function pushElementOwners(input: {
     { SCHEMA_OWNERS_TABLE },
     { SchemaOwnersRepository },
     { retiredElementRows },
+    { readingOthersElements },
   ] = await Promise.all([
     import("../pipeline/diff/introspect-live"),
     import("../../../schemas/schema-owners"),
     import("./schema-owners-repository"),
     import("./retired-elements"),
+    import("./removed-elements"),
   ]);
   let exists: boolean;
   try {
@@ -676,24 +693,18 @@ export async function pushElementOwners(input: {
   }
   if (!exists) return undefined;
   const repository = new SchemaOwnersRepository(input.db, input.dialect);
-  const declaring = declaringOwners(input.schema, input.dialect);
-  let rows = await repository.read();
-  if (!input.record) return { rows, declaring };
+  const declaring = configuredOwners(input.configuredPlugins);
+  // A record there that cannot be read refuses the change, never read as no element at all.
+  let rows = await readingOthersElements("The change", () => repository.read());
+  if (!input.record) return { rows, declaring, write: () => Promise.resolve() };
 
   const contributed = contributedElements(input.schema, input.dialect);
   const managed = new Set(input.managedTables.map(t => t.toLowerCase()));
   const retired = retiredElementRows({
     rows: rows.filter(row => managed.has(row.tableName.toLowerCase())),
-    declared: groupByTable(contributed),
+    declared: contributedByTable(contributed),
     live: input.live,
   });
-  for (const row of retired) {
-    await repository.deleteElement(
-      row.tableName,
-      row.elementKind,
-      row.elementName ?? ""
-    );
-  }
   const gone = new Set(retired.map(row => ownerRecordKey(row)));
   rows = rows.filter(row => !gone.has(ownerRecordKey(row)));
 
@@ -703,12 +714,28 @@ export async function pushElementOwners(input: {
     new Set(input.schema?.owners.keys() ?? []),
     rows
   );
-  await repository.upsert(added);
-  return { rows: [...rows, ...added], declaring };
+  const write = async (db?: unknown): Promise<void> => {
+    const on =
+      db === undefined
+        ? repository
+        : new SchemaOwnersRepository(db, input.dialect);
+    for (const row of retired) {
+      await on.deleteElement(
+        row.tableName,
+        row.elementKind,
+        row.elementName ?? ""
+      );
+    }
+    await on.upsert(added);
+  };
+  return { rows: [...rows, ...added], declaring, write };
 }
 
-/** Contributed elements grouped by table, as `retiredElementRows` reads them. */
-function groupByTable(
+/**
+ * Contributed elements grouped by table, as `retiredElementRows` reads them: what the configuration
+ * declares, which the push and `nextly migrate` retire rows against alike.
+ */
+export function contributedByTable(
   contributed: readonly ContributedElement[]
 ): Map<string, Array<Omit<ContributedElement, "table">>> {
   const out = new Map<string, Array<Omit<ContributedElement, "table">>>();

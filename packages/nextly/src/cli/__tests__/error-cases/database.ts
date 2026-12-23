@@ -3,7 +3,12 @@
  *
  * @module cli/__tests__/error-cases/database
  */
-import { connectionFailure } from "../../errors/areas/database";
+import {
+  connectionFailure,
+  databaseDialectDiffers,
+  databaseSettingsDisagree,
+  dialectNotStated,
+} from "../../errors/areas/database";
 import { databaseEnvError } from "../../errors";
 
 import type { ErrorCases } from "./types";
@@ -31,11 +36,39 @@ export const DATABASE_CASES = {
       else process.env.DB_DIALECT = previous;
     }
   },
+  DATABASE_DIALECT_DIFFERS: () => databaseDialectDiffers("mysql", "postgresql"),
+  DATABASE_SETTINGS_DISAGREE: () =>
+    databaseSettingsDisagree({ stated: "sqlite", addressed: "postgresql" }),
+  DIALECT_NOT_STATED: () => dialectNotStated(),
   DATABASE_UNREACHABLE: () =>
     connectionFailure(
       "postgresql",
       Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:5432"), {
         code: "ECONNREFUSED",
+      })
+    ),
+  // As the MySQL adapter throws it at connect for a MySQL 8 `caching_sha2_password` login over a
+  // plain connection the server has not cached: mysql2's own code, on the cause the adapter wraps.
+  DATABASE_LOGIN_REFUSED_UNENCRYPTED: () =>
+    connectionFailure(
+      "mysql",
+      new Error("Failed to connect to the database", {
+        cause: Object.assign(
+          new Error(
+            "Authentication requires secure connection, or allowPublicKeyRetrieval to be set"
+          ),
+          { code: "PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED" }
+        ),
+      })
+    ),
+  // As the SQLite adapter throws it at connect when another connection holds the file: the
+  // driver's own code and message, with the adapter's kind for a busy database.
+  DATABASE_FILE_BUSY: () =>
+    connectionFailure(
+      "sqlite",
+      Object.assign(new Error("database is locked"), {
+        code: "SQLITE_BUSY",
+        kind: "timeout",
       })
     ),
   // The factory's own wording when the adapter's package cannot be imported.

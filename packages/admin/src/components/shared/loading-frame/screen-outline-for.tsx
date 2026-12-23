@@ -20,7 +20,10 @@ import {
   USERS_LIST_COLUMNS,
 } from "@admin/components/features/users/users-list-layout";
 import { CONTENT_MEASURE_LENGTH } from "@admin/components/layout/content-measure";
-import { useCollectionFoldedPanel } from "@admin/components/layout/PanelFold";
+import {
+  useCollectionFoldedPanel,
+  useEditorFoldablePanelWhere,
+} from "@admin/components/layout/PanelFold";
 import { ROUTES } from "@admin/constants/routes";
 import { routePatternRegex } from "@admin/lib/route-pattern";
 
@@ -30,6 +33,7 @@ import {
   FormOutline,
   GenericOutline,
   HistoryOutline,
+  ENTRY_LIST_HEAD_ACTIONS,
   ListOutline,
   MediaOutline,
 } from "./outlines";
@@ -131,11 +135,22 @@ export function ScreenOutlineFor({
   // outlined folded, by the screen's own declaration, so the frame does not
   // move when the screen arrives.
   useCollectionFoldedPanel(documentCollection(kind, pathname));
+  // An editor's outline is folded as the person last left an editor, so the
+  // frame does not move when the editor arrives.
+  useEditorFoldablePanelWhere(
+    kind === "entry-editor" || kind === "single-editor",
+    kind === "entry-editor" ? documentCollection(kind, pathname) : undefined
+  );
   switch (kind) {
     case "dashboard":
       return <DashboardOutline />;
     case "list":
-      return <ListOutline list={addressParts(pathname)[1]} />;
+      return (
+        <ListOutline
+          list={addressParts(pathname)[1]}
+          actions={ENTRY_LIST_HEAD_ACTIONS}
+        />
+      );
     case "entry-editor":
     case "entry-creator":
     case "single-editor":

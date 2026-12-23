@@ -3,8 +3,8 @@
 /**
  * EditApiKeyForm
  *
- * Full-page form for editing an API key's name and description. Token type,
- * role, and expiry are set at creation and immutable — they are shown in a
+ * Full-page form for editing an API key's name, description and agent mark.
+ * Token type, role, and expiry are set at creation and immutable — they are shown in a
  * read-only section so the key's context is visible without being editable.
  * Uses the shared FieldShell layout so it matches the create
  * page and the rest of /admin/settings.
@@ -14,28 +14,49 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Button, FieldShell, FormActions, Input, Textarea } from "@nextlyhq/ui";
 import { useEffect, type ReactNode, type JSX } from "react";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
 
 import { SettingsSection } from "@admin/components/features/settings";
 import { Loader2 } from "@admin/components/icons";
 import { Form, FormField } from "@admin/components/ui/form";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
+import { z } from "@admin/lib/forms/form-zod";
 import type { ApiKeyMeta } from "@admin/services/apiKeyApi";
+
+import { AGENT_KEY_MUST_END, AgentKeyField } from "./AgentKeyField";
 
 // ============================================================
 // Schema
 // ============================================================
 
-const editApiKeySchema: z.ZodObject<{
-  name: z.ZodString;
-  description: z.ZodOptional<z.ZodString>;
+const editApiKeySchema: z.ZodMiniObject<{
+  name: z.ZodMiniString<string>;
+  description: z.ZodMiniOptional<z.ZodMiniString<string>>;
+  forAgent: z.ZodMiniBoolean<boolean>;
 }> = z.object({
-  name: z.string().min(1, "Name is required").max(100, "Name is too long"),
-  description: z.string().max(500, "Description is too long").optional(),
+  name: z
+    .string()
+    .check(
+      z.minLength(1, "Name is required"),
+      z.maxLength(100, "Name is too long")
+    ),
+  description: z.optional(
+    z.string().check(z.maxLength(500, "Description is too long"))
+  ),
+  forAgent: z.boolean(),
 });
 
 export type EditApiKeyFormValues = z.infer<typeof editApiKeySchema>;
+
+/**
+ * What a save asks to change: the name and description as entered, and the
+ * agent mark only when this admin moved its switch from the value the form
+ * loaded with. A mark another admin changed while this form was open is then
+ * left as they set it, rather than undone by a rename.
+ */
+export type EditApiKeySubmission = Omit<EditApiKeyFormValues, "forAgent"> & {
+  forAgent?: boolean;
+};
 
 // ============================================================
 // Helpers
@@ -101,7 +122,7 @@ function ReadOnlyRow({
 export interface EditApiKeyFormProps {
   apiKey: ApiKeyMeta;
   isPending: boolean;
-  onSubmit: (values: EditApiKeyFormValues) => void;
+  onSubmit: (values: EditApiKeySubmission) => void;
 }
 
 export function EditApiKeyForm({
@@ -114,6 +135,7 @@ export function EditApiKeyForm({
     defaultValues: {
       name: apiKey.name,
       description: apiKey.description ?? "",
+      forAgent: apiKey.forAgent,
     },
   });
 
@@ -124,8 +146,23 @@ export function EditApiKeyForm({
     form.reset({
       name: apiKey.name,
       description: apiKey.description ?? "",
+      forAgent: apiKey.forAgent,
     });
-  }, [apiKey.name, apiKey.description, form]);
+  }, [apiKey.name, apiKey.description, apiKey.forAgent, form]);
+
+  // The mark goes with a save only when this admin moved its switch from
+  // the value the form loaded with (see EditApiKeySubmission).
+  const submitChanged = ({ forAgent, ...rest }: EditApiKeyFormValues) => {
+    const moved = form.getFieldState("forAgent").isDirty;
+    // The server's own rule, said before saving: an agent's key always ends,
+    // so a key that never ends can't be marked as one. An agent's key that
+    // already never ends still saves a rename, its mark unsent.
+    if (moved && forAgent && apiKey.expiresAt === null) {
+      form.setError("forAgent", { message: AGENT_KEY_MUST_END });
+      return;
+    }
+    onSubmit(moved ? { ...rest, forAgent } : rest);
+  };
 
   const tokenTypeLabel =
     apiKey.tokenType === "role-based" && apiKey.role
@@ -136,7 +173,7 @@ export function EditApiKeyForm({
     <Form {...form}>
       <form
         onSubmit={e => {
-          void form.handleSubmit(onSubmit)(e);
+          void form.handleSubmit(submitChanged)(e);
         }}
         className="space-y-6"
       >
@@ -180,6 +217,19 @@ export function EditApiKeyForm({
               </FieldShell>
             )}
           />
+
+          <FormField
+            control={form.control}
+            name="forAgent"
+            render={({ field, fieldState }) => (
+              <AgentKeyField
+                checked={field.value}
+                onCheckedChange={field.onChange}
+                disabled={isPending}
+                error={fieldState.error?.message}
+              />
+            )}
+          />
         </SettingsSection>
 
         {/* Key Properties (read-only) */}
@@ -203,8 +253,8 @@ export function EditApiKeyForm({
         </SettingsSection>
 
         <p className="text-xs text-muted-foreground">
-          Only the name and description can be changed. To change the token type
-          or role, revoke this key and create a new one.
+          Only the name, description and agent mark can be changed. To change
+          the token type or role, revoke this key and create a new one.
         </p>
 
         <FormActions dirty={form.formState.isDirty}>

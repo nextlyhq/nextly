@@ -19,6 +19,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   detachPlacement,
   duplicateComponent,
+  renameComponent,
   updatePatternFromSelection,
   type ComponentActionReads,
   type ReadComponent,
@@ -26,6 +27,7 @@ import {
 import type {
   DetachResult,
   DuplicateResult,
+  RenameResult,
   UpdatePatternResult,
 } from "./component-actions-contract";
 import type {
@@ -236,6 +238,49 @@ describe("detaching a placement", () => {
     expect(after.nodes[1]?.props?.text).toBe("This page's title");
     expect(item.unpublishedChanges).toBe(false);
     expect(item.component).toEqual({ id: "card", title: "Card" });
+  });
+
+  it("keeps the block style the copy wore, read from the site's styles", async () => {
+    const { ctx } = contextOver();
+    const chip: ComponentDocument = {
+      ...CARD,
+      nodes: [{ ...heading("title", "News"), classes: ["dark"] }],
+      exposed: [
+        {
+          id: "look",
+          label: "Style",
+          nodeId: "title",
+          propPath: "blockStyle",
+          type: "style",
+        },
+      ],
+    };
+    const look = (id: string) => ({
+      id,
+      slug: id,
+      orderIndex: 0,
+      styles: {},
+      blockType: "core/heading",
+    });
+    const active = page([
+      placement("p", "card", { overrides: { look: "yellow" } }),
+    ]);
+    const item = await itemOf<DetachResult>(
+      await detachPlacement(
+        request({ document: active, instanceId: "p" }),
+        ctx,
+        {
+          blocks,
+          reads: readsOver({
+            shown: { card: card(chip) },
+            published: { card: card(chip) },
+          }),
+          siteClasses: async () => [look("dark"), look("yellow")],
+        }
+      )
+    );
+    const after = applyOps(active, item.pageOps as BuilderOp[]).document;
+    expect(after.nodes[0]?.classes).toEqual(["yellow"]);
   });
 
   it("detaches what the canvas shows, and says the component has unpublished changes", async () => {
@@ -800,5 +845,78 @@ describe("the version each write sends", () => {
       }
     );
     expect(services.updateEntry.mock.calls[0]?.[2]).not.toHaveProperty("_rev");
+  });
+});
+
+describe("renaming a component", () => {
+  /** A context whose field rewrite is observed. */
+  function renaming(grants: Grants = {}) {
+    const over = contextOver({ grants, params: { id: "card" } });
+    const rewriteField = vi.fn((_request: unknown, _as: unknown) =>
+      Promise.resolve({ version: "rev-2", copies: ["live"] })
+    );
+    (
+      over.services as unknown as { rewriteField: typeof rewriteField }
+    ).rewriteField = rewriteField;
+    return { ...over, rewriteField };
+  }
+
+  const versions = (rev: string | null): ComponentActionReads => ({
+    ...readsOver(),
+    current: () =>
+      Promise.resolve(rev === null ? null : { version: rev, title: "Promo" }),
+  });
+
+  it("sets the title on its live copy and every draft, from the version read, as the caller", async () => {
+    const { ctx, rewriteField, journal } = renaming();
+
+    const item = await itemOf<RenameResult>(
+      await renameComponent(request({ title: "  Promo header  " }), ctx, {
+        blocks,
+        reads: versions("rev-1"),
+      })
+    );
+
+    expect(rewriteField).toHaveBeenCalledTimes(1);
+    expect(rewriteField.mock.calls[0]?.[0]).toMatchObject({
+      collection: "components",
+      id: "card",
+      field: "title",
+      expectedVersion: "rev-1",
+      set: { value: "Promo header" },
+      // The history says from what, to what; core names who.
+      reason: 'Renamed from "Promo" to "Promo header".',
+    });
+    expect(rewriteField.mock.calls[0]?.[1]).toMatchObject({
+      as: "user",
+      user: { id: "u1" },
+    });
+    // Nothing else is written: no update that would make a draft of it.
+    expect(journal).toEqual([]);
+    expect(item).toMatchObject({
+      component: { id: "card", title: "Promo header" },
+      by: { kind: "user", userId: "u1" },
+    });
+  });
+
+  it("refuses an empty title, and a component the caller can't read, writing nothing", async () => {
+    const { ctx, rewriteField } = renaming();
+
+    const empty = await thrownBy(
+      renameComponent(request({ title: "   " }), ctx, {
+        blocks,
+        reads: versions("rev-1"),
+      })
+    );
+    const unread = await thrownBy(
+      renameComponent(request({ title: "Promo" }), ctx, {
+        blocks,
+        reads: versions(null),
+      })
+    );
+
+    expect(empty.code).toBe("VALIDATION_ERROR");
+    expect(unread.code).toBe("NOT_FOUND");
+    expect(rewriteField).not.toHaveBeenCalled();
   });
 });

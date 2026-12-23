@@ -16,11 +16,14 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ShortcutProvider, ShortcutScope, useShortcuts } from "@nextlyhq/ui";
+
+import { INDUSTRY_KEYWORDS } from "../glossary/words";
 
 import { CommandPalette, type BuilderCommand } from "./command-palette";
 
@@ -182,11 +185,17 @@ describe("running a command", () => {
         // unchanged `animationName` as "not animating" and unmounts at once, so a stub
         // reporting one constant name suspends nothing — which is what the real stylesheet
         // avoids by keying `animate-in` and `animate-out` off `data-state`.
-        const name =
-          element.getAttribute("data-state") === "closed" ? "exit" : "enter";
+        //
+        // Read when asked, not when the style is taken: a computed style is
+        // live, and Presence keeps the one it took at mount and reads it again
+        // as the dialog closes.
         return new Proxy(styles, {
           get: (target, key) =>
-            key === "animationName" ? name : Reflect.get(target, key),
+            key === "animationName"
+              ? element.getAttribute("data-state") === "closed"
+                ? "exit"
+                : "enter"
+              : Reflect.get(target, key),
         });
       });
 
@@ -239,10 +248,18 @@ describe("running a command", () => {
     mount(<CommandPalette commands={[]} placeholder="Search commands…" />);
     pressPaletteKey();
 
-    // `CommandDialog` renders neither, and the input's placeholder names the INPUT rather than
-    // the dialog — so without these a screen reader announces an unnamed dialog.
+    // The input's placeholder names the INPUT rather than the dialog — so without these a screen
+    // reader announces an unnamed dialog.
     const dialog = screen.getByRole("dialog", { name: "Command palette" });
-    expect(dialog.getAttribute("aria-describedby")).toBeTruthy();
+    const described = dialog.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(described)?.textContent).toBe(
+      "Search for a command and press Enter to run it."
+    );
+    // Named and described once: `CommandDialog` draws its own title, so a second one passed in
+    // as a child would be another element answering to the same id.
+    const labelledBy = dialog.getAttribute("aria-labelledby") ?? "";
+    expect(document.querySelectorAll(`[id="${labelledBy}"]`)).toHaveLength(1);
+    expect(document.querySelectorAll(`[id="${described}"]`)).toHaveLength(1);
   });
 
   it("reports the empty state rather than an empty list", () => {
@@ -250,7 +267,11 @@ describe("running a command", () => {
     pressPaletteKey();
 
     // An empty registry and a mis-typed search look the same to a user; both deserve words.
-    expect(screen.getByText("Nothing to run.")).toBeTruthy();
+    // Drawn in the list, and said from the status line outside it.
+    expect(
+      within(screen.getByRole("listbox")).getByText("Nothing to run.")
+    ).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Nothing to run.");
   });
 });
 
@@ -563,7 +584,13 @@ describe("the host can drive it", () => {
     fireEvent.change(screen.getByRole("combobox"), {
       target: { value: "xyzzy" },
     });
-    expect(screen.getByText("Nothing matches “xyzzy”.")).toBeTruthy();
+    // Drawn in the list, and said from the status line outside it.
+    expect(
+      within(screen.getByRole("listbox")).getByText("Nothing matches “xyzzy”.")
+    ).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe(
+      "Nothing matches “xyzzy”."
+    );
     // No rows, so no keys to move between them.
     expect(screen.queryByText("Move")).toBeNull();
   });
@@ -766,7 +793,11 @@ describe("the host can drive it", () => {
 
     expect(screen.queryByText("Alpha")).toBeNull();
     expect(screen.queryByText("Beta")).toBeNull();
-    expect(screen.getByText("Nothing to run.")).toBeTruthy();
+    // Drawn in the list, and said from the status line outside it.
+    expect(
+      within(screen.getByRole("listbox")).getByText("Nothing to run.")
+    ).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Nothing to run.");
   });
 
   it("lets a space be typed in the middle of a query", () => {
@@ -1124,5 +1155,49 @@ describe("the host can drive it", () => {
       /ShortcutProvider/
     );
     quiet.mockRestore();
+  });
+});
+
+describe("the palette's search by an industry word", () => {
+  /** Every industry word, with the plain word it finds. */
+  const PAIRS = Object.entries(INDUSTRY_KEYWORDS).flatMap(
+    ([word, { keywords }]) => keywords.map(keyword => [keyword, word] as const)
+  );
+
+  it.each(PAIRS)("finds a command named for it by %s", (keyword, word) => {
+    mount(
+      <CommandPalette
+        commands={[
+          { id: "named", label: word, run: noop },
+          // Shares no letters in order with any of the words searched.
+          { id: "other", label: "Zoom", run: noop },
+        ]}
+      />
+    );
+    pressPaletteKey();
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: keyword },
+    });
+    expect(screen.getByRole("option", { name: word })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Zoom" })).toBeNull();
+  });
+
+  it("finds the plain word only as a whole word: insert finds no Padding", () => {
+    mount(
+      <CommandPalette
+        commands={[
+          { id: "add", label: "Add", run: noop },
+          { id: "padding", label: "Padding", run: noop },
+          { id: "address", label: "Address", run: noop },
+        ]}
+      />
+    );
+    pressPaletteKey();
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "insert" },
+    });
+    expect(screen.getByRole("option", { name: "Add" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "Padding" })).toBeNull();
+    expect(screen.queryByRole("option", { name: "Address" })).toBeNull();
   });
 });

@@ -22,6 +22,7 @@ import type { Logger } from "../../../services/shared";
 import { isUniqueViolation } from "../../../shared/lib/unique-violation";
 import { isMissingTable } from "../../field-groups/migration/session";
 import { resolveRegistryTableName } from "../../field-groups/storage/resolve-storage-names";
+import { isTrashSeededRow, TRASH_ACTIONS } from "../../trash/trash-actions";
 
 import {
   builtInEntityPermissions,
@@ -30,6 +31,13 @@ import {
   SINGLE_SEEDED_ACTIONS,
   workflowEntityPermissions,
 } from "./entity-permission-spelling";
+import {
+  heldPermissionsOf,
+  type CreationGrantedPermission,
+  type EntityFields,
+  type EntitySchemas,
+  type HeldPermission,
+} from "./permission-holdings";
 import {
   permissionKey,
   PermissionService,
@@ -69,6 +77,11 @@ export interface OrphanMarkScope {
    * owner key alone cannot tell the plugin's rows from the app's.
    */
   kept?: readonly { action: string; resource: string }[];
+  /**
+   * The permissions of the collections and Singles the point before declared and this one does not:
+   * an entity's built-in permissions have no owner, so they are named one by one.
+   */
+  retired?: readonly { action: string; resource: string }[];
 }
 
 /** A permission row as the orphan pass reads it, and as a rollback's undo of its marks is judged. */
@@ -120,10 +133,11 @@ function ownersSpokenFor(
 /**
  * The orphan mark the pass gives `row`: true to mark it, false to clear it, or
  * undefined to leave it as it is. A row with no owner is core's or an
- * entity's, and one another owner declares (`kept`) is not the pass's. A mark
- * is set only for an owner the declaration speaks for; one it does not speak
- * for may have added the permission outside it. A permission it declares is
- * live whoever is recorded as its owner, so its mark is cleared.
+ * entity's: it is marked only where it is a retired entity's (`retired`). One
+ * another owner declares (`kept`) is not the pass's. A mark is set only for an
+ * owner the declaration speaks for; one it does not speak for may have added
+ * the permission outside it. A permission it declares is live whoever is
+ * recorded as its owner, so its mark is cleared.
  */
 function orphanMarkFor(
   row: OrphanPassRow,
@@ -131,15 +145,18 @@ function orphanMarkFor(
     declared: ReadonlySet<string>;
     kept: ReadonlySet<string>;
     spokenFor: ReadonlySet<string>;
+    retired: ReadonlySet<string>;
   }
 ): boolean | undefined {
-  if (!row.owner) return undefined;
   const key = orphanPassKey(row);
   if (judged.kept.has(key)) return undefined;
   const isDeclared = judged.declared.has(key);
   if (isDeclared === (row.orphanedAt === null)) return undefined;
-  if (!isDeclared && !judged.spokenFor.has(row.owner)) return undefined;
-  return !isDeclared;
+  if (isDeclared) return false;
+  const marked = row.owner
+    ? judged.spokenFor.has(row.owner)
+    : judged.retired.has(key);
+  return marked ? true : undefined;
 }
 
 /**
@@ -536,6 +553,33 @@ const SYSTEM_PERMISSIONS: SystemPermissionDef[] = [
     description:
       "Permission to run the background job queue by hand, outside its schedule",
   },
+  // The Activity log. ONE permission: reading it. Nothing in the log is
+  // changed or deleted by hand, so no other action exists. Holding it opens
+  // the log; each row is still shown only to a reader who may read what the
+  // row is about, and IP addresses and browsers only to super admins. Super
+  // admins receive it with every new permission; the Admin preset takes it by
+  // its read rule, and the Viewer preset is kept from it.
+  {
+    name: "View activity log",
+    slug: "read-activity-log",
+    action: "read",
+    resource: "activity-log",
+    description:
+      "Permission to open the Activity log; each row is still shown only to a reader who may read what it is about",
+  },
+  // The AI access setting. ONE permission: changing how far AI agents may
+  // reach into the site, from Off to Full. Owners only by default: super
+  // admins hold it by their bypass and receive it with every new permission,
+  // and no preset role takes it (`auth/role-presets`), so an Admin role made
+  // before or after it existed gains it only when someone gives it.
+  {
+    name: "Manage AI access",
+    slug: "manage-ai-access",
+    action: "manage",
+    resource: "ai-access",
+    description:
+      "Permission to change the site's AI access setting, which decides how far AI agents may reach into the site",
+  },
 ];
 
 /**
@@ -632,10 +676,9 @@ export class PermissionSeedService extends BaseService {
         // and throws NextlyError on failure instead of the legacy
         // `{success, statusCode, data}` shape.
         const ensureResult = perm.grantOnCreationToHoldersOf
-          ? await this.ensureWithCreationGrants(
-              perm,
-              perm.grantOnCreationToHoldersOf
-            )
+          ? await this.ensureWithCreationGrants(perm, [
+              perm.grantOnCreationToHoldersOf,
+            ])
           : await this.permissionService.ensurePermission(
               perm.action,
               perm.resource,
@@ -676,46 +719,46 @@ export class PermissionSeedService extends BaseService {
    * permission as existing.
    */
   private async ensureWithCreationGrants(
-    perm: SystemPermissionDef,
-    source: { action: string; resource: string }
+    perm: CreationGrantedPermission,
+    sources: readonly HeldPermission[]
   ): Promise<{ id: string; created: boolean }> {
-    const existing = await (
-      this.db as RBACDatabaseInstance
-    ).query.permissions.findFirst({
-      where: { action: perm.action, resource: perm.resource },
-      columns: { id: true },
-    });
-    if (existing) {
-      return this.permissionService.ensurePermission(
+    // Matched as every ensure matches a permission, without regard to case,
+    // so a declaration spelled differently from its row finds that row.
+    const existing = await this.permissionService.permissionIdIn(
+      this.db,
+      perm.action,
+      perm.resource
+    );
+    const ensureExisting = () =>
+      this.permissionService.ensurePermission(
         perm.action,
         perm.resource,
         perm.name,
         perm.slug,
-        perm.description
+        perm.description,
+        perm.meta
       );
-    }
+    if (existing) return ensureExisting();
 
     const id = randomUUID();
     try {
-      await this.createWithGrants(id, perm, source);
+      await this.createWithGrants(id, perm, sources);
     } catch (error) {
       if (!isUniqueViolation(error)) throw error;
-      return this.permissionService.ensurePermission(
-        perm.action,
-        perm.resource,
-        perm.name,
-        perm.slug,
-        perm.description
-      );
+      return ensureExisting();
     }
     return { id, created: true };
   }
 
-  /** Insert the permission and its creation grants in one transaction. */
+  /**
+   * Insert the permission and its creation grants in one transaction: to
+   * every role holding any of `sources`, each role once however many of them
+   * it holds.
+   */
   private async createWithGrants(
     id: string,
-    perm: SystemPermissionDef,
-    source: { action: string; resource: string }
+    perm: CreationGrantedPermission,
+    sources: readonly HeldPermission[]
   ): Promise<void> {
     const { rolePermissions } = this.tables;
     // The gate retires the permission caches once the transaction has
@@ -729,28 +772,31 @@ export class PermissionSeedService extends BaseService {
           slug: perm.slug,
           action: perm.action,
           resource: perm.resource,
-          description: perm.description,
-          owner: null,
-          permissionGroup: null,
-          danger: false,
+          description: perm.description ?? null,
+          owner: perm.meta?.owner ?? null,
+          permissionGroup: perm.meta?.group ?? null,
+          danger: perm.meta?.danger === true,
         };
         await tx.insert(permissions).values(row);
-        const held = await tx
-          .select({ id: permissions.id })
-          .from(permissions)
-          .where(
-            and(
-              eq(permissions.action, source.action),
-              eq(permissions.resource, source.resource)
-            )
+        const granted = new Set<string>();
+        for (const source of sources) {
+          // The same identity, read on the creating transaction.
+          const heldId = await this.permissionService.permissionIdIn(
+            tx,
+            source.action,
+            source.resource
           );
-        if (held.length === 0) return;
-        const holders = await tx
-          .select({ roleId: rolePermissions.roleId })
-          .from(rolePermissions)
-          .where(eq(rolePermissions.permissionId, String(held[0].id)));
-        for (const { roleId } of holders) {
-          await this.writeGrant(tx, String(roleId), id);
+          if (heldId === null) continue;
+          const holders = await tx
+            .select({ roleId: rolePermissions.roleId })
+            .from(rolePermissions)
+            .where(eq(rolePermissions.permissionId, heldId));
+          for (const { roleId } of holders) {
+            const role = String(roleId);
+            if (granted.has(role)) continue;
+            granted.add(role);
+            await this.writeGrant(tx, role, id);
+          }
         }
       })
     );
@@ -773,7 +819,8 @@ export class PermissionSeedService extends BaseService {
   /**
    * Seed CRUD permissions for a single collection.
    *
-   * Creates 6 permissions: create, read, update, delete, publish, unpublish.
+   * Creates 8 permissions: create, read, update, delete, publish, unpublish,
+   * and the trash's restore and empty.
    *
    * Publishing is seeded for every collection, not only those with the
    * draft/published lifecycle enabled. A collection can gain `status: true`
@@ -872,6 +919,23 @@ export class PermissionSeedService extends BaseService {
     const held = new Set(
       stored.map(row => permissionKey(String(row.action), String(row.resource)))
     );
+    // A trash permission's name a row the trash did not make holds already
+    // (one made by hand through the permissions API, or by a review
+    // workflow's step before the trash existed): that row is not adopted, so
+    // it keeps its grants, and the trash refuses to act on that collection
+    // until it is renamed or deleted (`trash-service`).
+    const heldByAnother = new Set(
+      stored
+        .filter(
+          row =>
+            TRASH_ACTIONS.has(String(row.action).toLowerCase()) &&
+            !isTrashSeededRow({
+              owner: (row.owner ?? null) as string | null,
+              group: (row.permissionGroup ?? null) as string | null,
+            })
+        )
+        .map(row => permissionKey(String(row.action), String(row.resource)))
+    );
     const { workflowAttachedTo } = await import("../../workflows/registry");
     const declared: PermissionDeclaration[] = [];
     // Spelled and grouped by the helpers a migration snapshot records them by.
@@ -890,6 +954,14 @@ export class PermissionSeedService extends BaseService {
     };
     for (const entitySlug of slugs) {
       for (const permission of builtInEntityPermissions(kind, entitySlug)) {
+        if (
+          TRASH_ACTIONS.has(permission.action) &&
+          heldByAnother.has(permissionKey(permission.action, entitySlug))
+        ) {
+          result.total++;
+          result.skipped++;
+          continue;
+        }
         declare(permission);
       }
       const attached = workflowAttachedTo(kind, entitySlug);
@@ -1094,19 +1166,34 @@ export class PermissionSeedService extends BaseService {
         continue;
       }
       try {
-        const ensured = await this.permissionService.ensurePermission(
-          perm.action,
-          perm.resource,
-          perm.name,
-          perm.slug,
-          perm.description,
-          // Everything the declaration said about the permission that is not
-          // its identity. Provenance was collected and thrown away, so a
-          // plugin's permission arrived indistinguishable from a collection's
-          // and the admin drew a content type that does not exist; `group` was
-          // documented, set by the canonical example, and read by nothing.
-          { owner: perm.owner, group: perm.group, danger: perm.danger }
-        );
+        // Everything the declaration said about the permission that is not
+        // its identity. Provenance was collected and thrown away, so a
+        // plugin's permission arrived indistinguishable from a collection's
+        // and the admin drew a content type that does not exist; `group` was
+        // documented, set by the canonical example, and read by nothing.
+        const meta = {
+          owner: perm.owner,
+          group: perm.group,
+          danger: perm.danger,
+        };
+        // A permission that narrows a power others carried is granted, on the
+        // boot that creates it, to the roles holding those, as the framework's
+        // own are (`SystemPermissionDef.grantOnCreationToHoldersOf`).
+        const ensured = perm.grantOnCreationToHoldersOf
+          ? await this.ensureWithCreationGrants(
+              { ...perm, meta },
+              await heldPermissionsOf(perm.grantOnCreationToHoldersOf, () =>
+                this.entitySchemas()
+              )
+            )
+          : await this.permissionService.ensurePermission(
+              perm.action,
+              perm.resource,
+              perm.name,
+              perm.slug,
+              perm.description,
+              meta
+            );
         if (ensured.created) {
           result.created++;
           result.newPermissionIds.push(ensured.id);
@@ -1175,11 +1262,11 @@ export class PermissionSeedService extends BaseService {
    * says so, naming them). `cleanupOrphanedPermissions` retires a marked
    * permission later, on purpose.
    *
-   * Only permissions with an `owner` are considered: core's own and an
-   * entity's built-in ones have none, and their lifecycle follows the release
-   * and the entity. A permission whose owner `scope` does not speak for keeps
-   * its state, as one a plugin's install added that no snapshot has recorded
-   * yet does.
+   * A permission without an `owner` is core's own, which follows the release,
+   * or an entity's built-in one, which follows the entity: it is marked only
+   * where `scope` names it as a retired entity's. A permission whose owner
+   * `scope` does not speak for keeps its state, as one a plugin's install added
+   * that no snapshot has recorded yet does.
    *
    * @param declared - Every permission the declaration names, whoever owns it.
    * @param scope - The owners it speaks for: by name, and each owner of a
@@ -1212,10 +1299,11 @@ export class PermissionSeedService extends BaseService {
         declared: declaredKeys,
         kept: keptKeys,
         spokenFor: ownersSpokenFor(rows, scope),
+        retired: new Set((scope.retired ?? []).map(orphanPassKey)),
       };
       for (const row of rows) {
         const orphaned = orphanMarkFor(row, judged);
-        if (orphaned === undefined || row.owner === null) continue;
+        if (orphaned === undefined) continue;
 
         result.total++;
         await this.writeOrphanMark(row, orphaned);
@@ -1659,6 +1747,45 @@ export class PermissionSeedService extends BaseService {
       );
     }
     return owned;
+  }
+
+  /**
+   * Every collection's and Single's slug with its stored fields, and the field
+   * groups their fields may reference, for a field-type holding. A read that
+   * fails throws, so the permission is not created this boot and the next one
+   * grants it whole, rather than creating it granted to nobody for good.
+   */
+  private async entitySchemas(): Promise<EntitySchemas> {
+    const entities: EntityFields[] = [];
+    for (const table of [
+      this.tables?.dynamicCollections,
+      this.tables?.dynamicSingles,
+    ]) {
+      if (!table) continue;
+      const rows: Array<{ slug: unknown; fields: unknown }> = await this.db
+        .select({ slug: table.slug, fields: table.fields })
+        .from(table);
+      for (const row of rows) {
+        entities.push({ slug: String(row.slug), fields: row.fields });
+      }
+    }
+    const fieldGroups = new Map<string, unknown>();
+    if (this.tables?.dynamicFieldGroups) {
+      const registryTable = await resolveRegistryTableName(this.adapter);
+      try {
+        const rows = await this.adapter.queryStatement<{
+          slug: string;
+          fields: unknown;
+        }>(
+          sql`SELECT ${sql.identifier("slug")}, ${sql.identifier("fields")} FROM ${sql.identifier(registryTable)}`
+        );
+        for (const row of rows) fieldGroups.set(String(row.slug), row.fields);
+      } catch (error) {
+        // A site with no field-group registry yet holds no field group.
+        if (!isMissingTable(error, this.dialect)) throw error;
+      }
+    }
+    return { entities, fieldGroups };
   }
 
   private async getAllCollectionSlugs(): Promise<string[]> {

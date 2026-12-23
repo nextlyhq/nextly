@@ -29,7 +29,7 @@ import {
 import {
   NEXTLY_RELEASES_INDEXES,
   sqliteIndexes,
-} from "../_internal/core-indexes";
+} from "../_internal/core-indexes-sqlite";
 import type { VersionScopeKind } from "../versions/types";
 
 import type { ReleaseKind, ReleaseMemberAction, ReleaseState } from "./types";
@@ -121,6 +121,14 @@ export const nextlyReleaseMembersSqlite = sqliteTable(
       table.scopeSlug,
       table.entryId,
       table.locale
+    ),
+    // The walk of shared documents: members of given documents, read in document then id
+    // order a page at a time (`dueHoldersOf`), so a page starts and stops in the index.
+    index("nextly_release_members_doc_walk_idx").on(
+      table.scopeKind,
+      table.scopeSlug,
+      table.entryId,
+      table.id
     ),
     index("nextly_release_members_release_idx").on(table.releaseId),
   ]

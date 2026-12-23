@@ -8,7 +8,7 @@
  *
  * Declared as a side panel section at the `single.edit` place, so core's
  * panel knows nothing of it and draws it among the sections plugins add,
- * after Last changed and before For developers. The panel draws its heading.
+ * after Last changed and before Details. The panel draws its heading.
  *
  * It is honest about what it knows:
  * - only builder documents are listed, and it says so under the list;

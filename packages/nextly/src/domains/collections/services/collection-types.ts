@@ -67,6 +67,14 @@ export interface CollectionServiceResult<T = unknown> {
    */
   revalidationIntent?: RevalidationIntent;
   /**
+   * The entries a delete took with it through a relation that deletes with
+   * its target, by collection and id: a batch rechecks the releases holding
+   * them, as it rechecks those holding the entries it was asked to delete,
+   * once its transaction commits. Set beside `revalidationIntent`, so only by
+   * a delete that removed its row.
+   */
+  takenAlong?: readonly { collection: string; entryId: string }[];
+  /**
    * Whether this operation committed a content write to the database — true for a
    * create/update/delete that reached and committed its transaction (even one
    * that opted out of BOTH recording and revalidation, and even one whose
@@ -84,6 +92,17 @@ export interface CollectionServiceResult<T = unknown> {
    * rather than from `data.id`.
    */
   resolvedEntryId?: string;
+  /**
+   * @experimental Set on the answer to an update's dry run, which made the
+   * update and rolled it back: `data` is what it would store, and nothing
+   * was stored.
+   */
+  dryRun?: true;
+  /**
+   * @experimental What a dry run's `within` answered inside its transaction,
+   * where it named one.
+   */
+  judged?: unknown;
 }
 
 /**

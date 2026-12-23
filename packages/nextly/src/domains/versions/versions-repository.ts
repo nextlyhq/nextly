@@ -11,13 +11,18 @@
  * @module domains/versions/versions-repository
  */
 
+import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+import { and, eq, isNotNull, max } from "drizzle-orm";
+
 import { toDbError } from "../../database/errors";
 import { NextlyError } from "../../errors";
+import { versionsTables } from "../../schemas/versions";
 import type {
   VersionScopeKind,
   VersionStatus,
 } from "../../schemas/versions/types";
 import { VERSIONS_TABLE } from "../../schemas/versions/types";
+import type { SupportedDialect } from "../../types/database";
 
 import type { ChangedParts } from "./changed-parts";
 import type {
@@ -299,6 +304,13 @@ export interface VersionRef {
   entryId: string;
 }
 
+/** A working draft without its content: `revision` moves with every write of it. */
+export interface WorkingDraftIdentity {
+  id: string;
+  locale: string | null;
+  revision: number;
+}
+
 /** Input to insert one version row. */
 export interface InsertVersionInput {
   ref: VersionRef;
@@ -315,6 +327,33 @@ export interface InsertVersionInput {
   /** The parts this version changed; see `changed-parts`. Null: unknown. */
   changedParts?: ChangedParts | null;
   createdBy?: string | null;
+  /**
+   * The run a restore or import recorded this version for: on the version an
+   * entry brought in with no history of its own records, and on the one an
+   * entry the run wrote over records. Absent: no run recorded it.
+   */
+  importRunId?: string | null;
+}
+
+/**
+ * One durable version of a restored entry's history, every value as it was
+ * recorded where it came from; see `VersionsRepository.insertRestoredVersion`.
+ */
+export interface RestoredVersionInput {
+  ref: VersionRef;
+  versionNo: number;
+  status: RecordedVersionStatus;
+  snapshot: unknown;
+  label: string | null;
+  locale: string | null;
+  sourceVersionNo: number | null;
+  /** The version each restored field came from; see `restored-from`. */
+  fieldSources: Readonly<Record<string, number>> | null;
+  /** The parts the version changed; null where unknown. */
+  changedParts: ChangedParts | null;
+  createdBy: string | null;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 /** A full version row (camelCase, as the adapter returns it). */
@@ -391,6 +430,59 @@ export interface AutosaveWriteResult {
   locale: string | null;
 }
 
+/**
+ * A Drizzle database or transaction handle, as `getDrizzle()` answers it: the part of its query
+ * builder a grouped read uses, the same on every dialect.
+ */
+interface GroupsRows {
+  select(fields: Record<string, unknown>): {
+    from(table: unknown): {
+      where(condition: unknown): {
+        groupBy(column: unknown): PromiseLike<Record<string, unknown>[]>;
+      };
+    };
+  };
+}
+
+/**
+ * Each language's newest durable version number on a document, null keying the versions recorded
+ * without a language: one grouped statement however many languages the document has, so a reader
+ * of every part pays one round trip, not one per part. Read on `db` (a transaction's handle reads
+ * inside it) and without a lock: it decides nothing a write waits on.
+ */
+export async function newestVersionNoPerLocale(
+  db: Pick<TransactionContext, "getDrizzle">,
+  dialect: SupportedDialect,
+  ref: VersionRef
+): Promise<Map<string | null, number>> {
+  const versions = versionsTables(dialect).nextlyVersions;
+  const rows = await db
+    .getDrizzle<GroupsRows>()
+    .select({ locale: versions.locale, versionNo: max(versions.versionNo) })
+    .from(versions)
+    .where(
+      and(
+        eq(versions.scopeKind, ref.scopeKind),
+        eq(versions.scopeSlug, ref.scopeSlug),
+        eq(versions.entryId, ref.entryId),
+        // Durable versions only: an autosave and the working draft carry no number of the history.
+        eq(versions.isAutosave, false),
+        isNotNull(versions.versionNo)
+      )
+    )
+    .groupBy(versions.locale);
+  const newest = new Map<string | null, number>();
+  for (const row of rows) {
+    // A driver may answer an aggregate as a string; the number is the same.
+    if (row.versionNo === null || row.versionNo === undefined) continue;
+    newest.set(
+      typeof row.locale === "string" ? row.locale : null,
+      Number(row.versionNo)
+    );
+  }
+  return newest;
+}
+
 export class VersionsRepository {
   private readonly db: VersionsDbApi;
 
@@ -465,6 +557,7 @@ export class VersionsRepository {
           : null,
         ...storedParts(input.changedParts),
         createdBy: input.createdBy ?? null,
+        importRunId: input.importRunId ?? null,
         createdAt: now,
         updatedAt: now,
       },
@@ -472,6 +565,44 @@ export class VersionsRepository {
       // returning). This skips RETURNING on the transaction path and the
       // select-back reread on MySQL, so a large snapshot is never transferred
       // or re-read on a capture.
+      { returning: [] }
+    );
+  }
+
+  /**
+   * Store one version of a restored entry's history as it was recorded where
+   * it came from: its number, status, language, author and dates are given,
+   * not decided here.
+   *
+   * Only the restore write calls it. Every other version is numbered and
+   * dated as it is captured ({@link insertVersion}). Nothing is pruned: the
+   * history is put back whole, as the source kept it, and the next capture
+   * prunes as it always does, reading the field sources and changed parts
+   * stored here as the source recorded them.
+   */
+  async insertRestoredVersion(input: RestoredVersionInput): Promise<void> {
+    await this.db.insert(
+      TABLE,
+      {
+        id: crypto.randomUUID(),
+        scopeKind: input.ref.scopeKind,
+        scopeSlug: input.ref.scopeSlug,
+        entryId: input.ref.entryId,
+        versionNo: input.versionNo,
+        status: input.status,
+        isAutosave: false,
+        snapshot: this.serializeSnapshot(input.snapshot),
+        label: input.label,
+        locale: input.locale,
+        sourceVersionNo: input.sourceVersionNo,
+        fieldSources: input.fieldSources
+          ? JSON.stringify(input.fieldSources)
+          : null,
+        ...storedParts(input.changedParts),
+        createdBy: input.createdBy,
+        createdAt: input.createdAt,
+        updatedAt: input.updatedAt,
+      },
       { returning: [] }
     );
   }
@@ -700,6 +831,47 @@ export class VersionsRepository {
     await this.db.insert(TABLE, row, { returning: [] });
   }
 
+  /**
+   * Store a restored document's working draft as it was recorded where it
+   * came from: its language, snapshot, author, dates and parts are given, not
+   * decided here. Only the restore write calls it, once any working draft the
+   * document held is set aside; every other draft is written as it is edited
+   * ({@link upsertWorkingDraft}).
+   */
+  async insertRestoredWorkingDraft(input: {
+    ref: VersionRef;
+    locale: string | null;
+    snapshot: unknown;
+    createdBy: string | null;
+    createdAt: Date;
+    updatedAt: Date;
+    parts: ChangedParts | null;
+  }): Promise<void> {
+    await this.db.insert(
+      TABLE,
+      {
+        id: crypto.randomUUID(),
+        scopeKind: input.ref.scopeKind,
+        scopeSlug: input.ref.scopeSlug,
+        entryId: input.ref.entryId,
+        // A working draft, as `upsertWorkingDraft` stores one.
+        versionNo: null,
+        status: "draft",
+        isAutosave: false,
+        snapshot: this.serializeSnapshot(input.snapshot),
+        label: null,
+        locale: input.locale,
+        draftKey: workingDraftKey(input.ref, input.locale),
+        sourceVersionNo: null,
+        ...storedParts(input.parts),
+        createdBy: input.createdBy,
+        createdAt: input.createdAt,
+        updatedAt: input.updatedAt,
+      },
+      { returning: [] }
+    );
+  }
+
   /** Fetch the working draft (snapshot included) for a document in one locale. */
   async findWorkingDraft(
     ref: VersionRef,
@@ -809,8 +981,18 @@ export class VersionsRepository {
     return rows.map(row => row.locale);
   }
 
-  async findAllWorkingDrafts(ref: VersionRef): Promise<VersionRow[]> {
+  async findAllWorkingDrafts(
+    ref: VersionRef,
+    /**
+     * A locking read (`forUpdate`): the drafts as they stand now, for a
+     * caller that keeps them before it deletes them. On MySQL a plain read
+     * answers from the transaction's first snapshot, while a delete removes
+     * the rows as they stand.
+     */
+    options: { forUpdate?: boolean } = {}
+  ): Promise<VersionRow[]> {
     return this.db.select<VersionRow>(TABLE, {
+      ...(options.forUpdate ? { forUpdate: true } : {}),
       where: {
         and: [
           ...this.docWhere(ref),
@@ -819,6 +1001,16 @@ export class VersionsRepository {
           { column: "status", op: "=", value: "draft" },
         ],
       },
+    });
+  }
+
+  /** Which working drafts a document has, and how often each was written, without their content. */
+  async findWorkingDraftIdentities(
+    ref: VersionRef
+  ): Promise<WorkingDraftIdentity[]> {
+    return this.db.select<WorkingDraftIdentity>(TABLE, {
+      columns: ["id", "locale", "revision"],
+      where: { and: [...this.docWhere(ref), ...WORKING_DRAFT_SHAPE] },
     });
   }
 
@@ -955,7 +1147,13 @@ export class VersionsRepository {
    * snapshot included. What a save is compared with to tell whether it changed
    * anything.
    */
-  async findNewest(ref: VersionRef): Promise<VersionRow | undefined> {
+  async findNewest(
+    ref: VersionRef,
+    // `lock: false` for a check that writes nothing and is judged again under
+    // the lock of the write it leads to: the same row, read without waiting
+    // for or holding the document's lock.
+    options: { lock?: boolean } = {}
+  ): Promise<VersionRow | undefined> {
     const rows = await this.db.select<VersionRow>(TABLE, {
       where: {
         and: [
@@ -969,7 +1167,7 @@ export class VersionsRepository {
       // A locking read: on MySQL a plain one answers from the snapshot the
       // transaction's first read took, so a write that waited for this
       // document's lock would compare with a version older than the newest.
-      forUpdate: true,
+      ...(options.lock === false ? {} : { forUpdate: true }),
     });
     return rows[0];
   }

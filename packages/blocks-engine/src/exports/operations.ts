@@ -81,7 +81,9 @@ export {
 // carries over the same things and refuses for the same reasons.
 export {
   planTurnInto,
+  retypedNode,
   turnIntoTargets,
+  type RetypedParts,
   type TurnIntoDefinitions,
   type TurnIntoPlan,
   type TurnIntoResult,
@@ -137,22 +139,27 @@ export {
  * form of that, and two readers is not.
  */
 export {
+  asOneLine,
   codeTokenClass,
   hasFormat,
   isOneParagraphProp,
   isRichTextNode,
   isRichTextValue,
+  LINE_BREAKS_OPTION,
   ONE_PARAGRAPH_OPTION,
   oneParagraphLines,
   oneParagraphWords,
   RICH_TEXT_PROP_TYPE,
   richTextToPlainText,
+  takesLineBreaks,
   TEXT_FORMAT,
+  textLines,
   toOneParagraph,
   type OneParagraph,
   type RichTextNode,
   type RichTextValue,
 } from "../rich-text";
+export { isFollowedLink } from "../rich-text-link";
 
 /**
  * Emitting a page's breakpoints for a surface that is not the published page.

@@ -142,7 +142,7 @@ test.describe("a placement's setting bound to data", () => {
       .first()
       .click();
     await page
-      .getByRole("button", { name: "Bind Headline to a field" })
+      .getByRole("button", { name: "Connect Headline to a field" })
       .click();
     const picker = page.getByRole("listbox", { name: "Fields for Headline" });
     await expect(picker.getByRole("group").first()).toHaveAttribute(
@@ -156,13 +156,36 @@ test.describe("a placement's setting bound to data", () => {
 
     await expect(
       page.getByRole("button", {
-        name: /^Headline: bound to Title of each blog post/,
+        name: /^Headline: connected to Title of each blog post/,
       })
     ).toBeVisible();
     // Each post's entry shows that post's own title.
     await expect
       .poll(() => canvasTitles(page), { timeout: 30_000 })
       .toEqual(posts);
+
+    // Connected, the row keeps inside the panel: its chip says the field, its
+    // Fallback has room to type in, and nothing makes the panel scroll
+    // sideways.
+    const panel = page.getByRole("complementary", { name: "Right panel" });
+    const chip = panel.getByRole("button", {
+      name: /^Headline: connected to/,
+    });
+    const fallback = panel.getByLabel("Fallback");
+    for (const control of [chip, fallback]) {
+      expect((await control.boundingBox())?.width ?? 0).toBeGreaterThan(150);
+    }
+    expect(
+      await panel.evaluate(root =>
+        [root, ...root.querySelectorAll("*")]
+          .filter(
+            each =>
+              each.scrollWidth > each.clientWidth + 1 &&
+              ["auto", "scroll"].includes(getComputedStyle(each).overflowX)
+          )
+          .map(each => each.className)
+      )
+    ).toEqual([]);
   });
 
   test("a published page fills a placement's bound setting from each entry", async ({

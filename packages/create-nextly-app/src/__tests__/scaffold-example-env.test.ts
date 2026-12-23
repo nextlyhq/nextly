@@ -91,6 +91,20 @@ describe("a template project's .env.example", () => {
     expect(example).not.toMatch(/\{\{\w+\}\}/);
   });
 
+  // A fixed localhost address here is copied into deployments, and sent
+  // every link to port 3000 whatever port the app ran on. The addresses are
+  // explained, commented, for when one must be fixed.
+  it("sets no fixed app or site address, and explains both", async () => {
+    const example = await scaffoldExampleEnv();
+
+    const keys = readEnvKeys(example).defined;
+    expect(keys.has("NEXT_PUBLIC_APP_URL")).toBe(false);
+    expect(keys.has("NEXT_PUBLIC_SITE_URL")).toBe(false);
+    expect(example).not.toContain("localhost:3000");
+    expect(example).toContain("# NEXT_PUBLIC_APP_URL=");
+    expect(example).toContain("# NEXT_PUBLIC_SITE_URL=");
+  });
+
   // Scaffolding over a folder that has files (the "continue" choice) copies
   // the template on top of them. The example file is the env generator's to
   // merge, so the template's copy must not replace the one already there.

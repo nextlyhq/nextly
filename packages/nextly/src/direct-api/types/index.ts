@@ -27,6 +27,8 @@ export type {
   DataFromSingleSlug,
   InProcessRow,
   RowFromCollectionSlug,
+  CollectionReadRow,
+  StatusOption,
   RowFromSingleSlug,
   UserContext,
   RequestContext,
@@ -37,6 +39,7 @@ export type {
 
 export type {
   FindArgs,
+  RowReviewState,
   FindByIDArgs,
   CreateArgs,
   UpdateArgs,
@@ -50,6 +53,7 @@ export type {
   TimeseriesArgs,
   BulkDeleteArgs,
   DuplicateArgs,
+  CreateFromSourceArgs,
   CountResult,
   GroupResult,
   TimeseriesResult,
@@ -89,6 +93,8 @@ export type {
   CreateUserArgs,
   UpdateUserArgs,
   DeleteUserArgs,
+  ListUserIdentitiesArgs,
+  UnlinkIdentityArgs,
 } from "./users";
 
 export type {
@@ -124,9 +130,6 @@ export type {
   FieldGroupDefinition,
   FindFieldGroupsArgs,
   FindFieldGroupBySlugArgs,
-  CreateFieldGroupArgs,
-  UpdateFieldGroupArgs,
-  DeleteFieldGroupArgs,
 } from "./field-groups";
 
 export type {
@@ -169,14 +172,17 @@ export type {
   QueuedEmail,
   QueuedEmailState,
   CancelQueuedEmailArgs,
+  RetryQueuedEmailArgs,
   FindEmailActivityArgs,
   FindEmailDeliveriesArgs,
   FindQueuedEmailsArgs,
   EmailLastSentArgs,
   EmailOverdueArgs,
   FindEmailDeliveryByIDArgs,
+  SearchEmailActivityArgs,
   ActivityEntry,
   ActivityPage,
+  AddressSearchPage,
   DeliveryActivity,
   DeliveryDetail,
   QueuedEmailActivity,

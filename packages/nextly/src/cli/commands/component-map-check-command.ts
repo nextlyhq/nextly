@@ -26,10 +26,10 @@ import {
   unbackedContributions,
 } from "../../plugins/codegen/unbacked-contributions";
 import { generatedTypesFile } from "../../shared/lib/generated-output-paths";
+import type { CommandContext } from "../context";
 import { projectPath } from "../dry-run";
 import { componentMapOutOfDate } from "../errors/areas/commands";
 import { printCliError } from "../errors/report";
-import type { CommandContext } from "../program";
 import { loadConfig } from "../utils/config-loader";
 
 /** The exit status of each verdict. */
@@ -53,7 +53,12 @@ export async function runComponentMapCheck(
   const cwd = options.cwd ?? process.cwd();
   let found: ComponentMapAgreement;
   try {
-    const loaded = await loadConfig({ configPath: options.config, cwd });
+    // Reads the app's entities: with no configuration file it refuses rather than act on none.
+    const loaded = await loadConfig({
+      configPath: options.config,
+      cwd,
+      missing: "refuse",
+    });
     const typesFile = generatedTypesFile(
       cwd,
       loaded.config.typescript.outputFile

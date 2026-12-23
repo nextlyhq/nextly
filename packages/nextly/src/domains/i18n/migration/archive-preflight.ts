@@ -28,6 +28,7 @@ import {
   liveCompanionColumns,
   localizedColumnsOnMain,
 } from "../runtime/companion-io";
+import { fieldsTurningTranslatedInside } from "../shared-structure";
 
 import { companionColumnsThatCannotHold } from "./companion-column-holds";
 import {
@@ -35,6 +36,7 @@ import {
   type UniqueTranslatedColumn,
 } from "./companion-unique-indexes";
 import { ddlType } from "./ddl-types";
+import { fieldTurningTranslatedRefusal } from "./disable-keeping-overlays";
 import { ensureI18nArchive } from "./ensure-archive";
 import { fieldsJoiningTranslation } from "./field-joins-translation";
 import {
@@ -61,8 +63,10 @@ import {
 } from "./move-keeps-definition";
 import {
   buildLeavingFieldsArchiveStatements,
+  disableDroppingOverlays,
   type FieldRename,
   fieldsLeavingTranslation,
+  overlaysLeftBehind,
 } from "./reconcile-companion";
 import type { I18nTransitionKind } from "./transition-state";
 import {
@@ -171,11 +175,24 @@ export async function archiveFieldsLeavingTranslation(args: {
    */
   renamed?: FieldRename | null;
   /**
+   * With `renamed: null` from a request's answers rather than the dialog's: the one translated
+   * field the request answered `drop_and_add` for. Its removal is the request's choice, so the
+   * removed-beside-added refusal leaves it out and still asks about every other translated field
+   * the change removes. Left out with the dialog's `null`, which answers for the whole change.
+   */
+  droppedByAnswer?: string;
+  /**
    * Set by the schema dialogs, whose push refuses a main-table column drop the admin did not
    * confirm (`BrowserPromptDispatcher`). Before translation is on, every field is a main-table
    * column, so that refusal already asks about each one the change takes away.
    */
   mainDropsConfirmed?: boolean;
+  /**
+   * Set to judge the change and write nothing: every refusal below is asked, and the archive is
+   * not written. A save that asks other questions between its judgements and its first write (a
+   * schema dialog's, `refuseUnansweredDialogQuestions`) judges first this way, and archives after.
+   */
+  judgeOnly?: boolean;
 }): Promise<void> {
   // The companion's columns, read at most once whichever check below asks first.
   let companionRead: Promise<readonly ColumnSpec[]> | undefined;
@@ -208,6 +225,18 @@ export async function archiveFieldsLeavingTranslation(args: {
     return;
   }
   if (!args.isLocalized) {
+    // A repeater's or group's text kept per language has no way home onto its structure, so
+    // turning translation off is refused before anything changes, naming each one the companion
+    // holds an overlay for (`disableDroppingOverlays`), as a migration file's refusal names them.
+    const overlays = disableDroppingOverlays({
+      slug: args.entity,
+      kind: args.kind,
+      oldFields: args.oldFields,
+      dialect: args.adapter.dialect,
+      builtBy: args.builtBy,
+      liveCompanionColumns: (await companionColumns()).map(c => c.name),
+    });
+    if (overlays) throw overlays;
     await refuseRenameAsTranslationEnds(args);
     // Turning translation off restores each field from the companion under the name it had, so
     // a translated field removed beside an added one is restored under a name no field has.
@@ -226,6 +255,29 @@ export async function archiveFieldsLeavingTranslation(args: {
   // Before the early return below: a change that only removes and adds translated fields changes
   // no field's translation, and is exactly the one that would drop a column unasked.
   refuseTranslatedFieldsRemovedBesideAdded(args, oldFields);
+  // A repeater or group left keeping no text inside would have its overlay dropped, with every
+  // language's text in it (`overlaysLeftBehind`): refused before anything changes. Its fields
+  // changing translation is no field leaving translation, so this too goes before the early return.
+  const leftBehind = overlaysLeftBehind({
+    slug: args.entity,
+    kind: args.kind,
+    oldFields,
+    newFields: args.newFields,
+    dialect: args.adapter.dialect,
+    builtBy: args.builtBy,
+    liveCompanionColumns: (await companionColumns()).map(c => c.name),
+  });
+  if (leftBehind) throw leftBehind;
+  // A shared field inside a container keeping its text per language made translated: its stored
+  // value, every language's, would be taken by the first language saved
+  // (`fieldsTurningTranslatedInside`). Refused before anything changes, translation staying on.
+  if (args.wasLocalized && args.isLocalized) {
+    const turning = fieldTurningTranslatedRefusal(
+      { kind: args.kind, slug: args.entity },
+      fieldsTurningTranslatedInside(oldFields, args.newFields)
+    );
+    if (turning) throw turning;
+  }
   // Nothing to judge or archive when no field changes whether it is translated, or its name.
   if (leaving.size === 0 && joining.length === 0 && !rename) {
     return;
@@ -317,7 +369,7 @@ export async function archiveFieldsLeavingTranslation(args: {
       },
     });
   }
-  if (leaving.size === 0) return;
+  if (leaving.size === 0 || args.judgeOnly === true) return;
 
   await writeArchiveFirst(
     args.adapter,
@@ -547,7 +599,7 @@ function refuseTranslatedFieldsRemovedBesideAdded(
   /** Set for the change that turns translation on, whose refusal names that save first. */
   options: { translationStarts?: boolean } = {}
 ): void {
-  if (args.renamed === null) return;
+  if (args.renamed === null && args.droppedByAnswer === undefined) return;
   const before = new Set(oldFields.map(f => f.name));
   const after = new Set(args.newFields.map(f => f.name));
   // Any new field that stores something, translated or shared, wherever it stores it: a column
@@ -560,8 +612,12 @@ function refuseTranslatedFieldsRemovedBesideAdded(
   const added = args.newFields
     .filter(f => !before.has(f.name) && storesSomething(f))
     .map(f => f.name);
+  // A field the request answered drop_and_add for is removed by its own choice.
   const removed = oldFields.filter(
-    f => !after.has(f.name) && isFieldLocalized(f, true)
+    f =>
+      !after.has(f.name) &&
+      isFieldLocalized(f, true) &&
+      f.name !== args.droppedByAnswer
   );
   // Judged by name first, so a change that does not both remove and add asks the adapter nothing.
   if (added.length === 0 || removed.length === 0) return;

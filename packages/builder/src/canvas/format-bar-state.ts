@@ -1,20 +1,26 @@
 /**
- * What the floating format bar shows, and what it acts on: the one passage
- * being edited in the shared rich-text editor, while that passage is one the
- * bar serves.
+ * What the text buttons show, and what they act on: the one passage being
+ * edited in the shared rich-text editor, while that passage is one they
+ * serve. The buttons are drawn in the block's own toolbar while the passage
+ * is open (`block-toolbar.tsx`), so an author meets one bar while typing.
  *
  * ONE store for the admin, because there is one editor: a caret is in one
- * place, so at most one passage has a bar. The surface that opens a passage
- * publishes it here; the bar, drawn over the canvas, reads it. Neither holds
- * the other.
+ * place, so at most one passage is served. The surface that opens a passage
+ * publishes it here; the block toolbar, drawn over the canvas, reads it.
+ * Neither holds the other.
  *
  * Plain state and a subscription, no React, so the rules are asserted without
- * a browser and the bar reads it with `useSyncExternalStore`.
+ * a browser and the toolbar reads it with `useSyncExternalStore`.
  *
  * @module format-bar-state
  */
 
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
+
+import type { Rect } from "../geometry";
+
+import { overlaps } from "./canvas-tab-places";
+import type { BarPlacement } from "./toolbar-beneath";
 
 /**
  * A block the bar makes the one the caret is in: a heading, a list or a
@@ -31,11 +37,16 @@ export type FormatBlock =
 /** The bar's block buttons, each making its block. */
 export type FormatBlockAction = Exclude<FormatBlock, "paragraph">;
 
+/** The bar's two colour buttons: the words' own colour, and what is behind them. */
+export type WordColourAction = "colour" | "highlight";
+
 /** One thing the bar offers. */
 export type FormatAction =
   | "bold"
   | "italic"
   | "link"
+  | WordColourAction
+  | "clear"
   | FormatBlockAction
   | "turnInto";
 
@@ -52,29 +63,47 @@ export function isBlockAction(
   );
 }
 
+/** Whether an action is one of the bar's colour buttons. */
+export function isWordColourAction(
+  action: FormatAction
+): action is WordColourAction {
+  return action === "colour" || action === "highlight";
+}
+
 /**
- * What the bar offers a Text: bold, italic, a link, and "Turn into".
+ * What the bar offers a Text: bold, italic, a link, a text color, a
+ * highlight, Clear formatting, and "Turn into".
  *
  * Configured per block rather than drawn as one fixed row, so a passage that
  * holds more (headings, lists) is offered more by the same bar. "Turn into"
  * keeps its place in the list and is drawn only once a host can turn a block
- * into another.
+ * into another. The two colours are drawn only where the editor can set one and
+ * the site has its own to offer. Clear formatting ends the word formats, so it
+ * comes after them and before the blocks: it takes off the first group and
+ * leaves the second.
  */
 export const TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
   "italic",
   "link",
+  "colour",
+  "highlight",
+  "clear",
   "turnInto",
 ];
 
 /**
- * What the bar offers a whole passage, as a Rich text holds: a Text's marks
- * and link, then H2, H3, bullets, numbers and quote, then "Turn into".
+ * What the bar offers a whole passage, as a Rich text holds: a Text's marks,
+ * link, colours and Clear formatting, then H2, H3, bullets, numbers and quote,
+ * then "Turn into".
  */
 export const RICH_TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "bold",
   "italic",
   "link",
+  "colour",
+  "highlight",
+  "clear",
   "h2",
   "h3",
   "bullet",
@@ -82,6 +111,15 @@ export const RICH_TEXT_FORMAT_ACTIONS: readonly FormatAction[] = [
   "quote",
   "turnInto",
 ];
+
+/** The property of the words' own style each colour button sets. */
+export type FormatStyleProperty = "color" | "background-color";
+
+/**
+ * What the selected words hold of one such property: its value as stored,
+ * `null` where none of them sets it, or `"mixed"` where they differ.
+ */
+export type FormatStyleValue = string | null;
 
 /** What the selection in the passage holds. */
 export interface FormatSelection {
@@ -94,6 +132,8 @@ export interface FormatSelection {
    * has no button for. Absent for a one-paragraph passage, which has one.
    */
   readonly block?: FormatBlock | "other";
+  /** The words' own colours; absent where the editor does not say them. */
+  readonly styles?: Readonly<Record<FormatStyleProperty, FormatStyleValue>>;
 }
 
 /** The editor's hold on the passage, as the bar uses it. */
@@ -105,14 +145,35 @@ export interface FormatSession {
    * offered for a whole passage only.
    */
   block?(kind: FormatBlockAction): void;
+  /**
+   * Take every word format off the selected words, keeping links and blocks;
+   * offered where the editor has it.
+   */
+  clearFormatting?(): void;
+  /**
+   * Give the selected words a colour or a highlight, as the passage stores
+   * it, or take it off with `null`; offered where the editor has it.
+   */
+  setStyle?(property: FormatStyleProperty, value: string | null): void;
   selection(): FormatSelection | undefined;
   /** Put the caret back in the passage, where it was. */
   focus(): void;
 }
 
+/**
+ * How the editor holds the words' own colours, for a passage opened on the
+ * canvas: what a stored style is drawn as, the stored form of what is drawn,
+ * and what a paste keeps of one.
+ */
+export interface FormatInlineStyles {
+  readonly draw: (stored: string) => string;
+  readonly store: (drawn: string) => string;
+  readonly keepPasted: (stored: string) => string;
+}
+
 /** The passage the bar serves. */
 export interface FormatTarget {
-  /** The element being edited, which the bar is placed against. */
+  /** The element being edited, which the toolbar keeps clear of. */
   readonly element: HTMLElement;
   readonly session: FormatSession;
   readonly actions: readonly FormatAction[];
@@ -139,23 +200,58 @@ export interface FormatTurnInto {
 export interface FormatBarSnapshot {
   readonly target: FormatTarget | null;
   readonly selection: FormatSelection | null;
-  /** The address field is open, by the Link button or ⌘K. */
+  /**
+   * The address field is open, by the Link button or ⌘K. Only while the
+   * passage's text controls are drawn ({@link FormatBarStore.drawn}).
+   */
   readonly linking: boolean;
-  /** The "Turn into" choices are open, by the Turn into button. */
+  /**
+   * The "Turn into" choices are open, by the Turn into button. Only while
+   * the passage's text controls are drawn.
+   */
   readonly turning: boolean;
+  /**
+   * Which colour button's choices are open, if either's. Only while the
+   * passage's text controls are drawn.
+   */
+  readonly colouring: WordColourAction | null;
   /** A change (a paste) lost what the passage cannot hold. */
   readonly dropped: boolean;
   /** Raised to ask the bar to take the focus, as Alt+F10 does. */
   readonly focusRequest: number;
+  /**
+   * Whether the site lets words take a colour that is not one of its own. The
+   * site's setting rather than the passage's, so it stays as passages open and
+   * close.
+   */
+  readonly customColours: boolean;
+}
+
+/**
+ * Nothing open in place of the buttons. Opening one thing there starts from
+ * this, so it is the only one: another left open under it, as when Link is
+ * pressed on the keyboard over a colour's choices, would come back and take the
+ * focus once that closed.
+ */
+const NONE_OPEN = { linking: false, turning: false, colouring: null } as const;
+
+/**
+ * Whether anything is open in place of the buttons, whose keys are then its
+ * own: the one answer for the bar that draws it and for this store.
+ */
+export function takesTheBar(
+  open: Pick<FormatBarSnapshot, keyof typeof NONE_OPEN>
+): boolean {
+  return open.linking || open.turning || open.colouring !== null;
 }
 
 const EMPTY: FormatBarSnapshot = {
   target: null,
   selection: null,
-  linking: false,
-  turning: false,
+  ...NONE_OPEN,
   dropped: false,
   focusRequest: 0,
+  customColours: false,
 };
 
 /** The store's surface. */
@@ -167,8 +263,19 @@ export interface FormatBarStore {
   /** Stop serving this passage; a later one already served is kept. */
   readonly close: (element: HTMLElement) => void;
   readonly selected: (selection: FormatSelection) => void;
+  /** Open the address field; refused while no text controls are drawn. */
   readonly setLinking: (open: boolean) => void;
+  /** Open the "Turn into" choices; refused as the address field is. */
   readonly setTurning: (open: boolean) => void;
+  /** Open one colour's choices, or close them; refused as the others are. */
+  readonly setColouring: (open: WordColourAction | null) => void;
+  /**
+   * Say the text controls for the passage `element` are drawn, answering the
+   * way to say they no longer are. The address field and the choices open
+   * only while some are, so a field asked for where none can be drawn is not
+   * left open to appear later; and they close when the last is taken away.
+   */
+  readonly drawn: (element: HTMLElement) => () => void;
   readonly setDropped: (dropped: boolean) => void;
   readonly requestFocus: () => void;
   /**
@@ -178,17 +285,38 @@ export interface FormatBarStore {
    */
   readonly holdsFocus: () => boolean;
   readonly setHoldsFocus: (held: boolean) => void;
+  /**
+   * How a passage opened on the canvas holds its words' colours, or
+   * `undefined` where nothing has said. Said by the bar, which is drawn where
+   * the site's styles are known, and read by the surface that opens a
+   * passage, which is not.
+   */
+  readonly wordForms: () => FormatInlineStyles | undefined;
+  /** Say them, answering the way to take them back. */
+  readonly serveWordForms: (forms: FormatInlineStyles) => () => void;
+  /** Say whether the site lets words take a colour that is not its own. */
+  readonly setCustomColours: (allowed: boolean) => void;
 }
 
 /** A fresh store; the admin's one is {@link formatBar}. */
 export function createFormatBarStore(): FormatBarStore {
   let snapshot = EMPTY;
   let focusHeld = false;
+  let wordForms: FormatInlineStyles | undefined;
   const listeners = new Set<() => void>();
+  // How many surfaces draw the text controls, by the passage they draw for.
+  const drawing = new Map<HTMLElement, number>();
+  const shown = (): boolean =>
+    snapshot.target !== null && (drawing.get(snapshot.target.element) ?? 0) > 0;
   const set = (next: Partial<FormatBarSnapshot>): void => {
     snapshot = { ...snapshot, ...next };
     for (const listener of [...listeners]) listener();
   };
+  // What a passage opening or closing leaves as it was.
+  const kept = () => ({
+    focusRequest: snapshot.focusRequest,
+    customColours: snapshot.customColours,
+  });
   return {
     get: () => snapshot,
     subscribe: listener => {
@@ -199,12 +327,12 @@ export function createFormatBarStore(): FormatBarStore {
     },
     open: target => {
       focusHeld = false;
-      set({ ...EMPTY, target, focusRequest: snapshot.focusRequest });
+      set({ ...EMPTY, ...kept(), target });
     },
     close: element => {
       if (snapshot.target?.element !== element) return;
       focusHeld = false;
-      set({ ...EMPTY, focusRequest: snapshot.focusRequest });
+      set({ ...EMPTY, ...kept() });
     },
     selected: selection => {
       if (snapshot.target === null) return;
@@ -212,11 +340,35 @@ export function createFormatBarStore(): FormatBarStore {
     },
     setLinking: linking => {
       if (snapshot.target === null || snapshot.linking === linking) return;
-      set({ linking });
+      if (linking && !shown()) return;
+      set(linking ? { ...NONE_OPEN, linking } : { linking });
     },
     setTurning: turning => {
       if (snapshot.target === null || snapshot.turning === turning) return;
-      set({ turning });
+      if (turning && !shown()) return;
+      set(turning ? { ...NONE_OPEN, turning } : { turning });
+    },
+    setColouring: colouring => {
+      if (snapshot.target === null || snapshot.colouring === colouring) return;
+      if (colouring !== null && !shown()) return;
+      set(colouring === null ? { colouring } : { ...NONE_OPEN, colouring });
+    },
+    drawn: element => {
+      drawing.set(element, (drawing.get(element) ?? 0) + 1);
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        const left = (drawing.get(element) ?? 1) - 1;
+        if (left > 0) {
+          drawing.set(element, left);
+          return;
+        }
+        drawing.delete(element);
+        if (snapshot.target?.element === element && takesTheBar(snapshot)) {
+          set(NONE_OPEN);
+        }
+      };
     },
     setDropped: dropped => {
       if (snapshot.target === null || snapshot.dropped === dropped) return;
@@ -230,6 +382,17 @@ export function createFormatBarStore(): FormatBarStore {
     setHoldsFocus: held => {
       focusHeld = held;
     },
+    wordForms: () => wordForms,
+    serveWordForms: forms => {
+      wordForms = forms;
+      return () => {
+        // Another bar may have said its own since; those stay.
+        if (wordForms === forms) wordForms = undefined;
+      };
+    },
+    setCustomColours: customColours => {
+      if (snapshot.customColours !== customColours) set({ customColours });
+    },
   };
 }
 
@@ -237,10 +400,73 @@ export function createFormatBarStore(): FormatBarStore {
 export const formatBar: FormatBarStore = createFormatBarStore();
 
 /**
- * Whether the bar is shown: words are selected, or the address field or the
- * "Turn into" choices are open, or the bar holds the focus.
+ * Where the block toolbar goes while it holds the text buttons, in the
+ * overlay's coordinates: never over the words being edited, so the bar an
+ * author types under covers neither the line being edited nor the line below
+ * it, on a block's first line included.
+ *
+ * 1. Where the toolbar goes anyway (`placed`), when that is above the block:
+ *    clear of all of its text.
+ * 2. Just below the block, where that is on screen: the toolbar would
+ *    otherwise sit inside the block, over its first line, or pinned to the
+ *    screen's top over its text. Below the block covers the next block, which
+ *    is not being edited, as a block toolbar flips below its block where
+ *    there is no room above.
+ * 3. Where the toolbar goes anyway, inside or pinned, when that is clear of
+ *    the words: a block taller than the screen.
+ * 4. Just above the words, over the passage's earlier lines, where that is
+ *    on screen: never below them, over the next line.
+ * 5. Pinned to the foot of the screen, where that is clear of the words: a
+ *    block taller than the screen whose first lines are edited at its top.
+ *
+ * Should none be, the words fill the screen, and the toolbar is pinned to
+ * whichever end of it is farther from where they start, so it stays on
+ * screen. The left edge is the one the toolbar would have anyway.
+ *
+ * Kept apart from the measuring so the choice is tested without a layout.
+ *
+ * @param placed - where the toolbar would go with no text edited
+ * @param block - the selected block's box
+ * @param words - the words being edited: the selection, or the passage
+ * @param bar - the toolbar's size
+ * @param screen - the part of the canvas on screen, top and bottom
+ * @param gap - how far the toolbar sits from what it steps clear of
  */
-export function formatBarShown(state: FormatBarSnapshot): boolean {
-  if (state.target === null) return false;
-  return state.linking || state.turning || state.selection?.collapsed === false;
+export function textToolbarPlace(
+  placed: BarPlacement,
+  block: Rect,
+  words: Rect,
+  bar: { readonly width: number; readonly height: number },
+  screen: { readonly top: number; readonly bottom: number },
+  gap: number
+): BarPlacement {
+  const clear = (y: number): boolean =>
+    !overlaps({ x: placed.x, y, ...bar }, words);
+  const onScreen = (y: number): boolean =>
+    y >= screen.top && y + bar.height <= screen.bottom;
+  const below: BarPlacement = {
+    x: placed.x,
+    y: block.y + block.height + gap,
+    side: "below",
+  };
+  if (placed.side === "above" && clear(placed.y)) return placed;
+  if (onScreen(below.y)) return below;
+  if (placed.side !== "below" && clear(placed.y)) return placed;
+  const overWords = words.y - bar.height - gap;
+  if (onScreen(overWords) && clear(overWords)) {
+    return { x: placed.x, y: overWords, side: "inside" };
+  }
+  const foot: BarPlacement = {
+    x: placed.x,
+    y: screen.bottom - bar.height - gap,
+    side: "pinned",
+  };
+  if (clear(foot.y)) return foot;
+  const head: BarPlacement = {
+    x: placed.x,
+    y: screen.top + gap,
+    side: "pinned",
+  };
+  const start = Math.max(words.y, screen.top);
+  return start - screen.top < screen.bottom - start ? foot : head;
 }

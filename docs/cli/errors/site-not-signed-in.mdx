@@ -1,0 +1,23 @@
+---
+title: SITE_NOT_SIGNED_IN
+description: "A command was run on a saved site this command line is not signed in to, or whose sign-in has ended, so nothing was sent to it."
+---
+
+## Cause
+
+A command was run on a saved site this command line is not signed in to, or whose sign-in has ended, so nothing was sent to it.
+
+A command run with `--site <name>`, or with `NEXTLY_SITE` set, acts on the live site as the person signed in to it from this machine. This machine keeps no sign-in to that site, or the site no longer renews the one it keeps: it was revoked, ended after 30 days unused or 90 days in all, or its account was deactivated. Nothing was sent for the command.
+
+## Fix
+
+- Run `nextly login <name>` with the site's saved name, approve the sign-in in your browser, then run the command again.
+
+## Example
+
+```text
+✗ This command line is not signed in to example.com. Nothing was sent to it.
+  Why:  A command runs on a live site as the person signed in to it from this machine, and nobody is.
+  Next: Run `nextly login live`, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-not-signed-in  (SITE_NOT_SIGNED_IN)
+```

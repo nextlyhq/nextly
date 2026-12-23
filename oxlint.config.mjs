@@ -634,6 +634,29 @@ export default defineConfig({
       rules: { "nextly/no-keyboard-listener": "error" },
     },
     {
+      // The admin validates with `zod/mini`, through `lib/forms/form-zod`,
+      // which also loads zod's English messages. Zod's chained API is one
+      // namespace, so a single import of it keeps every one of zod's core
+      // schemas and checks alive, and those live in the shell every admin
+      // route downloads: about 4 KB gzipped, which the shell budget would
+      // report only as a size. Tests may still import it; the chained schemas
+      // the admin's replaced ones are held to live in `src/test-utils`.
+      files: ["packages/admin/src/**/*.{ts,tsx}"],
+      excludeFiles: [...TESTS, "packages/admin/src/test-utils/**"],
+      rules: {
+        "no-restricted-imports": [
+          "error",
+          {
+            paths: ["zod", "zod/v4", "zod/v4/classic"].map(name => ({
+              name,
+              message:
+                "Import `z` from @admin/lib/forms/form-zod (zod/mini with English messages): zod's chained API grows the admin's shell.",
+            })),
+          },
+        ],
+      },
+    },
+    {
       // The Tabs primitive owns its indicator: a call site passes layout, and a
       // different indicator is a change to the primitive. Every extension JSX
       // is legal in, since a JavaScript app writes JSX in `.js` too.

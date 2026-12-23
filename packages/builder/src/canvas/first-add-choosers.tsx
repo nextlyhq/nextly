@@ -21,28 +21,30 @@
 import { COLLECTION_LIST_TYPE, findNode } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import {
-  CollectionListPicker,
-  type CollectionPickerServices,
-} from "../collection-list-picker";
-import { ColumnsLayoutPicker } from "../columns-layout-picker";
-import { isHTMLElement } from "../dom-kind";
-import type { EditorState } from "../editor-state";
-import type { FirstAdd } from "../first-add";
 import type { Rect } from "../geometry";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
+import type { EditorState } from "../store/editor-state";
 
+import { closeRect, shownRectOf } from "./block-shown-rect";
 import { nodeElement } from "./canvas-addressing";
 import { CHROME_ATTRIBUTE } from "./canvas-chrome";
 import { returnFocusToCanvas } from "./canvas-escape";
 import { useCanvasFrame } from "./canvas-frame-context";
 import { watchCanvasFor } from "./canvas-geometry-watch";
 import {
-  layoutFragments,
-  overlaySpaceOf,
-  renderSkips,
-  visiblePartOf,
-} from "./geometry-dom";
+  CollectionListPicker,
+  type CollectionPickerServices,
+} from "./collection-list-picker";
+import { ColumnsLayoutPicker } from "./columns-layout-picker";
+import { isHTMLElement } from "./dom-kind";
+import type { FirstAdd } from "./first-add";
+import { layoutFragments, overlaySpaceOf, renderSkips } from "./geometry-dom";
+import { MenuCanvasEditing } from "./menu-canvas-editing";
+import { MenuEmptyStates } from "./menu-empty-states";
+import {
+  MenuPagesPicker,
+  type MenuPagesPickerServices,
+} from "./menu-pages-picker";
 import { revealNode } from "./reveal-node";
 
 export interface FirstAddChoosersProps {
@@ -54,11 +56,13 @@ export interface FirstAddChoosersProps {
    */
   readonly hidden?: boolean;
   /**
-   * The host's collections, for a Collection list's first step. Absent, the
-   * step says the collections couldn't be listed, and Skip still leaves a
-   * blank list.
+   * The host's collections, for a Collection list's first step, and its
+   * pages, for a Menu's. Absent, the step says they couldn't be listed, and
+   * Skip (or Start empty) still leaves the block blank.
    */
-  readonly services?: CollectionPickerServices | undefined;
+  readonly services?:
+    | (CollectionPickerServices & MenuPagesPickerServices)
+    | undefined;
 }
 
 /**
@@ -117,22 +121,6 @@ interface Reserved {
   readonly before: string;
 }
 
-/** Where the chooser is drawn: its block's shown part, in overlay space. */
-function shownRectOf(
-  layer: HTMLElement,
-  nodeId: string
-): { rect: Rect; element: Element; scale: number } | null {
-  const space = overlaySpaceOf(layer, CANVAS_ROOT_CLASS);
-  if (space === null) return null;
-  const element = nodeElement(space.root, nodeId);
-  // A block the canvas lays out nowhere has no place for a chooser.
-  if (element === null || layoutFragments(element) === 0) return null;
-  if (renderSkips(element)) return null;
-  const visible = visiblePartOf(element, space.root);
-  if (visible === null || visible === "hidden") return null;
-  return { rect: space.place(visible), element, scale: space.scale };
-}
-
 /** Where the chooser goes, when there is a layer and a block to draw it for. */
 function shownFor(
   layer: HTMLElement | null,
@@ -164,14 +152,6 @@ function unhide(
   return shownRectOf(layer, nodeId);
 }
 
-/** Two rectangles at the same place and size. */
-function sameRect(a: Rect | null, b: Rect | null): boolean {
-  if (a === null || b === null) return a === b;
-  return (
-    a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
-  );
-}
-
 /** Put back the minimum height a block carried before its chooser showed. */
 function release(reserved: Reserved | null): void {
   if (reserved === null) return;
@@ -190,6 +170,18 @@ function chooserHeight(body: HTMLDivElement | null): number {
   const plate = body.parentElement;
   const edge = plate === null ? 0 : plate.offsetHeight - plate.clientHeight;
   return body.offsetHeight + edge;
+}
+
+/**
+ * Lay the plate out at `width` now, so the chooser's height read next is its
+ * height at that width. The render that follows sets the same width, so this
+ * changes nothing a render would not.
+ */
+function layPlateAt(body: HTMLDivElement | null, width: number): void {
+  const plate = body?.parentElement;
+  if (!isHTMLElement(plate) || width <= 0) return;
+  const wanted = `${String(width)}px`;
+  if (plate.style.width !== wanted) plate.style.width = wanted;
 }
 
 /**
@@ -291,6 +283,10 @@ export function FirstAddChoosers({
       setRect(current => (current === null ? current : null));
       return;
     }
+    // The chooser's height depends on its width, so the plate is laid out at
+    // the block's width before that height is read, here rather than by a
+    // render: one measure then gives the room and the place together.
+    layPlateAt(body.current, found.rect.width);
     reserveRoom(reserved, found, chooserHeight(body.current));
     revealOnce(revealedFor, id, found, {
       reserved: reserved.current,
@@ -298,13 +294,18 @@ export function FirstAddChoosers({
     });
     // Read again: the room just made moves what follows, and may grow it.
     const next = shownRectOf(element, id)?.rect ?? found.rect;
-    setRect(current => (sameRect(current, next) ? current : next));
+    setRect(current => (closeRect(current, next) ? current : next));
   }, []);
 
+  // Measured when what it measures may have changed: the page, the block and
+  // the frame here, everything else through `watchCanvasFor`. Never on the
+  // place it sets itself: a measure that answered each render with a box a
+  // fraction of a pixel off measured again without end, until React stopped it
+  // with "Maximum update depth exceeded" and the editor was mounted afresh.
   const canvasFrame = useCanvasFrame();
   React.useLayoutEffect(() => {
     measure();
-  }, [measure, editor.document, nodeId, rect, canvasFrame]);
+  }, [measure, editor.document, nodeId, canvasFrame]);
   React.useEffect(
     () => watchCanvasFor(() => layer.current, measure),
     [measure, nodeId, canvasFrame]
@@ -361,6 +362,16 @@ export function FirstAddChoosers({
 
   return (
     <div ref={layer} className="nx-first-add" {...{ [CHROME_ATTRIBUTE]: "" }}>
+      {/* A Menu with no links says so where it stands, except the one
+          asking its first question. */}
+      <MenuEmptyStates
+        editor={editor}
+        hidden={hidden}
+        asking={firstAdd?.nodeId}
+      />
+      {/* A link clicked opens its row; the open row's dropdown and the
+          phone menu's preview show on the canvas. */}
+      <MenuCanvasEditing editor={editor} />
       {firstAdd === undefined ? null : (
         <div
           className="nx-first-add__plate"
@@ -406,7 +417,7 @@ function Chooser({
 }: {
   editor: EditorState;
   firstAdd: FirstAdd;
-  services: CollectionPickerServices | undefined;
+  services: FirstAddChoosersProps["services"];
   onDone: () => void;
 }): React.JSX.Element | null {
   switch (firstAdd.chooser) {
@@ -415,6 +426,16 @@ function Chooser({
         <CollectionListPicker
           // One picker per list: a step taken for one list never carries to
           // another selected after it.
+          key={firstAdd.nodeId}
+          firstAdd={firstAdd}
+          document={editor.document}
+          services={services}
+          onDone={onDone}
+        />
+      );
+    case "menu-pages":
+      return (
+        <MenuPagesPicker
           key={firstAdd.nodeId}
           firstAdd={firstAdd}
           document={editor.document}

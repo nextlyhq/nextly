@@ -25,10 +25,9 @@
 
 import { getBlock, findNode } from "@nextlyhq/blocks-engine";
 import { INSTANCE_ATTRIBUTE } from "@nextlyhq/blocks-react";
-import { useCallback, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 
-import type { EditorState } from "../editor-state";
-import type { OpenPassages } from "../open-passages";
+import type { EditorState } from "../store/editor-state";
 
 import { composedTextAt } from "./exposed-inline";
 import {
@@ -40,7 +39,10 @@ import {
   inlinePropKindAt,
   type InlinePropKind,
 } from "./inline-prop-kind";
+import { richInlineTarget } from "./inline-rich-text";
 import { firstInlineProp } from "./inline-target";
+import { inlineTarget } from "./inline-text";
+import type { OpenPassages } from "./open-passages";
 import {
   useInlineRichText,
   type CaretPoint,
@@ -49,8 +51,11 @@ import {
   type InlineRichTextFinished,
 } from "./use-inline-rich-text";
 import {
+  editableElementsBeside,
   editableFrom,
   useInlineText,
+  type CrossingDirection,
+  type InlineEdgeCrossing,
   type InlineTextEditing,
 } from "./use-inline-text";
 
@@ -148,8 +153,19 @@ export function useInlineEditing(
    * lost to a capped write on blur still goes unreported. Stated so a host
    * does not read silence there as "nothing happened".
    */
-  const plain = useInlineText(editor, onFinished);
-  const rich = useInlineRichText(editor, loadRichText, onFinished);
+  /*
+   * An arrow key at the start or end of what is being typed takes the caret
+   * on to the text before or after it (`crossFrom`, below). Asked through a
+   * ref, since it is made from the two surfaces it is handed to.
+   */
+  const crossing = useRef<InlineEdgeCrossing | null>(null);
+  const onEdge = useCallback<InlineEdgeCrossing>(
+    (element, toward, finish) =>
+      crossing.current?.(element, toward, finish) ?? false,
+    []
+  );
+  const plain = useInlineText(editor, onFinished, onEdge);
+  const rich = useInlineRichText(editor, loadRichText, onFinished, onEdge);
 
   /** The kind the block declared for this value, or `null` if it declared none. */
   const kindOf = useCallback(
@@ -215,6 +231,47 @@ export function useInlineEditing(
     },
     [editor, kindOf, openOn]
   );
+
+  /*
+   * Take the caret from `element`'s text on to the nearest text after it
+   * (`next`), at its start, or before it, at its end: the edit finished as
+   * leaving it finishes it, that block selected, and its text opened as a
+   * double-click opens it. Text a component holds, and a value its block
+   * no longer offers for typing, are passed over. A finish that is refused
+   * keeps the caret where it is, with the words.
+   */
+  crossing.current = (
+    element: HTMLElement,
+    toward: CrossingDirection,
+    finish: () => boolean
+  ) => {
+    for (const other of editableElementsBeside(element, toward)) {
+      const found = markedAt(other);
+      if (found === null || found.inComponent) continue;
+      const kind = kindOf(found.nodeId, found.prop);
+      // Passed over before anything is finished: a value that cannot be
+      // opened (its block locked, or a parent's lock) is not where the caret
+      // can go, and the next one may be.
+      if (kind === null || !opensForTyping(editor, found, kind)) continue;
+      // Finished as a key leaving it finishes it: a refused write keeps the
+      // words open, and the caret with them.
+      if (!finish()) return true;
+      editor.select(found.nodeId);
+      const caret = toward === "next" ? "start" : "end";
+      if (!editedAsRichText(kind)) {
+        return plain.begin(found.nodeId, found.prop, caret);
+      }
+      return rich.begin(
+        found.nodeId,
+        found.prop,
+        found.element,
+        undefined,
+        undefined,
+        caret === "start" ? 0 : Number.POSITIVE_INFINITY
+      );
+    }
+    return false;
+  };
 
   const commit = useCallback((): InlineEditOutcome => {
     // Both are asked, and at most one is open. Asking only the one believed to
@@ -326,6 +383,20 @@ export function useInlineEditing(
 }
 
 /** A subscription to nothing, for an editor with no inspector passages. */
+/**
+ * Whether a value can be opened for typing now, asked of the same targets
+ * opening it asks: a locked block, or one under a lock, offers none.
+ */
+function opensForTyping(
+  editor: EditorState,
+  found: { readonly nodeId: string; readonly prop: string },
+  kind: InlinePropKind
+): boolean {
+  return editedAsRichText(kind)
+    ? richInlineTarget(editor.document, found.nodeId, found.prop) !== null
+    : inlineTarget(editor.document, found.nodeId, found.prop) !== null;
+}
+
 function noSubscription(): () => void {
   return () => {};
 }

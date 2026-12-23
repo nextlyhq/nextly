@@ -95,7 +95,7 @@ describe("deleting media inside ctx.db.transaction on sqlite", () => {
 
     const caught = await db
       .transaction(async () => {
-        await media.delete("kept-file", {});
+        await media.delete("kept-file", { as: "system" });
       })
       .catch((error: unknown) => error);
 
@@ -121,7 +121,7 @@ describe("deleting media inside ctx.db.transaction on sqlite", () => {
 
     const caught = await db.raw
       .transaction(async () => {
-        await media.delete("kept-raw", {});
+        await media.delete("kept-raw", { as: "system" });
       })
       .catch((error: unknown) => error);
 
@@ -140,7 +140,7 @@ describe("deleting media inside ctx.db.transaction on sqlite", () => {
       .mockResolvedValue(undefined);
 
     const result = await db.transaction(() =>
-      media.bulkDelete(["kept-a", "kept-b"], {})
+      media.bulkDelete(["kept-a", "kept-b"], { as: "system" })
     );
 
     expect(result.successes).toEqual([]);
@@ -162,7 +162,7 @@ describe("deleting media inside ctx.db.transaction on sqlite", () => {
       .spyOn(getMediaStorage(), "delete")
       .mockResolvedValue(undefined);
 
-    await media.delete("gone-file", {});
+    await media.delete("gone-file", { as: "system" });
 
     expect(removeFile).toHaveBeenCalledWith("gone-file.pdf", "media");
     expect(await mediaRowExists(handle, "gone-file")).toBe(false);
@@ -178,7 +178,9 @@ describe("deleting media inside core's own transaction on sqlite", () => {
       .spyOn(getMediaStorage(), "delete")
       .mockResolvedValue(undefined);
 
-    await handle.adapter.transaction(() => media.delete("core-tx-file", {}));
+    await handle.adapter.transaction(() =>
+      media.delete("core-tx-file", { as: "system" })
+    );
 
     expect(removeFile).toHaveBeenCalledWith("core-tx-file.pdf", "media");
     expect(await mediaRowExists(handle, "core-tx-file")).toBe(false);
@@ -196,7 +198,7 @@ describe("deleting media inside core's own transaction on sqlite", () => {
         afterDelete: [
           async () => {
             try {
-              await hookMedia!.delete("cover-file", {});
+              await hookMedia!.delete("cover-file", { as: "system" });
             } catch (error) {
               hookError = error;
               throw error;

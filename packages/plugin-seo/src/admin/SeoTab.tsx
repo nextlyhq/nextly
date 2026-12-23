@@ -14,6 +14,7 @@ import {
   MediaPickerDialog,
   navigateTo,
   useDocumentField,
+  useDocumentViewUnsaved,
   type DocumentTabProps,
 } from "@nextlyhq/plugin-sdk/admin";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -28,7 +29,12 @@ import type { DISPLAY_FIELDS } from "./display-rows";
 import { SeoPanel } from "./SeoPanel";
 import { useShareImages } from "./share-images";
 import { publishSeoStatus, statusKeyOf } from "./status";
-import { useTabDocument, withValueAt } from "./tab-document";
+import {
+  judgedDocument,
+  judgedPastDocument,
+  useTabDocument,
+  withValueAt,
+} from "./tab-document";
 import { useSeoTabContext } from "./use-seo-tab-context";
 import {
   panelAnswers,
@@ -144,9 +150,15 @@ function useDisplayFields(): Record<
   };
 }
 
+/** The tab's props on the live document, which writes through the form. */
+type LiveTabProps = Extract<DocumentTabProps, { control: unknown }>;
+
+/** The tab's props while a past version is on screen, read only. */
+type PastVersionTabProps = Extract<DocumentTabProps, { pastVersion: unknown }>;
+
 /** Why each of the panel's values was refused at the last save. */
 function useSeoErrors(
-  control: DocumentTabProps["control"]
+  control: LiveTabProps["control"]
 ): Partial<Record<SeoPanelField, string>> {
   const { errors } = useFormState({ control, name: SEO_GROUP });
   const group: unknown = errors[SEO_GROUP];
@@ -224,31 +236,144 @@ function contentOpener(elsewhere: SeoTabElsewhere): () => void {
 
 /**
  * The whole document as typed: any of its fields can feed an automatic value
- * (a title, an excerpt, a pattern's field, its address). With a value the
- * form does not hold yet put at its path.
+ * (a title, an excerpt, a pattern's field, its address). Over the saved
+ * entry, for the dates the form does not hold, and with a value the form
+ * does not hold yet put at its path.
  */
 export function useTypedDocument(
-  control: DocumentTabProps["control"],
-  unsaved: SeoTabElsewhere["unsaved"]
+  control: LiveTabProps["control"],
+  unsaved: SeoTabElsewhere["unsaved"],
+  // The saved entry, where the caller has one: a result panel that draws
+  // only the title and description reads none of its dates.
+  entry?: DocumentTabProps["entry"]
 ): Record<string, unknown> {
   const typed = useWatch({ control }) as Record<string, unknown>;
   const path = unsaved?.path;
   const value = unsaved?.value;
-  return useMemo(
-    () => (path === undefined ? typed : withValueAt(typed, path, value)),
-    [typed, path, value]
+  return useMemo(() => {
+    const document = judgedDocument(typed, entry);
+    return path === undefined ? document : withValueAt(document, path, value);
+  }, [typed, entry, path, value]);
+}
+
+/**
+ * The value the form does not hold yet that the tab reads in its place: what
+ * the tab is told where it is drawn elsewhere, else, drawn in the page
+ * editor's Details, the blocks as the canvas holds them. Either is what the
+ * preview and the automatic values are worked out from.
+ */
+export function useUnsavedOf(
+  elsewhere: SeoTabElsewhere
+): SeoTabElsewhere["unsaved"] {
+  const viewUnsaved = useDocumentViewUnsaved();
+  return elsewhere.unsaved ?? viewUnsaved ?? undefined;
+}
+
+/**
+ * The SEO tab: the live document's, which edits it, or, while a past version
+ * is on screen, that version's, which only reads it.
+ */
+export function SeoTab(props: DocumentTabProps & SeoTabElsewhere): ReactNode {
+  return "pastVersion" in props ? (
+    <PastVersionSeoTab {...props} />
+  ) : (
+    <LiveSeoTab {...props} />
   );
 }
 
-export function SeoTab({
+/**
+ * The tab on a past version: the page's SEO as that version held it, read
+ * only. It sets no count beside its label (the page counts what the version
+ * changed there) and does not tell the side panel's SEO line, which speaks
+ * for the live document beside it.
+ */
+function PastVersionSeoTab({
+  context,
+  entry,
+  pastVersion,
+  ...elsewhere
+}: PastVersionTabProps & SeoTabElsewhere): ReactNode {
+  const document = useMemo(
+    () => judgedPastDocument(pastVersion.values, entry),
+    [pastVersion.values, entry]
+  );
+  const { target, documentKey } = useTabDocument(context, entry);
+  // Scoped to the version: another version's levels are let go as it opens.
+  const { context: readLevels, status } = useSeoTabContext(
+    target,
+    document,
+    pastVersion.values
+  );
+  // Until the version itself is read, its values are empty, and levels read
+  // for them say nothing about what it held: nothing judged from them (the
+  // previews, where each value comes from, the problems) is shown, even
+  // where the levels answered first.
+  const versionRead = !pastVersion.loading && !pastVersion.failed;
+  const levels = versionRead ? readLevels : undefined;
+  const values: SeoPanelValues = useMemo(() => {
+    const seo = document[SEO_GROUP];
+    return isRecord(seo) ? seo : {};
+  }, [document]);
+  // No way to set the share image: nothing is written to a past version.
+  const images = useShareImages(
+    document,
+    values,
+    levels,
+    documentKey,
+    undefined
+  );
+  const answers = useMemo(
+    () => panelAnswers(levels, values, images.chosenImage),
+    [levels, values, images.chosenImage]
+  );
+  const problems = useMemo(
+    () =>
+      answers === undefined
+        ? []
+        : seoProblems(answers.answer, {
+            structuredData: levels?.structuredData,
+            shareImage: levels?.shareImage,
+          }),
+    [answers, levels]
+  );
+
+  if (target === null) return null;
+  return (
+    <SeoPanel
+      context={levels}
+      // While the version is still being read its values are empty, which
+      // says nothing about what it held: the panel waits, as it waits for
+      // the page's levels.
+      // A version whose read failed holds nothing the panel can show: it
+      // says so, as it does when the page's levels cannot be read, rather
+      // than showing empty values as the version's SEO.
+      status={
+        pastVersion.failed ? "failed" : pastVersion.loading ? "loading" : status
+      }
+      answers={answers}
+      problems={problems}
+      values={values}
+      chosenImage={versionRead ? images.chosenImage : undefined}
+      writable={false}
+      onSet={() => {}}
+      documentKey={documentKey}
+      shownImageFile={versionRead ? images.contentImage : undefined}
+      onGoToField={contentOpener(elsewhere)}
+      receivedHref={receivedHrefOf(target.id, levels)}
+    />
+  );
+}
+
+/** The tab on the live document, which edits its SEO through the form. */
+function LiveSeoTab({
   context,
   control,
   documentLock,
   entry,
   setBadge,
   ...elsewhere
-}: DocumentTabProps & SeoTabElsewhere): ReactNode {
-  const document = useTypedDocument(control, elsewhere.unsaved);
+}: LiveTabProps & SeoTabElsewhere): ReactNode {
+  const document = useTypedDocument(control, useUnsavedOf(elsewhere), entry);
   const fields = useSeoFields();
   const errors = useSeoErrors(control);
   const { target, documentKey } = useTabDocument(context, entry);

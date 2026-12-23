@@ -34,7 +34,7 @@ vi.mock("../shared/lib/installed-package-version", () => ({
     // One app on a supported Next.js; every other on Next.js 15. Compared as
     // the boot hands it over, resolved: on Windows that adds the drive.
     if (name === "next") {
-      return appRoot === resolve(SUPPORTED_ROOT) ? "16.4.2" : "15.5.0";
+      return appRoot === resolve(SUPPORTED_ROOT) ? "16.5.1" : "15.5.0";
     }
     return "19.3.1";
   },

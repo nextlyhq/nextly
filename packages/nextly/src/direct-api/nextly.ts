@@ -35,10 +35,13 @@
  *   id: 'post-123',
  * });
  *
- * // Create document -> MutationResult<T> = { message, item }
+ * // Create document -> MutationResult<T> = { message, item }. Calls are
+ * // checked by default, as a signed-out visitor where they name nobody;
+ * // trusted server code asks with `overrideAccess: true`.
  * const created = await nextly.create({
  *   collection: 'posts',
  *   data: { title: 'Hello', content: 'World' },
+ *   overrideAccess: true,
  * });
  * created.item;     // Post
  * created.message;  // string
@@ -52,18 +55,20 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { passwordCredentialDeps } from "../auth/credentials/credential-deps";
 import type { CredentialDeps } from "../auth/credentials/verify-credentials";
 import { readSessionRoles } from "../auth/session/read-session-roles";
+import { boundedSurface } from "../database/transaction-bounds";
 import { container } from "../di/container";
 import { isServicesRegistered } from "../di/service-access";
+import { onAIUsage } from "../domains/ai/ai-usage-events";
 import { buildAuditLogWriter } from "../domains/audit/audit-log-writer";
 import type { ApiKeyService } from "../domains/auth/services/api-key-service";
 import { AuthService } from "../domains/auth/services/auth-service";
+import type { IdentityService } from "../domains/auth/services/identity-service";
 import { PermissionService } from "../domains/auth/services/permission-service";
 import type { RBACAccessControlService } from "../domains/auth/services/rbac-access-control-service";
 import { RolePermissionService } from "../domains/auth/services/role-permission-service";
 import { RoleService } from "../domains/auth/services/role-service";
 import { EmailDeliveryActivity } from "../domains/email/delivery-activity";
 import type { EmailDeliveryService } from "../domains/email/services/email-delivery-service";
-import type { FieldGroupMetadataService } from "../domains/field-groups/services/field-group-metadata-service";
 import type { FieldRewriteResult } from "../domains/versions/field-rewrite";
 import { NextlyError } from "../errors/nextly-error";
 import { assertBootMigrationsSettled } from "../init/boot-migrations-gate";
@@ -97,11 +102,15 @@ import * as collectionsNs from "./namespaces/collections";
 import type { DirectLoginDeps, NextlyContext } from "./namespaces/context";
 import { runAsCaller, withLanguagesPinned } from "./namespaces/helpers";
 import {
+  createAINamespace,
   createAccessNamespace,
   createApiKeysNamespace,
+  createFilesNamespace,
   createContentEventsNamespace,
+  createTrashNamespace,
   createJobsNamespace,
   createNoticesNamespace,
+  createTranslationsNamespace,
   createVersionsNamespace,
   createWorkflowsNamespace,
   createReleasesNamespace,
@@ -116,14 +125,21 @@ import {
   createRolesNamespace,
   createUserFieldsNamespace,
   createUsersNamespace,
+  createWebhooksNamespace,
+  type AINamespace,
   type AccessNamespace,
   type ApiKeysNamespace,
+  type FilesNamespace,
   type ContentEventsNamespace,
+  type TrashNamespace,
+  type TrashRestoreArgs,
   type JobsNamespace,
   type NoticesNamespace,
+  type TranslationsNamespace,
   type VersionsNamespace,
   type WorkflowsNamespace,
   type ReleasesNamespace,
+  type WebhooksNamespace,
   type FieldGroupsNamespace,
   type EmailDeliveriesNamespace,
   type EmailNamespace,
@@ -158,6 +174,9 @@ import type {
   TimeseriesArgs,
   TimeseriesResult,
   CreateArgs,
+  CreateFromSourceArgs,
+  CollectionReadRow,
+  StatusOption,
   RowFromCollectionSlug,
   RowFromSingleSlug,
   DeleteArgs,
@@ -189,7 +208,6 @@ import type {
   CheckAccessArgs,
   CheckApiKeyArgs,
   CreateApiKeyArgs,
-  CreateFieldGroupArgs,
   CreateEmailProviderArgs,
   CreateEmailTemplateArgs,
   CreateFolderArgs,
@@ -197,7 +215,6 @@ import type {
   CreateRoleArgs,
   CreateUserArgs,
   CreateUserFieldArgs,
-  DeleteFieldGroupArgs,
   DeleteEmailProviderArgs,
   DeleteEmailTemplateArgs,
   DeleteMediaArgs,
@@ -238,6 +255,7 @@ import type {
   GetRolePermissionsArgs,
   ListApiKeysArgs,
   ListFoldersArgs,
+  ListUserIdentitiesArgs,
   BulkDeleteMediaArgs,
   PreviewEmailTemplateArgs,
   ReorderUserFieldsArgs,
@@ -250,8 +268,8 @@ import type {
   SetRolePermissionsArgs,
   SubmitFormArgs,
   TestEmailProviderArgs,
+  UnlinkIdentityArgs,
   UpdateApiKeyArgs,
-  UpdateFieldGroupArgs,
   UpdateEmailProviderArgs,
   UpdateEmailTemplateArgs,
   UpdateMediaArgs,
@@ -260,7 +278,8 @@ import type {
   UpdateUserFieldArgs,
   UploadMediaArgs,
 } from "./types/index";
-import type { JobSlug, QueueJobArgs } from "./types/jobs";
+import type { JobActionArgs, JobSlug, QueueJobArgs } from "./types/jobs";
+import type { ListWebhooksArgs } from "./types/webhooks";
 
 /**
  * Nextly Direct API class.
@@ -269,25 +288,29 @@ import type { JobSlug, QueueJobArgs } from "./types/jobs";
  * All methods bypass HTTP and call directly into the service layer.
  *
  * **Default Behavior:**
- * - `overrideAccess: true` - Access control is bypassed by default (trusted server context)
- * - Set `overrideAccess: false` and provide `user` context to enforce access control
+ * - Every call is checked against access rules unless it asks for trust in so
+ *   many words with `overrideAccess: true`.
+ * - A checked call that names no `user` is judged as a site visitor who is not
+ *   signed in, as a REST request with no session is: it reads what the Public
+ *   role may read, and is refused every write.
  *
  * @example
  * ```typescript
  * const nextly = requireNextly();
  *
- * // Default: bypass access control (trusted server context)
- * // Returns ListResult<T> = { items, meta }.
+ * // Default: checked, as a visitor. Returns ListResult<T> = { items, meta }.
  * const posts = await nextly.find({ collection: 'posts' });
- * posts.items;       // Post[]
+ * posts.items;       // Post[] the Public role may read
  * posts.meta.total;  // number
  *
- * // Enforce access control for user-facing operations
+ * // Checked as a person
  * const userPosts = await nextly.find({
  *   collection: 'posts',
- *   overrideAccess: false,
  *   user: { id: 'user-123', role: 'editor' },
  * });
+ *
+ * // Trusted server work (seeding, background jobs): ask for it explicitly
+ * const allPosts = await nextly.find({ collection: 'posts', overrideAccess: true });
  * ```
  */
 export class Nextly implements NextlyContext {
@@ -314,16 +337,26 @@ export class Nextly implements NextlyContext {
   public readonly apiKeys: ApiKeysNamespace;
   public readonly jobs: JobsNamespace;
   public readonly releases: ReleasesNamespace;
+  /** @experimental The webhook endpoints, read as REST reads them. */
+  public readonly webhooks: WebhooksNamespace;
   /** A person's own notices. */
   public readonly notices: NoticesNamespace;
+  /** @experimental AI: run, stream, embed, status, and the usage hook. */
+  public readonly ai: AINamespace;
+  /** @experimental A translated document's texts, their sources and their suggestions. */
+  public readonly translations: TranslationsNamespace;
   /** A document's history: list, read, compare, name, restore. */
   public readonly versions: VersionsNamespace;
   /** A subject's content events: a document's or a release's. */
   public readonly contentEvents: ContentEventsNamespace;
-  /** @experimental Review state under a workflow: read it, take steps, assign, what waits. */
+  /** Review state under a workflow: read it, take steps, assign, what waits. */
   public readonly workflows: WorkflowsNamespace;
   /** @experimental Recognising a plugin's kind of signed-in person. */
   public readonly principals: NextlyPrincipals;
+  /** @experimental A collection's private files: the checked download. */
+  public readonly files: FilesNamespace;
+  /** @experimental Deleted entries: list, restore, empty. */
+  public readonly trash: TrashNamespace;
 
   /**
    * Create a new Nextly instance.
@@ -332,49 +365,124 @@ export class Nextly implements NextlyContext {
    */
   constructor(config: DirectAPIConfig = {}) {
     refusePrincipalDefault(config);
+    // Checked unless the caller asks for trust: a call that says nothing about
+    // access is judged by the rules, and one that names nobody as a visitor.
+    // Only `true` is trust; an `undefined` forwarded from an optional is not.
     this.defaultConfig = {
-      overrideAccess: true,
       ...config,
+      overrideAccess: config.overrideAccess === true,
     };
 
-    this.users = withLanguagesPinned(createUsersNamespace(this));
-    this.media = withLanguagesPinned(createMediaNamespace(this));
+    // A namespace the access default judges is handed the instance's defaults,
+    // so a refusal of a call that relied on the old trusted default says so.
+    // The ones it does not judge (`forms`, `access`, `jobs`, `notices`, `ai`,
+    // `files`) are not, since trust would change nothing there.
+    this.users = withLanguagesPinned(
+      createUsersNamespace(this),
+      this.defaultConfig
+    );
+    this.media = withLanguagesPinned(
+      createMediaNamespace(this),
+      this.defaultConfig
+    );
     // One language list per call, as the collection and Single methods have through
     // `runAsCaller`: a submission writes an entry, and a field group's change seeds its rows.
     // Every namespace runs each call that way, with the stored schema version checked first, as a
     // request does, so no namespace is a door around either.
     this.forms = withLanguagesPinned(createFormsNamespace(this));
-    this.fieldGroups = withLanguagesPinned(createFieldGroupsNamespace(this));
-    this.email = withLanguagesPinned(createEmailNamespace(this));
+    this.fieldGroups = withLanguagesPinned(
+      createFieldGroupsNamespace(this),
+      this.defaultConfig
+    );
+    this.email = withLanguagesPinned(
+      createEmailNamespace(this),
+      this.defaultConfig
+    );
     this.emailProviders = withLanguagesPinned(
-      createEmailProvidersNamespace(this)
+      createEmailProvidersNamespace(this),
+      this.defaultConfig
     );
     this.emailTemplates = withLanguagesPinned(
-      createEmailTemplatesNamespace(this)
+      createEmailTemplatesNamespace(this),
+      this.defaultConfig
     );
     this.emailDeliveries = withLanguagesPinned(
-      createEmailDeliveriesNamespace(this)
+      createEmailDeliveriesNamespace(this),
+      this.defaultConfig
     );
-    this.userFields = withLanguagesPinned(createUserFieldsNamespace(this));
-    this.roles = withLanguagesPinned(createRolesNamespace(this));
-    this.permissions = withLanguagesPinned(createPermissionsNamespace(this));
+    this.userFields = withLanguagesPinned(
+      createUserFieldsNamespace(this),
+      this.defaultConfig
+    );
+    this.roles = withLanguagesPinned(
+      createRolesNamespace(this),
+      this.defaultConfig
+    );
+    this.permissions = withLanguagesPinned(
+      createPermissionsNamespace(this),
+      this.defaultConfig
+    );
     this.access = withLanguagesPinned(createAccessNamespace(this));
-    this.apiKeys = withLanguagesPinned(createApiKeysNamespace(this));
-    this.jobs = withLanguagesPinned(createJobsNamespace());
-    this.releases = withLanguagesPinned(createReleasesNamespace(this));
-    this.notices = withLanguagesPinned(createNoticesNamespace());
-    this.versions = withLanguagesPinned(createVersionsNamespace(this));
-    this.contentEvents = withLanguagesPinned(
-      createContentEventsNamespace(this)
+    this.apiKeys = withLanguagesPinned(
+      createApiKeysNamespace(this),
+      this.defaultConfig
     );
-    this.workflows = withLanguagesPinned(createWorkflowsNamespace(this));
+    this.jobs = withLanguagesPinned(
+      createJobsNamespace(this),
+      this.defaultConfig
+    );
+    this.releases = withLanguagesPinned(
+      createReleasesNamespace(this),
+      this.defaultConfig
+    );
+    this.webhooks = withLanguagesPinned(
+      createWebhooksNamespace(this),
+      this.defaultConfig
+    );
+    this.notices = withLanguagesPinned(createNoticesNamespace());
+    // `onUsage` kept as it is: the pinning wraps a method's answer in a
+    // promise, and this one answers with the function that stops listening.
+    const ai = createAINamespace(this);
+    this.ai = {
+      ...withLanguagesPinned(ai),
+      onUsage: listener => ai.onUsage(listener),
+    };
+    this.translations = withLanguagesPinned(
+      createTranslationsNamespace(this),
+      this.defaultConfig
+    );
+    this.versions = withLanguagesPinned(
+      createVersionsNamespace(this),
+      this.defaultConfig
+    );
+    this.contentEvents = withLanguagesPinned(
+      createContentEventsNamespace(this),
+      this.defaultConfig
+    );
+    this.workflows = withLanguagesPinned(
+      createWorkflowsNamespace(this),
+      this.defaultConfig
+    );
+    this.trash = withLanguagesPinned(
+      createTrashNamespace(this),
+      this.defaultConfig
+    );
     this.principals = createNextlyPrincipals();
+    this.files = withLanguagesPinned(createFilesNamespace());
 
     // The instance its callers reach: only the collection and Single
     // operations may be made as a plugin-defined person, and every other
     // method and namespace refuses `principal` rather than ignore it and run
-    // as the server.
-    return guardPrincipalOperations(this);
+    // as the server. And every call made through it, from a route, a server
+    // action or a script, opens its transactions held to the site's
+    // transaction bounds, so a save whose process stops part way never keeps
+    // its collection's locks (`database/transaction-bounds`).
+    // The instance's settings are not a namespace and are handed out as
+    // they are, as the principal guard leaves them.
+    return boundedSurface(
+      guardPrincipalOperations(this),
+      new Set(["defaultConfig"])
+    );
   }
 
   /**
@@ -504,13 +612,6 @@ export class Nextly implements NextlyContext {
   }
 
   /** @internal */
-  public get fieldGroupMetadataService(): FieldGroupMetadataService {
-    return container.get<FieldGroupMetadataService>(
-      "fieldGroupMetadataService"
-    );
-  }
-
-  /** @internal */
   public get emailProviderService(): EmailProviderService {
     return container.get<EmailProviderService>("emailProviderService");
   }
@@ -598,6 +699,11 @@ export class Nextly implements NextlyContext {
     return container.get<ApiKeyService>("apiKeyService");
   }
 
+  /** @internal */
+  public get identityService(): IdentityService {
+    return container.get<IdentityService>("identityService");
+  }
+
   /**
    * Find multiple documents in a collection.
    *
@@ -606,9 +712,12 @@ export class Nextly implements NextlyContext {
    *
    * @throws {NextlyError} If the operation fails
    */
-  find<TSlug extends CollectionSlug>(
-    args: FindArgs<TSlug>
-  ): Promise<ListResult<RowFromCollectionSlug<TSlug>>> {
+  find<
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+  >(
+    args: FindArgs<TSlug> & { status?: TStatus }
+  ): Promise<ListResult<CollectionReadRow<TSlug, TStatus>>> {
     return runAsCaller(this.defaultConfig, args, callArgs =>
       collectionsNs.find(this, callArgs)
     );
@@ -618,9 +727,13 @@ export class Nextly implements NextlyContext {
    * Find a single document by ID. Returns `null` when not found and
    * `disableErrors` is `true`; otherwise throws.
    */
-  findByID<TSlug extends CollectionSlug>(
-    args: FindByIDArgs<TSlug>
-  ): Promise<RowFromCollectionSlug<TSlug> | null> {
+  findByID<
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+    TDraft extends boolean | undefined = undefined,
+  >(
+    args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
+  ): Promise<CollectionReadRow<TSlug, TStatus, TDraft> | null> {
     return runAsCaller(this.defaultConfig, args, callArgs =>
       collectionsNs.findByID(this, callArgs)
     );
@@ -736,6 +849,21 @@ export class Nextly implements NextlyContext {
   bulkDelete(args: BulkDeleteArgs): Promise<BulkOperationResult> {
     return runAsCaller(this.defaultConfig, args, callArgs =>
       collectionsNs.bulkDelete(this, callArgs)
+    );
+  }
+
+  /**
+   * @experimental Create a document that copies a stored one, reading the
+   * source as the caller first; nothing is created where that read is
+   * refused. The new document's field validators are told what it copies,
+   * so a value the source already holds may count as no change. Intended to
+   * become stable, since plugins call it. Not reachable over REST.
+   */
+  createFromSource<TSlug extends CollectionSlug>(
+    args: CreateFromSourceArgs<TSlug>
+  ): Promise<MutationResult<RowFromCollectionSlug<TSlug>>> {
+    return runAsCaller(this.defaultConfig, args, callArgs =>
+      collectionsNs.createFromSource(this, callArgs)
     );
   }
 
@@ -929,8 +1057,8 @@ const globalForDirectApi = globalThis as unknown as {
 /**
  * Refuse a person named as a Direct API default. A person is named per call:
  * each operation reads `principal` off its own arguments only, so a default
- * one would be ignored, and every call would run as the server under the
- * instance's `overrideAccess: true`.
+ * one would be ignored, and every call would run as whoever the instance's
+ * other defaults name instead of as the person.
  */
 function refusePrincipalDefault(config: DirectAPIConfig | undefined): void {
   if (
@@ -945,10 +1073,46 @@ function refusePrincipalDefault(config: DirectAPIConfig | undefined): void {
   });
 }
 
+/**
+ * Refuse trust as a default of the shared instance. The first call to
+ * `requireNextly` builds the instance every caller shares, a hook's
+ * `req.nextly` and the `nextly` import among them, so a default of
+ * `overrideAccess: true` given there would skip the rules for all of them,
+ * whichever code ran first. Trust is asked for per call; an instance of
+ * one's own (`new Nextly({ overrideAccess: true })`) reaches no one else.
+ */
+function refuseSharedTrust(config: DirectAPIConfig | undefined): void {
+  if (config?.overrideAccess !== true) return;
+  throw NextlyError.invalidInput({
+    message:
+      "overrideAccess: true cannot be a default of the shared Direct API instance: pass it on each call that must skip the access rules.",
+    logContext: { reason: "shared-trust-default-refused" },
+  });
+}
+
+/**
+ * Refuse a person or a key's scope as a default of the shared instance. As
+ * with trust ({@link refuseSharedTrust}), the first call to `requireNextly`
+ * sets the defaults every caller shares, so a default `user` or `actor` there
+ * would make every call naming nobody, a hook's `req.nextly` among them, run
+ * with that person's or key's grants, whichever code ran first. A person is
+ * named per call, or on an instance of one's own, which reaches no one else.
+ */
+function refuseSharedPerson(config: DirectAPIConfig | undefined): void {
+  if (config?.user === undefined && config?.actor === undefined) return;
+  throw NextlyError.invalidInput({
+    message:
+      "user and actor cannot be defaults of the shared Direct API instance: pass user on each call made as the person, or make an instance of your own with new Nextly({ user }).",
+    logContext: { reason: "shared-person-default-refused" },
+  });
+}
+
 export function requireNextly(config?: DirectAPIConfig): Nextly {
   // Before the singleton is reused, whose construction would otherwise be
   // the only place a default person is refused.
   refusePrincipalDefault(config);
+  refuseSharedTrust(config);
+  refuseSharedPerson(config);
   // Registered is not the same as allowed to serve: a process whose boot
   // migrations refused must not serve, and a boot still migrating has not
   // answered yet. This getter is synchronous, so it cannot wait for that
@@ -1065,10 +1229,23 @@ export function isNextlyInstantiated(): boolean {
  * ```
  */
 export const nextly = {
-  find: async <TSlug extends CollectionSlug>(args: FindArgs<TSlug>) =>
-    (await requireNextlyOnceStarted()).find(args),
-  findByID: async <TSlug extends CollectionSlug>(args: FindByIDArgs<TSlug>) =>
-    (await requireNextlyOnceStarted()).findByID(args),
+  // Generic in what the read asks for, as the methods are, so a read here is
+  // typed as the same read made on the instance: a draft read returns draft
+  // rows, and any other read the rows it always did.
+  find: async <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+  >(
+    args: FindArgs<TSlug> & { status?: TStatus }
+  ) => (await requireNextlyOnceStarted()).find<TSlug, TStatus>(args),
+  findByID: async <
+    TSlug extends CollectionSlug,
+    TStatus extends StatusOption | undefined = undefined,
+    TDraft extends boolean | undefined = undefined,
+  >(
+    args: FindByIDArgs<TSlug> & { status?: TStatus; draft?: TDraft }
+  ) =>
+    (await requireNextlyOnceStarted()).findByID<TSlug, TStatus, TDraft>(args),
   create: async <TSlug extends CollectionSlug>(args: CreateArgs<TSlug>) =>
     (await requireNextlyOnceStarted()).create(args),
   update: async <TSlug extends CollectionSlug>(args: UpdateArgs<TSlug>) =>
@@ -1094,6 +1271,10 @@ export const nextly = {
     (await requireNextlyOnceStarted()).bulkDelete(args),
   duplicate: async <TSlug extends CollectionSlug>(args: DuplicateArgs<TSlug>) =>
     (await requireNextlyOnceStarted()).duplicate(args),
+  /** Create a document that copies a stored one, read as the caller first. @experimental */
+  createFromSource: async <TSlug extends CollectionSlug>(
+    args: CreateFromSourceArgs<TSlug>
+  ) => (await requireNextlyOnceStarted()).createFromSource(args),
 
   // Generic in `TCreate` as the method is, so this delegate answers the same
   // type for the same call. The answer type and the inner call's type
@@ -1145,7 +1326,16 @@ export const nextly = {
   jobs: {
     queue: async <TTask extends JobSlug>(args: QueueJobArgs<TTask>) =>
       (await requireNextlyOnceStarted()).jobs.queue(args),
+    retry: async (args: JobActionArgs) =>
+      (await requireNextlyOnceStarted()).jobs.retry(args),
+    cancel: async (args: JobActionArgs) =>
+      (await requireNextlyOnceStarted()).jobs.cancel(args),
   },
+
+  files: {
+    download: async args =>
+      (await requireNextlyOnceStarted()).files.download(args),
+  } satisfies FilesNamespace,
 
   principals: {
     fromRequest: async (request: Request, kind: string) =>
@@ -1154,19 +1344,75 @@ export const nextly = {
       (await requireNextlyOnceStarted()).principals.byId(kind, id),
   },
 
+  // Checked against the namespace's own type, like releases. Listening needs
+  // no started instance: the hook is process-wide.
+  ai: {
+    status: async (args?) => (await requireNextlyOnceStarted()).ai.status(args),
+    tasks: async (args?) => (await requireNextlyOnceStarted()).ai.tasks(args),
+    run: async args => (await requireNextlyOnceStarted()).ai.run(args),
+    stream: async args => (await requireNextlyOnceStarted()).ai.stream(args),
+    embed: async args => (await requireNextlyOnceStarted()).ai.embed(args),
+    checkBulkJob: async (args?) =>
+      (await requireNextlyOnceStarted()).ai.checkBulkJob(args),
+    test: async (args?) => (await requireNextlyOnceStarted()).ai.test(args),
+    onUsage: listener => onAIUsage(listener),
+  } satisfies AINamespace,
+
   notices: {
     find: async (args: Parameters<NoticesNamespace["find"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.find(args),
     count: async (args: Parameters<NoticesNamespace["count"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.count(args),
+    kinds: async (args: Parameters<NoticesNamespace["kinds"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.kinds(args),
+    settings: {
+      get: async (args: Parameters<NoticesNamespace["settings"]["get"]>[0]) =>
+        (await requireNextlyOnceStarted()).notices.settings.get(args),
+      update: async (
+        args: Parameters<NoticesNamespace["settings"]["update"]>[0]
+      ) => (await requireNextlyOnceStarted()).notices.settings.update(args),
+      reset: async (
+        args: Parameters<NoticesNamespace["settings"]["reset"]>[0]
+      ) => (await requireNextlyOnceStarted()).notices.settings.reset(args),
+    },
     markRead: async (args: Parameters<NoticesNamespace["markRead"]>[0]) =>
       (await requireNextlyOnceStarted()).notices.markRead(args),
-  },
+    markUnread: async (args: Parameters<NoticesNamespace["markUnread"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.markUnread(args),
+    counts: async (args: Parameters<NoticesNamespace["counts"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.counts(args),
+    markDone: async (args: Parameters<NoticesNamespace["markDone"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.markDone(args),
+    markUndone: async (args: Parameters<NoticesNamespace["markUndone"]>[0]) =>
+      (await requireNextlyOnceStarted()).notices.markUndone(args),
+    // `satisfies`, as the other namespaces here: a call the namespace adds
+    // fails to compile until it is delegated too.
+  } satisfies NoticesNamespace,
+
+  translations: {
+    sourceChange: async args =>
+      (await requireNextlyOnceStarted()).translations.sourceChange(args),
+    keepCurrent: async args =>
+      (await requireNextlyOnceStarted()).translations.keepCurrent(args),
+    units: async args =>
+      (await requireNextlyOnceStarted()).translations.units(args),
+    acceptSuggestion: async args =>
+      (await requireNextlyOnceStarted()).translations.acceptSuggestion(args),
+    dismissSuggestion: async args =>
+      (await requireNextlyOnceStarted()).translations.dismissSuggestion(args),
+  } satisfies TranslationsNamespace,
 
   contentEvents: {
     list: async args =>
       (await requireNextlyOnceStarted()).contentEvents.list(args),
   } satisfies ContentEventsNamespace,
+
+  trash: {
+    list: async args => (await requireNextlyOnceStarted()).trash.list(args),
+    restore: async <A extends TrashRestoreArgs>(args: A) =>
+      (await requireNextlyOnceStarted()).trash.restore(args),
+    empty: async args => (await requireNextlyOnceStarted()).trash.empty(args),
+  } satisfies TrashNamespace,
 
   // Checked against the namespace's own type, so a method added there and
   // not delegated here is a compile error rather than a gap a caller finds.
@@ -1237,6 +1483,10 @@ export const nextly = {
     // Optional, as the namespace declares it (see `releases` above).
     list: async (args?) =>
       (await requireNextlyOnceStarted()).workflows.list(args),
+    candidates: async (args?) =>
+      (await requireNextlyOnceStarted()).workflows.candidates(args),
+    fallbacks: async (args?) =>
+      (await requireNextlyOnceStarted()).workflows.fallbacks(args),
     settings: {
       read: async args =>
         (await requireNextlyOnceStarted()).workflows.settings.read(args),
@@ -1258,7 +1508,11 @@ export const nextly = {
       (await requireNextlyOnceStarted()).users.update(args),
     delete: async (args: DeleteUserArgs) =>
       (await requireNextlyOnceStarted()).users.delete(args),
-  },
+    listIdentities: async (args: ListUserIdentitiesArgs) =>
+      (await requireNextlyOnceStarted()).users.listIdentities(args),
+    unlinkIdentity: async (args: UnlinkIdentityArgs) =>
+      (await requireNextlyOnceStarted()).users.unlinkIdentity(args),
+  } satisfies UsersNamespace,
 
   media: {
     upload: async (args: UploadMediaArgs) =>
@@ -1315,12 +1569,6 @@ export const nextly = {
       (await requireNextlyOnceStarted()).fieldGroups.find(args),
     findBySlug: async (args: FindFieldGroupBySlugArgs) =>
       (await requireNextlyOnceStarted()).fieldGroups.findBySlug(args),
-    create: async (args: CreateFieldGroupArgs) =>
-      (await requireNextlyOnceStarted()).fieldGroups.create(args),
-    update: async (args: UpdateFieldGroupArgs) =>
-      (await requireNextlyOnceStarted()).fieldGroups.update(args),
-    delete: async (args: DeleteFieldGroupArgs) =>
-      (await requireNextlyOnceStarted()).fieldGroups.delete(args),
   },
 
   email: {
@@ -1384,11 +1632,22 @@ export const nextly = {
   },
 
   /** @experimental */
+  webhooks: {
+    // Optional, as the namespace declares it: `satisfies` alone would infer
+    // a required parameter that merely accepts undefined.
+    list: async (args?: ListWebhooksArgs) =>
+      (await requireNextlyOnceStarted()).webhooks.list(args),
+    get: async args => (await requireNextlyOnceStarted()).webhooks.get(args),
+  } satisfies WebhooksNamespace,
+
+  /** @experimental */
   emailDeliveries: {
     // Optional, as the namespace declares them: `satisfies` alone would
     // infer required parameters that merely accept undefined.
     activity: async (args?: FindEmailActivityArgs) =>
       (await requireNextlyOnceStarted()).emailDeliveries.activity(args),
+    search: async args =>
+      (await requireNextlyOnceStarted()).emailDeliveries.search(args),
     find: async (args?: FindEmailDeliveriesArgs) =>
       (await requireNextlyOnceStarted()).emailDeliveries.find(args),
     findQueued: async (args?: FindQueuedEmailsArgs) =>

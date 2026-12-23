@@ -52,15 +52,15 @@ import {
   type RefusalWording,
 } from "../../canvas/drag-refusal";
 import { movingSubtree } from "../../canvas/drop-targets";
+import { indentSlot } from "../../canvas/keyboard-move";
 import type { Point } from "../../geometry";
-import { indentSlot } from "../../keyboard-move";
+import type { BuilderOp, OpPosition, SlotAddress } from "../../op-vocabulary";
 import {
   lockedBlockWording,
   lockRefusalWording,
   type LockRefusalFacts,
-} from "../../lock-refusal";
-import { lockBlockingMove } from "../../locking";
-import type { BuilderOp, OpPosition, SlotAddress } from "../../op-vocabulary";
+} from "../../store/lock-refusal";
+import { lockBlockingMove } from "../../store/locking";
 
 import { pathTo } from "./layers";
 

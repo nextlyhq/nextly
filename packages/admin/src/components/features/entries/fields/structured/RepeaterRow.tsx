@@ -19,14 +19,14 @@ import {
   CollapsibleTrigger,
 } from "@nextlyhq/ui";
 import type { RepeaterFieldConfig, FieldConfig } from "nextly/config";
-import type { JSX, ReactNode } from "react";
+import { Fragment, type JSX, type ReactNode } from "react";
 import type { Control, FieldValues } from "react-hook-form";
 
+import { FieldRowGrid } from "@admin/components/features/entries/EntryForm/FieldRow";
 import { ChevronDown, ChevronRight } from "@admin/components/icons";
 import {
   packFieldsIntoRows,
   fieldWeight,
-  computeGridColumns,
 } from "@admin/lib/forms/pack-fields-into-rows";
 import { cn } from "@admin/lib/utils";
 
@@ -282,28 +282,25 @@ function RepeaterRowSubFields<TFieldValues extends FieldValues = FieldValues>({
   return (
     <>
       {rows.map((row, rIdx) => {
-        const cols = computeGridColumns(row.map(fieldWeight));
-
+        // Only named sub-fields are drawn; counting the widths of just those
+        // keeps each drawn field in the column sized for it.
+        const named = row.filter(
+          (subField): subField is FieldConfig & { name: string } =>
+            "name" in subField && Boolean(subField.name)
+        );
         return (
-          <div
-            key={rIdx}
-            className="grid gap-6 items-start [&>*]:!w-full"
-            style={{ gridTemplateColumns: cols }}
-          >
-            {row.map((subField, idx) => {
-              if (!("name" in subField) || !subField.name) {
-                return null;
-              }
-              return (
-                <div key={(subField as { name: string }).name || idx}>
-                  {renderField(subField as FieldConfig, basePath, control, {
-                    disabled,
-                    readOnly,
-                  })}
-                </div>
-              );
-            })}
-          </div>
+          // The entry form's own row, so a field's width is applied once and
+          // a hidden field still holds its column.
+          <FieldRowGrid key={rIdx} weights={named.map(fieldWeight)}>
+            {named.map(subField => (
+              <Fragment key={subField.name}>
+                {renderField(subField, basePath, control, {
+                  disabled,
+                  readOnly,
+                })}
+              </Fragment>
+            ))}
+          </FieldRowGrid>
         );
       })}
     </>
@@ -369,8 +366,13 @@ export function RepeaterRow<TFieldValues extends FieldValues = FieldValues>({
     <Card
       ref={setNodeRef}
       style={style}
+      /* Names the card a structured field draws, for whatever needs to find it. */
+      data-field-card=""
       className={cn(
-        "transition-all shadow-none border-border dark:border-border overflow-hidden",
+        // `overflow-clip` rounds the corners as `overflow-hidden` did but makes no scroll container,
+        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling. `flow-root`
+        // keeps the formatting context `overflow-hidden` gave, so margins and floats sit as before.
+        "transition-all shadow-none border-border dark:border-border overflow-clip flow-root",
         isDragging && "opacity-50 ring-1 ring-primary z-10"
       )}
     >

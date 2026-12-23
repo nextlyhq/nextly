@@ -55,6 +55,29 @@ export function defaultPartsChoice(args: {
   };
 }
 
+/**
+ * The choice "Publish other languages…" opens with: every language but the one on screen that
+ * holds a saved change. A draft is not chosen, as nothing of it has been put live before; nor are
+ * the shared fields, which are no language's and are asked for by themselves.
+ */
+export function otherLanguagesChoice(args: {
+  languages: readonly string[];
+  /** The language on screen. */
+  onScreen: string | undefined;
+  overview:
+    | Readonly<Record<string, { pendingChange?: boolean } | undefined>>
+    | undefined;
+}): PartsChoice {
+  return {
+    locales: args.languages.filter(
+      language =>
+        language !== args.onScreen &&
+        args.overview?.[language]?.pendingChange === true
+    ),
+    shared: false,
+  };
+}
+
 /** The choice with `locale` chosen or not, kept in the app's order of `languages`. */
 export function withLanguage(
   choice: PartsChoice,
@@ -69,6 +92,16 @@ export function withLanguage(
     ...choice,
     locales: languages.filter(language => next.has(language)),
   };
+}
+
+/** Whether two choices are of the same parts, in whatever order. */
+export function sameParts(a: PartsChoice, b: PartsChoice): boolean {
+  const chosen = new Set(a.locales);
+  return (
+    a.shared === b.shared &&
+    a.locales.length === b.locales.length &&
+    b.locales.every(locale => chosen.has(locale))
+  );
 }
 
 /** Whether anything is chosen at all: a request choosing nothing is refused by the server. */

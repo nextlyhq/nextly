@@ -53,6 +53,7 @@ import { firstNoRetry, type TriggerTables } from "../busy-table/judge";
 import { triggerTables } from "../busy-table/run-unit";
 import { boundSessionTry, boundSqliteWait } from "../busy-table/session-try";
 import { NO_CONSENT, type DataLossConsent } from "../migrate/data-loss-consent";
+import { assertMayConsentToDataLoss } from "../migrate/data-loss-consent-check";
 import {
   executeTransaction,
   type MigrationTransaction,
@@ -153,7 +154,10 @@ export interface ApplyRepairsArgs {
    */
   entities:
     | readonly RepairEntity[]
-    | ((waits: TableWaits) => Promise<readonly RepairEntity[]>);
+    | ((
+        waits: TableWaits,
+        read?: EntitiesRead
+      ) => Promise<readonly RepairEntity[]>);
   nextlyVersion: string;
   /** How long to wait for the schema lock; the lock's own wait for a command-line run when left out. */
   schemaLockWaitMs?: number;
@@ -222,6 +226,15 @@ interface StepPlan {
   consent: ColumnConsentFacts | null;
 }
 
+/** Which read of the entities a run makes. */
+export interface EntitiesRead {
+  /**
+   * Made only to ask, before the schema lock is taken: another run may still hold it, and everything
+   * is read again under it.
+   */
+  beforeLock?: boolean;
+}
+
 /** Convert every safe column and finish every unfinished conversion. Returns the run's document. */
 export async function applyRepairs(
   args: ApplyRepairsArgs
@@ -246,7 +259,7 @@ export async function applyRepairs(
             ...args,
             entities:
               typeof args.entities === "function"
-                ? await args.entities(waits)
+                ? await args.entities(waits, { beforeLock: true })
                 : args.entities,
           },
           waits
@@ -572,6 +585,9 @@ class ApplyRun {
       };
     }
     if (verdict.covered) {
+      // The consent is honoured here, before this column's values are cleared: whoever may not
+      // consent to deleting data is refused first.
+      assertMayConsentToDataLoss();
       return { given: "flag", confirmed: null, flag: verdict.flag };
     }
     // The answer given before the lock; a column nobody was asked about (it became lossy since)
@@ -634,6 +650,8 @@ class ApplyRun {
     if (read.kind === "ran-out") return;
     const judged = read.value;
     if (findingClass(judged.finding) !== "lossy") return;
+    // A yes would consent to clearing values: whoever may not is refused before being asked.
+    assertMayConsentToDataLoss();
     const yes = await ask({
       table,
       column,

@@ -51,9 +51,10 @@ import { createAdminAction } from "../commands/create-admin";
 import { runDemote } from "../commands/db-sync-demote";
 import { runPromote } from "../commands/db-sync-promote";
 import { i18nConvertZonedDatesAction } from "../commands/i18n-convert-zoned-dates";
-import { upgradeAction } from "../commands/upgrade";
 import type { CommandContext } from "../program";
+import { agentDetectedIn, promptsOff } from "../render/terminal";
 
+import { withoutAgentMarkers } from "./helpers/agent-markers";
 import { NEXTLY_RUN_TIMEOUT, runNextly } from "./helpers/run-nextly";
 
 // ── in process: the prompts, recorded rather than shown ─────────────────────
@@ -97,7 +98,7 @@ vi.mock("node:readline", async importOriginal => ({
 // The commands below reach their questions only past a database, a lock and
 // the work before the question; each is stood in for, so the question is the
 // only thing left to observe.
-vi.mock("../program", () => ({
+vi.mock("../context", () => ({
   createContext: () => recordingContext(),
 }));
 
@@ -259,13 +260,35 @@ function restoreTty(
   else delete (stream as { isTTY?: boolean }).isTTY;
 }
 
-describe("--non-interactive at a terminal", () => {
+/**
+ * The two ways a run asks nothing at a terminal: `--non-interactive`, and a detected coding agent
+ * with no flag. Each goes through the decision the program makes (`promptsOff` over
+ * `agentDetectedIn`), with every other agent marker cleared, so the agent case asks nothing because
+ * of `AI_AGENT` alone.
+ */
+const NO_PROMPT_RUNS = [
+  { name: "--non-interactive at a terminal", nonInteractive: true, env: {} },
+  {
+    name: "AI_AGENT at a terminal",
+    nonInteractive: false,
+    env: { AI_AGENT: "claude" },
+  },
+] as const;
+
+describe.each(NO_PROMPT_RUNS)("$name", ({ nonInteractive, env }) => {
   let errors: Mock;
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.stubEnv("CI", undefined);
+    withoutAgentMarkers();
+    for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value);
     atATerminal();
-    setNonInteractive(true);
+    setNonInteractive(
+      promptsOff({
+        nonInteractive,
+        agentDetected: await agentDetectedIn(process.env),
+      })
+    );
     seen.printed.length = 0;
     // The error shape is printed with `console.error`; kept here for its wording.
     errors = vi.fn();
@@ -335,16 +358,6 @@ describe("--non-interactive at a terminal", () => {
     expect(printedError()).toContain(
       "nextly i18n:convert-zoned-dates --backup-confirmed"
     );
-  });
-
-  it("upgrade --reconcile-core does not ask, changes nothing, and names the consent that would cover it", async () => {
-    await upgradeAction({ reconcileCore: true }, new Command());
-    expect(seen.createInterface).not.toHaveBeenCalled();
-    expect(seen.reconciled).not.toHaveBeenCalled();
-    expect(process.exitCode).toBe(1);
-    expect(printedError()).toContain("--accept-data-loss=nextly_users.legacy");
-    // Its own code, not the one a "no" typed at the prompt ends with.
-    expect(printedError()).toContain("(DATA_LOSS_CONSENT_REQUIRED)");
   });
 
   it("the schema push's terminal prompts are not shown, and a terminal is asked for", async () => {
@@ -601,18 +614,9 @@ describe("a command run with no terminal", () => {
     NEXTLY_RUN_TIMEOUT
   );
 
-  it(
-    "users:create-admin with no password asks for none and names NEXTLY_ADMIN_PASSWORD",
-    async () => {
-      writeFileSync(join(project, "nextly.config.ts"), CONFIG_WITH(""));
-      seedDatabase();
-      await expectRefusal(
-        ["users:create-admin", "--email", "admin@example.com", "--name", "Ada"],
-        "NEXTLY_ADMIN_PASSWORD"
-      );
-    },
-    NEXTLY_RUN_TIMEOUT
-  );
+  // Without a password `users:create-admin` no longer refuses: it makes the account with none
+  // and prints a one-time sign-in link, asking nothing. That run, with no one to ask, is held in
+  // `commands/__tests__/users-create-headless.integration.test.ts` on every dialect.
 
   /**
    * A role holding a retired `manage-` permission, as an earlier release
@@ -735,15 +739,16 @@ describe("a command run with no terminal", () => {
   );
 
   it(
-    "upgrade, run for the database work it used to do, changes nothing and names nextly migrate",
+    "upgrade, run with a flag of the database work it used to do, changes nothing and names nextly migrate",
     async () => {
       await appliedPosts();
       giveARoleARetiredManagePermission();
-      await expectRefusal(["upgrade"], "(UPGRADE_WORK_MOVED)");
+      // Each flag of that work ends the run before a package or a table is read.
       await expectRefusal(
         ["upgrade", "--confirm-backed-up"],
-        "`nextly migrate`"
+        "(UPGRADE_WORK_MOVED)"
       );
+      await expectRefusal(["upgrade", "--reconcile-core"], "`nextly migrate`");
     },
     NEXTLY_RUN_TIMEOUT
   );

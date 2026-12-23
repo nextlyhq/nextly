@@ -1,17 +1,20 @@
 "use client";
 
 /**
- * The floating format bar: bold, italic and a link for the words selected in
- * a passage being edited on the canvas, drawn just above them.
+ * The text buttons: bold, italic, a link, the site's colours and Clear
+ * formatting for the words of a passage being edited on the canvas, drawn in
+ * the block's own toolbar while the passage is open (`block-toolbar.tsx`), so
+ * an author meets one bar while typing rather than a second one fighting the
+ * first for room over the words.
  *
- * ## One bar, configured per block
+ * ## Configured per block
  *
  * It draws the actions the passage it serves was opened with
- * ({@link FormatTarget.actions}): a Text is offered "B", "I", "Link" and
- * "Turn into"; a Rich text adds "H2", "H3", bullets, numbers and quote, each
- * making the caret's block that one and, pressed again, a paragraph. The
- * verbs are the editor's own — the same ⌘B and ⌘I the keys press — so a
- * button and its shortcut cannot disagree.
+ * ({@link FormatTarget.actions}): a Text is offered "B", "I", "Link", a text
+ * color, a highlight, Clear formatting and "Turn into"; a Rich text adds "H2",
+ * "H3", bullets, numbers and quote, each making the caret's block that one
+ * and, pressed again, a paragraph. The verbs are the editor's own — the same
+ * ⌘B and ⌘I the keys press — so a button and its shortcut cannot disagree.
  *
  * ## "Turn into" opens its choices in the bar
  *
@@ -19,106 +22,89 @@
  * with why not, read from the same offer the block menu reads. Choosing one
  * finishes the edit, so the words typed are what is turned.
  *
+ * ## A colour opens the site's colours in the bar
+ *
+ * The same list for the text color and the highlight, by name and in the
+ * site's order, with the way back to none first (`word-colours.tsx`).
+ * Choosing one gives it to the selected words and goes back to them.
+ *
  * ## It never takes the caret away by pointer
  *
- * A press on the bar keeps the focus in the passage (`mousedown` is not
+ * A press on a button keeps the focus in the passage (`mousedown` is not
  * allowed to move it), so the selection the button acts on is still there.
- * The keyboard reaches it with Alt+F10, as it reaches every toolbar in the
- * builder; Escape goes back to the words. While the focus is in the bar on the
- * passage's behalf, the passage's blur does not finish the edit
- * ({@link FormatBarStore.holdsFocus}); leaving the bar for anywhere else does.
- *
- * ## Drawn in the canvas overlay, kept clear of the block bar
- *
- * Placed in the overlay's coordinates over the selected words, above them,
- * or below them where there is no room above on screen or the block bar is
- * there, so the two bars never cover each other.
+ * The keyboard reaches the toolbar with Alt+F10, as it reaches every toolbar
+ * in the builder; Escape goes back to the words. While the focus is in the
+ * toolbar on the passage's behalf, the passage's blur does not finish the
+ * edit ({@link FormatBarStore.holdsFocus}); leaving it for anywhere else does
+ * ({@link leaveBar}).
  *
  * @module format-bar
  */
 
 import * as React from "react";
 
-import { BlockActionsContext } from "../block-actions-context";
-import { isElement, isHTMLElement } from "../dom-kind";
 import type { Rect } from "../geometry";
-import { TURN_INTO_TARGETS, type TurnIntoOffer } from "../turn-into-verb";
+import { BlockActionsContext } from "../shell/block-actions-context";
 
 import { CANVAS_ROOT_CLASS, CHROME_ATTRIBUTE } from "./canvas";
-import { BLOCK_TOOLBAR_CLASS } from "./canvas-chrome";
 import { watchCanvasFor } from "./canvas-geometry-watch";
 import { overlaps } from "./canvas-tab-places";
+import { isElement } from "./dom-kind";
 import {
   BLOCK_BUTTON_FACES,
   blockIsOn,
+  CLEAR_BUTTON_FACE,
+  droppedNote,
   FORMAT_BAR_WORDS,
   linkTo,
+  WORD_COLOUR_BUTTONS,
+  wordColourIsOn,
 } from "./format-actions";
 import {
   formatBar,
-  formatBarShown,
   isBlockAction,
+  isWordColourAction,
   type FormatAction,
   type FormatBarSnapshot,
   type FormatBlockAction,
   type FormatTarget,
+  type WordColourAction,
 } from "./format-bar-state";
+import { canvasContentRect, overlaySpaceOf } from "./geometry-dom";
+import { useCanvasTokenModeAt } from "./prefers-dark";
+import { TURN_INTO_TARGETS, type TurnIntoOffer } from "./turn-into-verb";
 import {
-  canvasContentRect,
-  overlaySpaceOf,
-  selectedWordsRect,
-} from "./geometry-dom";
+  useCustomWordColours,
+  useOffersWordColours,
+  WordColourChoices,
+} from "./word-colours";
 
 // The bar's words, where the tests and the bar's users have always read them.
 export { FORMAT_BAR_WORDS } from "./format-actions";
 
-/** The bar's class, and the notice's. */
+/** The buttons' class, and the notice's. */
 const FORMAT_BAR_CLASS = "nx-format-bar";
 const FORMAT_NOTICE_CLASS = "nx-format-notice";
 
-/** How far the bar sits from the words it acts on, in overlay pixels. */
+/** How far the notice sits under the passage, in overlay pixels. */
 const GAP_PX = 6;
 
-/** Where the bar is drawn, in the overlay's coordinates. */
+/** Where the notice is drawn, in the overlay's coordinates. */
 interface Placed {
   readonly x: number;
   readonly y: number;
 }
 
 /**
- * Where the block bar is drawn in the same layer, from the place it was
- * given and its size, or `undefined` while it is not drawn.
+ * The store's state, read as it changes: the passage served, what is
+ * selected in it, and whether the address field or the choices are open.
  */
-function blockBarBox(
-  bar: HTMLElement,
-  sizeOf: (element: HTMLElement) => { width: number; height: number }
-): Rect | undefined {
-  const blockBar = bar.parentElement?.querySelector(`.${BLOCK_TOOLBAR_CLASS}`);
-  if (!isHTMLElement(blockBar)) return undefined;
-  const x = Number.parseFloat(blockBar.style.left);
-  const y = Number.parseFloat(blockBar.style.top);
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return undefined;
-  return { x, y, ...sizeOf(blockBar) };
-}
-
-/**
- * Where the bar goes for the words in `target`: above them, or below where
- * the space above is off screen or under the block bar. `null` when the
- * passage is not in this overlay's canvas.
- */
-function placeBar(bar: HTMLElement, target: FormatTarget): Placed | null {
-  const space = overlaySpaceOf(bar, CANVAS_ROOT_CLASS);
-  if (space === null || !space.root.contains(target.element)) return null;
-  const words = space.place(selectedWordsRect(target.element, space.root));
-  const size = space.sizeOf(bar);
-  const width = space.place(canvasContentRect(space.root, space.root)).width;
-  const x = Math.max(0, Math.min(words.x, width - size.width));
-  const above = { x, y: words.y - size.height - GAP_PX };
-  const below = { x, y: words.y + words.height + GAP_PX };
-  const blockBar = blockBarBox(bar, space.sizeOf);
-  const blocked =
-    blockBar !== undefined && overlaps({ ...above, ...size }, blockBar);
-  return above.y < 0 || blocked ? below : above;
+export function useFormatBarState(): FormatBarSnapshot {
+  return React.useSyncExternalStore(
+    formatBar.subscribe,
+    formatBar.get,
+    formatBar.get
+  );
 }
 
 /** "Turn into" for the passage the bar serves: its choices, and the turn. */
@@ -132,9 +118,10 @@ interface TurnIntoAt {
  * the editor offer them: judged on the words as typed, and run on the page
  * the edit leaves once it is finished.
  */
-function useTurnInto(target: FormatTarget): TurnIntoAt | undefined {
+function useTurnInto(target: FormatTarget | null): TurnIntoAt | undefined {
   const verbs = React.useContext(BlockActionsContext)?.turnIntoIn;
-  const at = target.turnInto;
+  // No passage served answers none, so the toolbar can ask on every render.
+  const at = target?.turnInto;
   return React.useMemo(
     () =>
       verbs === undefined || at === undefined
@@ -151,19 +138,44 @@ function useTurnInto(target: FormatTarget): TurnIntoAt | undefined {
 }
 
 /**
- * The bar's buttons, in order, for the passage it serves: "Turn into" where
- * the block can be turned, and the block buttons where the editor can change
- * a block.
+ * The text buttons, in order, for the passage served: "Turn into" where the
+ * block can be turned, the block buttons where the editor can change a
+ * block, and the colour buttons where it can set one and the site has some.
+ * None while no passage is served.
  */
 function drawnActions(
-  target: FormatTarget,
-  turnInto: TurnIntoAt | undefined
+  target: FormatTarget | null,
+  turnInto: TurnIntoAt | undefined,
+  offersColours: boolean
 ): readonly FormatAction[] {
-  return target.actions.filter(action =>
-    action === "turnInto"
-      ? turnInto !== undefined
-      : !isBlockAction(action) || target.session.block !== undefined
-  );
+  if (target === null) return [];
+  return target.actions.filter(action => {
+    if (action === "turnInto") return turnInto !== undefined;
+    // Each drawn only where pressing it does something: the editor has the
+    // verb behind it.
+    if (action === "clear") return target.session.clearFormatting !== undefined;
+    if (isWordColourAction(action)) {
+      return offersColours && target.session.setStyle !== undefined;
+    }
+    return !isBlockAction(action) || target.session.block !== undefined;
+  });
+}
+
+/** The text buttons a passage is offered, and its "Turn into". */
+export interface TextActions {
+  readonly actions: readonly FormatAction[];
+  readonly turnInto: TurnIntoAt | undefined;
+}
+
+/**
+ * The text buttons for the passage served, asked of the editor's verbs above
+ * the toolbar, so the toolbar can count them among its stops before drawing
+ * them ({@link TextControls}).
+ */
+export function useTextActions(target: FormatTarget | null): TextActions {
+  const turnInto = useTurnInto(target);
+  const actions = drawnActions(target, turnInto, useOffersWordColours());
+  return React.useMemo(() => ({ actions, turnInto }), [actions, turnInto]);
 }
 
 /** Keep a press on the bar from taking the focus out of the passage. */
@@ -175,7 +187,7 @@ function keepFocus(event: React.MouseEvent): void {
  * Give the words back their caret, then let the passage finish on its own
  * blur again: in that order, so the move back is not read as leaving.
  */
-function backToWords(target: FormatTarget): void {
+export function backToWords(target: FormatTarget): void {
   target.session.focus();
   formatBar.setHoldsFocus(false);
 }
@@ -379,6 +391,48 @@ function LinkField({
   );
 }
 
+/**
+ * One colour's choices, in place of the buttons: choosing one gives it to the
+ * selected words; that and Escape both go back to them.
+ */
+function WordColours({
+  action,
+  state,
+  target,
+}: {
+  action: WordColourAction;
+  state: FormatBarSnapshot;
+  target: FormatTarget;
+}): React.JSX.Element {
+  // Before paint, so ahead of the list taking the focus as it opens: the
+  // words' blur has to find the bar holding the focus, or it ends the edit.
+  React.useLayoutEffect(() => formatBar.setHoldsFocus(true), []);
+  const { property } = WORD_COLOUR_BUTTONS[action];
+  // The swatches show the light or dark the words' own block is drawn in.
+  const mode = useCanvasTokenModeAt(
+    target.element.closest("[data-nx-node]")?.getAttribute("data-nx-node") ??
+      null
+  );
+  const close = (): void => {
+    formatBar.setColouring(null);
+    backToWords(target);
+  };
+  return (
+    <WordColourChoices
+      action={action}
+      custom={state.customColours}
+      held={state.selection?.styles?.[property]}
+      mode={mode}
+      className={`${FORMAT_BAR_CLASS}__choices`}
+      onChoose={value => {
+        target.session.setStyle?.(property, value);
+        close();
+      }}
+      onClose={close}
+    />
+  );
+}
+
 /** What every button of the bar shares. */
 interface ButtonProps {
   readonly action: FormatAction;
@@ -437,6 +491,22 @@ function LinkButton(props: ButtonProps): React.JSX.Element {
 }
 
 /**
+ * Clear formatting: takes every word format off the selected words. A verb
+ * rather than a state, so it is never said on.
+ */
+function ClearButton(props: ButtonProps): React.JSX.Element {
+  return (
+    <button
+      {...commonOf(props)}
+      aria-label={FORMAT_BAR_WORDS.clear}
+      onClick={() => props.target.session.clearFormatting?.()}
+    >
+      {CLEAR_BUTTON_FACE}
+    </button>
+  );
+}
+
+/**
  * H2, H3, bullets, numbers or quote: makes the caret's block that one, said
  * on while it is; pressed again, back to a paragraph.
  */
@@ -457,6 +527,28 @@ function BlockButton(
   );
 }
 
+/**
+ * Text color or Highlight: opens the site's colours, said on while any of the
+ * selected words has one.
+ */
+function ColourButton(
+  props: ButtonProps & { readonly colour: WordColourAction }
+): React.JSX.Element {
+  const { colour, state } = props;
+  const { face, name } = WORD_COLOUR_BUTTONS[colour];
+  return (
+    <button
+      {...commonOf(props)}
+      aria-label={name}
+      aria-pressed={wordColourIsOn(state.selection, colour)}
+      aria-expanded={state.colouring === colour}
+      onClick={() => formatBar.setColouring(colour)}
+    >
+      {face}
+    </button>
+  );
+}
+
 /** One button of the bar. */
 function ActionButton(props: ButtonProps): React.JSX.Element {
   const { action } = props;
@@ -464,6 +556,10 @@ function ActionButton(props: ButtonProps): React.JSX.Element {
     return <MarkButton {...props} mark={action} />;
   }
   if (action === "link") return <LinkButton {...props} />;
+  if (isWordColourAction(action)) {
+    return <ColourButton {...props} colour={action} />;
+  }
+  if (action === "clear") return <ClearButton {...props} />;
   if (isBlockAction(action)) return <BlockButton {...props} block={action} />;
   return (
     <button
@@ -487,6 +583,7 @@ function DroppedNotice({
   target: FormatTarget;
 }): React.JSX.Element {
   const turnInto = useTurnInto(target);
+  const custom = useCustomWordColours();
   return (
     <div
       className={FORMAT_NOTICE_CLASS}
@@ -494,7 +591,7 @@ function DroppedNotice({
       {...{ [CHROME_ATTRIBUTE]: "" }}
       onMouseDown={keepFocus}
     >
-      <span>{FORMAT_BAR_WORDS.dropped}</span>
+      <span>{droppedNote(custom)}</span>
       {turnInto === undefined ? null : (
         <button
           type="button"
@@ -515,11 +612,15 @@ function DroppedNotice({
   );
 }
 
-/** The notice's place: just under the passage, in the overlay. */
+/**
+ * The notice's place: just under the passage, in the overlay, and under the
+ * toolbar (`clearOf`) where that is where the toolbar is drawn.
+ */
 function useNoticePlace(
   notice: React.RefObject<HTMLDivElement | null>,
   target: FormatTarget | null,
-  shown: boolean
+  shown: boolean,
+  clearOf: Rect | null
 ): Placed | null {
   const [place, setPlace] = React.useState<Placed | null>(null);
   const measure = React.useCallback(() => {
@@ -527,9 +628,9 @@ function useNoticePlace(
     setPlace(
       !shown || element === null || target === null
         ? null
-        : placeUnder(element, target)
+        : placeUnder(element, target, clearOf)
     );
-  }, [notice, target, shown]);
+  }, [notice, target, shown, clearOf]);
   React.useLayoutEffect(measure, [measure]);
   React.useEffect(() => {
     if (!shown) return;
@@ -538,20 +639,31 @@ function useNoticePlace(
   return place;
 }
 
-/** Just under the passage, in the overlay; `null` outside this canvas. */
-function placeUnder(element: HTMLElement, target: FormatTarget): Placed | null {
+/**
+ * Just under the passage, in the overlay; `null` outside this canvas. Where
+ * the toolbar is drawn there, as it is below a Text's block, the notice goes
+ * under the toolbar instead, so it never covers the text buttons.
+ */
+function placeUnder(
+  element: HTMLElement,
+  target: FormatTarget,
+  clearOf: Rect | null
+): Placed | null {
   const space = overlaySpaceOf(element, CANVAS_ROOT_CLASS);
   if (space === null || !space.root.contains(target.element)) return null;
   const box = space.place(canvasContentRect(target.element, space.root));
-  return { x: box.x, y: box.y + box.height + GAP_PX };
+  const under = { x: box.x, y: box.y + box.height + GAP_PX };
+  if (clearOf === null) return under;
+  if (!overlaps({ ...under, ...space.sizeOf(element) }, clearOf)) return under;
+  return { x: under.x, y: clearOf.y + clearOf.height + GAP_PX };
 }
 
 /**
- * Whether Alt+F10 asked for the bar and it has not taken the focus yet. The
- * bar is drawn while it is asked, so a caret with nothing selected can still
- * reach it.
+ * Whether Alt+F10 asked for the toolbar and it has not taken the focus yet.
+ * Answered once the toolbar is drawn with the text buttons, so a caret with
+ * nothing selected can still reach them.
  */
-function useFocusRequest(request: number): {
+export function useFocusRequest(request: number): {
   readonly asked: boolean;
   readonly done: () => void;
 } {
@@ -567,11 +679,11 @@ function useFocusRequest(request: number): {
 }
 
 /**
- * Take the focus to the bar's tab stop. The words' blur is told first that
- * the bar holds the focus, as moving there is still editing; and told again
- * that it does not when the focus did not arrive.
+ * Take the focus to the toolbar's tab stop. The words' blur is told first
+ * that the toolbar holds the focus, as moving there is still editing; and
+ * told again that it does not when the focus did not arrive.
  */
-function focusBar(element: HTMLElement | null): void {
+export function focusBar(element: HTMLElement | null): void {
   const stop = element?.querySelector<HTMLElement>('[tabindex="0"]');
   if (element === null || stop === null || stop === undefined) return;
   formatBar.setHoldsFocus(true);
@@ -581,66 +693,18 @@ function focusBar(element: HTMLElement | null): void {
 }
 
 /**
- * The bar, and the notice, for the passage being edited, drawn in the canvas
- * overlay it is mounted in. Draws nothing while no passage it serves is open.
+ * The focus leaving the toolbar while it holds the text buttons, for `next`,
+ * which the caller has found to be outside it and its menu. For another
+ * element of the editor's own page it is known at once; across into the
+ * canvas frame it is read once it has landed: back in the words is still
+ * editing; anywhere else finishes the edit, as leaving the words does.
+ * `holds` answers whether the focus is back in the toolbar or its menu by
+ * then.
  */
-export function FormatBar(): React.JSX.Element | null {
-  const state = React.useSyncExternalStore(
-    formatBar.subscribe,
-    formatBar.get,
-    formatBar.get
-  );
-  const { target } = state;
-  if (target === null) return null;
-  return (
-    <>
-      <OpenBar state={state} target={target} />
-      {state.dropped ? <NoticeLayer target={target} /> : null}
-    </>
-  );
-}
-
-/**
- * Where the bar is drawn while it is shown, measured again whenever the
- * canvas moves under the words: an image above them loading, the canvas
- * resized, a recompiled sheet, as the block bar re-measures.
- */
-function useBarPlace(
-  bar: React.RefObject<HTMLDivElement | null>,
-  shown: boolean,
+export function leaveBar(
   target: FormatTarget,
-  state: FormatBarSnapshot
-): Placed | null {
-  const [placed, setPlaced] = React.useState<Placed | null>(null);
-  const measure = React.useCallback(() => {
-    const element = bar.current;
-    setPlaced(shown && element !== null ? placeBar(element, target) : null);
-  }, [bar, shown, target]);
-  // Again when the address field or the "Turn into" choices open or close,
-  // which change the bar's size.
-  React.useLayoutEffect(measure, [
-    measure,
-    state.selection,
-    state.linking,
-    state.turning,
-  ]);
-  React.useEffect(() => {
-    if (!shown) return;
-    return watchCanvasFor(() => bar.current, measure);
-  }, [bar, shown, measure]);
-  return placed;
-}
-
-/**
- * The focus leaving the bar. For another element of the editor's own page it
- * is known at once; across into the canvas frame it is read once it has
- * landed: back in the words is still editing; anywhere else finishes the
- * edit, as leaving the words does.
- */
-function leaveBar(
-  bar: HTMLElement | null,
-  target: FormatTarget,
-  next: EventTarget | null
+  next: EventTarget | null,
+  holds: () => boolean
 ): void {
   const passage = target.element;
   // Moving to another field of the editor: finished NOW, before that field can
@@ -651,7 +715,7 @@ function leaveBar(
     return;
   }
   setTimeout(() => {
-    if (bar?.contains(bar.ownerDocument.activeElement)) return;
+    if (holds()) return;
     const inWords =
       passage.ownerDocument.activeElement === passage &&
       passage.ownerDocument.hasFocus();
@@ -660,110 +724,74 @@ function leaveBar(
   }, 0);
 }
 
-/** Where an arrow, Home or End moves the bar's focus, or `undefined`. */
-function movedTo(key: string, stop: number, count: number): number | undefined {
-  const moves: Record<string, number> = {
-    ArrowRight: stop + 1,
-    ArrowLeft: stop - 1,
-    Home: 0,
-    End: count - 1,
-  };
-  return moves[key];
-}
+/** Which of the toolbar's stops a text button is, as the toolbar roves. */
+export type TextStop = (index: number) => {
+  readonly tabbable: boolean;
+  readonly onFocusHere: () => void;
+};
 
-/** Focus the bar's button at `index`, wrapping, and answer where it landed. */
-function focusButton(bar: HTMLElement | null, index: number): number | null {
-  const buttons = bar?.querySelectorAll<HTMLElement>(
-    `.${FORMAT_BAR_CLASS}__button`
-  );
-  const count = buttons?.length ?? 0;
-  if (count === 0) return null;
-  const next = ((index % count) + count) % count;
-  buttons?.[next]?.focus();
-  return next;
-}
-
-/** The bar itself, for a passage being edited. */
-function OpenBar({
+/**
+ * The text half of the block toolbar while a passage is edited: its buttons,
+ * or the address field while a link is being made, or the "Turn into" choices
+ * or a colour's while they are open, each in place of the buttons. Drawn
+ * inside the toolbar, which keeps one tab stop for all its buttons (`stopAt`).
+ * While drawn it tells the store so (`FormatBarStore.drawn`).
+ */
+export function TextControls({
   state,
   target,
+  text,
+  stopAt,
 }: {
   state: FormatBarSnapshot;
   target: FormatTarget;
+  text: TextActions;
+  stopAt: TextStop;
 }): React.JSX.Element {
-  const bar = React.useRef<HTMLDivElement>(null);
-  const [stop, setStop] = React.useState(0);
-  const [focused, setFocused] = React.useState(false);
-  const wanted = useFocusRequest(state.focusRequest);
-  const shown = formatBarShown(state) || focused || wanted.asked;
-  const turnInto = useTurnInto(target);
-  const actions = drawnActions(target, turnInto);
-  const placed = useBarPlace(bar, shown, target, state);
-
-  // Alt+F10 from the words: drawn first, even over a caret with nothing
-  // selected, then focused once placed.
-  React.useEffect(() => {
-    if (!wanted.asked || placed === null) return;
-    wanted.done();
-    focusBar(bar.current);
-  }, [wanted, placed]);
-
-  const onKeyDown = (event: React.KeyboardEvent): void => {
-    if (state.linking || state.turning) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      backToWords(target);
-      return;
-    }
-    const to = movedTo(event.key, stop, actions.length);
-    if (to === undefined) return;
-    event.preventDefault();
-    const landed = focusButton(bar.current, to);
-    if (landed !== null) setStop(landed);
-  };
-
+  // Drawn, so the address field and the choices may open for this passage.
+  const passage = target.element;
+  React.useLayoutEffect(() => formatBar.drawn(passage), [passage]);
+  if (state.linking) return <LinkField state={state} target={target} />;
+  if (state.turning && text.turnInto !== undefined) {
+    return <TurnChoices target={target} turnInto={text.turnInto} />;
+  }
+  if (state.colouring !== null) {
+    return (
+      <WordColours action={state.colouring} state={state} target={target} />
+    );
+  }
   return (
-    <div
-      ref={bar}
-      className={FORMAT_BAR_CLASS}
-      {...{ [CHROME_ATTRIBUTE]: "" }}
-      role="toolbar"
-      aria-orientation="horizontal"
-      aria-label={FORMAT_BAR_WORDS.bar}
-      hidden={!shown}
-      data-linking={state.linking ? "" : undefined}
-      style={placedStyle(placed)}
-      onFocus={() => {
-        formatBar.setHoldsFocus(true);
-        setFocused(true);
-      }}
-      onBlur={event => {
-        const next = event.relatedTarget;
-        if (isElement(next) && bar.current?.contains(next)) return;
-        setFocused(false);
-        leaveBar(bar.current, target, next);
-      }}
-      onKeyDown={onKeyDown}
-    >
-      {state.linking ? (
-        <LinkField state={state} target={target} />
-      ) : state.turning && turnInto !== undefined ? (
-        <TurnChoices target={target} turnInto={turnInto} />
-      ) : (
-        actions.map((action, index) => (
+    <>
+      {text.actions.map((action, index) => {
+        const stop = stopAt(index);
+        return (
           <ActionButton
             key={action}
             action={action}
             state={state}
             target={target}
-            tabbable={index === Math.min(stop, actions.length - 1)}
-            onFocusHere={() => setStop(index)}
+            tabbable={stop.tabbable}
+            onFocusHere={stop.onFocusHere}
           />
-        ))
-      )}
-    </div>
+        );
+      })}
+    </>
   );
+}
+
+/**
+ * The notice a paste that lost formatting leaves under the passage being
+ * edited, drawn in the canvas overlay; nothing while there is none. Kept
+ * clear of the toolbar's box, `clearOf`, where one is drawn.
+ */
+export function FormatNotice({
+  clearOf = null,
+}: {
+  clearOf?: Rect | null;
+}): React.JSX.Element | null {
+  const state = useFormatBarState();
+  if (state.target === null || !state.dropped) return null;
+  return <NoticeLayer target={state.target} clearOf={clearOf} />;
 }
 
 /** A placed layer's style: kept out of sight until it has a place. */
@@ -776,9 +804,15 @@ function placedStyle(placed: Placed | null): React.CSSProperties {
 }
 
 /** The paste notice's layer, just under the passage. */
-function NoticeLayer({ target }: { target: FormatTarget }): React.JSX.Element {
+function NoticeLayer({
+  target,
+  clearOf,
+}: {
+  target: FormatTarget;
+  clearOf: Rect | null;
+}): React.JSX.Element {
   const notice = React.useRef<HTMLDivElement>(null);
-  const place = useNoticePlace(notice, target, true);
+  const place = useNoticePlace(notice, target, true, clearOf);
   return (
     <div
       ref={notice}

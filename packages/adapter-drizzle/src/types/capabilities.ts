@@ -108,7 +108,8 @@ export interface DatabaseCapabilities {
    *
    * @remarks
    * - PostgreSQL: Yes
-   * - MySQL: No (limited support, not recommended)
+   * - MySQL: No (a nested transaction joins flat; the transaction context
+   *   still takes savepoints of its own)
    * - SQLite: Yes
    */
   supportsSavepoints: boolean;
@@ -187,6 +188,38 @@ export interface DatabaseCapabilities {
    * @experimental
    */
   serverVersion?: string;
+
+  /**
+   * The `utf8mb4` collation this server compares text exactly by, so two
+   * values are equal only when they are the same characters.
+   *
+   * @remarks
+   * Reported by the MySQL adapter once it has connected, from how the server
+   * itself compares under each candidate: `utf8mb4_0900_bin` on MySQL 8.0.17
+   * and later (and TiDB 7.4 and later), `utf8mb4_nopad_bin` on MariaDB, and
+   * `utf8mb4_bin` where the server has nothing better, which ignores trailing
+   * spaces and says so in `padsTrailingSpaces`. PostgreSQL and SQLite compare
+   * text exactly already, so their adapters leave it unset. On MySQL, unset
+   * means not known.
+   *
+   * @experimental
+   */
+  exactCollation?: ExactCollation;
+}
+
+/**
+ * A MySQL collation that compares text exactly, as the server answered for it.
+ *
+ * @experimental
+ */
+export interface ExactCollation {
+  /** Its name, as the server spells it (`COLLATION()`). */
+  name: string;
+  /**
+   * Whether it ignores trailing spaces when it compares (PAD SPACE), so that
+   * `tail` and `tail ` are one value under it, and under a unique index on it.
+   */
+  padsTrailingSpaces: boolean;
 }
 
 /**

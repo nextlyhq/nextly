@@ -13,6 +13,7 @@ import {
   useCanvasDrag,
   useEditorState,
 } from "@nextlyhq/builder/shell";
+import { CANVAS_WELL } from "@nextlyhq/builder/shell-state";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 // The design system's sheet FIRST, then the editor's, which supplements it —
@@ -91,10 +92,12 @@ function HarnessBody() {
   );
 
   /*
-   * The frame is laid out at the window's own size and drawn at 100%, so the
-   * page fills the viewport, a pointer test can reach every edge of it, and a
-   * block's position on screen is its position in the frame. The frame's
-   * viewport scrolls the page, which is what autoscroll is tested against.
+   * The frame is laid out at the window's own size, less the 4px well the
+   * canvas keeps round the page on every side, and drawn at 100%, so the page
+   * and its well fill the viewport, a pointer test can reach every edge of
+   * it, and a block's position on screen is its position in the frame moved
+   * by the well. The frame's viewport scrolls the page, which is what
+   * autoscroll is tested against.
    */
   const host = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState<{ width: number; height: number } | null>(
@@ -104,7 +107,10 @@ function HarnessBody() {
     const element = host.current;
     if (element === null) return;
     const read = (): void =>
-      setSize({ width: element.clientWidth, height: element.clientHeight });
+      setSize({
+        width: Math.max(0, element.clientWidth - 2 * CANVAS_WELL),
+        height: Math.max(0, element.clientHeight - 2 * CANVAS_WELL),
+      });
     read();
     const observer = new ResizeObserver(read);
     observer.observe(element);

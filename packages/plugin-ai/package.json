@@ -1,0 +1,225 @@
+{
+  "name": "@nextlyhq/plugin-ai",
+  "version": "0.0.2-alpha.105",
+  "description": "AI for Nextly: the site's AI providers, model roles and AI permissions, added as one plugin",
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./admin": {
+      "types": "./dist/admin/client/index.d.ts",
+      "import": "./dist/admin/client/index.js",
+      "default": "./dist/admin/client/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "nextly": {
+    "format": 1,
+    "displayName": "AI",
+    "core": ">=0.0.2-alpha.105",
+    "databases": [
+      "postgresql",
+      "mysql",
+      "sqlite"
+    ],
+    "plugin": {
+      "export": "ai",
+      "call": true,
+      "options": {
+        "provider": {
+          "description": "The provider to set up, named by its kind: openai, anthropic, google, mistral or gateway. Its key is read from the kind's usual variable or saved in the AI settings. Left out, the plugin is added but not set up.",
+          "required": false
+        }
+      }
+    },
+    "provides": [
+      "ai"
+    ],
+    "access": {
+      "outbound": [
+        "api.openai.com",
+        "api.anthropic.com",
+        "generativelanguage.googleapis.com",
+        "api.mistral.ai",
+        "ai-gateway.vercel.sh"
+      ],
+      "timeoutSeconds": 75,
+      "superAdminEmails": [
+        {
+          "event": "providers-changed",
+          "label": "AI providers changed in the config",
+          "why": "Content may now be sent to an AI provider or address it was not sent to before."
+        }
+      ]
+    },
+    "tables": [
+      "settings",
+      "usage",
+      "usage_monthly",
+      "suggestions",
+      "cache",
+      "keys",
+      "spend"
+    ],
+    "collections": [
+      "ai-instructions"
+    ],
+    "env": [
+      {
+        "name": "OPENAI_API_KEY",
+        "description": "The OpenAI key, read when the site lists an OpenAI provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "ANTHROPIC_API_KEY",
+        "description": "The Anthropic key, read when the site lists an Anthropic provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "GOOGLE_GENERATIVE_AI_API_KEY",
+        "description": "The Google key, read when the site lists a Google provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "MISTRAL_API_KEY",
+        "description": "The Mistral key, read when the site lists a Mistral provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AZURE_API_KEY",
+        "description": "The Azure OpenAI key, read when the site lists an Azure OpenAI provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AI_GATEWAY_API_KEY",
+        "description": "The Vercel AI Gateway key, read when the site lists a Vercel AI Gateway provider without an apiKeyEnv of its own.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AWS_BEARER_TOKEN_BEDROCK",
+        "description": "A Bedrock API key, read by an Amazon Bedrock provider in place of the AWS credentials.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AWS_ACCESS_KEY_ID",
+        "description": "The AWS access key an Amazon Bedrock provider signs its requests with.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AWS_SECRET_ACCESS_KEY",
+        "description": "The AWS secret key an Amazon Bedrock provider signs its requests with.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AWS_SESSION_TOKEN",
+        "description": "The AWS session token, for temporary credentials an Amazon Bedrock provider signs with.",
+        "required": false,
+        "secret": true
+      },
+      {
+        "name": "AWS_REGION",
+        "description": "The AWS region an Amazon Bedrock provider signs for, when the site gives it a baseURL and no region.",
+        "required": false,
+        "secret": false
+      }
+    ]
+  },
+  "scripts": {
+    "build": "tsdown",
+    "dev": "tsdown --watch",
+    "check-types": "node ../../scripts/tsc.mjs --noEmit && node ../../scripts/tsc.mjs --noEmit -p tsconfig.tests.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:integration": "vitest run --config vitest.integration.config.ts"
+  },
+  "dependencies": {
+    "@ai-sdk/amazon-bedrock": "5.0.152",
+    "@ai-sdk/anthropic": "4.0.113",
+    "@ai-sdk/azure": "4.0.135",
+    "@ai-sdk/gateway": "4.0.160",
+    "@ai-sdk/google": "4.0.130",
+    "@ai-sdk/mistral": "4.0.93",
+    "@ai-sdk/openai": "4.0.127",
+    "@ai-sdk/openai-compatible": "3.0.98",
+    "@opentelemetry/api": "^1.9.1",
+    "ai": "7.0.187",
+    "zod": "^4.6.7"
+  },
+  "peerDependencies": {
+    "@nextlyhq/admin": "0.0.2-alpha.105",
+    "@nextlyhq/plugin-sdk": "workspace:*",
+    "nextly": "0.0.2-alpha.105",
+    "react": "^19.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@nextlyhq/admin": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@nextlyhq/adapter-sqlite": "workspace:*",
+    "@nextlyhq/admin": "workspace:*",
+    "@nextlyhq/plugin-sdk": "workspace:*",
+    "@nextlyhq/tsconfig": "workspace:*",
+    "@testing-library/react": "^16.3.3",
+    "@types/node": "^22.20.5",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "jsdom": "^27.1.0",
+    "nextly": "workspace:*",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tsdown": "^0.23.1",
+    "typescript": "7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "engines": {
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
+  },
+  "keywords": [
+    "nextly",
+    "nextly-plugin",
+    "plugin",
+    "ai",
+    "llm",
+    "cms",
+    "headless-cms"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nextlyhq/nextly.git",
+    "directory": "packages/plugin-ai"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/",
+    "provenance": true
+  },
+  "homepage": "https://nextlyhq.com",
+  "bugs": {
+    "url": "https://github.com/nextlyhq/nextly/issues"
+  },
+  "author": "Nextly <contact@nextlyhq.com> (https://nextlyhq.com)"
+}

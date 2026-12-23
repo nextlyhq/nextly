@@ -15,7 +15,8 @@
  * a consumer who externalises `nextly`, and it is the ordinary application
  * build, which bundles, that pays.
  *
- * 🔴 So this module imports `./reserved-paths` and NOTHING else, and
+ * 🔴 So this module imports `./reserved-paths` and the address spelling, two
+ * leaves, and NOTHING else, and
  * `slug-param-is-a-leaf.test.ts` asserts exactly that rather than leaving it to
  * be noticed. One convenient import here would undo the split silently: the
  * function keeps working, the graph grows again, and nothing fails.
@@ -23,7 +24,20 @@
  * @module runtime/routing/slug-param
  */
 
+import { addressSegments } from "../../domains/public-addresses/address-spelling";
+
 import { isReservedPath } from "./reserved-paths";
+
+/**
+ * The one spelling of an address in a URL, published from this leaf so a
+ * plugin writing an address (a sitemap) writes it as the route does.
+ *
+ * @experimental Settles with addresses in every script.
+ */
+export {
+  addressSegment,
+  addressSegments,
+} from "../../domains/public-addresses/address-spelling";
 
 /**
  * Whether a STORED path segment is one URL resolution removes.
@@ -143,7 +157,8 @@ export function listPageOf(
  * a canonical or a redirect never names a path the route does not serve.
  * Encoded per segment because Next hands the route DECODED segments while
  * the request used their encoded form: `faq?all` written raw reads as a path
- * and a query.
+ * and a query. Spelled by the one address serialiser (`addressSegments`), so
+ * every link, canonical and redirect writes an address one way.
  *
  * @experimental Settles with list pagination.
  */
@@ -151,5 +166,5 @@ export function slugToPath(value: unknown): string | null {
   const param = slugToStaticParam(value);
   if (param === null) return null;
   if (param.slug.length === 0) return "/";
-  return `/${param.slug.map(encodeURIComponent).join("/")}`;
+  return `/${addressSegments(param.slug)}`;
 }

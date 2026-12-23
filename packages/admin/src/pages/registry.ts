@@ -1,3 +1,6 @@
+import { startMediaFirstPage } from "../components/features/media-library/media-first-page";
+import { WORKFLOW_SETTINGS_READ } from "../components/features/settings/workflows/workflow-permissions";
+import { asksSchemaChange } from "../components/guards/BuilderGuard";
 import { settingsPanelSlugs } from "../components/layout/sidebar/lib/settings-nav";
 import {
   EMAIL_DELIVERIES_READ_PERMISSION,
@@ -9,6 +12,7 @@ import {
   EMAIL_TEMPLATE_READ_PERMISSIONS,
   EMAIL_TEMPLATE_UPDATE_PERMISSIONS,
 } from "../constants/email-hub";
+import { NO_RAIL_SECTION } from "../constants/nav-sections";
 import {
   API_KEYS_LIST_PERMISSIONS,
   RELEASE_SECTION_PERMISSIONS,
@@ -31,7 +35,6 @@ import {
 import { apiKeyGrantsFor } from "../lib/permissions/api-key-actions";
 import {
   CHANGE_SETTINGS,
-  CREATE_SETTINGS,
   READ_SETTINGS,
 } from "../lib/permissions/system-policy";
 import type { PageProps } from "../lib/routing";
@@ -94,7 +97,16 @@ const FieldGroupsPage = lazyRoute(
 );
 const DashboardPage = lazyRoute(() => import("./dashboard/index"));
 const AccountPage = lazyRoute(() => import("./dashboard/account/index"));
-const MediaLibraryPage = lazyRoute(() => import("./dashboard/media/index"));
+const CliSignInPage = lazyRoute(() => import("./cli-sign-in/index"));
+const CliSignInCodePage = lazyRoute(() => import("./cli-sign-in/code"));
+const ApprovalPage = lazyRoute(() => import("./approvals/[id]"));
+const InboxPage = lazyRoute(() => import("./dashboard/inbox/index"));
+// Media's first page is asked for beside its code, rather than after it
+// arrives and the screen mounts.
+const MediaLibraryPage = lazyRoute(
+  () => import("./dashboard/media/index"),
+  startMediaFirstPage
+);
 const PluginDetailPage = lazyRoute(() => import("./dashboard/plugins/[slug]"));
 const PluginSettingsPage = lazyRoute(
   () => import("./dashboard/plugins/[slug]/settings")
@@ -103,11 +115,9 @@ const PluginBrowsePage = lazyRoute(() => import("./dashboard/plugins/browse"));
 const PluginsOverviewPage = lazyRoute(
   () => import("./dashboard/plugins/index")
 );
-const CollectionsOverviewPage = lazyRoute(
-  () => import("./dashboard/content/collections")
-);
-const ContentOverviewPage = lazyRoute(
-  () => import("./dashboard/content/index")
+const ContentLandingPage = lazyRoute(() => import("./dashboard/content/index"));
+const ContentWaitingPage = lazyRoute(
+  () => import("./dashboard/content/waiting")
 );
 const EmailSettingsRedirect = lazyRoute(
   () => import("./dashboard/redirects/EmailSettingsRedirect")
@@ -115,8 +125,8 @@ const EmailSettingsRedirect = lazyRoute(
 const FieldGroupsLandingRedirect = lazyRoute(
   () => import("./dashboard/redirects/FieldGroupsLandingRedirect")
 );
-const SinglesOverviewPage = lazyRoute(
-  () => import("./dashboard/content/singles")
+const UserFieldsRedirect = lazyRoute(
+  () => import("./dashboard/redirects/UserFieldsRedirect")
 );
 const ReleaseDetailPage = lazyRoute(() => import("./dashboard/releases/[id]"));
 const ReleasesPage = lazyRoute(() => import("./dashboard/releases/index"));
@@ -134,6 +144,9 @@ const ApiKeysPage = lazyRoute(
 );
 const BackgroundJobsPage = lazyRoute(
   () => import("./dashboard/settings/background-jobs/index")
+);
+const ActivityLogPage = lazyRoute(
+  () => import("./dashboard/settings/activity-log/index")
 );
 const SettingsPage = lazyRoute(() => import("./dashboard/settings/index"));
 const SettingsPermissionsPage = lazyRoute(
@@ -154,6 +167,18 @@ const EditWebhookPage = lazyRoute(
 const WebhooksPage = lazyRoute(
   () => import("./dashboard/settings/webhooks/index")
 );
+const WorkflowsPage = lazyRoute(
+  () => import("./dashboard/settings/workflows/index")
+);
+const WorkflowDetailPage = lazyRoute(
+  () => import("./dashboard/settings/workflows/[slug]")
+);
+const LanguagesPage = lazyRoute(
+  () => import("./dashboard/settings/languages/index")
+);
+const EnvironmentsPage = lazyRoute(
+  () => import("./dashboard/settings/environments/index")
+);
 const SingleAPIPlaygroundPage = lazyRoute(
   () => import("./dashboard/singles/[slug]/api")
 );
@@ -167,16 +192,19 @@ const SinglesPage = lazyRoute(() => import("./dashboard/singles/index"));
 const TranslationsPage = lazyRoute(
   () => import("./dashboard/translations/index")
 );
+const TranslationEntryPage = lazyRoute(
+  () => import("./dashboard/translations/document")
+);
+const TranslationSinglePage = lazyRoute(
+  () => import("./dashboard/translations/single")
+);
 const CreateUserPage = lazyRoute(() => import("./dashboard/users/create"));
 const EditUserPage = lazyRoute(() => import("./dashboard/users/edit"));
-const CreateUserFieldPage = lazyRoute(
-  () => import("./dashboard/users/fields/create")
-);
-const EditUserFieldPage = lazyRoute(
-  () => import("./dashboard/users/fields/edit/[id]")
-);
 const UserFieldsPage = lazyRoute(
   () => import("./dashboard/users/fields/index")
+);
+const SchemaChangesPage = lazyRoute(
+  () => import("./dashboard/schema-changes/index")
 );
 const DashboardUsersPage = lazyRoute(() => import("./dashboard/users/index"));
 
@@ -241,7 +269,17 @@ interface RouteConfigBase {
  */
 export type RouteConfig =
   | (RouteConfigBase & { type: "public" })
-  | (RouteConfigBase & { type: "private"; section: RouteSection });
+  | (RouteConfigBase & {
+      type: "private";
+      section: RouteSection;
+      /**
+       * `solo` draws the screen on its own, signed in but outside the
+       * admin's frame: no sidebars and no top bar, the screen drawing its
+       * own. For a page a person reaches from a link to answer one thing,
+       * such as the approval page, which must read well on a phone.
+       */
+      frame?: "solo";
+    });
 
 /**
  * The page that answers each public route.
@@ -327,12 +365,50 @@ export const routeConfig: Record<string, RouteConfig> = {
   },
   // The signed-in person's own account. No permission of its own: it reads
   // and writes only their own row, through `/me`, which every signed-in
-  // person may. Shown under settings, where "My Account" used to land.
+  // person may. It sits on its own, not under Settings, so it lights no rail
+  // item.
   [ROUTES.ACCOUNT]: {
     component: AccountPage,
-    screenName: "My Account",
+    screenName: "Account settings",
     type: "private",
-    section: "settings",
+    section: NO_RAIL_SECTION,
+  },
+  // Approving a command line's sign-in (experimental). Signed-in pages, so a
+  // signed-out visitor signs in and returns here with the same request or
+  // code (a public page is never returned to); no permission of their own,
+  // since a person approves only a sign-in as themselves; on no rail item.
+  [ROUTES.CLI_SIGN_IN]: {
+    component: CliSignInPage,
+    screenName: "Sign in a command line",
+    type: "private",
+    section: NO_RAIL_SECTION,
+  },
+  [ROUTES.CLI_SIGN_IN_CODE]: {
+    component: CliSignInCodePage,
+    screenName: "Sign in a command line",
+    type: "private",
+    section: NO_RAIL_SECTION,
+  },
+  // Approving or refusing what an agent asked (experimental). Signed in, so a
+  // signed-out visitor signs in and returns here; no permission of its own,
+  // since the server shows a request only to the person it is for, and
+  // refuses an approval they may no longer give. Drawn on its own, as a page
+  // opened from a link on a phone; on no rail item.
+  [ROUTES.APPROVAL]: {
+    component: ApprovalPage,
+    screenName: "Approve a request",
+    type: "private",
+    section: NO_RAIL_SECTION,
+    frame: "solo",
+  },
+  // Every admin user's own Inbox, so no permission gates it: the server
+  // answers only with the person's own items, of kinds they may see. No rail
+  // section: it is reached from the Inbox button, which is no rail entry.
+  [ROUTES.INBOX]: {
+    component: InboxPage,
+    screenName: "Inbox",
+    type: "private",
+    section: NO_RAIL_SECTION,
   },
 
   // Users routes
@@ -402,27 +478,43 @@ export const routeConfig: Record<string, RouteConfig> = {
     // showing every collection's work would point at the wrong thing.
     section: overridableBy("translations"),
   },
+  // One document in one language. Gated by reading the document, in
+  // `lib/routing`, as its editor is.
+  [ROUTES.TRANSLATION_ENTRY]: {
+    component: TranslationEntryPage,
+    screenName: collectionScreen,
+    type: "private",
+    section: overridableBy("translations"),
+  },
+  [ROUTES.TRANSLATION_SINGLE]: {
+    component: TranslationSinglePage,
+    screenName: singleScreen,
+    type: "private",
+    section: overridableBy("translations"),
+  },
 
   // ============================================================
   // Builder — Collections (schema management).
   // /admin/collections/*). Old routes below redirect.
   // ============================================================
+  // The schema builder's screens open only for a reader the server lets change
+  // the schema (`asksSchemaChange`), inside the builder switch's own guard.
   [ROUTES.BUILDER_COLLECTIONS]: {
-    component: CollectionsPage,
+    component: asksSchemaChange(CollectionsPage),
     screenName: BUILDER_COLLECTIONS_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("collections"),
   },
   [ROUTES.BUILDER_COLLECTIONS_NEW]: {
-    component: CollectionBuilderPage,
+    component: asksSchemaChange(CollectionBuilderPage),
     screenName: BUILDER_COLLECTIONS_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("collections"),
   },
   [ROUTES.BUILDER_COLLECTIONS_EDIT]: {
-    component: CollectionBuilderEditPage,
+    component: asksSchemaChange(CollectionBuilderEditPage),
     screenName: BUILDER_COLLECTIONS_NAME,
     type: "private",
     requiresBuilder: true,
@@ -432,35 +524,41 @@ export const routeConfig: Record<string, RouteConfig> = {
   // ============================================================
   // Section landings.
   //
-  // /admin/content, /admin/collections and /admin/singles are the Content
-  // overview: every collection and Single the reader may open, or one kind's
-  // table alone. Field groups have no content surface, so theirs is a static
-  // redirect into the Builder.
+  // /admin/content, /admin/collections and /admin/singles lead where a click
+  // on Content opens (below). Field groups have no content surface, so theirs
+  // is a static redirect into the Builder.
   // IMPORTANT: these section-landing routes must be registered BEFORE
   // the matching content routes (/admin/collections/[slug] etc.) so
   // the literal /admin/collections takes priority over the wildcard.
   // ============================================================
-  // Opening Content in the rail lands here with the Content panel beside it.
+  // Content's own address and the two it replaced lead where a click on Content
+  // opens: the person's last list, or the panel's first item, or the page
+  // saying there is no content they can open.
   [ROUTES.CONTENT]: {
-    component: ContentOverviewPage,
+    component: ContentLandingPage,
     screenName: "Content",
     type: "private",
     section: "collections",
   },
-  [ROUTES.COLLECTIONS]: {
-    component: CollectionsOverviewPage,
-    // Named here, not by the rail: the rail holds one Content item for both, so it has no
-    // Collections item to read a label from.
-    screenName: "Collections",
+  // What waits for the reader's review, across collections and Singles: the Content panel's
+  // first link where anything can wait for them.
+  [ROUTES.CONTENT_WAITING]: {
+    component: ContentWaitingPage,
+    screenName: "Waiting for my review",
     type: "private",
-    section: collectionContentSection,
+    section: "collections",
+  },
+  [ROUTES.COLLECTIONS]: {
+    component: ContentLandingPage,
+    screenName: "Content",
+    type: "private",
+    section: "collections",
   },
   [ROUTES.SINGLES]: {
-    component: SinglesOverviewPage,
-    // As Collections above: the rail's one Content item holds Singles too.
-    screenName: "Singles",
+    component: ContentLandingPage,
+    screenName: "Content",
     type: "private",
-    section: overridableBy("singles"),
+    section: "collections",
   },
   [ROUTES.FIELD_GROUPS]: {
     component: FieldGroupsLandingRedirect,
@@ -545,21 +643,21 @@ export const routeConfig: Record<string, RouteConfig> = {
   // Single CONTENT urls (/admin/singles/[slug]) stay where they are.
   // ============================================================
   [ROUTES.BUILDER_SINGLES]: {
-    component: SinglesPage,
+    component: asksSchemaChange(SinglesPage),
     screenName: BUILDER_SINGLES_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("singles"),
   },
   [ROUTES.BUILDER_SINGLES_NEW]: {
-    component: SingleBuilderPage,
+    component: asksSchemaChange(SingleBuilderPage),
     screenName: BUILDER_SINGLES_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("singles"),
   },
   [ROUTES.BUILDER_SINGLES_EDIT]: {
-    component: SingleBuilderEditPage,
+    component: asksSchemaChange(SingleBuilderEditPage),
     screenName: BUILDER_SINGLES_NAME,
     type: "private",
     requiresBuilder: true,
@@ -599,22 +697,32 @@ export const routeConfig: Record<string, RouteConfig> = {
   // /admin/builder/field-groups/*. Field groups have no content surface.
   // ============================================================
   [ROUTES.BUILDER_FIELD_GROUPS]: {
-    component: FieldGroupsPage,
+    component: asksSchemaChange(FieldGroupsPage),
     screenName: BUILDER_FIELD_GROUPS_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("collections"),
   },
   [ROUTES.BUILDER_FIELD_GROUPS_NEW]: {
-    component: FieldGroupBuilderPage,
+    component: asksSchemaChange(FieldGroupBuilderPage),
     screenName: BUILDER_FIELD_GROUPS_NAME,
     type: "private",
     requiresBuilder: true,
     section: builderSection("collections"),
   },
   [ROUTES.BUILDER_FIELD_GROUPS_EDIT]: {
-    component: FieldGroupBuilderEditPage,
+    component: asksSchemaChange(FieldGroupBuilderEditPage),
     screenName: BUILDER_FIELD_GROUPS_NAME,
+    type: "private",
+    requiresBuilder: true,
+    section: builderSection("collections"),
+  },
+  // The schema journal's page, linked at the end of the Builders panel. Only
+  // where the builder runs; its page opens for super admins alone, as the
+  // journal's read answers only them.
+  [ROUTES.BUILDER_SCHEMA_CHANGES]: {
+    component: asksSchemaChange(SchemaChangesPage),
+    screenName: "Schema changes",
     type: "private",
     requiresBuilder: true,
     section: builderSection("collections"),
@@ -806,6 +914,50 @@ export const routeConfig: Record<string, RouteConfig> = {
     requiredPermission: "manage-background-jobs",
     section: overridableBy("settings"),
   },
+  // The Activity log is read with its own permission, the one its read
+  // routes ask; anyone else gets the same refusal as any missing permission.
+  [ROUTES.SETTINGS_ACTIVITY_LOG]: {
+    component: ActivityLogPage,
+    screenName: settingsScreen(ROUTES.SETTINGS_ACTIVITY_LOG),
+    type: "private",
+    requiredPermission: "read-activity-log",
+    section: overridableBy("settings"),
+  },
+  // Workflows are read by whoever may read settings or change them, as the
+  // server's workflow routes are; what each reader may change is decided on
+  // the page, control by control.
+  [ROUTES.SETTINGS_WORKFLOWS]: {
+    component: WorkflowsPage,
+    screenName: settingsScreen(ROUTES.SETTINGS_WORKFLOWS),
+    type: "private",
+    requiredPermission: [...WORKFLOW_SETTINGS_READ],
+    section: overridableBy("settings"),
+  },
+  [ROUTES.SETTINGS_WORKFLOW_DETAIL]: {
+    component: WorkflowDetailPage,
+    screenName: settingsScreen(ROUTES.SETTINGS_WORKFLOWS),
+    type: "private",
+    requiredPermission: [...WORKFLOW_SETTINGS_READ],
+    section: overridableBy("settings"),
+  },
+  // Read by whoever may read settings, as its route is; what each reader may
+  // change is decided on the page.
+  [ROUTES.SETTINGS_ENVIRONMENTS]: {
+    component: EnvironmentsPage,
+    screenName: settingsScreen(ROUTES.SETTINGS_ENVIRONMENTS),
+    type: "private",
+    requiredPermission: READ_SETTINGS,
+    section: overridableBy("settings"),
+  },
+  // Read by whoever may read settings, as the languages route is; changing
+  // them is decided on the page.
+  [ROUTES.SETTINGS_LANGUAGES]: {
+    component: LanguagesPage,
+    screenName: settingsScreen(ROUTES.SETTINGS_LANGUAGES),
+    type: "private",
+    requiredPermission: READ_SETTINGS,
+    section: overridableBy("settings"),
+  },
   [ROUTES.SETTINGS_WEBHOOKS]: {
     component: WebhooksPage,
     screenName: settingsScreen(ROUTES.SETTINGS_WEBHOOKS),
@@ -884,28 +1036,60 @@ export const routeConfig: Record<string, RouteConfig> = {
     section: "plugins",
   },
 
+  // Custom user fields change the database's schema, so their pages are the
+  // builder's, under Builders: never offered in production, nor where
+  // `showBuilder` is false.
   [ROUTES.USERS_FIELDS]: {
     component: UserFieldsPage,
     screenName: USER_FIELDS_NAME,
     type: "private",
+    requiresBuilder: true,
     requiredPermission: READ_SETTINGS,
-    section: overridableBy("settings"),
+    section: builderSection("settings"),
   },
+  // The pages a field was once created and edited on, and where the user
+  // fields pages were under Users: each sends its visitor on to the page,
+  // where fields are added and edited in place. Builder routes like it, so
+  // where the Builder is not offered they leave as any Builder address does.
   [ROUTES.USERS_FIELDS_CREATE]: {
-    component: CreateUserFieldPage,
+    component: UserFieldsRedirect,
     screenName: USER_FIELDS_NAME,
     type: "private",
-    requiredPermission: CREATE_SETTINGS,
-    section: overridableBy("settings"),
-  },
-  // Opened on read, since the page first loads what it shows and that read
-  // asks `read-settings`; the form is read-only without `update-settings`.
-  [ROUTES.USERS_FIELDS_EDIT]: {
-    component: EditUserFieldPage,
-    screenName: USER_FIELDS_NAME,
-    type: "private",
+    requiresBuilder: true,
     requiredPermission: READ_SETTINGS,
-    section: overridableBy("settings"),
+    section: builderSection("settings"),
+  },
+  [ROUTES.USERS_FIELDS_EDIT]: {
+    component: UserFieldsRedirect,
+    screenName: USER_FIELDS_NAME,
+    type: "private",
+    requiresBuilder: true,
+    requiredPermission: READ_SETTINGS,
+    section: builderSection("settings"),
+  },
+  [ROUTES.USERS_FIELDS_LEGACY]: {
+    component: UserFieldsRedirect,
+    screenName: USER_FIELDS_NAME,
+    type: "private",
+    requiresBuilder: true,
+    requiredPermission: READ_SETTINGS,
+    section: builderSection("settings"),
+  },
+  [ROUTES.USERS_FIELDS_CREATE_LEGACY]: {
+    component: UserFieldsRedirect,
+    screenName: USER_FIELDS_NAME,
+    type: "private",
+    requiresBuilder: true,
+    requiredPermission: READ_SETTINGS,
+    section: builderSection("settings"),
+  },
+  [ROUTES.USERS_FIELDS_EDIT_LEGACY]: {
+    component: UserFieldsRedirect,
+    screenName: USER_FIELDS_NAME,
+    type: "private",
+    requiresBuilder: true,
+    requiredPermission: READ_SETTINGS,
+    section: builderSection("settings"),
   },
 };
 

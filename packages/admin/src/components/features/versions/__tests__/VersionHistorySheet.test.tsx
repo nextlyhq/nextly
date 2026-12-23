@@ -83,6 +83,26 @@ import {
 } from "../document-history-context";
 import { VersionHistorySheet } from "../VersionHistorySheet";
 
+// The grants the reader holds, set per case: none by default. Only the grant
+// check is the case's; the rest of the reader's access is the real hook's.
+const reader = vi.hoisted(() => ({ held: [] as string[] }));
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const actual =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...actual,
+    useCurrentUserPermissions: () => ({
+      ...actual.useCurrentUserPermissions(),
+      hasPermission: (slug: string) => reader.held.includes(slug),
+    }),
+  };
+});
+beforeEach(() => {
+  reader.held = [];
+});
+
 const scope = { kind: "collection" as const, slug: "posts", entryId: "e1" };
 const fields = [
   { name: "title", type: "text", label: "Title" },
@@ -248,6 +268,34 @@ describe("VersionHistorySheet", () => {
     eventsMock.mockReturnValue(eventState());
     restoreMock.mockReturnValue({ mutate: mutateMock, isPending: false });
     setLabelMock.mockReturnValue({ mutate: vi.fn(), isPending: false });
+  });
+
+  it("offers a holder of “View activity log” this entry in the log, and a Single's for a Single", () => {
+    reader.held = ["read-activity-log"];
+    const { unmount } = renderSheet();
+    expect(
+      screen
+        .getByRole("link", { name: "See this entry in the Activity log" })
+        .getAttribute("href")
+    ).toBe("/admin/settings/activity-log?target=entry%3Aposts%3Ae1");
+    unmount();
+    renderSheet({
+      scope: { kind: "single", slug: "homepage", documentId: "d1" },
+    });
+    expect(
+      screen
+        .getByRole("link", { name: "See this Single in the Activity log" })
+        .getAttribute("href")
+    ).toBe("/admin/settings/activity-log?target=single%3Ahomepage");
+  });
+
+  it("offers no way into the log to a reader without the grant", () => {
+    renderSheet();
+    // The panel is drawn, so the link's absence is the gate.
+    expect(
+      screen.getByRole("heading", { name: "History" })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Activity log/ })).toBeNull();
   });
 
   it("lists the versions it received", () => {
@@ -899,9 +947,7 @@ describe("VersionHistorySheet", () => {
     act(() => published()!.request());
 
     expect(apply).not.toHaveBeenCalled();
-    expect(
-      await screen.findByText(/Restore from version 3/)
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/^Restore from /)).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /Title/ })).toBeChecked();
   });
 
@@ -923,16 +969,154 @@ describe("VersionHistorySheet", () => {
 
     renderPublishing({ canRestore: true }, editor);
 
-    expect(
-      await screen.findByText(/Restore from version 3/)
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/^Restore from /)).toBeInTheDocument();
     // Asked once: the address no longer says to restore.
     expect(window.location.search).not.toContain("restore=");
     expect(apply).not.toHaveBeenCalled();
     window.history.pushState({}, "", "/");
   });
 
+  it("chooses the one field the comparison page asked for by name, and lists the rest", async () => {
+    window.history.pushState(
+      {},
+      "",
+      "/admin/collections/posts/e1?history=1&version=3&restore=views"
+    );
+    useVersionsMock.mockReturnValue(
+      listState({
+        data: { pages: [{ items: [version(3)], meta: { hasNext: false } }] },
+      })
+    );
+    useVersionMock.mockReturnValue(
+      detailState({ data: { snapshot: { title: "Then", views: 1 } } })
+    );
+    const { editor } = fakeEditor();
+    editor.fields = [
+      { name: "title", type: "text", label: "Title" } as FieldConfig,
+      { name: "views", type: "number", label: "Views" } as FieldConfig,
+    ];
+    editor.currentValues = () => ({ title: "Now", views: 2 });
+
+    renderPublishing({ canRestore: true }, editor);
+
+    expect(
+      await screen.findByRole("checkbox", { name: /Views/ })
+    ).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Title/ })).not.toBeChecked();
+    expect(window.location.search).not.toContain("restore=");
+    window.history.pushState({}, "", "/");
+  });
+
+  /** The English editor of a translated document: Title translated, Price shared. */
+  function englishEditor() {
+    const made = fakeEditor();
+    made.editor.fields = [
+      { name: "title", type: "text", label: "Title" } as FieldConfig,
+      { name: "price", type: "number", label: "Price" } as FieldConfig,
+    ];
+    made.editor.currentValues = () => ({ title: "Now", price: 9 });
+    made.editor.translatable = new Set(["title"]);
+    made.editor.language = "English";
+    made.editor.locale = "en";
+    return made;
+  }
+
+  /** A Spanish version 3, as a translation page's "Restore in the document" names it. */
+  function spanishVersion(restore: string) {
+    window.history.pushState(
+      {},
+      "",
+      `/admin/collections/posts/e1?history=1&version=3&restore=${restore}`
+    );
+    useVersionsMock.mockReturnValue(
+      listState({
+        data: {
+          pages: [
+            {
+              items: [{ ...version(3), locale: "es" }],
+              meta: { hasNext: false },
+            },
+          ],
+        },
+      })
+    );
+    useVersionMock.mockReturnValue(
+      detailState({
+        data: { locale: "es", snapshot: { title: "Entonces", price: 5 } },
+      })
+    );
+  }
+
+  it("opens the restore list for a shared field another language's version is handed over for", async () => {
+    spanishVersion("price");
+    const { editor, apply } = englishEditor();
+
+    renderPublishing({ canRestore: true }, editor);
+
+    // Only the field asked for is chosen; the Spanish title stays with Spanish.
+    expect(
+      await screen.findByRole("checkbox", { name: /Price/ })
+    ).toBeChecked();
+    const title = screen.getByRole("checkbox", { name: /Title/ });
+    expect(title).not.toBeChecked();
+    expect(title).toBeDisabled();
+    expect(
+      screen.getByText("Restored on its language's translation page")
+    ).toBeInTheDocument();
+    expect(window.location.search).not.toContain("restore=");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: /Restore 1 field/ })
+    );
+    expect(apply).toHaveBeenCalledWith(
+      { price: 5 },
+      3,
+      expect.any(Function),
+      expect.any(String)
+    );
+    window.history.pushState({}, "", "/");
+  });
+
+  it("still offers Restore… for a handed-over version after its list is cancelled", async () => {
+    spanishVersion("price");
+    const { editor } = englishEditor();
+
+    const { published } = renderPublishing({ canRestore: true }, editor);
+    expect(
+      await screen.findByRole("checkbox", { name: /Price/ })
+    ).toBeChecked();
+    await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() =>
+      expect(screen.queryByText(/^Restore from /)).toBeNull()
+    );
+
+    // The document's "Restore…" stays, and asks again for the same field.
+    expect(published()?.canRestore).toBe(true);
+    act(() => published()!.request());
+    expect(
+      await screen.findByRole("checkbox", { name: /Price/ })
+    ).toBeChecked();
+    expect(screen.getByRole("checkbox", { name: /Title/ })).not.toBeChecked();
+    window.history.pushState({}, "", "/");
+  });
+
+  it("drops a hand-off for a translated field of another language's version", async () => {
+    spanishVersion("title");
+    const { editor } = englishEditor();
+
+    renderPublishing({ canRestore: true }, editor);
+
+    await waitFor(() =>
+      expect(window.location.search).not.toContain("restore=")
+    );
+    expect(screen.queryByText(/^Restore from /)).toBeNull();
+    window.history.pushState({}, "", "/");
+  });
+
   it("puts the chosen values into the editor, never writing, and offers Undo", async () => {
+    // Over the document, as a page: the panel steps away and the notice is a
+    // toast.
+    answerMediaQueries(false);
     useVersionsMock.mockReturnValue(
       listState({
         data: { pages: [{ items: [version(3)], meta: { hasNext: false } }] },
@@ -952,10 +1136,12 @@ describe("VersionHistorySheet", () => {
     );
 
     // With each field's type, which the restore compares the field by.
+    // And the version's name for the field's mark: its time, as it has none.
     expect(apply).toHaveBeenCalledWith(
       { title: "Then" },
       3,
-      expect.any(Function)
+      expect.any(Function),
+      expect.stringMatching(/\d:\d\d/)
     );
     // Nothing goes to the server: the person's save is the only write.
     expect(mutateMock).not.toHaveBeenCalled();
@@ -970,6 +1156,119 @@ describe("VersionHistorySheet", () => {
     };
     options.action.onClick();
     expect(undo).toHaveBeenCalled();
+  });
+
+  it("stays open beside the document after a restore, with its notice and Undo at its foot", async () => {
+    answerMediaQueries(true);
+    useVersionsMock.mockReturnValue(
+      listState({
+        data: {
+          pages: [
+            {
+              items: [{ ...version(3), label: "Launch copy" }],
+              meta: { hasNext: false },
+            },
+          ],
+        },
+      })
+    );
+    useVersionMock.mockReturnValue(
+      detailState({ data: { snapshot: { title: "Then", excerpt: "Then" } } })
+    );
+    const { editor, apply, undo } = fakeEditor();
+    editor.fields = [
+      { name: "title", type: "text", label: "Title" } as FieldConfig,
+      { name: "excerpt", type: "text", label: "Excerpt" } as FieldConfig,
+    ];
+    editor.currentValues = () => ({ title: "Now", excerpt: "Now" });
+    const onOpenChange = vi.fn();
+
+    const { published } = renderPublishing(
+      { canRestore: true, onOpenChange },
+      editor
+    );
+    await userEvent.click(screen.getByRole("button", { name: /Version 3/ }));
+    await waitFor(() => expect(published()).toBeDefined());
+    act(() => published()!.request());
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Restore 2 fields/ })
+    );
+
+    expect(apply).toHaveBeenCalledWith(
+      { title: "Then", excerpt: "Then" },
+      3,
+      expect.any(Function),
+      "“Launch copy”"
+    );
+    // The panel is not closed: it is back on the list, beside the document.
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+    expect(screen.getByRole("heading", { name: "History" })).toBeVisible();
+    // The notice is at the panel's foot, in a live region, and is no toast.
+    const foot = document.querySelector<HTMLElement>("[data-restore-notice]");
+    expect(foot).not.toBeNull();
+    expect(foot!.closest("[data-history-panel]")).not.toBeNull();
+    expect(foot).toHaveAttribute("aria-live", "polite");
+    expect(foot).toHaveTextContent(
+      "2 fields restored from “Launch copy”. Not saved yet."
+    );
+    expect(toastSuccessMock).not.toHaveBeenCalled();
+
+    await userEvent.click(within(foot!).getByRole("button", { name: "Undo" }));
+
+    expect(undo).toHaveBeenCalledTimes(1);
+    expect(foot).toHaveTextContent(
+      "Restore undone. Your earlier values are back."
+    );
+    expect(within(foot!).queryByRole("button", { name: "Undo" })).toBeNull();
+    // Focus stays in the notice, its Undo gone.
+    await waitFor(() =>
+      expect(
+        within(foot!).getByRole("button", { name: "Dismiss" })
+      ).toHaveFocus()
+    );
+  });
+
+  it("takes the restore's notice away once its fields are saved", async () => {
+    answerMediaQueries(true);
+    useVersionsMock.mockReturnValue(
+      listState({
+        data: { pages: [{ items: [version(3)], meta: { hasNext: false } }] },
+      })
+    );
+    useVersionMock.mockReturnValue(
+      detailState({ data: { snapshot: { title: "Then" } } })
+    );
+    const { editor } = fakeEditor();
+    // What is restored, as the editor's restore tells it.
+    const listeners = new Set<() => void>();
+    let marked = true;
+    editor.restore = {
+      ...editor.restore,
+      markOf: () => (marked ? "a time" : undefined),
+      subscribe: listener => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    };
+
+    const { published } = renderPublishing({ canRestore: true }, editor);
+    await userEvent.click(screen.getByRole("button", { name: /Version 3/ }));
+    await waitFor(() => expect(published()).toBeDefined());
+    act(() => published()!.request());
+    await userEvent.click(
+      await screen.findByRole("button", { name: /Restore 1 field/ })
+    );
+    const foot = document.querySelector<HTMLElement>("[data-restore-notice]");
+    expect(foot).toHaveTextContent(/^1 field restored from .*Not saved yet\./);
+
+    // The document is saved.
+    act(() => {
+      marked = false;
+      for (const listener of listeners) listener();
+    });
+
+    expect(foot).toBeEmptyDOMElement();
+    expect(foot).toHaveAttribute("aria-live", "polite");
   });
 
   it("does not query while closed", () => {

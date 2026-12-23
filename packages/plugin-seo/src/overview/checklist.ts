@@ -16,12 +16,20 @@
  *   field group other than the plugin's own with a value one of its fields
  *   maps to, or where an import has been applied; done once one has;
  * - `searchConsole`: Search Console is connected to the site's property,
- *   with no failure since.
+ *   with no failure since;
+ * - `proxy`: the site's Proxy has handled a request within the week, as its
+ *   own note says: redirects, plain-text copies and the staging guard are
+ *   answered from it;
+ * - `codePages`: listed only where the build has routes with a variable
+ *   part, whose addresses only the build names; done where the running
+ *   site can list them: the build being served recorded its pages, or its
+ *   prerender manifest is read.
  *
  * @module overview/checklist
  */
 import {
   NextlyError,
+  pluginSetupProgress,
   respondAction,
   respondDoc,
   type PluginContext,
@@ -31,6 +39,7 @@ import {
 import { z } from "nextly/zod";
 
 import { productionAddressesOf } from "../canonical";
+import type { CodeListing } from "../code-pages/code-listing";
 import {
   readConnections,
   writeConnections,
@@ -44,11 +53,13 @@ import {
   type ImportSetup,
 } from "../import/plan";
 import { MANAGE_SEO_PERMISSION, siteWide } from "../permissions";
+import { readProxyStatus } from "../redirects/proxy-seen";
 import type { SiteRules } from "../resolver/page-levels";
 import type { BrandFacts } from "../settings/rules";
 
 import {
   CHECKLIST_ROUTE_PATH,
+  SETUP_PROGRESS_ROUTE_PATH,
   type ChecklistBody,
   type ChecklistItemState,
 } from "./contract";
@@ -63,12 +74,20 @@ export interface ChecklistFacts {
   types: readonly string[];
   /** Whether Search Console is connected. */
   searchConsole: boolean;
+  /** Whether the site's Proxy runs, as its last note says. */
+  proxy: boolean;
   /**
    * Old SEO values to bring in: `none` where the site holds none, `waiting`
    * where it does and nothing has been imported, `imported` once an import
    * was applied.
    */
   imports: "none" | "waiting" | "imported";
+  /**
+   * The site's pages built in code, where its build has routes with a
+   * variable part: whether the running site can list their addresses, and
+   * how many pages built in code it lists.
+   */
+  codePages?: { listed: boolean; pages: number };
 }
 
 /** Text with something in it. */
@@ -98,6 +117,14 @@ export function checklistItems(facts: ChecklistFacts): ChecklistItemState[] {
     items.push({ id: "import", done: facts.imports === "imported" });
   }
   items.push({ id: "searchConsole", done: facts.searchConsole });
+  items.push({ id: "proxy", done: facts.proxy });
+  if (facts.codePages !== undefined) {
+    items.push({
+      id: "codePages",
+      done: facts.codePages.listed,
+      pages: facts.codePages.pages,
+    });
+  }
   return items;
 }
 
@@ -139,6 +166,22 @@ export interface ChecklistSetup {
   readSetupWaiting: (ctx: PluginContext) => Promise<boolean>;
   /** What the import reads the site's field groups with. */
   importSetup: ImportSetup;
+  /** Every page built in code the running site has, and how it knows. */
+  codeListing?: (ctx: PluginContext) => Promise<CodeListing>;
+}
+
+/** How the site's pages built in code stand, where its build has routes with a variable part. */
+async function codePagesOf(
+  ctx: PluginContext,
+  setup: ChecklistSetup
+): Promise<ChecklistFacts["codePages"]> {
+  const listing = await setup.codeListing?.(ctx);
+  if (listing === undefined || listing.dynamic.length === 0) return undefined;
+  return {
+    listed:
+      listing.unreadable === undefined || (listing.recorded?.pages ?? 0) > 0,
+    pages: listing.routes.length,
+  };
 }
 
 /** Whether old values wait to be imported, as the person asking may read the pages. */
@@ -169,11 +212,13 @@ async function readChecklist(
   ctx: PluginRouteContext,
   setup: ChecklistSetup
 ): Promise<ChecklistBody> {
-  const [rules, brand, stored, waiting] = await Promise.all([
+  const [rules, brand, stored, waiting, codePages, proxy] = await Promise.all([
     setup.readRules(ctx, undefined),
     setup.readBrand(ctx),
     readConnections(ctx),
     setup.readSetupWaiting(ctx),
+    codePagesOf(ctx, setup),
+    readProxyStatus(ctx),
   ]);
   return {
     setupWaiting: waiting,
@@ -184,7 +229,9 @@ async function readChecklist(
       brand,
       types: setup.types,
       searchConsole: searchConsoleConnected(stored),
+      proxy: proxy.state === "running",
       imports: await importsOf(ctx, setup, stored.importedAt),
+      ...(codePages === undefined ? {} : { codePages }),
     }),
   };
 }
@@ -205,7 +252,11 @@ async function visibilityOf(req: Request): Promise<boolean> {
 
 /**
  * The checklist's routes: one reads it, one hides or shows it for everyone
- * who opens the Overview. Both are site-wide SEO's, as the Overview is.
+ * who opens the Overview, and one reports how far along it is, which the
+ * Plugins screen reads for "Finish setup". All are site-wide SEO's, as the
+ * Overview is. The progress counts the same items the Overview lists, read
+ * the same way, and is reported whether or not someone hid the checklist:
+ * hiding it hides the list, it does not finish the setup.
  */
 export function checklistRoutes(setup: ChecklistSetup): PluginRoute[] {
   const routes: PluginRoute[] = [
@@ -215,6 +266,16 @@ export function checklistRoutes(setup: ChecklistSetup): PluginRoute[] {
       noStore: true,
       requiredPermission: MANAGE_SEO_PERMISSION,
       handler: async (_req, ctx) => respondDoc(await readChecklist(ctx, setup)),
+    },
+    {
+      method: "GET",
+      path: SETUP_PROGRESS_ROUTE_PATH,
+      noStore: true,
+      requiredPermission: MANAGE_SEO_PERMISSION,
+      handler: async (_req, ctx) =>
+        respondDoc(
+          pluginSetupProgress((await readChecklist(ctx, setup)).items)
+        ),
     },
     {
       method: "POST",

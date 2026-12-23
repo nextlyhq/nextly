@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { SideOrientation } from "../side-orientation";
+import type { SideOrientation } from "../styles/side-orientation";
 import type { SpacingBox, SpacingSide } from "./spacing-bands";
 import {
   logicalSideFor,
@@ -13,8 +13,8 @@ import {
   spacingStart,
   spacingValue,
 } from "./spacing-drag";
-import { measurementOf } from "../style-numeric";
-import type { LogicalSide } from "../style-sides";
+import { measurementOf } from "../styles/style-numeric";
+import type { LogicalSide } from "../styles/style-sides";
 
 const SIDES: readonly SpacingSide[] = ["top", "right", "bottom", "left"];
 
@@ -336,7 +336,11 @@ describe("spacingStart", () => {
   it("refuses a side that is set to a token", () => {
     const result = spacingStart({ $token: "space-4" }, 16);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.reason).toMatch(/token/i);
+    if (!result.ok) {
+      expect(result.reason).toBe(
+        "This side uses a variable. Change it in the Style tab."
+      );
+    }
   });
 
   it("refuses auto, which is how a block is centred", () => {

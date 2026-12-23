@@ -36,9 +36,10 @@
 
 import { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import {
-  SERVERLESS_POOL_DEFAULTS,
-  isVercelFunction,
+  type PoolDefaults,
+  currentPoolRuntime,
   loadVercelPoolAttacher,
+  poolDefaultsFor,
 } from "@nextlyhq/adapter-drizzle/serverless";
 // F17: connect-time DB version check shared across all adapters.
 import {
@@ -47,6 +48,7 @@ import {
   type MySqlAdapterConfig,
   type ConnectionInspection,
   type DatabaseCapabilities,
+  type ExactCollation,
   type PoolStats,
   type TransactionContext,
   type TransactionOptions,
@@ -69,6 +71,7 @@ import {
   type AdapterLogger,
   type PoolConfig,
   type SslConfig,
+  type TransactionBounds,
 } from "@nextlyhq/adapter-drizzle/types";
 import {
   acceptsForShare,
@@ -95,6 +98,7 @@ import type {
   ResultSetHeader,
 } from "mysql2/promise";
 
+import { probeExactCollation } from "./exact-collation";
 import { sweepIdleConnections, type SweepablePool } from "./idle-sweep";
 import { boundPoolWait, type QueueingPool } from "./pool-wait";
 import { vercelPoolView } from "./vercel-pool";
@@ -308,16 +312,20 @@ const DEFAULT_POOL_CONFIG = {
  *
  * An optional peer: an app outside Vercel never installs it, so the import is
  * dynamic and its failure is a warning (`loadVercelPoolAttacher`), never a
- * module that fails to load. The adapter is a server external package
- * (`withNextly`'s `serverExternalPackages`), so Node resolves this at run time;
- * the comments keep a bundler that bundles the adapter anyway from requiring
- * the package at build time. The `db-connections` subpath loads the attaching
+ * module that fails to load. The `db-connections` subpath loads the attaching
  * alone, not the package's other helpers.
+ *
+ * The specifier is a plain literal, with no `webpackIgnore` or
+ * `turbopackIgnore`, because the build's file trace has to see it. The adapter
+ * is a server external package, so a deployed function holds only the files
+ * the build traced from it. Turbopack, the default `next build` bundler since
+ * Next.js 16, honours `turbopackIgnore` when it traces an external too, so the
+ * package was left out of every function and the pool was never attached on
+ * Vercel. Where the app has not installed the package, the trace has nothing to
+ * add, the build passes, and the import fails at run time into the warning.
  */
 function loadVercelDbConnections(): Promise<unknown> {
-  return import(
-    /* webpackIgnore: true */ /* turbopackIgnore: true */ "@vercel/functions/db-connections"
-  );
+  return import("@vercel/functions/db-connections");
 }
 
 /**
@@ -399,7 +407,7 @@ function errnoOf(error: unknown): number | undefined {
  * - No native ILIKE (uses LOWER() LIKE workaround)
  * - No native JSONB (uses JSON type)
  * - No array types
- * - Savepoints disabled for safety (MySQL has nested transaction quirks)
+ * - A transaction opened inside another's work joins it flat (its context still takes savepoints)
  *
  * @example
  * ```typescript
@@ -412,6 +420,23 @@ function errnoOf(error: unknown): number | undefined {
  * ```
  */
 export class MySqlAdapter extends DrizzleAdapter {
+  /**
+   * What each open transaction changed on its connection's session, to put
+   * back before the connection returns to the pool: kept by connection, so a
+   * bound sent on the transaction later (`applyBoundsInOpenTransaction`)
+   * records into the same restore its release reads.
+   */
+  private readonly sessionRestores = new WeakMap<
+    PoolConnection,
+    NonNullable<SessionRestore>
+  >();
+
+  /** The connection each transaction context runs on. */
+  private readonly contextConnections = new WeakMap<
+    TransactionContext,
+    PoolConnection
+  >();
+
   // getDrizzle memoization: drizzle v1's constructor builds a relational
   // query builder per table in the relations config (~40 tables), and the
   // service layer resolves an instance on every db access — construct once
@@ -455,6 +480,17 @@ export class MySqlAdapter extends DrizzleAdapter {
   private functionalIndexes: boolean | undefined;
   private enforcesCheckConstraints: boolean | undefined;
   private serverVersion: string | undefined;
+  /** The collation the server compares text exactly by, asked of it at connect. */
+  private exactCollation: ExactCollation | undefined;
+
+  /**
+   * Whether a transaction context sets savepoints, read from the server's
+   * variant at connect. TiDB refuses `SAVEPOINT` before 6.2, and in a
+   * pessimistic transaction unless `tidb_constraint_check_in_place_pessimistic`
+   * is on, so on TiDB the context offers none and its callers run their work
+   * without one. MySQL and the other variants take them.
+   */
+  private takesSavepoints = true;
 
   /**
    * Creates a new MySQL adapter instance.
@@ -531,7 +567,8 @@ export class MySqlAdapter extends DrizzleAdapter {
       // busy past the same bound a new connection gets to open.
       boundPoolWait(
         pool.pool as unknown as QueueingPool,
-        poolConfig.connectTimeout ?? 0
+        poolConfig.connectTimeout ?? 0,
+        this.config.logger
       );
       // Cast to our Pool interface - mysql2's mixin types don't resolve properly
       this.pool = pool as unknown as Pool;
@@ -566,6 +603,15 @@ export class MySqlAdapter extends DrizzleAdapter {
         // and ignores it, and the variants are not spoken for.
         this.enforcesCheckConstraints = enforcesCheckConstraints;
         this.serverVersion = serverVersion;
+        this.takesSavepoints = variant !== "tidb";
+        // Asked of the server rather than read from its version: the
+        // variants name their exact collation differently, and one MariaDB
+        // release gave MySQL's name to a collation that pads trailing spaces.
+        // Never fails the connect; unknown is reported as unset.
+        this.exactCollation = await probeExactCollation(
+          connection,
+          variant
+        ).catch(() => undefined);
         this.connected = true;
 
         if (this.config.logger?.info) {
@@ -786,9 +832,6 @@ export class MySqlAdapter extends DrizzleAdapter {
    * MySQL transactions support isolation levels. Automatic retry is
    * implemented for deadlocks (error 1213) when `retryCount` is specified.
    *
-   * Note: Savepoints are disabled in this adapter for safety due to
-   * MySQL's quirks with nested transactions.
-   *
    * A call made inside another transaction's work therefore joins it flat,
    * on its connection: its statements are the outer's. Its failure cannot be
    * undone alone, so it fails the whole transaction, even when the outer
@@ -919,6 +962,9 @@ export class MySqlAdapter extends DrizzleAdapter {
     const pool = this.ensurePool();
     // A checkout, taken from the pool like `executeQuery`'s queries are.
     this.notePoolAccess();
+    // Read before the checkout, in the calling flow (`withTransactionBounds`):
+    // MySQL keeps its lock-wait bound; it has no idle bound to keep.
+    const bounds = this.transactionBounds();
     const connection = await pool.getConnection();
     // Set when the ROLLBACK failed (`returnTransactionConnection`).
     let rollbackFailed = false;
@@ -926,12 +972,14 @@ export class MySqlAdapter extends DrizzleAdapter {
     // transaction has ended. Filled in as each change lands, so a setup that
     // fails part way still puts back what it had already changed.
     const restore: NonNullable<SessionRestore> = {};
+    this.sessionRestores.set(connection, restore);
     const settled = await this.settleOutermost(
       {
         context: this.createTransactionContext(connection),
         join: this.joinSteps(connection),
         openedAt,
-        begin: () => this.beginTransaction(connection, options, restore),
+        begin: () =>
+          this.beginTransaction(connection, options, restore, bounds),
         commit: async () => {
           await connection.query("COMMIT");
         },
@@ -974,6 +1022,9 @@ export class MySqlAdapter extends DrizzleAdapter {
         commit() {},
         rollback() {},
         dooms: () => true,
+        // No savepoint of its own, so a savepoint the context set inside it
+        // outlives it.
+        flat: true,
       })
     );
   }
@@ -987,7 +1038,9 @@ export class MySqlAdapter extends DrizzleAdapter {
    * - No arrays
    * - No native ILIKE
    * - No RETURNING clause
-   * - Savepoints disabled for safety
+   * - No savepoint for a nested transaction: one opened inside another's work
+   *   joins it flat (`joinSteps`), so `supportsSavepoints` is false. The
+   *   transaction context's own savepoint methods are a separate matter.
    */
   getCapabilities(): DatabaseCapabilities {
     return {
@@ -999,7 +1052,7 @@ export class MySqlAdapter extends DrizzleAdapter {
       supportsFts: true, // MySQL has FULLTEXT indexes
       supportsIlike: false, // No native ILIKE, use LOWER() LIKE
       supportsReturning: false, // No RETURNING clause in MySQL
-      supportsSavepoints: false, // Disabled for safety per approved approach
+      supportsSavepoints: false, // A nested transaction joins flat; no savepoint isolates it
       supportsOnConflict: true, // ON DUPLICATE KEY UPDATE
       maxParamsPerQuery: 65535, // MySQL limit
       maxIdentifierLength: 64, // MySQL limit
@@ -1007,6 +1060,7 @@ export class MySqlAdapter extends DrizzleAdapter {
       functionalIndexes: this.functionalIndexes, // Known once connected
       enforcesCheckConstraints: this.enforcesCheckConstraints, // Known once connected
       serverVersion: this.serverVersion, // Known once connected
+      exactCollation: this.exactCollation, // Known once connected
     };
   }
 
@@ -1113,16 +1167,31 @@ export class MySqlAdapter extends DrizzleAdapter {
     return this.joiningHandle(
       onClient(callbackPool),
       async () => {
+        // Read in the calling flow, before the checkout, as `runAttempt`
+        // reads them: a transaction opened through the handle (a service's,
+        // a repository's, a plugin's raw handle) is held to the same bound.
+        const bounds = this.transactionBounds();
         const connection = await pool.getConnection();
+        // What the bound changed on the session, put back before the
+        // connection returns to the pool, as `runAttempt` does.
+        const restore: NonNullable<SessionRestore> = {};
+        try {
+          await this.setLockWait(connection, bounds?.lockWaitMs, restore);
+        } catch (error) {
+          connection.destroy();
+          throw error;
+        }
+        this.sessionRestores.set(connection, restore);
         return {
           drizzle: onClient(
             (connection as unknown as { connection: CallbackConnection })
               .connection
           ),
           rollback: () => connection.query("ROLLBACK"),
-          release: dirty => {
-            if (dirty) connection.destroy();
-            else connection.release();
+          // Put back, then pooled; closed instead when it cannot be put back
+          // or no ROLLBACK was confirmed (`returnTransactionConnection`).
+          release: async dirty => {
+            await returnTransactionConnection(connection, dirty, restore);
           },
           join: this.joinSteps(connection),
         };
@@ -1181,13 +1250,15 @@ export class MySqlAdapter extends DrizzleAdapter {
   }
 
   /**
-   * The pool defaults where this runs. Inside Vercel functions they are the
-   * serverless ones, a small pool whose idle connections close quickly, since
-   * a suspended instance keeps whatever it holds open; each setting the
-   * config gives still wins on its own.
+   * The pool defaults where this runs (`poolDefaultsFor`, as the PostgreSQL
+   * adapter asks it). Inside Vercel functions they are the serverless ones, a
+   * small pool whose idle connections close quickly, since a suspended
+   * instance keeps whatever it holds open; inside `next build` the wait for a
+   * connection is a build's, since a build prerenders many pages at once on
+   * that pool. Each setting the config gives still wins on its own.
    */
-  private poolDefaults(): { min: number; max: number; idleTimeoutMs: number } {
-    return isVercelFunction() ? SERVERLESS_POOL_DEFAULTS : DEFAULT_POOL_CONFIG;
+  private poolDefaults(): PoolDefaults {
+    return poolDefaultsFor(DEFAULT_POOL_CONFIG, currentPoolRuntime());
   }
 
   /** Which idle connections the pool built from `poolConfig` closes, and when. */
@@ -1209,9 +1280,12 @@ export class MySqlAdapter extends DrizzleAdapter {
   private buildConnectionConfig(): ConnectionOptions {
     const config: ConnectionOptions = this.buildAddressConfig();
 
+    // Inside Vercel functions the serverless wait, and inside `next build` a
+    // build's (`poolDefaults`); the queue's bound (`boundPoolWait`) is set
+    // from it too.
     config.connectTimeout =
       this.config.pool?.connectionTimeoutMs ??
-      DEFAULT_POOL_CONFIG.connectionTimeoutMs;
+      this.poolDefaults().connectionTimeoutMs;
 
     // SSL configuration
     if (this.config.ssl) {
@@ -1277,7 +1351,8 @@ export class MySqlAdapter extends DrizzleAdapter {
   private async beginTransaction(
     connection: PoolConnection,
     options: TransactionOptions | undefined,
-    changed: NonNullable<SessionRestore>
+    changed: NonNullable<SessionRestore>,
+    bounds?: TransactionBounds
   ): Promise<void> {
     // Set isolation level if specified (must be done before BEGIN)
     if (options?.isolationLevel) {
@@ -1301,25 +1376,76 @@ export class MySqlAdapter extends DrizzleAdapter {
     // Begin the transaction
     await connection.query("START TRANSACTION");
 
-    // Set lock wait timeout if specified
-    if (options?.timeoutMs) {
+    // Set lock wait timeout if specified: the transaction's own, else the
+    // scope's lock-wait bound (`withTransactionBounds`), put back the same way
+    // once the transaction ends, so a pooled connection never keeps it.
+    await this.setLockWait(
+      connection,
+      options?.timeoutMs ?? bounds?.lockWaitMs,
+      changed
+    );
+
+    if (options?.strictSqlMode) {
+      await this.enterStrictMode(connection, changed);
+    }
+  }
+
+  /**
+   * The open transaction's lock wait from now on: the bound named, put back
+   * with the session's own value when the connection is returned; `0`, the
+   * session's own value again at once (MySQL keeps no idle bound).
+   */
+  protected override async applyBoundsInOpenTransaction(
+    context: TransactionContext,
+    bounds: TransactionBounds
+  ): Promise<void> {
+    const connection = this.contextConnections.get(context);
+    if (connection === undefined || bounds.lockWaitMs === undefined) return;
+    let restore = this.sessionRestores.get(connection);
+    if (restore === undefined) {
+      restore = {};
+      this.sessionRestores.set(connection, restore);
+    }
+    if (bounds.lockWaitMs > 0) {
+      await this.setLockWait(connection, bounds.lockWaitMs, restore);
+      return;
+    }
+    // An integer read from the server, never caller input.
+    if (typeof restore.lockWaitTimeout === "number") {
+      await connection.query(
+        `SET SESSION innodb_lock_wait_timeout = ${restore.lockWaitTimeout}`
+      );
+    }
+  }
+
+  /**
+   * Bounds how long a statement on `connection` waits for a lock, in whole
+   * seconds, and records the session's own value in `changed` for
+   * `restoreSession` to put back once the transaction has ended. Nothing for
+   * no bound or 0, which leave the session's own setting; and once a value
+   * is recorded it is never read again, so a later change inside the same
+   * transaction still puts back the session's first.
+   */
+  private async setLockWait(
+    connection: PoolConnection,
+    lockWaitMs: number | undefined,
+    changed: NonNullable<SessionRestore>
+  ): Promise<void> {
+    if (!lockWaitMs) return;
+    if (changed.lockWaitTimeout === undefined) {
       // Read first, so the session's own value can be put back once the
       // transaction has ended (`SessionRestore`).
       const [rows] = await connection.query<RowDataPacket[]>(
         "SELECT @@SESSION.innodb_lock_wait_timeout AS timeout"
       );
       const previous = Number(rows[0]?.timeout);
-      // MySQL uses seconds for lock_wait_timeout
-      const timeoutSeconds = Math.ceil(options.timeoutMs / 1000);
-      await connection.query(
-        `SET SESSION innodb_lock_wait_timeout = ${timeoutSeconds}`
-      );
       changed.lockWaitTimeout = Number.isInteger(previous) ? previous : null;
     }
-
-    if (options?.strictSqlMode) {
-      await this.enterStrictMode(connection, changed);
-    }
+    // MySQL uses seconds for lock_wait_timeout
+    const timeoutSeconds = Math.ceil(lockWaitMs / 1000);
+    await connection.query(
+      `SET SESSION innodb_lock_wait_timeout = ${timeoutSeconds}`
+    );
   }
 
   /**
@@ -1347,10 +1473,6 @@ export class MySqlAdapter extends DrizzleAdapter {
 
   /**
    * Creates a TransactionContext for the given connection.
-   *
-   * @remarks
-   * Note: Savepoint methods are not implemented (set to undefined)
-   * as savepoints are disabled in this adapter per approved approach.
    */
   /**
    * Upsert with the meaning `INSERT … ON CONFLICT (target)` has on PostgreSQL
@@ -1664,7 +1786,7 @@ export class MySqlAdapter extends DrizzleAdapter {
         : drizzle({ client: txConnection })
     );
     const txDb = txHandles.bare;
-    return {
+    const context: TransactionContext = {
       drizzleWithRelations: txHandles.withRelations,
 
       execute: async <T = unknown>(
@@ -1860,11 +1982,22 @@ export class MySqlAdapter extends DrizzleAdapter {
 
       ...this.createTransactionForwarders(txDb),
 
-      // Savepoints disabled per approved approach
-      savepoint: undefined,
-      rollbackToSavepoint: undefined,
-      releaseSavepoint: undefined,
+      // InnoDB's savepoints, on this transaction's connection, so a part of the transaction can be
+      // undone alone (a failed item of a batch, say) and the rest kept, as on PostgreSQL and SQLite.
+      // A transaction opened inside this one's work still joins it flat: see `joinSteps`. Left
+      // undefined on a server that may refuse them (`takesSavepoints`), so a caller runs its work
+      // without one rather than fail on the SAVEPOINT. The effects held for the transaction are
+      // scoped to each savepoint (`contextSavepointMethods`).
+      ...(this.takesSavepoints
+        ? this.contextSavepointMethods(async statement => {
+            await connection.query(statement);
+          })
+        : {}),
     };
+    // So a bound sent on the open transaction later finds its connection
+    // (`applyBoundsInOpenTransaction`).
+    this.contextConnections.set(context, connection);
+    return context;
   }
 
   /**

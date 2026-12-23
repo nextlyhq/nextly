@@ -6,15 +6,17 @@
  *
  * - The shipped total — every chunk a browser can load from an entry an
  *   application or a plugin imports, test-only entries left out — stays at
- *   most 1,300 KB gzipped.
+ *   most 1,480 KB gzipped.
  * - The shell every route shares (the first screen's set) stays at most
- *   155 KB gzipped.
+ *   160 KB gzipped.
  * - Each route's own code — what its direct visit adds to the shell — stays
  *   at most its pinned size plus 10% (at least 2 KB). The pins live in
  *   `route-budgets.json`, measured when they were last set; a route with no
  *   pin fails, so a new route is measured and pinned when it is added.
  * - No module `KEPT_OUT_OF_SHELL` names reaches the shell, read from the
  *   record of each chunk's modules the build writes beside them.
+ * - No module `KEPT_TO_ROUTES` names is in the own code of a route other
+ *   than those it lists, read from the same record.
  *
  * Holding the shell and each route's own code apart, rather than each direct
  * visit whole, keeps the spec's bound (shell plus route within its measured
@@ -48,14 +50,55 @@ export const BUDGETS = {
   // `./testing` entry, and comment annotations an application's minifier
   // strips. Gzip tracks what is transferred. What a visitor's first load
   // downloads is the consumer check's report (`check-consumer-bundle.mjs`).
-  totalGzipKB: 1300,
+  // Measured again at 1,409.9 KB on 2026-11-22, the growth of the features
+  // since (the review workflow, version diffs, the entity dialog of the schema
+  // builder, the written email editor, loaded only when a written email is
+  // opened), so 1,430 by the same rule.
+  // Measured again at 1,439.2 KB on 2026-11-25, 14.1 KB above the 1,425.1 KB of commit 41deb71cb9:
+  // about 4.2 KB of that is changing a field's type in the schema builder, about 9.9 KB the features
+  // merged since (sums of each one's chunks, not a build without the other). The 1,450 set here is not
+  // the 1% rule, which would give 1,460: the rule's margin is short by 3.6 KB.
+  // Measured again at 1,460.9 KB in CI (1,461.5 KB locally) on 2026-12-04, 21.7 KB above
+  // 2026-11-25. Modules first added since then ship 52 KB minified, about 18 KB gzipped at the
+  // bundle's own ratio: the user fields page on the shared field list and drawer (13.8 KB
+  // minified), the Inbox (7.2), the Builders panel listing every entity (6.4), the command palette
+  // (4.4), changing one's own password (4.3), the Builder's field rows (3.1) and smaller ones. The
+  // rest is growth of modules already shipped. 1,480 is the 1% rule.
+  // Measured again at 1,564.5 KB on 2026-12-09, 103.6 KB above 2026-12-04, once the routes stopped
+  // loading the form library through the UI barrel. The growth is the features merged since:
+  // translating a document on a page of its own and the translators' queue (the two translation
+  // pages ship 194 KB of their own, most of it the translation editor), the activity log page and
+  // its export, background jobs' retry, cancel and run controls, notification settings, and the
+  // entry editor's review, translation and publish steps (its route's own code is 33 KB larger).
+  // 1,590 is the 1% rule.
+  // Measured again at 1,627.7 KB on 2026-12-14 with Lexical 0.54, against 1,588.2 KB for `dev`
+  // with Lexical 0.47 the same day: the 39.5 KB is Lexical's own growth. Its core alone went from
+  // 55.3 to 74.1 KB gzipped (0.51 generates serialization code and a schema for every built-in
+  // node), and its list, Markdown, table, rich-text, code, link and HTML packages grew with it;
+  // moving the editors to its extension composer and history signals is about 1.6 KB of it. All of
+  // it is in the lazily loaded rich-text routes, whose pins moved with it; the shell is unchanged.
+  // 1,650 is the 1% rule.
+  totalGzipKB: 1650,
   // The shared shell, measured at 140.3 KB gzipped on 2026-11-13 once the
   // root entry exported only what an application mounts (it was 331 KB), the
   // form library and zod's classic API left it, and the packages
   // `@nextlyhq/ui` ships stayed with the application, plus the 10% a route's
   // own code may grow above its pin. Held close to the measurement so the
   // room is not spent without a decision.
-  shellGzipKB: 155,
+  // Measured again at 156.8 KB in CI on 2026-12-04, after the data table, the form library and the
+  // Builders panel had left it. Of the 16.5 KB since 2026-11-13, modules first added since then
+  // are 27 KB minified, about 9 KB gzipped at the shell's own ratio, each drawn by the shell or
+  // reached from the root entry: the Inbox's bell and popover (7.1 KB minified), the command
+  // palette and its search (4.4), entry addresses that open where a collection says (3.8), the
+  // screens' outlines (2.0), the editor's workflow step and the waiting count (3.2), and the
+  // avatar menu's help (1.5). The rest is growth of modules already in it. The 160 set here is
+  // held close to the measurement, as before; the Inbox popover's contents, drawn only once it
+  // opens, are the next code that can leave it.
+  // Measured again at 162.9 KB on 2026-12-09, 6.1 KB above 2026-12-04. Modules first added since
+  // then that the shell draws or reaches: the editor's phone action bar, the address of the
+  // notification settings, the toast clearance hook, translation addresses and the translation
+  // units service; the rest is growth of modules already in it. 165 is held close to it, as before.
+  shellGzipKB: 165,
   // Spec R-3: each route's own code may grow this share above its pin...
   routeHeadroom: 0.1,
   // ...or this many KB, whichever is more, so a route that adds almost
@@ -325,6 +368,17 @@ export const KEPT_OUT_OF_SHELL = [
   "src/components/features/media-library/MediaPickerDialog",
   "src/components/field-ui/",
   "src/components/ui/table/data-table/",
+  // How a past version is paired for comparison, and the versions API it
+  // asks: the history panel and the comparison page load them. The shell
+  // reads only the history panel's address keys (`history-address.ts`),
+  // which import neither.
+  "src/components/features/versions/version-pairing",
+  "src/services/versionApi",
+  // What the held banner says, and its reading of the server's answer: the
+  // banner fetches them once the site is held. The shell keeps only the
+  // question (`useHeldSite.ts`) and the fetch (`HeldBanner.tsx`).
+  "src/components/features/environments/held-words",
+  "src/components/features/environments/held-banner-model",
 ];
 
 /**
@@ -352,15 +406,18 @@ export function readBundleModules(distDir) {
 }
 
 /**
- * The static imports from the shell's entry module to the first of `targets`,
- * through modules the shell holds or modules no chunk holds (a re-exporting
- * module the bundler folded away, such as a package's index), or null when
- * none leads there (a module placed in a shell chunk beside one it is not
- * imported with). Never through a route's module: the shell does not load it.
+ * The shortest static imports from one of the modules `from` names to the
+ * first of `targets`, through modules `passable` accepts, or null when none
+ * leads there (a module placed in a chunk beside one it is not imported
+ * with). The shell starts from its entry module and passes through modules
+ * the shell holds or no chunk holds (a re-exporting module the bundler folded
+ * away, such as a package's index), never a route's: the shell does not load
+ * it. A route starts from every module of its own chunk, since the record
+ * does not say which of them the chunk is entered through.
  */
 function importChain(imports, from, targets, passable) {
-  const cameFrom = new Map([[from, null]]);
-  const queue = [from];
+  const cameFrom = new Map(from.map(start => [start, null]));
+  const queue = [...from];
   while (queue.length > 0) {
     const module = queue.shift();
     if (targets.has(module)) {
@@ -434,7 +491,7 @@ export function shellModuleBreaches(
     if (found.length === 0) continue;
     const chain = importChain(
       record.imports,
-      SHELL_ENTRY_MODULE,
+      [SHELL_ENTRY_MODULE],
       new Set(found),
       module => inShell.has(module) || !chunked.has(module)
     );
@@ -452,6 +509,120 @@ export function shellModuleBreaches(
     });
   }
   return breaches;
+}
+
+/**
+ * What only some routes' own code may hold, by the start of a module's
+ * recorded name, each with the routes (by their stable name, `routeKey`) that
+ * draw it. Any other route holding one reached it through an import made for
+ * something else, so every visit to it downloads the module for nothing; the
+ * route budgets would see that only once the bytes outgrew the headroom.
+ */
+export const KEPT_TO_ROUTES = {
+  // What the System health card reads from its answer, and the held-site
+  // sentences it imports: the dashboard draws the card. The scheduled-work
+  // actions once took their setup guide's address from it, which put both,
+  // about 4.3 KB gzipped, in the own code of every screen that warns about
+  // scheduled work (the editors, Releases, the scheduling dialogs, Background
+  // jobs); the address is `scheduled-work-docs.ts` now.
+  "src/components/features/dashboard/system-health-model": [
+    "page.dashboard.index",
+  ],
+};
+
+/**
+ * A breach for each start of `keptTo` no chunk holds a module under: a start
+ * the build no longer matches would pass every route without having looked.
+ */
+function unmatchedStartBreaches(chunked, keptTo) {
+  return Object.keys(keptTo)
+    .filter(start => ![...chunked].some(module => module.startsWith(start)))
+    .map(start => ({
+      kind: "route-module",
+      name: start,
+      measured: "no module of the build under it",
+      budget:
+        "a module the build holds: if it moved or was renamed, update KEPT_TO_ROUTES",
+    }));
+}
+
+/** Each module of a route's own code, with the first of its chunks holding it. */
+function ownModules(route, record) {
+  const own = new Map();
+  for (const file of route.beyondFirstScreen) {
+    for (const module of record.chunks[file]) {
+      if (!own.has(module)) own.set(module, file);
+    }
+  }
+  return own;
+}
+
+/**
+ * The breach for a route whose own code (`own`) holds a module under `start`,
+ * with the import chain from the route's own chunk that brought it there, or
+ * null when it holds none.
+ */
+function keptModuleBreach({ route, record, chunked, own }, start, owners) {
+  const found = [...own.keys()].filter(module => module.startsWith(start));
+  if (found.length === 0) return null;
+  const chain = importChain(
+    record.imports,
+    record.chunks[route.root] ?? [],
+    new Set(found),
+    module => own.has(module) || !chunked.has(module)
+  );
+  const first = chain === null ? found[0] : chain.at(-1);
+  return {
+    kind: "route-module",
+    name: `route ${routeKey(route.root)}`,
+    measured:
+      `${first} in its own code, in ${own.get(first)}, ` +
+      (chain === null
+        ? "placed there beside a module the route imports"
+        : `imported ${chain.join(" -> ")}`),
+    budget: `only in ${owners.join(", ")}: import what this route needs from a module that does not bring it`,
+  };
+}
+
+/** The breaches of one route: each module `keptTo` keeps to other routes. */
+function routeBreaches(route, record, chunked, keptTo) {
+  const key = routeKey(route.root);
+  if (
+    route.beyondFirstScreen.some(file => !Object.hasOwn(record.chunks, file))
+  ) {
+    return [
+      {
+        kind: "route-module",
+        name: `route ${key}`,
+        measured: "nothing: the build's record of its chunks",
+        budget: `a record of the chunks measured, which ${BUNDLE_MODULES_FILE} is not: it is from another build, so rebuild`,
+      },
+    ];
+  }
+  const at = { route, record, chunked, own: ownModules(route, record) };
+  return Object.entries(keptTo)
+    .filter(([, owners]) => !owners.includes(key))
+    .map(([start, owners]) => keptModuleBreach(at, start, owners))
+    .filter(breach => breach !== null);
+}
+
+/**
+ * A breach for each route whose own code (what it adds to the shell) holds a
+ * module `keptTo` keeps to other routes, naming the import chain that brought
+ * it there; and for each start no chunk holds a module under. A missing
+ * record is the shell guard's breach, so it is not said twice; one not naming
+ * a route's chunk is another build's, and fails here.
+ */
+export function routeModuleBreaches(report, record, keptTo = KEPT_TO_ROUTES) {
+  if (record === null) return [];
+  // Every module some chunk holds, the shell's included.
+  const chunked = new Set(Object.values(record.chunks).flat());
+  return [
+    ...unmatchedStartBreaches(chunked, keptTo),
+    ...report.routes.flatMap(route =>
+      routeBreaches(route, record, chunked, keptTo)
+    ),
+  ];
 }
 
 /**
@@ -482,9 +653,12 @@ async function main() {
     return;
   }
 
+  // The record of each chunk's modules, read once for both module guards.
+  const record = readBundleModules(report.distDir);
   const breaches = [
     ...budgetBreaches(report, readPins()),
-    ...shellModuleBreaches(report, readBundleModules(report.distDir)),
+    ...shellModuleBreaches(report, record),
+    ...routeModuleBreaches(report, record),
   ];
 
   const shipped = shippedTotal(report);

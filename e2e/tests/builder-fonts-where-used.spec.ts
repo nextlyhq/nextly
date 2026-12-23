@@ -1,10 +1,10 @@
 /**
- * Where a font is used, on the Fonts screen over the Design panel, and what
- * follows from it:
+ * Where a font is used, on Settings' Fonts tab the builder's "Manage fonts…"
+ * opens, and what follows from it:
  *
- * - a font's details say it is the Body font, each a link back to its picker;
- * - Remove refuses the Body or Headings font and says to choose another first,
- *   and for a font the site's variables use, lists them with what their text
+ * - the jobs on top and the font's Used cell say it is the Body text font;
+ * - Remove asks first, saying it is the Body text font, and Keep keeps it;
+ *   for a font the site's variables use, it lists them with what their text
  *   falls back to before it removes anything;
  * - a font that finishes adding asks "Use <font> for: Body / Headings / Both
  *   / Not now": each answer is read off the canvas's paragraph and heading,
@@ -15,11 +15,19 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { expect, type Frame, type Locator, type Page } from "@playwright/test";
+import { expect, type Frame, type Page } from "@playwright/test";
 
 import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { CANVAS_FRAME } from "./support/canvas-frame";
+import {
+  askRemove,
+  fontJobs,
+  fontRow,
+  fontUsed,
+  manageFonts,
+  uploadFont,
+} from "./support/fonts-settings";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -120,9 +128,7 @@ async function openBuilder(page: Page): Promise<Frame> {
 }
 
 /** The family the canvas draws the paragraph and the heading in. */
-function canvasFonts(
-  frame: Frame
-): Promise<{ heading: string; text: string }> {
+function canvasFonts(frame: Frame): Promise<{ heading: string; text: string }> {
   return frame.evaluate(texts => {
     const drawn = (text: string): string => {
       const holds = (each: Element) => (each.textContent ?? "").trim() === text;
@@ -133,64 +139,6 @@ function canvasFonts(
     };
     return { heading: drawn(texts.heading), text: drawn(texts.text) };
   }, TEXTS);
-}
-
-/** Design → Type → "Manage fonts…", and the screen it opens. */
-async function manageFonts(page: Page): Promise<Locator> {
-  const panel = page.getByRole("region", { name: "Design panel" });
-  await page.getByRole("navigation", { name: "Editor panels" }).waitFor();
-  if (!(await panel.isVisible())) {
-    await page
-      .getByRole("navigation", { name: "Editor panels" })
-      .getByRole("button", { name: "Design", exact: true })
-      .click();
-  }
-  await panel.getByRole("tab", { name: /^Type/ }).click();
-  await panel.getByRole("button", { name: "Manage fonts…" }).click();
-  const fonts = panel.getByRole("region", { name: "Fonts" });
-  await expect(
-    fonts.getByRole("heading", { name: "On this site" })
-  ).toBeVisible({ timeout: 30_000 });
-  return fonts;
-}
-
-/** Upload the fixture font under `family`, leaving its editor open. */
-async function uploadFont(
-  page: Page,
-  fonts: Locator,
-  family: string
-): Promise<Locator> {
-  await fonts.getByRole("button", { name: "Add a font" }).click();
-  await page.getByRole("menuitem", { name: "Upload a font file" }).click();
-  const editor = page.getByRole("dialog", { name: "Upload a font file" });
-  const chooser = page.waitForEvent("filechooser");
-  await editor.getByRole("button", { name: "Choose file" }).click();
-  await (await chooser).setFiles(FONT_FILE);
-  await editor.getByLabel("Family").fill(family);
-  await editor
-    .getByRole("checkbox", {
-      name: "I have the right to use this font on the web",
-    })
-    .check();
-  await editor.getByRole("button", { name: "Upload" }).click();
-  await expect(editor.getByText("No file chosen")).toBeVisible({
-    timeout: 30_000,
-  });
-  return editor;
-}
-
-/** A family's details beside the screen. */
-async function details(
-  page: Page,
-  fonts: Locator,
-  family: string
-): Promise<Locator> {
-  await fonts
-    .getByRole("button", { name: new RegExp(`^${family},`) })
-    .click();
-  const open = page.getByRole("dialog", { name: family });
-  await expect(open).toBeVisible();
-  return open;
 }
 
 /** Lora as the site's Body font, and a Display variable naming it first. */
@@ -219,7 +167,7 @@ function loraTokens(role: "body" | "none"): unknown {
   };
 }
 
-test("a font's details say it is the Body font, and the link goes back to its picker", async ({
+test("the jobs and the font's Used cell say it is the Body text font", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -228,18 +176,16 @@ test("a font's details say it is the Body font, and the link goes back to its pi
     await seed(page, { tokens: loraTokens("body"), fonts: [LORA] });
     await openBuilder(page);
     const fonts = await manageFonts(page);
-    const open = await details(page, fonts, "Lora");
-    const used = open.getByRole("list", { name: "Where it’s used" });
-    await expect(used.getByRole("button", { name: "Body font" })).toBeVisible();
-    await used.getByRole("button", { name: "Body font" }).click();
-    // Back on Type, with the Body font's picker focused.
-    await expect(page.locator('button[data-font-role="body"]')).toBeFocused();
+    await expect(
+      fontJobs(fonts).getByRole("listitem").filter({ hasText: "Body text" })
+    ).toContainText("Lora");
+    await expect(fontUsed(fonts, "Lora")).toContainText("Body text");
   } finally {
     await seed(page, before);
   }
 });
 
-test("Remove refuses the Body font, and says to choose another first", async ({
+test("Remove asks before removing the Body text font, saying so, and Keep keeps it", async ({
   page,
 }) => {
   test.setTimeout(240_000);
@@ -248,16 +194,12 @@ test("Remove refuses the Body font, and says to choose another first", async ({
     await seed(page, { tokens: loraTokens("body"), fonts: [LORA] });
     await openBuilder(page);
     const fonts = await manageFonts(page);
-    const open = await details(page, fonts, "Lora");
-    await open.getByRole("button", { name: "Remove" }).click();
-    const refused = open.getByRole("group", { name: "Lora can’t be removed" });
-    await expect(refused).toContainText(
-      "Lora is your body font. Choose another body font first."
-    );
-    await expect(open.getByRole("button", { name: "Remove Lora" })).toHaveCount(
-      0
-    );
+    const ask = await askRemove(fonts, "Lora");
+    await expect(ask).toContainText("It’s used for Body text.");
+    await ask.getByRole("button", { name: "Keep" }).click();
+    await expect(ask).toHaveCount(0);
     // Nothing was removed.
+    await expect(fontRow(fonts, "Lora")).toHaveCount(1);
     expect(JSON.stringify((await stored(page)).fonts)).toContain("Lora");
   } finally {
     await seed(page, before);
@@ -273,17 +215,13 @@ test("Remove lists the variables using a font and their fallback, then removes i
     await seed(page, { tokens: loraTokens("none"), fonts: [LORA] });
     await openBuilder(page);
     const fonts = await manageFonts(page);
-    const open = await details(page, fonts, "Lora");
-    await open.getByRole("button", { name: "Remove" }).click();
-    const confirm = open.getByRole("group", { name: "Remove Lora" });
+    const confirm = await askRemove(fonts, "Lora");
     await expect(confirm).toContainText("These variables will fall back:");
     await expect(confirm.getByRole("listitem")).toHaveText([
       "Display falls back to “Georgia, serif”",
     ]);
     await confirm.getByRole("button", { name: "Remove Lora" }).click();
-    await expect(
-      fonts.getByRole("button", { name: /^Lora,/ })
-    ).toHaveCount(0, { timeout: 30_000 });
+    await expect(fontRow(fonts, "Lora")).toHaveCount(0, { timeout: 30_000 });
   } finally {
     await seed(page, before);
   }
@@ -306,7 +244,7 @@ for (const [answer, sets] of [
       const frame = await openBuilder(page);
       const was = await canvasFonts(frame);
       const fonts = await manageFonts(page);
-      const editor = await uploadFont(page, fonts, family);
+      const editor = await uploadFont(page, fonts, family, FONT_FILE);
       const asked = editor.getByRole("group", { name: `Use ${family} for:` });
       await expect(asked).toBeVisible();
       await asked.getByRole("button", { name: answer, exact: true }).click();

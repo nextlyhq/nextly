@@ -23,11 +23,13 @@ import { createProgram } from "../program";
 
 import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
 
-// A run reaches the program's telemetry hook; nothing here is reported.
+// A run reaches the program's telemetry hook; nothing here is reported. The run's defaults read
+// agent detection from the same module; every run here is a person's.
 vi.mock("@nextlyhq/telemetry", () => ({
   init: async () => {},
   capture: () => {},
   shutdown: async () => {},
+  detectAgent: () => ({ run_by: "person" }),
 }));
 
 afterEach(() => {
@@ -51,12 +53,21 @@ const RETIRED: Record<string, string[]> = {
   // The earlier spelling of the backup confirmation `--backup-confirmed`.
   migrate: ["--confirm-backed-up"],
   "migrate:fresh": ["-f, --force", "--yes"],
-  // The first two confirmed the backup for work `nextly migrate` now does,
-  // and the third named another table for the migration records it now
-  // moves; each is still accepted, and no longer does anything.
-  upgrade: ["--confirm-backed-up", "-f, --force", "--target-table-name <name>"],
+  // Each belonged to the database work `nextly migrate` now does: still
+  // accepted, so a run with one ends naming that command, and no longer read.
+  upgrade: [
+    "--confirm-backed-up",
+    "-f, --force",
+    "--target-table-name <name>",
+    "--reconcile-core",
+    "--accept-data-loss [targets]",
+    "--force-unlock",
+  ],
   prune: ["--force"],
   "generate:widget": ["--force"],
+  // Never offered: declared only so a key given as an argument is refused
+  // naming the flag, where an unknown option's refusal would echo `--key=<key>`.
+  "ai setup": ["--key <key>", "--api-key <key>"],
 };
 
 /** The program's options, every one of which every command accepts. */
@@ -139,6 +150,9 @@ describe("the flag vocabulary", () => {
  */
 const WRITES = [
   "add",
+  "ai setup",
+  "api-keys request",
+  "approvals reject",
   "build",
   "db:sync",
   "events abandon",
@@ -148,6 +162,12 @@ const WRITES = [
   "i18n:convert-zoned-dates",
   "i18n:restore",
   "init",
+  "jobs cancel",
+  "jobs resume",
+  "login",
+  "logout",
+  "media make-thumbnails",
+  "media move-uploads",
   "media reindex-usage",
   "migrate",
   "migrate:baseline",
@@ -159,12 +179,20 @@ const WRITES = [
   "plugins add",
   "plugins install",
   "plugins uninstall",
+  "plugins update",
   "prune",
+  "setup token",
   "setup-token",
+  "sites add",
+  "sites remove",
   "telemetry disable",
   "telemetry enable",
   "telemetry reset",
+  "trash empty",
+  "trash restore",
   "upgrade",
+  "users create",
+  "users create-admin",
   "users:create-admin",
   "webhooks:prune",
   "workflow:move-stranded",
@@ -177,17 +205,44 @@ const PREVIEWS = [
   "users:clear-plaintext-passwords",
 ];
 const READS = [
+  // A key test sends each provider and role the smallest request that proves
+  // it and records what it spent; it changes nothing of the site, so a dry
+  // run would be a test that tests nothing.
+  "ai",
+  // Reads core's AI status and the AI settings' summary; sends nothing to a provider.
+  "ai status",
+  "ai test",
+  "api-keys",
+  "approvals",
+  "approvals get",
+  "approvals list",
+  "codemods",
+  "codemods run",
+  "commands",
+  "completion",
   "events",
   "events report",
   "generate:schema",
+  "info",
+  "jobs",
+  "jobs get",
+  "jobs list",
   "media",
   "migrate:check",
   "migrate:status",
   "plugins",
   "plugins info",
   "plugins list",
+  "plugins search",
+  "setup",
+  "sites",
+  "sites list",
   "telemetry",
   "telemetry status",
+  "trash",
+  "trash list",
+  "users",
+  "whoami",
   "workflow:stranded",
 ];
 
@@ -341,7 +396,8 @@ describe("every global option reaches every command", () => {
       const required = [
         ...command.registeredArguments
           .filter(argument => argument.required)
-          .map(() => "x"),
+          // One it accepts, where it names the values it takes.
+          .map(argument => argument.argChoices?.[0] ?? "x"),
         ...command.options.flatMap(option =>
           option.mandatory && option.long !== undefined
             ? [option.long, "x"]

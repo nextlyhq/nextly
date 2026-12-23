@@ -26,6 +26,7 @@ import {
 import {
   ArrowLeft,
   Braces,
+  Code,
   Copy,
   History,
   Loader2,
@@ -55,6 +56,8 @@ export interface WorkbenchMenu {
   onDuplicate?: () => void;
   onReview?: () => void;
   onReset?: () => void;
+  /** Turns a written email into a coded one, which cannot be undone. */
+  onConvert?: () => void;
   onDelete?: () => void;
   /** Why Delete isn't offered, when the email can't be deleted. */
   deleteRefusal?: string;
@@ -147,6 +150,13 @@ function StateLine({
       <Badge variant="outline" className="shrink-0">
         {STATE_LABELS[stateOf(record)]}
       </Badge>
+      {record.format === "written" ? (
+        // Written in blocks: the body below is its blocks, not code.
+        <Badge variant="outline" className="shrink-0 gap-1">
+          <Pencil className="size-3" aria-hidden />
+          Write
+        </Badge>
+      ) : null}
       {isActive ? null : (
         <Badge variant="outline" className="shrink-0">
           Off
@@ -266,10 +276,7 @@ function HeaderActions({
 function DeleteItem({ menu }: { menu: WorkbenchMenu }) {
   if (menu.onDelete) {
     return (
-      <DropdownMenuItem
-        onSelect={menu.onDelete}
-        className="text-destructive focus:text-destructive"
-      >
+      <DropdownMenuItem onSelect={menu.onDelete} variant="destructive">
         <Trash2 className="h-4 w-4" />
         Delete
       </DropdownMenuItem>
@@ -303,6 +310,12 @@ function MoreMenu({ menu, owner }: { menu: WorkbenchMenu; owner: string }) {
       <DropdownMenuItem key="reset" onSelect={menu.onReset}>
         <RotateCcw className="h-4 w-4" />
         Reset to {owner}&apos;s version
+      </DropdownMenuItem>
+    ),
+    menu.onConvert && (
+      <DropdownMenuItem key="convert" onSelect={menu.onConvert}>
+        <Code className="h-4 w-4" />
+        Convert to code…
       </DropdownMenuItem>
     ),
   ].filter(Boolean);

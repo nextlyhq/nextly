@@ -160,6 +160,14 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the editor draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // Where the page opens and the pin's id, which the top bar reads; no
   // collection is named here, so the exit goes to the form.
   useDocumentOpensIn: () => null,
@@ -204,6 +212,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // No document around the field: the state every case here was written
   // against, and the one that offers every component.
   useDocumentIdentity: () => null,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.
@@ -231,6 +243,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // The session a header edited in place opens; none is opened here.
   useDocumentSession: () => closedDocumentSession(),
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   useDocumentLifeStage: () => null,
   useDocumentActions: () => null,
@@ -355,13 +368,17 @@ async function settle(): Promise<void> {
   });
 }
 
-/** A style's details, opened from its row. */
+/**
+ * A style's details, opened as an author opens them: from its row's ⋯ menu
+ * (a click on the row itself opens the style editor).
+ */
 async function details(slug: string): Promise<HTMLElement> {
-  fireEvent.click(
-    screen.getByRole("button", {
-      name: new RegExp(`^${slug}, \\.nx-c-${slug}`),
-    })
+  fireEvent.pointerDown(
+    screen.getByRole("button", { name: `More actions for ${slug}` }),
+    { button: 0, pointerType: "mouse" }
   );
+  const menu = await screen.findByRole("menu");
+  fireEvent.click(within(menu).getByRole("menuitem", { name: "Rename" }));
   const dialog = await screen.findByRole("dialog", { name: slug });
   await settle();
   return dialog;

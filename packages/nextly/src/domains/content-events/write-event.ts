@@ -26,7 +26,7 @@ import { pluginSettingsSecrets } from "../plugins/settings-service";
 import type { ChangedParts } from "../versions/changed-parts";
 import { statusEventsFor } from "../webhooks/status-events";
 
-import { contentEventActor } from "./actor";
+import { contentEventActor, type ContentEventActor } from "./actor";
 import {
   CORE_CONTENT_EVENT_KINDS,
   ensureCoreContentEventKinds,
@@ -38,6 +38,7 @@ import {
   type ContentEventInput,
   type ContentEventSubject,
 } from "./record";
+import { releaseEventActorFor } from "./release-actor";
 
 /**
  * One event a write path records.
@@ -59,6 +60,13 @@ export interface WriteEventInput {
    * Ignored for any other actor, who is named as they are.
    */
   plugin?: string;
+  /**
+   * The actor the event records in place of the one the write acts as, where
+   * something other than that identity made the change: a release whose run
+   * publishes the document, while the write still acts for its author. Never
+   * read for what the write may do.
+   */
+  recordedActor?: ContentEventActor;
   /** Why the change was made, in the caller's words, where it gave a reason. */
   note?: string | null;
   /**
@@ -135,9 +143,10 @@ export async function recordWriteEvent(
 ): Promise<{ id: string }> {
   ensureCoreContentEventKinds();
   const actor =
-    input.plugin !== undefined && input.actor.type === "system"
+    input.recordedActor ??
+    (input.plugin !== undefined && input.actor.type === "system"
       ? { kind: "plugin" as const, id: input.plugin, name: input.plugin }
-      : contentEventActor(input.actor, await actorName(tx, input));
+      : contentEventActor(input.actor, await actorName(tx, input)));
   const dialect = deps.adapter.getCapabilities().dialect;
   // Read under the shared deleted-people lock only for a plugin-defined
   // person: no other actor can have been reported deleted.
@@ -230,6 +239,9 @@ export async function recordTransitionEvents(
   },
   moves: readonly StatusMove[]
 ): Promise<void> {
+  // A release's run publishing this document is recorded as the release; the
+  // write itself still acted, and was checked, as the document's author.
+  const release = releaseEventActorFor(write.subject);
   for (const kind of ["published", "unpublished"] as const) {
     const moved = movesRecordedAs(kind, moves, write.isCreate === true);
     const first = moved[0];
@@ -240,6 +252,7 @@ export async function recordTransitionEvents(
       kind,
       actor: write.actor,
       personName: write.personName,
+      ...(release === null ? {} : { recordedActor: release }),
       ...(locales.length > 0 ? { parts: { locales } } : {}),
       fromState: moved.length === 1 ? (first.from ?? null) : null,
       toState: typeof first.to === "string" ? first.to : null,

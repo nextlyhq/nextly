@@ -70,6 +70,8 @@ type UiPreset = {
         foreground: string;
         primary: {
           DEFAULT: string;
+          /** The primary button's hover fill. */
+          hover: string;
           foreground: string;
         };
         secondary: {
@@ -109,6 +111,20 @@ type UiPreset = {
           border: string;
           text: string;
           solid: string;
+        };
+        environment: {
+          local: string;
+          "local-surface": string;
+          "local-border": string;
+          "local-rule": string;
+          staging: string;
+          "staging-surface": string;
+          "staging-border": string;
+          "staging-rule": string;
+        };
+        held: {
+          solid: string;
+          foreground: string;
         };
         muted: {
           DEFAULT: string;
@@ -218,6 +234,9 @@ const uiPreset: UiPreset = {
         primary: {
           DEFAULT: "var(--nx-primary)",
           foreground: "var(--nx-primary-foreground)",
+          // The primary button's hover, set beside the fill in the theme and
+          // with a brand's fill by the branding stylesheet.
+          hover: "var(--nx-primary-hover)",
           ...tintScale("--nx-primary"),
         },
         secondary: {
@@ -266,6 +285,23 @@ const uiPreset: UiPreset = {
           border: "var(--nx-info-border)",
           text: "var(--nx-info-text)",
           solid: "var(--nx-info-solid)",
+        },
+        // The environment mark the admin shows on a site that is not
+        // production, and the held banner's solid and its text, so the v3
+        // preset generates the same utilities the v4 theme block declares.
+        environment: {
+          local: "var(--nx-environment-local)",
+          "local-surface": "var(--nx-environment-local-surface)",
+          "local-border": "var(--nx-environment-local-border)",
+          "local-rule": "var(--nx-environment-local-rule)",
+          staging: "var(--nx-environment-staging)",
+          "staging-surface": "var(--nx-environment-staging-surface)",
+          "staging-border": "var(--nx-environment-staging-border)",
+          "staging-rule": "var(--nx-environment-staging-rule)",
+        },
+        held: {
+          solid: "var(--nx-held-solid)",
+          foreground: "var(--nx-held-foreground)",
         },
         muted: {
           DEFAULT: "var(--nx-muted)",

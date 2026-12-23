@@ -103,11 +103,18 @@ const METHODS = Object.keys({
   cancelAddressChange: true,
   deleteAccount: true,
   currentAccount: true,
+  invite: true,
+  withdrawInvitation: true,
+  acceptInvitation: true,
+  endAccountSessions: true,
+  deactivateAccount: true,
+  reactivateAccount: true,
   visitorFrom: true,
   checkOrigin: true,
   returnPath: true,
   signInPath: true,
   cookieWrite: true,
+  linkCookie: true,
 } satisfies Record<keyof AccountsServer, true>);
 
 function isAccountsServer(value: unknown): value is AccountsServer {

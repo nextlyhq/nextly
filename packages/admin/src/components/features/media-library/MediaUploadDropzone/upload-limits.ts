@@ -11,118 +11,99 @@
  * server's own answer, which is authoritative, shows on the file's row.
  */
 
-import { DEFAULT_ACCEPTED_FORMATS, WEB_FONT_FORMATS } from "nextly/config";
+import { DEFAULT_ACCEPTED_FORMATS } from "nextly/config";
 import type { Accept, FileError } from "react-dropzone";
 
 import { formatFileSize } from "@admin/lib/media-utils";
 
 /**
- * The extensions a family filter stands for, DERIVED from what the server
- * actually accepts.
+ * The families the DEFAULT map offers by wildcard.
  *
- * React Dropzone matches a file by type OR by suffix, and a browser reporting
- * no type — which it does for any format its platform does not register — has
- * only the suffix left. So this list decides what can be dragged at all.
+ * The wildcard stays permissive on purpose: an install that widens
+ * `additionalMimeTypes` (adding `image/heic`, say) accepts types this build
+ * cannot know, and an exact-type map built from this build's defaults would
+ * refuse them in the browser before a request existed. Matching the family
+ * lets them through to the server that configured them, which is the
+ * authority.
  *
- * Written by hand it disagreed with the server in both directions: it offered
- * AVI and MOV, which the allowlist refuses, and withheld AVIF, SVG, WebM and
- * every audio format, which the allowlist accepts. Reading the same list the
- * server validates against is what stops the two drifting again.
- *
- * The wildcard itself stays permissive on purpose: an install that widens
- * `additionalMimeTypes` accepts types this build cannot know, and matching the
- * family lets those through to the server that configured them.
+ * Fonts are deliberately not among them: `font/*` would admit TTF and OTF,
+ * which the server refuses because nothing converts them — a file accepted
+ * here and rejected there is a rejection an author only meets after the
+ * upload.
  */
 const FAMILY_PREFIXES = ["image/", "video/", "audio/"] as const;
 
-const EXTENSIONS_BY_FAMILY: Record<string, readonly string[]> =
-  Object.fromEntries(
-    [...FAMILY_PREFIXES, "font/"].map(family => [
-      `${family}*`,
-      DEFAULT_ACCEPTED_FORMATS.filter(format =>
-        format.mimeType.startsWith(family)
-      ).flatMap(format => format.extensions),
-    ])
-  );
+/**
+ * The accept entries one requested type stands for, DERIVED from what the
+ * server actually accepts.
+ *
+ * React Dropzone takes a file whose type OR suffix matches an entry, and a
+ * browser reporting no type — which it does for any format its platform does
+ * not register, `.woff2` on many — has only the suffix left. So every accepted
+ * format carries its suffixes, on its EXACT type. Not on the family wildcard:
+ * since react-dropzone 18.0.1 a wildcard paired with suffixes means only those
+ * suffixes (`{ "image/*": [".png"] }` takes a PNG and nothing else), which
+ * would turn the permissive family above into the build's own list. So a
+ * wildcard is given no suffix and stays the whole family, and its known
+ * formats ride beside it.
+ *
+ * Written by hand, the list disagreed with the server in both directions: it
+ * offered AVI and MOV, which the allowlist refuses, and withheld AVIF, SVG,
+ * WebM and every audio format, which the allowlist accepts. Reading the same
+ * list the server validates against is what stops the two drifting again.
+ */
+function acceptEntriesFor(type: string): Accept {
+  if (type.endsWith("/*")) {
+    const family = type.slice(0, -1);
+    return {
+      [type]: [],
+      ...Object.fromEntries(
+        DEFAULT_ACCEPTED_FORMATS.filter(format =>
+          format.mimeType.startsWith(family)
+        ).map(format => [format.mimeType, [...format.extensions]])
+      ),
+    };
+  }
+  return { [type]: extensionsForExactType(type) };
+}
 
 /**
- * The family wildcards the DEFAULT map offers, with the suffixes the server
- * accepts under each.
- *
- * The wildcard is what keeps a configured install working: an install that adds
- * `image/heic` through `additionalMimeTypes` is accepted by the server, and an
- * exact-type map built from this build's defaults would refuse it in the
- * browser before a request existed. The family lets it through to the
- * authoritative validator; the extensions stay truthful for the default config.
+ * Default accepted file types for dropzone: the image, video and audio
+ * families, and every format the server accepts by its exact type and its
+ * suffixes. The families come first so the copy an author reads lists images,
+ * then video, then audio, then the rest (PDF, the web fonts).
  */
-const EXTENSIONS_BY_FAMILY_ACCEPT: Accept = Object.fromEntries(
-  FAMILY_PREFIXES.map(family => [
-    `${family}*`,
-    [...(EXTENSIONS_BY_FAMILY[`${family}*`] ?? [])],
-  ])
-);
-
-/**
- * Default accepted file types for dropzone
- *
- * - Images: PNG, JPG, JPEG, GIF, WebP
- * - Videos: MP4, MOV, AVI
- * - Documents: PDF
- * - Fonts: WOFF2, WOFF
- */
-export const DEFAULT_ACCEPTED_FILE_TYPES: Accept = {
-  ...EXTENSIONS_BY_FAMILY_ACCEPT,
-  /*
-   * Exact types for what belongs to no family wildcard, and for fonts
-   * deliberately: `font/*` would admit TTF and OTF, which the server refuses
-   * because nothing converts them — a file accepted here and rejected there is
-   * a rejection an author only meets after the upload.
-   */
-  ...Object.fromEntries(
-    DEFAULT_ACCEPTED_FORMATS.filter(
+export const DEFAULT_ACCEPTED_FILE_TYPES: Accept = Object.fromEntries(
+  [
+    ...FAMILY_PREFIXES.map(family => `${family}*`),
+    ...DEFAULT_ACCEPTED_FORMATS.filter(
       format => !FAMILY_PREFIXES.some(f => format.mimeType.startsWith(f))
-    ).map(format => [format.mimeType, [...format.extensions]])
-  ),
-  ...Object.fromEntries(
-    WEB_FONT_FORMATS.map(format => [format.mimeType, [format.extension]])
-  ),
-};
-
-/**
- * Default maximum file size. Matches the server's default `limits.fileSize`
- * (10MB) so the client pre-check and the server agree; the server stays
- * authoritative and its per-file errors render on the queue rows either way.
- */
-export const DEFAULT_MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB in bytes
-
-/**
- * Each web font type against its extension, taken from the shared table.
- *
- * A lookup rather than a second list: the formats themselves are declared once
- * on the server, and both the default map and an explicit filter read them from
- * there so an added format reaches every path that decides what may be dragged.
- */
-const WEB_FONT_MIME_BY_TYPE = new Map(
-  WEB_FONT_FORMATS.map(format => [format.mimeType, format.extension])
+    ).map(format => format.mimeType),
+  ].flatMap(type => Object.entries(acceptEntriesFor(type)))
 );
 
 /**
- * The extensions one accepted type admits, or none for a type nothing here
- * knows — which leaves Dropzone matching on the MIME type alone, as before.
+ * What a file too large to upload is told, with the limit where it is known:
+ * the dropzone's own refusal and a refusal from the server or its host read
+ * alike.
  */
-function extensionsForAcceptedType(type: string): string[] {
-  const family = EXTENSIONS_BY_FAMILY[type];
-  if (family !== undefined) return [...family];
+export function tooLargeText(maxSize: number | undefined): string {
+  return maxSize === undefined
+    ? "File is too large"
+    : `File is too large (max ${formatFileSize(maxSize)})`;
+}
 
-  // An exact type the server names, such as `application/pdf`, which belongs to
-  // no family wildcard and would otherwise arrive here with no suffix at all.
+/**
+ * The suffixes one exact type admits, or none for a type nothing here knows —
+ * which leaves Dropzone matching on the MIME type alone.
+ */
+function extensionsForExactType(type: string): string[] {
+  // A type the server names, such as `application/pdf` or `font/woff2` (the
+  // web fonts are part of the same list).
   const exact = DEFAULT_ACCEPTED_FORMATS.find(
     format => format.mimeType === type
   );
   if (exact !== undefined) return [...exact.extensions];
-
-  const webFont = WEB_FONT_MIME_BY_TYPE.get(type);
-  if (webFont !== undefined) return [webFont];
 
   if (type.startsWith("image/")) {
     const subtype = type.split("/")[1] ?? "";
@@ -137,18 +118,21 @@ function extensionsForAcceptedType(type: string): string[] {
 /**
  * Convert MIME type string to react-dropzone Accept format
  *
- * Supports formats like:
- * - "image/*" -> { "image/*": [] }
+ * Each type stands for what `acceptEntriesFor` says, the rule the default
+ * map is built from, so a filter and the default agree on what one type takes:
+ * - "image/*" -> { "image/*": [], "image/jpeg": [".jpg", ".jpeg"], "image/png": [".png"], ... }
  * - "image/png,image/jpeg" -> { "image/png": [".png"], "image/jpeg": [".jpg", ".jpeg"] }
  * - "application/pdf" -> { "application/pdf": [".pdf"] }
  */
 export function parseAcceptString(acceptString?: string): Accept | undefined {
   if (!acceptString) return undefined;
 
-  const accept: Accept = {};
-  for (const type of acceptString.split(",").map(t => t.trim())) {
-    accept[type] = extensionsForAcceptedType(type);
-  }
+  const accept: Accept = Object.fromEntries(
+    acceptString
+      .split(",")
+      .map(t => t.trim())
+      .flatMap(type => Object.entries(acceptEntriesFor(type)))
+  );
 
   return Object.keys(accept).length > 0 ? accept : undefined;
 }
@@ -177,7 +161,10 @@ const EXTENSION_CASING: Record<string, string> = { webp: "WebP" };
  */
 function describeAcceptedTypes(accept: Accept): string {
   const labels = new Set<string>();
-  for (const extensions of Object.values(accept)) {
+  for (const value of Object.values(accept)) {
+    // React Dropzone takes one suffix as a bare string as well as a list;
+    // iterated as it is, a string would give its characters.
+    const extensions = typeof value === "string" ? [value] : value;
     for (const extension of extensions) {
       const bare = extension.replace(/^\./, "");
       labels.add(EXTENSION_CASING[bare] ?? bare.toUpperCase());
@@ -191,9 +178,10 @@ function describeAcceptedTypes(accept: Accept): string {
  */
 export function getAcceptDescription(
   acceptString: string | undefined,
-  maxSize: number
+  maxSize: number | undefined
 ): string {
-  const sizeLimit = ` up to ${formatFileSize(maxSize)}`;
+  const sizeLimit =
+    maxSize === undefined ? "" : ` up to ${formatFileSize(maxSize)}`;
 
   if (!acceptString) {
     return `${describeAcceptedTypes(DEFAULT_ACCEPTED_FILE_TYPES)}${sizeLimit}`;
@@ -231,10 +219,13 @@ export function getAcceptDescription(
  * known code gets explicit wording; unknown codes fall through to the
  * library's message rather than hiding it.
  */
-export function describeFileError(error: FileError, maxSize: number): string {
+export function describeFileError(
+  error: FileError,
+  maxSize: number | undefined
+): string {
   switch (error.code) {
     case "file-too-large":
-      return `File is too large (max ${formatFileSize(maxSize)})`;
+      return tooLargeText(maxSize);
     case "file-invalid-type":
       return "File type is not supported";
     case "file-too-small":

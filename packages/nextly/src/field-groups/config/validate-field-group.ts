@@ -98,6 +98,9 @@ export type FieldGroupValidationErrorCode =
   | "FIELD_NAME_TOO_LONG"
   | "FIELD_NAME_SQL_KEYWORD"
   | "FIELD_NEVER_TRANSLATABLE"
+  // `localized: true` on a repeater, group or field group, which keeps one structure in every
+  // language: the fields inside are marked instead.
+  | "FIELD_STRUCTURE_NOT_TRANSLATABLE"
   // `unique` on a relation holding a list, which no dialect keeps (`uniqueOnListError`).
   | "UNIQUE_NOT_ON_LIST"
   | "FIELD_NAME_DUPLICATE"
@@ -445,35 +448,7 @@ export function validateFieldGroupConfig(
  * Convenience wrapper around {@link validateFieldGroupConfig}.
  */
 export function assertValidFieldGroupConfig(config: FieldGroupConfig): void {
-  throwIfInvalid(config, validateFieldGroupConfig(config).errors);
-}
-
-/**
- * Throws if the configuration of a field group that already exists is
- * invalid, judging everything but the rule's verdict on its address: the
- * address is one the field group already has, and the one address rule judges
- * only a new or changed one, so a field group created under an address the
- * rule now refuses can still be updated. A missing or non-string address is
- * still refused, since no field group can be named by one.
- */
-export function assertValidExistingFieldGroupConfig(
-  config: FieldGroupConfig
-): void {
-  throwIfInvalid(
-    config,
-    validateFieldGroupConfig(config).errors.filter(
-      err =>
-        err.path !== "slug" ||
-        err.code === "SLUG_REQUIRED" ||
-        err.code === "SLUG_INVALID_TYPE"
-    )
-  );
-}
-
-function throwIfInvalid(
-  config: FieldGroupConfig,
-  errors: FieldGroupValidationError[]
-): void {
+  const { errors } = validateFieldGroupConfig(config);
   if (errors.length === 0) return;
   const errorMessages = errors
     .map(err => `  - [${err.code}] ${err.path}: ${err.message}`)

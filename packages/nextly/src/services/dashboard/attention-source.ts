@@ -108,6 +108,7 @@ import {
 } from "../../domains/widgets/sources";
 import { ATTENTION_SOURCE_ID } from "../../domains/widgets/system-source-ids";
 import { registerSystemSource } from "../../domains/widgets/system-sources";
+import type { WidgetScope } from "../../domains/widgets/widget-scope";
 import { errorFromServiceEnvelope } from "../../errors/from-service-envelope";
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
@@ -527,6 +528,41 @@ function releaseReaders(caller: ReadCaller): DigestReader[] {
 }
 
 /**
+ * Core's workflow kind: the parts waiting for the reader's review, counted by the waiting list's own
+ * read (one page of one), so the card and the list it links to never disagree; its count is a floor
+ * where the list's is. A person's alone: an API key reads no dashboard, so it is shown nothing.
+ */
+function workflowReaders(caller: ReadCaller): DigestReader[] {
+  return [
+    {
+      id: "core/waiting-for-review",
+      kind: "review",
+      label: "Waiting for your review",
+      reason: "You may take the next step.",
+      severity: "warning" as const,
+      link: "content/waiting",
+      owner: "core",
+      visible: () => Promise.resolve(caller.authenticatedScope === undefined),
+      read: async () => {
+        // Loaded when asked: the workflows API reaches the services this module is read by.
+        const { waitingPage } = await import("../../api/workflows");
+        const { meta } = await waitingPage(
+          {
+            user: caller.user,
+            scope: undefined,
+            caller: { kind: "user", userId: caller.user.id },
+          },
+          { page: 1, limit: 1 }
+        );
+        return meta.totalCapped
+          ? { count: meta.total, atLeast: true }
+          : meta.total;
+      },
+    },
+  ];
+}
+
+/**
  * Every item waiting for `caller`, most urgent first: the one read of the
  * digest, which the source's list answer, the Needs attention card and the
  * dashboard header's attention part all make, so they cannot disagree about
@@ -537,14 +573,26 @@ function releaseReaders(caller: ReadCaller): DigestReader[] {
  */
 export async function readAttentionDigest(
   caller: ReadCaller,
-  opts?: { signal?: AbortSignal; now?: Date }
+  opts?: { signal?: AbortSignal; now?: Date; scope?: WidgetScope }
 ): Promise<AttentionDigestItem[]> {
   // One instant for every item, so each plugin item counts against the same "now".
   const now = opts?.now ?? new Date();
+  // Loaded when a digest is read, not with this module: the email rule and
+  // what it reads would otherwise load with every widget that imports this.
+  const { emailSendingReaders } = await import(
+    "../../domains/email/email-sending-attention"
+  );
   const readers = [
     ...releaseReaders(caller),
-    // System problems, shown to super-admins alone (`systemProblemReaders`).
-    ...systemProblemReaders(caller),
+    ...workflowReaders(caller),
+    // System problems, shown to super-admins alone (`systemProblemReaders`),
+    // through the batch's shared work where there is one.
+    ...systemProblemReaders(caller, {
+      now,
+      ...(opts?.scope === undefined ? {} : { scope: opts.scope }),
+    }),
+    // Email that isn't sending: the alert's rule, for the alert's audience.
+    ...emailSendingReaders(caller),
     ...pluginItemReaders(caller, now),
   ];
   return runDigest(readers, opts?.signal);
@@ -630,7 +678,7 @@ function takeWaiting(key: string): AttentionDigestItem[] | undefined {
 async function cardDigest(
   caller: ReadCaller,
   load: ReadAheadSide | undefined,
-  opts: { signal: AbortSignal; now: Date }
+  opts: { signal: AbortSignal; now: Date; scope?: WidgetScope }
 ): Promise<AttentionDigestItem[]> {
   const access =
     load === undefined ? undefined : readAheadAccess(caller, load.credential);

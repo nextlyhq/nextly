@@ -64,6 +64,9 @@ vi.mock("../../../singles/services/reconcile-single-companion", () => ({
   reconcileSingleCompanion: vi.fn(async (args: Record<string, unknown>) => {
     companionCalls.push(args);
   }),
+  // The judgement of what the reconcile would drop of another owner's finds nothing to refuse:
+  // what these tests record is which flags the save claims, not that judgement.
+  refuseSingleCompanionTakingOthersElements: vi.fn(async () => undefined),
 }));
 
 vi.mock("../../../field-groups/migration/sync-guard", () => ({
@@ -159,6 +162,18 @@ function makeAdapter(options: { mainTableExists?: boolean } = {}) {
         transaction: async (run: (tx: unknown) => Promise<void>) => run(db),
         // No archive rows of unknown owner, so a teardown has none to label.
         selectDistinct: () => ({ from: () => ({ where: async () => [] }) }),
+        // A Single's delete teardown looks its translation transition record up on the
+        // transaction's handle, and finds none: there is nothing to forget.
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: () =>
+                Object.assign(Promise.resolve([]), {
+                  for: () => Promise.resolve([]),
+                }),
+            }),
+          }),
+        }),
         delete: () => ({ where: async () => [] }),
       };
       return db;

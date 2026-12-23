@@ -1,16 +1,18 @@
 /**
  * What a stored document refers to outside itself, read the way an export
  * needs it: the components it places, the shared styles its blocks wear, the
- * variables and breakpoints its styles name, the breakpoints its per-device
- * hide settings name, the media its blocks and placements show, and the
- * block types it uses.
+ * variables its styles and its words name, the breakpoints its styles name,
+ * the breakpoints its per-device hide settings name, the media its blocks and
+ * placements show, and the block types it uses.
  *
  * One walk over the document, through every slot, a placement's own slot
  * content included. Media is found by the block registry's own word: a prop
  * declared `type: "media"`, the fallback of a binding on such a prop where it
  * holds a media id rather than an image address, and a placement value for an
  * exposure of type `image`, which is the one exposure that holds a media id.
- * A string prop that merely looks like an id is never taken for one.
+ * A string prop that merely looks like an id is never taken for one. A block
+ * style a copy or a variant chooses through a `style` exposure is a shared
+ * style the file carries, as one a block wears in its classes is.
  *
  * @module transfer/transfer-references
  */
@@ -20,6 +22,8 @@ import {
   imageValueOf,
   isComponentInstance,
   isPlainRecord,
+  nodeWordVariables,
+  variantWordVariables,
   walkNodes,
   type BlockDocument,
   type BlockNode,
@@ -62,6 +66,12 @@ export interface ReferenceLookups {
    * contributes no media; collect again once it is read.
    */
   readonly imageExposures?: (componentId: string) => ReadonlySet<string>;
+  /**
+   * The ids of a placed component's exposures that hold a block style, when
+   * its definition is known. A placement whose definition is not known yet
+   * contributes no style; collect again once it is read.
+   */
+  readonly styleExposures?: (componentId: string) => ReadonlySet<string>;
 }
 
 /**
@@ -93,6 +103,51 @@ export function imageExposureIds(
     if (exposure.type === "image") ids.add(exposure.id);
   }
   return ids;
+}
+
+/** The ids of a definition's exposures that hold a block style. */
+export function styleExposureIds(
+  definition: ComponentDocument
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  for (const exposure of definition.exposed ?? []) {
+    if (exposure.type === "style") ids.add(exposure.id);
+  }
+  return ids;
+}
+
+/**
+ * Each component's image and block style exposures, by its id, as the
+ * lookups a reference walk and an import's rewrite read them.
+ */
+export function exposureLookups(
+  components: Iterable<{
+    readonly id: string;
+    readonly content: ComponentDocument;
+  }>
+): {
+  readonly imageExposures: (componentId: string) => ReadonlySet<string>;
+  readonly styleExposures: (componentId: string) => ReadonlySet<string>;
+} {
+  const images = new Map<string, ReadonlySet<string>>();
+  const styles = new Map<string, ReadonlySet<string>>();
+  for (const component of components) {
+    images.set(component.id, imageExposureIds(component.content));
+    styles.set(component.id, styleExposureIds(component.content));
+  }
+  const none: ReadonlySet<string> = new Set();
+  return {
+    imageExposures: id => images.get(id) ?? none,
+    styleExposures: id => styles.get(id) ?? none,
+  };
+}
+
+/**
+ * The block style a style value names, or `undefined` for the block's own
+ * look (`""`), a cleared value, or anything that is not an id.
+ */
+export function styleIdOf(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
 }
 
 /** A media id as stored: a non-empty string, or a number written as one. */
@@ -136,11 +191,13 @@ export function collectDocumentReferences(
   }
   if (Array.isArray(document.nodes)) {
     walkNodes(document.nodes, node => {
-      collectNodeReferences(node, into, mediaProps, lookups.imageExposures);
+      collectNodeReferences(node, into, mediaProps, lookups);
     });
   }
   if (document.kind === "component") {
     collectVariantMedia(document as ComponentDocument, into);
+    collectVariantStyles(document as ComponentDocument, into);
+    for (const token of variantWordVariables(document)) into.tokens.add(token);
   }
 }
 
@@ -186,12 +243,14 @@ function collectNodeReferences(
   node: BlockNode,
   into: TransferReferences,
   mediaProps: (type: string) => readonly string[],
-  imageExposures: ((componentId: string) => ReadonlySet<string>) | undefined
+  lookups: Pick<ReferenceLookups, "imageExposures" | "styleExposures">
 ): void {
   collectLookReferences(node, into);
+  // The site's colours on its words, a placement's values included.
+  for (const token of nodeWordVariables(node)) into.tokens.add(token);
   const props = isRecord(node.props) ? node.props : {};
   if (isComponentInstance(node)) {
-    collectPlacement(props, into, imageExposures);
+    collectPlacement(props, into, lookups);
     return;
   }
   into.blockTypes.add(node.type);
@@ -205,18 +264,47 @@ function collectNodeReferences(
   }
 }
 
-/** A placement's component, and the media its image values name. */
+/**
+ * A placement's component, the media its image values name, and the block
+ * styles its style values choose.
+ */
 function collectPlacement(
   props: Record<string, unknown>,
   into: TransferReferences,
-  imageExposures: ((componentId: string) => ReadonlySet<string>) | undefined
+  lookups: Pick<ReferenceLookups, "imageExposures" | "styleExposures">
 ): void {
   const componentId = props.componentId;
   if (typeof componentId !== "string" || componentId === "") return;
   into.components.add(componentId);
-  const images = imageExposures?.(componentId);
-  if (images !== undefined && isRecord(props.overrides)) {
-    collectImageValues(props.overrides, images, into);
+  if (!isRecord(props.overrides)) return;
+  const images = lookups.imageExposures?.(componentId);
+  if (images !== undefined) collectImageValues(props.overrides, images, into);
+  const styles = lookups.styleExposures?.(componentId);
+  if (styles !== undefined) collectStyleValues(props.overrides, styles, into);
+}
+
+/** The block styles among values keyed by exposure, for style exposures only. */
+function collectStyleValues(
+  overrides: Record<string, unknown>,
+  styles: ReadonlySet<string>,
+  into: TransferReferences
+): void {
+  for (const [exposure, value] of Object.entries(overrides)) {
+    const style = styles.has(exposure) ? styleIdOf(value) : undefined;
+    if (style !== undefined) into.classes.add(style);
+  }
+}
+
+/** The block styles a component's variants choose for its own style exposures. */
+function collectVariantStyles(
+  definition: ComponentDocument,
+  into: TransferReferences
+): void {
+  const styles = styleExposureIds(definition);
+  if (styles.size === 0 || !isRecord(definition.variants)) return;
+  for (const variant of Object.values(definition.variants)) {
+    const overrides = isRecord(variant) ? variant.overrides : undefined;
+    if (isRecord(overrides)) collectStyleValues(overrides, styles, into);
   }
 }
 

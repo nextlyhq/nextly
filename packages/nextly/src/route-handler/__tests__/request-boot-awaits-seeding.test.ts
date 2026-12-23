@@ -61,6 +61,8 @@ vi.mock("../../init/seed-permissions", async importOriginal => ({
   seedPermissionsAndRolePresets,
 }));
 vi.mock("../../di/register", () => ({
+  // Nothing is held for a development apply here, so nothing waits to run.
+  readyPluginsAfterBootApply: vi.fn(async () => {}),
   registerServices,
   shutdownServices: vi.fn(async () => {
     registered = false;
@@ -82,6 +84,8 @@ vi.mock("../../runtime/hmr-listener", () => ({
   // Read by `getNextly` when it answers from the instance it keeps.
   consumeHmrReloadFlag: () => false,
   markHmrReloadInFlight: vi.fn(),
+  // Called by `shutdown`, which closes the config watch a start opened.
+  stopHmrListener: vi.fn(),
 }));
 vi.mock("../../storage/image-processor", () => ({
   getImageProcessor: () => undefined,

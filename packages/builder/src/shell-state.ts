@@ -20,7 +20,7 @@ import {
   writeZoom,
   type CanvasZoom,
 } from "./canvas/canvas-zoom";
-import { readSectionFolds, type SectionFolds } from "./panel-folds";
+import { readSectionFolds, type SectionFolds } from "./inspector/panel-folds";
 
 /**
  * The panels the left rail switches between, in the order an author meets
@@ -130,14 +130,29 @@ export const RAIL_WIDTH = 48;
 export const MIN_CANVAS_WIDTH = 480;
 
 /**
+ * The well round the page on the canvas, in CSS pixels, on every side.
+ *
+ * As wide as a selection ring stands outside its block: a 2px line and a 2px
+ * halo. At Fit the page is drawn this far in from the canvas region's edges,
+ * so the ring of a block that meets the page's edge is drawn in the well,
+ * outside the block, rather than over the block's own content. With no well,
+ * the region cut that side of the ring off, and keeping it on the page
+ * covered the block's outer 4px: a Form's label "Email" read ":mail" while
+ * selected. Any wider and the page would read as a card in a box rather
+ * than the page.
+ */
+export const CANVAS_WELL = 4;
+
+/**
  * The narrowest the canvas PANEL may become.
  *
- * The page meets the panel's edges with no gap around it, so the panel and the
- * editing surface it holds are one width, and the panel's floor is the
- * surface's own. Named apart from {@link MIN_CANVAS_WIDTH} because it is what
- * a resize bound is read from, and the surface is what the floor protects.
+ * The panel holds the editing surface and the well on both sides of it, so its
+ * floor is the surface's plus the two. Named apart from
+ * {@link MIN_CANVAS_WIDTH} because it is what a resize bound is read from, and
+ * the surface is what the floor protects.
  */
-export const MIN_CANVAS_PANEL_WIDTH: number = MIN_CANVAS_WIDTH;
+export const MIN_CANVAS_PANEL_WIDTH: number =
+  MIN_CANVAS_WIDTH + 2 * CANVAS_WELL;
 
 /**
  * The narrowest viewport the full shell is supported at (PB-D17 D10-5).
@@ -238,7 +253,8 @@ export interface ShellPreferences {
    *
    * ON by default, and a preference because a key with no modifier can be
    * set off by speech input or a stray press: WCAG 2.1.4 asks that such a
-   * shortcut can be turned off. Help holds the switch, beside the keys.
+   * shortcut can be turned off. Settings holds the switch, under "Only for
+   * you"; Help holds it where the host draws no Settings.
    *
    * Optional in this published type, so a host that builds preferences
    * written before the switch still compiles; absent reads as on.

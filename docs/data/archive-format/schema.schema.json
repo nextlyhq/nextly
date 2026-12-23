@@ -1,0 +1,126 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nextlyhq.com/schemas/archive/v1/schema.schema.json",
+  "title": "Nextly archive schema part",
+  "description": "schema/schema.json: the collections, Singles and field groups of the site the file came from.",
+  "type": "object",
+  "properties": {
+    "collections": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slug": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "schemaHash": {
+            "anyOf": [
+              { "type": "string", "maxLength": 128 },
+              { "type": "null" }
+            ],
+            "description": "The site's own hash of the entity's fields."
+          },
+          "localized": { "type": "boolean" },
+          "status": { "type": "boolean" },
+          "versions": { "type": "boolean" },
+          "fields": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/__schema0" },
+            "description": "The fields, as the site's schema registry stores them."
+          }
+        },
+        "required": [
+          "slug",
+          "schemaHash",
+          "localized",
+          "status",
+          "versions",
+          "fields"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "singles": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slug": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "schemaHash": {
+            "anyOf": [
+              { "type": "string", "maxLength": 128 },
+              { "type": "null" }
+            ],
+            "description": "The site's own hash of the entity's fields."
+          },
+          "localized": { "type": "boolean" },
+          "status": { "type": "boolean" },
+          "versions": { "type": "boolean" },
+          "fields": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/__schema0" },
+            "description": "The fields, as the site's schema registry stores them."
+          }
+        },
+        "required": [
+          "slug",
+          "schemaHash",
+          "localized",
+          "status",
+          "versions",
+          "fields"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "fieldGroups": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slug": { "type": "string", "minLength": 1, "maxLength": 255 },
+          "schemaHash": {
+            "anyOf": [
+              { "type": "string", "maxLength": 128 },
+              { "type": "null" }
+            ],
+            "description": "The site's own hash of the entity's fields."
+          },
+          "localized": { "type": "boolean" },
+          "status": { "type": "boolean" },
+          "versions": { "type": "boolean" },
+          "fields": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/__schema0" },
+            "description": "The fields, as the site's schema registry stores them."
+          }
+        },
+        "required": [
+          "slug",
+          "schemaHash",
+          "localized",
+          "status",
+          "versions",
+          "fields"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["collections", "singles", "fieldGroups"],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" },
+        { "type": "array", "items": { "$ref": "#/$defs/__schema0" } },
+        {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": { "$ref": "#/$defs/__schema0" }
+        }
+      ]
+    }
+  }
+}

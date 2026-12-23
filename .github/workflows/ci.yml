@@ -3,8 +3,20 @@ name: CI
 on:
   push:
     branches: [main, dev]
+  # A draft runs no browser test (each browser job's `if:`), so marking it ready
+  # has to start a run that does: `ready_for_review` beside the default three.
   pull_request:
     branches: [main, dev]
+    types: [opened, synchronize, reopened, ready_for_review]
+  # Nightly on `dev`, the default branch, for the one advisory leg that never
+  # runs on a `dev` push: `Browser tests, Cache Components off`. Every
+  # other job skips on this event (`changes` does not run, and each depends on
+  # it), so the run costs that one job's parts. At 03:43 UTC: over 2026-11-25 to 12-01
+  # the fewest runs of this workflow were created between 03:00 and 06:00,
+  # about a quarter of the busiest hour's; Admin speed and Builder speed run
+  # nightly in the same hours.
+  schedule:
+    - cron: "43 3 * * *"
   # The merge queue tests each pull request again, combined with the latest
   # `main` and anything ahead of it in the queue, and merges it only if the
   # required checks pass there too. A required job that did not run on this
@@ -83,8 +95,18 @@ env:
 # ... exists"), so the commit main-catch-up existed to test lost a run instead
 # of gaining one. Only a pull request's runs cancel each other; a run of
 # `main`, the queue or a dispatch is never cancelled by another run.
+#
+# A push to `dev` is the one exception. `dev` takes dozens of merges a day,
+# and a group per commit tested every one in full while the plan's few hosted
+# runners took them in turn, so runs waited hours behind each other. Every push
+# to `dev` therefore shares one group per workflow, with cancellation off: a
+# running `dev` run always finishes, and of the runs waiting behind it GitHub
+# keeps only the newest, so the newest `dev` commit is always tested and covers
+# the merges before it. A waiting run replaced this way reads `cancelled`, and a
+# red `dev` run can span several merges: look at the merges since the last
+# green one. `main`, the queue and dispatches keep a group per commit.
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'push-dev' || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -107,6 +129,9 @@ jobs:
   # runs the full suite. Wrong guesses cost minutes instead of coverage.
   changes:
     name: Decide what this commit can affect
+    # Not on the nightly run, which exists for the one advisory leg below; every
+    # job that depends on this one skips with it.
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # `actions: read` for one question: whether a newer push to `main` already
@@ -137,7 +162,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -279,10 +304,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -318,6 +343,19 @@ jobs:
       - name: Docs and README claims
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm check:docs-claims
+
+      # The telemetry page lists what Nextly may send, generated from the usage catalog's
+      # source. It reads that source through tsx, so it needs no build and fits this job.
+      - name: Telemetry page matches the usage catalog
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm check:telemetry-docs
+
+      # The archive format's JSON Schemas are published under docs/data/archive-format/ and
+      # made from the zod schemas the code checks every .nextly file against. It reads them
+      # through tsx, so it needs no build and fits this job.
+      - name: Archive format schemas match the code
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm check:archive-schemas
 
       # Agent instructions name commands and files, and those rot silently as
       # scripts are renamed and files move. Measured when this landed: the
@@ -417,7 +455,11 @@ jobs:
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
-    timeout-minutes: 45
+    # A run with nothing cached tests every package but nextly and admin here. On a busy hosted
+    # runner that took over 45 minutes, `plugin-page-builder` alone 20 of them, and the limit
+    # stopped it with every finished suite passing; 60 leaves room for a cold run while still
+    # ending one that hangs.
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -428,10 +470,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           registry-url: https://registry.npmjs.org
@@ -688,7 +730,11 @@ jobs:
           # a file under `.changeset/archive/` is something the release never
           # reads, and checking it would fail a pull request over a note.
           touched="$(git diff --name-only --diff-filter=ACMRT "$base" HEAD -- '.changeset/*.md' ':(exclude).changeset/*/**')"
-          printf '%s\n' "$touched" | node scripts/release/check-changesets.mjs
+          # `--base` lets the checker read each edited changeset as it was, so
+          # the edit Changesets requires when a package leaves the workspace,
+          # dropping its name from every changeset on disk, is not held to a
+          # group those changesets predate.
+          printf '%s\n' "$touched" | node scripts/release/check-changesets.mjs --base "$base"
 
       # Enforce the design-token theming contract in the admin + plugin packages
       # (no hsl(var(--x)) wrappers, no hardcoded colors, no stray !important).
@@ -715,6 +761,15 @@ jobs:
       - name: Release versions in lockstep
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: node scripts/release/check-lockstep.mjs
+
+      # The catalogue of Nextly's own plugins, which `nextly` ships, against
+      # the package.json files it is made from: the test the release's
+      # preflight applies. A hand edit, or a plugin's declaration changed
+      # without `pnpm plugins:catalogue write`, fails here. Reads manifests
+      # only, in milliseconds.
+      - name: Plugin catalogue matches its packages
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: node scripts/build-plugin-catalogue.mjs check
 
       # The dev-tooling scripts, which no other lint reaches. The main
       # configuration ignores `scripts/` because type-aware linting cannot
@@ -755,14 +810,18 @@ jobs:
       # keeps no migration files, its schema being its development start's, so
       # `provision-empty.ts` boots it outside production to create the tables
       # before `nextly migrate` and the plugin installs a production start
-      # requires. The database is the step's own, named here, so the build does
-      # not depend on an `.env` some earlier step left behind.
+      # requires. `nextly migrate:baseline` adopts those tables first, as for any
+      # database a development start made: `nextly migrate` refuses a
+      # configuration no migration records. The database is the step's own,
+      # named here, so the build does not depend on an `.env` some earlier step
+      # left behind.
       - name: Build
         id: build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           pnpm turbo build --filter='./packages/*'
           pnpm --filter playground exec tsx scripts/provision-empty.ts
+          pnpm --filter playground exec nextly migrate:baseline
           pnpm --filter playground exec nextly migrate
           pnpm --filter playground exec nextly plugins install --all
           pnpm turbo build --filter='./apps/*'
@@ -789,22 +848,32 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.build.outcome == 'success' }}
         run: pnpm check:doc-samples
 
-      # SOURCE_SIZE_BASE is the commit the Page Builder size check holds its
-      # allowlist to, which may only shrink from there: the checkout's first
-      # parent, which on a pull request's merge commit is the base branch's
-      # tip and on a push the commit before it. The checkout's depth of 2 is
-      # what makes it readable; the check fails rather than skips without it.
+      # SOURCE_SIZE_BASE is the commit the source size check compares with,
+      # so that no file crosses 1,500 lines and a file still over it is named
+      # when it grows: the checkout's first parent, which on a pull request's
+      # merge commit is the base branch's tip and on a push the commit before
+      # it. The checkout's depth of 2 is what makes it readable; the check
+      # fails rather than skips without it.
       - name: Lint
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.build.outcome == 'success' }}
         env:
           SOURCE_SIZE_BASE: HEAD^1
         run: pnpm lint
 
+      # One package's type check at a time, each with one checker. nextly's program, its tests
+      # included, peaks at about 12.5 GiB with the four checkers `scripts/tsc.mjs` gives a 16 GB
+      # runner, 10 GiB with two and 9.3 GiB with one, and this runner reports about 15.5 GiB. At
+      # turbo's default of ten tasks at once it ran beside other uncached checks, the kernel killed
+      # it (exit 137) and the runner shut down, which the step reports as cancelled; alone with
+      # four checkers it was still killed. `NEXTLY_LOCAL_MAX_WORKERS=1` is the one setting that
+      # gives `tsc.mjs` a single checker here. Most tasks replay from the remote cache on a push,
+      # so running them in turn costs little beyond nextly's own check.
       - name: Typecheck
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.build.outcome == 'success' }}
-        run: pnpm turbo check-types --continue
+        run: pnpm turbo check-types --continue --concurrency=1
         env:
           TURBO_CACHE_DIR: .turbo
+          NEXTLY_LOCAL_MAX_WORKERS: "1"
 
       # The playground's committed component map agrees with what its config declares. The map
       # is written in development and by `generate:types`, and checked here, never at boot: one
@@ -944,8 +1013,16 @@ jobs:
       # later pull request's selection reads. A package is stamped with this
       # commit only when this run rewrote its records; one turbo replayed keeps
       # the stamp of the run that wrote them.
+      # Records what a later run may narrow by, and nothing else: the lane has
+      # already passed. A package with no records is run once more to gain
+      # them, which on a run whose tests turbo replayed is every package, and
+      # took past the job's limit. So it has a limit of its own, kept inside
+      # what the job has left, and running out of it does not fail the job: a
+      # package it did not reach keeps running in full until a later run records it.
       - name: Stamp unit test records
         if: success() && github.event_name == 'push'
+        timeout-minutes: 5
+        continue-on-error: true
         run: node scripts/ci-unit-lane.mjs stamp lane:test "$NEXTLY_UNIT_TESTS_SINCE"
 
       - name: Save unit test records
@@ -992,7 +1069,9 @@ jobs:
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
-    timeout-minutes: 30
+    # The whole suite's Test step runs for close to 30 minutes on a hosted
+    # runner, so the limit leaves it room to finish on a slower one.
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -1005,10 +1084,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1091,8 +1170,16 @@ jobs:
           path: .turbo
           key: turbo-v2-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
 
+      # Records what a later run may narrow by, and nothing else: the lane has
+      # already passed. A package with no records is run once more to gain
+      # them, which on a run whose tests turbo replayed is every package, and
+      # took past the job's limit. So it has a limit of its own, kept inside
+      # what the job has left, and running out of it does not fail the job: a
+      # package it did not reach keeps running in full until a later run records it.
       - name: Stamp unit test records
         if: success() && github.event_name == 'push'
+        timeout-minutes: 5
+        continue-on-error: true
         run: node scripts/ci-unit-lane.mjs stamp lane:test:nextly "$NEXTLY_UNIT_TESTS_SINCE"
 
       - name: Save unit test records
@@ -1140,10 +1227,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1225,8 +1312,16 @@ jobs:
           path: .turbo
           key: turbo-v2-${{ runner.os }}-${{ github.job }}-${{ github.sha }}
 
+      # Records what a later run may narrow by, and nothing else: the lane has
+      # already passed. A package with no records is run once more to gain
+      # them, which on a run whose tests turbo replayed is every package, and
+      # took past the job's limit. So it has a limit of its own, kept inside
+      # what the job has left, and running out of it does not fail the job: a
+      # package it did not reach keeps running in full until a later run records it.
       - name: Stamp unit test records
         if: success() && github.event_name == 'push'
+        timeout-minutes: 5
+        continue-on-error: true
         run: node scripts/ci-unit-lane.mjs stamp lane:test:admin "$NEXTLY_UNIT_TESTS_SINCE"
 
       - name: Save unit test records
@@ -1282,10 +1377,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1453,10 +1548,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1536,10 +1631,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1631,10 +1726,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1663,6 +1758,7 @@ jobs:
       # The plugin SDK too, which the admin builds before: its declarations are
       # read by the bundle-boundary check below.
       - name: Build the admin as a release does
+        id: admin-build
         run: env -u NODE_ENV pnpm turbo build --filter=@nextlyhq/plugin-sdk...
         env:
           TURBO_CACHE_DIR: .turbo
@@ -1676,7 +1772,10 @@ jobs:
         run: pnpm --filter @nextlyhq/admin check:budgets
 
       # Packs the package as `pnpm publish` would, and reads the packed files.
+      # This step and those below run whenever the build succeeded, since a
+      # bundle over its budget says nothing about what they check.
       - name: Check what the packed admin gives a production application
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: pnpm --filter @nextlyhq/admin check:published-build
 
       # What an application's own production build makes of the same packed
@@ -1687,17 +1786,21 @@ jobs:
       # production build. About 15 seconds here: one build of one page, then a
       # read of its chunks and a run of its first load.
       - name: Check an application's production build of the packed admin
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: pnpm --filter @nextlyhq/admin check:consumer-bundle
 
       # Before the step below rebuilds the admin in development mode: the chart
       # engine stays out of what an entry loads before it renders, and out of the
       # admin's and the plugin SDK's published types.
       - name: Check each heavy dependency loads only where a view asks for it
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: node scripts/check-bundle-boundaries.mjs
 
       # `tsdown` alone, without the stylesheet step: the check is asked only for
       # the two kinds a development-mode build must be refused for.
       - name: The check refuses a build made in development mode
+        id: admin-development-build
+        if: ${{ !cancelled() && steps.admin-build.outcome == 'success' }}
         run: |
           NODE_ENV=development pnpm --filter @nextlyhq/admin exec tsdown
           pnpm --filter @nextlyhq/admin check:published-build --packed . --must-fail-with error-detail,developer-tools
@@ -1708,6 +1811,7 @@ jobs:
       # installed development builds, so this is what shows a Lexical release
       # has not moved them out of reach.
       - name: The consumer check refuses Lexical's development build
+        if: ${{ !cancelled() && steps.admin-development-build.outcome == 'success' }}
         run: pnpm --filter @nextlyhq/admin check:consumer-bundle --must-fail-with lexical-development-build
 
       # Only a job whose checks passed publishes what it learned.
@@ -1766,8 +1870,9 @@ jobs:
     name: CI gate
     # `always()`, and it is the whole point: a gate that is skipped when
     # something upstream fails reports nothing, and nothing is what a required
-    # check must never report.
-    if: always()
+    # check must never report. The nightly run tests one advisory leg on `dev`
+    # and gates no merge, so it has no verdict to give.
+    if: always() && github.event_name != 'schedule'
     needs:
       - changes
       - comments
@@ -1788,7 +1893,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1800,6 +1905,13 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
           INERT: ${{ needs.changes.outputs.inert }}
           SUPERSEDED: ${{ needs.changes.outputs.superseded }}
+          # A draft pull request skips its browser jobs until it is marked
+          # ready, which runs this workflow again; the gate accepts that skip
+          # for the jobs named here, on a draft alone. Each one's `if:` reads
+          # `github.event.pull_request.draft`, and a test holds the two lists
+          # to each other.
+          DRAFT: ${{ github.event.pull_request.draft == true }}
+          DEFERRED_ON_DRAFT: e2e-postgres e2e-mysql
         run: node scripts/ci-gate.mjs
 
   # While pull requests narrow their unit tests, every commit on `main` must have
@@ -1829,7 +1941,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1863,23 +1975,77 @@ jobs:
   # or `if: !cancelled()` to one of them to make it run after a FAILING `ci`
   # also makes it run after a SKIPPED one, which restores the full cost on
   # every documentation change.
+  # The suite in parts, each on a runner of its own. One runner took about
+  # 30 minutes for the production run while the suite was a third of its
+  # size, and now stops at the job's limit well before the end, so no run
+  # reported on every test. The production run is the suite (`without` the
+  # page builder's specs) and the page builder's specs, each sharded by
+  # Playwright (`E2E_PAGE_BUILDER_SPECS` in `e2e/playwright.config.ts` says
+  # why the two are sharded apart); the dev server's runs take one part of
+  # their own, and the site modes' runs another. A part costs about four
+  # minutes before its first test: install and packages come from the caches,
+  # and each part builds and seeds its own playground.
+  #
+  # The parts' names share the prefix `Browser tests part (`, which
+  # scripts/main-catch-up.mjs reads as this job's every part; no other job
+  # name starts with it.
   e2e:
-    name: Browser tests
+    name: Browser tests part (${{ matrix.part }})
     needs: changes
-    if: needs.changes.outputs.inert != 'true'
+    # Not on a draft pull request: the browser tests wait until it is marked
+    # ready, which starts a run of its own (`ready_for_review` above). For a
+    # push or the queue the field is absent, so this reads as not a draft.
+    if: needs.changes.outputs.inert != 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
     environment:
       name: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) && 'turbo-cache' || 'turbo-cache-read' }}
       deployment: false
-    # 60. The job runs the production-server suite and then the dev server's own
-    # specs (DEV_SPECS): measured on hosted runners at about 30 to 34 minutes
-    # for the first and about 10 for the second, so a passing run takes about
-    # 45 and a slow runner went past the earlier 45-minute limit mid-way
-    # through the dev specs. 60 keeps a quarter spare, as the integration legs
-    # do, without letting a hung run go on indefinitely.
+    # Each part is cut to finish in about half an hour, so a passing part
+    # stays well under 45 minutes; 60 lets a part slowed by failures, each
+    # waiting out its timeout and then a retry, still reach the end and
+    # report every test, without letting a hung run go on indefinitely.
     timeout-minutes: 60
+    # Every part reports, whatever another one found: a failure in one half
+    # of the suite says nothing about the other.
+    strategy:
+      fail-fast: false
+      matrix:
+        # `specs` is `E2E_PAGE_BUILDER_SPECS` for a production part, `dev`
+        # for the part that runs the dev server's specs, or `modes` for the
+        # part that runs the site modes' specs. `id` names the part's report.
+        #
+        # The dev server's specs and the site modes' were one part. The dev
+        # server's specs now run on three servers in turn (see
+        # `E2E_DEV_SPECS_PART` in e2e/playwright.config.ts), each server
+        # adding about two and a half minutes of start, and the one part had
+        # taken 58 of its 60 minutes on a passing run, the dev server's specs
+        # 44 of them; so the two are parts of their own.
+        include:
+          - { part: "suite 1 of 3", id: suite-1, specs: without, shard: 1/3 }
+          - { part: "suite 2 of 3", id: suite-2, specs: without, shard: 2/3 }
+          - { part: "suite 3 of 3", id: suite-3, specs: without, shard: 3/3 }
+          - {
+              part: "page builder 1 of 3",
+              id: page-builder-1,
+              specs: only,
+              shard: 1/3,
+            }
+          - {
+              part: "page builder 2 of 3",
+              id: page-builder-2,
+              specs: only,
+              shard: 2/3,
+            }
+          - {
+              part: "page builder 3 of 3",
+              id: page-builder-3,
+              specs: only,
+              shard: 3/3,
+            }
+          - { part: "dev server", id: dev-server, specs: dev, shard: "" }
+          - { part: "site modes", id: modes, specs: modes, shard: "" }
 
     # Job-wide, so every turbo here reads the cache the Restore step put in
     # `.turbo`, including the one `pnpm dev:app` runs inside the webServer.
@@ -1900,10 +2066,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -1963,34 +2129,84 @@ jobs:
       # workers: measured at about four times the dev server's pace, with no
       # flakes. The build is part of this step's time. With Cache Components
       # on, the playground's default; `e2e-cache-components-off` runs it off.
+      # This part's half of the suite, and its shard of that half.
       - name: Run browser tests (production server)
-        run: pnpm --filter @nextlyhq/e2e test:e2e
+        if: matrix.specs != 'dev' && matrix.specs != 'modes'
+        run: pnpm --filter @nextlyhq/e2e test:e2e --shard=${{ matrix.shard }}
         env:
           E2E_SERVER: production
+          E2E_PAGE_BUILDER_SPECS: ${{ matrix.specs }}
 
       # The specs a production build cannot serve, on the dev server by
-      # themselves (see DEV_SPECS in e2e/playwright.config.ts). Run whether or
-      # not the step above passed, so a run reports both.
-      - name: Run the dev server's own browser tests
-        if: ${{ !cancelled() }}
+      # themselves (see DEV_SPECS in e2e/playwright.config.ts), in three runs,
+      # each on a server of its own, so no one dev server holds the memory of
+      # them all (see DEV_SPECS_PART there). The two after the first run
+      # whether or not one before them passed, so the part reports each.
+      - name: Run the dev server's own browser tests (all but the two runs below)
+        if: matrix.specs == 'dev'
         run: pnpm --filter @nextlyhq/e2e test:e2e
         env:
           E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: rest
+
+      - name: Run the dev server's own browser tests (the Schema Builder's second half)
+        if: ${{ !cancelled() && matrix.specs == 'dev' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: schema-builder
+
+      - name: Run the dev server's own browser tests (those starting a server of their own)
+        if: ${{ !cancelled() && matrix.specs == 'dev' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: own-server
 
       # The specs of a site that draws its header and footer in code, on a
       # playground started in that mode, by themselves: the runs above leave
       # them out (see HEADER_FOOTER_IN_CODE_SPECS in e2e/playwright.config.ts).
+      # Run whether or not the step above passed, so the part reports each.
       - name: Run the browser tests of a site drawing its header and footer in code
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
         run: pnpm --filter @nextlyhq/e2e test:e2e
         env:
           E2E_HEADER_FOOTER_IN_CODE_ONLY: "1"
 
+      # The specs of a site whose languages are kept in Settings, on a
+      # playground declaring none, by themselves: the runs above leave them out
+      # (see LANGUAGES_UNLOCKED_SPECS in e2e/playwright.config.ts).
+      - name: Run the browser tests of a site keeping its languages in Settings
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_LANGUAGES_UNLOCKED_ONLY: "1"
+
+      # The specs of a site holding a collection whose blocks fields are all
+      # folded away, which no usage count reaches, by themselves: on such a
+      # site every count is a floor, so the runs above leave the collection
+      # and its specs out (see FOLDED_BLOCKS_SPECS in e2e/playwright.config.ts).
+      - name: Run the browser tests of a site whose blocks fields are folded away
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_FOLDED_BLOCKS_ONLY: "1"
+
+      # The spec of the site default's first fill, by itself, on a site where
+      # that fill is still to come: every run above spends it as it starts
+      # (see FIRST_FILL_SPECS in e2e/playwright.config.ts).
+      - name: Run the browser test of the site default's first fill
+        if: ${{ !cancelled() && matrix.specs == 'modes' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_FIRST_FILL_ONLY: "1"
+
+      # One report per part, named by it: artifact names are unique in a run.
       - name: Upload report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.id }}
           path: e2e/.playwright/report
           retention-days: 7
 
@@ -2004,8 +2220,12 @@ jobs:
       # cancelled job saves nothing. That is not a detail — it is what makes the Playwright cache
       # guard above safe, because an install killed by its step timeout can never
       # persist a half-populated browser cache for later runs to skip.
+      #
+      # One part saves: every part builds the same packages from the same
+      # commit, so their `.turbo` folders hold the same entries, and a key is
+      # written once (the others' saves would only warn that it exists).
       - name: Save Turbo cache
-        if: success()
+        if: success() && matrix.id == 'suite-1'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo
@@ -2028,7 +2248,9 @@ jobs:
   e2e-postgres:
     name: Browser tests (PostgreSQL)
     needs: changes
-    if: needs.changes.outputs.inert != 'true'
+    # Not on a draft, as `e2e`; `CI gate` reads that skip as deferred, since
+    # this job is in its `DEFERRED_ON_DRAFT`.
+    if: needs.changes.outputs.inert != 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -2057,10 +2279,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -2123,7 +2345,9 @@ jobs:
   e2e-mysql:
     name: Browser tests (MySQL)
     needs: changes
-    if: needs.changes.outputs.inert != 'true'
+    # Not on a draft, as `e2e`; `CI gate` reads that skip as deferred, since
+    # this job is in its `DEFERRED_ON_DRAFT`.
+    if: needs.changes.outputs.inert != 'true' && github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -2151,10 +2375,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -2209,14 +2433,35 @@ jobs:
   # it off, so the admin and the content routes are held to both, here with the
   # same production server and dev-server specs as `e2e`.
   #
-  # Scoped on a pull request to what can behave differently between the two
-  # modes: the playground, the admin and the styles it draws with, the runtime
-  # that renders content routes, the browser suite itself and this workflow.
-  # Run on every push to main and in the merge queue. Advisory, and reported on
-  # main by `main-red`, as `cache-components` is.
+  # Advisory, and reported on main by `main-red`, as `cache-components` is.
+  # So it runs where main's verdict and the queue need it, on a push to main,
+  # main's catch-up dispatch and in the merge queue, and nightly on `dev` (the
+  # `schedule` above), rather than on every `dev` push and pull request: an
+  # hour of runner for a check that blocks nothing. A pull request asks for it
+  # with the `ci:advisory-checks` label, read from its next push or when it is
+  # marked ready; never on a draft. There it is scoped further, below, to what
+  # can behave differently between the two modes: the playground, the admin
+  # and the styles it draws with, the runtime that renders content routes, the
+  # browser suite itself and this workflow.
+  #
+  # On the nightly run `ci` does not run, so the condition reads that skip as
+  # expected there, and nowhere else: a `ci` that failed or was skipped on any
+  # other event still skips this job, as `needs` alone would.
+  # In the same parts as `e2e`, for the same reason; this one's last part runs
+  # the dev server's specs alone, since the site modes' specs are `e2e`'s.
   e2e-cache-components-off:
-    name: Browser tests (Cache Components off)
+    name: Browser tests, Cache Components off (${{ matrix.part }})
     needs: [ci]
+    if: >-
+      !cancelled() && (
+        (github.event_name == 'schedule' && needs.ci.result == 'skipped') ||
+        (needs.ci.result == 'success' && (
+          github.event_name == 'merge_group' ||
+          ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'pull_request' && github.event.pull_request.draft != true &&
+            contains(github.event.pull_request.labels.*.name, 'ci:advisory-checks'))
+        ))
+      )
     runs-on: ubuntu-latest
     # Whether its check ran; see `dev-reload`.
     outputs:
@@ -2224,8 +2469,34 @@ jobs:
     environment:
       name: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/dev')) && 'turbo-cache' || 'turbo-cache-read' }}
       deployment: false
-    # As `e2e`'s.
+    # As `e2e`'s, and in the same parts.
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: "suite 1 of 3", id: suite-1, specs: without, shard: 1/3 }
+          - { part: "suite 2 of 3", id: suite-2, specs: without, shard: 2/3 }
+          - { part: "suite 3 of 3", id: suite-3, specs: without, shard: 3/3 }
+          - {
+              part: "page builder 1 of 3",
+              id: page-builder-1,
+              specs: only,
+              shard: 1/3,
+            }
+          - {
+              part: "page builder 2 of 3",
+              id: page-builder-2,
+              specs: only,
+              shard: 2/3,
+            }
+          - {
+              part: "page builder 3 of 3",
+              id: page-builder-3,
+              specs: only,
+              shard: 3/3,
+            }
+          - { part: "dev server", id: dev-server, specs: dev, shard: "" }
     env:
       TURBO_TOKEN: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY != '' && secrets.TURBO_TOKEN || '' }}
       TURBO_REMOTE_CACHE_SIGNATURE_KEY: ${{ secrets.TURBO_REMOTE_CACHE_SIGNATURE_KEY }}
@@ -2240,7 +2511,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -2257,11 +2528,11 @@ jobs:
 
       - name: Setup pnpm
         if: steps.decide.outputs.inert != 'true'
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js with the pnpm cache
         if: steps.decide.outputs.inert != 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -2292,27 +2563,45 @@ jobs:
         run: pnpm turbo build --filter='./packages/*'
 
       - name: Run browser tests (production server)
-        if: steps.decide.outputs.inert != 'true'
-        run: pnpm --filter @nextlyhq/e2e test:e2e
+        if: steps.decide.outputs.inert != 'true' && matrix.specs != 'dev'
+        run: pnpm --filter @nextlyhq/e2e test:e2e --shard=${{ matrix.shard }}
         env:
           E2E_SERVER: production
+          E2E_PAGE_BUILDER_SPECS: ${{ matrix.specs }}
 
-      - name: Run the dev server's own browser tests
-        if: ${{ !cancelled() && steps.decide.outputs.inert != 'true' }}
+      # In the three runs `e2e`'s dev server part makes, for the same reason.
+      - name: Run the dev server's own browser tests (all but the two runs below)
+        if: steps.decide.outputs.inert != 'true' && matrix.specs == 'dev'
         run: pnpm --filter @nextlyhq/e2e test:e2e
         env:
           E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: rest
+
+      - name: Run the dev server's own browser tests (the Schema Builder's second half)
+        if: ${{ !cancelled() && steps.decide.outputs.inert != 'true' && matrix.specs == 'dev' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: schema-builder
+
+      - name: Run the dev server's own browser tests (those starting a server of their own)
+        if: ${{ !cancelled() && steps.decide.outputs.inert != 'true' && matrix.specs == 'dev' }}
+        run: pnpm --filter @nextlyhq/e2e test:e2e
+        env:
+          E2E_DEV_SPECS_ONLY: "1"
+          E2E_DEV_SPECS_PART: own-server
 
       - name: Upload report
         if: ${{ !cancelled() && steps.decide.outputs.inert != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: playwright-report-cache-components-off
+          name: playwright-report-cache-components-off-${{ matrix.id }}
           path: e2e/.playwright/report
           retention-days: 7
 
+      # One part saves, as in `e2e`.
       - name: Save Turbo cache
-        if: success() && steps.decide.outputs.inert != 'true'
+        if: success() && steps.decide.outputs.inert != 'true' && matrix.id == 'suite-1'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo
@@ -2369,10 +2658,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -2472,7 +2761,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -2487,11 +2776,11 @@ jobs:
 
       - name: Setup pnpm
         if: steps.decide.outputs.inert != 'true'
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js with the pnpm cache
         if: steps.decide.outputs.inert != 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -2525,6 +2814,11 @@ jobs:
   # the request, the clock or the database above a boundary fails), then serves
   # the seeded build and requests each kind of content route, failing on a 5xx
   # or on Next.js reporting uncached data or the clock read too early.
+  #
+  # The playground maps `nextly` to its source, so Next.js bundles it there. A
+  # user's app installs it as a server-external package, which Next.js never
+  # compiles, so the last steps build and serve a small app that installs the
+  # packed `nextly` instead (`scripts/installed-cache-components-app.mjs`).
   #
   # Advisory, and reported on main by `main-red`, as `dev-reload` is.
   cache-components:
@@ -2568,7 +2862,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -2577,16 +2871,16 @@ jobs:
         env:
           SCOPE_TITLE: Cache Components scope
           # An inclusion list: what renders the playground's content routes.
-          INERT_PATHS: '^(?!(packages/nextly/src/runtime/.*|packages/nextly/src/domains/(collections/services/collection-query-service|singles/services/single-query-service)\.ts|packages/nextly/src/domains/releases/.*|packages/blocks-react/src/.*|apps/playground/.*|pnpm-lock\.yaml|\.github/workflows/ci\.yml)$)'
+          INERT_PATHS: '^(?!(packages/nextly/src/runtime/.*|packages/nextly/src/cache-components\.ts|packages/nextly/src/domains/(collections/services/collection-query-service|singles/services/single-query-service)\.ts|packages/nextly/src/domains/releases/.*|packages/blocks-react/src/.*|apps/playground/.*|packages/nextly/(package\.json|tsdown\.config\.ts)|scripts/(installed-cache-components-app|adapter-vercel-trace-app|cli-entry)\.mjs|pnpm-lock\.yaml|\.github/workflows/ci\.yml)$)'
         run: node scripts/change-scope.mjs
 
       - name: Setup pnpm
         if: steps.decide.outputs.inert != 'true'
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js with the pnpm cache
         if: steps.decide.outputs.inert != 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -2605,14 +2899,22 @@ jobs:
       # Empty of content, not of schema: the build creates no table, a production
       # start refuses a plugin no `nextly plugins install` has recorded, and
       # `<SiteCode>` in the root layout starts Nextly while `next build`
-      # prerenders `/_not-found`. The tables come from `provision-empty.ts`, as
-      # in the Build step above.
+      # prerenders `/_not-found`. The tables come from `provision-empty.ts`,
+      # adopted by `nextly migrate:baseline`, as in the Build step above.
+      #
+      # Each build step starts without `apps/playground/src/db/migrations`. The
+      # playground keeps no migration files: `migrate:baseline` writes one for
+      # the step's own database, and a later step that found it would not
+      # record its own baseline, so its `nextly migrate` refused the file as
+      # unproven against the tables `provision-empty.ts` had just made.
       - name: Build on an empty database
         if: steps.decide.outputs.inert != 'true'
         env:
           DATABASE_URL: file:${{ runner.temp }}/cache-components-empty.db
         run: |
+          rm -rf apps/playground/src/db/migrations
           pnpm --filter playground exec tsx scripts/provision-empty.ts
+          pnpm --filter playground exec nextly migrate:baseline
           pnpm --filter playground exec nextly migrate
           pnpm --filter playground exec nextly plugins install --all
           pnpm --filter playground exec next build
@@ -2626,7 +2928,9 @@ jobs:
         env:
           DATABASE_URL: file:${{ runner.temp }}/cache-components-debug.db
         run: |
+          rm -rf apps/playground/src/db/migrations
           pnpm --filter playground exec tsx scripts/provision-empty.ts
+          pnpm --filter playground exec nextly migrate:baseline
           pnpm --filter playground exec nextly migrate
           pnpm --filter playground exec nextly plugins install --all
           pnpm --filter playground exec next build --debug-prerender
@@ -2636,6 +2940,7 @@ jobs:
         env:
           DATABASE_URL: file:${{ runner.temp }}/cache-components-seeded.db
         run: |
+          rm -rf apps/playground/src/db/migrations
           pnpm --filter playground exec tsx scripts/seed.ts
           pnpm --filter playground exec nextly plugins install --all
           pnpm --filter playground exec next build
@@ -2675,6 +2980,35 @@ jobs:
             exit 1
           fi
 
+      # Packed rather than linked, so the app installs what npm would publish,
+      # and Next.js loads `nextly` from node_modules as an external.
+      - name: Pack nextly for an app that installs it
+        if: steps.decide.outputs.inert != 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/nextly-pack"
+          for dir in $(node scripts/installed-cache-components-app.mjs --packages); do
+            (cd "$dir" && pnpm pack --pack-destination "$RUNNER_TEMP/nextly-pack")
+          done
+          node scripts/installed-cache-components-app.mjs "$RUNNER_TEMP/installed-app" "$RUNNER_TEMP/nextly-pack"
+          cd "$RUNNER_TEMP/installed-app"
+          pnpm install --no-frozen-lockfile
+
+      # `next build` prerenders `/`, which asks Nextly for its lifetime: a
+      # Nextly that read the clock there fails the build.
+      - name: Build the app that installs nextly
+        if: steps.decide.outputs.inert != 'true'
+        # Its prerender runs a packed nextly: usage data goes to the test
+        # project, as from every launcher under scripts/.
+        env:
+          NEXTLY_TELEMETRY_PROJECT: test
+        run: |
+          cd "$RUNNER_TEMP/installed-app"
+          ./node_modules/.bin/next build
+
+      - name: Serve the app that installs nextly
+        if: steps.decide.outputs.inert != 'true'
+        run: node scripts/installed-cache-components-app.mjs --verify "$RUNNER_TEMP/installed-app"
+
   # Cross-platform smoke test for the scaffolder. Catches Windows path
   # separator bugs and macOS-specific issues that only surface in fresh
   # installs. Runs after the main `ci` job to avoid wasting minutes when
@@ -2707,10 +3041,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -2813,7 +3147,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -2831,10 +3165,14 @@ jobs:
             Scaffold build / Scaffold blank-pnpm9
             Scaffold build / Scaffold blank-pnpm11
             Scaffold build / Scaffold blank-bundled
-            Scaffold build / Scaffold blog-code-first
-            Scaffold build / Scaffold blog-visual
-            Scaffold build / Scaffold blog-cache-components
             Scaffold build / Scaffold existing-create-next-app
+            Scaffold build / First deploy (blank, postgresql)
+            Scaffold build / First deploy (blank, mysql)
+            Scaffold build / First deploy (blank, sqlite)
+            Scaffold build / First deploy (website, postgresql)
+            Scaffold build / First deploy (website, mysql)
+            Scaffold build / First deploy (website, sqlite)
+            Scaffold build / First deploy on Windows (blank, sqlite)
           token: ${{ github.token }}
 
       # Everything is inert but the paths scaffold-build.yml's pull-request
@@ -2846,7 +3184,7 @@ jobs:
           LAST_TESTED_SHA: ${{ steps.newer.outputs.last-tested-sha }}
           SCOPE_TITLE: Scaffold build scope
           INERT_PATHS: "."
-          ALWAYS_RUN_PATHS: '^(templates/(base|blank|blog)/|packages/create-nextly-app/|\.github/workflows/scaffold-build\.yml$|\.github/actions/serve-workspace-packages/)'
+          ALWAYS_RUN_PATHS: '^(templates/(base|blank)/|packages/create-nextly-app/|\.github/workflows/scaffold-build\.yml$|\.github/actions/serve-workspace-packages/)'
         run: node scripts/change-scope.mjs
 
   scaffold-build:
@@ -2890,10 +3228,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -3153,10 +3491,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -3186,17 +3524,47 @@ jobs:
           pnpm exec vitest run --dir scripts --reporter=verbose
           scripts/cli-entry.cli.test.mjs
 
+      # The scripts `nextly completion` prints are each parsed by their own shell. The runners
+      # carry bash and PowerShell; zsh and fish are installed here, on Linux. A failed install is
+      # tried once more after refreshing the package lists, then fails this step by name, apart
+      # from the tests. NEXTLY_REQUIRE_SHELLS makes a shell it names that is still missing fail
+      # its test rather than skip it, so a lost install can't read as a pass.
+      - name: Install zsh and fish for the completion script suite
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          sudo apt-get install -y --no-install-recommends zsh fish || {
+            echo "Installing zsh and fish failed; refreshing the package lists and trying once more."
+            sleep 10
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends zsh fish
+          }
+
+      - name: Completion script suite (each script parses in its shell)
+        if: ${{ !cancelled() }}
+        env:
+          NEXTLY_REQUIRE_SHELLS: ${{ runner.os == 'Linux' && 'bash zsh fish pwsh' || 'pwsh' }}
+        run: >
+          pnpm --filter nextly exec vitest run --reporter=verbose
+          src/cli/__tests__/completion-scripts-parse.test.ts
+
   # `nextly --version`, `nextly --help`, an unknown command and every command's
   # `--help` answer within 500 ms: the median of 10 runs of the built bin,
   # started with node directly on this runner (scripts/check-cli-startup.mjs).
   # The commands come from the program's own list, so a new command's help is
-  # timed by being defined. Linux only: the budget is stated for this runner.
+  # timed by being defined. Then every command is timed to its first line, and
+  # to the moment its own code has loaded (5 runs each, reported with the
+  # modules it resolved; a temporary limit of 3.5 s keeps it from growing).
+  # Last, every command that may reach a database is timed to its connection,
+  # which is only reported, except one that declares why it must not be run.
+  # Linux only: the budgets are stated for this runner.
   cli-startup:
     name: CLI start-up timing
     needs: [changes]
     if: needs.changes.outputs.inert != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The limit leaves the build and every command's timings room to finish on
+    # a slower runner, so a run ends with its result rather than cut off.
+    timeout-minutes: 40
 
     steps:
       - name: Checkout
@@ -3205,10 +3573,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -3221,7 +3589,7 @@ jobs:
       - name: Build nextly
         run: pnpm turbo build --filter=nextly...
 
-      - name: Answer-only invocations within 500 ms
+      - name: "Start-up budgets: answers, first lines, code loads"
         run: node scripts/check-cli-startup.mjs
 
   # Keeps one issue open while a job above that does not block a merge is red
@@ -3273,7 +3641,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 

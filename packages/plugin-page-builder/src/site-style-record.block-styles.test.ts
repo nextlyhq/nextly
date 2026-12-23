@@ -123,9 +123,37 @@ describe("a ★ on an override of a built-in", () => {
 describe("a built-in block style's name", () => {
   it("can't be changed: a block or a plugin names it in code", () => {
     expect(issuesOf([{ ...text, label: "Link" }])).toEqual([
-      'classes[0] is a built-in block style, "Text", so it can\'t be renamed.',
+      'classes[0] is a built-in block style, "Link style", so it can\'t be renamed.',
     ]);
     expect(issuesOf([{ ...text, slug: "button-link" }])).not.toEqual([]);
+  });
+
+  it("reads as the code names it now where the site stored the name the code gave it before", () => {
+    // A site that hid the Button's link style while it was named "Text"
+    // stored the whole row, that name with it.
+    const stored = { ...text, label: "Text", hidden: true as const };
+    // Its next save is not refused as a rename.
+    expect(issuesOf([stored])).toEqual([]);
+    const merged = resolveSiteStyle(policy.defaults, {
+      classes: [stored],
+    }).classes?.find(entry => entry.id === text.id);
+    // Shown under the code's name, its keys and its mark as stored.
+    expect(merged).toMatchObject({
+      id: text.id,
+      slug: text.slug,
+      blockType: text.blockType,
+      label: "Link style",
+      hidden: true,
+    });
+    // And what the editor saves back from that read is accepted, its keys
+    // unchanged.
+    const saved = classOverrideOf(configured, [merged as NamedClass]);
+    expect(saved).toEqual([{ ...text, hidden: true }]);
+    expect(issuesOf(saved)).toEqual([]);
+  });
+
+  it("CONTROL: still refuses a name the code never gave it", () => {
+    expect(issuesOf([{ ...text, label: "Text link" }])).not.toEqual([]);
   });
 
   it("is kept while its styles are edited, and a site's own style may be renamed", () => {

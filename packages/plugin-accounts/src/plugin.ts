@@ -18,6 +18,7 @@ import { accountsError } from "./errors";
 import { ACCOUNTS_EVENTS } from "./flows/deps";
 import { primedPasswordPacer, type PasswordPacer } from "./flows/pacer";
 import { reportEveryAccountDeleted } from "./flows/uninstall";
+import { linkArrivalHandler } from "./http/link-arrival";
 import { accountKind } from "./http/principal";
 import { accountsRoutes } from "./http/routes";
 import {
@@ -36,7 +37,12 @@ import {
 import { accountsService } from "./server/service";
 import { resolveAccountsSettings, type AccountsOptions } from "./settings";
 import { accountsEmailTemplates } from "./wiring/emails";
-import { sendEmailJob, sweepJob } from "./wiring/jobs";
+import {
+  SEND_EMAIL_JOB,
+  SEND_EMAIL_JOB_BEFORE_REFS,
+  sendEmailJob,
+  sweepJob,
+} from "./wiring/jobs";
 import {
   accountPrincipals,
   flowDepsFor,
@@ -104,6 +110,14 @@ export function buildAccounts(
     // build carries every API it calls.
     nextly: `>=${PLUGIN_VERSION}`,
     schemaVersion: SCHEMA_VERSION,
+    // Its list of accounts sits with the site's own people, under Users. The
+    // description is what the admin's plugin lists show for it, in place of
+    // the bare package name.
+    admin: {
+      placement: "users",
+      description:
+        "Experimental. Lets site visitors sign up, sign in and manage their own account, kept apart from staff users.",
+    },
     contributes: {
       schema: accountsSchema,
       // The limit rules every flow reserves on, from the site's settings;
@@ -111,6 +125,14 @@ export function buildAccounts(
       limits: accountsLimitRules(settings),
       principals: [accountKind(deps)],
       routes: [...accountsRoutes(deps), ...staffRoutes(deps)],
+      // Where the site asked for the cookie (`linkTokens`), a visitor
+      // arriving from an email link is sent on to the page without the
+      // token in its address, which a cookie keeps instead, and the page
+      // gets its referrer rule, on a site whose Proxy hands requests to
+      // Nextly. By default nothing is contributed, as before the option.
+      ...(settings.linkTokens === "cookie"
+        ? { proxy: [linkArrivalHandler(settings)] }
+        : {}),
       permissions: STAFF_PERMISSIONS,
       audit: STAFF_AUDIT,
       // The typed server functions, for other plugins; a site's own server
@@ -134,9 +156,21 @@ export function buildAccounts(
       },
       emailTemplates: accountsEmailTemplates(),
       events: ACCOUNTS_EVENTS.map(name => ({ name })),
+      // The send puts an email's secrets back from their refs with the
+      // secrets helper the flows minted them with, on the site's pages; the
+      // same send runs the jobs queued before secrets were queued by ref.
       jobs: [
-        sendEmailJob((email, attempt) =>
-          sendQueuedEmail(started(), email, attempt)
+        ...([SEND_EMAIL_JOB, SEND_EMAIL_JOB_BEFORE_REFS] as const).map(slug =>
+          sendEmailJob((email, attempt) => {
+            const ctx = started();
+            return sendQueuedEmail(ctx, email, attempt, {
+              secrets: coreFor(ctx).secrets,
+              settings,
+              logger: {
+                warn: (message, context) => ctx.logger.warn(message, context),
+              },
+            });
+          }, slug)
         ),
         sweepJob(now => sweepAll({ ...deps(), now: () => now }, now)),
       ],

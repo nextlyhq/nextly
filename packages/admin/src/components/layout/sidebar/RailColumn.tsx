@@ -15,8 +15,18 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@nextlyhq/ui";
-import type { ElementType, JSX, ReactNode } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ElementType,
+  type JSX,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
+import { ChevronDown } from "@admin/components/icons";
 import { ThemeAwareLogo } from "@admin/components/shared/ThemeAwareLogo";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
@@ -43,6 +53,8 @@ export function RailColumn({
   settled,
   children,
   foot,
+  search,
+  named = false,
 }: {
   /** Whether every answer the rail draws from is in. */
   settled: boolean;
@@ -50,16 +62,33 @@ export function RailColumn({
   children: ReactNode;
   /** The rail's foot: the reader's Inbox and account menu. */
   foot: ReactNode;
+  /**
+   * The Search entry, under the logo and above the entries: kept out of the
+   * scrolling list, so it stays in view on a short window as the logo does.
+   * Its place is kept while it is absent (the loading outline).
+   */
+  search?: ReactNode;
+  /**
+   * The column as the phone's drawer draws it: wide enough for each entry's
+   * name beside its icon (`RailEntry`'s `named`), rather than icons alone.
+   */
+  named?: boolean;
 }): JSX.Element {
   const branding = useBranding();
+  const { listRef, slotRef, overflow, measure, showMore } =
+    useRailOverflow(children);
   return (
     <aside
       className={cn(
         // `min-h-0`, so on a short window the rail is as tall as the window
         // and its navigation scrolls, rather than the rail growing past the
-        // window and pushing its foot out of sight.
-        "flex min-h-0 flex-col items-center py-4 bg-sidebar  border-r border-border z-50",
-        "w-[72px] shrink-0"
+        // window and pushing its foot out of sight. On a window too short
+        // even for the list's least height (two entries) beside the logo,
+        // Search and the foot, the column itself scrolls, so the foot stays
+        // within reach rather than squeezing the entries out.
+        "flex min-h-0 flex-col overflow-y-auto py-4 bg-sidebar  border-r border-border z-50",
+        named ? "w-64 items-stretch" : "w-[72px] items-center",
+        "shrink-0"
       )}
       // Whether every answer the rail draws from is in, so a reader of the
       // page (the layout-shift browser test) can tell when the rail is done.
@@ -70,6 +99,8 @@ export function RailColumn({
         href={ROUTES.DASHBOARD}
         className={cn(
           "mb-8 flex shrink-0 items-center justify-center h-10 w-10 rounded-md group",
+          // Under the entries' icons, which a named column starts at its left.
+          named && "ml-3",
           RAIL_FOCUS_RING
         )}
       >
@@ -80,18 +111,153 @@ export function RailColumn({
         />
       </Link>
 
+      {/* Search's box, held whether or not Search is drawn yet: the loading
+          outline passes none, and the entries below must not jump down when
+          the settled rail replaces it. */}
+      <div data-rail-search-slot="" className="mb-4 flex h-11 shrink-0 px-3">
+        {search}
+      </div>
+
       {/* Main Icons */}
       {/* The one part of the rail that gives way on a short window: it
           scrolls, so the logo above and the account foot below stay in
           view. Padded vertically so a focus ring at either end is not cut
           off by the scroll edge. */}
-      <nav className="flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto px-3 py-1 [scrollbar-width:none]">
-        {children}
-      </nav>
+      {/* The list's cue: where entries run past an edge, a fade at that edge
+          says more are there, so none is hidden without a sign. The fades lie
+          over the list and take no pointer, so an entry under one still
+          answers a click. The list keeps at least two entries' height (two
+          2.75rem entries, the gap and its padding): with none in view, More
+          would have nothing to scroll by. */}
+      <div className="relative flex min-h-28 w-full flex-1 flex-col">
+        <nav
+          ref={listRef}
+          onScroll={measure}
+          className="flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto px-3 py-1 [scrollbar-width:none]"
+        >
+          {children}
+        </nav>
+        {overflow.above ? (
+          <div
+            data-rail-fade="top"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 top-0 h-8 bg-gradient-to-b from-sidebar to-transparent"
+          />
+        ) : null}
+        {overflow.below ? (
+          <div
+            data-rail-fade="bottom"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-sidebar to-transparent"
+          />
+        ) : null}
+      </div>
+
+      {/* While the entries run past the rail at all, a slot holds the More
+          button: shown while some lie below, and kept empty once the reader
+          has scrolled to the end, so the list does not change height and
+          jump as the button comes and goes. */}
+      {overflow.above || overflow.below ? (
+        <div
+          ref={slotRef}
+          className="flex h-7 shrink-0 items-center justify-center"
+        >
+          {overflow.below ? (
+            <button
+              type="button"
+              onClick={showMore}
+              className={cn(
+                "inline-flex min-h-6 items-center gap-0.5 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground hover-unified cursor-pointer",
+                RAIL_FOCUS_RING
+              )}
+            >
+              More
+              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {foot}
     </aside>
   );
+}
+
+/** Whether the rail's list has entries out of view above and below. */
+interface RailOverflow {
+  above: boolean;
+  below: boolean;
+}
+
+/** Within a pixel of an edge counts as at it: a zoomed page scrolls to fractions. */
+const EDGE_SLACK = 1;
+
+/**
+ * Whether the rail's entries run past either edge of its list, measured on
+ * mount, whenever the entries change, the list is resized or it scrolls; and
+ * what More does: scroll down by most of what the list shows, so the entries
+ * that were last in view stay in sight at its top.
+ */
+function useRailOverflow(entries: ReactNode): {
+  listRef: RefObject<HTMLElement | null>;
+  slotRef: RefObject<HTMLDivElement | null>;
+  overflow: RailOverflow;
+  measure: () => void;
+  showMore: () => void;
+} {
+  const listRef = useRef<HTMLElement | null>(null);
+  const slotRef = useRef<HTMLDivElement | null>(null);
+  const [overflow, setOverflow] = useState<RailOverflow>({
+    above: false,
+    below: false,
+  });
+  const measure = useCallback(() => {
+    const list = listRef.current;
+    if (list === null) return;
+    // While More's slot shows, it takes its height from the list. Entries
+    // that fit the list with that height given back are all in view once the
+    // slot goes, as a fresh load at this size shows them: measured as if the
+    // slot were not there, or a window resized taller keeps More for nothing.
+    const slot = slotRef.current?.offsetHeight ?? 0;
+    const fits =
+      list.scrollTop <= EDGE_SLACK &&
+      list.scrollHeight <= list.clientHeight + slot + EDGE_SLACK;
+    const above = !fits && list.scrollTop > EDGE_SLACK;
+    const below =
+      !fits &&
+      list.scrollTop + list.clientHeight < list.scrollHeight - EDGE_SLACK;
+    // The same answer keeps the same object, so a scroll redraws nothing.
+    setOverflow(prev =>
+      prev.above === above && prev.below === below ? prev : { above, below }
+    );
+  }, []);
+
+  // Before paint, so a cue never appears a frame late; again whenever the
+  // entries change, since that changes how far they run.
+  useLayoutEffect(measure, [measure, entries]);
+
+  // A window resized taller or shorter changes the list's height alone.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (list === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(list);
+    return () => observer.disconnect();
+  }, [measure]);
+
+  const showMore = useCallback(() => {
+    const list = listRef.current;
+    if (list === null) return;
+    const still =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    list.scrollBy({
+      top: Math.max(list.clientHeight * 0.75, 1),
+      behavior: still ? "auto" : "smooth",
+    });
+  }, []);
+
+  return { listRef, slotRef, overflow, measure, showMore };
 }
 
 /**
@@ -107,6 +273,7 @@ export function RailEntry({
   selected,
   asLink,
   onSelect,
+  named = false,
 }: {
   label: string;
   icon: ElementType;
@@ -115,10 +282,16 @@ export function RailEntry({
   /** A link to `href`, or a button that only selects the entry. */
   asLink: boolean;
   onSelect?: () => void;
+  /**
+   * Its name in words beside its icon, the whole width of the column: the
+   * phone's drawer, where there is no pointer to show a tooltip.
+   */
+  named?: boolean;
 }): JSX.Element {
   // Unselected items use muted foreground so the resting icon meets contrast; a faint primary alpha did not.
   const className = cn(
-    "flex shrink-0 items-center justify-center h-11 w-11 rounded-md transition-all duration-200 cursor-pointer relative",
+    "flex shrink-0 items-center h-11 rounded-md transition-all duration-200 cursor-pointer relative",
+    named ? "w-full justify-start gap-3 px-3" : "w-11 justify-center",
     RAIL_FOCUS_RING,
     selected
       ? // `sidebar-accent` rather than `muted`: it is the surface
@@ -131,7 +304,36 @@ export function RailEntry({
         "bg-sidebar-accent text-sidebar-accent-foreground"
       : "text-muted-foreground hover-unified"
   );
-  const content = <Icon className="h-5 w-5" />;
+  const content = named ? (
+    <>
+      <Icon className="h-5 w-5 shrink-0" aria-hidden="true" />
+      <span className="truncate text-sm font-medium">{label}</span>
+    </>
+  ) : (
+    <Icon className="h-5 w-5" />
+  );
+  if (named) {
+    // Named by its own words, so it needs no tooltip and no label of its own.
+    return asLink ? (
+      <Link
+        href={href}
+        onClick={onSelect}
+        className={className}
+        data-active={selected}
+      >
+        {content}
+      </Link>
+    ) : (
+      <button
+        type="button"
+        onClick={onSelect}
+        className={className}
+        data-active={selected}
+      >
+        {content}
+      </button>
+    );
+  }
   return (
     <Tooltip delayDuration={0}>
       <TooltipTrigger asChild>
@@ -204,7 +406,10 @@ export function RailGhostItems({
   );
 }
 
-/** The rail's foot before the reader is known: the Inbox's and the avatar's shapes. */
+/**
+ * The rail's foot before the reader is known: the Inbox's, Help's and the
+ * avatar's shapes, in the foot's order.
+ */
 export function RailFootGhost({
   className,
 }: {
@@ -216,9 +421,11 @@ export function RailFootGhost({
       data-testid="rail-foot-ghost"
       className={cn("flex flex-col items-center gap-2", className)}
     >
-      <span className="flex h-11 w-11 items-center justify-center">
-        <Skeleton still className="size-5 rounded-md" />
-      </span>
+      {["inbox", "help"].map(item => (
+        <span key={item} className="flex h-11 w-11 items-center justify-center">
+          <Skeleton still className="size-5 rounded-md" />
+        </span>
+      ))}
       <Skeleton still className="size-11 rounded-full" />
     </div>
   );

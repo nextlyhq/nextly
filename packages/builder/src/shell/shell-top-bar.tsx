@@ -18,11 +18,16 @@ import * as React from "react";
 
 import type { CanvasZoom } from "../canvas/canvas-zoom";
 import { CanvasZoomControl } from "../canvas/canvas-zoom-control";
-import { ChromeTooltip } from "../chrome-tooltip";
+import { PANEL_TOGGLE_WORDS } from "../glossary/words";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
 
+import {
+  useLatestCallback,
+  useLatestOptionalCallback,
+} from "./latest-callback";
 import type { BuilderShellProps } from "./shell-props";
 import { PANEL_DIVIDER_CLASS } from "./shell-stylesheet";
-import { useTopBarRoom } from "./top-bar-room";
+import { useTopBarRoom, type TopBarStage } from "./top-bar-room";
 
 /**
  * The exit's words where the host names no other: it returns to the document
@@ -38,10 +43,62 @@ export const DEFAULT_EXIT_LABEL = "Exit editor";
  *
  * As room runs out the bar gives way in one order: the title shortens first,
  * and once it is at its shortest the bar is crowded (`data-crowded`), and the
- * words marked `data-topbar-word` step aside, keeping their icons and names
- * (`top-bar-room`). Nothing else shortens.
+ * words marked `data-topbar-word` step aside, keeping their icons and names.
+ * Still short, it is tight (`data-tight`), and the canvas tools marked
+ * `data-topbar-tight` step aside too (`top-bar-room`). Nothing else shortens.
+ *
+ * Drawn again only when something it shows changes. The shell renders again
+ * for every change of what it holds, a selection among them, and hands the
+ * bar a new header ref and new handlers each time; those are read when
+ * called, so the memoised bar is handed the same functions, and a host whose
+ * columns keep their identity has its whole bar left alone. Whether a handler
+ * is there at all is kept as given, since the bar draws the exit and the
+ * left panel's toggle only for a handler there is.
  */
-export function ShellTopBar({
+export function ShellTopBar(props: TopBarProps): React.JSX.Element {
+  const headerRef = useLatestCallback(props.headerRef);
+  const onExit = useLatestOptionalCallback(props.onExit);
+  const onLeft = useLatestOptionalCallback(props.onLeft);
+  const onInspector = useLatestOptionalCallback(props.onInspector);
+  return (
+    <KeptTopBar
+      {...props}
+      headerRef={headerRef}
+      onExit={onExit}
+      onLeft={onLeft}
+      onInspector={onInspector}
+    />
+  );
+}
+
+/** The top bar's props, from the shell's own and the host's. */
+type TopBarProps = Pick<
+  BuilderShellProps,
+  "onExit" | "exitLabel" | "title" | "topBar" | "topBarCenter" | "topBarEnd"
+> & {
+  headerRef: (element: HTMLElement | null) => void;
+  zoom: CanvasZoom;
+  appliedScale: number;
+  onZoomPick: ((next: CanvasZoom) => void) | undefined;
+  leftShown: boolean;
+  inspectorShown: boolean;
+  /** Absent when the host offers no left panel, so there is nothing to show. */
+  onLeft: (() => void) | undefined;
+  /** Absent when the shell draws no right panel (a read-only document). */
+  onInspector: (() => void) | undefined;
+};
+
+/**
+ * Whether the host's second view shows in place of the canvas: the canvas's
+ * tools (the centre column with the zoom, and the side-panel toggles) are
+ * hidden then, kept mounted, and nothing else in the bar moves. Provided by
+ * the shell's regions, read by the two parts it hides.
+ */
+export const CanvasToolsHiddenContext: React.Context<boolean> =
+  React.createContext(false);
+
+/** The bar itself, memoised, so it draws again only for a prop that changed. */
+const KeptTopBar = React.memo(function TopBar({
   headerRef,
   onExit,
   exitLabel = DEFAULT_EXIT_LABEL,
@@ -56,23 +113,10 @@ export function ShellTopBar({
   inspectorShown,
   onLeft,
   onInspector,
-}: Pick<
-  BuilderShellProps,
-  "onExit" | "exitLabel" | "title" | "topBar" | "topBarCenter" | "topBarEnd"
-> & {
-  headerRef: (element: HTMLElement | null) => void;
-  zoom: CanvasZoom;
-  appliedScale: number;
-  onZoomPick: ((next: CanvasZoom) => void) | undefined;
-  leftShown: boolean;
-  inspectorShown: boolean;
-  /** Absent when the host offers no left panel, so there is nothing to show. */
-  onLeft: (() => void) | undefined;
-  onInspector: () => void;
-}): React.JSX.Element {
+}: TopBarProps): React.JSX.Element {
   // The bar itself, kept here as well as handed to the shell, so it can be
   // measured for room.
-  const { ref, crowded } = useTopBarRoom(headerRef);
+  const { ref, stage } = useTopBarRoom(headerRef);
   return (
     <header
       ref={ref}
@@ -88,9 +132,8 @@ export function ShellTopBar({
       // `nx-builder-topbar` sets every control inside at the editor's density.
       className="nx-builder-topbar border-[color:var(--nx-builder-divider)] @container/topbar grid h-12 shrink-0 grid-cols-[minmax(0,1fr)_auto_minmax(max-content,1fr)] items-center gap-2 border-b px-2"
       aria-label="Editor actions"
-      // Crowded once the title is at its shortest: the words that step
-      // aside next do so (`nx-builder-topbar` in the stylesheet).
-      data-crowded={crowded ? "" : undefined}
+      // How far the bar gives way (`stageAttributes`).
+      {...stageAttributes(stage)}
     >
       <div data-topbar="start" className="flex min-w-0 items-center gap-2">
         {/*
@@ -139,7 +182,7 @@ export function ShellTopBar({
         ) : null}
         {topBar}
       </div>
-      <div data-topbar="centre" className="flex items-center gap-2">
+      <CentreColumn>
         {topBarCenter}
         {/*
           Rendered by the shell, not handed to the host as a slot, because the
@@ -159,7 +202,7 @@ export function ShellTopBar({
           appliedScale={appliedScale}
           onChange={onZoomPick}
         />
-      </div>
+      </CentreColumn>
       <div
         data-topbar="end"
         className="flex min-w-0 items-center justify-end gap-2"
@@ -176,6 +219,46 @@ export function ShellTopBar({
         <EndControls topBarEnd={topBarEnd} />
       </div>
     </header>
+  );
+});
+
+/**
+ * The bar's attributes for how far it gives way. Crowded once the title is
+ * at its shortest: the words that step aside next do so. Tight once the bar
+ * is still short with every word aside: the canvas tools marked to do so
+ * step aside too (`nx-builder-topbar` in the stylesheet).
+ */
+function stageAttributes(stage: TopBarStage): {
+  "data-crowded": "" | undefined;
+  "data-tight": "" | undefined;
+} {
+  return {
+    "data-crowded": stage.crowded ? "" : undefined,
+    "data-tight": stage.tight ? "" : undefined,
+  };
+}
+
+/**
+ * The bar's centre: the devices and the zoom. While the host's second view
+ * shows, invisible and inert rather than removed: its column keeps its place
+ * in the bar's grid, so the end column stays at the bar's end and nothing in
+ * the bar moves.
+ */
+function CentreColumn({
+  children,
+}: {
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const hidden = React.useContext(CanvasToolsHiddenContext);
+  return (
+    <div
+      data-topbar="centre"
+      inert={hidden}
+      aria-hidden={hidden || undefined}
+      className={cn("flex items-center gap-2", hidden && "invisible")}
+    >
+      {children}
+    </div>
   );
 }
 
@@ -265,10 +348,21 @@ function SidePanelToggles({
   leftShown: boolean;
   inspectorShown: boolean;
   onLeft: (() => void) | undefined;
-  onInspector: () => void;
+  onInspector: (() => void) | undefined;
 }): React.JSX.Element {
+  // Stepped aside with the canvas while the host's second view shows:
+  // invisible and inert, keeping their width, so nothing else in the bar
+  // moves, the title's room included.
+  const hidden = React.useContext(CanvasToolsHiddenContext);
   return (
-    <div className="flex shrink-0 items-center gap-0.5">
+    <div
+      inert={hidden}
+      aria-hidden={hidden || undefined}
+      className={cn(
+        "flex shrink-0 items-center gap-0.5",
+        hidden && "invisible"
+      )}
+    >
       {onLeft === undefined ? null : (
         <PanelToggleButton
           label="Left panel"
@@ -279,14 +373,16 @@ function SidePanelToggles({
           OpenIcon={PanelLeftOpen}
         />
       )}
-      <PanelToggleButton
-        label="Inspector"
-        side="right"
-        shown={inspectorShown}
-        onClick={onInspector}
-        CloseIcon={PanelRightClose}
-        OpenIcon={PanelRightOpen}
-      />
+      {onInspector === undefined ? null : (
+        <PanelToggleButton
+          label={PANEL_TOGGLE_WORDS.rightPanel}
+          side="right"
+          shown={inspectorShown}
+          onClick={onInspector}
+          CloseIcon={PanelRightClose}
+          OpenIcon={PanelRightOpen}
+        />
+      )}
     </div>
   );
 }

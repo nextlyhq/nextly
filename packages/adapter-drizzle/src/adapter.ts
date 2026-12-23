@@ -42,8 +42,10 @@ import {
   closeFrame,
   enqueueIn,
   joinable,
+  inRegistrationOrder,
   openFrame,
   outermost,
+  partOpenBeside,
   settleNested,
   undone,
   type Committed,
@@ -185,6 +187,24 @@ function wait(ms: number): Promise<void> {
  */
 function isPending(outcome: unknown): outcome is Promise<unknown> {
   return outcome instanceof Promise;
+}
+
+/**
+ * The savepoints a transaction context set on one outermost transaction.
+ * Each is numbered in the order it was set, from 1.
+ */
+interface ContextSavepoints {
+  /** How many it has set. */
+  set: number;
+  /** Those still set, innermost last. */
+  marks: {
+    name: string;
+    setAt: number;
+    heldBefore: number;
+    rollbackHeldBefore: number;
+  }[];
+  /** The number of the savepoint each ROLLBACK TO returned to, in order. */
+  rolledBackTo: number[];
 }
 
 /**
@@ -431,6 +451,12 @@ interface CountCapableDb {
   };
 }
 
+/**
+ * How many `afterRollback` effects this process has held, numbering each as
+ * it is held so lists held apart can be run in registration order.
+ */
+let rollbackRegistrations = 0;
+
 export abstract class DrizzleAdapter {
   // ============================================================
   // Abstract Methods (MUST be implemented by subclasses)
@@ -635,13 +661,93 @@ export abstract class DrizzleAdapter {
   }
 
   /**
+   * Bound the transaction the calling flow is inside, from now until it
+   * ends, by what `bounds` names: for a caller that opts out (`0`) or tightens
+   * the bounds from inside a transaction already open, such as a save's
+   * in-transaction hook, where the bounds its transaction opened with would
+   * otherwise stand. Sent on that transaction, as a part joined to it
+   * ({@link applyBoundsInOpenTransaction}).
+   *
+   * @experimental
+   * @param bounds - The bounds to hold the open transaction to
+   * @returns False where the flow is inside no transaction, or `bounds`
+   *   names none, and nothing was sent
+   */
+  async boundOpenTransaction(bounds: TransactionBounds): Promise<boolean> {
+    const defined = definedBounds(bounds);
+    if (!this.transactionOpenInFlow()) return false;
+    if (defined.idleMs === undefined && defined.lockWaitMs === undefined) {
+      return false;
+    }
+    await this.transaction(async context => {
+      await this.applyBoundsInOpenTransaction(context, defined);
+    });
+    return true;
+  }
+
+  /**
+   * Hold the open transaction `context` is joined to by `bounds` for the
+   * rest of it. Each dialect that keeps a bound sends it; the default sends
+   * nothing, as SQLite keeps none.
+   *
+   * @param _context - A part joined to the open transaction
+   * @param _bounds - The bounds named, each checked
+   */
+  protected async applyBoundsInOpenTransaction(
+    _context: TransactionContext,
+    _bounds: TransactionBounds
+  ): Promise<void> {}
+
+  /**
    * The bounds the calling flow's next outermost transaction is opened with
    * (`withTransactionBounds`), or none outside any scope.
    *
    * @returns The bounds in force here
    */
   protected transactionBounds(): TransactionBounds | undefined {
-    return this.boundsScope.getStore();
+    const own = this.boundsScope.getStore();
+    const resolve = flowBoundsScope().getStore();
+    const flow = resolve?.();
+    if (flow === undefined) return own;
+    // The flow's bounds first, then this adapter's own scope over them, so a
+    // scope entered on the adapter (a plugin's, the start-up passes') keeps
+    // the names it sets and the flow fills the rest.
+    return { ...definedBounds(flow), ...own };
+  }
+
+  /**
+   * Run `work` with every outermost transaction its flow opens, on any
+   * adapter, bounded by what `resolve` returns when that transaction opens:
+   * for a caller above the adapter that enters the flow before the adapter
+   * exists, such as a request that starts the services itself. `resolve` is
+   * asked at each transaction's start, so it can answer none until the
+   * caller's settings are known. A scope entered on the adapter
+   * (`withTransactionBounds`) inside replaces what it names.
+   *
+   * @experimental
+   * @param resolve - The bounds for a transaction opening now, or none
+   * @param work - The work whose transactions take them
+   * @returns What `work` returns, as it returns it
+   */
+  static withFlowTransactionBounds<T>(
+    resolve: () => TransactionBounds | undefined,
+    work: () => T
+  ): T {
+    return flowBoundsScope().run(resolve, work);
+  }
+
+  /**
+   * Run `work` outside any flow's bounds ({@link withFlowTransactionBounds}),
+   * it and every flow it starts: for work one caller triggers but that
+   * belongs to none, such as a start whose plugins schedule work of their
+   * own.
+   *
+   * @experimental
+   * @param work - The work to run with no flow's bounds
+   * @returns What `work` returns, as it returns it
+   */
+  static withoutFlowTransactionBounds<T>(work: () => T): T {
+    return flowBoundsScope().exit(work);
   }
 
   /** Each pool's reporting views, by method list (`observedPool`). Gone with the pool. */
@@ -699,7 +805,15 @@ export abstract class DrizzleAdapter {
    * it and dies with it. `undone` answers whether any part of it has rolled
    * back to its savepoint since this was asked: a read made before may
    * describe a write the rollback took away, whichever part made the write
-   * and whichever made the read. `runsOn` answers whether an executor a
+   * and whichever made the read. `madeHereUndone` answers the narrower
+   * question for a write made where this was asked: whether the part it was
+   * made in, or one around it, has rolled back to its savepoint since, or
+   * the transaction's context has rolled back to a savepoint it set before,
+   * so a rollback of a part it was not in, or to a savepoint set after it,
+   * leaves it standing; where it cannot tell (a part that has closed, a part
+   * beside it open on the connection, a rollback to a savepoint it has no
+   * record of), it answers undone.
+   * `runsOn` answers whether an executor a
    * caller was handed runs on this transaction's connection. Neither the
    * frame nor the transaction's executors are handed out.
    *
@@ -718,9 +832,38 @@ export abstract class DrizzleAdapter {
       this.transactionMarks.set(transaction, mark);
     }
     const rollbacksBefore = transaction.rollbacks;
+    // The part the calling context is in now, as an effect registered from
+    // it would be judged: a write made here is undone when this part, or one
+    // it runs inside, rolls back to its savepoint.
+    const here = this.scope.getStore();
+    // A part that has closed no longer holds what its context writes: that
+    // lands in whichever part is open on the connection, which may be an
+    // unrelated one. Likewise a write made while a part this flow is not in is
+    // open on the connection: savepoints on one connection form one stack, so
+    // the write is inside that part, and goes back with it. Where it lands
+    // cannot be told, so such a write reads as undone from the start rather
+    // than as kept. A part opened after it holds none of it.
+    const unknownPart =
+      here === undefined ||
+      !here.active ||
+      here.writesAfterClosing > 0 ||
+      partOpenBeside(here);
+    // And a write made here is undone when the transaction's context rolls
+    // back to a savepoint it set before now: one set later holds none of it.
+    const root = this.openTransactionInFlow();
+    const savepoints = root && this.contextSavepointsOf(root);
+    const setBefore = savepoints?.set ?? 0;
+    const rolledBackBefore = savepoints?.rolledBackTo.length ?? 0;
+    const undoneToSavepoint = (): boolean =>
+      savepoints !== undefined &&
+      savepoints.rolledBackTo
+        .slice(rolledBackBefore)
+        .some(setAt => setAt <= setBefore);
     return {
       transaction: mark,
       undone: () => transaction.rollbacks !== rollbacksBefore,
+      madeHereUndone: () =>
+        unknownPart || undone(here, 0) || undoneToSavepoint(),
       runsOn: executor =>
         typeof executor === "object" &&
         executor !== null &&
@@ -833,9 +976,12 @@ export abstract class DrizzleAdapter {
       return {
         committed: true,
         result,
-        effects: frame.held.filter(
-          held => !undone(held.frame, held.writesBefore)
-        ),
+        // A part a savepoint rolled back is undone though the transaction
+        // committed, so its rollback effects run with the commit's.
+        effects: [
+          ...frame.undoneRollbackHeld.splice(0),
+          ...frame.held.filter(held => !undone(held.frame, held.writesBefore)),
+        ],
       };
     } catch (error) {
       await settleNested(frame);
@@ -849,9 +995,16 @@ export abstract class DrizzleAdapter {
       return {
         committed: false,
         error,
-        effects: confirmed
-          ? rollbackEffects
-          : this.dropUnconfirmed(rollbackEffects),
+        // A part a savepoint rolled back was undone by its own confirmed
+        // ROLLBACK TO, so its rollback effects run whether or not this
+        // transaction's ROLLBACK is confirmed; each runs once, and all of
+        // them in the order they were registered.
+        effects: inRegistrationOrder([
+          ...frame.undoneRollbackHeld.splice(0),
+          ...(confirmed
+            ? rollbackEffects
+            : this.dropUnconfirmed(rollbackEffects)),
+        ]),
       };
     }
   }
@@ -948,11 +1101,18 @@ export abstract class DrizzleAdapter {
       // Opened only once the savepoint exists, so a failed SAVEPOINT leaves
       // no frame behind for a later call to join.
       const part = openFrame({ parent: frame, join: frame.join, options });
+      // The context's savepoints set before the part: those set inside it end
+      // with the part's own savepoint, whichever way it ends.
+      const savepointsBefore =
+        steps.flat === true
+          ? undefined
+          : this.contextSavepointsOf(root).marks.length;
       try {
         const result = await this.scope.run(part, () => work(steps.context));
         await settleNested(part);
         const released = steps.commit();
         if (isPending(released)) await released;
+        this.endPartSavepoints(root, savepointsBefore);
         return result;
       } catch (error) {
         // Joined work this part started and did not wait for is part of it:
@@ -966,12 +1126,143 @@ export abstract class DrizzleAdapter {
           root.doomed = { error };
         }
         await this.rollBackQuietly(steps);
+        this.endPartSavepoints(root, savepointsBefore);
         // Counted once the rollback has run, so a read made at any point
         // before it, during it included, reads as undone afterwards.
         root.rollbacks += 1;
         throw error;
       }
     });
+  }
+
+  /**
+   * The savepoints a transaction context set on each outermost transaction
+   * still open: how many it has set, those still set, innermost last, each
+   * with its number and how many `afterCommit` effects the transaction held
+   * when it was set, and the number of the savepoint each ROLLBACK TO
+   * returned to, in order. Gone with the transaction.
+   */
+  private readonly contextSavepoints = new WeakMap<
+    TransactionFrame,
+    ContextSavepoints
+  >();
+
+  /**
+   * Forget the context's savepoints set inside a part that has ended, as its
+   * RELEASE or ROLLBACK TO ended them: a later ROLLBACK TO a name they shared
+   * with one set before the part goes, as SQL does, to that earlier one.
+   *
+   * @param root - The part's outermost transaction
+   * @param before - How many were set when the part began; undefined for a
+   *   flat join, which ends none
+   */
+  private endPartSavepoints(
+    root: TransactionFrame,
+    before: number | undefined
+  ): void {
+    const marks = this.contextSavepoints.get(root)?.marks;
+    if (before !== undefined && marks !== undefined && marks.length > before) {
+      marks.length = before;
+    }
+  }
+
+  /** {@link contextSavepoints} for `root`, recorded from now if it has none. */
+  private contextSavepointsOf(root: TransactionFrame): ContextSavepoints {
+    let record = this.contextSavepoints.get(root);
+    if (record === undefined) {
+      record = { set: 0, marks: [], rolledBackTo: [] };
+      this.contextSavepoints.set(root, record);
+    }
+    return record;
+  }
+
+  /**
+   * A transaction context's savepoint methods, each sending its statement
+   * with `send` on the transaction's connection.
+   *
+   * The effects held for the transaction are scoped to each savepoint, as
+   * they are to a part joined to it ({@link runJoined}): a ROLLBACK TO drops
+   * the `afterCommit` effects registered since its savepoint was set, as it
+   * undoes the writes they announce, and counts as a part rolled back
+   * (`TransactionInFlow.undone`); a RELEASE keeps them for the enclosing
+   * transaction. The `afterRollback` effects registered since the savepoint
+   * move out of the transaction's own: what they compensate for is undone, so
+   * they run once the outermost transaction ends, committed or rolled back,
+   * and once only. The calling flow's open
+   * transaction is the one scoped; outside one the statements are only sent.
+   *
+   * @param send - Runs one statement on the transaction's connection
+   * @returns `savepoint`, `rollbackToSavepoint` and `releaseSavepoint`
+   */
+  protected contextSavepointMethods(
+    send: (statement: string) => void | Promise<void>
+  ): Required<
+    Pick<
+      TransactionContext,
+      "savepoint" | "rollbackToSavepoint" | "releaseSavepoint"
+    >
+  > {
+    const run = async (statement: string): Promise<void> => {
+      const sent = send(statement);
+      if (isPending(sent)) await sent;
+    };
+    return {
+      savepoint: async name => {
+        await run(`SAVEPOINT ${this.escapeIdentifier(name)}`);
+        const root = this.openTransactionInFlow();
+        if (root === undefined) return;
+        const record = this.contextSavepointsOf(root);
+        record.set += 1;
+        record.marks.push({
+          name,
+          setAt: record.set,
+          heldBefore: root.held.length,
+          rollbackHeldBefore: root.rollbackHeld.length,
+        });
+      },
+      rollbackToSavepoint: async name => {
+        await run(`ROLLBACK TO SAVEPOINT ${this.escapeIdentifier(name)}`);
+        const root = this.openTransactionInFlow();
+        if (root === undefined) return;
+        const record = this.contextSavepointsOf(root);
+        const at = record.marks.findLastIndex(mark => mark.name === name);
+        if (at === -1) {
+          // A savepoint this transaction has no record of: what it undid
+          // cannot be told, so every write since the transaction began reads
+          // as undone. Its held effects are kept, as which of them it undid
+          // is unknown too.
+          record.rolledBackTo.push(0);
+          root.rollbacks += 1;
+          return;
+        }
+        // The savepoint stays set; those set after it are gone with what
+        // the rollback undid.
+        record.marks.length = at + 1;
+        root.held.splice(record.marks[at].heldBefore);
+        root.undoneRollbackHeld.push(
+          ...root.rollbackHeld.splice(record.marks[at].rollbackHeldBefore)
+        );
+        record.rolledBackTo.push(record.marks[at].setAt);
+        root.rollbacks += 1;
+      },
+      releaseSavepoint: async name => {
+        await run(`RELEASE SAVEPOINT ${this.escapeIdentifier(name)}`);
+        const root = this.openTransactionInFlow();
+        const marks = root && this.contextSavepoints.get(root)?.marks;
+        const at = marks?.findLastIndex(mark => mark.name === name) ?? -1;
+        // It and every savepoint set after it end; what they held stays held
+        // for the enclosing transaction.
+        if (marks !== undefined && at !== -1) marks.length = at;
+      },
+    };
+  }
+
+  /** The outermost transaction the calling flow is inside, while it is open. */
+  private openTransactionInFlow(): TransactionFrame | undefined {
+    const frame = this.scope.getStore();
+    if (frame === undefined) return undefined;
+    const root = outermost(frame);
+    return root.finished ? undefined : root;
   }
 
   /**
@@ -1438,6 +1729,9 @@ export abstract class DrizzleAdapter {
         drizzle: framed,
         rollback: () => connection.rollback(),
         release: dirty => connection.release(dirty),
+        ...(connection.failureOf === undefined
+          ? {}
+          : { failureOf: connection.failureOf.bind(connection) }),
         // `dirty`: no ROLLBACK could be confirmed on the connection.
         afterRelease: dirty =>
           this.runHeldEffects(
@@ -1587,11 +1881,13 @@ export abstract class DrizzleAdapter {
     if (!frame) return;
     const root = outermost(frame);
     if (!root.finished) {
+      rollbackRegistrations += 1;
       root.rollbackHeld.push({
         effect: this.inRegisteringContext(effect),
         onDeferredFailure,
         frame,
         writesBefore: frame.writesAfterClosing,
+        registered: rollbackRegistrations,
       });
       return;
     }
@@ -4191,19 +4487,44 @@ function renderDefaultValue(value: unknown, columnName: string): string {
   );
 }
 
+/** The registered symbol the flow scope is kept under (`flowBoundsScope`). */
+const FLOW_BOUNDS_KEY: unique symbol = Symbol.for(
+  "nextly.adapter-drizzle.flow-bounds"
+);
+
 /**
- * The bounds `bounds` names: a positive whole number of milliseconds each,
- * the rest left out, so a scope inside another never unsets one by naming it
- * `undefined`, and nothing that is not a duration reaches a dialect's SQL.
+ * The flow scope `DrizzleAdapter.withFlowTransactionBounds` enters, one for
+ * the process: kept on `globalThis` under a registered symbol, so a second
+ * copy of this package (installed twice by a package manager) reads the same
+ * scope the first was entered with, and no flow's bounds are lost between
+ * the copy the core enters it with and the copy an adapter extends.
+ */
+function flowBoundsScope(): AsyncLocalStorage<
+  () => TransactionBounds | undefined
+> {
+  const holder = globalThis as typeof globalThis & {
+    [FLOW_BOUNDS_KEY]?: AsyncLocalStorage<() => TransactionBounds | undefined>;
+  };
+  holder[FLOW_BOUNDS_KEY] ??= new AsyncLocalStorage();
+  return holder[FLOW_BOUNDS_KEY];
+}
+
+/**
+ * The bounds `bounds` names: a whole number of milliseconds each, 0 for a
+ * bound turned off, the rest left out, so a scope inside another never unsets
+ * one by naming it `undefined`, and nothing that is not a duration reaches a
+ * dialect's SQL.
  */
 function definedBounds(bounds: TransactionBounds): TransactionBounds {
   const defined: TransactionBounds = {};
   for (const key of ["lockWaitMs", "idleMs"] as const) {
     const value = bounds[key];
     if (value === undefined) continue;
-    if (!Number.isSafeInteger(value) || value <= 0) {
+    // At most PostgreSQL's 32-bit timeout, which refuses a larger one when the
+    // transaction opens.
+    if (!Number.isSafeInteger(value) || value < 0 || value > 2_147_483_647) {
       throw new RangeError(
-        `withTransactionBounds: ${key} must be a positive whole number of milliseconds.`
+        `withTransactionBounds: ${key} must be a whole number of milliseconds from 0 to 2147483647 (0 turns the bound off).`
       );
     }
     defined[key] = value;

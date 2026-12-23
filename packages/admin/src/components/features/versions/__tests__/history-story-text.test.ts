@@ -10,11 +10,15 @@ import {
   changeSummary,
   dayHeading,
   eventActor,
+  versionActor,
   eventSentence,
   fieldLabels,
   partsText,
   removedCount,
   retentionLine,
+  timeOfDay,
+  versionName,
+  versionTime,
 } from "../history-story-text";
 
 const names: Record<string, string> = { en: "English", es: "Spanish" };
@@ -131,6 +135,78 @@ describe("eventActor", () => {
       name: "Not recorded",
     });
   });
+
+  it("names the agent that acted for the person, and keeps it once the person is erased", () => {
+    expect(
+      eventActor(
+        event({ actorName: "Sara Malik", actorAgentName: "Claude Code" })
+      )
+    ).toEqual({ kind: "person", name: "Claude Code, for Sara Malik" });
+    // The person's name is erased with them (or was never recorded); the
+    // agent's, which names software, stays, so the event still says an agent
+    // did it, and claims nothing about why the person is not named.
+    expect(
+      eventActor(event({ actorName: null, actorAgentName: "Claude Code" }))
+    ).toEqual({
+      kind: "person",
+      name: "Claude Code, for someone not recorded",
+    });
+    // An agent uses a key; it does not act on the key's behalf.
+    expect(
+      eventActor(
+        event({
+          actorKind: "apiKey",
+          actorName: "Deploy key",
+          actorAgentName: "Cursor",
+        })
+      )
+    ).toEqual({ kind: "apiKey", name: "Cursor, with Deploy key" });
+    // An event from a server that does not record agents reads as before.
+    expect(eventActor(event({ actorName: "Sara Malik" }))).toEqual({
+      kind: "person",
+      name: "Sara Malik",
+    });
+  });
+});
+
+describe("versionActor", () => {
+  it("names a person's own version by the person alone", () => {
+    expect(
+      versionActor({
+        createdBy: "u1",
+        author: { kind: "person", id: "u1", name: "Sara Malik" },
+      })
+    ).toEqual({ kind: "person", name: "Sara Malik" });
+  });
+
+  it("names the agent that wrote a version for the person", () => {
+    expect(
+      versionActor({
+        createdBy: "u1",
+        author: {
+          kind: "person",
+          id: "u1",
+          name: "Sara Malik",
+          agentName: "Claude Code",
+        },
+      })
+    ).toEqual({ kind: "person", name: "Claude Code, for Sara Malik" });
+    // The agent's name outlives the person's.
+    expect(
+      versionActor({
+        createdBy: "u1",
+        author: {
+          kind: "person",
+          id: "u1",
+          name: null,
+          agentName: "Claude Code",
+        },
+      })
+    ).toEqual({
+      kind: "person",
+      name: "Claude Code, for someone not recorded",
+    });
+  });
 });
 
 describe("removedCount", () => {
@@ -169,5 +245,41 @@ describe("fieldLabels", () => {
         { name: "oldField", kind: "unknown", reason: "removed" },
       ])
     ).toEqual(["Summary", "oldField"]);
+  });
+});
+
+describe("versionName", () => {
+  const now = new Date("2026-10-20T12:00:00");
+
+  it("names a named version by its name, quoted", () => {
+    expect(
+      versionName(
+        {
+          versionNo: 3,
+          label: "Launch copy",
+          createdAt: "2026-10-02T14:02:00",
+        },
+        now
+      )
+    ).toBe("“Launch copy”");
+  });
+
+  it("names an unnamed version by its day and time, never its number", () => {
+    const name = versionName(
+      { versionNo: 3, label: null, createdAt: "2026-10-02T14:02:00" },
+      now
+    );
+    expect(name).toBe(versionTime("2026-10-02T14:02:00", now));
+    expect(name).toContain(timeOfDay("2026-10-02T14:02:00"));
+    expect(name).not.toMatch(/version|3\b/i);
+  });
+
+  it("adds the year only when it is not this one", () => {
+    expect(versionTime("2026-10-02T14:02:00", now)).not.toMatch(/2026/);
+    expect(versionTime("2025-10-02T14:02:00", now)).toMatch(/2025/);
+  });
+
+  it("falls back to the number when nothing else is known", () => {
+    expect(versionName({ versionNo: 3 })).toBe("version 3");
   });
 });

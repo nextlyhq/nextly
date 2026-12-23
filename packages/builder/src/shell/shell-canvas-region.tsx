@@ -116,12 +116,12 @@ function CanvasRegion({
       }}
       aria-label="Canvas"
       /*
-       * Unpadded, so the page meets the region's edges and reads as the page
-       * rather than a card inside a box. The frame is fitted into this
-       * element's content box, so at the region's width it touches the
-       * panels' dividers, and a narrower frame is centred in the well with
-       * its hairline edge. Where the frame meets the region, the region
-       * clips that edge, so it never doubles a divider.
+       * Unpadded: the 4px well round the page is the canvas stage's own
+       * padding, which the frame is fitted inside, so at Fit the page stops
+       * 4px short of the panels' dividers and reads as the page rather than
+       * a card inside a box. A selection ring outside a block at the page's
+       * edge is drawn in that well, and a narrower frame is centred in it
+       * with its hairline edge.
        */
       className="nx-canvas-scroller h-full overflow-auto"
     >

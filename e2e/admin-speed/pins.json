@@ -2,7 +2,7 @@
   "racy": {},
   "sqlite": {
     "start": {
-      "statements": 71
+      "statements": 135
     },
     "screens": {
       "login": {
@@ -17,16 +17,17 @@
         "unanswered": []
       },
       "signin": {
-        "requests": 8,
+        "requests": 9,
         "rounds": 6,
-        "statements": 106,
+        "statements": 99,
         "kinds": {
           "GET /admin/api/auth/csrf": 1,
           "POST /admin/api/auth/login": 1,
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
           "GET /admin/api/dashboard/layout": 1,
+          "GET /admin/api/usage-data/notice": 1,
           "POST /admin/api/dashboard/query": 1,
           "HEAD /admin/api/seed": 1
         },
@@ -34,14 +35,15 @@
         "unanswered": []
       },
       "dashboard": {
-        "requests": 6,
+        "requests": 7,
         "rounds": 4,
-        "statements": 95,
+        "statements": 88,
         "kinds": {
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
           "GET /admin/api/dashboard/layout": 1,
+          "GET /admin/api/usage-data/notice": 1,
           "POST /admin/api/dashboard/query": 1,
           "HEAD /admin/api/seed": 1
         },
@@ -49,14 +51,13 @@
         "unanswered": []
       },
       "list": {
-        "requests": 7,
+        "requests": 6,
         "rounds": 4,
-        "statements": 20,
+        "statements": 36,
         "kinds": {
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
-          "GET /admin/api/singles": 1,
           "GET /admin/api/collections/posts": 1,
           "GET /admin/api/collections/posts/entries": 1,
           "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/templates/entry-designs": 1
@@ -65,33 +66,94 @@
         "unanswered": []
       },
       "edit": {
-        "requests": 16,
+        "requests": 14,
         "rounds": 6,
-        "statements": 45,
+        "statements": 73,
         "kinds": {
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
-          "GET /admin/api/singles": 1,
-          "GET /admin/api/collections/schema/posts": 1,
-          "GET /admin/api/dashboard/pins": 1,
-          "GET /admin/api/collections/posts/entries/:id": 2,
-          "GET /admin/api/media/folders": 1,
-          "GET /admin/api/media": 2,
-          "POST /admin/api/document-lock": 1,
-          "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/layouts/page-collection": 1,
-          "GET /admin/api/releases": 1,
           "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/templates/entry-designs": 1,
-          "GET /admin/api/collections/posts/entries/:id/versions/autosave": 1
+          "GET /admin/api/releases": 1,
+          "GET /admin/api/collections/schema/posts": 1,
+          "GET /admin/api/collections/posts/entries/:id": 2,
+          "GET /admin/api/dashboard/pins": 1,
+          "GET /admin/api/collections/posts/entries/:id/versions/autosave": 1,
+          "POST /admin/api/document-lock": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media": 2
         },
         "occasional": [],
         "unanswered": []
+      },
+      "mediaGrid": {
+        "requests": 6,
+        "rounds": 2,
+        "statements": 33,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 252752,
+          "requests": 25,
+          "bytes": 485041,
+          "reloadRequests": 1,
+          "revisitRequests": 0
+        }
+      },
+      "mediaFolder": {
+        "requests": 2,
+        "rounds": 1,
+        "statements": 9,
+        "kinds": {
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 251886,
+          "requests": 12,
+          "bytes": 251886
+        }
+      },
+      "mediaList": {
+        "requests": 6,
+        "rounds": 3,
+        "statements": 33,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 37650,
+          "requests": 25,
+          "bytes": 75991,
+          "reloadRequests": 1,
+          "revisitRequests": 0
+        }
       }
     }
   },
   "postgresql": {
     "start": {
-      "statements": 71
+      "statements": 141
     },
     "screens": {
       "login": {
@@ -106,16 +168,17 @@
         "unanswered": []
       },
       "signin": {
-        "requests": 8,
+        "requests": 9,
         "rounds": 6,
-        "statements": 103,
+        "statements": 98,
         "kinds": {
           "GET /admin/api/auth/csrf": 1,
           "POST /admin/api/auth/login": 1,
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
           "GET /admin/api/dashboard/layout": 1,
+          "GET /admin/api/usage-data/notice": 1,
           "POST /admin/api/dashboard/query": 1,
           "HEAD /admin/api/seed": 1
         },
@@ -123,14 +186,15 @@
         "unanswered": []
       },
       "dashboard": {
-        "requests": 6,
+        "requests": 7,
         "rounds": 3,
-        "statements": 91,
+        "statements": 86,
         "kinds": {
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
           "GET /admin/api/dashboard/layout": 1,
+          "GET /admin/api/usage-data/notice": 1,
           "POST /admin/api/dashboard/query": 1,
           "HEAD /admin/api/seed": 1
         },
@@ -138,14 +202,13 @@
         "unanswered": []
       },
       "list": {
-        "requests": 7,
+        "requests": 6,
         "rounds": 4,
-        "statements": 18,
+        "statements": 34,
         "kinds": {
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
-          "GET /admin/api/singles": 1,
           "GET /admin/api/collections/posts": 1,
           "GET /admin/api/collections/posts/entries": 1,
           "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/templates/entry-designs": 1
@@ -154,33 +217,94 @@
         "unanswered": []
       },
       "edit": {
-        "requests": 16,
+        "requests": 14,
         "rounds": 6,
-        "statements": 44,
+        "statements": 71,
         "kinds": {
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
-          "GET /admin/api/singles": 1,
-          "GET /admin/api/collections/schema/posts": 1,
-          "GET /admin/api/dashboard/pins": 1,
-          "GET /admin/api/collections/posts/entries/:id": 2,
-          "GET /admin/api/media/folders": 1,
-          "GET /admin/api/media": 2,
-          "POST /admin/api/document-lock": 1,
-          "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/layouts/page-collection": 1,
-          "GET /admin/api/releases": 1,
           "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/templates/entry-designs": 1,
-          "GET /admin/api/collections/posts/entries/:id/versions/autosave": 1
+          "GET /admin/api/releases": 1,
+          "GET /admin/api/collections/schema/posts": 1,
+          "GET /admin/api/collections/posts/entries/:id": 2,
+          "GET /admin/api/dashboard/pins": 1,
+          "GET /admin/api/collections/posts/entries/:id/versions/autosave": 1,
+          "POST /admin/api/document-lock": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media": 2
         },
         "occasional": [],
         "unanswered": []
+      },
+      "mediaGrid": {
+        "requests": 6,
+        "rounds": 2,
+        "statements": 31,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 252752,
+          "requests": 25,
+          "bytes": 485041,
+          "reloadRequests": 1,
+          "revisitRequests": 0
+        }
+      },
+      "mediaFolder": {
+        "requests": 2,
+        "rounds": 1,
+        "statements": 7,
+        "kinds": {
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 251886,
+          "requests": 12,
+          "bytes": 251886
+        }
+      },
+      "mediaList": {
+        "requests": 6,
+        "rounds": 3,
+        "statements": 31,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 37650,
+          "requests": 25,
+          "bytes": 75991,
+          "reloadRequests": 1,
+          "revisitRequests": 0
+        }
       }
     }
   },
   "mysql": {
     "start": {
-      "statements": 80
+      "statements": 156
     },
     "screens": {
       "login": {
@@ -195,16 +319,17 @@
         "unanswered": []
       },
       "signin": {
-        "requests": 8,
+        "requests": 9,
         "rounds": 5,
-        "statements": 105,
+        "statements": 99,
         "kinds": {
           "GET /admin/api/auth/csrf": 1,
           "POST /admin/api/auth/login": 1,
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
           "GET /admin/api/dashboard/layout": 1,
+          "GET /admin/api/usage-data/notice": 1,
           "POST /admin/api/dashboard/query": 1,
           "HEAD /admin/api/seed": 1
         },
@@ -212,14 +337,15 @@
         "unanswered": []
       },
       "dashboard": {
-        "requests": 6,
+        "requests": 7,
         "rounds": 3,
-        "statements": 93,
+        "statements": 87,
         "kinds": {
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
           "GET /admin/api/dashboard/layout": 1,
+          "GET /admin/api/usage-data/notice": 1,
           "POST /admin/api/dashboard/query": 1,
           "HEAD /admin/api/seed": 1
         },
@@ -227,14 +353,13 @@
         "unanswered": []
       },
       "list": {
-        "requests": 7,
+        "requests": 6,
         "rounds": 4,
-        "statements": 18,
+        "statements": 34,
         "kinds": {
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
-          "GET /admin/api/singles": 1,
           "GET /admin/api/collections/posts": 1,
           "GET /admin/api/collections/posts/entries": 1,
           "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/templates/entry-designs": 1
@@ -243,27 +368,88 @@
         "unanswered": []
       },
       "edit": {
-        "requests": 16,
+        "requests": 14,
         "rounds": 6,
-        "statements": 44,
+        "statements": 72,
         "kinds": {
           "GET /admin/api/startup": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
           "GET /admin/api/notices/count": 1,
-          "GET /admin/api/schema/journal": 1,
-          "GET /admin/api/singles": 1,
-          "GET /admin/api/collections/schema/posts": 1,
-          "GET /admin/api/dashboard/pins": 1,
-          "GET /admin/api/collections/posts/entries/:id": 2,
-          "GET /admin/api/media/folders": 1,
-          "GET /admin/api/media": 2,
-          "POST /admin/api/document-lock": 1,
-          "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/layouts/page-collection": 1,
-          "GET /admin/api/releases": 1,
           "GET /admin/api/plugins/@nextlyhq/plugin-page-builder/templates/entry-designs": 1,
-          "GET /admin/api/collections/posts/entries/:id/versions/autosave": 1
+          "GET /admin/api/releases": 1,
+          "GET /admin/api/collections/schema/posts": 1,
+          "GET /admin/api/collections/posts/entries/:id": 2,
+          "GET /admin/api/dashboard/pins": 1,
+          "GET /admin/api/collections/posts/entries/:id/versions/autosave": 1,
+          "POST /admin/api/document-lock": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media": 2
         },
         "occasional": [],
         "unanswered": []
+      },
+      "mediaGrid": {
+        "requests": 6,
+        "rounds": 2,
+        "statements": 31,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 252752,
+          "requests": 25,
+          "bytes": 485041,
+          "reloadRequests": 1,
+          "revisitRequests": 0
+        }
+      },
+      "mediaFolder": {
+        "requests": 2,
+        "rounds": 1,
+        "statements": 7,
+        "kinds": {
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 251886,
+          "requests": 12,
+          "bytes": 251886
+        }
+      },
+      "mediaList": {
+        "requests": 6,
+        "rounds": 3,
+        "statements": 31,
+        "kinds": {
+          "GET /admin/api/startup": 1,
+          "GET /admin/api/media/folders": 1,
+          "GET /admin/api/media/counts": 1,
+          "GET /admin/api/admin-meta/content-menu": 1,
+          "GET /admin/api/notices/count": 1,
+          "GET /admin/api/media": 1
+        },
+        "occasional": [],
+        "unanswered": [],
+        "pictures": {
+          "firstScreenRequests": 12,
+          "firstScreenBytes": 37650,
+          "requests": 25,
+          "bytes": 75991,
+          "reloadRequests": 1,
+          "revisitRequests": 0
+        }
       }
     }
   },

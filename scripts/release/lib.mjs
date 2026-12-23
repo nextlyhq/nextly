@@ -8,6 +8,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gunzipSync } from "node:zlib";
 
 import { getPackagesSync } from "@manypkg/get-packages";
 
@@ -363,6 +364,94 @@ export async function fetchRegistryState(name) {
 }
 
 /**
+ * The tarball npm serves for one published version, as bytes.
+ *
+ * Read from the registry rather than packed here, because what verification
+ * has to answer is what an install receives: a publish step that changed the
+ * files before packing them (the usage-data stamp) is visible only in the
+ * tarball it uploaded.
+ */
+export async function fetchPublishedTarball(name, version) {
+  const encoded = name.replace("/", "%2F");
+  const response = await fetch(`${REGISTRY}/${encoded}/${version}`, {
+    headers: { "cache-control": "no-cache" },
+  });
+  if (!response.ok) {
+    throw new Error(
+      `registry lookup failed for ${name}@${version}: ${response.status} ${response.statusText}`
+    );
+  }
+  const tarball = (await response.json())?.dist?.tarball;
+  if (typeof tarball !== "string") {
+    throw new Error(`the registry names no tarball for ${name}@${version}`);
+  }
+  const download = await fetch(tarball);
+  if (!download.ok) {
+    throw new Error(
+      `tarball download failed for ${name}@${version}: ${download.status} ${download.statusText}`
+    );
+  }
+  return Buffer.from(await download.arrayBuffer());
+}
+
+/**
+ * The regular files in a gzipped npm tarball, each with its path as the
+ * tarball holds it (`package/...`) and its bytes.
+ *
+ * A reader of the tar format's own, small enough to read whole, rather than a
+ * dependency or the `tar` program: what it needs is ustar's 512-byte headers,
+ * with the long names that a pax header (`x`) or a GNU one (`L`) carries for
+ * the entry after it.
+ */
+export function tarballFiles(gzipped) {
+  const tar = gunzipSync(gzipped);
+  const files = [];
+  let offset = 0;
+  let longName = null;
+  while (offset + 512 <= tar.length) {
+    const entry = tarEntry(tar, offset);
+    if (entry === null) break;
+    offset = entry.next;
+    if (entry.type === "x" || entry.type === "L") {
+      longName = longNameIn(entry);
+      continue;
+    }
+    // A regular file: "0", or empty in the oldest tar format.
+    if (entry.type === "0" || entry.type === "") {
+      files.push({ path: longName ?? entry.name, bytes: Buffer.from(entry.body) });
+    }
+    longName = null;
+  }
+  return files;
+}
+
+/** The tar entry whose header starts at `offset`, or null at the end-of-archive block. */
+function tarEntry(tar, offset) {
+  const header = tar.subarray(offset, offset + 512);
+  if (header.every(byte => byte === 0)) return null;
+  const field = (start, length) => {
+    const raw = header.subarray(start, start + length);
+    const end = raw.indexOf(0);
+    return raw.subarray(0, end === -1 ? length : end).toString("utf8");
+  };
+  const size = Number.parseInt(field(124, 12).trim() || "0", 8);
+  const prefix = field(345, 155);
+  return {
+    type: field(156, 1),
+    name: prefix ? `${prefix}/${field(0, 100)}` : field(0, 100),
+    body: tar.subarray(offset + 512, offset + 512 + size),
+    next: offset + 512 + Math.ceil(size / 512) * 512,
+  };
+}
+
+/** The name a pax (`x`) or GNU (`L`) header gives the entry after it. */
+function longNameIn(entry) {
+  const text = entry.body.toString("utf8");
+  if (entry.type === "L") return text.replace(/\0+$/, "");
+  return /(?:^|\n)\d+ path=([^\n]*)\n/.exec(text)?.[1] ?? null;
+}
+
+/**
  * Packages a maintainer has confirmed are configured for trusted publishing.
  *
  * Read from a file in the repository rather than an environment variable so the
@@ -476,10 +565,39 @@ export async function fetchAllRegistryStates(manifest) {
  * cross means "look again later" rather than "something is wrong" — which is
  * the kind of red that teaches a reader to wave the next one through.
  *
- * Ten minutes is roughly three times the longest settle observed, and the job
- * that runs it allows forty-five.
+ * The lag grows with the size of the package, and the largest one sets the
+ * budget. `nextly` (about 24 MB unpacked) became readable 11m10s after the
+ * publish step finished for 0.0.2-alpha.79 and 10m09s after it for
+ * 0.0.2-alpha.80, while packages of about 15 MB took around five minutes. A
+ * ten-minute budget missed both by seconds to a minute and withheld the tag
+ * and the GitHub release from two complete releases.
+ *
+ * Thirty minutes is roughly three times the longest settle observed, and the
+ * job that runs it allows sixty, which leaves room for a build that misses the
+ * cache before the publish starts.
  */
-const SETTLE_BUDGET_MS = 10 * 60 * 1000;
+export const SETTLE_BUDGET_MS = 30 * 60 * 1000;
+
+/*
+ * How many still-unsettled packages the waiting line names. A release short of
+ * one or two packages is the case worth reading at a glance; a whole train still
+ * settling is a count, not a list.
+ */
+const NAMED_WAITING_LIMIT = 5;
+
+/**
+ * The line printed while waiting: how many packages are not yet fully
+ * released, which ones when there are few, and how much budget is left.
+ */
+export function describeWaiting(problems, attempts, remainingMs) {
+  const names = problems.map(problem => problem.name);
+  const which =
+    names.length <= NAMED_WAITING_LIMIT ? `: ${names.join(", ")}` : "";
+  return (
+    `Waiting for ${problems.length} package(s) to settle on the registry${which} ` +
+    `(attempt ${attempts}, ${Math.round(remainingMs / 1000)}s of budget left)...`
+  );
+}
 
 /*
  * Backoff rather than a fixed interval: a release that settles immediately is
@@ -584,10 +702,7 @@ export async function waitForCompleteRelease({
     if (remaining <= 0) break;
 
     const pause = Math.min(delay, remaining);
-    console.log(
-      `Waiting for ${problems.length} package(s) to settle on the registry ` +
-        `(attempt ${attempts}, ${Math.round(remaining / 1000)}s of budget left)...`
-    );
+    console.log(describeWaiting(problems, attempts, remaining));
     await wait(pause);
     delay = Math.min(delay * 2, maxDelayMs);
   }

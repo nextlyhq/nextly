@@ -1,0 +1,24 @@
+---
+title: SITE_DISCOVERY_UNREADABLE
+description: "The site answered for its discovery document with something that is not one, so nothing was saved."
+---
+
+## Cause
+
+The site answered for its discovery document with something that is not one, so nothing was saved.
+
+A Nextly site whose AI access is on answers `/admin/api/command/discovery` with a JSON document naming its Nextly version, the command protocol versions it serves, how to sign in to it, the operations its command door offers, and its limits. This answer was something else: a proxy's page, another app at that address, or a Nextly version too old to have a command door. Nothing was saved.
+
+## Fix
+
+- Check the address is the site's own, not a proxy or another app.
+- Check the site runs a Nextly version with a command door, and upgrade it if not.
+
+## Example
+
+```text
+✗ https://example.com answered 200 for its discovery document, with nothing the command line can read. Nothing else was sent to it, and nothing was saved.
+  Why:  A Nextly site whose AI access is on answers with a JSON document naming its version, protocol versions, sign-in, operations and limits. Something else answered: a proxy, another app, or a Nextly version too old to have a command door.
+  Next: Check the address is the site's own, and that the site runs a Nextly version with a command door.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-discovery-unreadable  (SITE_DISCOVERY_UNREADABLE)
+```

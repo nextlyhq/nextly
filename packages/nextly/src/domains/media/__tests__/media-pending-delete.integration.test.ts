@@ -26,9 +26,13 @@ process.env.NEXTLY_SECRET =
 
 import { randomUUID } from "node:crypto";
 
+import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { createMediaHandlers } from "../../../api/media-handlers";
+import {
+  _resetLibrarySweepForTests,
+  createMediaHandlers,
+} from "../../../api/media-handlers";
 import { defineCollection, text, upload } from "../../../config";
 import { container } from "../../../di/container";
 import {
@@ -62,6 +66,7 @@ import {
   type PendingDeleteDb,
   type PendingDeleteDeps,
 } from "../pending-delete";
+import { storedFilesOf, type MediaFilesRecord } from "../stored-files";
 
 type Doc = Record<string, unknown>;
 
@@ -585,6 +590,65 @@ describe.each(getConfiguredTestDialects())(
       expect(settled?.state).toBe("done");
     });
 
+    it("removes an image's admin thumbnails with its other files, when the job runs after a worker stopped", async () => {
+      const data = await sharp({
+        create: { width: 640, height: 400, channels: 3, background: "#2a5fc4" },
+      })
+        .png()
+        .toBuffer();
+      const uploaded = await t.nextly.media.upload({
+        file: {
+          data,
+          name: `pending-${randomUUID().slice(0, 6)}.png`,
+          mimetype: "image/png",
+          size: data.length,
+        },
+      });
+      const image = uploaded.id;
+      const stored = storedFilesOf(
+        (await row(image)) as unknown as MediaFilesRecord
+      ).paths;
+      // The original, its 480 px thumbnail and its two admin thumbnails.
+      expect(stored).toHaveLength(4);
+      expect(stored.filter(path => /-thumb_(96|320)_/.test(path))).toHaveLength(
+        2
+      );
+      for (const path of stored) {
+        expect(await getMediaStorage().exists(path, "media")).toBe(true);
+      }
+      const deleted = await api(editor, "POST", ["deletions"], {
+        body: { ids: [image] },
+      });
+      const { jobId, deadline } = await queuedJob(image, deleted);
+      const media = t.getService("mediaService");
+
+      // The row gone and committed, then stopped before any file went.
+      void new PendingMediaDeletes({
+        ...mediaDeletes(),
+        deleteItem: async (id, actor, claim) => {
+          await media.delete(id, {}, actor, claim);
+          return stopsHere();
+        },
+        now: () => new Date(deadline + 1_000),
+      }).finalizeMarked([image]);
+      await expect.poll(async () => Boolean(await row(image))).toBe(false);
+      for (const path of stored) {
+        expect(await getMediaStorage().exists(path, "media")).toBe(true);
+      }
+
+      await runJobNow(
+        t.adapter,
+        container.get<JobRegistry>("jobRegistry"),
+        jobId,
+        { now: () => new Date(deadline + 2_000) }
+      );
+
+      for (const path of stored) {
+        expect(await getMediaStorage().exists(path, "media")).toBe(false);
+      }
+      expect(await deleteRecords(image)).toEqual([]);
+    });
+
     // Storage that refuses a delete leaves a file behind: the record of it
     // must stay, so the job tries again rather than forgetting the file.
     it("keeps the record of a file storage could not remove, and the job removes it once it can", async () => {
@@ -1014,21 +1078,65 @@ describe.each(getConfiguredTestDialects())(
       expect(late.json).toMatchObject({ restored: [], gone: [image.id] });
     });
 
-    it("lets the next library read finish a delete whose window ended", async () => {
+    it("lets a library read start the background sweep, which finishes a delete whose window ended", async () => {
       const file = await unusedFile();
       // A mark written before the window, as a process that died mid-window
-      // leaves it.
+      // leaves it, and the job queued with it gave up on.
       await t.adapter.insert("nextly_meta", {
         key: pendingDeleteKey(file),
         value: JSON.stringify({}),
         updated_at: new Date(Date.now() - PENDING_DELETE_WINDOW_MS - 5_000),
       });
       expect(await row(file)).toBeDefined();
+      _resetLibrarySweepForTests();
 
       const read = await api(editor, "GET", [], { query: "?limit=100" });
 
       expect(read.status).toBe(200);
-      expect(await row(file)).toBeUndefined();
+      // Finished in the background, after the read answered.
+      await expect.poll(() => row(file), { timeout: 15_000 }).toBeUndefined();
+    });
+
+    it("answers a library read while the background sweep is still running, and runs one sweep a minute", async () => {
+      const file = await unusedFile();
+      await t.adapter.insert("nextly_meta", {
+        key: pendingDeleteKey(file),
+        value: JSON.stringify({}),
+        updated_at: new Date(Date.now() - PENDING_DELETE_WINDOW_MS - 5_000),
+      });
+      _resetLibrarySweepForTests();
+      // The sweep, held: a read that waited for it would never answer.
+      let release = () => {};
+      const held = new Promise<void>(resolve => (release = resolve));
+      const sweep = vi
+        .spyOn(PendingMediaDeletes.prototype, "finalizeDue")
+        .mockImplementation(async () => {
+          await held;
+          return [];
+        });
+      try {
+        for (const path of [[], ["counts"]] as const) {
+          const read = await api(editor, "GET", [...path], {
+            query: path.length === 0 ? "?limit=100" : "",
+          });
+          expect(read.status).toBe(200);
+          if (path.length === 0) {
+            // Answered, and the marked item is left out of it all the same.
+            const ids = ((read.json.items ?? []) as { id: string }[]).map(
+              item => item.id
+            );
+            expect(ids).not.toContain(file);
+          }
+        }
+        // Started by the first read, in the background, and only once for
+        // the two reads.
+        await expect.poll(() => sweep.mock.calls.length).toBe(1);
+        // The mark the held sweep did not finish keeps the item out.
+        expect(await row(file)).toBeDefined();
+      } finally {
+        release();
+        sweep.mockRestore();
+      }
     });
 
     it("refuses an Undo after the deadline though nothing has finished the delete, and the next finalise deletes the item", async () => {

@@ -25,24 +25,38 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { Command } from "commander";
 
 import {
+  readStoredFieldGroupTables,
+  withStoredTable,
+  type RegistryReadAdapter,
+} from "../../domains/field-groups/services/field-group-stored-tables";
+import {
   chooseRestoreEntity,
   KIND_NAMES,
   kindOption,
   resolveEntityTables,
+  type ResolvedEntityTable,
 } from "../../domains/i18n/migration/resolve-entity-table";
 import {
+  languagesARestoreWrites,
   restoreI18nArchive,
   type RestoreArchiveResult,
 } from "../../domains/i18n/migration/restore-archive";
 import { loadUiSchema } from "../../domains/schema/ui-schema/loader";
 import { NextlyError } from "../../errors/nextly-error";
+import type { RuleContextConfig } from "../../init/code-rule-context";
 import { createContext, type CommandContext } from "../context";
 import { reportDryRun, type DryRunChange } from "../dry-run";
-import { exitWithError } from "../errors";
+import { exitWithError, type CliError } from "../errors";
+import {
+  actingPersonNotPermitted,
+  localOwnerExitStatus,
+} from "../errors/areas/local-owner";
 import {
   restoreCollectionRequired,
   restoreEntityRefusal,
 } from "../errors/areas/sync";
+import { unmetNeeds } from "../local-owner/permitted";
+import { declareRunTarget, runActingPerson } from "../local-owner/setup-only";
 import { openCommandAdapter, withAdapter } from "../utils/adapter";
 import { requireDatabaseEnv } from "../utils/command-prerequisites";
 import { loadConfig } from "../utils/config-loader";
@@ -92,6 +106,8 @@ export async function runI18nRestore(
   requireDatabaseEnv(logger);
 
   const configResult = await loadConfig({
+    // Reads the app's entities: with no configuration file it refuses rather than act on none.
+    missing: "refuse",
     configPath: options.config,
     cwd: options.cwd,
     debug: options.verbose,
@@ -127,28 +143,46 @@ export async function runI18nRestore(
     );
   }
   const { entity } = chosen;
+  // The entity chosen, Builder-made ones included, is what the person acted as must be allowed
+  // to change: the gate reads it at the first connection, below.
+  declareRunTarget({ kind: entity.kind, slug });
 
-  const { companionTableName } = entity;
   logger.keyValue("Entity", `${slug} (${entity.kind})`);
-  logger.keyValue("Companion", companionTableName);
   if (options.locale) logger.keyValue("Locale", options.locale);
   if (options.field) logger.keyValue("Field", options.field);
 
-  // What a restore reads and checks, the same for a real run and a dry run.
-  const restoreArgs = {
-    collection: slug,
-    kind: entity.kind,
-    // Naming the kind is what lets a restore take rows whose owner the archive does not know.
-    claimUnknown: options.kind !== undefined,
-    companionTableName,
-    locale: options.locale,
-    field: options.field,
-    purge: options.purge,
+  // What a restore reads and checks, the same for a real run and a dry run, once the database
+  // has said which translations table the entity's values go to (`companionOf`).
+  const restoreArgsFor = (companionTableName: string) => {
+    logger.keyValue("Companion", companionTableName);
+    return {
+      collection: slug,
+      kind: entity.kind,
+      // Naming the kind is what lets a restore take rows whose owner the archive does not know.
+      claimUnknown: options.kind !== undefined,
+      companionTableName,
+      locale: options.locale,
+      field: options.field,
+      purge: options.purge,
+    };
   };
 
   // A dry run deletes nothing, so it needs no consent, and opens read-only.
   if (options.dryRun === true) {
-    await previewRestore(restoreArgs, logger);
+    await previewRestore(
+      entity,
+      slug,
+      restoreArgsFor,
+      logger,
+      configResult.config,
+      // The languages the real run would judge the person on, read the same way.
+      adapter =>
+        restoredLanguages(adapter, slug, entity.kind, {
+          locale: options.locale,
+          field: options.field,
+          claimUnknown: options.kind !== undefined,
+        })
+    );
     return;
   }
 
@@ -171,6 +205,28 @@ export async function runI18nRestore(
 
   await withAdapter(
     async adapter => {
+      const restoreArgs = restoreArgsFor(
+        await companionOf(adapter, entity, slug)
+      );
+      // The languages the restore would write, judged before it writes any: archived languages
+      // the site no longer configures included.
+      await refuseUnlessMayRestore(
+        adapter as unknown as DrizzleAdapter,
+        entity,
+        slug,
+        () =>
+          restoredLanguages(
+            adapter as unknown as DrizzleAdapter,
+            slug,
+            entity.kind,
+            {
+              locale: options.locale,
+              field: options.field,
+              claimUnknown: options.kind !== undefined,
+            }
+          ),
+        configResult.config
+      );
       const result = await restoreI18nArchive({
         adapter: adapter as unknown as DrizzleAdapter,
         ...restoreArgs,
@@ -213,6 +269,75 @@ export async function runI18nRestore(
     },
     { logger }
   );
+}
+
+/** The person the run acts as, on a database on this machine; undefined elsewhere. */
+function actingAs() {
+  const person = runActingPerson();
+  return person?.kind === "person" ? person : undefined;
+}
+
+/**
+ * The languages a restore of `slug`, an entity of `kind`, would write, read with the restore's own
+ * planning (`languagesARestoreWrites`): the rows its dry run counts, an older archive's rows
+ * included where the labelling gives them to this entity. The real run and its dry run both judge
+ * the person on this one list.
+ *
+ * @experimental
+ */
+export async function restoredLanguages(
+  adapter: DrizzleAdapter,
+  slug: string,
+  kind: ResolvedEntityTable["kind"],
+  options: Pick<I18nRestoreCommandOptions, "locale" | "field"> & {
+    claimUnknown?: boolean;
+  }
+): Promise<string[]> {
+  return languagesARestoreWrites({
+    adapter,
+    collection: slug,
+    kind,
+    claimUnknown: options.claimUnknown,
+    locale: options.locale,
+    field: options.field,
+  });
+}
+
+/**
+ * Refuses a restore the person acted as may not make: an update of the entity in every language
+ * it would write (`languagesOf`, as the archive stores them). A field group's restore was held to
+ * `update-settings` at the gate. The languages are read only where a person is acted as: a run as
+ * no one, or on a database not on this machine, reads nothing more than the restore does.
+ */
+async function refuseUnlessMayRestore(
+  adapter: DrizzleAdapter,
+  entity: ResolvedEntityTable,
+  slug: string,
+  languagesOf: () => Promise<readonly string[]>,
+  config: RuleContextConfig
+): Promise<void> {
+  const person = actingAs();
+  if (person === undefined || entity.kind === "fieldGroup") return;
+  const locales = await languagesOf();
+  // No language means the restore's own planning found no row it would write: the entity's
+  // values are left as they are, so there is no update to judge.
+  if (locales.length === 0) return;
+  const unmet = await unmetNeeds(
+    adapter,
+    person,
+    [
+      {
+        kind: "entity",
+        action: "update",
+        entity: { kind: entity.kind, slug },
+        languages: locales,
+      },
+    ],
+    config
+  );
+  if (unmet.length > 0) {
+    throw actingPersonNotPermitted(person.name, "i18n:restore", unmet);
+  }
 }
 
 /**
@@ -269,13 +394,40 @@ export function restoreDryRunChanges(
  * real run's refusal.
  */
 async function previewRestore(
-  restoreArgs: Omit<Parameters<typeof restoreI18nArchive>[0], "adapter">,
-  logger: CommandContext["logger"]
+  entity: ResolvedEntityTable,
+  slug: string,
+  restoreArgsFor: (
+    companionTableName: string
+  ) => Omit<Parameters<typeof restoreI18nArchive>[0], "adapter">,
+  logger: CommandContext["logger"],
+  config: RuleContextConfig,
+  languagesOf: (adapter: DrizzleAdapter) => Promise<string[]>
 ): Promise<void> {
   const adapter = await openCommandAdapter({ dryRun: true }, logger);
   // Its database is not there, which the open has already said.
   if (adapter === undefined) return;
   try {
+    const restoreArgs = restoreArgsFor(
+      await companionOf(adapter, entity, slug)
+    );
+    // The real run's refusal, where the person acted as may not write a language it would: asked
+    // first, as the real run asks it before the restore does anything.
+    try {
+      await refuseUnlessMayRestore(
+        adapter as unknown as DrizzleAdapter,
+        entity,
+        slug,
+        () => languagesOf(adapter as unknown as DrizzleAdapter),
+        config
+      );
+    } catch (error) {
+      if (localOwnerExitStatus(error) !== 2) throw error;
+      reportDryRun(logger, {
+        changes: [],
+        refusals: [(error as CliError).what],
+      });
+      return;
+    }
     const result = await restoreI18nArchive({
       adapter: adapter as unknown as DrizzleAdapter,
       ...restoreArgs,
@@ -291,6 +443,24 @@ async function previewRestore(
   } finally {
     await adapter.disconnect();
   }
+}
+
+/**
+ * The translations table a restore writes `entity`'s values to. A field group's is read from the
+ * registry, under the table its row names: on a site on the current field-group names that is
+ * `fg_<slug>`, which the configuration alone would name `comp_<slug>`. A registry that is there
+ * but cannot be read refuses the restore (`withStoredTable`).
+ */
+async function companionOf(
+  adapter: unknown,
+  entity: ResolvedEntityTable,
+  slug: string
+): Promise<string> {
+  if (entity.kind !== "fieldGroup") return entity.companionTableName;
+  const stored = await readStoredFieldGroupTables(
+    adapter as RegistryReadAdapter
+  );
+  return withStoredTable(entity, slug, stored).companionTableName;
 }
 
 /** The action of `nextly i18n:restore`, loaded when it runs. */
@@ -312,6 +482,6 @@ export async function i18nRestoreAction(
       context
     );
   } catch (error) {
-    exitWithError(context.logger, error);
+    exitWithError(context.logger, error, localOwnerExitStatus(error));
   }
 }

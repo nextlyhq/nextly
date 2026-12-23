@@ -291,10 +291,14 @@ export function worklistUpdatedAt(value: unknown): string {
  * timestamp sorts last rather than first — an unknown date is not a fresh one,
  * and putting it at the top would let a collection with broken timestamps
  * dominate every page of the list.
+ *
+ * Reads only `updatedAt`, so any row that carries one can be ordered by it. Two
+ * rows touched at the same instant, or both without a usable timestamp, compare
+ * equal.
  */
 export function byMostRecentlyUpdated(
-  a: TranslationWorkRow,
-  b: TranslationWorkRow
+  a: Pick<TranslationWorkRow, "updatedAt">,
+  b: Pick<TranslationWorkRow, "updatedAt">
 ): number {
   const at = Date.parse(a.updatedAt);
   const bt = Date.parse(b.updatedAt);

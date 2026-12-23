@@ -20,6 +20,8 @@ import {
   type JSX,
 } from "react";
 
+import type { PreviewLinkDocument } from "@admin/services/previewLinkApi";
+
 import { useOptionalEntryLocale } from "../EntryLocaleContext";
 
 import type { EntryFieldsLayout } from "./entry-fields-layout";
@@ -127,6 +129,14 @@ export interface EntryFormContextValue {
   preview?: DocumentPreview;
 
   /**
+   * The document a shared preview link names, where the editor offers to
+   * share one: read through `useCanSharePreview` and drawn by
+   * `DocumentSharePreview`. Absent wherever the editor's own "Share preview
+   * link…" is, for the same reasons.
+   */
+  share?: PreviewLinkDocument;
+
+  /**
    * The document's own fields, as the form draws them.
    *
    * A field is rendered with its own declaration and its form path, and
@@ -142,6 +152,12 @@ export interface EntryFormContextValue {
    * autosave setting. Absent where the surface did not say.
    */
   keepsRecoveryPoints?: boolean;
+  /**
+   * The version the editor's edits began from, as its own recording reads
+   * it, for a field that records its own recovery points. Absent where the
+   * surface did not say.
+   */
+  recordingVersion?: () => string | undefined;
 }
 
 /**
@@ -161,8 +177,16 @@ export interface DocumentPreview {
    * and get the tab blocked. It answers whether to go on; on `false` (or a
    * throw) the claimed tab closes and nothing opens, and it has already said
    * why. It never runs when the browser blocks the tab.
+   *
+   * `options.embeddedDrafts` also shows the latest saved drafts of what the
+   * document embeds (a page's header, footer and components), each only where
+   * the person previewing may preview it: for an editor that shows them, so
+   * its preview matches what it shows. `@experimental`.
    */
-  open: (before?: () => Promise<boolean>) => void | Promise<void>;
+  open: (
+    before?: () => Promise<boolean>,
+    options?: { readonly embeddedDrafts?: boolean }
+  ) => void | Promise<void>;
   /**
    * Opens the preview beside the form, as the document bar's Preview press
    * does, which folds the document panel. It only opens: pressed again while
@@ -299,7 +323,7 @@ export interface EntryFormContextProviderProps {
    * editor offers its own Preview action, so a field offers one on the same
    * terms. It takes the step `DocumentPreview.open` describes.
    */
-  openPreview?: (before?: () => Promise<boolean>) => void | Promise<void>;
+  openPreview?: DocumentPreview["open"];
 
   /**
    * The editor's opener for its preview beside the form. Pass it exactly
@@ -307,6 +331,9 @@ export interface EntryFormContextProviderProps {
    * what it does.
    */
   openPreviewBeside?: () => void;
+
+  /** The document a shared preview link names, where the editor offers one. */
+  share?: PreviewLinkDocument | undefined;
 
   /** The document's own fields, for a field's address inside a row. */
   fields?: readonly FieldConfig[];
@@ -317,6 +344,12 @@ export interface EntryFormContextProviderProps {
    * then records as it always has, leaving the server to refuse.
    */
   keepsRecoveryPoints?: boolean;
+
+  /**
+   * The version the editor's edits began from, so a field recording its own
+   * recovery points records it too: see `useDocumentRecordingVersion`.
+   */
+  recordingVersion?: () => string | undefined;
 
   /**
    * Child components.
@@ -361,8 +394,10 @@ export function EntryFormContextProvider({
   entryFieldsLayout,
   openPreview,
   openPreviewBeside,
+  share,
   fields,
   keepsRecoveryPoints,
+  recordingVersion,
   children,
 }: EntryFormContextProviderProps): JSX.Element {
   /*
@@ -372,6 +407,16 @@ export function EntryFormContextProvider({
    */
   const status = documentStatus?.status;
   const hasWorkingDraft = documentStatus?.hasWorkingDraft;
+  // The shared document by its value, as the caller builds it afresh each
+  // render: the same document keeps the same object.
+  const shareKey = share === undefined ? undefined : JSON.stringify(share);
+  const shared = useMemo(
+    () =>
+      shareKey === undefined
+        ? undefined
+        : (JSON.parse(shareKey) as PreviewLinkDocument),
+    [shareKey]
+  );
   const value = useMemo(
     () => ({
       entryId,
@@ -405,10 +450,13 @@ export function EntryFormContextProvider({
                 : { openBeside: openPreviewBeside }),
             },
           }),
+      // Spread for the same reason: absent means nothing may be shared.
+      ...(shared === undefined ? {} : { share: shared }),
       // Spread for the same reason: absent means the surface did not say.
       ...(fields === undefined ? {} : { fields }),
       // Spread for the same reason: absent means the editor did not say.
       ...(keepsRecoveryPoints === undefined ? {} : { keepsRecoveryPoints }),
+      ...(recordingVersion === undefined ? {} : { recordingVersion }),
     }),
     [
       entryId,
@@ -421,8 +469,10 @@ export function EntryFormContextProvider({
       entryFieldsLayout,
       openPreview,
       openPreviewBeside,
+      shared,
       fields,
       keepsRecoveryPoints,
+      recordingVersion,
     ]
   );
 
@@ -519,12 +569,20 @@ export function useOptionalEntryFormContext(): EntryFormContextValue | null {
  */
 export function useDocumentIdentity(): DocumentIdentity | null {
   const context = useContext(EntryFormContext);
-  if (!context) return null;
-  return {
-    kind: context.kind,
-    slug: context.collectionSlug,
-    documentId: context.entryId,
-  };
+  // One value while the document is the same, built from the fields it
+  // names: a consumer memoises over it, or hands it to a memoised surface,
+  // and a new object for the same document would draw that again on every
+  // render of the form. Outside a form there is no kind or slug.
+  const kind = context?.kind;
+  const slug = context?.collectionSlug;
+  const documentId = context?.entryId;
+  return useMemo(
+    () =>
+      kind === undefined || slug === undefined
+        ? null
+        : { kind, slug, documentId },
+    [kind, slug, documentId]
+  );
 }
 
 /**
@@ -544,6 +602,21 @@ export function useDocumentIdentity(): DocumentIdentity | null {
  */
 export function useDocumentKeepsRecoveryPoints(): boolean {
   return useContext(EntryFormContext)?.keepsRecoveryPoints !== false;
+}
+
+/**
+ * The version the surrounding editor's edits began from, read when a
+ * recording is made, or undefined where the editor did not say.
+ *
+ * A recovery point restored later is saved as edits made from this version,
+ * so a copy recorded over an older version is refused as a conflict rather
+ * than stored over newer work. The editor's own recording carries it; a field
+ * recording its own state (the Page Builder's canvas) carries it through this.
+ */
+export function useDocumentRecordingVersion():
+  | (() => string | undefined)
+  | undefined {
+  return useContext(EntryFormContext)?.recordingVersion;
 }
 
 /**
@@ -618,6 +691,14 @@ export function useEntryFieldsLayout(): EntryFieldsLayout | null {
  */
 export function useDocumentPreview(): DocumentPreview | null {
   return useContext(EntryFormContext)?.preview ?? null;
+}
+
+/**
+ * The document a shared preview link names, where the surrounding editor
+ * offers to share one; null otherwise.
+ */
+export function useDocumentShareTarget(): PreviewLinkDocument | null {
+  return useContext(EntryFormContext)?.share ?? null;
 }
 
 export function useDocumentStatus(): DocumentStatus | null {

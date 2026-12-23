@@ -28,6 +28,7 @@ import {
   requiredColumnUncountedError,
 } from "./required-column-refusal";
 import {
+  asDraftRowColumnField,
   fieldProducesColumn,
   getColumnDescriptor,
   getSingleRowColumnDescriptor,
@@ -48,11 +49,18 @@ function hasOwnColumn(field: FieldDefinition): boolean {
 function columnIsNotNull(
   field: FieldDefinition,
   dialect: SupportedDialect,
-  single: boolean
+  single: boolean,
+  // Whether the collection keeps drafts, whose required columns accept NULL
+  // (`asDraftRowColumnField`).
+  keepsDrafts = false
 ): boolean {
-  const descriptor = (
-    single ? getSingleRowColumnDescriptor : getColumnDescriptor
-  )(field, dialect, "collection");
+  const descriptor = single
+    ? getSingleRowColumnDescriptor(field, dialect, "collection")
+    : getColumnDescriptor(
+        asDraftRowColumnField(field, keepsDrafts),
+        dialect,
+        "collection"
+      );
   return descriptor !== null && !descriptor.nullable;
 }
 
@@ -71,15 +79,23 @@ function columnToCount(
     previousOf: (field: FieldDefinition) => FieldDefinition | undefined;
     addedColumnBackfill: (field: FieldDefinition) => string | null;
     presentColumns: ReadonlySet<string>;
+    keepsDrafts?: { before: boolean; after: boolean };
   }
 ): { column: string | null } | undefined {
   const single = args.entity.kind === "single";
-  if (!hasOwnColumn(field) || !columnIsNotNull(field, args.dialect, single)) {
+  if (
+    !hasOwnColumn(field) ||
+    !columnIsNotNull(field, args.dialect, single, args.keepsDrafts?.after)
+  ) {
     return undefined;
   }
   const previous = args.previousOf(field);
   if (previous !== undefined && hasOwnColumn(previous)) {
-    if (columnIsNotNull(previous, args.dialect, single)) return undefined;
+    if (
+      columnIsNotNull(previous, args.dialect, single, args.keepsDrafts?.before)
+    ) {
+      return undefined;
+    }
     const held = toSnakeCase(previous.name);
     return args.presentColumns.has(held) ? { column: held } : undefined;
   }
@@ -109,6 +125,12 @@ export async function requiredColumnSaveRefusals(args: {
   previousOf: (field: FieldDefinition) => FieldDefinition | undefined;
   addedColumnBackfill: (field: FieldDefinition) => string | null;
   presentColumns: ReadonlySet<string>;
+  /**
+   * Whether a collection kept, and keeps, Draft/Published: its required columns accept NULL
+   * (`asDraftRowColumnField`), so a field made required there breaks no row. Absent, as for a
+   * Single, every required column is NOT NULL.
+   */
+  keepsDrafts?: { before: boolean; after: boolean };
 }): Promise<ValidationPublicData["errors"]> {
   // A count that fails refuses the save before anything runs, naming the table and the field.
   const count = async (column: string | null, field: string) => {

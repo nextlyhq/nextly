@@ -1,9 +1,11 @@
 /**
  * `nextly add --dry-run`, run as a shell runs it, never starts the package
  * manager and leaves the project folder exactly as it was, ending with exit
- * 0, though it plans to edit the config and the build. The package manager
- * here is a stand-in on PATH that records its own run in the project; the
- * same command without the flag does start it.
+ * 0, though it plans to edit the config and the build; and it shows the same
+ * plan as `--plan`. The package manager here is a stand-in on PATH that
+ * records its own run in the project, and the registry is the fixture
+ * registry served on this machine; the same command without the flag does
+ * start the package manager, at the exact version the plan showed.
  */
 import {
   chmodSync,
@@ -16,13 +18,27 @@ import {
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { folderSnapshot } from "../../__tests__/helpers/folder-snapshot";
 import {
   NEXTLY_RUN_TIMEOUT,
   runNextly,
 } from "../../__tests__/helpers/run-nextly";
+
+import {
+  onlyFixtureRegistry,
+  serveFixtureRegistry,
+  type ServedRegistry,
+} from "./fixtures/plugins/registry";
+
+let registry: ServedRegistry;
+beforeAll(async () => {
+  registry = await serveFixtureRegistry();
+});
+afterAll(async () => {
+  await registry.close();
+});
 
 const made: string[] = [];
 afterEach(() => {
@@ -48,9 +64,10 @@ describe("nextly add --dry-run", () => {
       writeFileSync(join(cwd, "pnpm-lock.yaml"), "");
       // A project with a config and a build, and the plugin already in its
       // node_modules, so the dry run plans every edit the real run makes.
+      // A plain object, so the project needs no `nextly` of its own to load it.
       writeFileSync(
         join(cwd, "nextly.config.ts"),
-        'import { defineConfig } from "nextly/config";\nexport default defineConfig({ collections: [] });\n'
+        "export default { collections: [] };\n"
       );
       writeFileSync(
         join(cwd, "package.json"),
@@ -72,7 +89,7 @@ describe("nextly add --dry-run", () => {
       );
       writeFileSync(
         join(bin, "pnpm-stand-in.cjs"),
-        'require("node:fs").writeFileSync(require("node:path").join(process.cwd(), "pnpm-ran.txt"), process.argv.slice(2).join(" ") + "\\n");\n'
+        'require("node:fs").appendFileSync(require("node:path").join(process.cwd(), "pnpm-ran.txt"), process.argv.slice(2).join(" ") + "\\n");\n'
       );
       const node = JSON.stringify(process.execPath);
       writeFileSync(
@@ -84,28 +101,43 @@ describe("nextly add --dry-run", () => {
         join(bin, "pnpm.cmd"),
         `@${node} "%~dp0pnpm-stand-in.cjs" %*\r\n`
       );
-      const env = { PATH: `${bin}${delimiter}${process.env.PATH ?? ""}` };
+      const env = {
+        PATH: `${bin}${delimiter}${process.env.PATH ?? ""}`,
+        // The fixture registry and none of this machine's npm settings.
+        ...onlyFixtureRegistry(root, registry.address),
+        DB_DIALECT: "sqlite",
+      };
       const before = folderSnapshot(cwd);
 
       const dry = await runNextly(["add", "@acme/p", "--dry-run"], cwd, env);
       expect(dry.status, dry.stderr).toBe(0);
-      expect(dry.stdout).toContain("Would run pnpm add @acme/p");
-      expect(dry.stdout).toContain("Would edit nextly.config.ts");
-      expect(dry.stdout).toContain("Would edit package.json");
-      expect(dry.stdout).toContain("Dry run: nothing was changed.");
+      expect(dry.stdout).toContain("+ package      @acme/p@1.0.0 (exact)");
+      expect(dry.stdout).toContain(
+        "+ build        nextly plugins install @acme/p"
+      );
+      expect(dry.stdout).toContain(
+        "--plan shows this plan and changes nothing."
+      );
+      expect(folderSnapshot(cwd)).toEqual(before);
+
+      // `--plan` shows the very same plan, and changes nothing either.
+      const plan = await runNextly(["add", "@acme/p", "--plan"], cwd, env);
+      expect(plan.status, plan.stderr).toBe(0);
+      expect(plan.stdout).toBe(dry.stdout);
       expect(folderSnapshot(cwd)).toEqual(before);
 
       // A package the stand-in does not put in node_modules, so the real run
-      // starts the package manager and then stops, changing nothing else.
-      const real = await runNextly(["add", "@acme/q"], cwd, env);
+      // starts the package manager and then stops, puts every file back and
+      // installs again from the restored lockfile.
+      const real = await runNextly(["add", "@acme/q", "--yes"], cwd, env);
       expect(readFileSync(join(cwd, "pnpm-ran.txt"), "utf8")).toBe(
-        "add @acme/q\n"
+        "add --save-exact @acme/q@1.0.0\ninstall --no-frozen-lockfile\n"
       );
       expect(real.status).toBe(1);
       expect(real.stderr + real.stdout).toContain(
         "(PLUGIN_PACKAGE_NOT_INSTALLED)"
       );
     },
-    NEXTLY_RUN_TIMEOUT * 2
+    NEXTLY_RUN_TIMEOUT * 3
   );
 });

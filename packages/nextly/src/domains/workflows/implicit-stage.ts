@@ -3,7 +3,8 @@
  * a part's stage by.
  *
  * - A part with a review state is in its stage, unless the workflow no longer has that stage:
- *   then it reads as the first stage, and waits as stranded (`stranded-stages`).
+ *   then it reads as the first stage, and waits as stranded (`stranded-stages`). Its placement
+ *   (`partPlacement`) names the stage it was stored in, so a reader can say it was removed.
  * - A part with none stands where its content puts it (`implicitStage`): a part with nothing
  *   unpublished has no stage, since published content stays live and has no review to open; a
  *   part that is not live starts at the first stage; a live part's working draft starts at the
@@ -17,7 +18,6 @@
  * two moves the document's version, which a step's compare-and-set refuses as stale.
  *
  * @module domains/workflows/implicit-stage
- * @experimental
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
@@ -49,23 +49,56 @@ function implicitStage(
 }
 
 /**
+ * Where a part stands, with the stage its review state holds where the workflow no longer has it.
+ */
+export interface PartPlacement {
+  /** The stage it is in: see {@link partStage}. */
+  stage: string | null;
+  /**
+   * The stage name its review state holds, where the workflow no longer has that stage (the part
+   * then reads as the first stage); null for a part in a stage the workflow has, or with no state.
+   */
+  removedStage: string | null;
+}
+
+/**
+ * Where a part stands: its review state's stage, read as the first stage when the workflow no
+ * longer has it (and that stage named as removed), and otherwise where its content puts it.
+ */
+export function partPlacement(
+  workflow: Workflow,
+  state: Pick<ReviewState, "stage"> | null,
+  content: PartContent
+): PartPlacement {
+  if (state === null) {
+    return { stage: implicitStage(workflow, content), removedStage: null };
+  }
+  const known = workflow.stages.some(stage => stage.name === state.stage);
+  return known
+    ? { stage: state.stage, removedStage: null }
+    : { stage: workflow.firstStage, removedStage: state.stage };
+}
+
+/**
  * The stage a part is in: its review state's, read as the first stage when the workflow no longer
- * has it, and otherwise where its content puts it. Null for a part with nothing to review.
- *
- * @experimental
+ * has it, and otherwise where its content puts it. Null for a part with nothing to review. The
+ * stage alone of {@link partPlacement}, so both answer from one rule.
  */
 export function partStage(
   workflow: Workflow,
   state: Pick<ReviewState, "stage"> | null,
   content: PartContent
 ): string | null {
-  if (state === null) return implicitStage(workflow, content);
-  const known = workflow.stages.some(stage => stage.name === state.stage);
-  return known ? state.stage : workflow.firstStage;
+  return partPlacement(workflow, state, content).stage;
 }
 
-/** The registry record a document's liveness is read from, or null when it is gone. */
-async function entityOf(document: ReviewDocument) {
+/**
+ * The registry record a document's liveness is read from, or null when its collection or Single is
+ * gone. Asked of the scope alone, so a check over many documents of one scope asks it once.
+ */
+export async function entityOf(
+  document: Pick<ReviewDocument, "scopeKind" | "scopeSlug">
+) {
   return document.scopeKind === "single"
     ? container
         .get<SingleRegistryService>("singleRegistryService")
@@ -78,8 +111,6 @@ async function entityOf(document: ReviewDocument) {
 /**
  * Whether each of `parts` of a document is live, read on the pool before a transaction opens. A
  * document whose collection or Single is gone is live nowhere.
- *
- * @experimental
  */
 export async function livePartsOf(
   adapter: DrizzleAdapter,
@@ -110,8 +141,6 @@ export async function livePartsOf(
  * working draft, and the shared part where a working draft's slot holds it (`draftSlotParts`): the
  * shared draft kept apart, or, where drafts are not kept by part, any language's draft, which
  * holds the whole document.
- *
- * @experimental
  */
 export async function pendingPartsOn(
   tx: TransactionContext,
@@ -122,7 +151,20 @@ export async function pendingPartsOn(
     document.scopeSlug,
     [document.entryId]
   );
-  const pending = byEntry.get(document.entryId) ?? new Set<string | null>();
-  const sharedPending = [...pending].some(slot => draftSlotParts(slot).shared);
-  return part => (part === null ? sharedPending : pending.has(part));
+  return pendingPartsOf(
+    byEntry.get(document.entryId) ?? new Set<string | null>()
+  );
+}
+
+/**
+ * Which parts hold changes not yet published, from the slots of a document's working drafts:
+ * a language whose own draft is pending, and the shared part where a draft's slot holds it
+ * (`draftSlotParts`). The one reading of a pending set, so the publish gate and a release's
+ * check of the same drafts never disagree about the shared part.
+ */
+export function pendingPartsOf(
+  slots: ReadonlySet<string | null>
+): (part: string | null) => boolean {
+  const sharedPending = [...slots].some(slot => draftSlotParts(slot).shared);
+  return part => (part === null ? sharedPending : slots.has(part));
 }

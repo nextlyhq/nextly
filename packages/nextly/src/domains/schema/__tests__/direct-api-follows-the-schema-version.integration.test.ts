@@ -35,8 +35,8 @@ import { reloadDynamicTables } from "../../../init/reload-dynamic-tables";
 import {
   createSchemaRegistry,
   initializeSchemaRegistry,
-  registerConfigTablesInResolver,
 } from "../../../di/register";
+import { registerConfigTablesInResolver } from "../../../di/register-config-tables";
 import {
   definitionsLoaded,
   loadingDefinitions,
@@ -76,6 +76,7 @@ function versionReads(texts: readonly string[]): string[] {
 const NO_TABLES: DashboardTables = {
   dashboardPinsPresent: false,
   mediaUsagePresent: false,
+  recentItemsPresent: false,
 };
 
 describe.each(getConfiguredTestDialects())(

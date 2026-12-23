@@ -1,0 +1,24 @@
+---
+title: SITE_SIGN_IN_ELSEWHERE
+description: "The sign-in kept for a saved site's issuer was made at another address than the one the saved site names, so the command line sent it nowhere."
+---
+
+## Cause
+
+The sign-in kept for a saved site's issuer was made at another address than the one the saved site names, so the command line sent it nowhere.
+
+A sign-in is sent only to the address it was made at, the one `nextly login` recorded. The project's `nextly.sites.json` names a site's address and its sign-in issuer. Here they name different places: the issuer is a site this machine is signed in to, and the address is another. That is how an edited saved-sites file, which the team shares, could send your sign-in to an address that is not the site's. The command line sent nothing to either.
+
+## Fix
+
+- Check `nextly.sites.json` for the saved site the message names, and correct its `url` or `issuer`.
+- If the address it names is the site you mean, sign in to that address with `nextly login <url>`, then run the command again.
+
+## Example
+
+```text
+✗ The saved site "live" is at https://example.net, and the sign-in kept for it was made at https://example.com. Nothing was sent to either.
+  Why:  A sign-in is sent only to the address it was made at. The saved site's address and its issuer name different places: the saved-sites file may have been edited to send your sign-in elsewhere.
+  Next: Check nextly.sites.json. If https://example.net is the site you mean, sign in to it with `nextly login https://example.net`.
+  Docs: https://nextlyhq.com/docs/cli/errors/site-sign-in-elsewhere  (SITE_SIGN_IN_ELSEWHERE)
+```

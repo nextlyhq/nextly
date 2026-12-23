@@ -52,6 +52,7 @@
 import { getNextlyLogger } from "../../observability/logger";
 import type { RunAsDeps } from "../../shared/lib/resolve-run-as";
 import { rowLockServer } from "../audit/audit-log-writer";
+import { systemRunTargetFor } from "../audit/system-run";
 import type { JobContentSource } from "../jobs/job-content-api";
 import { defineJob } from "../jobs/job-registry";
 import type { JobDefinition } from "../jobs/job-registry";
@@ -87,6 +88,12 @@ export function createReleasesDrainJob(deps: {
    * than defaulted to silence.
    */
   onOutcome: (result: ApplyDueReleasesResult) => void | Promise<void>;
+  /**
+   * The repository each pass runs on, built when the pass starts. The install's wiring hands
+   * the one carrying its cache revalidator, so a held release's flush reaches the pages readers
+   * are served. Optional: left out, a pass runs on a repository of `db` that flushes no pages.
+   */
+  repository?: () => ReleasesRepository;
 }): JobDefinition {
   return defineJob({
     slug: RELEASES_DRAIN_JOB,
@@ -104,7 +111,7 @@ export function createReleasesDrainJob(deps: {
       // the pass thinks it is, without making the budget unmeasurable.
       const passNow = () =>
         new Date(context.now.getTime() + (Date.now() - startedAt));
-      const repository = new ReleasesRepository(deps.db);
+      const repository = deps.repository?.() ?? new ReleasesRepository(deps.db);
       // Half of what is left of the pass, on the pass's own clock: the other
       // half is kept for running what is due, whatever the stop finds.
       const stopBy =
@@ -135,6 +142,9 @@ export function createReleasesDrainJob(deps: {
           lockServer: rowLockServer(deps.db, deps.db.dialect),
         }),
         runAs: deps.runAs,
+        // Each due release's one activity row, on the drain's database. The
+        // drain itself is a sweep and records none of its own.
+        runTarget: systemRunTargetFor(deps.db),
       });
       await deps.onOutcome(result);
     },

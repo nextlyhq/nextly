@@ -4,7 +4,9 @@
  * template given the first-party form builder, which declares nothing and is
  * registered by the plugin definition it exports; and the blog template
  * given a plugin that declares a function asking for the site's production
- * address, refused without it and registered with it. In each, the command
+ * address, refused without it and registered with it; and the blank
+ * template given the first-party AI plugin with no options, which it writes
+ * as `ai()`, added but not set up. In each, the command
  * leaves the config registering the plugin, the build installing it, and the
  * database recording it installed, which a production start requires.
  *
@@ -41,6 +43,7 @@ const LINKED = [
   ["nextly", "packages/nextly"],
   ["@nextlyhq/adapter-sqlite", "packages/adapter-sqlite"],
   ["@nextlyhq/plugin-form-builder", "packages/plugin-form-builder"],
+  ["@nextlyhq/plugin-ai", "packages/plugin-ai"],
   ["@nextlyhq/plugin-sdk", "packages/plugin-sdk"],
 ] as const;
 
@@ -51,6 +54,8 @@ const NOTES = {
     version: "1.0.0",
     type: "module",
     exports: "./index.js",
+    // A Nextly plugin says so; `nextly plugins add` refuses a package that doesn't.
+    keywords: ["nextly-plugin"],
     nextly: {
       plugin: {
         export: "notesPlugin",
@@ -116,8 +121,20 @@ function recordedInstalls(root: string): string[] {
   }
 }
 
+/**
+ * Runs `nextly <args>` with no one to ask. An add is approved with `--yes`,
+ * which a run without a terminal needs to apply its plan.
+ */
 const nextly = (args: string[], cwd: string) =>
-  runNextly([...args, "--non-interactive"], cwd, ENV);
+  runNextly(
+    [
+      ...args,
+      ...(args[0] === "plugins" && args[1] === "add" ? ["--yes"] : []),
+      "--non-interactive",
+    ],
+    cwd,
+    ENV
+  );
 
 describe("nextly plugins add in sites made from the templates", () => {
   let base: string;
@@ -167,6 +184,43 @@ describe("nextly plugins add in sites made from the templates", () => {
   );
 
   it(
+    "adds the AI plugin with no options to the blank template's site, and the site starts with it",
+    async () => {
+      const root = join(base, "ai");
+      await site(
+        root,
+        join(TEMPLATES, "blank/nextly.config.ts"),
+        "nextly migrate && next build"
+      );
+      const migrated = await nextly(["migrate"], root);
+      expect(migrated.status, migrated.stderr).toBe(0);
+
+      // The add loads the config with the plugin in it and starts the site
+      // to check its health, so a plugin that refused to be made with no
+      // options would put every file back and end the run here.
+      const added = await nextly(
+        ["plugins", "add", "@nextlyhq/plugin-ai", "--skip-install"],
+        root
+      );
+      expect(added.status, added.stdout + added.stderr).toBe(0);
+      const config = await readFile(join(root, "nextly.config.ts"), "utf8");
+      expect(config).toContain(`import { ai } from "@nextlyhq/plugin-ai";`);
+      expect(config).toContain("plugins: [ai()],");
+      expect(recordedInstalls(root).join("\n")).toContain(
+        "@nextlyhq/plugin-ai"
+      );
+
+      // A fresh process loads the config as the run left it and starts.
+      const info = await nextly(
+        ["plugins", "info", "@nextlyhq/plugin-ai"],
+        root
+      );
+      expect(info.status, info.stdout + info.stderr).toBe(0);
+    },
+    NEXTLY_RUN_TIMEOUT * 3
+  );
+
+  it(
     "adds a plugin that asks for the production address to the blog template's site, only with it",
     async () => {
       const root = join(base, "blog");
@@ -185,6 +239,12 @@ describe("nextly plugins add in sites made from the templates", () => {
         JSON.stringify(NOTES.manifest)
       );
       await writeFile(join(notes, "index.js"), NOTES.entry);
+      // A code-first project's first migration, written from its config as
+      // the scaffold writes it once the project is installed
+      // (`create-nextly-app`'s `installers/initial-migration.ts`): `nextly
+      // migrate` refuses a configuration holding changes no migration records.
+      const created = await nextly(["migrate:create", "initial"], root);
+      expect(created.status, created.stdout + created.stderr).toBe(0);
       const migrated = await nextly(["migrate"], root);
       expect(migrated.status, migrated.stderr).toBe(0);
       const before = await readFile(join(root, "nextly.config.ts"), "utf8");
@@ -227,5 +287,73 @@ describe("nextly plugins add in sites made from the templates", () => {
       expect(recordedInstalls(root).join("\n")).toContain("@acme/notes");
     },
     NEXTLY_RUN_TIMEOUT * 4
+  );
+
+  it(
+    "adds a package whose nextly key is only its registration block, and refuses one in a newer format",
+    async () => {
+      const root = join(base, "block-only");
+      await site(
+        root,
+        join(TEMPLATES, "blank/nextly.config.ts"),
+        "nextly migrate && next build"
+      );
+      // Two local packages: one that says nothing but how it is registered,
+      // as packages did before the declaration had a format, and one
+      // declared in a format this Nextly does not read.
+      const packages = [
+        ["tags", { plugin: { export: "tagsPlugin" } }],
+        [
+          "future",
+          { format: 3, core: "^9.0.0", plugin: { export: "tagsPlugin" } },
+        ],
+      ] as const;
+      for (const [name, nextlyKey] of packages) {
+        const at = join(root, "node_modules", "@acme", name);
+        await mkdir(at, { recursive: true });
+        await writeFile(
+          join(at, "package.json"),
+          JSON.stringify({
+            name: `@acme/${name}`,
+            version: "1.0.0",
+            type: "module",
+            exports: "./index.js",
+            keywords: ["nextly-plugin"],
+            nextly: nextlyKey,
+          })
+        );
+        await writeFile(
+          join(at, "index.js"),
+          `export const tagsPlugin = { name: "@acme/${name}", version: "1.0.0", nextly: "*" };\n`
+        );
+      }
+      const migrated = await nextly(["migrate"], root);
+      expect(migrated.status, migrated.stderr).toBe(0);
+      const before = await readFile(join(root, "nextly.config.ts"), "utf8");
+
+      const refused = await nextly(
+        ["plugins", "add", "@acme/future", "--skip-install"],
+        root
+      );
+      expect(refused.status).toBe(1);
+      expect(refused.stdout + refused.stderr).toContain(
+        "(PLUGIN_DECLARATION_FORMAT_NEWER)"
+      );
+      expect(refused.stdout + refused.stderr).toContain('"^9.0.0"');
+      expect(await readFile(join(root, "nextly.config.ts"), "utf8")).toBe(
+        before
+      );
+
+      const added = await nextly(
+        ["plugins", "add", "@acme/tags", "--skip-install"],
+        root
+      );
+      expect(added.status, added.stdout + added.stderr).toBe(0);
+      const config = await readFile(join(root, "nextly.config.ts"), "utf8");
+      expect(config).toContain(`import { tagsPlugin } from "@acme/tags";`);
+      expect(config).toContain("plugins: [tagsPlugin],");
+      expect(recordedInstalls(root).join("\n")).toContain("@acme/tags");
+    },
+    NEXTLY_RUN_TIMEOUT * 3
   );
 });

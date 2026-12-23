@@ -29,8 +29,8 @@ import { describe, expect, it } from "vitest";
  * recorded beside it.
  */
 
-// `import.meta.dirname` only exists from Node 20.11 and the package floor is
-// Node >=20.0, so derive the directory from the module URL instead.
+// The directory from the module URL, which every Node resolves;
+// `import.meta.dirname` would need Node 20.11 or later.
 const SRC_DIR = dirname(fileURLToPath(import.meta.url));
 
 /**
@@ -59,6 +59,8 @@ const NEXT_ONLY_IMPORTS = [
   "next",
   "next/cache",
   "next/headers",
+  // The soft links a route hands the blocks with `links: "soft"` (`next-link`).
+  "next/link",
   "next/navigation",
   // The CMS, for `createBlocksPage`. Promise 2 above says the renderer must not
   // import the CMS runtime, and this does not weaken it: that promise is about
@@ -73,6 +75,10 @@ const NEXT_ONLY_IMPORTS = [
   // nothing extra and gets no unmet-peer warning.
   "nextly",
   "nextly/runtime",
+  // Core's rule for which field names an entry (`entryTitleField`), which a
+  // route asks when it gives a link its entry's title: one rule for the
+  // admin, the dashboard and a page, rather than a copy here.
+  "nextly/config",
 ];
 
 /** Files that are test harness rather than shipped code. */
@@ -128,11 +134,30 @@ function runtimeImports(file: string): string[] {
 
 /** Relative specifiers are internal: not gated, but they ARE followed (below). */
 function isInternal(specifier: string): boolean {
-  return specifier.startsWith(".") || specifier.startsWith("#");
+  return (
+    specifier.startsWith(".") ||
+    specifier.startsWith("#") ||
+    specifier in OWN_ENTRIES
+  );
 }
+
+/**
+ * The package's own entries its modules import by their published names
+ * rather than by relative path, so the bundle keeps each a module of its
+ * own whose directive a host honors (`tsdown.config.ts`). Followed into the
+ * graph as relative imports are, so what they import is held to the same
+ * rules as the modules that reach them.
+ */
+const OWN_ENTRIES: Readonly<Record<string, string>> = {
+  "@nextlyhq/blocks-react/form-state": "form-state.tsx",
+  "@nextlyhq/blocks-react/form-send": "form-send.ts",
+  "@nextlyhq/blocks-react/soft-link": "soft-link.tsx",
+};
 
 /** Resolve a relative specifier to a file on disk, or null if it is not one. */
 function resolveRelative(fromFile: string, specifier: string): string | null {
+  const own = OWN_ENTRIES[specifier];
+  if (own !== undefined) return join(SRC_DIR, own);
   if (!specifier.startsWith(".")) return null;
 
   // `./next.js` is the standard ESM-TypeScript spelling and resolves to

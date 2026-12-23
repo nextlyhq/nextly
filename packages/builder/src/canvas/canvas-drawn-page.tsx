@@ -9,7 +9,7 @@
  * @module canvas-drawn-page
  */
 
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import { allBlocks, type BlockDocument } from "@nextlyhq/blocks-engine";
 import {
   PageRenderer,
   registeredBlocks,
@@ -28,9 +28,14 @@ import {
 } from "../conditions/applied-conditions";
 import { withConditionHiddenBlock } from "../conditions/condition-hidden-block";
 
+import { useEntryFrameAround } from "./canvas-entry-frame";
 import { useLayoutParts, type LayoutParts } from "./canvas-layout-parts";
+import type { CanvasEditingRegion } from "./canvas-props";
 import type { CanvasRegion } from "./canvas-regions";
+import { useSiteFonts } from "./canvas-site-fonts";
+import { useDrawnDocument } from "./drawn-document";
 import { PagePlaceholder } from "./page-placeholder";
+import { addressedDocuments, textPlaceholderRules } from "./text-placeholders";
 
 // Moved beside `revealedForCanvas`, so a reader with no React (the page
 // checks) composes the page from the same definitions; kept importable here.
@@ -134,16 +139,17 @@ function drawnRenderOf(
 export function useDrawnPage({
   regions,
   rendered,
-  sheet,
-  document,
+  siteStyles,
+  document: edited,
   environment,
   applied,
   addressed,
   placeholder,
+  region,
 }: {
   regions: readonly CanvasRegion[] | undefined;
   rendered: Omit<PageRendererProps, "document" | "siteStyles"> | undefined;
-  sheet: NonNullable<PageRendererProps["siteStyles"]>;
+  siteStyles: NonNullable<PageRendererProps["siteStyles"]>;
   document: BlockDocument;
   environment: BlockEnvironment | undefined;
   applied: AppliedConditions | undefined;
@@ -159,8 +165,22 @@ export function useDrawnPage({
    * document view with no page of its own; absent, none is drawn.
    */
   placeholder?: string | undefined;
+  /**
+   * The header or footer edited in place, drawn with the editor's addresses
+   * from its own document; absent while the page is edited.
+   */
+  region?: CanvasEditingRegion | undefined;
 }): { drawn: LayoutParts | undefined; page: React.JSX.Element } {
-  const drawn = useLayoutParts(regions, rendered, sheet);
+  // The site's fonts apart from its sheet, so saving a style doesn't have the
+  // browser load them again.
+  const { sheet, fonts } = useSiteFonts(siteStyles);
+  // The entry's shared frame, where the host draws the page inside one.
+  const drawn = useLayoutParts(regions, rendered, sheet, useEntryFrameAround());
+  // Kept on screen while a block's new output is on its way.
+  const document = useDrawnDocument(
+    edited,
+    rendered?.blocks ?? registeredBlocks()
+  );
   // Every conditioned block drawn, whoever the page would show it to, so the
   // author can see and select it; the marks say it isn't shown to everyone.
   // While conditions are applied, `document` is already the page as they
@@ -180,9 +200,29 @@ export function useDrawnPage({
     () => drawnRenderOf(rendered, document, applied),
     [rendered, document, applied]
   );
+  // The gray words empty text shows while it is edited, never stored and
+  // never on a published page (see `text-placeholders`).
+  const placeholders = useMemo(
+    () =>
+      textPlaceholderRules(
+        allBlocks(),
+        // The page, or a header or footer while it is edited in place: it is
+        // drawn from its own document, and the page under it then carries
+        // no addresses.
+        addressedDocuments(
+          { document: drawable, components: drawnRender?.definitions },
+          region === undefined
+            ? undefined
+            : { document: region.document, components: region.definitions }
+        ),
+        drawnRender?.blocks ?? registeredBlocks()
+      ),
+    [drawable, drawnRender, region]
+  );
   const page = useMemo(
     () => (
       <BlockEnvironmentProvider value={environment}>
+        {fonts}
         <PageRenderer
           {...drawnRender}
           document={drawable}
@@ -204,9 +244,20 @@ export function useDrawnPage({
         {placeholder === undefined ? null : (
           <PagePlaceholder words={placeholder} />
         )}
+        {placeholders === "" ? null : <style>{placeholders}</style>}
       </BlockEnvironmentProvider>
     ),
-    [drawnRender, drawable, sheet, environment, drawn, addressed, placeholder]
+    [
+      drawnRender,
+      drawable,
+      sheet,
+      fonts,
+      environment,
+      drawn,
+      addressed,
+      placeholder,
+      placeholders,
+    ]
   );
   return { drawn, page };
 }

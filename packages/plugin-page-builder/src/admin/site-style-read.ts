@@ -5,8 +5,9 @@
  * read: drawing a block needs the style, and the Single's read needs Design's
  * `read-site-style`, which an author who may edit a page need not hold. The
  * route answers to anyone who may edit something the builder opens, with the
- * four stored sections exactly as the Single holds them, and the Single's
- * `_rev` as the same read gave it, which a save made from it sends back.
+ * four stored sections exactly as the Single holds them, the design changes
+ * waiting to be published, and the Single's `_rev` as the same read gave it,
+ * which a save made from it sends back.
  *
  * ONE query, under one key, for every surface that draws or edits the style:
  * the canvas, the inspector, Design's studios, the undo history's read-back
@@ -28,8 +29,8 @@ import { useCallback } from "react";
 import {
   PAGE_BUILDER_PLUGIN_NAME,
   SITE_STYLE_ROUTE_PATH,
-  type StoredSiteStyle,
 } from "../library-contract";
+import type { EditorSiteStyle } from "../site-style-drafts";
 
 import { readStarted } from "./startup-reads";
 
@@ -42,7 +43,7 @@ const STORED_SITE_STYLE_KEY = [
 /** The stored site style as one read reports it. */
 export interface StoredSiteStyleRead {
   /** The stored sections, or `undefined` until the route has answered. */
-  readonly data: StoredSiteStyle | undefined;
+  readonly data: EditorSiteStyle | undefined;
   /**
    * Whether the first answer is still coming. A real third state beside the
    * data: nothing stored and nothing read yet look alike otherwise.
@@ -69,18 +70,34 @@ export interface StoredSiteStyleRead {
    * with what it answered, its `_rev` with it; rejects when the read fails.
    * What a save refused as made from a replaced version merges onto next.
    */
-  readonly readFresh: () => Promise<StoredSiteStyle>;
+  readonly readFresh: () => Promise<EditorSiteStyle>;
+}
+
+/** How a surface reads the stored site style. */
+export interface StoredSiteStyleOptions {
+  /**
+   * Whether the surface asks for the site style as it mounts (the default).
+   * False for one that needs it only when the author acts (the page's
+   * Publish): it reads nothing until `refetch` or `readFresh` is asked, and
+   * shows whatever another surface already read meanwhile.
+   */
+  readonly readOnMount?: boolean;
 }
 
 /** Read the stored site style through the plugin's route. */
-export function useStoredSiteStyle(): StoredSiteStyleRead {
+export function useStoredSiteStyle({
+  readOnMount = true,
+}: StoredSiteStyleOptions = {}): StoredSiteStyleRead {
   const userId = useCurrentUserId();
   const client = useQueryClient();
-  const query = useQuery<StoredSiteStyle>({
+  const query = useQuery<EditorSiteStyle>({
     queryKey: STORED_SITE_STYLE_KEY,
+    // Asked for only on demand where the surface says so: a refetch reads
+    // whether or not the query is enabled.
+    enabled: readOnMount,
     queryFn: async ({ signal }) => {
-      const route = (): Promise<StoredSiteStyle | undefined> =>
-        readPluginRoute<StoredSiteStyle>({
+      const route = (): Promise<EditorSiteStyle | undefined> =>
+        readPluginRoute<EditorSiteStyle>({
           plugin: PAGE_BUILDER_PLUGIN_NAME,
           path: SITE_STYLE_ROUTE_PATH,
           signal,

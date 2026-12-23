@@ -25,6 +25,7 @@ import {
   RICH_TEXT_PROP_TYPE,
   type PropSchema,
 } from "@nextlyhq/blocks-engine";
+import { menuLinkOfLabelProp } from "@nextlyhq/blocks-react";
 
 /**
  * How a value may be edited on the canvas, or `null` when it may not be.
@@ -74,6 +75,21 @@ export function inlinePropKind(
  */
 const ITEM_SCHEMA: PropSchema = { type: "text", inline: true };
 
+/** The prop a Menu keeps its links in, and how it asks to be drawn. */
+const MENU_LINKS = "links";
+const MENU_LINKS_DISPLAY = "menu-links";
+
+/**
+ * Whether a block keeps a Menu's links, whose labels are edited on the canvas
+ * one by one under their own names (`links#<id>`), as a list of words offers
+ * its items.
+ */
+export function holdsMenuLinks(
+  props: Partial<Record<string, PropSchema>> | undefined
+): boolean {
+  return props?.[MENU_LINKS]?.display === MENU_LINKS_DISPLAY;
+}
+
 /**
  * The schema a canvas value goes by: the declared prop's own, or, for an item
  * of a list of words (`items.2`), a line of text when its array is declared
@@ -86,6 +102,11 @@ export function inlineSchemaAt(
   props: Partial<Record<string, PropSchema>> | undefined,
   name: string
 ): PropSchema | undefined {
+  // A Menu link's label (`links#<id>`): a line of plain text, where the
+  // block draws its links as a Menu's.
+  if (menuLinkOfLabelProp(name) !== undefined) {
+    return holdsMenuLinks(props) ? ITEM_SCHEMA : undefined;
+  }
   const item = itemOfPropName(name);
   if (item === null) return props?.[name];
   return isInlineItemsProp(props?.[item.prop]) ? ITEM_SCHEMA : undefined;

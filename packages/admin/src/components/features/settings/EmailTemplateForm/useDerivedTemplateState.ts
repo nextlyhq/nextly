@@ -20,14 +20,15 @@ import { useMemo } from "react";
 import type {
   DraftPreviewTemplate,
   EmailTemplateKind,
+  WrittenDocument,
 } from "@admin/services/emailTemplateApi";
 
-import { buildSampleData } from "./sample-data";
+import { buildSampleData, sampleFrom, type SampleEdits } from "./sample-data";
 import type { TemplateFormVariable } from "./schema";
 import { useDraftPreview } from "./useDraftPreview";
 
 export interface DerivedTemplateState {
-  /** Sample JSON as edited, or as derived from the declared variables. */
+  /** The test data as JSON: as typed, or the data written out. */
   sampleText: string;
   sampleData: Record<string, unknown>;
   sampleError: string | null;
@@ -44,11 +45,13 @@ export interface DerivedTemplateState {
   isPreviewPending: boolean;
   /** The render was refused or unreachable; the pane says so rather than lying. */
   previewError: string | null;
+  /** A written draft's code, as converting it would store it; none for code. */
+  previewSource: string | undefined;
 }
 
 export function useDerivedTemplateState({
   variables,
-  sampleOverride,
+  sampleEdits,
   subject,
   htmlContent,
   plainTextContent,
@@ -58,9 +61,11 @@ export function useDerivedTemplateState({
   kind,
   fromOverride,
   templateId,
+  written,
 }: {
   variables: TemplateFormVariable[] | undefined;
-  sampleOverride: string | null;
+  /** What the author changed in the test data, if anything. */
+  sampleEdits: SampleEdits | null;
   subject: string | undefined;
   htmlContent: string | undefined;
   plainTextContent: string | undefined;
@@ -71,6 +76,8 @@ export function useDerivedTemplateState({
   fromOverride?: string;
   /** The saved template these fields are a draft of, when editing one. */
   templateId?: string;
+  /** A written email's blocks, which its preview renders from; null when coded. */
+  written?: WrittenDocument | null;
 }): DerivedTemplateState {
   const isLayoutRow = kind === "layout";
 
@@ -78,30 +85,14 @@ export function useDerivedTemplateState({
     () => buildSampleData(variables ?? [], { isLayoutRow }),
     [variables, isLayoutRow]
   );
-  const sampleText = sampleOverride ?? JSON.stringify(suggestedSample, null, 2);
-  const { sampleData, sampleError } = useMemo<{
-    sampleData: Record<string, unknown>;
-    sampleError: string | null;
-  }>(() => {
-    try {
-      const parsed: unknown = JSON.parse(sampleText);
-      // `JSON.parse("null")` / arrays / primitives succeed but then crash the
-      // downstream `Object.keys(sampleData)`; require a plain object.
-      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new Error("Sample data must be a JSON object.");
-      }
-      return {
-        sampleData: parsed as Record<string, unknown>,
-        sampleError: null,
-      };
-    } catch (e) {
-      return {
-        sampleData: {},
-        sampleError:
-          e instanceof Error ? e.message : "Invalid JSON in sample data.",
-      };
-    }
-  }, [sampleText]);
+  const {
+    data: sampleData,
+    text: sampleText,
+    error: sampleError,
+  } = useMemo(
+    () => sampleFrom(suggestedSample, sampleEdits),
+    [suggestedSample, sampleEdits]
+  );
 
   /*
    * Exactly the route's schema, and nothing beyond it. Assembled as one object
@@ -121,6 +112,16 @@ export function useDerivedTemplateState({
       // The saved template's engine decides the preview's: one kept on the
       // previous engine previews as it sends, not as Liquid.
       ...(templateId ? { id: templateId } : {}),
+      // A written email previews from its blocks, which the server writes
+      // the HTML and plain text from, as it does on a save and a send.
+      ...(written
+        ? {
+            format: "written" as const,
+            blocks: written,
+            htmlContent: "",
+            plainTextContent: null,
+          }
+        : {}),
     }),
     [
       subject,
@@ -132,6 +133,7 @@ export function useDerivedTemplateState({
       layoutId,
       fromOverride,
       templateId,
+      written,
     ]
   );
 
@@ -144,6 +146,7 @@ export function useDerivedTemplateState({
     hasPreview,
     isPreviewPending,
     previewError,
+    previewSource,
   } = useDraftPreview(
     /*
      * `null` while the sample JSON is unparseable: sending `{}` would preview
@@ -166,5 +169,6 @@ export function useDerivedTemplateState({
     hasPreview,
     isPreviewPending,
     previewError,
+    previewSource,
   };
 }

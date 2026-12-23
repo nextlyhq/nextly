@@ -1,12 +1,16 @@
 {
   "title": "Guides",
   "pages": [
+    "build-your-front-end-in-code",
     "deployment",
     "production-migrations",
+    "upgrading",
     "authentication",
     "media-storage",
+    "private-files",
     "email",
     "draft-published-status",
+    "trash",
     "isr-caching",
     "routing-and-seo",
     "coding-agents"

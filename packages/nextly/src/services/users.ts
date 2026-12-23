@@ -29,6 +29,7 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import type { RequestActor } from "../auth/request-actor";
+import type { SecurityActor } from "../domains/auth/services/api-key-service";
 import type { RetentionRunner } from "../domains/retention/runner";
 import type { WebhookFastDrainScheduler } from "../domains/webhooks/after-drain";
 import type { MinimalUser } from "../types/auth";
@@ -213,9 +214,12 @@ export class UsersService extends BaseService {
       isActive?: boolean;
       sendWelcomeEmail?: boolean;
       [key: string]: unknown;
-    }
+    },
+    by?: SecurityActor
   ): Promise<UserMutationResponse> {
-    return this.mutationService.updateUser(userId, changes);
+    // Who is making the change, for the security rows of the roles it gives
+    // or takes.
+    return this.mutationService.updateUser(userId, changes, "app", by);
   }
 
   /**
@@ -255,9 +259,11 @@ export class UsersService extends BaseService {
       name?: string;
       image?: string;
       interfaceLanguage?: string | null;
-    }
+    },
+    // Who the request authenticated as, for the edit's security row.
+    by?: SecurityActor
   ): Promise<GetUserResponse> {
-    return this.accountService.updateCurrentUser(userId, changes);
+    return this.accountService.updateCurrentUser(userId, changes, by);
   }
 
   // ========================================
@@ -272,9 +278,11 @@ export class UsersService extends BaseService {
    */
   async updatePasswordHash(
     userId: number | string,
-    passwordHash: string
+    passwordHash: string,
+    // Who set it, named by its security row; none for trusted server code.
+    by?: SecurityActor
   ): Promise<void> {
-    return this.accountService.updatePasswordHash(userId, passwordHash);
+    return this.accountService.updatePasswordHash(userId, passwordHash, by);
   }
 
   /**

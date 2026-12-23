@@ -24,6 +24,7 @@
 
 import {
   useMutation,
+  useQueries,
   useQuery,
   useInfiniteQuery,
   useQueryClient,
@@ -37,6 +38,7 @@ import {
 import { useCallback } from "react";
 
 import { toast } from "@admin/components/ui/toaster";
+import { useBranding } from "@admin/context/providers/BrandingProvider";
 import type { BulkResponse, PerItemError } from "@admin/lib/api/response-types";
 import {
   bulkDeleteMedia,
@@ -79,6 +81,16 @@ const defaultParams: MediaParams = {
   sortBy: "uploadedAt",
   sortOrder: "desc",
 };
+
+/**
+ * The cache key of one media list read: the screen's (`useMedia`) and a read
+ * started ahead of it (Media's first page) fill the same entry.
+ */
+export function mediaListKey(
+  params: MediaParams | undefined
+): readonly ["media", MediaParams | undefined] {
+  return ["media", params];
+}
 
 /**
  * useMedia - Query hook for fetching paginated media list
@@ -137,7 +149,7 @@ export function useMedia(
   >
 ): UseQueryResult<MediaListResponse, Error> {
   return useQuery<MediaListResponse, Error>({
-    queryKey: ["media", params],
+    queryKey: mediaListKey(params),
     queryFn: async () => {
       return await fetchMedia(params || defaultParams);
     },
@@ -594,6 +606,9 @@ export function useUploadMedia(options?: {
 > {
   const queryClient = useQueryClient();
   const shouldInvalidate = !options?.disableAutoInvalidate;
+  // The largest file the server says an upload can send, for a too-large
+  // refusal to name.
+  const limit = useBranding().uploads?.maxFileSize;
 
   return useMutation<
     Media,
@@ -605,7 +620,7 @@ export function useUploadMedia(options?: {
     }
   >({
     mutationFn: async ({ file, onProgress, folderId }) => {
-      return await uploadMedia(file, onProgress, folderId);
+      return await uploadMedia(file, onProgress, folderId, limit);
     },
     onSuccess: async () => {
       if (shouldInvalidate) {
@@ -1121,6 +1136,98 @@ export function useFolderById(folderId?: string | null): UseQueryResult<
     },
     enabled: !!folderId,
   });
+}
+
+/** How deep a folder path is followed, past which it is not drawn. */
+const FOLDER_PATH_DEPTH_MAX = 64;
+
+/**
+ * `folderId`'s folder as a folder list the admin has loaded has it (the root
+ * folders, or a folder's subfolders), with when that list answered.
+ */
+function folderInLoadedLists(
+  queryClient: QueryClient,
+  folderId: string
+): { folder: MediaFolder; updatedAt: number } | undefined {
+  for (const query of queryClient.getQueryCache().findAll({
+    queryKey: ["folders"],
+  })) {
+    const kind = query.queryKey[1];
+    if (kind !== "root" && kind !== "subfolders") continue;
+    const list = query.state.data as MediaFolder[] | undefined;
+    const folder = list?.find(each => each.id === folderId);
+    if (folder !== undefined) {
+      return { folder, updatedAt: query.state.dataUpdatedAt };
+    }
+  }
+  return undefined;
+}
+
+/** A folder and the folders above it, for a trail drawn through them. */
+export interface FolderPath {
+  /** The folder itself, once known; `null` for the root. */
+  folder: MediaFolder | null;
+  /**
+   * The folders from the top down to this one, or `null` while any of them is
+   * still being read (or could not be).
+   */
+  trail: Array<{ id: string; name: string }> | null;
+}
+
+/**
+ * useFolderPath - A folder and the folders above it, each by its own record
+ * (`["folders", "record", id]`: the folder alone, as a folder list has it,
+ * not `useFolderById`'s entry, whose answer is typed to carry breadcrumbs),
+ * for the folder's name and the trail to it.
+ *
+ * Each record starts from the folder lists already loaded, since a reader
+ * reaches a folder through its parent's list (the cards or the tree), so
+ * reaching one normally asks nothing; a folder no loaded list has is read by
+ * its id, and the walk goes on up from its parent once it answers. This
+ * replaces reading the folder's contents, which brings a page of its files,
+ * to show its name. The root (`null`) asks nothing.
+ */
+export function useFolderPath(folderId: string | null): FolderPath {
+  const queryClient = useQueryClient();
+  // Up from the folder, as far as the records known now reach; one not known
+  // yet is read below, and its answer takes the walk on up.
+  const chain: string[] = [];
+  let id = folderId;
+  while (
+    id !== null &&
+    !chain.includes(id) &&
+    chain.length < FOLDER_PATH_DEPTH_MAX
+  ) {
+    chain.push(id);
+    const known =
+      queryClient.getQueryData<MediaFolder>(["folders", "record", id]) ??
+      folderInLoadedLists(queryClient, id)?.folder;
+    id = known?.parentId ?? null;
+  }
+  const records = useQueries({
+    queries: chain.map(id => ({
+      queryKey: ["folders", "record", id],
+      queryFn: (): Promise<MediaFolder> => getFolderById(id),
+      initialData: () => folderInLoadedLists(queryClient, id)?.folder,
+      initialDataUpdatedAt: () =>
+        folderInLoadedLists(queryClient, id)?.updatedAt,
+    })),
+  });
+  const folders = records.map(record => record.data);
+  const folder = folders[0] ?? null;
+  const top = folders[folders.length - 1];
+  const whole =
+    folders.every(each => each !== undefined) &&
+    (top === undefined || !top.parentId);
+  return {
+    folder,
+    trail: whole
+      ? folders
+          .filter((each): each is MediaFolder => each !== undefined)
+          .reverse()
+          .map(each => ({ id: each.id, name: each.name }))
+      : null,
+  };
 }
 
 /**

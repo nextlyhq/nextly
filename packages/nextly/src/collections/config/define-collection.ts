@@ -33,24 +33,34 @@
 
 import type { BeforeOperationHandler, HookHandler } from "@nextly/hooks/types";
 
+import type { CollectionGrants } from "../../auth/preset-reach";
 import type { CollectionAccessControl } from "../../domains/auth/services/access-control-types";
 import type { CollectionDbOptions } from "../../domains/collections/services/collection-db-options";
 import type { PreviewViewportsDeclaration } from "../../domains/collections/services/preview-viewports";
 import { ownAddressOf } from "../../domains/public-addresses/public-address-template";
-import { columnsDeclaredBy } from "../../domains/schema/services/field-column-descriptor";
 import type { WebhookEventType } from "../../domains/webhooks/types";
 import type { Workflow } from "../../domains/workflows/types";
 import type { RevalidateConfig } from "../../revalidation/types";
 import type { VersionsConfig } from "../../schemas/versions/types";
+import { markDeclaredByDefine } from "../../shared/lib/config-problems";
 import { simplePluralize } from "../../shared/lib/pluralization";
 import type { CollectionFilterRuleInput } from "../../shared/types/rule-filter";
 import type { AuthorableFieldConfig, FieldConfig } from "../fields/types";
 import type { TextFieldConfig } from "../fields/types/text";
 
-import { asDeclaredFields, toTitleCase } from "./declared-config";
+import {
+  fileFieldsFor,
+  filesAdminHidden,
+  type CollectionFilesConfig,
+} from "./collection-files";
+import {
+  asDeclaredFields,
+  toTitleCase,
+  systemFieldsBeside,
+} from "./declared-config";
 // Import validation conditionally - only in server environments
 // This prevents client-side bundlers from including the validation code
-import { assertValidCollectionConfig } from "./validate-config";
+import { validateCollectionConfig } from "./validate-config";
 
 // ============================================================
 // Collection Labels
@@ -316,10 +326,14 @@ export interface CollectionAdminComponents {
  */
 export interface CollectionAdminOptions {
   /**
-   * Group name for organizing collections in the sidebar.
-   * Collections with the same group appear together.
+   * The Content menu group: the heading the collection is listed under in the
+   * admin's Content panel, written as it is shown ("Blog"). Collections that
+   * name the same group are listed together under it. A plugin's
+   * collection uses it for the headings inside the plugin's own panel.
    *
-   * @example 'Content', 'Settings', 'Commerce'
+   * This is the one group setting; it replaces `sidebarGroup`.
+   *
+   * @example 'Blog', 'Marketing', 'Shop'
    */
   group?: string;
 
@@ -398,8 +412,7 @@ export interface CollectionAdminOptions {
    * entry, and for an entry opened in a language other than the default.
    *
    * Without it, an entry opens in a view that asks to open first for the
-   * collection's main field (the first top-level field that is not hidden,
-   * not the title and not `slug`), and in the form otherwise.
+   * collection's main field (see `mainField`), and in the form otherwise.
    *
    * A path no view answers, or a field-type view whose field type is not
    * among the collection's top-level fields, stops the boot.
@@ -410,6 +423,25 @@ export interface CollectionAdminOptions {
    * ```
    */
   opensIn?: string;
+
+  /**
+   * @experimental The field the collection's entries open on, by name, where
+   * it has more than one field a document view asks to open first for (two
+   * Page Builder fields, say).
+   *
+   * Such a view opens an entry on its field wherever the field sits among the
+   * top-level fields, an unnamed group's included. With one such field there
+   * is nothing to choose; with several, the collection names one here, and
+   * the boot refuses one that names none, naming its fields, rather than
+   * open whichever comes first. A name that is not one of those fields (shown
+   * and at the top level) stops the boot too.
+   *
+   * @example
+   * ```typescript
+   * admin: { mainField: "body" }
+   * ```
+   */
+  mainField?: string;
 
   /**
    * Icon identifier for the collection.
@@ -430,7 +462,13 @@ export interface CollectionAdminOptions {
   /** Sort order within sidebar group (lower = higher position, default: 100) */
   order?: number;
 
-  /** Custom sidebar group slug. When set, item moves from its default section to this custom group */
+  /**
+   * A custom group's slug, named through the site's stored custom groups.
+   * Still read as the Content menu group when `group` is not set, with a note
+   * at a development start; where both are set and differ, `group` wins.
+   *
+   * @deprecated Use `group`, the group's name as shown (`group: "Blog"`).
+   */
   sidebarGroup?: string;
 
   /**
@@ -857,6 +895,26 @@ export interface CollectionConfig {
   siteContent?: boolean;
 
   /**
+   * Makes each entry of this collection one file, kept so that no public
+   * address ever serves it: the accepted types, the largest size, and how a
+   * download is answered. The collection gains the fields every file needs
+   * (`filename`, `mimeType`, `size`, `sha256`, `storageKey`, `fileStatus`,
+   * `rejectReason`, `uploadedByKind`, `uploadedById`), which only Nextly
+   * writes; `storageKey` is never returned to a caller. Who may upload or
+   * open a file is this collection's `access`. It has no drafts, versions,
+   * localization or public address, and is hidden in the admin unless
+   * `admin.hidden` says otherwise.
+   *
+   * @example
+   * ```typescript
+   * files: { visibility: "private", accept: ["application/pdf"], maxSize: 10 * 1024 * 1024 }
+   * ```
+   *
+   * @experimental
+   */
+  files?: CollectionFilesConfig;
+
+  /**
    * @experimental Internal/private storage (D30). The collection stays in the
    * merged schema — relatable and accessible via `ctx.services` / `ctx.db.raw` —
    * but is hidden from the content-admin navigation (implies `admin.hidden`).
@@ -932,9 +990,6 @@ export interface CollectionConfig {
    * serve any number of collections and Singles; each has at most one. It
    * needs drafts kept beside the live version: `status` on and drafts enabled
    * in `versions`, or the configuration is refused, saying which is missing.
-   * Declaring it changes nothing at runtime yet.
-   *
-   * @experimental
    */
   workflow?: Workflow;
 
@@ -1033,6 +1088,39 @@ export interface CollectionConfig {
    * ```
    */
   access?: CollectionAccessControl;
+
+  /**
+   * Refuses this collection's entries to every caller holding super-admin
+   * authority: a super-admin person, and a full-access API key carrying its
+   * maker's super-admin authority, at every way in, whatever other
+   * permissions they hold. For data the site's administrators must not read
+   * through the admin, such as health or pay records. Trusted server code
+   * (`overrideAccess: true`) is not a caller and is unaffected.
+   *
+   * Set here, it is shown in the admin and cannot be changed there; left
+   * out, a super-admin can set it in the admin, entering their password
+   * again, and every change is written to the audit log.
+   *
+   * @default undefined (open to super-admin)
+   * @experimental
+   */
+  closedToSuperAdmin?: boolean;
+
+  /**
+   * Which built-in preset roles (Admin, Editor, Author, Viewer) this
+   * collection is opened to. A collection reaches a preset only once it is
+   * opened to it by name, so adding one never widens what an existing role
+   * can do; super-admins reach every collection whatever this says, except one
+   * closed to them (`closedToSuperAdmin`).
+   *
+   * @example
+   * ```typescript
+   * grants: { presets: ["admin", "editor", "author", "viewer"] }
+   * ```
+   *
+   * @experimental
+   */
+  grants?: CollectionGrants;
 
   /**
    * Collection-level lifecycle hooks.
@@ -1307,86 +1395,86 @@ export function defineCollection<
   // - Access function type validation
   // Validated as declared; the fields are narrowed to the shared union only
   // after, which is what makes the narrowing safe to make at all.
-  assertValidCollectionConfig({
+  // Judged, not thrown: a configuration's load and the start judge every entity in it by the
+  // same rules (`configurationProblems`) and report every problem, where a throw here would stop
+  // at the first one, during the import. The entity is normalized all the same, since a plugin's
+  // setup may repair the problem and must leave what a valid declaration gives; only where the
+  // problem makes normalizing itself throw is the entry returned as declared. Either way it is
+  // marked (`markDeclaredByDefine`), which tells the start to refuse it rather than warn.
+  // A collection of files is judged with the fields it gains for them, as the
+  // start judges it, so a field of the author's taking one of their names is
+  // refused here too.
+  const fileFields = fileFieldsFor(config.files);
+  const accepted = validateCollectionConfig({
     ...config,
-    fields: asDeclaredFields(config.fields),
-  });
+    fields: [...fileFields, ...asDeclaredFields(config.fields)],
+  }).valid;
+  try {
+    // ============================================================
+    // Auto-inject system fields (title, slug)
+    // ============================================================
+    // Every collection has title and slug as system-level fields,
+    // matching the Schema Builder behavior. If the user already defined
+    // fields with these names, their definitions take priority.
 
-  // ============================================================
-  // Auto-inject system fields (title, slug)
-  // ============================================================
-  // Every collection has title and slug as system-level fields,
-  // matching the Schema Builder behavior. If the user already defined
-  // fields with these names, their definitions take priority.
+    // A collection of files also carries each file's own fields, after
+    // title and slug. Unlike those, an author's field never replaces one:
+    // these are written only by Nextly, and one withholds the storage key.
+    const systemFields = [...systemFieldsBeside(config.fields), ...fileFields];
 
-  // Keyed by the COLUMN each field becomes, not by its declared name. A field named `Title` owns
-  // the `title` column, so injecting the system one beside it declares that column twice and the
-  // table cannot be created — the injection has to ask the same question the generators do.
-  const userFieldColumns = columnsDeclaredBy(config.fields);
+    // Prepend system fields so they appear first in the form
+    const fieldsWithSystem = withOwnAddressRule(
+      [...systemFields, ...asDeclaredFields(config.fields)],
+      config.publicAddressField
+    );
 
-  const systemFields: FieldConfig[] = [];
+    // ============================================================
+    // Apply Defaults
+    // ============================================================
 
-  if (!userFieldColumns.has("title")) {
-    systemFields.push({
-      type: "text",
-      name: "title",
-      label: "Title",
-      required: true,
-      // i18n: auto-injected system title is SHARED by default (spec §9a — localizing
-      // title/slug is a deliberate opt-in via a user-defined localized field, not a
-      // side effect of text fields localizing by default).
-      localized: false,
-    });
-  }
+    // Generate labels from slug if not provided
+    const singularLabel = config.labels?.singular ?? toTitleCase(config.slug);
+    const pluralLabel = config.labels?.plural ?? simplePluralize(singularLabel);
 
-  if (!userFieldColumns.has("slug")) {
-    systemFields.push({
-      type: "text",
-      name: "slug",
-      label: "Slug",
-      required: true,
-      unique: true,
-      // i18n: auto-injected system slug is SHARED by default (see title above).
-      localized: false,
-    });
-  }
-
-  // Prepend system fields so they appear first in the form
-  const fieldsWithSystem = withOwnAddressRule(
-    [...systemFields, ...asDeclaredFields(config.fields)],
-    config.publicAddressField
-  );
-
-  // ============================================================
-  // Apply Defaults
-  // ============================================================
-
-  // Generate labels from slug if not provided
-  const singularLabel = config.labels?.singular ?? toTitleCase(config.slug);
-  const pluralLabel = config.labels?.plural ?? simplePluralize(singularLabel);
-
-  // Build normalized config with defaults
-  const normalized: CollectionConfig = {
-    ...config,
-    fields: fieldsWithSystem,
-    labels: {
-      singular: singularLabel,
-      plural: pluralLabel,
-    },
-    timestamps: config.timestamps ?? true,
-    admin: {
-      ...config.admin,
-      // `internal: true` implies hidden-from-nav (D30); explicit admin.hidden
-      // still wins if set. The collection remains fully functional otherwise.
-      hidden: config.internal === true ? true : config.admin?.hidden,
-      pagination: {
-        defaultLimit: config.admin?.pagination?.defaultLimit ?? 10,
-        limits: config.admin?.pagination?.limits ?? [10, 25, 50, 100],
+    // Build normalized config with defaults
+    const normalized: CollectionConfig = {
+      ...config,
+      fields: fieldsWithSystem,
+      labels: {
+        singular: singularLabel,
+        plural: pluralLabel,
       },
-    },
-  };
+      timestamps: config.timestamps ?? true,
+      admin: {
+        ...config.admin,
+        // `internal: true` implies hidden-from-nav (D30); explicit admin.hidden
+        // still wins if set. The collection remains fully functional otherwise.
+        // A collection of files has no admin screen of its own yet, so it is
+        // hidden unless the config says otherwise.
+        hidden:
+          config.internal === true
+            ? true
+            : filesAdminHidden(config.files, config.admin?.hidden),
+        pagination: {
+          defaultLimit: config.admin?.pagination?.defaultLimit ?? 10,
+          limits: config.admin?.pagination?.limits ?? [10, 25, 50, 100],
+        },
+      },
+    };
 
-  return normalized;
+    // Marked as declared through this function, so a start refuses it should the configuration's
+    // load find a problem this call could not, such as a field type nothing registers.
+    // Recorded as they leave normalization: the address rule may have wrapped the system `slug`
+    // (`withOwnAddressRule`), and that wrapped field is the one the collection carries. They
+    // come first, in the order added.
+    return markDeclaredByDefine(
+      normalized,
+      fieldsWithSystem.slice(0, systemFields.length)
+    );
+  } catch (error) {
+    if (accepted) throw error;
+    return markDeclaredByDefine({ ...config }) as unknown as CollectionConfig;
+  }
 }
 
 // ============================================================

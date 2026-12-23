@@ -47,10 +47,10 @@ import {
 } from "../../plugins/codegen/block-manifest";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { generatedTypesFile } from "../../shared/lib/generated-output-paths";
+import { createContext, type CommandContext } from "../context";
 import { projectPath, reportDryRun, type DryRunChange } from "../dry-run";
 import { exitWithError } from "../errors";
 import { blockManifestStale } from "../errors/areas/commands";
-import { createContext, type CommandContext } from "../program";
 import { loadConfig } from "../utils/config-loader";
 import type { Logger } from "../utils/logger";
 

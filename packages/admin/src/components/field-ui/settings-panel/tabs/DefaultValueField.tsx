@@ -18,6 +18,10 @@ import { useId, useMemo, useState } from "react";
 
 import type { BuilderField } from "@admin/components/features/schema-builder/types";
 
+import { NEUTRAL_FIELD_SETTINGS_WORDS } from "../types";
+
+import { DRAWER_CONTROL } from "./drawer-control";
+
 const TEXT_INPUT_TYPES = new Set([
   "text",
   "textarea",
@@ -55,6 +59,8 @@ type Props = {
   field: BuilderField;
   readOnly?: boolean;
   onChange: (value: Value) => void;
+  /** When the default is used, in the surface's words; the neutral line otherwise. */
+  help?: string;
 };
 
 /**
@@ -67,6 +73,7 @@ export function DefaultValueField({
   field,
   readOnly = false,
   onChange,
+  help = NEUTRAL_FIELD_SETTINGS_WORDS.defaultValueHelp,
 }: Props): JSX.Element | null {
   const inputId = useId();
 
@@ -90,9 +97,7 @@ export function DefaultValueField({
         readOnly,
         onChange,
       })}
-      <p className="text-xs text-muted-foreground">
-        Used when creating a new entry without an explicit value.
-      </p>
+      <p className="text-xs text-muted-foreground">{help}</p>
       {PICKER_TYPES.has(field.type) && <StaleDefaultWarning field={field} />}
     </div>
   );
@@ -114,6 +119,7 @@ function renderEditor({
   if (TEXT_INPUT_TYPES.has(field.type)) {
     return (
       <Input
+        className={DRAWER_CONTROL}
         id={inputId}
         value={value == null ? "" : String(value)}
         disabled={readOnly}
@@ -126,6 +132,7 @@ function renderEditor({
   if (field.type === "number") {
     return (
       <Input
+        className={DRAWER_CONTROL}
         id={inputId}
         type="number"
         value={value == null ? "" : String(value)}
@@ -145,6 +152,7 @@ function renderEditor({
     })();
     return (
       <Input
+        className={DRAWER_CONTROL}
         id={inputId}
         type="date"
         value={dateOnly}
@@ -232,6 +240,7 @@ function renderEditor({
     const display = value == null ? "" : String(value);
     return (
       <Input
+        className={DRAWER_CONTROL}
         id={inputId}
         placeholder="value1, value2, value3"
         value={display}
@@ -261,6 +270,7 @@ function JsonEditor({
   return (
     <>
       <Textarea
+        className={DRAWER_CONTROL}
         id={inputId}
         rows={3}
         value={raw}
@@ -380,7 +390,7 @@ function ChoiceDefault({
         disabled={readOnly}
         onValueChange={v => onChange(v)}
       >
-        <SelectTrigger id={inputId}>
+        <SelectTrigger id={inputId} className={DRAWER_CONTROL}>
           <SelectValue placeholder="None" />
         </SelectTrigger>
         <SelectContent>

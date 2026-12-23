@@ -21,6 +21,7 @@ import {
 } from "../services/field-column-descriptor";
 
 import type { CollectionSave } from "./collection-save";
+import type { ConfirmedDeletion } from "./deletion-counts";
 
 /** A field's answer in the earlier per-field shape the admin still sends. */
 export interface PerFieldResolution {
@@ -34,6 +35,11 @@ export interface SchemaChangeAnswers {
   eventResolutions?: readonly Resolution[];
   resolutions?: Readonly<Record<string, PerFieldResolution>>;
   acknowledgedConversions?: readonly string[];
+  /**
+   * How many values of each removed field the review showed and the person confirmed deleting:
+   * the save deletes only where each still holds that many (`CollectionSave.confirmedDeletions`).
+   */
+  confirmedDeletions?: readonly ConfirmedDeletion[];
   /**
    * A Single's one row given the default each field new to its table states, by field
    * (`singleRowFills`): not an answer the person gave, and judged as a Single's fill alone
@@ -78,6 +84,8 @@ export function saveOfSchemaChange(args: {
   row: {
     labels?: { singular: string; plural: string };
     fields?: FieldDefinition[];
+    /** Whether the registry stores the collection as translated. */
+    localized?: boolean;
   };
   fields: readonly FieldDefinition[];
   localized: boolean;
@@ -96,11 +104,7 @@ export function saveOfSchemaChange(args: {
   const previous =
     listed.find(c => c.slug === args.slug) ??
     args.stored ??
-    ({
-      slug: args.slug,
-      labels: args.row.labels ?? { singular: args.slug, plural: args.slug },
-      fields: args.row.fields ?? [],
-    } satisfies UiSchemaEntity);
+    entityOfRegistryRow(args.slug, args.row);
   // Answers name columns of the row, a field inside a group with no name included: it is a
   // column there (`fieldsStoredOnRow`), and its change is asked about like one beside the group.
   const answers = answersOf(
@@ -112,8 +116,11 @@ export function saveOfSchemaChange(args: {
     answers.filter(a => a.kind === "make_optional").map(a => a.field)
   );
   const fields = withOptional(args.fields, optional);
+  const renamedFields = renamedFieldsOf(args.answers.renameResolutions ?? []);
+  const admin = adminNamingFields(previous, fields, renamedFields);
   const entity: UiSchemaEntity = {
     ...previous,
+    ...(admin === undefined ? {} : { admin }),
     localized: args.localized,
     fields,
   };
@@ -133,7 +140,7 @@ export function saveOfSchemaChange(args: {
       previous,
       entity,
       change: "update",
-      renamedFields: renamedFieldsOf(args.answers.renameResolutions ?? []),
+      renamedFields,
       ...(resolutions.length === 0 ? {} : { resolutions }),
       ...(args.answers.rowFills === undefined ||
       args.answers.rowFills.length === 0
@@ -147,9 +154,55 @@ export function saveOfSchemaChange(args: {
       ...(args.answers.acknowledgedConversions === undefined
         ? {}
         : { acknowledgedConversions: args.answers.acknowledgedConversions }),
+      ...(args.answers.confirmedDeletions === undefined
+        ? {}
+        : { confirmedDeletions: args.answers.confirmedDeletions }),
       ...(args.junctions === undefined ? {} : { junctions: args.junctions }),
       ...(args.keys === undefined ? {} : { keys: args.keys }),
     },
+  };
+}
+
+/**
+ * `previous`' admin options over the fields the save leaves. The title field and the list columns
+ * name fields at the top level of the entity, and the definition file refuses a name it does not
+ * hold: a renamed field keeps its place in them under its new name, and a removed one, or one moved
+ * into a group, leaves them, with an option that then names nothing left out. A name no field had
+ * before the save stays, for the file's rule to refuse as it did.
+ */
+function adminNamingFields(
+  previous: UiSchemaEntity,
+  fields: readonly FieldDefinition[],
+  renames: ReadonlyArray<{ from: string; to: string }>
+): UiSchemaEntity["admin"] {
+  const { admin } = previous;
+  if (admin === undefined) return undefined;
+  const before = previous.fields.map(field => field.name);
+  const after = fields.map(field => field.name);
+  // A rename names columns, so each field is found by the column its name gives.
+  const byColumn = (names: readonly (string | undefined)[], column: string) =>
+    names.find(name => name !== undefined && toSnakeCase(name) === column);
+  const renamed = new Map(
+    renames.map(({ from, to }) => [byColumn(before, from), byColumn(after, to)])
+  );
+  const taken = new Set(renamed.values());
+  const nowNamed = (name: string): string[] => {
+    const now = renamed.has(name)
+      ? renamed.get(name)
+      : before.includes(name) && (!after.includes(name) || taken.has(name))
+        ? undefined
+        : name;
+    return now === undefined ? [] : [now];
+  };
+
+  const { useAsTitle, defaultColumns, ...others } = admin;
+  const [title] = useAsTitle ? nowNamed(useAsTitle) : [useAsTitle];
+  const columns = defaultColumns?.flatMap(nowNamed);
+  const noneLeft = columns?.length === 0 && defaultColumns?.length !== 0;
+  return {
+    ...others,
+    ...(title === undefined ? {} : { useAsTitle: title }),
+    ...(columns === undefined || noneLeft ? {} : { defaultColumns: columns }),
   };
 }
 
@@ -173,6 +226,27 @@ function withOptional(
     }
     return optional.has(field.name) ? { ...field, required: false } : field;
   });
+}
+
+/**
+ * A collection the definition file lacks, as its registry row records it: translated as the
+ * registry stores it, which decides where its values are before the save (`deletionHoldOf` counts
+ * them there).
+ */
+function entityOfRegistryRow(
+  slug: string,
+  row: {
+    labels?: { singular: string; plural: string };
+    fields?: FieldDefinition[];
+    localized?: boolean;
+  }
+): UiSchemaEntity {
+  return {
+    slug,
+    labels: row.labels ?? { singular: slug, plural: slug },
+    fields: row.fields ?? [],
+    ...(row.localized === true ? { localized: true } : {}),
+  } satisfies UiSchemaEntity;
 }
 
 /**

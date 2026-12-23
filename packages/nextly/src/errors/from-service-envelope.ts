@@ -6,7 +6,6 @@
  */
 
 import { recordRefusalReason } from "../auth/access/refusal-message";
-import { isDatabaseBusy } from "../database/errors";
 import { recordFlattenedError } from "../hooks/side-effect-warnings";
 
 import { afterCommittedWrite } from "./committed-write";
@@ -17,7 +16,7 @@ import {
 } from "./error-codes";
 import { NextlyError } from "./nextly-error";
 import { originalErrorOf, withOriginalError } from "./original-error";
-import type { PublicData } from "./public-data";
+import type { PublicData, ValidationPublicData } from "./public-data";
 import { ruleCouldNotRunIn } from "./rule-could-not-run";
 
 /** The failure fields a service envelope can carry. */
@@ -63,6 +62,14 @@ export interface ServiceErrorEnvelope {
  * form fields; the generic single-issue shape is only the fallback for
  * detail-less 400s.
  */
+/** What a refused description was made from, where the envelope's public data carries it. */
+function describedOf(
+  publicData: unknown
+): Pick<ValidationPublicData, "described"> {
+  const described = (publicData as ValidationPublicData | undefined)?.described;
+  return typeof described?._rev === "string" ? { described } : {};
+}
+
 function validationFromEnvelope(
   envelope: ServiceErrorEnvelope,
   logContext: Record<string, unknown>,
@@ -114,7 +121,7 @@ function validationFromEnvelope(
     statusCode: envelope.statusCode ?? NEXTLY_ERROR_STATUS.VALIDATION_ERROR,
     messageKey:
       envelope.code === "VALIDATION_ERROR" ? envelope.messageKey : undefined,
-    publicData: { errors: normalized },
+    publicData: { errors: normalized, ...describedOf(envelope.publicData) },
     logContext,
     // Forwarded like every other branch: a field-transform failure carries
     // the operator context that says which transform rejected the value.
@@ -168,12 +175,34 @@ export function errorFromServiceEnvelope(
   cause?: Error
 ): NextlyError {
   const { refusalReason } = envelope;
+  // Taken off the envelope rather than from each boundary's argument list. The
+  // envelope IS what the services attached the thrown error to, and it is the
+  // one value every boundary already hands this function, so reading it here
+  // covers all of them — the REST dispatcher, the singles route, the plugin
+  // facade, the bulk-by-query paths and the version writes — instead of each
+  // remembering to forward it. An explicit argument wins when given, for the
+  // caller that has the error but no envelope to carry it. Resolved once, here,
+  // so the error chained as `cause` and the one whose details are carried below
+  // are always the same error.
+  const original = cause ?? originalErrorOf(envelope);
+  // The thrower's own log details, carried onto the rebuilt error. The original
+  // is chained as `cause`, but `toLogJSON` serializes a cause as its name,
+  // message and stack only, and outside a request no collector records the
+  // flattened error, so a plugin hook's `NextlyError.notFound({ logContext })`
+  // reached a Direct API caller's log as a bare "Not found." with its reason
+  // gone. Merged UNDER the boundary's keys and the gate's reason, which are the
+  // more specific of the two where both name a key. Log-only: the public
+  // message, code, status and public data are built from the envelope alone.
+  const boundaryContext = {
+    ...logContextOf(original),
+    ...logContext,
+  };
   const rebuilt = rebuildFromEnvelope(
     envelope,
     refusalReason === undefined
-      ? logContext
-      : { ...logContext, reason: refusalReason },
-    cause
+      ? boundaryContext
+      : { ...boundaryContext, reason: refusalReason },
+    original
   );
   // The refusal reaches its caller here, so it is recorded here, once.
   recordServiceRefusal(envelope);
@@ -181,24 +210,28 @@ export function errorFromServiceEnvelope(
   // through this function: a busy read in a post-commit step reaches it from a
   // collection write and a Single write alike, already flattened to a code.
   return envelope.committed === true
-    ? afterCommittedWrite(rebuilt, logContext)
+    ? // The carried details too: the committed-write error wraps the rebuilt
+      // one as its cause, so its own context is the only one its log shows.
+      afterCommittedWrite(rebuilt, boundaryContext)
     : rebuilt;
+}
+
+/**
+ * The log details a thrown error carries, when it is a `NextlyError` that
+ * attached any. Any other error has none to carry; its message and stack still
+ * reach the log through the rebuilt error's `cause`.
+ */
+function logContextOf(error: Error | undefined): Record<string, unknown> {
+  return NextlyError.is(error) ? (error.logContext ?? {}) : {};
 }
 
 function rebuildFromEnvelope(
   envelope: ServiceErrorEnvelope,
   logContext: Record<string, unknown>,
-  cause: Error | undefined
+  // The error the envelope was built from, already resolved by
+  // `errorFromServiceEnvelope`, which is the only caller.
+  original: Error | undefined
 ): NextlyError {
-  // Taken off the envelope rather than from each boundary's argument list. The
-  // envelope IS what the services attached the thrown error to, and it is the
-  // one value every boundary already hands this function, so reading it here
-  // covers all of them — the REST dispatcher, the singles route, the plugin
-  // facade, the bulk-by-query paths and the version writes — instead of each
-  // remembering to forward it. An explicit argument wins when given, for the
-  // caller that has the error but no envelope to carry it.
-  const original = cause ?? originalErrorOf(envelope);
-
   // Read from the canonical map rather than repeated literals: this converter
   // exists so one place decides how a status and a code correspond, and a
   // literal here would drift the moment that map changed.
@@ -296,29 +329,19 @@ export function errorEnvelopeFields(
   // bound for a connection, and the caller should be told DATABASE_BUSY and
   // when to retry, not the 500 a service gives an unexpected failure.
   if (!NextlyError.is(error)) {
-    // A rule that could not run, re-wrapped on its way out of a transaction,
-    // keeps its own answer: the request ends saying which rule, not as a
-    // busy database or an internal error.
-    const couldNotRun = ruleCouldNotRunIn(error);
-    if (couldNotRun) {
-      recordFlattenedError(couldNotRun);
-      return error instanceof Error
-        ? withOriginalError(publicFieldsOf(couldNotRun), error)
-        : publicFieldsOf(couldNotRun);
-    }
-    if (!isDatabaseBusy(error)) {
+    // The answer a raw failure is known to deserve, if any; otherwise it
+    // leaves with its provenance alone.
+    const known = answerForRawFailure(error);
+    if (known === undefined) {
       return error instanceof Error ? withOriginalError({}, error) : {};
     }
-    // The busy answer's public fields, with the raw error kept as the
-    // envelope's original: it carries the driver's message and stack, and the
-    // error a boundary rebuilds logs only its immediate cause.
-    const busy = NextlyError.databaseBusy({
-      cause: error instanceof Error ? error : undefined,
-    });
-    recordFlattenedError(busy);
+    // Its public fields, with the raw error kept as the envelope's original:
+    // it carries the driver's message and stack, and the error a boundary
+    // rebuilds logs only its immediate cause.
+    recordFlattenedError(known);
     return error instanceof Error
-      ? withOriginalError(publicFieldsOf(busy), error)
-      : publicFieldsOf(busy);
+      ? withOriginalError(publicFieldsOf(known), error)
+      : publicFieldsOf(known);
   }
   // Kept for the operator before the detail is dropped. This function IS the
   // flattening for every path that uses it, so recording here covers them all
@@ -331,6 +354,25 @@ export function errorEnvelopeFields(
   // them opting in separately, which is how the first version of this reached
   // only the collection writes.
   return withOriginalError(publicFieldsOf(error), error);
+}
+
+/**
+ * The typed answer a raw failure (not a `NextlyError`) is known to deserve,
+ * or undefined for one that is simply unexpected:
+ * - a rule that could not run, re-wrapped on its way out of a transaction,
+ *   keeps its own answer: the request ends saying which rule, not as a busy
+ *   database or an internal error;
+ * - a transaction the database ended for sitting idle past its bound: the
+ *   save was rolled back, and the caller is told so (SERVICE_UNAVAILABLE), as
+ *   a collection write is. Only PostgreSQL has the bound, so its
+ *   classification reads the error;
+ * - a busy database: a connection or a lock waited out its bound, and the
+ *   caller is told DATABASE_BUSY and when to retry.
+ */
+function answerForRawFailure(error: unknown): NextlyError | undefined {
+  const couldNotRun = ruleCouldNotRunIn(error);
+  if (couldNotRun) return couldNotRun;
+  return NextlyError.databaseAnswerFor(error);
 }
 
 /** The fields of an envelope that reach the caller, for a typed error. */

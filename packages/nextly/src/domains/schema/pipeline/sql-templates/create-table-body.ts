@@ -76,7 +76,18 @@ export type QuoteIdentifier = (name: string) => string;
 export function columnDefinition(c: ColumnSpec, q: QuoteIdentifier): string {
   const nullable = c.nullable ? "" : " NOT NULL";
   const def = c.default !== undefined ? ` DEFAULT ${c.default}` : "";
-  return `${q(c.name)} ${renderedType(c)}${nullable}${def}`;
+  return `${q(c.name)} ${renderedType(c)}${collateClause(c)}${nullable}${def}`;
+}
+
+/**
+ * ` COLLATE <name>` where the column states the collation it compares by, as
+ * MySQL writes it after the type; nothing where it states none or the
+ * table's default (`""`). Only MySQL columns ever state one.
+ */
+function collateClause(c: ColumnSpec): string {
+  return c.collation !== undefined && c.collation !== ""
+    ? ` COLLATE ${c.collation}`
+    : "";
 }
 
 /**
@@ -113,7 +124,7 @@ function createTableColumn(
       return `${q(c.name)} ${renderedType(c)} NOT NULL AUTO_INCREMENT PRIMARY KEY`;
     }
   }
-  return `${q(c.name)} ${renderedType(c)} PRIMARY KEY${nullable}${def}`;
+  return `${q(c.name)} ${renderedType(c)}${collateClause(c)} PRIMARY KEY${nullable}${def}`;
 }
 
 /** What `createTableBody` includes beyond the columns and the key. */

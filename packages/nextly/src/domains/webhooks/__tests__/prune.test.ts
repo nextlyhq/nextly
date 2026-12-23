@@ -201,7 +201,9 @@ describe("pruneWebhookData", () => {
     expect(pinAt).toEqual(new Date(now.getTime() - 60 * 60 * 1000));
   });
 
-  it("prunes only terminal deliveries, so it cannot race the drain", async () => {
+  it("prunes only finished deliveries, so it cannot race the drain", async () => {
+    // Finished: delivered, failed, or kept from being sent by the site's
+    // environment, which no drain picks up again either.
     const f = fakeAdapter({ deliveries: [["d1"]] });
     await pruneWebhookData({ adapter: f.adapter }, policy());
 
@@ -212,7 +214,7 @@ describe("pruneWebhookData", () => {
           s.where?.and.some(c => c.column === "status")
       )
       ?.where?.and.find(c => c.column === "status");
-    expect(statusCondition?.value).toEqual(["delivered", "failed"]);
+    expect(statusCondition?.value).toEqual(["delivered", "failed", "not-sent"]);
   });
 
   it("stops at the batch budget and reports the pass as truncated", async () => {

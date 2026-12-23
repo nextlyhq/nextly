@@ -15,16 +15,14 @@ import {
   DialogHeader,
   DialogTitle,
   detectApplePlatform,
-  Label,
-  Switch,
   useActiveShortcuts,
   type ActiveShortcut,
 } from "@nextlyhq/ui";
 import * as React from "react";
 
-import { PAGE_BUILDER_DOCS } from "../docs-links";
-import { EDITOR_WORDS } from "../editor-words";
+import { EDITOR_WORDS } from "../glossary/editor-words";
 
+import { PAGE_BUILDER_DOCS } from "./docs-links";
 import { helpShortcuts, type ShortcutRow } from "./help-shortcuts";
 import { useModalKeyboardHold } from "./modal-keyboard-hold";
 
@@ -77,7 +75,7 @@ function ShortcutList({ rows }: { rows: readonly ShortcutRow[] }) {
   );
 }
 
-/** The rail's single-letter panel keys: whether they are on, and the switch. */
+/** The rail's single-letter panel keys: whether they are on, and the setter. */
 export interface PanelKeysSetting {
   on: boolean;
   onChange: (on: boolean) => void;
@@ -119,43 +117,17 @@ function listedShortcuts(
   return [...before, ...own, ...others.slice(before.length)];
 }
 
-/** What the switch's hint says: the keys this editor offers, by name. */
-function panelKeysHint(shortcuts: readonly ActiveShortcut[]): string {
-  const letters = new Intl.ListFormat("en", { type: "conjunction" }).format(
-    shortcuts.map(shortcut => shortcut.keys.toUpperCase())
-  );
-  const what =
-    letters === "" ? "Single letters open panels" : `${letters} open panels`;
-  return `${what}. Turn them off if you use speech input or press them by accident.`;
-}
-
-/**
- * The switch for the panel keys, beside the list that shows them: a key with
- * no modifier can be set off by speech input or a stray press, so an author
- * can turn them off (WCAG 2.1.4).
- */
-function PanelKeysSwitch({
-  setting,
+/** Where the panel keys are turned off: here, or one line saying where. */
+function PanelKeysPlace({
+  switchHere,
 }: {
-  setting: PanelKeysSetting;
-}): React.JSX.Element {
-  const id = React.useId();
-  const hintId = React.useId();
+  switchHere: React.ReactNode;
+}): React.ReactNode {
+  if (switchHere !== undefined) return switchHere;
   return (
-    <div className="flex items-start justify-between gap-4 text-sm">
-      <div className="space-y-0.5">
-        <Label htmlFor={id}>Single-letter shortcuts</Label>
-        <p id={hintId} className="text-xs text-muted-foreground">
-          {panelKeysHint(setting.shortcuts)}
-        </p>
-      </div>
-      <Switch
-        id={id}
-        aria-describedby={hintId}
-        checked={setting.on}
-        onCheckedChange={setting.onChange}
-      />
-    </div>
+    <p className="text-xs text-muted-foreground">
+      Turn single-letter shortcuts on or off in Settings.
+    </p>
   );
 }
 
@@ -170,8 +142,17 @@ export interface HelpDialogProps {
    * left focus on the page's body and a keyboard author back at the top.
    */
   returnFocus?: () => HTMLElement | null;
-  /** The panel keys' switch, where the editor has them. */
+  /**
+   * The panel keys, where the editor has them: Help lists them while they
+   * are on. Their switch is in Settings, where the editor's preferences are,
+   * and Help says so.
+   */
   panelKeys?: PanelKeysSetting;
+  /**
+   * The panel keys' switch, drawn here only where the host draws no
+   * Settings to hold it, so they can always be turned off (WCAG 2.1.4).
+   */
+  panelKeysSwitch?: React.ReactNode;
 }
 
 export function HelpDialog({
@@ -179,6 +160,7 @@ export function HelpDialog({
   onOpenChange,
   returnFocus,
   panelKeys,
+  panelKeysSwitch,
 }: HelpDialogProps): React.JSX.Element {
   useModalKeyboardHold("builder-help-modal", open);
   // Every binding in effect, the editor's and the page's around it: a
@@ -216,7 +198,7 @@ export function HelpDialog({
             ]}
           />
           {panelKeys === undefined ? null : (
-            <PanelKeysSwitch setting={panelKeys} />
+            <PanelKeysPlace switchHere={panelKeysSwitch} />
           )}
           <section aria-label="Documentation" className="space-y-2">
             <h2 className="text-sm font-semibold">Documentation</h2>

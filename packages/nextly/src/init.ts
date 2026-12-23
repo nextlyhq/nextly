@@ -45,11 +45,18 @@ import {
   isServicesRegistered,
   registrationInFlight,
 } from "./di/service-access";
+import {
+  isStartWaitRefusal,
+  refuseStartWaitInsideTransaction,
+} from "./di/start-wait-guard";
 import { installLegacyFieldGroupsNamespaceGuard } from "./direct-api/legacy-field-groups-namespace";
 import { requireNextly as getDirectAPI } from "./direct-api/nextly";
+import type { RegistryReadAdapter } from "./domains/field-groups/services/field-group-stored-tables";
 import { recordBuildSchemaVersion } from "./domains/schema/build-schema-version";
+import { schemaChangeCatchUpsSettled } from "./domains/schema/journal/catch-up-in-flight";
 import { NextlyError } from "./errors/nextly-error";
 import {
+  bootApplyEnabled,
   markNotInLine,
   recordStartFingerprints,
   runBootTimeApplyIfDev,
@@ -80,6 +87,7 @@ import {
 } from "./init/seed-permissions";
 import { markStartFailure } from "./init/start-failure";
 import {
+  awaitPluginsReady,
   awaitStartInFlight,
   clearStart,
   publishStart,
@@ -94,6 +102,7 @@ import {
   ensureHmrListener,
   consumeHmrReloadFlag,
   markHmrReloadInFlight,
+  stopHmrListener,
 } from "./runtime/hmr-listener";
 import { consoleLogger } from "./shared/types";
 
@@ -175,6 +184,9 @@ function afterThisStart(task: () => Promise<void>): Promise<void> {
  */
 export async function startSettled(): Promise<void> {
   await globalForInit.__nextly_postInitTasks;
+  // A read during the start may have begun the super admins' schema-change
+  // catch-up without waiting for it (`withCurrentSchema`).
+  await schemaChangeCatchUpsSettled();
 }
 
 // ============================================================
@@ -209,6 +221,7 @@ function buildNextlyInstance(
     timeseries: directAPI.timeseries.bind(directAPI),
     bulkDelete: directAPI.bulkDelete.bind(directAPI),
     duplicate: directAPI.duplicate.bind(directAPI),
+    createFromSource: directAPI.createFromSource.bind(directAPI),
     findSingle: directAPI.findSingle.bind(directAPI),
     updateSingle: directAPI.updateSingle.bind(directAPI),
     findSingles: directAPI.findSingles.bind(directAPI),
@@ -261,10 +274,22 @@ function buildNextlyInstance(
     // stops at the class is absent from the documented `await getNextly()`
     // path, which is the one the REST handlers use.
     releases: directAPI.releases,
+    // The webhook endpoints, read only, forwarded for the same reason.
+    webhooks: directAPI.webhooks,
     // A subject's content events, forwarded for the same reason.
     contentEvents: directAPI.contentEvents,
+    // Deleted entries (@experimental), forwarded for the same reason.
+    trash: directAPI.trash,
+    // A collection's private files, the checked download, for the same reason.
+    files: directAPI.files,
     // A person's own notices, forwarded for the same reason.
     notices: directAPI.notices,
+    // AI: run, stream, embed, status and the usage hook, forwarded for the
+    // same reason.
+    ai: directAPI.ai,
+
+    // A translated field and its source, forwarded for the same reason.
+    translations: directAPI.translations,
     // Review state under a workflow, and the email delivery log, forwarded
     // for the same reason.
     workflows: directAPI.workflows,
@@ -290,6 +315,9 @@ function buildNextlyInstance(
 
     // Shutdown method
     shutdown: async () => {
+      // A Nextly shut down applies no config edit: its start watched the
+      // config, and the next start watches it again.
+      stopHmrListener();
       // Loaded on use, as the boot loads it: see `getNextly` below.
       const { shutdownServices } = await import("./di/register");
       await shutdownServices();
@@ -424,6 +452,8 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
     // Released once this boot has seeded, or by the `finally` on any other way
     // out, so a boot waiting on the gate is never left waiting.
     let releaseSeeding: (() => void) | undefined;
+    // Whether this start held the plugins' `onReady` pass for its apply.
+    let readyHeld = false;
     try {
       // INSIDE the published promise, never before it. An `await` above this
       // point yields after the `startInFlight()` check but before the
@@ -452,8 +482,14 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
         // waits on this hold rather than serving.
         releaseSeeding = holdBootSeeding();
         // A start, so in production it writes no bookkeeping
-        // (`isProductionStart`).
-        await registerServices(finalConfig, { start: true });
+        // (`isProductionStart`). In development the plugins' `onReady` waits
+        // for this start's schema apply, below, which may add a column an
+        // `onReady` reads.
+        readyHeld = bootApplyEnabled();
+        await registerServices(finalConfig, {
+          start: true,
+          readyAfterBootApply: readyHeld,
+        });
         // What these services hold, so the request path can tell an
         // unchanged `localization` block from an edited one rather than
         // registering them again on its first request.
@@ -509,7 +545,8 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
               single => !unchangedSinceLastStart("single", single.slug)
             )
           );
-          const changedFieldGroups = driftCheckFieldGroups(
+          const changedFieldGroups = await fieldGroupsForDriftCheck(
+            adapter,
             (config.fieldGroups ?? []).filter(
               group => !unchangedSinceLastStart("fieldGroup", group.slug)
             )
@@ -645,10 +682,20 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
 
       return instance;
     } finally {
-      releaseSeeding?.();
-      // Always clear the in-flight promise so future calls use the cached
-      // instance (or retry on failure).
-      clearStart();
+      try {
+        // The `onReady` pass this start held, where a step before its apply
+        // failed and never ran it: no plugin is left started but never ready.
+        // Before the seeding is released, so nothing is served before it.
+        if (readyHeld) {
+          const { readyPluginsAfterBootApply } = await import("./di/register");
+          await readyPluginsAfterBootApply();
+        }
+      } finally {
+        releaseSeeding?.();
+        // Always clear the in-flight promise so future calls use the cached
+        // instance (or retry on failure).
+        clearStart();
+      }
     }
   })();
 
@@ -691,6 +738,10 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
  */
 export async function awaitStartOrRetry(): Promise<void> {
   await awaitStartInFlight();
+  // A development start registered from a request runs its plugins' `onReady`
+  // after its schema apply, once the services already read as registered:
+  // wait for that pass too, so a reader never writes before a plugin's hooks.
+  await awaitPluginsReady();
   if (isServicesRegistered()) return;
   const failed = globalForInit.__nextly_failedStartOptions;
   if (failed !== undefined) await getNextly(failed);
@@ -765,7 +816,10 @@ export async function getCachedNextly(): Promise<Nextly> {
     // Recorded, so a reader can tell later that Nextly could not be started
     // (`errors/unavailable`), whatever the error's own shape says. A value
     // that is not an object cannot be recorded, so it is made an error
-    // carrying it first.
+    // carrying it first. The start-wait guard's refusal is a caller's
+    // mistake, not a start that failed, and is thrown as it is: recorded, it
+    // would read as Nextly unavailable while the start itself succeeds.
+    if (isStartWaitRefusal(error)) throw error;
     if (typeof error === "object" && error !== null) {
       markStartFailure(error);
       throw error;
@@ -804,8 +858,14 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
     return globalForInit.__nextly_cachedInstance;
   }
   // Concurrent first-call: another caller is mid-init; share their Promise.
+  // Each branch from here that waits for a start not finished first refuses
+  // to from inside an open transaction, which would sit idle holding its
+  // locks meanwhile (`refuseStartWaitInsideTransaction`). The branches that
+  // read a finished start (cached, or built from registered services) wait
+  // for nothing and are not refused.
   const inFlight = startInFlight();
   if (inFlight) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     return inFlight;
   }
 
@@ -816,6 +876,7 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
   // done. A registration that fails rejects, with its own error.
   const registering = registrationInFlight();
   if (registering !== undefined && !isServicesRegistered()) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     await registering;
     if (globalForInit.__nextly_cachedInstance) {
       return globalForInit.__nextly_cachedInstance;
@@ -845,6 +906,7 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
   // own error, which says what is wrong.
   const failedStart = globalForInit.__nextly_failedStartOptions;
   if (failedStart !== undefined) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     return getNextly(failedStart);
   }
 
@@ -857,6 +919,7 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
   // Not after a shutdown, until the app starts Nextly again itself.
   const start = globalForInit.__nextly_start;
   if (start !== undefined && globalForInit.__nextly_stopped !== true) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     return start();
   }
 
@@ -925,12 +988,17 @@ export interface RegisterHost {
 /** What `register()` does: record the host's settings, then begin the start. */
 function beginStart(config: SanitizedNextlyConfig, host: RegisterHost): void {
   // Kept for the cached reads: under Cache Components they go through the
-  // app's `"use cache"` function, and one that was never registered is said.
+  // app's `"use cache"` function, one that was never registered is said, and
+  // their lifetime takes no release bound (`release-cache-window`).
   // Nextly cannot read this itself: Next.js inlines the setting only into
   // code it bundles, and Nextly is a server-external package.
   // `__NEXT_CACHE_COMPONENTS` is an undocumented Next.js internal;
   // `cache-components.test.ts` pins it, so a rename fails loudly there.
-  recordCacheComponents(cacheComponentsEnabled(host.cacheComponents));
+  recordCacheComponents(
+    host.cacheComponents === undefined
+      ? undefined
+      : cacheComponentsEnabled(host.cacheComponents)
+  );
   // Before Nextly starts, so the line comes first in the server's output.
   warnIfRegisteredWithCacheComponentsOff(host.cacheComponents);
   // Kept for the production start's schema version comparison, which reads
@@ -949,6 +1017,16 @@ function beginStart(config: SanitizedNextlyConfig, host: RegisterHost): void {
     // failed start would be an unhandled rejection, which ends the process.
     // The start's own options are kept for a retry (`getCachedNextly`), so
     // the next read that needs the database starts Nextly again.
+    //
+    // A `NextlyError`'s `message` is its public one, which in production is
+    // generic; its log message says what happened and, for a failure with a
+    // remedy, what to run, on lines of its own. So it is the logged line
+    // itself, not a field the console would print with its line breaks
+    // escaped.
+    if (NextlyError.is(error) && error.logMessage) {
+      consoleLogger.error(`Nextly failed to start. ${error.logMessage}`);
+      return;
+    }
     consoleLogger.error("Nextly failed to start", {
       detail: error instanceof Error ? error.message : String(error),
     });
@@ -1025,4 +1103,21 @@ export async function shutdownNextly(): Promise<void> {
   if (globalForInit.__nextly_cachedInstance) {
     await globalForInit.__nextly_cachedInstance.shutdown();
   }
+}
+
+/**
+ * The field groups a start's drift check previews, each under the table its registry row names
+ * (`driftCheckFieldGroups`). Where the registry cannot be read, which table a group is in is not
+ * known, and its preview is left out rather than made of a guessed name.
+ */
+async function fieldGroupsForDriftCheck(
+  adapter: RegistryReadAdapter,
+  groups: Parameters<typeof driftCheckFieldGroups>[0]
+): Promise<ReturnType<typeof driftCheckFieldGroups>> {
+  if (groups.length === 0) return [];
+  const { readStoredFieldGroupTables } = await import(
+    "./domains/field-groups/services/field-group-stored-tables"
+  );
+  const stored = await readStoredFieldGroupTables(adapter);
+  return stored.usable ? driftCheckFieldGroups(groups, stored) : [];
 }

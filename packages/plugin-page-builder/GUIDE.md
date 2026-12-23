@@ -145,6 +145,11 @@ export default defineConfig({
 You **don't** need to define a "pages" collection yourself — the plugin adds a
 ready-to-use **Pages** collection automatically once it's registered.
 
+`pageBuilder()` works with nothing passed. When you want to change something (the hosts
+images may load from, how large a page may be, your site's screen sizes), pass it here,
+once: your page route reads these options from the plugin. Every option and its default
+is listed in [pageBuilder() options](https://nextlyhq.com/docs/page-builder/options).
+
 ---
 
 ## Step 4 — Sync the database
@@ -336,10 +341,11 @@ const { ContentPage, generateMetadata } = createBlocksPage({
   // whatever booted the editor — so a public route that relies on it renders
   // placeholders whenever a visitor arrives before an admin does.
   blocks: createBlockResolver(coreBlocks),
-  // Your site's breakpoints. The renderer always emits class NAMES and emits CSS
-  // only when it has something to compile from, so without this the page comes
-  // out structurally correct and visually bare. The base tier carries no
-  // `maxWidth`: it is the fallback the others narrow.
+  // Your site's breakpoints, for a route that does not read the site style.
+  // The base tier carries no `maxWidth`: it is the fallback the others narrow.
+  // A site that states them in `pageBuilder({ siteStyle })` and passes
+  // `siteStyles` with `loadSiteStyle` leaves this out: the route then reads
+  // them from the plugin.
   styleContext: {
     breakpoints: {
       viewport: [

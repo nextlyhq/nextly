@@ -8,7 +8,7 @@ description: >-
   Also use when a deployed Nextly app has missing tables, refuses to start,
   or loses uploaded files.
 metadata:
-  nextly-version: 0.0.2-alpha.78
+  nextly-version: 0.0.2-alpha.105
 ---
 
 # Deploy a Nextly project
@@ -26,9 +26,13 @@ disagrees with this skill.
 
 ## 1. Pick the production database, and develop on the same kind
 
-Use PostgreSQL (recommended) or MySQL in production; on Vercel, a managed one
-such as Neon, Supabase or Vercel Postgres. SQLite does not survive on
-serverless hosts.
+Use PostgreSQL (recommended) or MySQL in production; on Vercel, a Marketplace
+PostgreSQL such as Neon (recommended), Supabase or Prisma Postgres (Vercel
+Postgres moved to Neon in December 2024). Their integrations set the connection
+strings Nextly reads: the app connects with `DATABASE_URL` (or `POSTGRES_URL`
+where that is unset), and `nextly migrate` with the direct
+`DATABASE_URL_UNPOOLED` (or `POSTGRES_URL_NON_POOLING`) where it is set. SQLite
+does not survive on serverless hosts.
 
 Develop against the same kind of database, and switch **before** creating the
 first migration. `migrate:create` writes SQL in the dialect of the database
@@ -76,7 +80,7 @@ In `package.json`:
 ```json
 {
   "scripts": {
-    "build": "nextly migrate && next build"
+    "build": "nextly migrate --mode production && next build"
   }
 }
 ```
@@ -87,18 +91,19 @@ database in `DATABASE_URL`. On an empty database this is all that is needed
 before the first start.
 
 With several developers or preview deploys pointing at one database, run
-`npx nextly migrate` as its own CI step before the deploy instead, and keep
-`build` as `next build`.
+`npx nextly migrate --mode production` as its own CI step before the deploy
+instead, and keep `build` as `next build`.
 
 ## 4. Environment variables
 
-| Variable                 | Value                                                                                                       |
-| ------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| `DB_DIALECT`             | `postgresql` or `mysql`                                                                                     |
-| `DATABASE_URL`           | the production database                                                                                     |
-| `NEXTLY_SECRET`          | at least 32 characters, new for production: `openssl rand -base64 32`                                       |
-| `NEXT_PUBLIC_APP_URL`    | the public URL, such as `https://example.com`                                                               |
-| `NEXTLY_ALLOWED_ORIGINS` | only if browsers reach the app on an origin it does not see itself, such as behind a proxy; comma-separated |
+| Variable                 | Value                                                                                                           |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| `DB_DIALECT`             | `postgresql` or `mysql`                                                                                         |
+| `DATABASE_URL`           | the production database                                                                                         |
+| `DATABASE_URL_UNPOOLED`  | the same database's direct (unpooled) URL, where `DATABASE_URL` goes through a pooler; `nextly migrate` uses it |
+| `NEXTLY_SECRET`          | at least 32 characters, new for production: `openssl rand -base64 32`                                           |
+| `NEXT_PUBLIC_APP_URL`    | the public URL, such as `https://example.com`                                                                   |
+| `NEXTLY_ALLOWED_ORIGINS` | only if browsers reach the app on an origin it does not see itself, such as behind a proxy; comma-separated     |
 
 `NEXT_PUBLIC_APP_URL` is built into the client bundle, so set it before the
 build. Never commit `.env` files.
@@ -159,11 +164,11 @@ token. Pick one of these; both refuse once an admin exists.
 
 - **The setup token, after deploying.** Either set your own token before the
   deploy, as `NEXTLY_SETUP_TOKEN` (at least 43 characters with at least 16
-  distinct ones; `npx nextly setup-token --generate` prints one), or let
+  distinct ones; `npx nextly setup token --generate --reveal` prints one), or let
   Nextly generate one: the first production start prints a line beginning
   `[nextly] SETUP TOKEN` to the server's output (on Vercel, the runtime logs).
   Then open `/admin/setup` on the live site and enter it. A generated token
-  lasts 24 hours and one setup; `npx nextly setup-token`, run with the
+  lasts 24 hours and one setup; `npx nextly setup token --reveal`, run with the
   production environment, replaces a lost one.
 - **The CLI, before or after deploying.** With the production environment
   (`DATABASE_URL`, and every other variable the config reads):

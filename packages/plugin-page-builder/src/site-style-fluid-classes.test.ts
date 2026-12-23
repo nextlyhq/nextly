@@ -159,7 +159,7 @@ describe("text styles following a change of the site's fluid range", () => {
         user: USER,
       });
     expect(run).toThrow(
-      "The fluid range wasn't changed, and nothing was saved: the text styles Lead and Big are locked, and their sizes follow the range. Unlock them first (Design → Type → Text styles, each style's menu → Unlock), then change the range again."
+      "The fluid range wasn't changed, and nothing was saved: the text styles Lead and Big are locked, and their sizes follow the range. Unlock them first (Design → Text → Text styles, each style's menu → Unlock), then change the range again."
     );
   });
 
@@ -186,6 +186,40 @@ describe("text styles following a change of the site's fluid range", () => {
       },
     });
     expect(firstSize(out)).toBe(fluidValue(SIZES, NEW));
+  });
+});
+
+describe("a fluid range the site's code locks, over one stored before the lock", () => {
+  const locked = fluidClassesFollowRange(
+    { tokens: tokens(NEW), locked: ["fluidRange"] },
+    sharedStyleName
+  );
+
+  it("remakes the stored text styles across the code's range when a write replaces the stored range", () => {
+    const out = locked({
+      data: { tokens: tokens(NEW) },
+      originalData: { tokens: tokens(OLD), classes: [lead()] },
+      user: USER,
+    });
+    expect(firstSize(out)).toBe(fluidValue(SIZES, NEW));
+  });
+
+  it("remakes them when a write clears the stored range", () => {
+    const out = locked({
+      data: { tokens: tokens() },
+      originalData: { tokens: tokens(OLD), classes: [lead()] },
+      user: USER,
+    });
+    expect(firstSize(out)).toBe(fluidValue(SIZES, NEW));
+  });
+
+  it("leaves them to the site's read while a write keeps the stored range", () => {
+    const out = locked({
+      data: { tokens: tokens(OLD) },
+      originalData: { tokens: tokens(OLD), classes: [lead()] },
+      user: USER,
+    });
+    expect(firstSize(out)).toBeUndefined();
   });
 });
 

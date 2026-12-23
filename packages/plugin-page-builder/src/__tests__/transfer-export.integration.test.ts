@@ -115,6 +115,28 @@ describe.each(getConfiguredTestDialects())(
       expect(placed).toBe(site.outer);
     });
 
+    it("carries the built-in screen sizes its styles use on a site that stores none", async () => {
+      // The card style is styled at "tablet", which a site stating no sizes
+      // has as the built-in Tablet at 1024px; the image's "phone" hide names
+      // no size this site has, so it stays home.
+      const t = await boot();
+      const site = await sourceSite(t, "none");
+      const { cookie } = await holding(t, READS_EVERYTHING);
+
+      const answer = await post(cookie, [
+        "transfer",
+        "patterns",
+        site.pattern,
+        "export",
+      ]);
+
+      expect(answer.status).toBe(200);
+      const file = answer.body as unknown as TransferFile;
+      expect(file.breakpoints).toEqual([
+        { id: "tablet", label: "Tablet", axis: "viewport", maxWidth: 1024 },
+      ]);
+    });
+
     it("carries a Layout's area components and no default mark", async () => {
       const t = await boot();
       const site = await sourceSite(t);
@@ -321,6 +343,68 @@ describe.each(getConfiguredTestDialects())(
         "color.glow",
         "color.ink",
         "shadow.lift",
+      ]);
+      // A site on the default prefix names none, so the file reads in a
+      // Nextly that predates the field.
+      expect("tokenPrefix" in file).toBe(false);
+    });
+
+    it("names the site's variable prefix, and carries the variables custom CSS reads through var()", async () => {
+      const t = await boot();
+      const colour = (name: string, light: string) => ({
+        name,
+        kind: "color",
+        values: { light },
+      });
+      await t.nextly.updateSingle({
+        slug: SITE_STYLE_SLUG,
+        data: {
+          tokens: {
+            prefix: "--acme-",
+            tokens: [
+              colour("color.ink", "#111111"),
+              colour("color.edge", "#222222"),
+              colour("color.unused", "#444444"),
+            ],
+          },
+          _overwrite: true,
+        },
+      });
+      const pattern = await created(t, PATTERNS_SLUG, {
+        title: "Inked",
+        slug: unique("inked"),
+        granularity: "section",
+        status: "published",
+        content: {
+          formatVersion: 1,
+          kind: "pattern",
+          settings: { customCss: ".mark { color: var(--acme-color-edge); }" },
+          nodes: [
+            {
+              id: "a",
+              type: "core/box",
+              version: 1,
+              props: {},
+              customCss: "selector { border-color: var(--acme-color-ink); }",
+            },
+          ],
+        },
+      });
+      const { cookie } = await holding(t, READS_EVERYTHING);
+
+      const answer = await post(cookie, [
+        "transfer",
+        "patterns",
+        pattern,
+        "export",
+      ]);
+
+      expect(answer.status).toBe(200);
+      const file = answer.body as unknown as TransferFile;
+      expect(file.tokenPrefix).toBe("--acme-");
+      expect(file.tokens.map(token => token.name).sort()).toEqual([
+        "color.edge",
+        "color.ink",
       ]);
     });
 

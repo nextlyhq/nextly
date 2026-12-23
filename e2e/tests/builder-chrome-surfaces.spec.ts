@@ -21,6 +21,12 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { block } from "./canvas/editor-driver";
 import { contrastRatio, gotoAdmin, toRgb, type Theme } from "./support/admin";
+import {
+  createPage,
+  openWithMeter,
+  readingLists,
+  stamp,
+} from "./support/builder-chrome";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 
@@ -104,7 +110,7 @@ const rail = (page: Page) =>
 const topBar = (page: Page) =>
   page.locator('header[aria-label="Editor actions"]');
 const inspector = (page: Page) =>
-  page.getByRole("complementary", { name: "Inspector" });
+  page.getByRole("complementary", { name: "Right panel" });
 const well = (page: Page) => page.locator(".nx-canvas-scroller").first();
 
 /** A colour as the chrome resolves it, from a probe placed inside it. */
@@ -190,7 +196,13 @@ for (const theme of ["light", "dark"] as const) {
     test("opens its page menu and page data popover on the panel surface, legibly", async ({
       page,
     }) => {
-      await openBuilder(page, theme);
+      // The page data meter shows only near the limit, so this test reads a
+      // page of its own carrying lists that read, with the site's limit
+      // lowered to the page's count, as the chrome support module does.
+      const { id } = await createPage(page.request, {
+        nodes: readingLists(stamp()),
+      });
+      await openWithMeter(page, id, { width: 1440, height: 900, theme });
       const panel = await toRgb(page, await groundBehind(rail(page)));
 
       await page.getByRole("button", { name: /: switch page$/ }).click();
@@ -201,8 +213,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.keyboard.press("Escape");
       await expect(menu).toBeHidden();
 
-      // Page settings' line, there at every level, as the top bar's meter
-      // is only near the limit.
+      // Page settings' line, shown near the limit as the top bar's meter is.
       await page.locator('.nx-read-meter[data-place="settings"]').click();
       const reads = page.locator(".nx-read-panel");
       await expect(reads).toBeVisible();
@@ -233,7 +244,7 @@ test.describe("the side-panel toggles", () => {
   }) => {
     await openBuilder(page, "light");
     const toggle = topBar(page).getByRole("button", {
-      name: "Inspector",
+      name: "Right panel",
       exact: true,
     });
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
@@ -256,7 +267,7 @@ test.describe("the editor's dividers", () => {
   /** The colours of the top bar's, the rail's and a resize handle's lines. */
   async function dividers(page: Page): Promise<string[]> {
     const handle = page.getByRole("separator", {
-      name: "Canvas and inspector",
+      name: "Canvas and right panel",
     });
     return [
       await topBar(page).evaluate(
@@ -288,7 +299,7 @@ test.describe("the editor's dividers", () => {
     expect(await dividers(page)).toEqual([foreground, foreground, foreground]);
   });
 
-  test("take the system's text colour in forced colours", async ({ page }) => {
+  test("take the system's text color in forced colours", async ({ page }) => {
     await page.emulateMedia({ forcedColors: "active" });
     await openBuilder(page, "light");
     const text = await resolvedInChrome(page, "CanvasText");

@@ -2,7 +2,8 @@
 /**
  * The Activity screen when a read fails: a list that has loaded stays on
  * screen with a short note when a later refresh or Load more fails, and only
- * a list with nothing loaded is replaced by the error.
+ * a list with nothing loaded is replaced by the error. A queued email's
+ * Retry and Cancel go only to a reader who may manage email deliveries.
  *
  * @module components/features/email-hub/activity/__tests__/ActivityScreen.test
  */
@@ -14,13 +15,14 @@ import {
   useEmailActivity,
 } from "@admin/hooks/queries/useEmailActivity";
 
-import { deliveryRow } from "../activity-model";
-import { ActivityScreen, ProviderFilterNote } from "../ActivityScreen";
+import { activityRow } from "../activity-model";
+import { ActivityScreen } from "../ActivityScreen";
 
 vi.mock("@admin/hooks/queries/useEmailActivity", () => ({
   useEmailActivity: vi.fn(),
   useQueuedEmailOverdue: () => ({ data: undefined }),
   useActivityDetail: vi.fn(() => ({ data: undefined, isLoading: false })),
+  useQueuedEmailAction: () => ({ mutate: vi.fn(), isPending: false }),
 }));
 // What the template read holds in its cache: TanStack Query keeps answering
 // it after the query is disabled, as when a reader's grant ends.
@@ -28,8 +30,12 @@ const cachedTemplates: { data: unknown } = { data: undefined };
 vi.mock("@admin/hooks/queries/useEmailTemplates", () => ({
   useEmailTemplates: () => cachedTemplates,
 }));
+// What the sending settings answer, the site's email rule among them; read
+// only by a reader who may read the providers.
+const sendingSettings: { data: unknown } = { data: undefined };
 vi.mock("@admin/hooks/queries/useEmailProviders", () => ({
   useEmailProviders: () => ({ data: undefined }),
+  useSendingSettings: () => sendingSettings,
 }));
 // The grants the reader holds; read-email-deliveries alone unless a case adds more.
 const held = new Set<string>(["read-email-deliveries"]);
@@ -40,21 +46,24 @@ vi.mock("@admin/hooks/useCurrentUserPermissions", () => ({
   }),
 }));
 
-const ROW = deliveryRow({
+const ROW = activityRow({
+  kind: "delivery",
   id: "d1",
   createdAt: "2026-11-16T11:00:00.000Z",
-  outcome: "sent",
-  templateSlug: "password-reset",
-  provider: { id: null, type: "smtp" },
-  recipientKind: "to",
+  status: "sent",
+  template: { slug: "password-reset" },
+  provider: { id: null, type: "smtp", origin: "code" },
+  recipientKinds: ["to"],
   failureReason: null,
-  namedPerson: false,
+  attempts: null,
+  nextAttemptAt: null,
   erased: false,
 });
 
 function activity(over: Partial<ReturnType<typeof useEmailActivity>>) {
   vi.mocked(useEmailActivity).mockReturnValue({
     rows: [],
+    notice: null,
     isLoading: false,
     isError: false,
     error: null,
@@ -79,20 +88,6 @@ describe("the Activity screen when a read fails", () => {
     activity({ rows: [], isError: true, error: new Error("Network down") });
     render(<ActivityScreen />);
     expect(screen.getByText(/Activity couldn.t be loaded/)).toBeTruthy();
-  });
-});
-
-describe("the note shown while a provider is chosen", () => {
-  it("says every queued email is left out, not only those waiting for a first attempt", () => {
-    render(<ProviderFilterNote provider={{ type: "smtp" }} />);
-    const note = screen.getByText(/queued email/i);
-    expect(note.textContent).toMatch(/no queued email is listed/i);
-    expect(note.textContent).not.toMatch(/waiting for its first attempt/i);
-  });
-
-  it("is not shown while no provider is chosen", () => {
-    const { container } = render(<ProviderFilterNote provider={undefined} />);
-    expect(container.textContent).toBe("");
   });
 });
 
@@ -187,5 +182,163 @@ describe("Fix template", () => {
     expect(screen.queryByRole("link", { name: "Fix template" })).toBeNull();
     held.delete("read-email-templates");
     cachedTemplates.data = undefined;
+  });
+
+  it("offers Retry and Cancel to a reader who may manage email deliveries", () => {
+    held.add("read-email-templates");
+    held.add("manage-email-deliveries");
+    openFailedQueued();
+    expect(screen.getByRole("button", { name: "Try again now" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel email" })).toBeTruthy();
+    held.delete("manage-email-deliveries");
+    held.delete("read-email-templates");
+    cachedTemplates.data = undefined;
+  });
+
+  it("offers neither to a reader who may only read email deliveries", () => {
+    held.add("read-email-templates");
+    openFailedQueued();
+    expect(screen.queryByRole("button", { name: "Try again now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel email" })).toBeNull();
+    held.delete("read-email-templates");
+    cachedTemplates.data = undefined;
+  });
+});
+
+describe("searching by address", () => {
+  function searchFor(address: string) {
+    fireEvent.change(
+      screen.getByLabelText("Find what was sent to an address"),
+      { target: { value: address } }
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  }
+
+  it("lists what went to the address, with the server's notice and a count that says so", () => {
+    activity({ rows: [ROW], notice: "Older records can't be found this way." });
+    render(<ActivityScreen />);
+    // The whole Activity first: no notice, no search asked for.
+    expect(
+      screen.queryByText("Older records can't be found this way.")
+    ).toBeNull();
+    searchFor("ada@example.test");
+    expect(vi.mocked(useEmailActivity)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      {
+        search: expect.objectContaining({
+          id: 1,
+          address: "ada@example.test",
+          filter: { outcome: "any", window: "7d" },
+        }),
+      }
+    );
+    expect(
+      screen.getByText("Older records can't be found this way.")
+    ).toBeTruthy();
+    expect(screen.getByText(/found for this address/)).toBeTruthy();
+  });
+
+  it("asks again as a new search when a filter changes on a search's results", () => {
+    activity({ rows: [ROW] });
+    render(<ActivityScreen />);
+    searchFor("ada@example.test");
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+    expect(vi.mocked(useEmailActivity)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      {
+        search: expect.objectContaining({
+          id: 2,
+          address: "ada@example.test",
+          filter: { outcome: "any", window: "30d" },
+        }),
+      }
+    );
+  });
+
+  it("asks nothing again when a choice changes nothing, as the window already chosen", () => {
+    activity({ rows: [ROW] });
+    render(<ActivityScreen />);
+    searchFor("ada@example.test");
+    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
+    expect(vi.mocked(useEmailActivity)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { search: expect.objectContaining({ id: 1 }) }
+    );
+  });
+
+  it("shows no count for a search not answered yet, or one that failed with nothing found", () => {
+    activity({ rows: [], isLoading: true });
+    const { rerender } = render(<ActivityScreen />);
+    searchFor("ada@example.test");
+    expect(
+      screen.getByText(/found for this address/).closest("[hidden]")
+    ).not.toBeNull();
+    activity({ rows: [], isError: true, error: new Error("Network down") });
+    rerender(<ActivityScreen />);
+    expect(
+      screen.getByText(/found for this address/).closest("[hidden]")
+    ).not.toBeNull();
+    activity({ rows: [ROW] });
+    rerender(<ActivityScreen />);
+    expect(
+      screen.getByText(/found for this address/).closest("[hidden]")
+    ).toBeNull();
+  });
+
+  it("searches the same address again as a new search, and clears back to the whole Activity", () => {
+    activity({ rows: [ROW] });
+    render(<ActivityScreen />);
+    searchFor("ada@example.test");
+    searchFor("ada@example.test");
+    expect(vi.mocked(useEmailActivity)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        search: expect.objectContaining({ id: 2, address: "ada@example.test" }),
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(vi.mocked(useEmailActivity)).toHaveBeenLastCalledWith(
+      expect.anything(),
+      { search: undefined }
+    );
+  });
+});
+
+describe("a send the log took, on a local site", () => {
+  const LOGGED = activityRow({
+    kind: "delivery",
+    id: "d-log",
+    createdAt: "2026-11-16T11:00:00.000Z",
+    status: "sent",
+    template: { slug: "password-reset" },
+    provider: { id: null, type: "log", origin: "code" },
+    recipientKinds: ["to"],
+    failureReason: null,
+    attempts: null,
+    nextAttemptAt: null,
+    erased: false,
+  });
+
+  it("names the local site for a reader who may read the providers", () => {
+    held.add("read-email-providers");
+    sendingSettings.data = { rule: { environment: "local", route: "log" } };
+    activity({ rows: [LOGGED] });
+    render(<ActivityScreen />);
+    expect(
+      screen.getAllByText("Written to the log (local site)").length
+    ).toBeGreaterThan(0);
+    held.delete("read-email-providers");
+    sendingSettings.data = undefined;
+  });
+
+  it("names no site to a reader who may not, from what is cached", () => {
+    sendingSettings.data = { rule: { environment: "local", route: "log" } };
+    activity({ rows: [LOGGED] });
+    render(<ActivityScreen />);
+    expect(screen.getAllByText("Written to the log").length).toBeGreaterThan(0);
+    expect(
+      screen.queryAllByText("Written to the log (local site)")
+    ).toHaveLength(0);
+    sendingSettings.data = undefined;
   });
 });

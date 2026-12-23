@@ -448,6 +448,16 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     },
   },
   {
+    // What a data run's writes of the entity's documents hold until the run
+    // ends. A row follows its document, so the run's end counts it under the
+    // entity's new slug; the cached reads it names are kept as they were
+    // written, under the slug they were read by.
+    table: "nextly_held_writes",
+    slugColumn: "scope_slug",
+    kind: { column: "scope_kind", values: SCOPE_KINDS },
+    onRename: "follow",
+  },
+  {
     // The schema changes recorded against the entity.
     table: "nextly_schema_events",
     slugColumn: "scope_slug",
@@ -466,10 +476,54 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     onRename: "follow",
   },
   {
+    // Each person's record of the entity's entries, or the Single, they
+    // opened last. A record follows its item, so Recent keeps it under the
+    // new name. An entry's record is kind "entry", not "collection".
+    table: "nextly_recent_items",
+    slugColumn: "target_slug",
+    kind: {
+      column: "target_type",
+      values: { collection: ["entry"], single: ["single"] },
+    },
+    onRename: "follow",
+  },
+  {
     // Where each translated value of the entity's documents came from. A row
     // follows its document, so a renamed entity keeps what it knew about its
     // translations.
     table: "nextly_translation_provenance",
+    slugColumn: "scope_slug",
+    kind: {
+      column: "scope_kind",
+      values: { collection: ["collection"], single: ["single"] },
+    },
+    onRename: "follow",
+  },
+  {
+    // The source text each translation of the entity's documents was made
+    // from, found by what the record above names: it follows with it.
+    table: "nextly_translation_sources",
+    slugColumn: "scope_slug",
+    kind: {
+      column: "scope_kind",
+      values: { collection: ["collection"], single: ["single"] },
+    },
+    onRename: "follow",
+  },
+  {
+    // The entity's deleted entries, in the trash: a record follows its
+    // collection, so the trash lists it under the new slug. Only a
+    // collection's entries are trashed, and a slug names one entity of
+    // either kind, so the slug alone finds them.
+    table: "nextly_trash",
+    slugColumn: "scope_slug",
+    onRename: "follow",
+  },
+  {
+    // The translations suggested for the entity's documents. A row follows its
+    // document; its key is of the text's address within the document, which no
+    // slug is part of, so it is kept.
+    table: "nextly_translation_suggestions",
     slugColumn: "scope_slug",
     kind: {
       column: "scope_kind",
@@ -597,6 +651,13 @@ export const SLUG_COLUMNS: readonly SlugColumn[] = [
     onRename: "follow-json",
     names: releaseEventNames,
     rewrite: releaseEventRenamed,
+  },
+  {
+    table: "nextly_trash",
+    slugColumn: "collection_id",
+    onRename: "keep",
+    reason:
+      "The registry id of the collection that trashed the entry, not a slug: it stays the same across a rename.",
   },
   {
     table: "nextly_events",

@@ -61,6 +61,22 @@ vi.mock("../../cli/utils/config-loader", () => ({
   }),
 }));
 vi.mock("../../cli/commands/migrate", () => ({ migrateCore }));
+// A start with no Builder save left part-way: the settle before the migrate step has nothing to
+// hold it back, and takes its lock on an adapter this double does not give one to. These cases are
+// about the plugin modules that step runs.
+vi.mock("../../domains/schema/builder-save/settle-left-save", () => ({
+  settleLeftSaves: async () => [],
+}));
+vi.mock("../../domains/schema/pipeline/locks", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("../../domains/schema/pipeline/locks")
+  >()),
+  withMigrateLock: async (
+    _adapter: unknown,
+    _dialect: unknown,
+    work: () => Promise<unknown>
+  ) => ({ ran: true, value: await work() }),
+}));
 vi.mock("../../cli/utils/adapter", () => ({
   validateDatabaseEnv: () => ({ valid: true, errors: [] }),
 }));
@@ -68,7 +84,8 @@ vi.mock("../../cli/utils/adapter", () => ({
 const schemaRegistry = { assertRelationsResolve: () => {} };
 vi.mock("../../di/container", () => ({
   container: {
-    has: () => true,
+    // No Builder save writer registered: the start reads the process's own folder and config.
+    has: (name: string) => name !== "builderSaveSetup",
     get: (name: string) =>
       name === "permissionSeedService"
         ? permissionSeedService
@@ -82,6 +99,14 @@ vi.mock("../../domains/schema/migrate/resolved-schema", () => ({
 }));
 vi.mock("../../domains/schema/extension/publish", () => ({
   compileExtensionSchema: async () => ({}),
+  // Nothing declares a schema hook here, so the start seeds none from the registry.
+  declaresExtensionSchema: () => false,
+}));
+// The plugins' `onReady` pass the apply runs last. These cases register no services and so hold
+// no pass, where the real one returns at once too; standing in for it keeps the service registry,
+// which the real one is exported from, out of this file's module count.
+vi.mock("../../di/register", () => ({
+  readyPluginsAfterBootApply: async () => {},
 }));
 vi.mock("../reload-dynamic-tables", () => ({ reloadDynamicTables: vi.fn() }));
 vi.mock("../reload-config", () => ({ reloadNextlyConfig: vi.fn() }));

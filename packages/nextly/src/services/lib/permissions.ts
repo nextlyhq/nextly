@@ -19,6 +19,7 @@ import { and, eq, inArray } from "drizzle-orm";
 // these aliases when this module loads in certain test orders
 // (e.g. first dispatcher-touched module in the run). Relative paths
 // are deterministic.
+import { lookupFailureThrows } from "../../auth/access/lookup-failures";
 import {
   answersHoldUntil,
   forgetRequestAccess,
@@ -26,7 +27,7 @@ import {
 } from "../../auth/access/request-memo";
 import type { GrantedPermission } from "../../auth/authenticated-scope";
 import { isDatabaseBusy } from "../../database/errors";
-import { getDialectTables } from "../../database/index";
+import { env, getDialectTables } from "../../database/index";
 import { container } from "../../di/container";
 import {
   PUBLIC_ROLE_SLUG,
@@ -53,9 +54,10 @@ import {
 import {
   cacheExpiry,
   soonestExpiry,
-  userRoleAssignmentsInForce,
+  usersRoleAssignmentsInForce,
   type ResolvedRoles,
 } from "./role-assignments";
+import { type UserIdMatch, userIdMatchFor } from "./user-id-match";
 
 if (typeof window !== "undefined") {
   throw new Error(
@@ -121,12 +123,19 @@ class PermissionChecker {
   // request's memo of the configured database must never serve.
   private readonly ownDatabase: boolean;
 
+  // How the database the reads run on compares user ids (`userIdMatchFor`):
+  // MySQL without regard to case, so an assignment row may spell a user's id
+  // in another case and still be that user's; PostgreSQL and SQLite exactly.
+  private readonly sameUser: UserIdMatch;
+
   constructor(dialect?: string) {
     // The tables of the dialect the reads run on: the caller's, when it reads
     // through a database of its own, whose dialect the process's setting need
     // not name; the configured one otherwise.
     this.t = dialect ? getDialectTables(dialect) : getTablesLazy();
     this.ownDatabase = dialect !== undefined;
+    // The same dialect `getDialectTables` resolves the tables by.
+    this.sameUser = userIdMatchFor(dialect || env.DB_DIALECT);
   }
 
   async hasPermission(
@@ -271,26 +280,55 @@ class PermissionChecker {
 
   /**
    * The user's role assignments in force now, and the soonest expiry among
-   * them. A lapsed assignment grants nothing, so it is left out here, where
-   * every permission and super-admin decision starts.
+   * them: {@link directRoleAssignments} asked of one user.
    */
   private async getDirectRoleAssignments(
     userId: string,
     // Optional transaction-bound executor; see `hasPermission`.
     executor?: unknown
   ): Promise<ResolvedRoles> {
+    const assigned = (await this.directRoleAssignments([userId], executor)).get(
+      userId
+    );
+    return assigned ?? { roleIds: new Set(), validUntil: soonestExpiry([]) };
+  }
+
+  /**
+   * Each of `userIds`' role assignments in force now, and the soonest expiry
+   * among each one's, read in one statement. A lapsed assignment grants
+   * nothing, so it is left out here, where every permission and super-admin
+   * decision starts.
+   */
+  async directRoleAssignments(
+    userIds: readonly string[],
+    // Optional transaction-bound executor; see `hasPermission`.
+    executor?: unknown
+  ): Promise<Map<string, ResolvedRoles>> {
+    const byUser = new Map<string, ResolvedRoles>();
+    if (userIds.length === 0) return byUser;
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { userRoles } = this.t as any;
     const rows = (await rbacQuery(executor)
-      .select({ roleId: userRoles.roleId, expiresAt: userRoles.expiresAt })
+      .select({
+        userId: userRoles.userId,
+        roleId: userRoles.roleId,
+        expiresAt: userRoles.expiresAt,
+      })
       .from(userRoles)
       .where(
-        userRoleAssignmentsInForce(userRoles, userId, new Date())
-      )) as Array<{ roleId: string; expiresAt: Date | null }>;
-    return {
-      roleIds: new Set(rows.map(r => String(r.roleId))),
-      validUntil: soonestExpiry(rows),
-    };
+        usersRoleAssignmentsInForce(userRoles, userIds, new Date())
+      )) as Array<{ userId: string; roleId: string; expiresAt: Date | null }>;
+    // Each assignment row counts for every requested id the database matched
+    // it to: an exact-only sort would drop, on MySQL, a row the statement
+    // itself matched, and with it a role the user holds.
+    for (const userId of new Set(userIds)) {
+      const own = rows.filter(row => this.sameUser(String(row.userId), userId));
+      byUser.set(userId, {
+        roleIds: new Set(own.map(row => String(row.roleId))),
+        validUntil: soonestExpiry(own),
+      });
+    }
+    return byUser;
   }
 
   private async roleSetHasPermission(
@@ -579,6 +617,13 @@ let publicGrantsKept: KeptPublicGrants | undefined;
  */
 const PUBLIC_GRANTS_KEY = `role:${PUBLIC_ROLE_SLUG}`;
 
+/**
+ * The key the catalog of every permission is kept under for a request, beside
+ * each user's and the Public role's. A prefix no user id carries, so it names
+ * no user.
+ */
+const EVERY_GRANT_KEY = "catalog:every-permission";
+
 /** What reading the Public role's id needs of `nextly_meta`. */
 interface MetaReader {
   get<T>(key: string, executor?: unknown): Promise<T | null>;
@@ -767,7 +812,7 @@ export async function hasPermission(
     // grants are read once. A failure fails closed here, so a denial caused
     // by a failed read is not the answer for the request.
     return await heldThisRequest(userId, action, resource);
-  } catch {
+  } catch (error) {
     getAuthLogger()?.log?.("error", {
       category: "auth",
       op: "error",
@@ -775,6 +820,9 @@ export async function hasPermission(
       action,
       resource,
     });
+    // Inside `withLookupsThatFail`, a check that could not be read goes
+    // unanswered rather than refused, for a reader that says so.
+    if (lookupFailureThrows("grants")) throw error;
     return false;
   }
 }
@@ -789,6 +837,21 @@ export async function resolveUserRoles(
   executor?: unknown
 ): Promise<ResolvedRoles> {
   return new PermissionChecker().resolveRoles(userId, executor);
+}
+
+/**
+ * The roles each of `userIds` is assigned directly and in force now, read in
+ * one statement: the assignments every permission and super-admin decision
+ * starts from, before inheritance. For work that asks about many people at
+ * once, by the roles that hold a permission, inheritance included.
+ */
+export async function directRoleIdsOfUsers(
+  userIds: readonly string[]
+): Promise<Map<string, ReadonlySet<string>>> {
+  const assigned = await new PermissionChecker().directRoleAssignments(userIds);
+  return new Map(
+    [...assigned].map(([userId, roles]) => [userId, roles.roleIds])
+  );
 }
 
 /**
@@ -831,10 +894,12 @@ export async function hasAnyPermission(
   if (!userId || !Array.isArray(checks) || checks.length === 0) return false;
   // Any one will do. A check that could not be answered refuses only itself,
   // and the next is still asked.
+  let unanswered: { error: unknown } | undefined;
   for (const { action, resource } of checks) {
     try {
       if (await heldThisRequest(userId, action, resource)) return true;
-    } catch {
+    } catch (error) {
+      unanswered ??= { error };
       getAuthLogger()?.log?.("error", {
         category: "auth",
         op: "error",
@@ -844,6 +909,9 @@ export async function hasAnyPermission(
       });
     }
   }
+  // Inside `withLookupsThatFail`, none held and one that could not be read
+  // leaves the question unanswered rather than refused.
+  if (unanswered && lookupFailureThrows("grants")) throw unanswered.error;
   return false;
 }
 
@@ -965,20 +1033,79 @@ async function grantsOf(
     return [];
   }
 
+  const result = await grantRows(executor, dialect, roleIds);
+
+  if (process.env.DEBUG_RBAC === "1") {
+    consoleLogger.info("[permissions][dbg] listEffectiveGrants", {
+      userId,
+      roleCount: roleIds.size,
+      permissionCount: result.length,
+      permissions: result.map(grant => grant.slug),
+    });
+  }
+
+  return result;
+}
+
+/**
+ * Every permission that exists, as {@link listEffectiveGrants} lists a person's: each slug once,
+ * sorted by slug. What a super-admin holds, whatever rows the super-admin role has: the role made
+ * by code on an empty install holds none, and a later start adds only permissions that are new.
+ * Throws on a failed read, as the grants read does.
+ *
+ * On the pool the catalog is read once per request, as a person's grants are: a super-admin's
+ * populated read hands it to every row's rules, and one read answers them all. A read that
+ * fails is kept for nobody.
+ *
+ * @param executor - Optional transaction-bound executor; see `hasPermission`.
+ */
+export async function listEveryGrant(
+  executor?: unknown
+): Promise<GrantedPermission[]> {
+  try {
+    // A caller's own database is read uncached, like every transaction-bound
+    // read: its rows are its own, and may differ from the pool's.
+    if (executor !== undefined) return await grantRows(executor);
+    // A list of its own for each caller: a rule handed it may change it.
+    return [
+      ...(await keptForRequest(EVERY_GRANT_KEY, "every-permission", () =>
+        grantRows(executor)
+      )),
+    ];
+  } catch (cause) {
+    throw unreadable(cause, { reason: "permissions-unreadable" });
+  }
+}
+
+/**
+ * The permission rows `roleIds` grant, or every permission there is when `roleIds` is left out:
+ * each slug once, sorted by slug. Throws on a failed read.
+ */
+async function grantRows(
+  executor?: unknown,
+  dialect?: string,
+  roleIds?: ReadonlySet<string>
+): Promise<GrantedPermission[]> {
   const t = dialect ? getDialectTables(dialect) : getTablesLazy();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { rolePermissions, permissions } = t as any;
-
-  // Join role_permissions with permissions to get all permissions for user's roles
-  const rows = await rbacQuery(executor)
-    .select({
-      slug: permissions.slug,
-      action: permissions.action,
-      resource: permissions.resource,
-    })
-    .from(rolePermissions)
-    .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id))
-    .where(inArray(rolePermissions.roleId, Array.from(roleIds)));
+  const columns = {
+    slug: permissions.slug,
+    action: permissions.action,
+    resource: permissions.resource,
+  };
+  const rows =
+    roleIds === undefined
+      ? await rbacQuery(executor).select(columns).from(permissions)
+      : // Join role_permissions with permissions to get every permission the roles grant
+        await rbacQuery(executor)
+          .select(columns)
+          .from(rolePermissions)
+          .innerJoin(
+            permissions,
+            eq(rolePermissions.permissionId, permissions.id)
+          )
+          .where(inArray(rolePermissions.roleId, Array.from(roleIds)));
 
   // Each slug once: two roles granting one permission name the same row. The
   // three columns are NOT NULL, so the narrowing below keeps every real row.
@@ -993,20 +1120,9 @@ async function grantsOf(
       bySlug.set(slug, { slug, action, resource });
     }
   }
-  const result = [...bySlug.values()].sort((a, b) =>
+  return [...bySlug.values()].sort((a, b) =>
     a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0
   );
-
-  if (process.env.DEBUG_RBAC === "1") {
-    consoleLogger.info("[permissions][dbg] listEffectiveGrants", {
-      userId,
-      roleCount: roleIds.size,
-      permissionCount: result.length,
-      permissions: result.map(grant => grant.slug),
-    });
-  }
-
-  return result;
 }
 
 /**
@@ -1400,6 +1516,9 @@ export async function isSuperAdmin(
         userId,
         error: String(error),
       });
+      // Inside `withLookupsThatFail`, roles that could not be read leave the
+      // check unanswered rather than answered "not a super-admin".
+      if (lookupFailureThrows("roles")) throw error;
       return false; // fail-closed
     }
   }
@@ -1411,14 +1530,21 @@ export async function isSuperAdmin(
  * when the roles cannot be read: for a reader on the pool that must tell "not
  * a super-admin" from "could not tell", such as one that answers many
  * questions from a single read and would otherwise answer them all as a
- * non-admin. The same decision `isSuperAdmin` asks, from the same actor.
+ * non-admin, or one that refuses a super-admin, for which "not one" would let
+ * them through. The same decision `isSuperAdmin` asks, from the same actor on
+ * the pool, or on the caller's transaction where `executor` is given.
  *
  * @throws NextlyError when the roles cannot be read.
  */
-export async function isSuperAdminOrRefuse(userId: string): Promise<boolean> {
+export async function isSuperAdminOrRefuse(
+  userId: string,
+  executor?: unknown
+): Promise<boolean> {
   if (!userId) return false;
   try {
-    return await superAdminForRequest(userId);
+    return executor === undefined
+      ? await superAdminForRequest(userId)
+      : await decideSuperAdmin(userId, executor);
   } catch (cause) {
     throw unreadable(cause, { reason: "roles-unreadable", userId });
   }

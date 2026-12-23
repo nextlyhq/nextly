@@ -17,10 +17,12 @@ import { signIn } from "../support/production-sign-in";
  *
  * The playground serves `/blog/<slug>` through its one content route, which
  * draws each post with what the page builder answers for that post: its own
- * published design where it has one, else the Posts template. One post here
- * is given its own design from its Design section, which starts as a draft
- * copy of the template, so visitors keep seeing the template until the copy,
- * changed, is published; then that post alone is drawn with it, and the
+ * published design where it has one, else the Posts template. Nothing offers
+ * a post a new design of its own any more, so one post here has one as a site
+ * made before keeps it: a draft copy of the template, written through the
+ * API, which its Design section shows with "Make it a template" and no offer
+ * of another. Visitors keep seeing the template until the copy, changed, is
+ * published; then that post alone is drawn with it, and the
  * other post keeps the template. The list marks the post in its Design
  * column. Deleting the template, from its own screen, says first that the
  * post's own design is kept, and is kept: the post is still served with it,
@@ -123,7 +125,29 @@ async function act(page: Page, action: Record<string, unknown>): Promise<void> {
 
 interface DesignsAnswer {
   items: Array<{ id: string; entryId: string; title: string; status: string }>;
-  meta: { template: { id: string; title: string; status: string } | null };
+  meta: {
+    template: { id: string; title: string; status: string } | null;
+    alternates: Array<{ id: string; title: string }>;
+  };
+}
+
+/**
+ * Delete what an earlier spec in the run may have left of the Posts
+ * templates: its alternates first, since a default is not deleted while it
+ * has one, then the default, so the template here is the one every post is
+ * drawn with.
+ */
+async function clearPostsTemplates(
+  page: Page,
+  api: APIRequestContext
+): Promise<void> {
+  const { meta } = await designs(api);
+  for (const alternate of meta.alternates) {
+    await act(page, { kind: "delete-template", id: alternate.id });
+  }
+  if (meta.template !== null) {
+    await act(page, { kind: "delete-template", id: meta.template.id });
+  }
 }
 
 /** What the page builder answers for the posts, or for one post. */
@@ -234,13 +258,7 @@ test.describe("an entry's own design", () => {
     test.setTimeout(300_000);
     const api = await signIn(page);
 
-    // A collection has one template. An earlier spec in the run may have
-    // left the posts one, so it goes first and the template here is the one
-    // every post is drawn with.
-    const left = (await designs(api)).meta.template;
-    if (left !== null) {
-      await act(page, { kind: "delete-template", id: left.id });
-    }
+    await clearPostsTemplates(page, api);
 
     // The Posts template, published, and two published posts.
     const templateId = await idOf(
@@ -274,13 +292,23 @@ test.describe("an entry's own design", () => {
     }
 
     let designId = "";
-    await test.step("the Design section gives the post its own design, a draft", async () => {
+    await test.step("a post's own design kept from before shows in its Design section, a draft, with no offer of another", async () => {
+      designId = await idOf(
+        await api.post(TEMPLATES, {
+          data: {
+            title: REDESIGNED.title,
+            entry: `posts/${redesignedId}`,
+            entryCollection: "posts",
+            entryId: redesignedId,
+            forkedFrom: templateId,
+            content: design(TEMPLATE_HEADING),
+          },
+        }),
+        "storing the post's own design as an earlier release made it"
+      );
       await gotoAdmin(page, `/collections/posts/${redesignedId}`);
       await showDocumentPanel(page);
       const section = page.getByRole("region", { name: "Design", exact: true });
-      await section
-        .getByRole("button", { name: "Give this post its own design" })
-        .click();
       await expect(section).toContainText("Own design · not published");
       await expect(section).toContainText(
         `Visitors still see the ${TEMPLATE_TITLE} template until you publish this design.`
@@ -288,14 +316,17 @@ test.describe("an entry's own design", () => {
       await expect(
         section.getByRole("button", { name: "Edit design" })
       ).toBeVisible();
+      await expect(
+        section.getByRole("button", { name: "Make it a template" })
+      ).toBeVisible();
+      await expect(
+        section.getByRole("button", { name: "More design actions" })
+      ).toHaveCount(0);
 
       const given = (await designs(api, redesignedId)).items;
       expect(given.map(({ entryId, status }) => ({ entryId, status }))).toEqual(
         [{ entryId: redesignedId, status: "draft" }]
       );
-      const first = given[0];
-      if (first === undefined) throw new Error("the post has no own design");
-      designId = first.id;
       // A draft own design is never served: visitors still see the template.
       await servedAt(
         request,
@@ -440,8 +471,9 @@ test.describe("an entry's own design", () => {
       await expect(confirm).toBeEnabled({ timeout: 30_000 });
       await confirm.click();
       await expect(dialog).toBeHidden();
-      // With no template either, the post is drawn with nothing.
-      await expect(section).toContainText("No template");
+      // With no template either, the post is drawn with nothing: the card
+      // says the collection has no design yet.
+      await expect(section).toContainText("Design: none yet");
 
       expect((await designs(api, redesignedId)).items).toEqual([]);
       await servedAt(

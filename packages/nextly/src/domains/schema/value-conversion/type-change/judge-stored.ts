@@ -7,7 +7,10 @@
  * @module domains/schema/value-conversion/type-change/judge-stored
  */
 import type { FieldDefinition } from "../../../../schemas/dynamic-collections";
-import { validateEntryData } from "../../../../shared/lib/entry-validation";
+import {
+  NOT_AN_ENTRY_WRITE,
+  validateEntryData,
+} from "../../../../shared/lib/entry-validation";
 import type { SupportedDialect } from "../../services/field-column-descriptor";
 import { reasonClass } from "../judge-column";
 import type { KeyedBy } from "../read-values";
@@ -19,7 +22,7 @@ import type {
   StoredValue,
 } from "../types";
 
-import { decodeStored } from "./decode-stored";
+import { decodeStored, itemOf } from "./decode-stored";
 import type { FieldTypeOnDialect } from "./field-type";
 import {
   classOf,
@@ -29,7 +32,7 @@ import {
   pairBlocked,
   type ValueOutcome,
 } from "./judge";
-import { type StoredAsRead, storedAsRead } from "./stored-as-read";
+import { sameJson, type StoredAsRead, storedAsRead } from "./stored-as-read";
 
 /** How many keys a reason names before it gives only the count. */
 export const FIRST_KEYS = 20;
@@ -96,20 +99,8 @@ export async function collectTypeChange(
   accepts?: (readsAs: string) => Promise<boolean>,
   options: CollectOptions = {}
 ): Promise<StoredTypeChangeJudgement> {
-  // A pair blocked whatever its values hold is one reason of the types, with no rows. A
-  // relationship's change is judged by its rows instead: one holding no link has nothing for the
-  // change to carry, so only the rows holding one block it, each counted (`link-not-carried`).
-  const blocked = pairBlocked(from, to);
-  if (blocked !== null && blocked !== "relationship") {
-    return {
-      judgement: {
-        class: "blocked",
-        reasons: [{ kind: "pair-blocked", class: "blocked" }],
-      },
-      cleared: [],
-      counts: { kept: 0, changed: 0, lost: 0, blocked: 0 },
-    };
-  }
+  const blocked = blockedPairJudgement(from, to);
+  if (blocked !== null) return blocked;
   const read = storedAsRead(from, to);
   const tally = new TypeChangeTally(options, read);
   for await (const value of values) {
@@ -128,6 +119,92 @@ export async function collectTypeChange(
     );
   }
   return tally.result();
+}
+
+/** How bad each outcome is, so a row holding several values is counted by its worst. */
+const SEVERITY: Record<ValueOutcome, number> = {
+  kept: 0,
+  changed: 1,
+  lost: 2,
+  blocked: 3,
+};
+
+/**
+ * The judgement of a field held inside JSON: a named group's or a repeater's field, its values
+ * read row by row from the container's column (`nestedValues`). Each value is judged by the same
+ * rules and the new field's own validation as a value on the row, but a type change converts
+ * nothing held inside JSON: a value is kept only where the new field reads it as it is stored, and
+ * one the rules would write in the new type's form stays in its old form, which the new field reads
+ * only once it is rewritten (`needs-rewrite`). A row is counted once, by the worst of its values,
+ * each asked in full before the worst is chosen.
+ */
+export async function collectNestedTypeChange(
+  from: FieldTypeOnDialect,
+  to: FieldTypeOnDialect,
+  rows: AsyncIterable<{ key: RowKey; values: readonly unknown[] }>,
+  accepts?: (readsAs: string) => Promise<boolean>
+): Promise<StoredTypeChangeJudgement> {
+  const blocked = blockedPairJudgement(from, to);
+  if (blocked !== null) return blocked;
+  const tally = new TypeChangeTally({}, heldInJson(from, to));
+  for await (const row of rows) {
+    let worst: { verdict: ValueVerdict; stored: string | null } | null = null;
+    let worstRank = -1;
+    for (const value of row.values) {
+      // The value's JSON writing, as the container keeps it; a missing or null one is no value.
+      const stored =
+        value === null || value === undefined ? null : JSON.stringify(value);
+      const verdict = await withFieldRule(
+        judgeValue(from, to, itemOf(from, value)),
+        accepts
+      );
+      const rank = SEVERITY[tally.outcomeAsStored(verdict, stored)];
+      if (rank > worstRank) {
+        worst = { verdict, stored };
+        worstRank = rank;
+      }
+    }
+    if (worst !== null) tally.add(row.key, worst.verdict, worst.stored);
+  }
+  return tally.result();
+}
+
+/**
+ * How a value held inside JSON compares with what `to` reads: as its JSON writing stands, since no
+ * conversion rewrites it, compared as JSON (`sameJson`): an object's key order is no difference, a
+ * text is never a number. A stored empty list is an empty value where the new type keeps a list.
+ * The type picker marks a change of such a field by it too (`pairOutcomeHeldInJson`).
+ */
+export function heldInJson(
+  from: FieldTypeOnDialect,
+  to: FieldTypeOnDialect
+): StoredAsRead {
+  return {
+    value: (stored, readsAs) =>
+      stored !== null && sameJson(stored, JSON.stringify(valueOf(to, readsAs))),
+    emptyListHeld: storedAsRead(from, to).emptyListHeld,
+  };
+}
+
+/**
+ * A pair blocked whatever its values hold, as one reason of the types with no rows; null where its
+ * values decide. A relationship's change is judged by its rows instead: one holding no link has
+ * nothing for the change to carry, so only the rows holding one block it (`link-not-carried`).
+ */
+function blockedPairJudgement(
+  from: FieldTypeOnDialect,
+  to: FieldTypeOnDialect
+): StoredTypeChangeJudgement | null {
+  const blocked = pairBlocked(from, to);
+  if (blocked === null || blocked === "relationship") return null;
+  return {
+    judgement: {
+      class: "blocked",
+      reasons: [{ kind: "pair-blocked", class: "blocked" }],
+    },
+    cleared: [],
+    counts: { kept: 0, changed: 0, lost: 0, blocked: 0 },
+  };
 }
 
 /**
@@ -232,11 +309,31 @@ class TypeChangeTally {
     verdict: ValueVerdict,
     stored: string | null
   ): boolean {
-    if (verdict.reason !== "empty" || stored === null) return false;
-    if (this.read.emptyListHeld && stored.trim() === "[]") return false;
-    if (writtenAsNone(this.read, stored)) return false;
+    if (verdict.reason !== "empty" || !this.emptyStoredAsValue(stored)) {
+      return false;
+    }
     this.note("needs-rewrite", key);
     return true;
+  }
+
+  /** Whether a value the rules read as empty is stored as something the new type does not. */
+  private emptyStoredAsValue(stored: string | null): boolean {
+    if (stored === null) return false;
+    if (this.read.emptyListHeld && stored.trim() === "[]") return false;
+    return !writtenAsNone(this.read, stored);
+  }
+
+  /**
+   * The outcome a value is counted under once held to its stored form, asking nothing of the other
+   * rows: blocked where it is stored as other than its reading (`needs-rewrite`), else as judged.
+   */
+  outcomeAsStored(verdict: ValueVerdict, stored: string | null): ValueOutcome {
+    const unread =
+      verdict.reason === "empty"
+        ? this.emptyStoredAsValue(stored)
+        : verdict.readsAs !== undefined &&
+          !this.read.value(stored, verdict.readsAs, verdict.outcome);
+    return unread ? "blocked" : verdict.outcome;
   }
 
   /**
@@ -328,7 +425,9 @@ export function fieldAccepts(
     const issues = await validateEntryData(
       { [field.name]: valueOf(to, readsAs) },
       [field],
-      { mode: "update" }
+      // A stored value judged as the field's new type reads it, before a type
+      // change: what is stored already, which no one is writing now.
+      { mode: "update", write: NOT_AN_ENTRY_WRITE }
     );
     return issues.length === 0;
   };

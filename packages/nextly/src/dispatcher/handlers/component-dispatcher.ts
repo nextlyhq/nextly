@@ -25,8 +25,11 @@ import {
 } from "../../api/response-shapes";
 import type { FieldConfig } from "../../collections/fields/types";
 import { container } from "../../di/container";
-import type { FieldOwner } from "../../domains/collections/services/collection-dependents";
 import { assertSaveLeavesNoFieldGroupCycle } from "../../domains/field-groups/field-group-cycles";
+import {
+  refuseFieldGroupFieldsChangedInHost,
+  withFieldGroupCopiesJudged,
+} from "../../domains/field-groups/field-group-fields-read-only";
 import { assertNotDiverged } from "../../domains/field-groups/services/assert-not-diverged";
 import {
   registerComponentRuntimeSchema,
@@ -49,6 +52,11 @@ import {
   FirstQuestionWatch,
   landingPush,
 } from "../../domains/schema/builder-save/landing-push";
+import {
+  type PushAnswers,
+  refusePerLanguageDeletes,
+  settleKeptPerLanguage,
+} from "../../domains/schema/builder-save/per-language-answers";
 import { pushCarriesValues } from "../../domains/schema/builder-save/push-carries-values";
 import {
   renamedFieldsOf,
@@ -56,6 +64,7 @@ import {
 } from "../../domains/schema/builder-save/schema-change-save";
 import { entityRelations } from "../../domains/schema/builder-save/single-relations";
 import { fieldGroupEntity } from "../../domains/schema/builder-save/stored-entity";
+import { refuseMovesOffTheFile } from "../../domains/schema/field-moves/moves-road";
 import { refuseCompanionRenameSwitch } from "../../domains/schema/pipeline/companion-shape-switches";
 import { extractDatabaseNameFromUrl } from "../../domains/schema/pipeline/database-url";
 import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
@@ -77,17 +86,18 @@ import {
   type FieldGroupMigrationStatus,
 } from "../../schemas/dynamic-field-groups/types";
 import type { FieldGroupRegistryService } from "../../services/field-groups/field-group-registry-service";
-import { readableSlugsOfKind } from "../../services/lib/readable-slug-allowlist";
 import { assertAddressAllowed } from "../../shared/address-rule";
+import { appDatabaseUrl } from "../../shared/lib/database-url";
 import type { Logger } from "../../shared/types";
 import {
   registryInFileTransaction,
   writeAppliedFieldsRow,
 } from "../helpers/applied-fields-row";
-import { readAuthenticatedUser } from "../helpers/authenticated-user";
 import {
   builderSaveDeps,
   checkBuilderSaveHistory,
+  entityDialogQuestions,
+  entityPushReason,
   reviewBuilderSchemaChange,
   writeBuilderSchemaChange,
 } from "../helpers/builder-save-change";
@@ -96,9 +106,15 @@ import {
   builderSchemaPush,
   leavingSettingsStep,
   pushAndReconcileCompanion,
+  refuseBuilderCompanionTakingOthersElements,
   reconcileBuilderCompanion,
   type BuilderCompanionReconcile,
 } from "../helpers/builder-schema-push";
+import {
+  confirmedDeletionsAnswer,
+  readConfirmedDeletions,
+  withCountedDrops,
+} from "../helpers/confirmed-deletions";
 import { refuseChangeDefinedInCode } from "../helpers/defined-in-code";
 import { buildFullDesiredSchema } from "../helpers/desired-schema";
 import {
@@ -107,14 +123,20 @@ import {
   getFieldGroupMetadataServiceFromDI,
   getLoggerFromDI,
 } from "../helpers/di";
+import {
+  movesRefusedFirst,
+  readableFieldOwners,
+  refuseHeldFieldGroupMoves,
+} from "../helpers/readable-field-owners";
 import { readRequestLocalized } from "../helpers/request-localized";
+import { readRequestedMoves } from "../helpers/request-moves";
+import { respondTypeChangeTargets } from "../helpers/type-change-targets";
 import { requireParam, toNumber } from "../helpers/validation";
 import type { MethodHandler, Params } from "../types";
 
 import { respondAddressCheck } from "./address-check-route";
 import { readListOffset } from "./list-offset";
 import { readListOwner, slugListsForOwner } from "./list-owner";
-import { readAccessCallerForDispatch } from "./read-access-caller";
 import { assertSchemaVersionMatch } from "./schema-version-guard";
 
 interface ComponentsServices {
@@ -215,79 +237,32 @@ function readMigrationStatus(
  * A test reading these keys turns that into a failure by name.
  */
 /**
- * The fields that place one field group, as its own editor lists them.
+ * The fields that place one field group, as its own editor lists them: the fields placing it, and,
+ * with `throughFieldGroups`, then each holder reaching it through other field groups, with the
+ * chain (`fieldGroupUsedThrough`). `complete` is false where the reader may not read every
+ * collection and Single, whose uses are left out unnamed.
  *
  * Unlike the list page's count, this refuses when the field lists cannot be
  * read: the answer is the whole response, and an empty list would claim the
  * field group is used nowhere when that is not known.
  */
-async function placementsOf(slug: string) {
+async function placementsOf(slug: string, throughFieldGroups = false) {
   const adapter = getAdapterFromDI();
   if (!adapter) throw placementsUnreadable(slug, "no database adapter");
   try {
     // Loaded when asked, as the list and the delete path load it.
-    const { fieldGroupUsedBy } = await import(
+    const { fieldGroupUsedBy, fieldGroupUsedThrough } = await import(
       "../../domains/collections/services/collection-dependents"
     );
-    const { owners } = await readableFieldOwners(adapter);
-    return await fieldGroupUsedBy(slug, {
-      fieldOwners: () => Promise.resolve(owners),
-    });
+    const { owners, complete } = await readableFieldOwners(adapter);
+    const sources = { fieldOwners: () => Promise.resolve(owners) };
+    const uses = throughFieldGroups
+      ? await fieldGroupUsedThrough(slug, sources)
+      : await fieldGroupUsedBy(slug, sources);
+    return { uses, complete };
   } catch (error) {
     throw placementsUnreadable(slug, error);
   }
-}
-
-/**
- * Every stored field list this reader may learn about, for where a field
- * group is used and how often. A collection or Single the reader may not read
- * is left out, by the same decision their own lists are scoped by
- * (`readableSlugAllowlist`), so neither answer names or counts one those
- * lists hide. A delete's refusal reads every field list instead: it must know
- * every use, whoever asks.
- */
-async function readableFieldOwners(
-  adapter: NonNullable<ReturnType<typeof getAdapterFromDI>>
-): Promise<{
-  owners: FieldOwner[];
-  /** Whether the reader may read every collection and Single there is. */
-  complete: boolean;
-}> {
-  const { ownersReadableBy, readFieldOwners } = await import(
-    "../../domains/collections/services/collection-dependents"
-  );
-  const reader = readAuthenticatedUser();
-  const caller = reader ? readAccessCallerForDispatch(reader) : undefined;
-  const [collection, single, owners] = await Promise.all([
-    readableOwnerSlugs(caller, "collection"),
-    readableOwnerSlugs(caller, "single"),
-    readFieldOwners(adapter),
-  ]);
-  const readable = ownersReadableBy(owners, { collection, single });
-  // Every collection and Single is an owner, so dropping any means the
-  // reader may not read all of them.
-  return { owners: readable, complete: readable.length === owners.length };
-}
-
-/**
- * The slugs of `kind` the reader may read, or `undefined` for no reader.
- * A registry that cannot be enumerated rejects rather than answering none:
- * leaving out a whole kind would claim the field group is used less, or not
- * at all, when that is not known. The caller turns the rejection into its
- * own "could not be read".
- */
-async function readableOwnerSlugs(
-  caller: ReturnType<typeof readAccessCallerForDispatch> | undefined,
-  kind: "collection" | "single"
-): Promise<string[] | undefined> {
-  if (!caller) return undefined;
-  const { slugs, reachable } = await readableSlugsOfKind(caller, kind);
-  if (!reachable) {
-    throw NextlyError.serviceUnavailable({
-      logContext: { reason: "readable-owners-unreachable", kind },
-    });
-  }
-  return slugs;
 }
 
 /** The refusal when a field group's uses cannot be read. */
@@ -358,11 +333,7 @@ export const COMPONENTS_METHODS: Record<
       // The site's own field groups or the plugins', as conditions on the
       // same query. Field groups carry no per-reader allowlist, so the
       // plugins' list is the plugins' slugs.
-      const slugLists = await slugListsForOwner(
-        owner,
-        "fieldGroups",
-        undefined
-      );
+      const slugLists = slugListsForOwner(owner, "fieldGroups", undefined);
       const result = await svc.registry.listComponents({
         source: p.source as "code" | "ui" | undefined,
         // 🔴 Filtered by the DATABASE, not by the caller narrowing a page it was already sent.
@@ -433,12 +404,11 @@ export const COMPONENTS_METHODS: Record<
       // The table is named by the service, under the naming the site's storage is on, so the
       // created table and the registry row agree.
 
-      // The table-name conflict is refused inside the service, alongside the DDL it guards, so all
-      // three create transports get it rather than this one alone.
+      // The table-name conflict is refused inside the service, alongside the DDL it guards, so the
+      // REST route gets it as well as this one.
 
-      // One service owns the table change and the registry write. This handler used to hold the
-      // DDL itself, which is why the other two create transports could not perform the schema
-      // half and shipped a registry row describing a table that was never made.
+      // One service owns the table change and the registry write, so the REST route's create
+      // performs both halves too.
       const metadata = getFieldGroupMetadataServiceFromDI();
       if (!metadata) {
         throw NextlyError.internal({
@@ -448,20 +418,25 @@ export const COMPONENTS_METHODS: Record<
           },
         });
       }
+      // Another field group's fields are changed only in its own editor: the service judges the
+      // save's copies under its schema lock.
+      const request: Parameters<typeof metadata.createFieldGroup>[0] = {
+        slug: b.slug,
+        label: b.label || b.slug,
+        fields: b.fields,
+        admin: b.admin,
+        description: b.description,
+        source: "ui",
+        locked: false,
+        // i18n: persist the Internationalization flag so the component reads/writes per language.
+        localized: isLocalized,
+        schemaHash,
+        schemaVersion: 1,
+      };
       const { record: created, migrationStatus } =
-        await metadata.createFieldGroup({
-          slug: b.slug,
-          label: b.label || b.slug,
-          fields: b.fields,
-          admin: b.admin,
-          description: b.description,
-          source: "ui",
-          locked: false,
-          // i18n: persist the Internationalization flag so the component reads/writes per language.
-          localized: isLocalized,
-          schemaHash,
-          schemaVersion: 1,
-        });
+        await withFieldGroupCopiesJudged(getComponentRegistryFromDI(), () =>
+          metadata.createFieldGroup(request)
+        );
 
       // Migration status drives the toast copy so admins immediately
       // know whether the table was applied.
@@ -490,11 +465,15 @@ export const COMPONENTS_METHODS: Record<
     execute: async (svc, p) => {
       const slug = requireParam(p, "slug", "Component slug");
       await svc.registry.getComponent(slug);
-      const placements = await placementsOf(slug);
-      return respondList(
-        placements,
-        offsetPaginationToMeta({ total: placements.length })
+      // `through=field-groups` adds the holders reaching it through other field groups.
+      const { uses, complete } = await placementsOf(
+        slug,
+        p.through === "field-groups"
       );
+      return respondList(uses, {
+        ...offsetPaginationToMeta({ total: uses.length }),
+        complete,
+      });
     },
   },
 
@@ -526,20 +505,26 @@ export const COMPONENTS_METHODS: Record<
           },
         });
       }
-      const { record } = await metadataService.updateFieldGroup({
-        slug,
-        label: b?.label,
-        description: b?.description,
-        admin: b?.admin,
-        fields: b?.fields as unknown as FieldDefinition[] | undefined,
-        // 🔴 Read through the shared helper, never off the cast body. `b` is a type assertion over
-        // whatever JSON arrived, so `localized: "false"` survives it as a truthy string: the
-        // transition would take the ENABLED branch and drop the main table's translatable columns
-        // while the registry, which stores `data.localized === true`, recorded the group disabled.
-        // The collection and single dispatchers already read it this way.
-        localized: readRequestLocalized(b),
-        source: "ui",
-      });
+      // Another field group's fields are changed only in its own editor: the service judges the
+      // save's copies under its schema lock.
+      const { record } = await withFieldGroupCopiesJudged(
+        getComponentRegistryFromDI(),
+        () =>
+          metadataService.updateFieldGroup({
+            slug,
+            label: b?.label,
+            description: b?.description,
+            admin: b?.admin,
+            fields: b?.fields as unknown as FieldDefinition[] | undefined,
+            // 🔴 Read through the shared helper, never off the cast body. `b` is a type assertion over
+            // whatever JSON arrived, so `localized: "false"` survives it as a truthy string: the
+            // transition would take the ENABLED branch and drop the main table's translatable columns
+            // while the registry, which stores `data.localized === true`, recorded the group disabled.
+            // The collection and single dispatchers already read it this way.
+            localized: readRequestLocalized(b),
+            source: "ui",
+          })
+      );
 
       return respondMutation(`Component "${slug}" updated.`, record);
     },
@@ -547,6 +532,30 @@ export const COMPONENTS_METHODS: Record<
 
   // Preview component schema changes — dry-run diff returning rename candidates
   // and classification. Mirrors previewSchemaChanges in collection-dispatcher.
+  // The type picker's answer for a saved field of a field group, its values kept on component rows.
+  componentTypeChangeTargets: {
+    execute: async (svc, p, body) => {
+      const slug = requireParam(p, "slug", "Component slug");
+      const component = await svc.registry.getComponent(slug);
+      if (!component) {
+        throw NextlyError.notFound({ message: "Field group not found" });
+      }
+      refuseChangeDefinedInCode(component, "component", slug);
+      // A field group's save is applied by its push, which retypes no translations column.
+      return respondTypeChangeTargets({
+        fields: (component.fields ?? []) as unknown as FieldDefinition[],
+        body,
+        builtBy: "fieldGroup",
+        componentRow: true,
+        layout: {
+          perLanguage: storesPerLanguage(component),
+          fileRetypes: false,
+        },
+        // Named as its save names it, for the refusals of a container's rules the answer repeats.
+        entity: { kind: "fieldGroup", slug },
+      });
+    },
+  },
   previewComponentSchemaChanges: {
     execute: async (svc, p, body) => {
       const slug = requireParam(p, "slug", "Component slug");
@@ -556,7 +565,7 @@ export const COMPONENTS_METHODS: Record<
 
       const { fields } = body as { fields: unknown[] };
       if (!fields) throw new Error("fields is required in request body");
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // A field name the field group already holds keeps working whatever its case.
@@ -564,6 +573,13 @@ export const COMPONENTS_METHODS: Record<
         kind: "component",
         stored: component.fields ?? [],
       });
+      // Another field group's fields are changed only in its own editor: the review refuses what
+      // the apply would.
+      await refuseFieldGroupFieldsChangedInHost(
+        fields,
+        getComponentRegistryFromDI(),
+        () => component.fields
+      );
       // A pair of sibling fields this save would create is refused before anything is planned;
       // one the entity already holds keeps working (judged against the stored fields).
       assertNoNewSiblingClashes(
@@ -606,6 +622,20 @@ export const COMPONENTS_METHODS: Record<
         recordedFields: recordedFieldsOf(component),
       };
 
+      // A field moved while a group or repeater holds this field group's values is refused in the
+      // review, as the save refuses it.
+      const moves = readRequestedMoves(body);
+      await refuseHeldFieldGroupMoves(
+        adapter,
+        {
+          slug,
+          before: currentFields,
+          after: fields as FieldDefinition[],
+          moves,
+        },
+        cause => placementsUnreadable(slug, cause)
+      );
+
       const preview = await builderSchemaPreviewBody({
         desired,
         db,
@@ -628,6 +658,8 @@ export const COMPONENTS_METHODS: Record<
         table: tableName,
         stored: fieldGroupEntity(component),
         fields: fields as FieldDefinition[],
+        // Each move checked as the save checks it, and what its column does not carry named.
+        moves,
         localized:
           readRequestLocalized(body) ??
           (component as { localized?: boolean }).localized === true,
@@ -697,10 +729,15 @@ export const COMPONENTS_METHODS: Record<
 
       if (!confirmed) throw new Error("Schema changes must be confirmed");
       if (!fields) throw new Error("fields is required in request body");
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // The counts of removed fields' values the review showed and the person confirmed, compared
+      // by the save just before it deletes them; refused here where malformed.
+      const confirmedDeletions = readConfirmedDeletions(body);
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       assertValidFieldsPayload(fields, { stored: "under-lock" });
+      // The fields the save moves, each kept by statements its migration file carries.
+      const moves = readRequestedMoves(body);
 
       return withSchemaChangeExcluded(
         {
@@ -724,6 +761,14 @@ export const COMPONENTS_METHODS: Record<
           const component = await svc.registry.getComponentForWrite(slug);
           if (!component) throw new Error("Component not found");
           refuseChangeDefinedInCode(component, "component", slug);
+          // Another field group's fields are changed only in its own editor: a save that changes
+          // them here is refused, compared with each field group as stored under the lock, so an
+          // edit in its own editor cannot land between the comparison and this write.
+          await refuseFieldGroupFieldsChangedInHost(
+            fields,
+            getComponentRegistryFromDI(),
+            () => component.fields
+          );
 
           // 🔴 The same refusal the metadata service makes, from the same function rather than a copy.
           // This route moves storage exactly as `updateFieldGroup` does and reaches the registry by a
@@ -781,9 +826,13 @@ export const COMPONENTS_METHODS: Record<
           assertSchemaVersionMatch(schemaVersion, currentVersion, slug);
           const tableName = component.tableName;
 
-          const legacyBundle = resolutions
-            ? { tableName, byFieldName: resolutions }
-            : undefined;
+          // A removed field whose count the person confirmed is its drop confirmed, as on a
+          // collection's save, unless the field answers itself.
+          const legacyBundle = withCountedDrops(
+            tableName,
+            resolutions ? { tableName, byFieldName: resolutions } : undefined,
+            confirmedDeletions
+          );
 
           const adapter = getAdapterFromDI();
           if (!adapter) throw new Error("Database adapter not initialized");
@@ -832,6 +881,59 @@ export const COMPONENTS_METHODS: Record<
             subject: `Field group '${slug}'`,
             component: true,
           });
+          // Whether the push applies this save rather than its file, asked at most once. A save
+          // whose moves would need the push is refused here, before the preflights below write
+          // anything; the write reuses the answer.
+          let pushAnswer: Promise<boolean> | undefined;
+          const pushes = () =>
+            (pushAnswer ??= pushCarriesValues({
+              oldFields: (component.fields ??
+                []) as unknown as FieldDefinition[],
+              newFields: fields as unknown as FieldDefinition[],
+              wasStored,
+              isStored,
+              renamed: companionRename,
+              liveTable: async () =>
+                (
+                  await introspectLiveSnapshot(
+                    adapter.getDrizzle(),
+                    adapter.dialect,
+                    [tableName]
+                  )
+                ).tables[0],
+              columnOf: field =>
+                getComponentRowColumnDescriptor(
+                  field,
+                  adapter.dialect,
+                  "fieldGroup"
+                ),
+              renames: renamedFieldsOf(renameResolutions ?? []),
+              moved: moves,
+            }));
+          // A group or repeater holding this field group keeps its values in its own JSON, which no
+          // road of this save carries a move in, so it is refused first, before any is judged and
+          // before the preflights below write anything.
+          await refuseHeldFieldGroupMoves(
+            adapter,
+            {
+              slug,
+              before: (component.fields ?? []) as unknown as FieldDefinition[],
+              after: fields as unknown as FieldDefinition[],
+              moves,
+            },
+            cause => placementsUnreadable(slug, cause)
+          );
+          await refuseMovesOffTheFile({
+            moves,
+            writes: builderSave !== undefined,
+            pushReason: () => entityPushReason(builderSave, pushes),
+            refusedFirst: travelling =>
+              movesRefusedFirst(adapter, travelling, {
+                before: component.fields as unknown as FieldDefinition[],
+                after: fields as unknown as FieldDefinition[],
+                localized: isStored || wasStored,
+              }),
+          });
           // A field leaving translation has preconditions of its own, asked before the apply
           // alters anything.
           await archiveFieldsLeavingTranslation({
@@ -869,7 +971,7 @@ export const COMPONENTS_METHODS: Record<
           const db = adapter.getDrizzle();
           const databaseName =
             dialect === "mysql"
-              ? extractDatabaseNameFromUrl(process.env.DATABASE_URL)
+              ? extractDatabaseNameFromUrl(appDatabaseUrl(process.env)?.url)
               : undefined;
 
           // A Required or Unique field leaving translation is pushed without its setting first,
@@ -906,6 +1008,7 @@ export const COMPONENTS_METHODS: Record<
             builderSchemaPush({
               dialect,
               db,
+              adapter,
               databaseName,
               slug,
               kind: "component",
@@ -915,6 +1018,17 @@ export const COMPONENTS_METHODS: Record<
                 legacyBundle,
               ],
               firstQuestion,
+              // A translated field's values the companion reconcile after the push drops, asked of
+              // the push by field name, as the save's file road asks them.
+              fields: {
+                tableName,
+                builtBy: "fieldGroup",
+                oldFields: (component.fields ??
+                  []) as unknown as FieldDefinition[],
+                newFields: fields as unknown as FieldDefinition[],
+                wasLocalized,
+                isLocalized,
+              },
             }),
             dialect,
             firstQuestion
@@ -969,18 +1083,70 @@ export const COMPONENTS_METHODS: Record<
           // applied, whether it is translated, and the advanced schema version, written with the
           // stored version in one transaction and the cached rows cleared after it.
           const registryTable = await resolveFieldGroupRegistryName(adapter);
-          const writeRow = () =>
+          // Handed the fields that applied where the save's file stopped part way and was settled.
+          const writeRow = (
+            stored: readonly unknown[] = fields
+          ): Promise<void> =>
             writeAppliedFieldsRow(adapter, {
               table: registryTable,
               slug,
-              fields: fields as FieldConfig[],
+              fields: stored as FieldConfig[],
               localized: isLocalized,
               schemaVersion: newSchemaVersion,
             });
+          // The runtime table this process reads and writes the field group through, built from the
+          // fields its row records: the save's, or those a stopped save settled to.
+          const refreshRuntime = (stored: readonly unknown[]): void => {
+            registerComponentRuntimeSchema(
+              adapter,
+              dialect,
+              tableName,
+              stored as FieldConfig[],
+              componentTypeColumn,
+              isStored
+            );
+          };
+          // What the companion reconcile would drop of another owner's, refused before either road runs.
+          await refuseBuilderCompanionTakingOthersElements(
+            "component",
+            companion
+          );
+          // The push, then the answers for fields kept per language, which the push's questions, asked
+          // of the main table's columns, never reach: settled once the translations table is in
+          // step, as a Single's push settles its own. A field group's push states no row fills.
+          // A delete of too many rows among those answers is refused before the push, so nothing of
+          // the save is applied.
+          const answers: PushAnswers = {
+            tableName,
+            localized: isLocalized,
+            oldFields: component.fields,
+            newFields: fields as unknown as FieldDefinition[],
+            eventResolutions,
+            legacy: legacyBundle,
+            fills: undefined,
+            rowFills: undefined,
+            renameResolutions,
+          };
+          const pushThenSettle = async () => {
+            await refusePerLanguageDeletes(
+              { db: adapter.getDrizzle(), dialect },
+              answers
+            );
+            const pushed = await pushAndReconcileCompanion(
+              push,
+              desired,
+              "component",
+              companion
+            );
+            await settleKeptPerLanguage(
+              { db: adapter.getDrizzle(), dialect, entity: "field group" },
+              answers
+            );
+            return pushed;
+          };
           const { registryWritten } = await writeBuilderSchemaChange(
             builderSave,
-            () =>
-              pushAndReconcileCompanion(push, desired, "component", companion),
+            pushThenSettle,
             {
               kind: "fieldGroup",
               slug,
@@ -988,6 +1154,7 @@ export const COMPONENTS_METHODS: Record<
               stored: fieldGroupEntity(component),
               fields: fields as unknown as FieldDefinition[],
               localized: isLocalized,
+              moves,
               answers: {
                 renameResolutions: renameResolutions ?? [],
                 eventResolutions: eventResolutions ?? [],
@@ -996,6 +1163,7 @@ export const COMPONENTS_METHODS: Record<
                 ...(acknowledgedConversions === undefined
                   ? {}
                   : { acknowledgedConversions }),
+                ...confirmedDeletionsAnswer(confirmedDeletions),
               },
               // What the push moves beside the table, as a collection's save writes it: a renamed
               // nested field group's rows moved to its new name, and any junction tables.
@@ -1013,33 +1181,34 @@ export const COMPONENTS_METHODS: Record<
             {
               // The push where the save carries values across its change; its own migration file,
               // run in tries as `nextly migrate` runs it, where it carries none.
-              pushWhen: () =>
-                pushCarriesValues({
-                  oldFields: (component.fields ??
-                    []) as unknown as FieldDefinition[],
-                  newFields: fields as unknown as FieldDefinition[],
-                  wasStored,
-                  isStored,
-                  renamed: companionRename,
-                  liveTable: async () =>
-                    (await introspectLiveSnapshot(db, dialect, [tableName]))
-                      .tables[0],
-                  columnOf: field =>
-                    getComponentRowColumnDescriptor(
-                      field,
-                      dialect,
-                      "fieldGroup"
-                    ),
-                  renames: renamedFieldsOf(renameResolutions ?? []),
-                }),
+              pushWhen: pushes,
               afterFile: () =>
                 reconcileBuilderCompanion("component", companion),
+              // The push's questions, asked of the file before anything is written: a rename the
+              // request does not answer, or a drop it does not confirm, refuses the save as the
+              // push refuses it.
+              questions: entityDialogQuestions({
+                desired,
+                db,
+                dialect,
+                tableName,
+                // The builder that made the table, which the offered rename is judged by.
+                builtBy: "fieldGroup",
+                oldFields: (component.fields ??
+                  []) as unknown as FieldDefinition[],
+                newFields: fields as unknown as FieldDefinition[],
+                wasLocalized,
+                isLocalized,
+                renameResolutions,
+                eventResolutions,
+                legacy: legacyBundle,
+              }),
               // On the file road the row is written in the file's own transaction, so a failed
               // write leaves the save as it was and is answered as the failure it is. Not where the
               // translations table is reconciled after the file: the row would then record the
               // change before that step holds it, so it is written after it, as before.
               ...(registryInFileTransaction({ wasStored, isStored })
-                ? { registry: writeRow }
+                ? { registry: writeRow, settled: refreshRuntime }
                 : {}),
             }
           );
@@ -1112,14 +1281,7 @@ export const COMPONENTS_METHODS: Record<
           // so the registered table includes component system columns
           // (_parent_id, _parent_table, _parent_field, _order, _component_type)
           // instead of collection columns (title, slug).
-          registerComponentRuntimeSchema(
-            adapter,
-            dialect,
-            tableName,
-            fields as FieldConfig[],
-            componentTypeColumn,
-            isStored
-          );
+          refreshRuntime(fields);
 
           // Reached only when the registry write landed, or when it raised and the row was found
           // to carry this edit anyway. Either way the version reported is the one now stored, so

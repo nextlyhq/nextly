@@ -30,7 +30,6 @@ import {
 } from "@nextlyhq/ui";
 import * as React from "react";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
 
 import {
   Loader2,
@@ -43,6 +42,7 @@ import {
   MEDIA_ALT_TEXT_MAX_LENGTH,
   MEDIA_CAPTION_MAX_LENGTH,
 } from "@admin/constants/media";
+import { z } from "@admin/lib/forms/form-zod";
 import { formatFileSize, mediaImageSrc } from "@admin/lib/media-utils";
 import { cn } from "@admin/lib/utils";
 import type { Media, MediaUpdateInput } from "@admin/types/media";
@@ -58,22 +58,30 @@ import {
 // ============================================================
 
 const mediaEditSchema = z.object({
-  altText: z
-    .string()
-    .max(
-      MEDIA_ALT_TEXT_MAX_LENGTH,
-      `Alt text can be at most ${MEDIA_ALT_TEXT_MAX_LENGTH} characters`
+  altText: z.nullable(
+    z.optional(
+      z
+        .string()
+        .check(
+          z.maxLength(
+            MEDIA_ALT_TEXT_MAX_LENGTH,
+            `Alt text can be at most ${MEDIA_ALT_TEXT_MAX_LENGTH} characters`
+          )
+        )
     )
-    .optional()
-    .nullable(),
-  caption: z
-    .string()
-    .max(
-      MEDIA_CAPTION_MAX_LENGTH,
-      `Caption can be at most ${MEDIA_CAPTION_MAX_LENGTH} characters`
+  ),
+  caption: z.nullable(
+    z.optional(
+      z
+        .string()
+        .check(
+          z.maxLength(
+            MEDIA_CAPTION_MAX_LENGTH,
+            `Caption can be at most ${MEDIA_CAPTION_MAX_LENGTH} characters`
+          )
+        )
     )
-    .optional()
-    .nullable(),
+  ),
 });
 
 type MediaEditFormData = z.infer<typeof mediaEditSchema>;

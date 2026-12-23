@@ -29,9 +29,12 @@
  * @module domains/schema/migrate/plugin/run-plugin-migrations
  * @since 1.0.0
  */
-import { CORE_TABLE_NAMES } from "../../../../schemas/core-schema";
+import { CORE_TABLE_NAMES } from "../../../../schemas/core-table-names";
 import type { SupportedDialect } from "../../../../database/schema-registry";
-import { pluginCollectionSources } from "./plugin-collection-sources";
+import {
+  pluginEntitySources,
+  type PluginEntitySources,
+} from "./plugin-collection-sources";
 import { describeError } from "../../../../errors/describe-error";
 import { NextlyError } from "../../../../errors/nextly-error";
 import { newestEvent, newestEventsByFilename } from "../../events/newest-event";
@@ -53,6 +56,7 @@ import {
   type AddedConstructs,
 } from "../server-constructs";
 import type { NextlySchemaSnapshot } from "../../pipeline/diff/types";
+import { configuredPluginNames } from "../../extension/active-schema";
 
 import { assertModuleForeignKeysResolve } from "./module-foreign-keys";
 import {
@@ -271,8 +275,8 @@ export async function pluginMigrationArgs(
 ): Promise<{
   pluginMigrationSets: PluginMigrationSet[];
   pluginsWithMigrations: Set<string>;
-  declaredPlugins: Set<string>;
-  collectionSources: Map<string, `plugin:${string}`>;
+  declaredPlugins: ReadonlySet<string>;
+  entitySources: PluginEntitySources;
 }> {
   const sets = await pluginMigrationSetsFrom(plugins);
   return {
@@ -281,10 +285,10 @@ export async function pluginMigrationArgs(
     // Every declared plugin, one shipping no modules included: the history
     // check finds a module the ledger records applied for a plugin whose
     // list has since emptied, which the sets above leave out.
-    declaredPlugins: new Set(plugins.map(plugin => plugin.name)),
-    // Who contributed each plugin collection, for a registry row the run
+    declaredPlugins: configuredPluginNames(plugins),
+    // Who contributed each plugin entity, for a registry row the run
     // creates: from the same plugin list, so the command and the boot agree.
-    collectionSources: pluginCollectionSources(plugins),
+    entitySources: pluginEntitySources(plugins),
   };
 }
 

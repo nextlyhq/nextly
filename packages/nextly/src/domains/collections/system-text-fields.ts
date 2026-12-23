@@ -6,6 +6,9 @@
  * draws them, and a binding on a page reads them. One list, so those readers
  * cannot name the two differently.
  *
+ * Both say they are not translated: their columns are on the shared row, one
+ * value for every language, where a text field that says nothing is translated.
+ *
  * Pure, with no service imports, so the public reader can load it.
  *
  * @module domains/collections/system-text-fields
@@ -17,6 +20,7 @@ const TITLE_FIELD: FieldDefinition = {
   type: "text",
   label: "Title",
   required: true,
+  localized: false,
   admin: {
     placeholder: "Enter title",
   },
@@ -28,13 +32,15 @@ const SLUG_FIELD: FieldDefinition = {
   label: "Slug",
   required: true,
   unique: true,
+  localized: false,
   admin: {
     placeholder: "my-entry-slug",
   },
-  validation: {
-    pattern: "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-    message: "Slug must be lowercase with hyphens only (e.g., my-entry-slug)",
-  },
+  // No pattern of its own: an address keeps the letters of every script,
+  // which a pattern compiled without the Unicode flag cannot express, and a
+  // saved address may hold capitals. The server's slug rule is the one check:
+  // it stores what is typed as an address and refuses, on `slug`, one it
+  // cannot store.
 };
 
 /** The names of the system `title` and `slug`, in the order they are added. */

@@ -104,7 +104,14 @@ export { pagesCollection } from "./collections/pages";
  * plugin-owned `site-style` single, named by `SITE_STYLE_SLUG`.
  */
 export { resolveSiteStyle, siteBreakpoints, siteSheet } from "./site-style";
-export type { SiteStyleData } from "./site-style";
+export type {
+  Lockable,
+  Locked,
+  SiteSettingKey,
+  SiteStyleData,
+  SiteStyleOptions,
+  SiteTokenOptions,
+} from "./site-style";
 export { SITE_STYLE_SLUG } from "./site-style-storage";
 export { loadSiteStyle } from "./site-style-load";
 export {
@@ -113,16 +120,23 @@ export {
 } from "./preview-viewports";
 export type { SiteStyleReader } from "./site-style-storage";
 
-// The Layout a stored page is drawn inside, read from the site: its own
-// published Layout, else the site's default, else none. A published route
-// calls it per request; the rule itself is the engine's `resolvePageLayout`.
-export { effectiveLayoutFor } from "./default-layout/effective-layout";
-export type { EffectiveLayoutDeps } from "./default-layout/effective-layout";
-// Where the site's default Layout is recorded.
+// The header and the footer a stored page is drawn with, each resolved on its
+// own: the page's choice for the part, else the site's default for it, else
+// none, each with its reason. The rule itself is the engine's
+// `resolvePageParts`.
+export { effectivePartsFor } from "./default-layout/effective-parts";
+export type {
+  EffectivePartsDeps,
+  PartsSlugs,
+  StoredPage,
+} from "./default-layout/effective-parts";
+// Where the site's default header and footer are recorded.
 export { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
 // The provider a blocks page route takes as `layouts`, so the route draws each
-// page inside its Layout without importing this plugin.
+// page with its header and footer without importing this plugin.
 export { pageBuilderLayouts } from "./page-layouts";
+// A pages route's fonts, linked from the stylesheet this plugin serves.
+export { pageBuilderFonts } from "./site-fonts/stylesheet";
 // A pages route's custom CSS: the one checker and the site's CSS read.
 export {
   pageBuilderCustomCss,

@@ -61,6 +61,12 @@ export {
   type NextCacheModule,
   type CachedFindOptions,
 } from "./runtime/cache";
+// @experimental A media item's own file by the address that names its
+// current version, and the item a `/raw` address names: what a route uses
+// to draw a stored `/api/media/<id>/raw` reference so that a replaced file
+// gets a new address.
+export { mediaRawAddress } from "./domains/media/copies/copy-rules";
+export { mediaIdOfRawAddress } from "./domains/media/media-route-address";
 // Whether a value says Cache Components is on, for code an app bundles: it
 // reads `process.env.__NEXT_CACHE_COMPONENTS`, which Next.js inlines there,
 // and asks this the question nextly itself asks of that value.
@@ -80,12 +86,21 @@ export {
 // value can end it.
 export { jsonLdScriptProps, type JsonLdScriptProps } from "./runtime/seo";
 
+// The AI contract's types are published from `nextly/ai-contract`, not here.
+// Re-exported from this entry, as `export type { … }` or as
+// `export { type … }` alike, they make the declaration build move every
+// declaration of this entry into the chunk the client-safe entries share.
+// `nextly/config` and `nextly/field-catalog` then bring Next's types, and
+// Next's read-only `process.env.NODE_ENV`, into every program typed against
+// them.
+
 // The page-metadata contract: what a plugin that works out a page's head is
 // asked and answers. The route helpers ask it by default; see
 // `runtime/seo/page-metadata-contract`.
 export {
   PAGE_METADATA_CAPABILITY,
   PAGE_METADATA_SERVICE,
+  type PageArticle,
   type PageMetadataAnswer,
   type PageMetadataImage,
   type PageImagePreview,
@@ -102,12 +117,16 @@ export {
 } from "./runtime/seo";
 
 // Whether a failure means Nextly is unavailable, and what a page render does
-// about it: in production it fails rather than serving the page without what
-// Nextly gives it (the page's SEO head, say). The route helpers' head follows
-// it; a route asking Nextly for its page itself can too. `@experimental`.
+// about it: in production a render kept for later visitors fails rather than
+// keeping the page without what Nextly gives it (the page's SEO head, say),
+// while one drawn for a single visit is drawn without it. The route helpers'
+// head follows it; a route asking Nextly for its page itself can too.
+// `@experimental`.
 export {
+  failKeptRender,
   failRenderWhenUnavailable,
   isNextlyUnavailable,
+  renderedForOneVisit,
 } from "./errors/unavailable";
 
 // Draft previews — the route that turns a scoped preview link into a draft
@@ -131,8 +150,20 @@ export {
 export { previewDraftGate } from "./runtime/preview/preview-draft-gate";
 
 // The site's Proxy: the app's `proxy.ts` hands each request to the handlers
-// plugins contribute (`contributes.proxy`).
-export { createNextlyProxy, type NextlyProxyDeps } from "./runtime/proxy";
+// plugins contribute (`contributes.proxy`). `composeProxy` puts it together
+// with a site's own Proxy, and `nextlyProxyMatcher` is the matcher it runs
+// for, which `proxy.ts` writes out and a test can check it against.
+export {
+  composeProxy,
+  createNextlyProxy,
+  nextlyProxyMatcher,
+  nextlyProxyRunsFor,
+  PROXY_DATABASE_POOL,
+  type NextlyProxy,
+  type NextlyProxyDeps,
+  type NextlyProxyEvent,
+  type SiteProxy,
+} from "./runtime/proxy";
 
 // The Single counterpart. A sibling rather than a branch: a collection gate
 // returns an entry id so the route can compare it against the row a PATH
@@ -163,6 +194,11 @@ export type {
 // `nextly` reader, as a per-tenant setup must, this resolves the GLOBAL
 // singleton and not that reader. Pass the reader for those.
 export { requireNextly } from "./direct-api/nextly";
+// The same instance once any start in flight has finished: for a helper that
+// draws around a page written in code (the site frame), which reads no entry
+// through a content route that would have waited for the start first.
+// `@experimental` with the site frame.
+export { requireNextlyOnceStarted } from "./direct-api/nextly";
 
 // The reader a published page's lists read through: published entries and
 // public fields only, whatever the list asks. `@experimental` until the page
@@ -262,6 +298,8 @@ export {
   listPageNumber,
   listPageOf,
   slugToPath,
+  addressSegment,
+  addressSegments,
   nextlySitemap,
   nextlyRobots,
   confirmedLanguage,

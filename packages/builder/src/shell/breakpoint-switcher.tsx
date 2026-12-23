@@ -9,12 +9,19 @@
  * out at the device's preview width (`previewWidth` in `canvas-width.ts`), so
  * what the author sees is the layout of the breakpoint they are editing.
  *
+ * **A preview width is a sample, not a limit.** Each device is previewed at a
+ * typical screen of its kind inside the widths it styles (Tablet at 820 and
+ * Mobile at 390 with the built-in sizes), never at the edge of its range: a
+ * phone previewed at 640, the widest phone there is, hides what a real phone
+ * shows. Where the layout switches is still the site's own screen sizes.
+ *
  * The base breakpoint is named Desktop. Each device is an icon whose
- * accessible name and tooltip give its name, its exact preview width and the
- * widths it styles ("Desktop · 1280px · styles for 1024px and wider"), and
- * the width being styled is always shown as text beside the buttons
- * ("1280px"): a rounded number that differs from the real one misleads
- * exactly where an author checks a boundary.
+ * accessible name and tooltip describe it the one way every surface does,
+ * its name and the widths it styles ("Desktop · 1025px and wider", "Tablet ·
+ * up to 1024px"), then the width it is previewed at ("· previewed at
+ * 820px"), and the width the canvas draws it at is always shown as text
+ * beside the buttons ("820px"): a rounded number that differs from the real
+ * one misleads exactly where an author checks a boundary.
  *
  * **Three buttons at most.** The base and the two widest breakpoints are
  * buttons; the rest are in a menu beside them, its own button rather than part
@@ -33,6 +40,7 @@ import {
   BASE_BREAKPOINT,
   type BreakpointId,
   type BreakpointSet,
+  deviceKind,
 } from "@nextlyhq/blocks-engine";
 import {
   DropdownMenu,
@@ -45,7 +53,6 @@ import { cn } from "@nextlyhq/ui/utils";
 import { ChevronDown, Laptop, Monitor, Smartphone, Tablet } from "lucide-react";
 import * as React from "react";
 
-import { authoredBreakpoints, BASE_DEVICE_LABEL } from "../breakpoints";
 import { PreviewWidthText } from "../canvas/canvas-preview-width-field";
 import {
   baseWidth,
@@ -53,8 +60,16 @@ import {
   previewWidth,
   previewWidthRange,
 } from "../canvas/canvas-width";
-import { ChromeTooltip } from "../chrome-tooltip";
-import { radioGroupStep } from "../roving-radios";
+import {
+  describeDevicePreview,
+  describeScreenSize,
+  SCREEN_SIZE_WORDS,
+  screenSizeFrom,
+  screenSizeUpTo,
+} from "../glossary/words";
+import { ChromeTooltip } from "../shared/chrome-tooltip";
+import { radioGroupStep } from "../shared/roving-radios";
+import { authoredBreakpoints, BASE_DEVICE_LABEL } from "../styles/breakpoints";
 
 /**
  * Props for BreakpointSwitcher.
@@ -89,36 +104,45 @@ export interface BreakpointSwitcherProps {
 
 /**
  * The glyph for a device, chosen by the width it applies at rather than by
- * its name, which is whatever the site called it.
+ * its name, which is whatever the site called it: the same kind of screen
+ * its preview width is chosen by (the engine's `deviceKind`), so a device
+ * drawn as a phone is previewed as one.
  */
 export function tierIcon(
   bound: number | undefined
 ): React.ComponentType<{ className?: string }> {
   if (bound === undefined) return Monitor;
-  if (bound <= 640) return Smartphone;
-  if (bound <= 1024) return Tablet;
-  return Laptop;
+  const glyphs = { phone: Smartphone, tablet: Tablet, computer: Laptop };
+  return glyphs[deviceKind(bound)];
 }
 
 export interface DeviceOption {
   id: BreakpointId;
   label: string;
-  /** The width the canvas lays this device out at. */
-  preview: number | undefined;
-  /** Where the breakpoint applies, in words, as Settings lists it. */
-  range: string;
   /**
-   * The same widths as the device's control says them, after "styles for":
-   * "1024px and wider", "991px and narrower". From the same bound as
-   * {@link DeviceOption.range}, so the two cannot disagree.
+   * The one width that stands for this device where a surface draws one per
+   * device: Desktop's preview width, else the widest width the device
+   * styles, its own bound. Its glyph is chosen by it, and a size set for it
+   * is sampled at it.
    */
-  stylesFor: string;
+  preview: number | undefined;
+  /**
+   * The width the canvas previews this device at, unless the author types or
+   * drags another: a typical screen of its kind inside the widths it styles
+   * (`previewWidth`), Tablet at 820 and Mobile at 390 with the built-in sizes.
+   */
+  previewAt: number | undefined;
+  /**
+   * The widths it styles, in the one wording every surface uses: "1025px
+   * and wider" for Desktop, "up to 1024px" for the others.
+   */
+  range: string;
 }
 
 /**
  * The devices, base first, then each breakpoint from the widest down. One
- * answer for every surface that names them: these buttons, and Settings' list
- * of the site's breakpoints.
+ * answer for every surface that names them: these buttons, Settings' list of
+ * the site's screen sizes and its editor's Desktop row.
  */
 export function deviceOptions(
   breakpoints: BreakpointSet | undefined
@@ -132,8 +156,11 @@ export function deviceOptions(
       id: BASE_BREAKPOINT,
       label: BASE_DEVICE_LABEL,
       preview: previewWidth(breakpoints, BASE_BREAKPOINT),
-      range: from === undefined ? "every width" : `from ${from} pixels`,
-      stylesFor: from === undefined ? "every width" : `${from}px and wider`,
+      previewAt: previewWidth(breakpoints, BASE_BREAKPOINT),
+      range:
+        from === undefined
+          ? SCREEN_SIZE_WORDS.everyWidth
+          : screenSizeFrom(from),
     },
     ...offeredTiers(breakpoints).map(tier => ({
       id: tier.id,
@@ -144,8 +171,8 @@ export function deviceOptions(
           def => def.id === tier.id && def.maxWidth === tier.maxWidth
         )?.label ?? tier.id,
       preview: tier.maxWidth,
-      range: `up to ${tier.maxWidth} pixels`,
-      stylesFor: `${tier.maxWidth}px and narrower`,
+      previewAt: previewWidth(breakpoints, tier.id),
+      range: screenSizeUpTo(tier.maxWidth),
     })),
   ];
 }
@@ -173,19 +200,35 @@ const BUTTON_COUNT = 3;
 const FOCUS_RING =
   "focus-visible:ring-ring focus-visible:ring-2 focus-visible:ring-offset-1 focus-visible:ring-offset-[color:var(--nx-builder-surface)] focus-visible:outline-none";
 
-/** What a device's menu item reads: its name and the width it is previewed at. */
-function shownLabel(option: DeviceOption): string {
-  return option.preview === undefined
-    ? option.label
-    : `${option.label} · ${option.preview}px`;
+/**
+ * A device's menu item, accessible name and tooltip: its name and the widths
+ * it styles, "Desktop · 1025px and wider", "Tablet · up to 1024px".
+ */
+export function deviceName(option: DeviceOption): string {
+  return describeScreenSize(option.label, option.range);
 }
 
 /**
- * A device's accessible name and tooltip: its name, its preview width and the
- * widths it styles, "Desktop · 1280px · styles for 1024px and wider".
+ * What a device's item in the menu says beside its name, in the muted words
+ * a menu item's detail takes: its range, then the width the canvas previews
+ * it at, "up to 575px · previewed at 390px". The one place those parts are
+ * joined: {@link deviceTip} is this after the device's label.
  */
-function deviceName(option: DeviceOption): string {
-  return `${shownLabel(option)} · styles for ${option.stylesFor}`;
+function deviceDetail(option: DeviceOption): string {
+  return option.previewAt === undefined
+    ? option.range
+    : describeDevicePreview(option.range, option.previewAt);
+}
+
+/**
+ * A device button's own name and tooltip, and its item's name in the menu:
+ * its label, then {@link deviceDetail}, "Tablet · up to 1024px · previewed
+ * at 820px", joined as a screen size is ({@link deviceName}, its label and
+ * range). The surfaces that list screen sizes rather than preview them
+ * (Settings) use {@link deviceName}.
+ */
+function deviceTip(option: DeviceOption): string {
+  return describeScreenSize(option.label, deviceDetail(option));
 }
 
 /** Why the devices cannot be chosen yet, for a gate that is not open. */
@@ -230,7 +273,7 @@ function DeviceButton({
   buttonRef: (element: HTMLButtonElement | null) => void;
   onSelect: (breakpoint: BreakpointId) => void;
 }): React.JSX.Element {
-  const name = deviceName(option);
+  const name = deviceTip(option);
   return (
     <ChromeTooltip content={name} disabled={!ready}>
       <button
@@ -275,8 +318,8 @@ function moreDevicesTrigger(chosen: DeviceOption | undefined): {
     };
   }
   return {
-    name: `More devices, styling ${deviceName(chosen)}`,
-    tip: deviceName(chosen),
+    name: `More devices, styling ${deviceTip(chosen)}`,
+    tip: deviceTip(chosen),
     tone: "bg-accent text-accent-foreground",
   };
 }
@@ -309,7 +352,9 @@ function MoreDevices({
     // Not modal, as the zoom menu: a modal menu hides the focusable editor
     // around it from assistive technology (axe: aria-hidden-focus).
     <DropdownMenu modal={false} open={open && ready} onOpenChange={setOpen}>
-      <ChromeTooltip content={trigger.tip} disabled={!ready}>
+      {/* Not shown while its menu is open: a tooltip beside the menu reads
+          as a second popup, and the menu says each device itself. */}
+      <ChromeTooltip content={trigger.tip} disabled={!ready || open}>
         <DropdownMenuTrigger
           disabled={!ready}
           aria-label={trigger.name}
@@ -331,13 +376,27 @@ function MoreDevices({
             if (ready) onSelect(id);
           }}
         >
+          {/* Each device as a choice, as its button draws it: its glyph and
+              name, its range set apart in the muted detail a menu item
+              takes. One device alone drawn as a line of the tooltip's words
+              read as a tooltip, not as something to choose. Named in full,
+              as its button is; typed ahead by its name. */}
           {devices.map(device => (
             <DropdownMenuRadioItem
               key={device.id}
               value={device.id}
-              aria-label={deviceName(device)}
+              aria-label={deviceTip(device)}
+              textValue={device.label}
+              className="gap-2"
             >
-              {shownLabel(device)}
+              <DeviceGlyph device={device} />
+              <span data-device-name="">{device.label}</span>
+              <span
+                data-device-range=""
+                className="text-xs text-muted-foreground"
+              >
+                {deviceDetail(device)}
+              </span>
             </DropdownMenuRadioItem>
           ))}
         </DropdownMenuRadioGroup>
@@ -499,9 +558,7 @@ export function BreakpointSwitcher({
         {/* Says which device is being styled when the choice changes, for an
           author who cannot see the buttons. */}
         <span className="sr-only" aria-live="polite">
-          {ready && active !== undefined
-            ? `Styling ${active.label}${active.preview === undefined ? "" : `, ${active.preview} pixels`}`
-            : ""}
+          {ready && active !== undefined ? `Styling ${deviceTip(active)}` : ""}
         </span>
       </div>
       {overflow.length === 0 ? null : (
@@ -512,9 +569,9 @@ export function BreakpointSwitcher({
           onSelect={onSelect}
         />
       )}
-      {ready && active?.preview !== undefined ? (
+      {ready && active?.previewAt !== undefined ? (
         <ActiveWidth
-          deviceWidth={active.preview}
+          deviceWidth={active.previewAt}
           breakpoints={breakpoints}
           previewed={previewed}
           onPreviewWidth={onPreviewWidth}

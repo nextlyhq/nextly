@@ -66,6 +66,9 @@ interface WorkflowSettingsRow {
   revision: number | string;
 }
 
+/** Slugs per statement, well under SQLite's 999-parameter limit, as other reads here use. */
+const WORKFLOW_CHUNK_SIZE = 500;
+
 const byWorkflow = (workflow: string): WhereClause => ({
   and: [{ column: "workflow", op: "=", value: workflow }],
 });
@@ -75,15 +78,40 @@ export async function readWorkflowSettings(
   db: ReviewStatesDb,
   workflow: string
 ): Promise<StoredWorkflowSettings | null> {
-  const [row] = await db.select<WorkflowSettingsRow>(WORKFLOW_SETTINGS_TABLE, {
-    where: byWorkflow(workflow),
-    limit: 1,
-  });
-  if (!row) return null;
-  return {
-    settings: parseStored(workflow, row.settings),
-    revision: Number(row.revision),
-  };
+  return (await readWorkflowsSettings(db, [workflow])).get(workflow) ?? null;
+}
+
+/**
+ * Several workflows' stored settings in one query, by workflow; a workflow
+ * admins have changed nothing for has no entry. For a read that asks about
+ * every registered workflow at once, so it costs one round trip, not one per
+ * workflow.
+ */
+export async function readWorkflowsSettings(
+  db: ReviewStatesDb,
+  workflows: readonly string[]
+): Promise<Map<string, StoredWorkflowSettings>> {
+  const found = new Map<string, StoredWorkflowSettings>();
+  const rows: Array<WorkflowSettingsRow & { workflow: string }> = [];
+  // In statement-sized runs: each slug binds one parameter, and SQLite
+  // refuses a statement past 999 of them.
+  for (let at = 0; at < workflows.length; at += WORKFLOW_CHUNK_SIZE) {
+    const run = workflows.slice(at, at + WORKFLOW_CHUNK_SIZE);
+    rows.push(
+      ...(await db.select<WorkflowSettingsRow & { workflow: string }>(
+        WORKFLOW_SETTINGS_TABLE,
+        { where: { and: [{ column: "workflow", op: "IN", value: run }] } }
+      ))
+    );
+  }
+  for (const row of rows) {
+    const workflow = String(row.workflow);
+    found.set(workflow, {
+      settings: parseStored(workflow, row.settings),
+      revision: Number(row.revision),
+    });
+  }
+  return found;
 }
 
 /**

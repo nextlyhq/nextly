@@ -11,12 +11,16 @@
  * - base: why the sheet is compiled and what it leaves to the design system,
  *   the Tailwind layers and source scan, the shell's box model, the editor's
  *   tokens in light, dark and high contrast.
+ * - popups: every builder popup's size limits and inner scrolling.
  * - add-panel: the top bar's density, the Add panel and its popover, the
  *   Components panel, and the text kept for assistive technology only.
  * - inspector: the inspector's region, the block card, the editing bar with
  *   its looks and states.
  * - inspector-fields: the inspector's field rows, Advanced, exposed fields and
  *   a component's fields.
+ * - inspector-settings: finding a setting, what a tab says when none is left,
+ *   "Inside its parent", Custom CSS and a size field's saved values.
+ * - inspector-arrange: a container's Arrange and its 3×3 Align.
  * - style-inspector: the style sections, their measurements, the breakpoints
  *   a block is visible on, and variable choices.
  * - canvas: the canvas region and frame, the marks drawn over blocks, the drop
@@ -40,6 +44,8 @@
  * - fonts: the Fonts panel, uploads, the catalogue and the font picker.
  * - spacing-box: the per-side box, spacing handles, lock repair, and the
  *   rows of list and relation fields.
+ * - spacing-rows: Padding and Margin's rows of named steps, and a Spacer's
+ *   Height presets.
  * - link-picker: the link picker and its options.
  * - variants: variants, the shared head of Show when, and the preview tags
  *   on the canvas.
@@ -67,6 +73,8 @@
  */
 @import "./base.css";
 
+@import "./popups.css";
+
 @import "./add-panel.css";
 
 @import "./pictures.css";
@@ -74,6 +82,10 @@
 @import "./inspector.css";
 
 @import "./inspector-fields.css";
+/* Finding a setting, Custom CSS, and a size's saved values. */
+@import "./inspector-settings.css";
+/* A container's Arrange and its 3×3 Align. */
+@import "./inspector-arrange.css";
 
 @import "./style-inspector.css";
 
@@ -88,6 +100,11 @@
 @import "./format-bar.css";
 
 @import "./variables.css";
+/* A colour's editor and the add editor: apart only for length. */
+@import "./colour-editor.css";
+@import "./variables-import.css";
+/* Paste colors: the box that reads a list of colors before adding them. */
+@import "./paste-colours.css";
 
 @import "./colour-groups.css";
 
@@ -110,7 +127,7 @@
 @import "./fonts.css";
 
 @import "./spacing-box.css";
-@import "./spacing-popover.css";
+@import "./spacing-rows.css";
 
 @import "./link-picker.css";
 
@@ -134,7 +151,11 @@
 @import "./form-states.css";
 
 @import "./form-fields.css";
+@import "./menu-links.css";
 
 @import "./first-add.css";
 
 @import "./region-editing.css";
+
+/* Every panel's ⓘ, its one line of help, and its empty state. */
+@import "./panel-help.css";

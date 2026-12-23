@@ -12,7 +12,11 @@
  * converted: every column of an entity no migration has applied yet, or of one the configuration
  * or a checked-out Builder manifest removes, and every column a table rename moves. A record of
  * what was applied that cannot be read (a migration snapshot, or a registry row naming no table)
- * is a run that could not run.
+ * is a run that could not run. So is a checkout without a migration the database has applied: its
+ * snapshot is the definition last applied, and an older one would convert columns back. So is an
+ * attempt at a migration that is unresolved and may have stopped part-way. A dry run names the run
+ * that holds the schema lock instead, while one does, as the attempt may be its own; `--apply` waits
+ * for the lock and judges the attempt under it.
  *
  * Without `--apply` it changes nothing: no table, row, registry entry or ledger row, and it never
  * takes the schema lock, only reads who holds it. With `--apply` it takes the schema lock, converts
@@ -46,14 +50,18 @@ import {
   type BusyTableBounds,
 } from "../../domains/schema/busy-table/bounds";
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
-import type { ClearingQuestion } from "../../domains/schema/repair-columns/apply";
+import type {
+  ClearingQuestion,
+  EntitiesRead,
+} from "../../domains/schema/repair-columns/apply";
 import { describeKey } from "../../domains/schema/repair-columns/report";
 import type { RepairColumnsDocument } from "../../domains/schema/repair-columns/report-json";
 import type { TableWaits } from "../../domains/schema/repair-columns/table-wait";
 import { getCoreVersion } from "../../plugins/core-version";
+import type { CommandContext, GlobalOptions } from "../context";
 import { databaseEnvError, printCliError, toCliError } from "../errors";
 import { cliErrorDocsUrl } from "../errors/registry";
-import type { CommandContext, GlobalOptions } from "../program";
+import { recordRunErrorCode } from "../usage-data/run-error";
 import { createCliAdapter, validateDatabaseEnv } from "../utils/adapter";
 import { loadConfig } from "../utils/config-loader";
 import {
@@ -61,6 +69,7 @@ import {
   readDataLossConsent,
   type AcceptDataLossOption,
 } from "../utils/data-loss-consent";
+import type { DeclaredNames } from "../utils/migration-discovery";
 import { installRegistryResolver } from "../utils/registry-resolver";
 
 export interface RepairColumnsOptions {
@@ -111,6 +120,8 @@ export async function runRepairColumns(
       "../../domains/schema/repair-columns/report-json"
     );
     const cliError = toCliError(error);
+    // The code its document names goes with the run's usage data, as the text shape's would.
+    recordRunErrorCode(cliError.code);
     return {
       document: couldNotRunDocument({
         nextlyVersion: getCoreVersion(),
@@ -162,6 +173,8 @@ async function report(
   };
   const cwd = options.cwd ?? context.cwd;
   const { config, projectRoot, deferredExtends } = await loadConfig({
+    // Reads the app's entities: with no configuration file it refuses rather than act on none.
+    missing: "refuse",
     configPath: options.config,
     cwd,
     // The loader writes its diagnostics to standard output, which under `--json` holds the
@@ -174,11 +187,15 @@ async function report(
     { dryRunReport },
     { applyRepairs },
     { compileExtensionSchema },
+    { declaredFieldGroupStorage },
+    { assertAppliedFilesPresent, refuseUnresolvedAppAttempts },
   ] = await Promise.all([
     import("../../domains/schema/repair-columns/read-entities"),
     import("../../domains/schema/repair-columns/run-report"),
     import("../../domains/schema/repair-columns/apply"),
     import("../../domains/schema/extension/publish"),
+    import("../../domains/field-groups/services/field-group-stored-tables"),
+    import("./migrate"),
   ]);
 
   const adapter = (await createCliAdapter({
@@ -194,7 +211,17 @@ async function report(
     // An apply reads them once it holds the schema lock; a dry run takes no lock and reads now.
     // The app's overrides of its entities' columns, from its schema hooks: a column it overrides is
     // judged against that storage, not the field's own.
+    const fieldGroups = await declaredFieldGroupStorage(
+      adapter,
+      config.fieldGroups
+    );
     const extensionSchema = await compileExtensionSchema({
+      ...(fieldGroups === undefined
+        ? {}
+        : {
+            fieldGroupTables: fieldGroups.tables,
+            fieldGroupTypeColumns: fieldGroups.typeColumns,
+          }),
       dialect,
       plugins: config.plugins ?? [],
       config,
@@ -204,7 +231,47 @@ async function report(
       extensionSchema === undefined
         ? undefined
         : { byTable: extensionSchema.columnOverrides };
-    const readEntities = (waits: TableWaits | undefined) =>
+    const migrationsDir = resolve(cwd, config.db.migrationsDir);
+    // A checkout older than the database holds no snapshot of what was last applied, so it is
+    // refused as `nextly migrate` refuses it. The declared names tell an old Schema Builder file,
+    // as they do there.
+    // So is an attempt at a migration that may have stopped part-way: what of it ran is in the
+    // database and in no snapshot, and a conversion would undo it. Asked in the order
+    // `nextly migrate` asks them.
+    const checkHistory = async (
+      declared: DeclaredNames,
+      read: EntitiesRead
+    ) => {
+      const history = {
+        adapter,
+        db: adapter.getDrizzle(),
+        dialect,
+        migrationsDir,
+        logger,
+        declared,
+        command: "nextly repair-columns",
+      };
+      await assertAppliedFilesPresent(history);
+      // A read made only to ask, before the lock, waits for a migration still running as the lock
+      // does; its attempt is judged under the lock.
+      if (read.beforeLock === true) return;
+      await refuseUnresolvedAppAttempts(history);
+    };
+    // Said once a run, however many times the run reads the entities (a dry run reads them again
+    // where a migration may have ended, an apply before the lock and under it), on standard error,
+    // which a `--json` run keeps clear of its document. Not under `--quiet`, which shows errors
+    // only: the run goes on, so this is no error. Not through the logger either, which writes to
+    // standard output.
+    let noticed = context.options.quiet === true;
+    const notice = (line: string) => {
+      if (noticed) return;
+      noticed = true;
+      process.stderr.write(`${line}\n`);
+    };
+    const readEntities = (
+      waits: TableWaits | undefined,
+      read: EntitiesRead = {}
+    ) =>
       readRepairEntities({
         ...(overrides !== undefined ? { overrides } : {}),
         adapter,
@@ -214,7 +281,9 @@ async function report(
         // migration would apply it, not only as the registry last saved it.
         projectRoot,
         ...(deferredExtends !== undefined ? { deferredExtends } : {}),
-        migrationsDir: resolve(cwd, config.db.migrationsDir),
+        migrationsDir,
+        checkHistory: declared => checkHistory(declared, read),
+        notice,
         logger: { debug, info: debug, warn: debug, error: debug },
         ...(waits === undefined ? {} : { waits }),
       });

@@ -107,6 +107,30 @@ export {
   type HookWarning,
 } from "./hooks/side-effect-warnings";
 
+// A plugin's own Inbox kinds, declared once and listed in its
+// `contributes.notices`: the declaration core's kinds use, typed for what a
+// plugin may declare. Re-exported by the plugin SDK as `defineNoticeKind`.
+export {
+  definePluginNoticeKind,
+  type NoticeEmailTiming,
+  type NoticeIntent,
+  type PluginNoticeKindDeclaration,
+} from "./domains/notices/notice-kinds";
+
+// A plugin's emails to the site's owners: declared once with
+// `defineSuperAdminEmail`, listed in `contributes.superAdminEmails`, and sent
+// through `ctx.notify.superAdmins`. Re-exported by the plugin SDK.
+// @experimental
+export {
+  defineSuperAdminEmail,
+  type PluginNotifyApi,
+  type SuperAdminEmailDeclaration,
+  type SuperAdminEmailInput,
+  type SuperAdminEmailProblem,
+  type SuperAdminEmailResult,
+  type SuperAdminEmailSkipReason,
+} from "./domains/email/plugin-super-admin-email";
+
 // ============================================================
 // INITIALIZATION API
 // ============================================================
@@ -189,7 +213,10 @@ export { slugify } from "./hooks/prebuilt";
 // sets `db.slugPaths`. Core's writes store by it, so a plugin that says where
 // an entry will land before it writes says what core will store.
 // @experimental
-export { slugAsStored } from "./domains/collections/services/slug-as-stored";
+export {
+  slugAsStored,
+  slugLettersOf,
+} from "./domains/collections/services/slug-as-stored";
 
 // Direct API types - type-safe slug resolution (for generated types integration)
 export type {
@@ -201,6 +228,8 @@ export type {
   DataFromSingleSlug,
   InProcessRow,
   RowFromCollectionSlug,
+  CollectionReadRow,
+  StatusOption,
   RowFromSingleSlug,
   DataFromFieldGroupSlug,
 } from "./direct-api/types";
@@ -220,9 +249,6 @@ export type {
   FieldGroupDefinition,
   FindFieldGroupsArgs,
   FindFieldGroupBySlugArgs,
-  CreateFieldGroupArgs,
-  UpdateFieldGroupArgs,
-  DeleteFieldGroupArgs,
 } from "./direct-api/types";
 
 // The vocabulary a caller needs to answer `DirectAPIConfig.trusted`. Exported
@@ -279,6 +305,8 @@ export type {
   CreateUserArgs,
   UpdateUserArgs,
   DeleteUserArgs,
+  ListUserIdentitiesArgs,
+  UnlinkIdentityArgs,
   // Media types
   UploadFileData,
   UploadMediaArgs,
@@ -350,6 +378,7 @@ export type {
   QueuedEmail,
   QueuedEmailState,
   CancelQueuedEmailArgs,
+  RetryQueuedEmailArgs,
   // The Email hub's Activity reads, `nextly.emailDeliveries.*`
   // (experimental).
   FindEmailActivityArgs,
@@ -358,8 +387,10 @@ export type {
   EmailLastSentArgs,
   EmailOverdueArgs,
   FindEmailDeliveryByIDArgs,
+  SearchEmailActivityArgs,
   ActivityEntry,
   ActivityPage,
+  AddressSearchPage,
   DeliveryActivity,
   DeliveryDetail,
   QueuedEmailActivity,
@@ -367,6 +398,10 @@ export type {
   QueuedEmailOverdue,
   TemplatesLastSent,
 } from "./direct-api/types";
+
+// What `users.listIdentities` lists: one linked identity, as the account's
+// listing answers it.
+export type { ListedExternalIdentity } from "./domains/auth/services/identity-service";
 
 // Email templates (experimental). Template data takes lists and objects;
 // a template escapes every value it writes, except pre-rendered HTML that
@@ -576,6 +611,13 @@ export {
   type PluginCategory,
   type PluginAuditApi,
   type PluginAuditDeclaration,
+  // `ctx.files`, for a plugin with collections of private files, and what
+  // its calls take and answer.
+  type PluginFilesApi,
+  type StoreFileInput,
+  type StoredFileInfo,
+  type StoredFileContent,
+  type PrivateFileStorageInfo,
   // The helpers a plugin receives on `ctx.security`: passwords, opaque
   // secrets, one-purpose secrets and verifying the webhooks it receives.
   type PluginSecurityApi,
@@ -599,6 +641,14 @@ export {
   type KeyedDigests,
   type OneTimeSecrets,
   type SecretData,
+  // `ctx.security.sealed`, and the redacting value its `open` answers, the
+  // one class the SDK re-exports as `Secret`.
+  type OpenedSealedValue,
+  type PluginSealedValues,
+  type SealedValueUnreadableReason,
+  Secret,
+  secret,
+  isSecret,
   type TxOption,
   type PluginAuthApi,
   type PluginCapabilities,
@@ -640,6 +690,7 @@ export {
   type PluginDeclaration,
   type PluginDefinition,
   type PluginPermission,
+  type PermissionHolding,
   type PluginRole,
   type PluginEmailProvider,
   type PluginEmailTemplate,
@@ -733,6 +784,8 @@ export {
   type PluginNavSection,
   type PluginAdminPanel,
   type PluginPanelGroup,
+  type PluginSettingsGroup,
+  type PluginSettingsPage,
   type PluginItemCount,
   type PluginHeaderContributions,
   type PluginHeaderSlotContributions,
@@ -745,6 +798,34 @@ export {
   type AdminPlaceId,
   type AdminPlaces,
   type CoreAdminPlaceId,
+} from "./plugins";
+// The AI settings summary's schema, the one shape core reads a provider's
+// summary with and the AI plugin's settings operation publishes as its
+// output. @experimental while the AI contract settles.
+export { AI_SETTINGS_SUMMARY_SCHEMA } from "./domains/ai/ai-settings-summary";
+// The site's own origin while a request is handled, for a plugin judging
+// what the request writes. @experimental while the address rule settles.
+export { currentSiteOrigin } from "./shared/lib/get-base-url";
+// A plugin package's declaration in its package.json: the format, reading
+// it, and the check a plugin's own tests run against its definition.
+// @experimental while the format settles.
+export {
+  PLUGIN_DATABASE_KINDS,
+  PLUGIN_PACKAGE_DECLARATION_FORMAT,
+  checkPluginPackageDeclaration,
+  comparePluginPackageDeclaration,
+  pluginPackageDeclarationJsonSchema,
+  readPluginPackageDeclaration,
+  type CheckPluginPackageDeclarationOptions,
+  type PluginContentTarget,
+  type PluginDatabaseKind,
+  type PluginDeclarationDifference,
+  type PluginDeclarationDifferenceDirection,
+  type PluginDeclarationDifferenceKind,
+  type PluginPackageDeclaration,
+  type PluginPackageDeclarationReading,
+  type PluginPackageInstallOption,
+  type PluginPackageRegistration,
 } from "./plugins";
 export type { ForgetSendsInput } from "./domains/email/plugin-send-forgetting";
 // What a plugin is told of its queued emails' changes, and reads of them.
@@ -789,6 +870,12 @@ export { listPageNumber, listPageOf } from "./runtime/routing/slug-param";
 // @experimental
 export { nextlyTags } from "./runtime/cache/nextly-tags";
 
+// One entry's own tag, without its collection's: what a write to that entry
+// expires, for a read that names one record by its id and should refresh
+// when that record changes, not when any of its siblings do.
+// @experimental
+export { entryIdTag } from "./runtime/cache/nextly-tags";
+
 // The paths every robots.txt of a Nextly site keeps crawlers out of, read
 // by `nextlyRobots` and by a plugin that serves the file.
 // @experimental
@@ -799,10 +886,22 @@ export { FRAMEWORK_CRAWL_EXCLUSIONS } from "./shared/crawl-exclusions";
 // @experimental
 export {
   publicAddressOf,
+  publicAddressesOf,
   typesWithoutAddress,
   type PublicAddress,
   type PublicAddressType,
 } from "./domains/public-addresses/public-address";
+// Why a `publicAddress` cannot be a type's address, judged by the rule a
+// start judges it by, for a plugin that derives one from its host's options.
+// @experimental
+export {
+  declaredPublicAddressProblem as publicAddressProblem,
+  type PublicAddressKind,
+} from "./domains/public-addresses/public-address-template";
+// The entry served at each home root read once for a scope of many reads, as
+// a sitemap makes.
+// @experimental
+export { withSiteRootsRead } from "./domains/public-addresses/site-root";
 
 // How each language's address is formed, by prefix or by domain, as the site
 // declares it: the address a path kept in one language is opened at.
@@ -828,7 +927,9 @@ export type {
   ParticipantTransaction,
   PluginPublicAddresses,
   PublicAddressParticipant,
+  RecheckedDocument,
   RefusedAddressUpdate,
+  SiteRootProvider,
 } from "./plugins/plugin-public-addresses";
 
 // The plugin limiter: `contributes.limits` rules and `ctx.limits`.
@@ -1017,7 +1118,15 @@ export type {
   ServiceOpts,
   PluginCollectionService,
   PluginCollectionTransaction,
+  PluginUpdateDryRun,
+  PluginUpdateResult,
 } from "./plugins/service-opts";
+// An update's dry run: the hook context key its hooks are handed, and what
+// the collection service's `updateEntry` takes to make one.
+export {
+  DRY_RUN_CONTEXT,
+  type UpdateDryRun,
+} from "./domains/collections/services/update-dry-run";
 // Exported alongside `PluginCollectionService` because a plugin typing its own
 // helper against `ctx.services.singles` needs to name the type, and an
 // unexported one leaves it reaching into a deep path or widening to `unknown`.
@@ -1152,7 +1261,7 @@ export type {
 // pull the server graph into a browser bundle.
 export { collectionDraftSplit } from "./domains/versions/draft-split-eligibility";
 
-// Editorial workflows (@experimental): a workflow defined in code, attached
+// Editorial workflows: a workflow defined in code, attached
 // to collections and Singles with their `workflow` option. The same exports as
 // `nextly/config`, which a collection file can import them from.
 export {
@@ -1225,6 +1334,12 @@ export type {
   UnvalidatedAddressableField,
 } from "./shared/addressable-fields";
 
+// The dates every entry holds by itself (created, last saved, first published),
+// by the names responses publish them under. Exported because a plugin reading
+// an entry's own dates would otherwise keep a second list of core's system
+// columns, which drifts the day a column is added.
+export { entryDateFieldNames } from "./lib/system-columns";
+
 // Which `locale` values are selectors rather than languages. Exported because
 // a plugin route that forwards `?locale=` has to tell a visitor's language
 // from a wildcard, and the boundary that refuses the wildcards decides with
@@ -1285,6 +1400,8 @@ export type {
   JobDefinitionInput,
   JobRetryPolicy,
 } from "./domains/jobs/job-registry";
+// @experimental Ends a job as failed with no retry; see the class.
+export { UnrecoverableJobError } from "./domains/jobs/unrecoverable-job-error";
 export { JobsRepository } from "./domains/jobs/jobs-repository";
 export type {
   EnqueueResult,
@@ -1294,6 +1411,33 @@ export type {
 export { runJobsPass } from "./domains/jobs/jobs-runner";
 export type { RunJobsPassOptions } from "./domains/jobs/jobs-runner";
 export type { RunJobsResult } from "./domains/jobs/run-jobs";
+// @experimental What an AI task declares in a plugin's `contributes.aiTasks`:
+// its shapes, role, instructions and where its result goes, and the context
+// its `toResult` is handed. Types only, from the root rather than
+// `nextly/runtime`, so reading them brings in no Next.js types; the plugin
+// SDK defines `defineAITask` over them. See `plugins/ai-tasks/types`.
+export type {
+  AITaskAbilities,
+  AITaskContentReader,
+  AITaskContext,
+  AITaskCostHint,
+  AITaskDeclaration,
+  AITaskPerson,
+  AITaskResultTarget,
+  AITaskShape,
+} from "./plugins/ai-tasks/types";
+// @experimental What a plugin declares in `contributes.operations`, and the
+// facts each states: its risk level, its effects and the doors it runs on,
+// with the schema interface its input and output meet. Types only; the
+// plugin SDK defines `defineOperation` over them. See
+// `plugins/plugin-operations`.
+export type { PluginOperationDefinition } from "./plugins/plugin-operations";
+export type {
+  Door,
+  OperationEffects,
+  RiskLevel,
+} from "./operations/definition";
+export type { StandardSchema } from "./operations/standard-schema";
 // The QUEUE side. `nextly.jobs.queue` is the call almost every application
 // makes; everything above it is the machinery that then runs the work, and only
 // an application assembling its own runner needs those.
@@ -1303,6 +1447,15 @@ export type {
   QueueJobArgs,
   QueueJobResult,
 } from "./direct-api/types/jobs";
+// The webhook endpoints, read with `nextly.webhooks.*` (experimental).
+export type {
+  GetWebhookArgs,
+  ListWebhooksArgs,
+  WebhookEndpoint,
+  WebhookFailingMark,
+  WebhookSwitchedOff,
+} from "./direct-api/types/webhooks";
+export type { WebhooksNamespace } from "./direct-api/namespaces/webhooks";
 // A plugin's `ctx.services.jobs`: the queue, and running one of its own
 // sweeps now. Named so a plugin can annotate what it hands that service to.
 export type { PluginJobsNamespace } from "./plugins/jobs/plugin-jobs";
@@ -1385,6 +1538,10 @@ export {
 
 // Field types, guards, and helpers
 export * from "./collections/fields";
+
+// A collection's `files` option, which an app's or a plugin's collection may
+// declare (@experimental).
+export type { CollectionFilesConfig } from "./collections/config/collection-files";
 
 // Collection configuration (defineCollection, CollectionConfig, etc.)
 export {

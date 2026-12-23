@@ -65,6 +65,7 @@ const inviteOpen = async (): Promise<SetupAnswer> => ({
   ],
   done: 1,
   total: 2,
+  skipped: 0,
 });
 
 beforeEach(() => {
@@ -92,6 +93,7 @@ describe("onboarding:incomplete", () => {
         ],
         done: 1,
         total: 2,
+        skipped: 0,
       }))
     ).toBe(true);
     expect(
@@ -101,8 +103,9 @@ describe("onboarding:incomplete", () => {
           { kind: "collection", status: "done" },
           { kind: "invite", status: "skipped" },
         ],
-        done: 2,
-        total: 2,
+        done: 1,
+        total: 1,
+        skipped: 1,
       }))
     ).toBe(false);
   });

@@ -42,6 +42,22 @@ function leftAsItWas(error: NextlyError): string {
     : "Nothing was changed.";
 }
 
+/**
+ * A localisation step's refusal, whose message states what was found, then the step that settles
+ * it, then that nothing was changed: the sentence before that closing one is the next step.
+ */
+function foundThenStep(message: string, why: string): CliErrorParts {
+  const closing = " Nothing was changed.";
+  const body = message.endsWith(closing)
+    ? message.slice(0, -closing.length)
+    : message;
+  const end = body.lastIndexOf(". ");
+  if (end === -1) {
+    return { what: body, why, next: "Run `nextly migrate` again." };
+  }
+  return { what: body.slice(0, end + 1), why, next: body.slice(end + 2) };
+}
+
 export const UPGRADE_CODES = defineCodes({
   UPGRADE_CANCELLED: {
     cause:
@@ -56,6 +72,26 @@ export const UPGRADE_CODES = defineCodes({
     retired: {
       why: "`nextly upgrade` no longer changes stored data: `nextly migrate` and `nextly i18n:convert-zoned-dates` do, and without a confirmed backup or a terminal they end as `DATA_STEPS_BACKUP_NOT_CONFIRMED`.",
     },
+  },
+  UPGRADE_CANNOT_START: {
+    cause:
+      "`nextly upgrade` could not read the project it was run in, or the registry the project uses, so it changed nothing.",
+  },
+  UPGRADE_RELEASE_UNKNOWN: {
+    cause:
+      "`nextly upgrade` could not tell which release to move to: the one given is not published, or the installed release's channel names none, so it changed nothing.",
+  },
+  UPGRADE_PACKAGE_CANNOT_MOVE: {
+    cause:
+      "A Nextly package of the project cannot move to the release `nextly upgrade` was moving to, so no package was moved.",
+  },
+  UPGRADE_INSTALL_FAILED: {
+    cause:
+      "The package manager failed while `nextly upgrade` was moving the packages, and the project was put back as it was.",
+  },
+  UPGRADE_NOT_RESTORED: {
+    cause:
+      "The package manager failed while `nextly upgrade` was moving the packages, and the installed packages could not be put back.",
   },
   UPGRADE_WORK_MOVED: {
     cause:
@@ -147,6 +183,34 @@ export const UPGRADE_CODES = defineCodes({
           whatThenNext(
             error.publicMessage,
             `\`nextly migrate\` moves the migration records of an earlier release into "${eventsTable(error)}", and the table there does not have the columns it writes. Nothing was changed.`
+          ),
+      },
+    ],
+  },
+  MIGRATE_LANGUAGE_CODES_COLLIDE: {
+    cause:
+      "Two language codes, configured or stored, become one code once written in standard form, so `nextly migrate` changed nothing.",
+    from: [
+      {
+        code: "NEXTLY_LANGUAGE_CODES_COLLIDE",
+        describe: error =>
+          foundThenStep(
+            error.publicMessage,
+            "`nextly migrate` keeps every language under its standard code, and these two would become one, putting two languages' values in one place. Nothing was changed."
+          ),
+      },
+    ],
+  },
+  MIGRATE_LOCALIZATION_UNRESOLVED: {
+    cause:
+      "`nextly migrate` found stored translations it cannot move into the layout this release keeps without choosing between two values, so it changed nothing.",
+    from: [
+      {
+        code: "NEXTLY_UPGRADE_LOCALISATION_UNRESOLVED",
+        describe: error =>
+          foundThenStep(
+            error.publicMessage,
+            "`nextly migrate` moves stored translations into the layout this release keeps, and moves nothing it would have to guess at. Nothing was changed."
           ),
       },
     ],

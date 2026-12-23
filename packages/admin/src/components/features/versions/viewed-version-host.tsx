@@ -16,10 +16,10 @@
  * @module components/features/versions/viewed-version-host
  */
 
+import type { UseQueryResult } from "@tanstack/react-query";
 import { ArrowDown, ArrowUp } from "lucide-react";
 import type { FieldConfig } from "nextly/config";
-import { useMemo, useState, type ReactNode, type JSX } from "react";
-import { createPortal } from "react-dom";
+import { useContext, useMemo, useState, type ReactNode, type JSX } from "react";
 
 import { EntryFormToolbarSlots } from "@admin/components/features/entries/EntryForm/EntryFormToolbarSlots";
 import { ReadOnlyDocumentForm } from "@admin/components/features/entries/EntryForm/ReadOnlyDocumentForm";
@@ -35,23 +35,29 @@ import {
   Button,
   Skeleton,
 } from "@admin/components/ui";
-import { useVersionDiff } from "@admin/hooks/queries/useVersions";
+import {
+  useBaselineDiff,
+  useBaselineVisit,
+  useVersionDiff,
+} from "@admin/hooks/queries/useVersions";
 import { useLocalization } from "@admin/hooks/useLocalization";
 import {
   computeMainFields,
   type TakeoverType,
 } from "@admin/lib/builder/takeoverLayout";
 import { cn } from "@admin/lib/utils";
-import type { VersionScope } from "@admin/services/versionApi";
+import type { VersionDiff, VersionScope } from "@admin/services/versionApi";
 
 import { ChangeMoveStatus } from "./ChangeNav";
+// The choice's own module, not `history-address`: that one ships in the shell.
+import { useComparedWithAddress } from "./compared-with-address";
 import {
   ChangesLayoutProvider,
   ChangesLayoutToggle,
   layoutFor,
   useChangesLayoutPreference,
 } from "./diff/changes-layout";
-import { fieldPathLabel } from "./diff/field-path";
+import { SideLabelsProvider } from "./diff/diff-primitives";
 import {
   useDocumentHistory,
   type DocumentHistoryValue,
@@ -67,15 +73,14 @@ import {
   restoresInEditor,
   type RestoreRow,
 } from "./restore-plan";
+import { RestoreInDocumentContext } from "./RestoreFieldsDialog";
 import { snapshotToFormValues } from "./snapshot-to-form-values";
-import { useChangeNavigation } from "./useChangeNavigation";
 import {
   useVersionActions,
   versionOnScreen,
   type VersionActions,
 } from "./version-actions";
 import {
-  changeOrder,
   changesStateOf,
   diffForPair,
   versionChangesOf,
@@ -83,10 +88,27 @@ import {
   type VersionChanges,
 } from "./version-changes";
 import {
+  baselineRefusalOf,
+  CANDIDATE_BASELINES,
+  comparedWithPhrase,
+  PREVIOUS_BASELINE,
+  useOfferedBaselines,
+  type OfferedBaselines,
+  type Predecessor,
+} from "./version-pairing";
+import type { ComparisonFrom } from "./version-search-params";
+import {
   VersionChangesForm,
   type VersionFieldRestore,
 } from "./VersionChangesForm";
-import { VersionComparisonBar } from "./VersionComparisonBar";
+import {
+  useVersionChangePosition,
+  useSideLabels,
+  ViewedVersionComparisonBar,
+  namedAnswerOf,
+  baselineVersionOf,
+  seededByOf,
+} from "./viewed-version-pieces";
 import { WithheldFieldsProvider } from "./withheld-fields-context";
 
 /**
@@ -94,7 +116,7 @@ import { WithheldFieldsProvider } from "./withheld-fields-context";
  * document, which is not what is on screen while a version is being read, and
  * a colleague's claim refuses them the rest of the time. One answer for every
  * surface that offers a write — the header's actions, the submission path,
- * the rail, the language panel — so none of them disagrees about when a write
+ * the rail, the Languages menu — so none of them disagrees about when a write
  * is offered.
  *
  * Takes the published version rather than reading the context: the editors
@@ -128,11 +150,15 @@ export function mayRecordRecovery(
  * Presentation comes from the VERSION: a snapshot captured in Arabic is read
  * right-to-left even while the editor is in English, because that is how it
  * was written. Every seam that ACTS on the live editor is withheld: locale
- * switching, translation mode, the inline source hint, copy-from-language and
- * publish-every-language, because reading a version must not be able to write
- * to the document that is temporarily not on screen.
+ * switching, translation mode, the inline source hint and copy-from-language,
+ * because reading a version must not be able to write to the document that is
+ * temporarily not on screen.
+ *
+ * The version's tab panels are wrapped in it as well, so a plugin's preview
+ * (the SEO tab's levels among them) describes the version's language rather
+ * than the live editor's.
  */
-function snapshotLocaleContext(
+export function snapshotLocaleContext(
   outer: EntryLocaleContextValue,
   locale: string,
   defaultLocale: string | undefined,
@@ -149,7 +175,6 @@ function snapshotLocaleContext(
     onSeedHandled: undefined,
     onEnterTranslationMode: undefined,
     fetchSourceValues: undefined,
-    publishAllLanguages: undefined,
   };
 }
 
@@ -177,6 +202,77 @@ export interface ViewedVersionHost {
    * read.
    */
   historicalValues: Record<string, unknown> | null;
+  /**
+   * The comparison of the version on screen, resolved HERE — the one
+   * reading the frame, the comparison bar and every count shares, instead
+   * of each asking for its own behind its own key. Null while the live
+   * document shows.
+   */
+  compared: ComparedVersionRead | null;
+}
+
+/** The version on screen while the live document shows: asked for nothing. */
+const NO_VERSION: ViewedVersion = {
+  versionNo: 0,
+  snapshot: undefined,
+  locale: null,
+  withheld: [],
+  isLoading: false,
+  error: null,
+  scope: { kind: "collection", slug: "", entryId: "" },
+  comparedWith: { kind: "unknown" },
+  about: null,
+};
+
+/** The comparison of the version on screen, resolved once for every reader. */
+export interface ComparedVersionRead {
+  /** The choice, normalised: the version shown named as itself is the default. */
+  compare: ComparisonFrom;
+  /**
+   * Chooses another baseline: the picker's write-back, from the same address
+   * the choice is read from, so the one reading above answers the choice the
+   * moment it is made.
+   */
+  setCompare: (next: ComparisonFrom) => void;
+  comparison: ViewedComparison;
+  offered: OfferedBaselines;
+  changes: ViewedVersionChanges;
+}
+
+/**
+ * The comparison of the version on screen, from the "Compared with" choice
+ * the address keeps. One call per editor, in its host: everything below —
+ * the frame's bar and marks, and any count a page derives — reads this one
+ * answer, so no reader asks for a comparison of its own behind its own key.
+ *
+ * `enabled: false` (the live document on screen) stands the read on the
+ * stand-in version and switches every query off.
+ */
+function useComparedVersion(
+  viewing: ViewedVersion | null,
+  enabled = true
+): ComparedVersionRead {
+  const { compare: chosen, setCompare } = useComparedWithAddress();
+  const shown = viewing ?? NO_VERSION;
+  // One reading of the choice: the version shown, named as its own baseline,
+  // says nothing and reads as the default.
+  const compare =
+    viewing === null || chosen === viewing.versionNo
+      ? PREVIOUS_BASELINE
+      : chosen;
+  // The reads stay mounted while the version is closed, so each opening is
+  // named a visit of its own: "the version you last looked at" is asked
+  // afresh, never answered from the previous opening.
+  const visit = useBaselineVisit(enabled && viewing !== null);
+  const offered = useOfferedBaselines(
+    shown.scope,
+    shown.versionNo,
+    enabled && viewing !== null,
+    visit
+  );
+  const comparison = useViewedComparison(shown, compare, offered, enabled);
+  const changes = useViewedChanges(shown, comparison, enabled);
+  return { compare, setCompare, comparison, offered, changes };
 }
 
 /**
@@ -226,9 +322,11 @@ export function useViewedVersion(
   // One normalization of the version's snapshot, over EVERY declared field.
   // The layout below renders a filtered subset of it; the form and the held
   // toolbar read the whole map, so condition controllers the layout omits
-  // still hold the values the version stored.
+  // still hold the values the version stored. A failed read's leftover
+  // snapshot (a refetch keeps the previous answer beside its error) is not
+  // the version's values, so a failed read hands over none.
   const historicalValues = useMemo(() => {
-    if (!viewingVersion) return null;
+    if (!viewingVersion || viewingVersion.error) return null;
     return snapshotToFormValues(valueFields, viewingVersion.snapshot);
   }, [viewingVersion, valueFields]);
 
@@ -240,11 +338,17 @@ export function useViewedVersion(
     });
   }, [viewingVersion, historicalValues, fields, takeoverTypes]);
 
+  // The comparison the version's own frame draws, resolved here: the one
+  // reading every consumer shares, instead of each asking behind its own
+  // key. While the live document shows the reads are switched off.
+  const compared = useComparedVersion(viewingVersion, viewingVersion !== null);
+
   return {
     viewingVersion,
     documentHistory,
     historicalFields,
     historicalValues,
+    compared: viewingVersion === null ? null : compared,
   };
 }
 
@@ -354,6 +458,8 @@ function phonePositionText(
       return "Reading…";
     case "failed":
       return "Not read";
+    case "refused":
+      return "Nothing to compare";
     case "first":
       return "First version";
     case "ready":
@@ -481,7 +587,7 @@ function baselineOf(viewing: ViewedVersion): number | null {
  * server names a removed field by the content type as it is now, whichever
  * pair holds it. None for a version that is both, the only one in its language.
  */
-export function removedFieldsPairOf(viewing: ViewedVersion | null): {
+function removedFieldsPairOf(viewing: ViewedVersion | null): {
   from: number | null;
   to: number | null;
 } {
@@ -518,35 +624,200 @@ export function useViewedRemovedFields(
 }
 
 /**
+ * The comparison a version on screen is drawn from: the version it is compared
+ * with (null until the server names it, for a baseline only it resolves), the
+ * two versions oldest first, and the server's reason where it has nothing to
+ * compare with.
+ */
+interface ViewedComparison {
+  /** What the bar compares with, as the history pairs it. */
+  comparedWith: Predecessor;
+  /** The two versions, oldest first, or null until both are known. */
+  pair: { from: number; to: number } | null;
+  /** The baseline whose answer filled the pair's comparison, when one did. */
+  seededBy?: string;
+  /** The server's reason the chosen baseline has nothing to compare with. */
+  refusal?: string;
+  /** Whether asking the server for the chosen baseline failed otherwise. */
+  failed: boolean;
+  retry: () => void;
+}
+
+/** The server baseline a choice names, or null for the default or a number. */
+function namedBaselineOf(compare: ComparisonFrom): string | null {
+  return typeof compare === "string" && compare !== PREVIOUS_BASELINE
+    ? compare
+    : null;
+}
+
+/**
+ * The version a choice names by number, or null. A version compared with
+ * itself says nothing, so an address naming the shown version reads as the
+ * default.
+ */
+function chosenVersionOf(
+  compare: ComparisonFrom,
+  shown: number
+): number | null {
+  return typeof compare === "number" && compare !== shown ? compare : null;
+}
+
+/** What the bar says it compares with, as the history pairs it. */
+function comparedWithOf(
+  viewing: ViewedVersion,
+  chosen: boolean,
+  baseline: number | null
+): Predecessor {
+  if (!chosen) return viewing.comparedWith;
+  return baseline !== null
+    ? { kind: "version", versionNo: baseline }
+    : { kind: "unknown" };
+}
+
+/**
+ * Two versions oldest first, as the comparison page reads a change: a
+ * baseline newer than the version on screen reads as what happened since it.
+ */
+function oldestFirst(
+  baseline: number | null,
+  shown: number
+): { from: number; to: number } | null {
+  return baseline === null
+    ? null
+    : { from: Math.min(baseline, shown), to: Math.max(baseline, shown) };
+}
+
+/** Why the server has nothing for a named baseline, or whether it failed. */
+function answerTroubleOf(
+  answer: UseQueryResult<VersionDiff, Error> | undefined
+): { refusal?: string; failed: boolean } {
+  if (answer?.isError !== true) return { failed: false };
+  const refusal = baselineRefusalOf(answer.error);
+  return refusal !== undefined ? { refusal, failed: false } : { failed: true };
+}
+
+/**
+ * Resolves the "Compared with" choice to the version it names: the one before
+ * the shown version (the default), a version by number, or the version a
+ * server baseline answered with.
+ */
+function useViewedComparison(
+  viewing: ViewedVersion,
+  compare: ComparisonFrom,
+  offered: ReturnType<typeof useOfferedBaselines>,
+  enabled = true
+): ViewedComparison {
+  const shown = viewing.versionNo;
+  const named = namedBaselineOf(compare);
+  const ownAsk = baselineAskedOnItsOwn(named, enabled);
+  const own = useBaselineDiffFor(viewing, ownAsk);
+  const answer = namedAnswerOf(named, ownAsk, own, offered);
+  const version = chosenVersionOf(compare, shown);
+  const baseline = baselineVersionOf(viewing, named, answer, version);
+  const trouble = answerTroubleOf(answer);
+  return {
+    comparedWith: comparedWithOf(
+      viewing,
+      named !== null || version !== null,
+      baseline
+    ),
+    pair: oldestFirst(baseline, shown),
+    ...seededByOf(named, baseline, shown),
+    ...(trouble.refusal !== undefined ? { refusal: trouble.refusal } : {}),
+    failed: trouble.failed,
+    retry: () => void answer?.refetch(),
+  };
+}
+
+/**
+ * The named baseline asked on its own, or none: one the picker does not ask
+ * about (one a link names, say), since the candidates' answers are already
+ * in hand. A read held off asks for nothing at all.
+ */
+function baselineAskedOnItsOwn(
+  named: string | null,
+  enabled: boolean
+): string | null {
+  return enabled && named !== null && !CANDIDATE_BASELINES.includes(named)
+    ? named
+    : null;
+}
+
+/** One baseline's answer for the version on screen; null asks for nothing. */
+function useBaselineDiffFor(viewing: ViewedVersion, baseline: string | null) {
+  return useBaselineDiff({
+    scope: viewing.scope,
+    baseline,
+    to: viewing.versionNo,
+  });
+}
+
+/**
  * What the version on screen changed against the one it is compared with,
  * read from the same comparison the comparison page draws.
  */
-function useViewedChanges(viewing: ViewedVersion) {
-  const from = baselineOf(viewing);
+export interface ViewedVersionChanges {
+  /** The changes themselves, or null while the comparison has none in hand. */
+  changes: VersionChanges | null;
+  /**
+   * Where reading them stands. The fields the comparison covers readably are
+   * `changes.readable`: the membership its total counts, which any narrower
+   * count partitions.
+   */
+  state: ChangesState;
+}
+
+/**
+ * What the version on screen changed against the one it is compared with,
+ * read from the same comparison the comparison page draws.
+ *
+ * `enabled: false` turns every read off, for a caller that holds the answer
+ * from elsewhere and would otherwise ask a second time behind its own key.
+ */
+function useViewedChanges(
+  viewing: ViewedVersion,
+  comparison: ViewedComparison,
+  enabled = true
+) {
+  const { pair } = comparison;
   const diff = useVersionDiff({
     scope: viewing.scope,
-    from,
-    to: viewing.versionNo,
-    enabled: from !== null,
+    from: pair?.from ?? null,
+    to: pair?.to ?? null,
+    enabled: pair !== null && enabled,
+    ...(comparison.seededBy !== undefined
+      ? { seededBy: comparison.seededBy }
+      : {}),
   });
   // Keyed on the pair: a diff kept on screen from the previous pair while
   // the next loads must not mark this version's fields.
-  const data = diffForPair(diff.data, from, viewing.versionNo);
+  const data =
+    pair === null ? undefined : diffForPair(diff.data, pair.from, pair.to);
   const changes = useMemo(() => (data ? versionChangesOf(data) : null), [data]);
-  const state = changesStateOf({
-    comparedWith: viewing.comparedWith,
-    failed: diff.isError,
-    retry: () => void diff.refetch(),
-    changes,
-  });
-  return { changes, state };
+  return { changes, state: viewedChangesState(comparison, diff, changes) };
 }
 
-/** The top-level names a form lays out, in its order. */
-function layoutNames(fields: readonly FieldConfig[]): string[] {
-  return fields.flatMap(field =>
-    "name" in field && typeof field.name === "string" ? [field.name] : []
-  );
+/**
+ * Where reading the version's changes stands: the comparison's own trouble
+ * first (a refused baseline, a failed answer), then the changes' read.
+ */
+function viewedChangesState(
+  comparison: ViewedComparison,
+  diff: { isError: boolean; refetch: () => unknown },
+  changes: VersionChanges | null
+): ChangesState {
+  return changesStateOf({
+    comparedWith: comparison.comparedWith,
+    failed: diff.isError || comparison.failed,
+    retry: () => {
+      if (comparison.failed) comparison.retry();
+      else void diff.refetch();
+    },
+    changes,
+    ...(comparison.refusal !== undefined
+      ? { refusal: comparison.refusal }
+      : {}),
+  });
 }
 
 /**
@@ -562,6 +833,7 @@ function VersionContent({
   order,
   current,
   restoreField,
+  comparedWith,
 }: {
   viewing: ViewedVersion;
   fields: FieldConfig[];
@@ -571,6 +843,8 @@ function VersionContent({
   current: string | null;
   /** "Restore this field" on each changed field, where restore is offered. */
   restoreField?: VersionFieldRestore;
+  /** What the version is compared with, as a sentence names it. */
+  comparedWith: string;
 }) {
   const outerLocale = useEntryLocale();
   const { getLocale, defaultLocale } = useLocalization();
@@ -631,6 +905,7 @@ function VersionContent({
               current={current}
               showUnchanged={showUnchanged}
               onToggleUnchanged={() => setShowUnchanged(v => !v)}
+              comparedWith={comparedWith}
               {...(restoreField ? { restoreField } : {})}
             />
           ) : (
@@ -656,6 +931,9 @@ function useFieldRestore(
   restore: RestoreAffordance | null,
   changes: VersionChanges | null
 ): VersionFieldRestore | undefined {
+  // On a page that writes one language, where a shared field is restored
+  // instead: the card leads there, as the restore list does.
+  const restoreInDocument = useContext(RestoreInDocumentContext);
   const offered = Boolean(
     editor &&
       restore?.canRestore &&
@@ -683,11 +961,17 @@ function useFieldRestore(
   }, [offered, editor, viewing, changes]);
   return useMemo(() => {
     if (!rows || !editor) return undefined;
-    return fieldRestoreOf(rows, editor, {
+    const restore = fieldRestoreOf(rows, editor, {
       versionNo: viewing.versionNo,
       savedAt: viewing.about?.createdAt ?? null,
+      label: viewing.about?.label ?? null,
     });
-  }, [rows, editor, viewing.versionNo, viewing.about]);
+    if (restoreInDocument === null) return restore;
+    return {
+      ...restore,
+      inDocument: name => restoreInDocument(name, viewing.versionNo),
+    };
+  }, [rows, editor, viewing.versionNo, viewing.about, restoreInDocument]);
 }
 
 /**
@@ -701,7 +985,7 @@ function useFieldRestore(
 export function fieldRestoreOf(
   rows: RestoreRow[],
   editor: EditorRestoreSurface,
-  version: { versionNo: number; savedAt: string | null }
+  version: { versionNo: number; savedAt: string | null; label?: string | null }
 ): VersionFieldRestore {
   const byName = new Map(rows.map(row => [row.name, row]));
   const rowNow = (name: string): RestoreRow | undefined => {
@@ -735,6 +1019,7 @@ export function fieldRestoreOf(
         names: [name],
         versionNo: version.versionNo,
         savedAt: version.savedAt,
+        label: version.label ?? null,
       });
     },
   };
@@ -751,47 +1036,45 @@ function ViewedVersionFrame({
   values,
   actionsDisabled,
   bannerSlot,
+  compared,
+  lifecycle,
 }: {
   viewing: ViewedVersion;
   fields: FieldConfig[];
   values: Record<string, unknown>;
   actionsDisabled: boolean;
   bannerSlot: HTMLElement | null;
+  /** The comparison read, resolved by the host above this frame. */
+  compared: ComparedVersionRead;
+  lifecycle: boolean | undefined;
 }) {
   const { restore, editor } = useDocumentHistory();
   const actions = useVersionActions(actionsDisabled);
-  const { changes, state } = useViewedChanges(viewing);
+  const { compare } = compared;
+  const { changes, state } = compared.changes;
   const restoreField = useFieldRestore(viewing, editor, restore, changes);
-  const layout = useMemo(() => layoutNames(fields), [fields]);
-  const order = useMemo(
-    () => (changes ? changeOrder(changes, layout) : []),
-    [changes, layout]
-  );
-  const { position, current, move } = useChangeNavigation(order);
-  // The change the position is on, named as its field is in the list below.
-  const currentNode = current ? changes?.byField.get(current) : undefined;
-  const currentChangeLabel = currentNode
-    ? fieldPathLabel(currentNode, 0)
-    : undefined;
+  const { order, position, current, move, currentLabel } =
+    useVersionChangePosition(changes, fields, compare);
   const [preference, setChangesLayout] = useChangesLayoutPreference();
   const { layout: changesLayout, splittable } = layoutFor(
     preference,
     changes?.byField.values() ?? []
   );
+  const sideLabels = useSideLabels(viewing, compared.comparison.pair);
   return (
     // The reader's remembered layout, for every change drawn below.
     <ChangesLayoutProvider value={changesLayout}>
-      {/* Room under the last field for the phone's bottom bar, even where it
+      <SideLabelsProvider value={sideLabels}>
+        {/* Room under the last field for the phone's bottom bar, even where it
           wraps to two rows (6rem). The container
           the changes query, as on the comparison page: side by side, each
           change's two sides take columns only where this box has room. */}
-      <div className="@container/diff @4xl/content:p-8 pt-6 pb-24 sm:pb-0">
-        <VersionBanner slot={bannerSlot}>
-          <VersionComparisonBar
-            // Inside the host's band, the bar drops its own card surface.
-            {...(bannerSlot
-              ? { className: "mb-0 rounded-none border-0 bg-transparent p-0" }
-              : {})}
+        <div className="@container/diff @4xl/content:p-8 pt-6 pb-24 sm:pb-0">
+          <ViewedVersionComparisonBar
+            viewing={viewing}
+            compared={compared}
+            bannerSlot={bannerSlot}
+            lifecycle={lifecycle}
             layoutToggle={
               order.length > 0 ? (
                 <ChangesLayoutToggle
@@ -801,60 +1084,34 @@ function ViewedVersionFrame({
                 />
               ) : null
             }
-            versionNo={viewing.versionNo}
-            about={viewing.about}
-            comparedWith={viewing.comparedWith}
-            changes={state}
             position={position}
-            currentLabel={currentChangeLabel}
-            onMove={move}
-            onBackToHistory={restore?.backToHistory}
-            onOpenComparison={restore?.compare}
-            onCompareCurrent={restore?.compareCurrent}
-          />
-        </VersionBanner>
-        <VersionContent
-          viewing={viewing}
-          fields={fields}
-          values={values}
-          changes={changes}
-          order={order}
-          current={current}
-          {...(restoreField ? { restoreField } : {})}
-        />
-        {actions ? (
-          <VersionPhoneBar
-            actions={actions}
-            state={state}
-            changed={order.length}
-            position={position}
-            currentLabel={currentChangeLabel}
+            currentLabel={currentLabel}
             onMove={move}
           />
-        ) : null}
-      </div>
+          <VersionContent
+            viewing={viewing}
+            fields={fields}
+            values={values}
+            changes={changes}
+            order={order}
+            current={current}
+            comparedWith={comparedWithPhrase(compare)}
+            {...(restoreField ? { restoreField } : {})}
+          />
+          {actions ? (
+            <VersionPhoneBar
+              actions={actions}
+              state={state}
+              changed={order.length}
+              position={position}
+              currentLabel={currentLabel}
+              onMove={move}
+            />
+          ) : null}
+        </div>
+      </SideLabelsProvider>
     </ChangesLayoutProvider>
   );
-}
-
-/**
- * The version's comparison bar, drawn into the host's banner stack when the
- * host keeps a place for it, and in place otherwise.
- *
- * A portal rather than moving the bar up to the host: the bar shares its
- * change navigation (which change is current, moving between them) with the
- * fields below, and that state is the frame's, keyed by the version. Drawn
- * through a portal it keeps that state and sits where the document's other
- * banners are, under the document bar.
- */
-function VersionBanner({
-  slot,
-  children,
-}: {
-  slot: HTMLElement | null;
-  children: ReactNode;
-}) {
-  return slot ? createPortal(children, slot) : <>{children}</>;
 }
 
 /**
@@ -887,19 +1144,41 @@ export function ViewedVersionBody({
   values,
   actionsDisabled,
   bannerSlot = null,
+  compared: comparedFromEditor,
+  lifecycle,
   children,
 }: {
   fields: FieldConfig[];
   values?: Record<string, unknown>;
   actionsDisabled: boolean;
   /**
+   * Whether the document has the Draft/Published lifecycle; the version's
+   * label names its state by it. True where the caller cannot say.
+   */
+  lifecycle?: boolean;
+  /**
    * Where the host draws its document banners, for the version's comparison
    * bar to be drawn among them; null draws it at the top of the version.
    */
   bannerSlot?: HTMLElement | null;
+  /**
+   * The comparison read, resolved by the editor's own host, when it holds
+   * one. Absent where the caller does not hold it — the body asks once
+   * itself, and the editor's host asks nothing then.
+   */
+  compared?: ComparedVersionRead;
   children?: ReactNode;
 }): JSX.Element {
   const { viewing } = useDocumentHistory();
+  // The editors hand the host's one reading down; a caller that does not
+  // hold one (the translation page's history) is answered here, with the
+  // editor's reads switched off so nothing is asked a second time behind
+  // its own key.
+  const fallback = useComparedVersion(
+    viewing,
+    comparedFromEditor === undefined
+  );
+  const compared = comparedFromEditor ?? fallback;
   return (
     <>
       {/* The live field tree keeps ONE stable parent in both branches, and
@@ -923,6 +1202,8 @@ export function ViewedVersionBody({
           values={values ?? {}}
           actionsDisabled={actionsDisabled}
           bannerSlot={bannerSlot}
+          compared={compared}
+          lifecycle={lifecycle}
         />
       ) : null}
     </>

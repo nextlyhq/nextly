@@ -9,23 +9,34 @@
  *
  * @module runtime/routing/draft-mode
  */
+import { getUnstableRethrow } from "../../actions/next-runtime";
+import { loadNextModule, requireNextApi } from "../next-api";
+
+type DraftMode = () => Promise<{ isEnabled: boolean }>;
 
 /**
  * True on a draft-mode request; false on any other, and outside a request,
  * where there is no draft mode to read. Next's own signals (a postponed
  * prerender, a dynamic bail-out) are handed back to it rather than read as no.
  *
- * Imported inside the call: `next/headers` resolves only within a request, so a
- * static import would make loading this module fail in every other context,
- * the CLI among them.
+ * `next/headers` is loaded inside the call, through `loadNextModule`: it
+ * resolves only within a request, so a static import would make loading this
+ * module fail in every other context, the CLI among them; and an ESM import of
+ * it fails under Node's loader where nextly is a server-external package
+ * (`runtime/next-api.ts`). Where Next.js is not installed there is no request.
  */
 export async function isDraftModeRequest(): Promise<boolean> {
   try {
-    const { draftMode } = await import("next/headers");
+    const headers = loadNextModule("next/headers");
+    if (!headers) return false;
+    const draftMode = requireNextApi<DraftMode>(
+      headers,
+      "next/headers",
+      "draftMode"
+    );
     return (await draftMode()).isEnabled;
   } catch (error) {
-    const { unstable_rethrow } = await import("next/navigation");
-    unstable_rethrow(error);
+    getUnstableRethrow()(error);
     return false;
   }
 }

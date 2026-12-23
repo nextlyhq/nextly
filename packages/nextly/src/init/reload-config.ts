@@ -25,14 +25,23 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import type { SQL } from "drizzle-orm";
 
+import {
+  declareClosedToSuperAdmin,
+  declaredClosedMarks,
+} from "../auth/access/closed-to-super-admin";
 import type {
   CollectionConfig,
   CollectionHooks,
 } from "../collections/config/define-collection";
+import { dropHeldBuilderWarning } from "../di/builder-problems-at-start";
 import { container } from "../di/container";
-import { loadBuilderEntities } from "../di/load-dynamic-tables";
+import {
+  judgeWorkflowsWithBuilderRows,
+  loadBuilderEntities,
+} from "../di/load-dynamic-tables";
 import type { NextlyServiceConfig } from "../di/register";
 import type { ResolvedAuditRetentionConfig } from "../domains/audit/retention-config";
+import type { SeedResult } from "../domains/auth/services/permission-seed-service";
 import type { CollectionDbOptions } from "../domains/collections/services/collection-db-options";
 import {
   publishCollectionDbOptions,
@@ -51,7 +60,6 @@ import { withMigrationExcluded } from "../domains/field-groups/migration/sync-gu
 import { chooseTypeColumns } from "../domains/field-groups/storage/resolve-storage-names";
 import type { I18nTransitionKind } from "../domains/i18n/migration/transition-state";
 import {
-  assertPerLanguageStorageUnchanged,
   publishesPerLanguage,
   storesPerLanguage,
 } from "../domains/i18n/per-language-storage";
@@ -59,11 +67,18 @@ import { participatingOwners } from "../domains/public-addresses/participants";
 import { publishRetentionPolicies } from "../domains/retention/published-policies";
 import {
   clearActiveExtensionSchema,
+  getActiveConfiguredPlugins,
+  setActiveConfiguredPlugins,
   setActiveExtensionSchema,
 } from "../domains/schema/extension/active-schema";
 import { getActiveExtensionSchema } from "../domains/schema/extension/build-extension-schema";
 import { compileAndPublishExtensionSchema } from "../domains/schema/extension/publish";
 import { registerExtensionTables } from "../domains/schema/extension/register-tables";
+import {
+  collectionOwner,
+  pluginCollectionSources,
+  pluginEntitySources,
+} from "../domains/schema/migrate/plugin/plugin-collection-sources";
 import { createApplyDesiredSchema } from "../domains/schema/pipeline/apply";
 import { RealClassifier } from "../domains/schema/pipeline/classifier/classifier";
 import { hasRelationSwitches } from "../domains/schema/pipeline/companion-shape-switches";
@@ -105,8 +120,11 @@ import {
   type RecordedAtStart,
 } from "../domains/schema/pipeline/recorded-fields";
 import {
-  isCodeOwned,
+  configTheCodeOwns,
+  configWithRecordedHandOvers,
   mergeRegisteredCollectionsSafely,
+  mergeRegisteredEntities,
+  withoutHandedToBuilder,
 } from "../domains/schema/pipeline/registered-collections";
 import { RegexRenameDetector } from "../domains/schema/pipeline/rename-detector";
 import type {
@@ -143,10 +161,12 @@ import { resolveWebhookRecording } from "../domains/webhooks/resolve-recording-c
 import { setAdminComponentPlugins } from "../domains/widgets/declaration/component-map-store";
 import type { DeferrableEntityKind } from "../domains/widgets/deferred-entities";
 import {
-  buildWorkflowRegistry,
-  publishedWorkflows,
-  publishWorkflows,
-  type RegisteredWorkflow,
+  currentWorkflowJudgement,
+  judgeWorkflowAttachments,
+  publishWorkflowJudgement,
+  workflowFallbackWarning,
+  type ConfiguredComponent,
+  type WorkflowJudgement,
 } from "../domains/workflows/registry";
 import { describeError } from "../errors/index";
 import { NextlyError } from "../errors/nextly-error";
@@ -157,6 +177,7 @@ import {
   singleHookNamespace,
 } from "../hooks/register-single-hooks";
 import type { HookOwner } from "../hooks/types";
+import { keepAITasksOf } from "../plugins/ai-tasks/registry";
 import {
   currentConfiguredExtensions,
   publishConfiguredExtensions,
@@ -170,10 +191,20 @@ import { STORAGE_FORMAT } from "../schemas/storage-format";
 import type { VersionsConfig } from "../schemas/versions/types";
 import { FieldGroupSchemaService } from "../services/field-groups/field-group-schema-service";
 import { refusedConfiguredAddresses } from "../shared/address-rule";
+import { appDatabaseUrl } from "../shared/lib/database-url";
 import { consoleLogger } from "../shared/types";
 import type { SanitizedNextlyConfig } from "../shared/types/config";
 import type { SingleHooks } from "../singles/config/types";
 
+import {
+  movesHeldBack,
+  reloadedEntities,
+  withMovesHeldBack,
+} from "./code-first-moves";
+import {
+  type TypeChangedEntity,
+  typeChangesHeldBack,
+} from "./code-first-type-changes";
 import { planFieldGroupReload } from "./field-group-reload-plan";
 import { clearLiveSnapshots, setLiveSnapshot } from "./schema-snapshot-cache";
 import { bootSeedingFollows } from "./seed-permissions";
@@ -441,6 +472,7 @@ interface CollectionRegistrySurface {
       status?: boolean;
       localized?: boolean;
       source?: string;
+      configPath?: string | null;
     }>
   >;
   updateMigrationStatus(slug: string, status: string): Promise<unknown>;
@@ -471,6 +503,7 @@ interface SingleRegistrySurface {
       tableName?: string;
       fields?: unknown[];
       status?: boolean;
+      localized?: boolean;
       source?: string;
     }>
   >;
@@ -527,7 +560,12 @@ interface ComponentRegistrySurface {
   // See CollectionRegistrySurface.getAllCollections — same orphan-drop guard,
   // for UI-created components (components have no status column). Optional.
   getAllComponents?(): Promise<
-    Array<{ slug?: string; tableName?: string; fields?: unknown[] }>
+    Array<{
+      slug?: string;
+      tableName?: string;
+      fields?: unknown[];
+      localized?: boolean;
+    }>
   >;
 }
 /**
@@ -579,15 +617,32 @@ async function defaultResolver(name: string): Promise<unknown> {
 // post-DDL sync and the metadata-only (no-DDL) HMR path so a change to
 // registry-only metadata (versions/localized/status/labels/description) reaches
 // the registry too, not just schema (DDL) changes.
-function buildCollectionSyncPayload(collections: CollectionDef[]) {
+//
+// Each collection carries its origin, by the rule a start gives it (`collectionOwner`): a
+// slug a plugin contributes is `plugin:<name>`, any other the app's own `code`. Required, so no
+// route sends a plugin's collection as the app's: a record the reload creates keeps the origin it
+// is created with, and a plugin's collection over a record the Schema Builder was handed is the
+// plugin's to write, which only its origin tells (`builderOwnsDeclared`).
+function buildCollectionSyncPayload(
+  collections: CollectionDef[],
+  plugins: SourcedPlugins | undefined
+) {
+  const sources = pluginEntitySources(plugins ?? []);
   // The projection every sync route shares; see `toCodeFirstCollectionConfig`.
   return collections
     .filter((c): c is CollectionDef & { slug: string } => !!c.slug)
-    .map(c => toCodeFirstCollectionConfig(c));
+    .map(c => toCodeFirstCollectionConfig(c, collectionOwner(sources, c.slug)));
 }
 
+/** The plugins a configuration declares, as far as which entities each contributes. */
+type SourcedPlugins = Parameters<typeof pluginCollectionSources>[0];
+
 // Build the code-first registry-sync payload for singles (see above).
-function buildSingleSyncPayload(singles: SingleDef[]) {
+function buildSingleSyncPayload(
+  singles: SingleDef[],
+  plugins: SourcedPlugins | undefined
+) {
+  const sources = pluginEntitySources(plugins ?? []).singles;
   return singles
     .filter((s): s is SingleDef & { slug: string } => !!s.slug)
     .map(s => {
@@ -601,6 +656,8 @@ function buildSingleSyncPayload(singles: SingleDef[]) {
               .join(" "));
       return {
         slug: s.slug,
+        // Its origin, as each collection's payload carries it.
+        source: sources.get(s.slug) ?? ("code" as const),
         label: labelStr,
         fields: s.fields ?? [],
         description: s.description,
@@ -621,7 +678,11 @@ function buildSingleSyncPayload(singles: SingleDef[]) {
 // Normalize code-first components to the registry sync shape. Shared by the DDL
 // path and the metadata-only path so a component's metadata (e.g. a `hidden`
 // field flag, which drives webhook payload stripping) stays in step either way.
-function buildComponentSyncPayload(components: ComponentDef[]) {
+function buildComponentSyncPayload(
+  components: ComponentDef[],
+  plugins: SourcedPlugins | undefined
+) {
+  const sources = pluginEntitySources(plugins ?? []).fieldGroups;
   return components
     .filter((c): c is ComponentDef & { slug: string } => !!c.slug)
     .map(c => {
@@ -635,6 +696,8 @@ function buildComponentSyncPayload(components: ComponentDef[]) {
               .join(" "));
       return {
         slug: c.slug,
+        // Its origin, as each collection's payload carries it.
+        source: sources.get(c.slug) ?? ("code" as const),
         label: labelStr,
         fields: c.fields ?? [],
         description: c.description,
@@ -662,6 +725,7 @@ async function syncCodeFirstMetadataOnly(
     collections?: CollectionDef[];
     singles?: SingleDef[];
     fieldGroups?: ComponentDef[];
+    plugins?: SourcedPlugins;
   },
   logger?: LoggerLike,
   // Whether this is a start's reload, which may leave seeding to the start.
@@ -688,7 +752,10 @@ async function syncCodeFirstMetadataOnly(
     const registry = (await resolve(
       "collectionRegistryService"
     )) as CollectionRegistrySurface;
-    const payload = buildCollectionSyncPayload(newConfig.collections ?? []);
+    const payload = buildCollectionSyncPayload(
+      newConfig.collections ?? [],
+      newConfig.plugins
+    );
     // 🔴 The RESULT decides, not merely the absence of a throw. This sync
     // reports a per-collection failure by resolving a `SyncResult` carrying
     // `errors[]`, exactly as the singles sync below does -- so awaiting it and
@@ -724,7 +791,10 @@ async function syncCodeFirstMetadataOnly(
     const singleReg = (await resolve(
       "singleRegistryService"
     )) as SingleRegistrySurface;
-    const payload = buildSingleSyncPayload(newConfig.singles ?? []);
+    const payload = buildSingleSyncPayload(
+      newConfig.singles ?? [],
+      newConfig.plugins
+    );
     let failedSlugs = new Set<string>();
     if (payload.length > 0) {
       failedSlugs = failedSingleSlugs(
@@ -753,7 +823,10 @@ async function syncCodeFirstMetadataOnly(
     const compReg = (await resolve(
       "fieldGroupRegistryService"
     )) as ComponentRegistrySurface;
-    const payload = buildComponentSyncPayload(newConfig.fieldGroups ?? []);
+    const payload = buildComponentSyncPayload(
+      newConfig.fieldGroups ?? [],
+      newConfig.plugins
+    );
     if (payload.length > 0) {
       const failed = componentSyncErrors(
         await compReg.syncCodeFirstComponents(payload)
@@ -799,7 +872,9 @@ function publishScopeRecording(
     webhooks?: CollectionDef["webhooks"];
   }>,
   pluginSlugs: Set<string>,
-  synced: boolean
+  synced: boolean,
+  /** Whether an entity keeps its prior policy: still present, so never pruned, and given no opt-in. */
+  keepsPrior: (slug: string) => boolean = () => false
 ): void {
   // Provenance comes from the plugin contribution list, not `admin.isPlugin`:
   // a plugin's opt-out must be tagged `plugin` so the prune below never removes
@@ -828,7 +903,7 @@ function publishScopeRecording(
   }
   pruneRemovedCodeFirstRecording(scope, present);
   for (const e of entities) {
-    if (!e.slug) continue;
+    if (!e.slug || keepsPrior(e.slug)) continue;
     const resolved = resolveWebhookRecording(e.webhooks);
     if (resolved.record === true) {
       setWebhookRecording(scope, e.slug, true, sourceOf(e.slug), resolved.emit);
@@ -872,7 +947,13 @@ function republishRecordingPolicies(
     singles?: SingleDef[];
     plugins?: unknown[];
   },
-  scopes: { collections: boolean; singles: boolean }
+  scopes: { collections: boolean; singles: boolean },
+  /**
+   * Entities deferred this reload, as `<kind>:<slug>`: their table and registry row keep the
+   * stored shape, so they keep the recording policy published for it and gain no opt-in or `emit`
+   * the new configuration adds, whose stripping would read fields they do not have yet.
+   */
+  deferred: ReadonlySet<string> = new Set()
 ): void {
   const pluginCollections = collectPluginContributedSlugs(
     newConfig.plugins,
@@ -886,13 +967,15 @@ function republishRecordingPolicies(
     "collection",
     newConfig.collections ?? [],
     pluginCollections,
-    scopes.collections
+    scopes.collections,
+    slug => deferred.has(`collection:${slug}`)
   );
   publishScopeRecording(
     "single",
     newConfig.singles ?? [],
     pluginSingles,
-    scopes.singles
+    scopes.singles,
+    slug => deferred.has(`single:${slug}`)
   );
 }
 
@@ -1125,6 +1208,9 @@ function stageConfigHooks(newConfig: {
       registry.setSuspendedOwners(
         [...candidates].filter(owner => !stillRunning.has(owner))
       );
+      // The same plugins' AI tasks: listed and run only while their plugin
+      // still runs, kept for the plugin being turned on again.
+      keepAITasksOf(new Set(runningNames ?? []));
       // A plugin switched off, or on again, may change which plugins keep
       // public addresses unique: the set is read now, as this reload leaves
       // it, and kept after the reload in the order reloads ran, never
@@ -1500,6 +1586,8 @@ async function ensureLocalizedCompanionsForReload(
           // entity kind; a kind with no history correctly seeds nothing.
           versionScope: versionScopeForEntityKind(kind),
           recordedBefore: recordedBeforeOf(recordedBefore, kind, entity.slug),
+          // A container's overlay column added now is seeded as the default language's text.
+          defaultLocale: transitions?.defaultLocale,
         },
         error => {
           companionRefused = true;
@@ -1666,6 +1754,135 @@ function adoptCommittedEntities(
 }
 
 /**
+ * The reloaded configuration's workflows, put in force together: the judgement made from them
+ * published, and the workflows it lists (`defineConfig({ workflows })`) adopted into the
+ * configuration the services read, so a Schema Builder save after the reload is judged, and its
+ * workflows followed, by the definitions the reload landed rather than the start's.
+ */
+function adoptReloadedWorkflows(
+  judgement: WorkflowJudgement,
+  config: SanitizedNextlyConfig | undefined
+): void {
+  publishWorkflowJudgement(judgement);
+  if (config === undefined || !container.has("config")) return;
+  const live = container.get<NextlyServiceConfig>("config");
+  const next: NextlyServiceConfig = { ...live, workflows: config.workflows };
+  container.register<NextlyServiceConfig>("config", () => next);
+}
+
+/**
+ * Bring review state into line with the workflows a reload landed (`followRegisteredWorkflows`,
+ * the one reconciliation a start, `nextly migrate` and a Builder save run), where the reload
+ * changed them: a workflow it removed detaches its collections' review state, recorded, so
+ * restoring the workflow later starts afresh rather than making an old approval current again; a
+ * stage rename it adds moves the parts left in the old name. The permissions of each entity it
+ * attached or changed are then seeded, and the scheduled releases the workflows cover checked
+ * again, as a start does both. A reload that leaves every workflow,
+ * definition, stage rename and attachment as it was (most reloads) reads and writes nothing here
+ * (`registriesAlike`). The reload has landed by now, so a failure is logged, not thrown: the next
+ * start follows.
+ */
+async function followReloadedWorkflows(
+  previous: WorkflowJudgement,
+  next: WorkflowJudgement
+): Promise<void> {
+  if (!container.has("adapter")) return;
+  try {
+    // Loaded when a reload lands workflows: the sweep reaches the review-state graph, which the
+    // process holds once loaded.
+    const [
+      { followRegisteredWorkflows, registriesAlike },
+      { recheckReleasesInWorkflowScopes },
+    ] = await Promise.all([
+      import("../domains/workflows/follow-registered"),
+      import("../domains/workflows/release-recheck-signal"),
+    ]);
+    if (registriesAlike(previous.registered, next.registered)) return;
+    await followRegisteredWorkflows(
+      container.get<DrizzleAdapter>("adapter"),
+      next.registered.values()
+    );
+    await seedReloadedAttachments(previous, next);
+    // A workflow the reload attached or changed turns the publish gate on, or withdraws approvals,
+    // for documents a scheduled release may already hold: checked again now, as a start checks
+    // them, so such a release stops before its moment rather than failing at it.
+    await recheckReleasesInWorkflowScopes();
+  } catch (error) {
+    consoleLogger.warn(
+      `The reloaded workflows are in force, but their review state was not brought into line with them; the next start does it: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+}
+
+/**
+ * Each collection and Single `next` attaches to a workflow it was not attached to in `previous`, or
+ * to one whose definition changed: those whose step permissions the reload may have added.
+ */
+function reattachedEntities(
+  previous: WorkflowJudgement,
+  next: WorkflowJudgement
+): Array<{ kind: "collection" | "single"; slug: string }> {
+  const keyed = (judgement: WorkflowJudgement) =>
+    new Map(
+      [...judgement.registered.values()].flatMap(entry => [
+        ...entry.collections.map(
+          slug => [`collection:${slug}`, entry.definitionHash] as const
+        ),
+        ...entry.singles.map(
+          slug => [`single:${slug}`, entry.definitionHash] as const
+        ),
+      ])
+    );
+  const before = keyed(previous);
+  return [...keyed(next)]
+    .filter(([key, hash]) => before.get(key) !== hash)
+    .map(([key]) => {
+      const [kind, ...slug] = key.split(":");
+      return {
+        kind: kind === "single" ? "single" : "collection",
+        slug: slug.join(":"),
+      };
+    });
+}
+
+/**
+ * Seeds the permissions of each entity the reload attached or whose workflow it changed
+ * (`reattachedEntities`), now that its judgement is published: a step's permission, a Builder
+ * entity's above all, which no entity sync of this reload seeds, exists as soon as the step asks
+ * for it, so it can be granted. A failure is logged: the next start seeds every entity.
+ */
+async function seedReloadedAttachments(
+  previous: WorkflowJudgement,
+  next: WorkflowJudgement
+): Promise<void> {
+  if (!container.has("permissionSeedService")) return;
+  const seeder = container.get<{
+    seedCollectionPermissions(
+      slug: string
+    ): Promise<Pick<SeedResult, "errors">>;
+    seedSinglePermissions(slug: string): Promise<Pick<SeedResult, "errors">>;
+  }>("permissionSeedService");
+  const notSeeded = (detail: string) =>
+    consoleLogger.warn(
+      `The reloaded workflows are in force, but the permissions their steps check were not all seeded; the next start seeds them: ${detail}`
+    );
+  try {
+    // The seeder counts a permission it could not insert rather than throwing,
+    // so a failed insert shows only in each result's `errors`.
+    const failed: string[] = [];
+    for (const entity of reattachedEntities(previous, next)) {
+      const result = await (entity.kind === "collection"
+        ? seeder.seedCollectionPermissions(entity.slug)
+        : seeder.seedSinglePermissions(entity.slug));
+      if (result.errors > 0) failed.push(`${entity.kind} ${entity.slug}`);
+    }
+    if (failed.length > 0) notSeeded(`failed for ${failed.join(", ")}`);
+  } catch (error) {
+    notSeeded(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
  * One kind's entities after a reload: the loaded list in its order, with each held-back entity
  * replaced by the definition held before, or left out where there was none (an entity the reload
  * added and then held back has no table or row to describe). An entity the save removed is gone,
@@ -1700,8 +1917,12 @@ function terminalPromptDispatcher(): PromptDispatcher {
       loaded ??= import(
         "../domains/schema/pipeline/prompt-dispatcher/clack-terminal"
       ).then(
+        // A reload runs inside the development server: a lossy type change clears its values only
+        // under the consent naming its column, never on a question.
         ({ ClackTerminalPromptDispatcher }) =>
-          new ClackTerminalPromptDispatcher()
+          new ClackTerminalPromptDispatcher(undefined, {
+            asksAboutTypeChanges: false,
+          })
       );
       return (await loaded).dispatch(args);
     },
@@ -1882,6 +2103,27 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
     "../domains/webhooks/event-type-registry"
   );
   const webhookEventTypes = stageWebhookEventTypes();
+  // The plugins' audit kinds and Activity log filters, held the same way: the
+  // log files and finds rows by them only once the reload lands.
+  const [{ stagePluginAuditKinds }, { stagePluginAuditFilters }] =
+    await Promise.all([
+      import("../domains/audit/plugin-audit-kinds"),
+      import("../domains/audit/plugin-audit-filters"),
+    ]);
+  const auditKinds = stagePluginAuditKinds();
+  const auditFilters = stagePluginAuditFilters();
+  // The plugins' Inbox kinds, held the same way: items are recorded and read
+  // by them only once the reload lands.
+  const { stagePluginNoticeKinds } = await import(
+    "../domains/notices/notice-kinds"
+  );
+  const noticeKinds = stagePluginNoticeKinds();
+  // The plugins' emails to the site's owners, held the same way: sent and
+  // listed in Settings by them only once the reload lands.
+  const { stageSuperAdminEmails } = await import(
+    "../plugins/validate-super-admin-emails"
+  );
+  const ownerEmails = stageSuperAdminEmails();
   let loaded = false;
   let landed = false;
   try {
@@ -1891,6 +2133,10 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
           landed = true;
           principalKinds.commit();
           webhookEventTypes.commit();
+          auditKinds.commit();
+          auditFilters.commit();
+          noticeKinds.commit();
+          ownerEmails.commit();
         },
         configLoaded: () => {
           loaded = true;
@@ -1901,6 +2147,10 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
   } finally {
     principalKinds.abandon();
     webhookEventTypes.abandon();
+    auditKinds.abandon();
+    auditFilters.abandon();
+    noticeKinds.abandon();
+    ownerEmails.abandon();
   }
   // A start's reload that read a configuration and did not land left some of
   // it behind its declaration (an apply deferred or failed, a sync that
@@ -1942,7 +2192,7 @@ async function applyReloadHolding(
         singles?: SingleDef[];
         fieldGroups?: ComponentDef[];
         webhookAuditEnabled?: boolean;
-        /** The per-language storage choice, which a reload may not change. */
+        /** The deprecated per-language storage setting: it chooses nothing, so a reload ignores it. */
         perLanguageStorage?: boolean;
         auditRetention?: ResolvedAuditRetentionConfig;
         localization?: { defaultLocale?: string };
@@ -1977,7 +2227,7 @@ async function applyReloadHolding(
    * read, so a definition the reload must refuse refuses it before anything
    * lands, and published only at commit.
    */
-  let stagedWorkflows: ReadonlyMap<string, RegisteredWorkflow> | undefined;
+  let stagedWorkflows: WorkflowJudgement | undefined;
   /**
    * Put the field-type registry and the config's hooks back when a reload does
    * not take effect.
@@ -2036,7 +2286,19 @@ async function applyReloadHolding(
     const previousExtended = currentConfiguredExtensions();
     reloadUndo.push(() => publishConfiguredExtensions(previousExtended));
     clearConfigCache();
-    const result = await loadConfig();
+    // A reload a save starts refuses a missing configuration file, keeping the one it has: a file
+    // deleted or still being renamed is not a configuration that declares nothing. The start's
+    // own reload keeps the default, as a site without one starts today.
+    const result = await loadConfig({
+      missing: opts?.atStart === true ? "defaults" : "refuse",
+      // A running site: a problem in the Builder's definitions is warned of, not refused.
+      builderDefinitions: "warn",
+    });
+    // A load that judged a definition file has said what is wrong in it; where there was none, what
+    // the start held of its stored definitions is still to be said.
+    if (opts?.atStart === true && result.judgedDefinitionFile === true) {
+      dropHeldBuilderWarning();
+    }
     loadedConfig = result.config;
     // Watch exactly what this read: the config and every file it imported. Set
     // before the checks below, which may still refuse the edit; the fix for a
@@ -2046,11 +2308,18 @@ async function applyReloadHolding(
     // Judged against the components this reload defines, which the registry
     // does not hold yet, and the registry's for any other, such as one made
     // in the admin.
-    stagedWorkflows = await buildWorkflowRegistry(
+    // The Builder's own collections and Singles are judged with it, as a start judges them: a
+    // workflow one names that this configuration no longer defines falls back, said here.
+    stagedWorkflows = await judgeReloadedWorkflows(
       result.config,
-      result.configPath ?? null,
-      { components: result.config.fieldGroups ?? [] }
+      result.configPath ?? null
     );
+    const definitionFile =
+      (result.config.db as { uiSchemaFile?: string } | undefined)
+        ?.uiSchemaFile ?? "ui-schema.json";
+    for (const fallback of stagedWorkflows.fallbacks) {
+      consoleLogger.warn(workflowFallbackWarning(fallback, definitionFile));
+    }
     newConfig = (
       result as {
         config?: {
@@ -2065,10 +2334,6 @@ async function applyReloadHolding(
         };
       }
     ).config;
-
-    // The tables the running site reads and writes were laid out for the per-language storage
-    // choice it started with, so a config that changes it is refused until the site restarts.
-    assertPerLanguageStorageUnchanged(newConfig?.perLanguageStorage);
 
     // The reload repopulates the field-type registry through `loadConfig` but
     // never goes back through `registerServices`, so the boot gate does not run
@@ -2175,10 +2440,15 @@ async function applyReloadHolding(
   reloadUndo.push(() => {
     if (declaredPublished) restoreDeclaredEntities(previousDeclared);
   });
+  // Which collections the code closes to super-admin, likewise: published at
+  // commit, so a mark saved under `next dev` holds without a restart, and the
+  // marks in force when the reload started put back when it does not land.
+  const previousClosedMarks = declaredClosedMarks();
+  reloadUndo.push(() => declareClosedToSuperAdmin(previousClosedMarks));
   // The workflows in force when the reload started, put back if it does not
   // land, as the db options are.
-  const previousWorkflows = publishedWorkflows();
-  reloadUndo.push(() => publishWorkflows(previousWorkflows));
+  const previousWorkflows = currentWorkflowJudgement();
+  reloadUndo.push(() => publishWorkflowJudgement(previousWorkflows));
   let committed = false;
   // Where a reload lands only in part: the entities that advanced take their new definitions, and
   // the rest keep theirs (`adoptCommittedEntities`). A reload that lands whole adopts every one in
@@ -2187,7 +2457,7 @@ async function applyReloadHolding(
     if (loadedConfig !== undefined)
       adoptCommittedEntities(loadedConfig, heldBack);
   };
-  const commitReload = (): void => {
+  const commitReload = async (): Promise<void> => {
     if (committed) return;
     committed = true;
     if (loadedConfig !== undefined) adoptCommittedEntities(loadedConfig);
@@ -2215,17 +2485,29 @@ async function applyReloadHolding(
       );
     }
     publishCollectionDbOptions(
-      buildCollectionSyncPayload(newConfig.collections ?? [])
+      buildCollectionSyncPayload(newConfig.collections ?? [], newConfig.plugins)
     );
     previousDeclared = publishDeclaredEntities(newConfig);
     declaredPublished = true;
+    declareClosedToSuperAdmin(
+      (newConfig.collections ?? []) as ReadonlyArray<{
+        slug: string;
+        closedToSuperAdmin?: boolean;
+      }>
+    );
     // Published here rather than when the file is read. A reload that is later
     // refused still parsed a valid config, and publishing early would leave a
     // policy the process explicitly rejected in force — deleting on windows
     // nothing accepted. The runners read the published value at run time, so
     // committing it here is what makes a saved change take effect.
     publishRetentionPolicies(newConfig);
-    if (stagedWorkflows !== undefined) publishWorkflows(stagedWorkflows);
+    if (stagedWorkflows !== undefined) {
+      adoptReloadedWorkflows(stagedWorkflows, loadedConfig);
+      // Review state follows the workflows the reload landed, as a start's and a Builder save's
+      // does: a workflow the reload removed ends its review cycles, so restoring it later revives
+      // no approval (`followReloadedWorkflows`).
+      await followReloadedWorkflows(previousWorkflows, stagedWorkflows);
+    }
   };
 
   // databaseAdapter doubles as our DI-readiness probe. We don't need any
@@ -2268,6 +2550,30 @@ async function applyReloadHolding(
   // reload changes anything: a collection, Single or field group added while `next dev` runs is a
   // new address like one added before a start. A refused reload keeps the previous configuration.
   // `AdapterLike` is a narrow view of the registered adapter, which is a `DrizzleAdapter` at runtime.
+  // The registry's collections, read once for the whole reload: whether a collection was handed to
+  // the Schema Builder is answered from these rows alone, by the checks below, the desired schema's
+  // filter and the merge, and the passes that read the configuration's entities themselves. Two
+  // reads could disagree, and a read that failed for one would leave a handed-over collection
+  // ignored by some of them and not others. A registry that cannot be resolved or read rejects it,
+  // which leaves every entry in and which the merge below reports as before.
+  const registeredCollections = Promise.resolve()
+    .then(() => resolve("collectionRegistryService"))
+    .then(resolved => {
+      const registry = resolved as CollectionRegistrySurface | undefined;
+      return typeof registry?.getAllCollections === "function"
+        ? registry.getAllCollections()
+        : [];
+    });
+  // The configuration as code still owns it: a collection a demote handed to the Schema Builder
+  // left out (`configTheCodeOwns`). For the checks of new addresses and sibling fields below, and
+  // for the passes that read the configuration's entities themselves (the translations tables
+  // and the fields leaving translation): a handed-over entry refuses nothing, and its `localized`
+  // setting provisions, restores or moves nothing the Builder's collection keeps.
+  const ownedConfig = configTheCodeOwns(
+    newConfig,
+    await registeredCollections.catch(() => [])
+  );
+
   const liveAdapter = adapter as unknown as DrizzleAdapter;
   let refusedAddresses: Awaited<ReturnType<typeof refusedConfiguredAddresses>>;
   // The reloaded configuration's new pairs of sibling fields, judged as a start judges them.
@@ -2275,12 +2581,14 @@ async function applyReloadHolding(
     ReturnType<typeof refusedConfiguredSiblingFields>
   >;
   try {
+    const registered = await loadBuilderEntities(liveAdapter);
+    // A collection a demote handed to the Schema Builder is judged by its record alone: its code
+    // entry, which this reload's apply ignores, refuses nothing (`ownedConfig`).
     const reloaded = {
-      collections: (newConfig.collections ?? []).filter(hasSlug),
+      collections: (ownedConfig.collections ?? []).filter(hasSlug),
       singles: (newConfig.singles ?? []).filter(hasSlug),
       fieldGroups: (newConfig.fieldGroups ?? []).filter(hasSlug),
     };
-    const registered = await loadBuilderEntities(liveAdapter);
     refusedAddresses = await refusedConfiguredAddresses(
       reloaded,
       registered,
@@ -2341,7 +2649,10 @@ async function applyReloadHolding(
   // same undo when the reload does not land: a refused reload keeps the
   // previous config, and its tables are what the database still has.
   const previousExtensionSchema = getActiveExtensionSchema(dialect);
+  // The plugins the previous configuration lists, published with its schema, put back with it.
+  const previousConfiguredPlugins = getActiveConfiguredPlugins();
   reloadUndo.push(() => {
+    setActiveConfiguredPlugins(previousConfiguredPlugins);
     if (previousExtensionSchema) {
       setActiveExtensionSchema(dialect, previousExtensionSchema);
     } else {
@@ -2369,7 +2680,12 @@ async function applyReloadHolding(
           }),
       dialect,
       plugins: newConfig.plugins ?? [],
-      config: newConfig,
+      // A collection handed to the Schema Builder as its record has it, from the rows this reload
+      // judges everything else by: a hook on its table is judged by the columns the table keeps.
+      config: configWithRecordedHandOvers(
+        newConfig,
+        await registeredCollections.catch(() => [])
+      ),
       // The connected server's limits: a reload that declares a check the
       // server will not enforce is refused here, before the push that would
       // apply it.
@@ -2416,7 +2732,16 @@ async function applyReloadHolding(
     localized?: boolean;
     indexes?: DesiredCollection["indexes"];
   }> = [];
-  for (const c of newConfig.collections ?? []) {
+  // A collection a demote handed to the Schema Builder, while its entry is still in the
+  // configuration, is built from the Builder's registry row (merged in below), not from that entry.
+  // A registry that cannot be read leaves every entry in: the merge below reports it and falls back
+  // to the configuration alone, as before.
+  const configuredCollections = withoutHandedToBuilder(
+    newConfig.collections ?? [],
+    await registeredCollections.catch(() => []),
+    pluginCollectionSources(newConfig.plugins ?? [])
+  );
+  for (const c of configuredCollections) {
     if (!c.slug) continue;
     targets.push({
       slug: c.slug,
@@ -2525,7 +2850,7 @@ async function applyReloadHolding(
     componentTargets.every(t => unchangedSinceLastStart("fieldGroup", t.slug))
   ) {
     republishRecordingPolicies(newConfig, { collections: true, singles: true });
-    commitReload();
+    await commitReload();
     return;
   }
 
@@ -2553,7 +2878,7 @@ async function applyReloadHolding(
     // Nothing was managed, so there is no schema change to wait for and the new
     // config IS the live one -- this is a landing, and its hooks belong in
     // place.
-    commitReload();
+    await commitReload();
     return;
   }
 
@@ -2617,7 +2942,7 @@ async function applyReloadHolding(
     identifierCase = await readIdentifierCaseRules(adapter);
     leaving = await prepareFieldsLeavingOnReload(
       adapter as unknown as DrizzleAdapter,
-      newConfig,
+      ownedConfig,
       fieldGroupTables,
       message => logger?.error(message)
     );
@@ -2684,6 +3009,13 @@ async function applyReloadHolding(
     [...skippedComponentSlugs].map(slug => `fieldGroup:${slug}`)
   );
 
+  // Each entity whose diff the reload applies, as `<kind>:<slug>`, and those whose diff changes a
+  // column's type, which are judged once every entity carries its recorded fields
+  // (`typeChangesHeldBack`, below).
+  const startedAsChange = hasChanges;
+  const changedEntities = new Set<string>();
+  const typeChanged: TypeChangedEntity[] = [];
+
   const desiredCollections: Record<string, DesiredCollection> = {};
   for (const target of targets) {
     // Always register the entry so drizzle-kit's schema stays complete.
@@ -2736,6 +3068,13 @@ async function applyReloadHolding(
         continue;
       }
       hasChanges = true;
+      changedEntities.add(`collection:${target.slug}`);
+      typeChanged.push({
+        kind: "collection",
+        slug: target.slug,
+        table: desiredTable,
+        operations,
+      });
       desiredCollections[target.slug] = entry;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -2795,6 +3134,13 @@ async function applyReloadHolding(
         continue;
       }
       hasChanges = true;
+      changedEntities.add(`single:${target.slug}`);
+      typeChanged.push({
+        kind: "single",
+        slug: target.slug,
+        table: desiredTable,
+        operations,
+      });
       desiredSingles[target.slug] = entry;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -2860,6 +3206,13 @@ async function applyReloadHolding(
         continue;
       }
       hasChanges = true;
+      changedEntities.add(`fieldGroup:${target.slug}`);
+      typeChanged.push({
+        kind: "fieldGroup",
+        slug: target.slug,
+        table: desiredTable,
+        operations,
+      });
       desiredComponents[target.slug] = entry;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -2880,6 +3233,113 @@ async function applyReloadHolding(
     resolve,
     adapter,
   });
+
+  // Each field type change, judged now that every code-first entity carries its recorded fields,
+  // by the judge db:sync asks (`typeChangesHeldBack`). An entity whose change is blocked, would
+  // clear a value no consent naming its column covers, or has no conversion Nextly runs is held
+  // back whole, as a change needing review is: deferred, so its translations table's work waits
+  // too, and left out of the apply, so nothing of it changes while every other entity's change
+  // still applies. A judgement that cannot read the rows (a lost connection) applies nothing this
+  // cycle, as an introspection that fails does.
+  let heldBack: Awaited<ReturnType<typeof typeChangesHeldBack>>;
+  try {
+    heldBack = await typeChangesHeldBack({
+      db,
+      dialect,
+      live: liveSnapshot,
+      schema: {
+        collections: desiredCollections,
+        singles: desiredSingles,
+        components: desiredComponents,
+      },
+      entities: typeChanged,
+      env: process.env,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    logger?.error(
+      `[Nextly HMR] Could not judge the type changes against the stored values: ${msg}. ` +
+        `No code-first schema changes were applied this cycle.`
+    );
+    undoOptimisticReloadWork();
+    return;
+  }
+  // A field that looks moved into or out of a group is held back too, whatever the consent: the
+  // push would delete its values or leave them where nothing reads them, and only migrate:create
+  // asks whether it is a move (`movesHeldBack`). Its reasons join any the entity's type change has.
+  heldBack = withMovesHeldBack(
+    heldBack,
+    movesHeldBack([
+      ...reloadedEntities("collection", desiredCollections),
+      ...reloadedEntities("single", desiredSingles),
+      ...reloadedEntities("fieldGroup", desiredComponents),
+    ])
+  );
+  for (const { kind, slug, reasons } of heldBack) {
+    logger?.warn(
+      `[Nextly HMR] Code-first change for ${KIND_NOUN[kind]}'${slug}' was not applied: ${reasons.join(" ")}`
+    );
+    deferredSchemaChange = true;
+    deferredEntities.add(`${kind}:${slug}`);
+  }
+  const heldWhole = new Set(
+    heldBack.map(({ kind, slug }) => `${kind}:${slug}`)
+  );
+  // A development start synced the registry from the configuration before this reload, so a held
+  // entity's row already records its new fields: written back to the fields the start found, so
+  // the next start or reload judges the same change again over the same values.
+  if (heldWhole.size > 0 && held.atStart !== undefined) {
+    // Fail closed: a row not written back would record the new fields, and the next start would
+    // then find no change to judge. The reload applies nothing, and keeps what the start found for
+    // the next reload to judge from.
+    const unrestored = await restoreHeldRows(
+      heldWhole,
+      held.atStart,
+      newConfig,
+      resolve
+    );
+    if (unrestored.length > 0) {
+      logger?.error(
+        `[Nextly HMR] Could not keep the registry row of ${unrestored.join(", ")} as the start found it, ` +
+          `so its held type change could not be judged again: no code-first schema changes were ` +
+          `applied this cycle. Until the row is written back (a later reload in this process ` +
+          `retries it), revert the field's type in the configuration before the next start.`
+      );
+      holdRecordedAtStart(held.atStart);
+      undoOptimisticReloadWork();
+      return;
+    }
+  }
+  // Held whole: left out of the apply, which then never names its tables, so nothing of it changes
+  // (the drop guard keeps a table outside the desired schema as it is), and out of the registry
+  // syncs after it, so its row keeps recording it as it was and the next reload judges the same
+  // change again.
+  const leaveOutHeld = () => {
+    for (const key of heldWhole) {
+      const [kind, slug] = key.split(":") as [
+        TypeChangedEntity["kind"],
+        string,
+      ];
+      delete (
+        kind === "collection"
+          ? desiredCollections
+          : kind === "single"
+            ? desiredSingles
+            : desiredComponents
+      )[slug];
+    }
+  };
+  const notHeld =
+    (kind: TypeChangedEntity["kind"]) =>
+    (entity: { slug?: unknown }): boolean =>
+      !heldWhole.has(`${kind}:${String(entity.slug)}`);
+  leaveOutHeld();
+  // The reload has a change to apply only where an entity it does not hold back has one.
+  if (heldBack.length > 0) {
+    hasChanges =
+      startedAsChange ||
+      [...changedEntities].some(key => !deferredEntities.has(key));
+  }
 
   // A type switched off or on for a plugin's scope since its runtime tables
   // were built: in the configuration or made in the Schema Builder, whose
@@ -2917,7 +3377,7 @@ async function applyReloadHolding(
     // excluded from it, so `hasChanges` stays false and this is the only pass that repairs it.
     const noDdlProvisioning = await ensureLocalizedCompanionsForReload(
       adapter,
-      newConfig,
+      ownedConfig,
       fieldGroupTables,
       deferredEntities
     );
@@ -3020,7 +3480,7 @@ async function applyReloadHolding(
         failedSingles: synced.failedSingles,
       };
       if (reloadAdvancedEverything(dimensions)) {
-        commitReload();
+        await commitReload();
       } else {
         // The handlers wait for a reload that lands whole, but the entities whose rows this sync
         // wrote have advanced all the same, and a later reload of the definitions must find them
@@ -3061,7 +3521,8 @@ async function applyReloadHolding(
   // owns both the merge and the policy for an unreadable registry, so this
   // path and `db:sync` cannot drift apart again.
   //
-  // A collection or Single removed from code is not preserved. Its row's
+  // A collection or Single removed from code, a departed plugin's Single among them, is not
+  // preserved. Its row's
   // stored fields would become desired schema, so this apply would create its
   // dropped tables again or alter kept ones to match the row, and a table that
   // had drifted from its row would hold up the whole apply on a confirmation.
@@ -3073,17 +3534,12 @@ async function applyReloadHolding(
     desiredCollections,
     await mergeRegisteredCollectionsSafely(
       desiredCollections,
-      async () => {
-        const collectionRegistry = (await resolve(
-          "collectionRegistryService"
-        )) as CollectionRegistrySurface;
-        return typeof collectionRegistry?.getAllCollections === "function"
-          ? withoutRemovedFromCode(
-              await collectionRegistry.getAllCollections(),
-              declaredCollections
-            )
-          : [];
-      },
+      async () =>
+        withoutRemovedFromCode(
+          "collection",
+          await registeredCollections,
+          declaredCollections
+        ),
       logger
         ? { warn: (m: string) => logger.warn(`[Nextly HMR] ${m}`) }
         : undefined
@@ -3099,24 +3555,18 @@ async function applyReloadHolding(
       // Removed from code: left out, for the reason given above the
       // collections merge.
       const dbSingles = withoutRemovedFromCode(
+        "single",
         await singleRegistry.getAllSingles(),
         declaredSingles
       );
-      for (const s of dbSingles) {
-        if (!s?.slug || !s?.tableName) continue;
-        if (desiredSingles[s.slug]) continue; // code config wins
-        desiredSingles[s.slug] = {
-          slug: s.slug,
-          tableName: s.tableName,
-          fields: (s.fields ?? []) as DesiredSingle["fields"],
-          status: s.status === true,
-          // Read from the row, not inferred from the row's presence. A plugin's single whose
-          // plugin left the config keeps its row, so it reaches this loop while still owned by
-          // code; calling it the Builder's would widen its columns on the apply that follows,
-          // for a removal nobody requested.
-          builderOwned: !isCodeOwned(s),
-        };
-      }
+      // The merge the collections and `db:sync` use.
+      Object.assign(
+        desiredSingles,
+        mergeRegisteredEntities(desiredSingles, dbSingles, (row, base) => ({
+          ...base,
+          status: row.status === true,
+        }))
+      );
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -3133,18 +3583,14 @@ async function applyReloadHolding(
       "fieldGroupRegistryService"
     )) as ComponentRegistrySurface;
     if (typeof componentRegistry?.getAllComponents === "function") {
-      const dbComponents = await componentRegistry.getAllComponents();
-      for (const c of dbComponents) {
-        if (!c?.slug || !c?.tableName) continue;
-        if (desiredComponents[c.slug]) continue; // code config wins
-        desiredComponents[c.slug] = {
-          slug: c.slug,
-          tableName: c.tableName,
-          fields: (c.fields ?? []) as DesiredFieldGroup["fields"],
-          // Read from the row, for the same reason as the singles loop above.
-          builderOwned: !isCodeOwned(c),
-        };
-      }
+      Object.assign(
+        desiredComponents,
+        mergeRegisteredEntities(
+          desiredComponents,
+          await componentRegistry.getAllComponents(),
+          (_row, base) => base
+        )
+      );
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -3160,8 +3606,12 @@ async function applyReloadHolding(
   // classification only), so it's self-contained.
   const databaseName =
     dialect === "mysql"
-      ? extractDatabaseNameFromUrl(process.env.DATABASE_URL)
+      ? extractDatabaseNameFromUrl(appDatabaseUrl(process.env)?.url)
       : undefined;
+
+  // The registry merges above add back every declared entity the desired schema lacks, from its
+  // row: a held one is left out again.
+  leaveOutHeld();
 
   const desired: DesiredSchema = {
     collections: desiredCollections,
@@ -3193,6 +3643,8 @@ async function applyReloadHolding(
         // F10 PR 3: HMR applies print a terminal box + write the
         // NDJSON line. Same singleton across HMR cycles.
         notifier: getProductionNotifier(),
+        // The adapter `db` belongs to: a SQLite push runs in its transaction.
+        adapter: liveAdapter,
       });
       return pipeline.apply({
         desired: desiredArg,
@@ -3224,7 +3676,7 @@ async function applyReloadHolding(
     () =>
       ensureLocalizedCompanionsForReload(
         adapter,
-        newConfig,
+        ownedConfig,
         fieldGroupTables,
         deferredEntities,
         "beforeApply"
@@ -3281,7 +3733,7 @@ async function applyReloadHolding(
     // its main table, which a brand-new entity does not have before it.
     const postApply = await ensureLocalizedCompanionsForReload(
       adapter,
-      newConfig,
+      ownedConfig,
       fieldGroupTables,
       deferredEntities
     );
@@ -3303,7 +3755,7 @@ async function applyReloadHolding(
         adapter: adapter as unknown as DrizzleAdapter,
         entries: leaving.entries,
         deferred: deferredEntities,
-        config: newConfig,
+        config: ownedConfig,
         blockedBy: postApply.restoreFailed,
         // The live snapshot the pipeline reuses predates the first apply, so it is dropped first.
         push: () => {
@@ -3354,7 +3806,8 @@ async function applyReloadHolding(
         "collectionRegistryService"
       )) as CollectionRegistrySurface;
       const codeFirstConfigs = buildCollectionSyncPayload(
-        newConfig.collections ?? []
+        (newConfig.collections ?? []).filter(notHeld("collection")),
+        newConfig.plugins
       );
       const collectionSync = await registry.syncCodeFirstCollections(
         codeFirstConfigs,
@@ -3429,7 +3882,8 @@ async function applyReloadHolding(
         "singleRegistryService"
       )) as SingleRegistrySurface;
       const codeFirstSingleConfigs = buildSingleSyncPayload(
-        newConfig.singles ?? []
+        (newConfig.singles ?? []).filter(notHeld("single")),
+        newConfig.plugins
       );
       let failedSlugs = new Set<string>();
       if (codeFirstSingleConfigs.length > 0) {
@@ -3468,7 +3922,13 @@ async function applyReloadHolding(
       // the new config; a single whose sync failed keeps its prior snapshot so
       // its new fields never pair with stale serialized metadata.
       singleReg.setCodeFirstSingles?.(newConfig.singles ?? [], {
-        keepPriorFor: failedSlugs,
+        // A held single keeps its prior snapshot too: its table and row keep the stored shape.
+        keepPriorFor: new Set([
+          ...failedSlugs,
+          ...(newConfig.singles ?? [])
+            .filter(single => !notHeld("single")(single))
+            .map(single => String(single.slug)),
+        ]),
       });
     } catch {
       // Non-fatal: same reasoning as collection metadata sync above, and the
@@ -3496,9 +3956,10 @@ async function applyReloadHolding(
       // that description and fail every read and write for it. The metadata and
       // the storage it describes move together or not at all.
       const codeFirstComponentConfigs = buildComponentSyncPayload(
-        (newConfig.fieldGroups ?? []).filter(
-          group => !skippedComponentSlugs.has(group.slug ?? "")
-        )
+        (newConfig.fieldGroups ?? [])
+          .filter(notHeld("fieldGroup"))
+          .filter(group => !skippedComponentSlugs.has(group.slug ?? "")),
+        newConfig.plugins
       );
       if (codeFirstComponentConfigs.length > 0) {
         // A group the sync reports rather than writes leaves the registry behind the DDL the
@@ -3524,10 +3985,14 @@ async function applyReloadHolding(
     // (webhookFieldTree / expandComponentFields), so a failed component sync
     // holds both scopes' new decisions back; but a singles-only sync failure no
     // longer blocks the committed collections' decisions (and vice versa).
-    republishRecordingPolicies(newConfig, {
-      collections: collectionSynced && componentSynced,
-      singles: singleSynced && componentSynced,
-    });
+    republishRecordingPolicies(
+      newConfig,
+      {
+        collections: collectionSynced && componentSynced,
+        singles: singleSynced && componentSynced,
+      },
+      deferredEntities
+    );
 
     // Pre-compute fresh Drizzle table objects for all affected collections,
     // singles, and components. Synchronous (schema generation, no DB I/O).
@@ -3742,7 +4207,7 @@ async function applyReloadHolding(
       failedSingles: failedSingleMetadata,
     };
     if (reloadAdvancedEverything(dimensions)) {
-      commitReload();
+      await commitReload();
     } else {
       // Withheld handlers do not hold the definitions back with them: an entity whose table and
       // registry row both moved is described by its new definition from here on, and one held
@@ -3866,6 +4331,103 @@ async function recordRegistryHistory(args: {
   return atStart;
 }
 
+/**
+ * Writes each held entity's registry row back to the fields a development start found in it
+ * (`held.atStart`), through the same code-first syncs, so the row keeps describing its table until
+ * the held change lands. Returns each held entity, as `<kind> '<slug>'`, whose row a sync did not
+ * write (or every one, where a sync threw): the caller refuses the reload over any.
+ */
+async function restoreHeldRows(
+  heldWhole: ReadonlySet<string>,
+  atStart: RecordedAtStart,
+  newConfig: {
+    collections?: CollectionDef[];
+    singles?: SingleDef[];
+    fieldGroups?: ComponentDef[];
+    plugins?: SourcedPlugins;
+  },
+  resolve: ServiceResolver
+): Promise<string[]> {
+  const startFields = (
+    rows: readonly { slug?: unknown; fields?: unknown }[],
+    slug: string | undefined
+  ) => rows.find(row => row.slug === slug)?.fields;
+  const restored = <T extends { slug?: string; fields?: unknown }>(
+    kind: string,
+    defs: readonly T[] | undefined,
+    rows: readonly { slug?: unknown; fields?: unknown }[]
+  ): T[] =>
+    (defs ?? []).flatMap(def => {
+      const fields = startFields(rows, def.slug);
+      return heldWhole.has(`${kind}:${def.slug}`) && Array.isArray(fields)
+        ? [{ ...def, fields }]
+        : [];
+    });
+  const named = (kind: string, slug: string) =>
+    `${kind === "fieldGroup" ? "component" : kind} '${slug}'`;
+  try {
+    const failed: string[] = [];
+    const collections = restored(
+      "collection",
+      newConfig.collections,
+      atStart.collections
+    );
+    if (collections.length > 0) {
+      const result = await (
+        (await resolve(
+          "collectionRegistryService"
+        )) as CollectionRegistrySurface
+      ).syncCodeFirstCollections(
+        buildCollectionSyncPayload(collections, newConfig.plugins),
+        { seedPermissions: false }
+      );
+      failed.push(
+        ...unwrittenSlugs(result).map(slug => named("collection", slug))
+      );
+    }
+    const singles = restored("single", newConfig.singles, atStart.singles);
+    if (singles.length > 0) {
+      const result = await (
+        (await resolve("singleRegistryService")) as SingleRegistrySurface
+      ).syncCodeFirstSingles(
+        buildSingleSyncPayload(singles, newConfig.plugins),
+        {
+          seedPermissions: false,
+        }
+      );
+      failed.push(...unwrittenSlugs(result).map(slug => named("single", slug)));
+    }
+    const groups = restored(
+      "fieldGroup",
+      newConfig.fieldGroups,
+      atStart.components
+    );
+    if (groups.length > 0) {
+      const result = await (
+        (await resolve("fieldGroupRegistryService")) as ComponentRegistrySurface
+      ).syncCodeFirstComponents(
+        buildComponentSyncPayload(groups, newConfig.plugins)
+      );
+      failed.push(
+        ...unwrittenSlugs(result).map(slug => named("fieldGroup", slug))
+      );
+    }
+    return failed;
+  } catch {
+    return [...heldWhole].map(key => {
+      const [kind, slug] = key.split(":") as [string, string];
+      return named(kind, slug);
+    });
+  }
+}
+
+/** How a reload's notice names each kind of entity before its slug. */
+const KIND_NOUN = {
+  collection: "",
+  single: "single ",
+  fieldGroup: "component ",
+} as const;
+
 // Decides whether a collection's ops can be auto-applied from code-first.
 //
 // Most destructive ops now flow into the pipeline's Classifier +
@@ -3875,8 +4437,6 @@ async function recordRegistryHistory(args: {
 // resolution UX:
 //
 //   - drop_table: no destructive-confirm event exists for tables yet.
-//   - change_column_type: only emits a warning, no resolution. A relation
-//     switched from one related entry to many is not held: it keeps every value.
 //   - change_column_nullable (NOT NULL adds on existing rows): pipeline
 //     classifier emits add_not_null_with_nulls + asks the user, BUT
 //     only when there are actually NULL rows. Tables with no NULLs flow
@@ -3884,8 +4444,12 @@ async function recordRegistryHistory(args: {
 //     correctly. This gate is therefore a no-op for the NOT NULL case
 //     today; kept here only as a future-proof slot.
 //
-// Pure-drop, mixed drop+add, type widenings, and additive changes all
-// pass through to the pipeline.
+// Pure-drop, mixed drop+add, type changes and additive changes all pass
+// through to the pipeline. A type change is judged there by the values its
+// column holds, as `db:sync` judges it (`typeChangeJudge`): a safe one is
+// applied, a lossy one is refused unless the data-loss consent names the
+// column (NEXTLY_ACCEPT_DATA_LOSS, as nobody is asked at a reload), and a
+// blocked one is refused naming why, each before any statement runs.
 function classifyForCodeFirst(
   operations: Operation[],
   _dialect: SupportedDialect
@@ -3896,15 +4460,6 @@ function classifyForCodeFirst(
   for (const op of operations) {
     if (op.type === "drop_table") {
       reasons.push(`drops table '${op.tableName}'`);
-    } else if (
-      op.type === "change_column_type" &&
-      op.conversion !== "referenceList"
-    ) {
-      // A relation switched from one related entry to many keeps every value, each id as a
-      // one-item list, so it is not held back for review as a plain retype is.
-      reasons.push(
-        `changes column '${op.columnName}' type from '${op.fromType}' to '${op.toType}'`
-      );
     } else if (op.type === "change_column_nullable" && !op.toNullable) {
       reasons.push(
         `adds NOT NULL to column '${op.columnName}' (would fail on existing rows without a default)`
@@ -3916,4 +4471,30 @@ function classifyForCodeFirst(
     return { safe: false, reason: reasons.join("; ") };
   }
   return { safe: true };
+}
+
+/**
+ * The reloaded configuration's workflows judged with the Schema Builder's collections and Singles
+ * as the registry holds them (`judgeWorkflowsWithBuilderRows`), as a start judges them. Where the
+ * services are not registered yet, the code alone, as before.
+ */
+async function judgeReloadedWorkflows(
+  config: Parameters<typeof judgeWorkflowAttachments>[0] & {
+    fieldGroups?: readonly ConfiguredComponent[];
+  },
+  configPath: string | null
+): Promise<WorkflowJudgement> {
+  // Judged against the components this reload defines, which the registry does not hold yet,
+  // and the registry's for any other, such as one made in the admin.
+  const source = { components: config.fieldGroups ?? [] };
+  const { container } = await import("../di/container");
+  if (!container.has("adapter")) {
+    return judgeWorkflowAttachments(config, configPath, source);
+  }
+  return judgeWorkflowsWithBuilderRows(
+    container.get<DrizzleAdapter>("adapter"),
+    config,
+    configPath,
+    source
+  );
 }

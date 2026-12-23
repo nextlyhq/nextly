@@ -20,6 +20,7 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { sql } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { createMysqlUser } from "../../../../__tests__/helpers/mysql-user";
 import { installRegistryResolver } from "../../../../cli/utils/registry-resolver";
 import { getMigrationLockDdl } from "../../../field-groups/migration/session";
 import { withSchemaLock } from "../schema-lock";
@@ -293,51 +294,49 @@ describe.each(SERVERS)(
       watcher: DrizzleAdapter;
       remove: () => Promise<void>;
     }> {
+      if (dialect === "mysql") {
+        const database = new URL(world.url).pathname.replace(/^\//, "");
+        // The helper removes a user it made only in part, so a failed setup leaves none behind.
+        const url = await createMysqlUser(
+          statement => adapter.executeQuery(statement),
+          world.url,
+          {
+            name: WATCHER,
+            password: "watcher",
+            grants: ["PROCESS ON *.*", `ALL ON \`${database}\`.*`],
+          }
+        );
+        return {
+          watcher: createMySqlAdapter({ url }) as unknown as DrizzleAdapter,
+          remove: async () => {
+            await adapter.executeQuery(`DROP USER '${WATCHER}'@'%'`);
+          },
+        };
+      }
       const url = new URL(world.url);
       const remove = async () => {
-        if (dialect === "postgresql") {
-          await adapter.executeQuery(`DROP OWNED BY ${WATCHER}`);
-          await adapter.executeQuery(`DROP ROLE ${WATCHER}`);
-        } else {
-          await adapter.executeQuery(`DROP USER '${WATCHER}'@'%'`);
-        }
+        await adapter.executeQuery(`DROP OWNED BY ${WATCHER}`);
+        await adapter.executeQuery(`DROP ROLE ${WATCHER}`);
       };
       try {
-        if (dialect === "postgresql") {
-          await adapter.executeQuery(
-            `CREATE ROLE ${WATCHER} LOGIN PASSWORD 'watcher'`
-          );
-          await adapter.executeQuery(`GRANT pg_read_all_stats TO ${WATCHER}`);
-          await adapter.executeQuery(
-            `GRANT ALL ON SCHEMA public TO ${WATCHER}`
-          );
-          await adapter.executeQuery(
-            `GRANT ALL ON ALL TABLES IN SCHEMA public TO ${WATCHER}`
-          );
-        } else {
-          const database = url.pathname.replace(/^\//, "");
-          await adapter.executeQuery(
-            `CREATE USER '${WATCHER}'@'%' IDENTIFIED BY 'watcher'`
-          );
-          await adapter.executeQuery(
-            `GRANT PROCESS ON *.* TO '${WATCHER}'@'%'`
-          );
-          await adapter.executeQuery(
-            `GRANT ALL ON \`${database}\`.* TO '${WATCHER}'@'%'`
-          );
-        }
+        await adapter.executeQuery(
+          `CREATE ROLE ${WATCHER} LOGIN PASSWORD 'watcher'`
+        );
+        await adapter.executeQuery(`GRANT pg_read_all_stats TO ${WATCHER}`);
+        await adapter.executeQuery(`GRANT ALL ON SCHEMA public TO ${WATCHER}`);
+        await adapter.executeQuery(
+          `GRANT ALL ON ALL TABLES IN SCHEMA public TO ${WATCHER}`
+        );
       } catch (error) {
-        // A user made only in part is still removed, so a failed setup leaves none behind.
+        // A role made only in part is still removed, so a failed setup leaves none behind.
         await remove().catch(() => {});
         throw error;
       }
       url.username = WATCHER;
       url.password = "watcher";
-      const watcher = (dialect === "postgresql"
-        ? createPostgresAdapter({ url: url.toString() })
-        : createMySqlAdapter({
-            url: url.toString(),
-          })) as unknown as DrizzleAdapter;
+      const watcher = createPostgresAdapter({
+        url: url.toString(),
+      }) as unknown as DrizzleAdapter;
       return { watcher, remove };
     }
 

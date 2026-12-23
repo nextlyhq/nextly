@@ -137,6 +137,54 @@ describe("validateBlocksValue", () => {
       expect(issues[0]?.message).toContain("acme/pricing");
     });
 
+    it("says how to admit placed components where the field refuses one", () => {
+      const placed = page([
+        {
+          ...node(
+            "nextly/component-instance",
+            "11111111-1111-4111-8111-111111111111"
+          ),
+          props: { componentId: "c1" },
+        },
+      ]);
+      const issues = validateBlocksValue(
+        placed,
+        "layout",
+        "Layout",
+        { allow: ["core/*"] },
+        blocks
+      );
+      expect(issues.map(issue => issue.code)).toEqual([
+        "DISALLOWED_BLOCK_TYPE",
+      ]);
+      expect(issues[0]?.message).toBe(
+        'Layout does not accept placed components. Accepted: core/*. To accept them, add "nextly/component-instance" to the field\'s blocks.allow.'
+      );
+    });
+
+    it("names placed components beside the other blocks it refuses", () => {
+      const mixed = page([
+        node("acme/pricing", "11111111-1111-4111-8111-111111111111"),
+        {
+          ...node(
+            "nextly/component-instance",
+            "22222222-2222-4222-8222-222222222222"
+          ),
+          props: { componentId: "c1" },
+        },
+      ]);
+      const issues = validateBlocksValue(
+        mixed,
+        "layout",
+        "Layout",
+        { allow: ["core/*"] },
+        blocks
+      );
+      expect(issues[0]?.message).toBe(
+        'Layout does not accept acme/pricing or placed components. Accepted: core/*. To accept placed components, add "nextly/component-instance" to the field\'s blocks.allow.'
+      );
+    });
+
     it("matches a namespace through a trailing star", () => {
       expect(
         validateBlocksValue(

@@ -9,6 +9,7 @@
 
 import type {
   ActivityFilter,
+  AddressSearch,
   DeliveryActivityFilter,
   QueuedEmailActivityFilter,
 } from "../../domains/email/delivery-activity";
@@ -23,7 +24,10 @@ import type {
   OwnerChange as Change,
   OwnerChangeChoice as ChangeChoice,
 } from "../../domains/email/template-merge";
-import type { EmailAttachmentInput } from "../../domains/email/types";
+import type {
+  EmailAttachmentInput,
+  EmailSendAttachmentInput,
+} from "../../domains/email/types";
 import type {
   TemplateFormat,
   WrittenDocument,
@@ -37,7 +41,7 @@ import type {
 
 import type { DirectAPIConfig } from "./shared";
 
-export type { EmailAttachmentInput };
+export type { EmailAttachmentInput, EmailSendAttachmentInput };
 
 // What the template ownership methods return, and the types their arguments
 // are built from, so code calling them can name each. Declared here rather
@@ -487,8 +491,10 @@ export interface SendEmailArgs extends DirectAPIConfig {
    * Attachments sourced from the media library.
    * Each entry references a media record by ID; Nextly loads the bytes
    * from storage and forwards to the provider.
+   * @experimental An entry may instead name a collection's private file
+   * (`{ file: { collection, id } }`), read when the email is sent.
    */
-  attachments?: EmailAttachmentInput[];
+  attachments?: EmailSendAttachmentInput[];
   /**
    * @experimental The person the first `to` address belongs to, by kind and
    * id: a staff user (`{ kind: "staff", id }`) or a plugin-defined person.
@@ -544,8 +550,10 @@ export interface SendTemplateEmailArgs extends DirectAPIConfig {
   /**
    * Attachments sourced from the media library. Merged with the
    * template's default attachments at send-time (Phase 2).
+   * @experimental An entry may instead name a collection's private file
+   * (`{ file: { collection, id } }`); a template's defaults never do.
    */
-  attachments?: EmailAttachmentInput[];
+  attachments?: EmailSendAttachmentInput[];
   /**
    * @experimental The person the first `to` address belongs to, by kind and
    * id: a staff user (`{ kind: "staff", id }`) or a plugin-defined person.
@@ -566,7 +574,10 @@ export interface SendTemplateEmailArgs extends DirectAPIConfig {
  * Result of an email send operation.
  */
 export interface SendEmailResult {
-  /** Whether the email was sent successfully */
+  /**
+   * Whether the email was sent successfully, or, with `held`, taken and kept
+   * unsent by a held site.
+   */
   success: boolean;
   /** Provider-assigned message ID (on success) */
   messageId?: string;
@@ -589,6 +600,13 @@ export interface SendEmailResult {
    * key; nothing was sent this time.
    */
   repeat?: true;
+  /**
+   * @experimental The site is held (it runs on a copied or unconfirmed
+   * database), so the email was kept in the queue, unsent, rather than sent.
+   * Beside `success: true`; with `repeat`, an earlier held send with the same
+   * key.
+   */
+  held?: true;
   /**
    * @experimental Some recipients were accepted and the send still did not
    * succeed. Present only then, beside `recipients`.
@@ -614,6 +632,15 @@ export type QueueEmailArgs = SendEmailArgs;
  * that checks access needs `manage-email-deliveries`.
  */
 export interface CancelQueuedEmailArgs extends DirectAPIConfig {
+  /** The queued email's id, as `queue` answered it. */
+  id: string;
+}
+
+/**
+ * @experimental Arguments for retrying a queued email now, as a person. A
+ * call that checks access needs `manage-email-deliveries`.
+ */
+export interface RetryQueuedEmailArgs extends DirectAPIConfig {
   /** The queued email's id, as `queue` answered it. */
   id: string;
 }
@@ -665,6 +692,16 @@ export interface FindEmailActivityArgs
     ActivityFilter {}
 
 /**
+ * @experimental Arguments for `nextly.emailDeliveries.search()`: one exact
+ * address and the merged Activity's filters. A call that checks access needs
+ * `read-email-deliveries`; the search is recorded in the activity log as the
+ * caller's, without the address.
+ */
+export interface SearchEmailActivityArgs
+  extends DirectAPIConfig,
+    AddressSearch {}
+
+/**
  * @experimental Arguments for `nextly.emailDeliveries.findByID()` and
  * `findQueuedByID()`. A call that checks access needs
  * `read-email-deliveries`.
@@ -676,6 +713,7 @@ export interface FindEmailDeliveryByIDArgs extends DirectAPIConfig {
 export type {
   ActivityEntry,
   ActivityPage,
+  AddressSearchPage,
   DeliveryActivity,
   DeliveryDetail,
   QueuedEmailActivity,

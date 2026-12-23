@@ -23,6 +23,10 @@ import type { CommandContext } from "../../program";
 import type { LoadConfigResult } from "../../utils/config-loader";
 import type { Logger } from "../../utils/logger";
 import { runBuild } from "../build";
+import {
+  DEFAULT_DB_CONFIG,
+  DEFAULT_TYPESCRIPT_CONFIG,
+} from "../../../shared/types/config";
 
 const loadConfig = vi.hoisted(() => vi.fn());
 vi.mock("../../utils/config-loader", () => ({ loadConfig }));
@@ -93,7 +97,15 @@ function stubExit(): ReturnType<typeof vi.spyOn> {
 
 function stubConfig(config: Record<string, unknown>): void {
   loadConfig.mockResolvedValue({
-    config,
+    // Over the defaults the loader's sanitizing fills in, as a loaded config has them.
+    config: {
+      ...config,
+      typescript: {
+        ...DEFAULT_TYPESCRIPT_CONFIG,
+        ...(config.typescript as object | undefined),
+      },
+      db: { ...DEFAULT_DB_CONFIG, ...(config.db as object | undefined) },
+    },
     configPath: "/tmp/nextly.config.ts",
     dependencies: [],
   } as unknown as LoadConfigResult);

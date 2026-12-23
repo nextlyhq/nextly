@@ -28,6 +28,8 @@ import {
   readStructuredDataSettings,
 } from "../rules";
 import { SEO_SETTINGS_SLUG } from "../contract";
+import { statementsOf, writesAmong } from "../../__tests__/count-statements";
+import { lastStartWork } from "../../start-work";
 
 /** A 1x1 PNG, the smallest file the media library accepts as an image. */
 const PNG = Buffer.from(
@@ -122,6 +124,38 @@ describe.each(getConfiguredTestDialects())(
         otherNames: [],
         profiles: [],
       });
+    });
+
+    it("reads the rules of a site that never saved them without storing or locking anything", async () => {
+      const { t, ctx } = await boot();
+      // Whatever the start still runs in the background reads them too.
+      await lastStartWork();
+      const stored = () =>
+        t.nextly.findSingle({
+          slug: SEO_SETTINGS_SLUG,
+          createIfMissing: false,
+          overrideAccess: true,
+        });
+      expect(await stored()).toBeNull();
+
+      let rules: unknown;
+      const sent = await statementsOf(dialect, async () => {
+        rules = await readSeoRules(ctx);
+      });
+
+      // Read as the defaults, as before anything is saved.
+      expect(rules).toEqual({
+        productionAddresses: [],
+        defaultPatterns: { title: "{Title} | {Site name}" },
+        patterns: {},
+      });
+      // A site served on a login that may only read refuses both a write
+      // and a locking read, so the read sends neither, and stores nothing.
+      expect(writesAmong(sent)).toEqual([]);
+      expect(sent.filter(sql => /\bfor (update|share)\b/i.test(sql))).toEqual(
+        []
+      );
+      expect(await stored()).toBeNull();
     });
 
     it("reads the other settings while the database waits to be migrated for one, and says so once", async () => {
@@ -301,6 +335,45 @@ describe.each(getConfiguredTestDialects())(
           },
         })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("gives structured data the People saved and a person's site kind, and refuses a person with a fact that is not one", async () => {
+      const { t, ctx } = await boot();
+      const mobeen = {
+        name: "Mobeen Abdullah",
+        id: "https://mobeenabdullah.com/#person",
+        url: "https://mobeenabdullah.com/",
+        sameAs: ["https://github.com/mobeenabdullah"],
+        worksFor: { name: "Revnix", url: "https://revnix.com" },
+        founder: true,
+      };
+      await t.nextly.updateSingle({
+        slug: SEO_SETTINGS_SLUG,
+        data: {
+          _overwrite: true,
+          siteKind: "person",
+          people: [mobeen, { name: "Rext AI Team", type: "organization" }],
+        },
+      });
+
+      expect(await readStructuredDataSettings(ctx)).toMatchObject({
+        ownerKind: "person",
+        people: [mobeen, { name: "Rext AI Team", type: "organization" }],
+      });
+      await expect(
+        t.nextly.updateSingle({
+          slug: SEO_SETTINGS_SLUG,
+          data: {
+            _overwrite: true,
+            people: [{ name: "Sara Khan", sameAs: ["github.com/sara"] }],
+          },
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      // The People saved before are kept.
+      expect((await readStructuredDataSettings(ctx)).people).toEqual([
+        mobeen,
+        { name: "Rext AI Team", type: "organization" },
+      ]);
     });
 
     it("gives structured data each language's own production address", async () => {

@@ -8,6 +8,7 @@
  * @packageDocumentation
  */
 
+import type { ListedExternalIdentity } from "../../domains/auth/services/identity-service";
 import {
   SYSTEM_READ_POLICY,
   SYSTEM_WRITE_POLICY,
@@ -23,20 +24,44 @@ import type {
   FindUserByIDArgs,
   FindUsersArgs,
   ListResult,
+  ListUserIdentitiesArgs,
   MutationResult,
+  UnlinkIdentityArgs,
   UpdateUserArgs,
 } from "../types/index";
 
 import type { NextlyContext } from "./context";
 import {
+  checkOwnAccountOr,
   checkRead,
   checkedRoleChange,
   createRequestContext,
+  directApiSecurityActor,
   isNotFoundError,
   mergeConfig,
   toListResult,
+  type RouteGrant,
 } from "./helpers";
 import { hiddenUserFieldPaths, withoutHiddenPaths } from "./hidden-fields";
+
+/**
+ * The check an identities method runs first, as REST's two doors ask it: a
+ * person acting on their own account needs only to be named, as the
+ * signed-in caller of `/api/me/identities` needs only a session; another
+ * account's identities take the user-management `grant`, and so does every
+ * call made under an API key, its maker's own account included, as REST
+ * asks of a key at either door. A trusted call is server code, and runs
+ * unchecked as every other trusted call does.
+ */
+async function checkIdentityAccess(
+  ctx: NextlyContext,
+  args: DirectAPIConfig,
+  userId: string,
+  grant: RouteGrant
+): Promise<void> {
+  // The one own-account check, which a plugin's user calls ask too.
+  await checkOwnAccountOr(ctx.defaultConfig, args, userId, grant);
+}
 
 /**
  * Users namespace API, bound to a Nextly context.
@@ -51,6 +76,14 @@ export interface UsersNamespace {
   create(args: CreateUserArgs): Promise<MutationResult<User>>;
   update(args: UpdateUserArgs): Promise<MutationResult<User>>;
   delete(args: DeleteUserArgs): Promise<MutationResult<{ id: string }>>;
+  /** The account's linked sign-in identities, oldest link first, as one page. */
+  listIdentities(
+    args: ListUserIdentitiesArgs
+  ): Promise<ListResult<ListedExternalIdentity>>;
+  /** Remove one linked identity from the account, and nothing else. */
+  unlinkIdentity(
+    args: UnlinkIdentityArgs
+  ): Promise<MutationResult<{ id: string }>>;
 }
 
 /**
@@ -199,6 +232,10 @@ export function createUsersNamespace(ctx: NextlyContext): UsersNamespace {
       const { email, name, image, emailVerified, isActive, ...customFields } =
         data;
       const id = args.id;
+      // Who the update is made by, for the security rows of the roles it
+      // gives or takes: the user the call is authorized as, as a key when
+      // its scope is one. No user: trusted server code.
+      const by = directApiSecurityActor(ctx.defaultConfig, args) ?? undefined;
       const user = await checkedRoleChange(
         ctx.defaultConfig,
         args,
@@ -214,7 +251,8 @@ export function createUsersNamespace(ctx: NextlyContext): UsersNamespace {
               isActive: isActive as boolean | undefined,
               ...customFields,
             },
-            createRequestContext(args)
+            createRequestContext(args),
+            by
           )
       );
       return {
@@ -235,11 +273,13 @@ export function createUsersNamespace(ctx: NextlyContext): UsersNamespace {
       }
 
       const id = args.id;
+      // Who the deletion is made by, for its security row, as for update.
+      const by = directApiSecurityActor(ctx.defaultConfig, args) ?? undefined;
       await checkedRoleChange(
         ctx.defaultConfig,
         args,
         SYSTEM_WRITE_POLICY.users.delete,
-        () => ctx.userService.delete(id, createRequestContext(args))
+        () => ctx.userService.delete(id, createRequestContext(args), by)
       );
       // For deletes the `item` is just the deleted id so callers can still
       // chain on something concrete (matches the wire API's `{ id }` shape
@@ -247,6 +287,74 @@ export function createUsersNamespace(ctx: NextlyContext): UsersNamespace {
       return {
         message: "User deleted.",
         item: { id: args.id },
+      };
+    },
+
+    async listIdentities(
+      args: ListUserIdentitiesArgs
+    ): Promise<ListResult<ListedExternalIdentity>> {
+      if (!args.userId) {
+        throw new NextlyError({
+          code: "INVALID_INPUT",
+          publicMessage: "'userId' is required for users.listIdentities()",
+          statusCode: 400,
+        });
+      }
+
+      // Checked as REST checks the listing — another account's with the
+      // user read `findByID` asks, the caller's own as `/api/me/identities`
+      // serves it — before anything is read.
+      await checkIdentityAccess(
+        ctx,
+        args,
+        args.userId,
+        SYSTEM_READ_POLICY.users.read
+      );
+      const identities = await ctx.identityService.listExternalIdentities(
+        args.userId
+      );
+      // Every identity in one page: an account holds a handful, and the
+      // listing is not paginated at either door.
+      return toListResult(
+        { data: identities, pagination: { total: identities.length } },
+        Math.max(identities.length, 1),
+        1
+      );
+    },
+
+    async unlinkIdentity(
+      args: UnlinkIdentityArgs
+    ): Promise<MutationResult<{ id: string }>> {
+      if (!args.userId || !args.identityId) {
+        throw new NextlyError({
+          code: "INVALID_INPUT",
+          publicMessage:
+            "'userId' and 'identityId' are required for users.unlinkIdentity()",
+          statusCode: 400,
+        });
+      }
+
+      // Checked as REST checks the unlink — another account's with the
+      // user update the role assignments take, the caller's own as
+      // `/api/me/identities` serves it — before anything is written.
+      await checkIdentityAccess(
+        ctx,
+        args,
+        args.userId,
+        SYSTEM_WRITE_POLICY.users.update
+      );
+      await ctx.identityService.unlinkExternalIdentity(
+        args.userId,
+        args.identityId,
+        // Who the call names, for the unlink's security row; none is trusted
+        // server code, recorded as core.
+        directApiSecurityActor(ctx.defaultConfig, args)
+      );
+      // The unlinked identity's own id, as the delete's `item` carries the
+      // deleted user's: something concrete to chain on.
+      return {
+        message: "Identity unlinked.",
+        item: { id: args.identityId },
       };
     },
   };

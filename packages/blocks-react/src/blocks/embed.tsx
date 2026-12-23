@@ -314,7 +314,10 @@ async function posterPicture(
   }: Pick<ProviderFrameArgs, "ctx" | "hostPolicy" | "claimant" | "boundPoster">
 ): Promise<string | undefined> {
   const value = text(poster);
-  const candidates: { readonly holds: "media" | "address"; readonly value: unknown }[] = [
+  const candidates: {
+    readonly holds: "media" | "address";
+    readonly value: unknown;
+  }[] = [
     ...(value === ""
       ? []
       : [{ holds: boundPoster?.holds ?? ("media" as const), value }]),
@@ -553,9 +556,14 @@ export const embed: BlockDefinition<EmbedProps, PageContext> = defineBlock({
     spacing: true,
     dimensions: true,
     border: true,
+    // A box casts a shadow, as a container's or a button's does.
+    shadow: true,
     effects: true,
     position: true,
   },
+  // It draws an embedded frame, so a style edited on its own offers the
+  // settings of replaced content (its fit, its focal point).
+  replacedContent: "embed",
   // An `<iframe>` is interactive content. An Embed with no link draws no
   // frame (on a visitor's page, nothing at all), so it is only flow content
   // and may sit where interactive content may not, inside a link.

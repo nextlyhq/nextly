@@ -390,6 +390,7 @@
 }
 
 .nx-preview-picker__list {
+  position: relative;
   max-height: 20rem;
   padding: 0.25rem;
   overflow-y: auto;
@@ -488,11 +489,11 @@
 }
 
 /* A field the collection no longer has, still chosen: marked as the field
-   the canvas's red note names, its value in the same red. */
+   the canvas's red note names, its value in the red the editor's words take. */
 [data-content-control="entryField"]
   [data-slot="select-trigger"][aria-invalid="true"] {
   border-color: var(--nx-destructive);
-  color: var(--nx-destructive);
+  color: var(--nx-builder-destructive-text);
 }
 
 /*
@@ -501,5 +502,5 @@
  * and the inspector's Field say it, the words read out beside the icon.
  */
 .nx-layer-row__badge[data-problem] {
-  color: var(--nx-destructive);
+  color: var(--nx-builder-destructive-text);
 }

@@ -30,7 +30,7 @@ import {
   createTestNextly,
   type TestNextly,
 } from "../../../plugins/test-nextly";
-import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+import { MIGRATION_TARGET } from "../../../domains/field-groups/migration/target";
 import type { ServiceContainer } from "../../../services";
 
 const localization = { locales: ["en", "es"], defaultLocale: "en" };
@@ -41,6 +41,11 @@ const BEFORE: Field[] = [
   { name: "heading", type: "text" },
   { name: "body", type: "text" },
 ];
+/** This road's answer that `heading` leaving and `headline` arriving is a rename. */
+const HEADING_TO_HEADLINE = [
+  { from: "heading", to: "headline", choice: "rename" },
+];
+
 const RENAMED: Field[] = [
   { name: "headline", type: "text" },
   { name: "body", type: "text" },
@@ -53,10 +58,14 @@ describeEachDialect(
 
     beforeEach(async () => {
       vi.stubEnv("NODE_ENV", "development");
+      // On the earlier layout, translatable values on the main table, named rather than left to
+      // the harness: it keeps the layout of a file's latest boot, so the per-language boot below
+      // would otherwise carry into the next dialect's cases.
       current = await createTestNextly({
         dialect,
         collections: [],
         localization,
+        perLanguageStorage: false,
       });
     });
 
@@ -201,7 +210,7 @@ describeEachDialect(
           {} as ServiceContainer,
           "updateCollection",
           { collectionName: "posts" },
-          { fields: RENAMED }
+          { fields: RENAMED, renames: HEADING_TO_HEADLINE }
         )
       );
 
@@ -335,11 +344,11 @@ describeEachDialect(
         )
       ).toBe("accepted");
       await query(
-        `ALTER TABLE ${q("comp_promo")} ADD COLUMN ${q("headline")} TEXT`
+        `ALTER TABLE ${q("fg_promo")} ADD COLUMN ${q("headline")} TEXT`
       );
-      const columnsBefore = await columnsOf("comp_promo");
+      const columnsBefore = await columnsOf("fg_promo");
       const { version } = await registered(
-        STORAGE_FORMAT.registryTable,
+        MIGRATION_TARGET.registryTable,
         "promo"
       );
 
@@ -351,17 +360,17 @@ describeEachDialect(
             fields: RENAMED,
             confirmed: true,
             schemaVersion: version,
-            eventResolutions: confirmDrop("comp_promo"),
+            eventResolutions: confirmDrop("fg_promo"),
             renameResolutions: [],
           }
         )
       );
 
-      expect(answer).toEqual(takenOn("comp_promo"));
+      expect(answer).toEqual(takenOn("fg_promo"));
       expect(
-        (await registered(STORAGE_FORMAT.registryTable, "promo")).names
+        (await registered(MIGRATION_TARGET.registryTable, "promo")).names
       ).toEqual(["heading", "body"]);
-      expect(await columnsOf("comp_promo")).toEqual(columnsBefore);
+      expect(await columnsOf("fg_promo")).toEqual(columnsBefore);
     });
 
     // A rename that keeps the column's name but moves its values between the tables: a field named
@@ -490,7 +499,7 @@ describeEachDialect(
           {} as ServiceContainer,
           "updateCollection",
           { collectionName: "posts" },
-          { fields: RENAMED }
+          { fields: RENAMED, renames: HEADING_TO_HEADLINE }
         )
       );
 
@@ -526,7 +535,7 @@ describeEachDialect(
             {} as ServiceContainer,
             "updateCollection",
             { collectionName: "posts" },
-            { fields: RENAMED }
+            { fields: RENAMED, renames: HEADING_TO_HEADLINE }
           )
         );
 

@@ -31,12 +31,18 @@ import { STORAGE_PRIMITIVE_AS_FIELD_TYPE } from "../../collections/fields/catalo
 import { isIconIdShape } from "../../collections/fields/types/icon";
 import { isVirtualField } from "../../collections/fields/virtual";
 import {
+  copiedFromOf,
+  type SourceReadCopy,
+} from "../../domains/collections/services/copied-from";
+import { instanceHeld } from "../../domains/field-groups/one-instance";
+import {
   extractFieldGroupReferences,
   isFieldGroupFieldType,
 } from "../../domains/field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../domains/field-groups/storage/field-group-type-key";
 import { getFieldType } from "../../domains/schema/field-types/field-type-registry";
 import { numberFieldStoresFractions } from "../../domains/schema/services/field-column-descriptor";
+import { exactNumber } from "../../domains/schema/value-conversion/value-readings";
 import type { ValidationPublicData } from "../../errors/public-data";
 import type {
   PluginFieldType,
@@ -46,8 +52,9 @@ import type {
   PluginStoredValuesTarget,
   PluginStoredValueTarget,
 } from "../../plugins/contributions";
-import { addressableFields } from "../addressable-fields";
+import { addressableFields, addressableFieldsOf } from "../addressable-fields";
 
+import { isDecimalText } from "./decimal-text";
 import { detachedField } from "./detached-field";
 import { applyFieldDefaults } from "./field-defaults";
 import {
@@ -55,6 +62,8 @@ import {
   getFieldFunctions,
   storedAtThisLevel,
 } from "./field-level-registry";
+import { notAnInstance } from "./not-an-instance";
+import { isPlainObject } from "./plain-copy";
 
 export type ValidationIssue = ValidationPublicData["errors"][number];
 
@@ -62,7 +71,7 @@ export type ValidationIssue = ValidationPublicData["errors"][number];
 const MAX_REGEX_PATTERN_LENGTH = 200;
 
 /** The signature every concrete field-config `validate` narrows from. */
-export type CustomFieldValidator = (
+type CustomFieldValidator = (
   value: unknown,
   args: { data: Record<string, unknown>; req: Record<string, unknown> }
 ) => string | true | Promise<string | true>;
@@ -115,6 +124,20 @@ export interface ValidateEntryOptions {
    * required LOCALIZED field pass because it falls back to the default language.
    */
   enforceLocalizedRequired?: boolean;
+  /**
+   * Whether the write keeps the entry a draft of a collection with
+   * Draft/Published, so `required` waits for publishing.
+   *
+   * A draft is work in progress: it may be saved with a required field still
+   * empty, at any depth, and the document is held to `required` whole when it
+   * goes live (the publish judges it without this). Every other rule still
+   * applies to the values a draft does hold: type, format, pattern, length,
+   * range, options and the field types' own checks. A required password is
+   * judged on the draft too, since publishing never reads one back. Absent or
+   * `false`, as on every write of a collection without drafts, `required` is
+   * judged as always.
+   */
+  draft?: boolean;
   /**
    * Whether an empty value is the value being judged rather than an omission.
    *
@@ -172,10 +195,15 @@ export interface ValidateEntryOptions {
   fractionalNumberStorage?: boolean;
   /**
    * The entry write being validated, for the field types that judge a value
-   * against stored rows. Absent where no entry write is behind the validation,
-   * and then no type is handed one.
+   * against stored rows. It names who makes it ({@link JudgedEntryWrite}): a
+   * validator that may only let some callers change a value refuses a write
+   * that does not say.
+   *
+   * Required, so a path that validates a write cannot leave it out: one that
+   * deliberately validates no entry write (a schema's default fill, a stored
+   * value judged again) names {@link NOT_AN_ENTRY_WRITE}, and says there why.
    */
-  write?: EntryWriteContext;
+  write: JudgedEntryWrite | NotAnEntryWrite;
   /**
    * A component's fields by its slug. A component held inside a group or a
    * repeater is stored in that container's value, so the component write,
@@ -188,6 +216,13 @@ export interface ValidateEntryOptions {
   componentFields?: (slug: string) => ValidatableField[] | undefined;
   /** Set by the walk itself once it is inside a group or repeater's value. */
   insideContainer?: boolean;
+  /**
+   * Whether the document is one field group's instance, which is a row of its
+   * own. Its decimals are read as their text, so that no digit is lost, and
+   * are taken back that way, judged by their digits. What a group or repeater
+   * in it holds is one JSON value, whose numbers are read as numbers.
+   */
+  fieldGroupRow?: boolean;
   /**
    * Judge a top-level component's value against its own fields' rules too.
    * A component's instance is judged when it is written, so an ordinary write
@@ -203,6 +238,12 @@ export interface ValidateEntryOptions {
    * ordinary write leaves it on, since nothing else judges such a component.
    */
   judgeContainedComponents?: boolean;
+  /**
+   * Set on the walk through an optional field group's one instance that nobody filled in
+   * ({@link untouchedOptionalInstance}). It counts as absent, so nothing in it is required; every
+   * other rule still judges what it holds.
+   */
+  untouchedInstance?: boolean;
 }
 
 /**
@@ -238,6 +279,12 @@ export interface EntryWriteContext {
   readonly caller?: PluginFieldWriteCaller;
   /** Whether the value sits in a field-group instance; see `PluginFieldWrite.inFieldGroup`. */
   readonly inFieldGroup?: boolean;
+  /**
+   * The entry a create copies, as the caller's read of it minted it
+   * (`readSourceCopy`); see `PluginFieldWrite.copiedFrom`. Only a minted copy
+   * reaches a validator: {@link fieldWriteFor} hands on nothing else.
+   */
+  readonly copiedFrom?: SourceReadCopy;
   readStored(
     allowedType: string,
     target: PluginStoredValueTarget
@@ -248,6 +295,71 @@ export interface EntryWriteContext {
     target: PluginStoredValuesTarget
   ): Promise<ReadonlyMap<string, PluginStoredValue>>;
 }
+
+/**
+ * What a validation names as its write where no entry write is behind it: a
+ * schema's default fill, a stored value judged again after a schema change, a
+ * value a plugin checks on its own. No document is changed by anyone, so a
+ * field type that judges who writes is told so (`PluginFieldValidateArgs.
+ * notAnEntryWrite`) and has nothing to ask. Each site naming it says why.
+ */
+export const NOT_AN_ENTRY_WRITE: NotAnEntryWrite = Object.freeze({
+  notAnEntryWrite: true,
+});
+
+/** The type of {@link NOT_AN_ENTRY_WRITE}. */
+export interface NotAnEntryWrite {
+  readonly notAnEntryWrite: true;
+}
+
+/** Whether a validation's write is {@link NOT_AN_ENTRY_WRITE}. */
+export function isNotAnEntryWrite(
+  write: EntryWriteContext | NotAnEntryWrite | undefined
+): write is NotAnEntryWrite {
+  return (
+    write !== undefined &&
+    "notAnEntryWrite" in write &&
+    write.notAnEntryWrite === true
+  );
+}
+
+/**
+ * The entry write a validation judges, or `undefined` where it names none:
+ * {@link NOT_AN_ENTRY_WRITE}, or, from a caller the compiler did not check,
+ * nothing at all.
+ */
+function entryWriteOf(
+  options: Pick<ValidateEntryOptions, "write">
+): JudgedEntryWrite | undefined {
+  const write = options.write as ValidateEntryOptions["write"] | undefined;
+  return write === undefined || isNotAnEntryWrite(write) ? undefined : write;
+}
+
+/**
+ * What a plugin field type is told of the write: the write itself, that no
+ * entry write is behind the value, or, from a caller the compiler did not
+ * check, neither, which a type judging who writes refuses.
+ */
+function pluginWriteArgs(
+  options: Pick<ValidateEntryOptions, "write">,
+  type: string
+): { write: PluginFieldWrite } | { notAnEntryWrite: true } | object {
+  const write = options.write as ValidateEntryOptions["write"] | undefined;
+  if (write === undefined) return {};
+  return isNotAnEntryWrite(write)
+    ? { notAnEntryWrite: true as const }
+    : { write: fieldWriteFor(write, type) };
+}
+
+/**
+ * An entry write as validation is handed it: with the caller always named, so
+ * a path that judges a write cannot leave out who makes it. Trusted server
+ * code is named too, as `system` (`fieldWriteCaller`), so a validator never
+ * has to read "nobody named" as "trusted".
+ */
+export type JudgedEntryWrite = EntryWriteContext & {
+  readonly caller: PluginFieldWriteCaller;
+};
 
 /**
  * The language a write is judged in, as every validator is told it: none for
@@ -269,6 +381,9 @@ function fieldWriteFor(
   type: string
 ): PluginFieldWrite {
   const locale = writtenLanguage(write);
+  // Only a copy core minted from the caller's read of its source, never a
+  // look-alike that reached the write some other way.
+  const copiedFrom = copiedFromOf(write.copiedFrom);
   // A read that names no language reads the one the write is judged in, so
   // every stored value a validator compares with is the same language's.
   const inWriteLanguage = <T extends { readonly locale?: string }>(
@@ -285,6 +400,7 @@ function fieldWriteFor(
     inTransaction: write.inTransaction,
     ...(write.caller === undefined ? {} : { caller: write.caller }),
     ...(write.inFieldGroup === true ? { inFieldGroup: true } : {}),
+    ...(copiedFrom === undefined ? {} : { copiedFrom }),
     readStored: target => write.readStored(type, inWriteLanguage(target)),
     readStoredOf: target => write.readStoredOf(type, inWriteLanguage(target)),
   };
@@ -302,13 +418,21 @@ function rule(field: ValidatableField, key: string): unknown {
  * A field's numeric rule `key`, in either spelling (on the field or under
  * `validation`). Exported so a caller deciding whether a field can be left
  * empty reads the same rule this validator enforces.
+ *
+ * MySQL's driver hands a number beyond 9007199254740991 in a stored definition
+ * back as text: it is the same rule, so it counts as its number. Any other
+ * text, `"5"` too, is no rule.
  */
 export function numberRule(
   field: ValidatableField,
   key: string
 ): number | undefined {
   const v = rule(field, key);
-  return typeof v === "number" ? v : undefined;
+  if (typeof v === "number") return v;
+  if (typeof v !== "string" || exactNumber(v) === null) return undefined;
+  const read = Number(v);
+  const size = Math.abs(read);
+  return size > Number.MAX_SAFE_INTEGER && size < Infinity ? read : undefined;
 }
 
 /**
@@ -325,6 +449,58 @@ export function numberRule(
 function fieldJudgesFractions(field: ValidatableField): boolean {
   if (field.type !== "number") return false;
   return numberFieldStoresFractions(field);
+}
+
+/**
+ * Whether `value` is a field group row's decimal as a read gives it: its text.
+ * Only there: an entry's own decimal is read as a number, as is one in a group
+ * or repeater, and a text for either is refused as it always was.
+ */
+function readsAsDecimalText(
+  field: ValidatableField,
+  value: unknown,
+  options: ValidateEntryOptions
+): value is string {
+  return (
+    options.fieldGroupRow === true &&
+    options.insideContainer !== true &&
+    field.type === "number" &&
+    field.hasMany !== true &&
+    (field as { dbType?: unknown }).dbType === "decimal" &&
+    isDecimalText(value)
+  );
+}
+
+/**
+ * What a number, or a decimal's text, breaks of its field's bounds. A bound is
+ * a JavaScript number, so a text is judged as the number it names: SQLite may
+ * spell the very number of the bound with more digits than the bound has.
+ */
+function decimalBoundIssues(
+  field: ValidatableField,
+  value: number | string,
+  path: string,
+  label: string | undefined
+): ValidationIssue[] {
+  const issues: ValidationIssue[] = [];
+  const min = numberRule(field, "min");
+  const max = numberRule(field, "max");
+  const judged = Number(value);
+  if (min !== undefined && judged < min) {
+    issues.push({
+      path,
+      code: "TOO_LOW",
+      message: `${label} must be at least ${min}.`,
+    });
+  }
+  if (max !== undefined && judged > max) {
+    issues.push({
+      path,
+      code: "TOO_HIGH",
+      message: `${label} must be at most ${max}.`,
+    });
+  }
+  return issues;
 }
 
 /**
@@ -622,7 +798,8 @@ export function isRequired(field: ValidatableField): boolean {
 }
 
 /**
- * Whether a field's `required` rule applies to THIS write (i18n M5b). A top-level localized field
+ * Whether a field's `required` rule applies to THIS write. A draft's write waits for publishing
+ * (`ValidateEntryOptions.draft`). A top-level localized field
  * is required only for the default-locale write; other locales fall back to the default language,
  * so a blank value is allowed. Non-localized fields, nested fields, and non-localized collections
  * always enforce. Gated on `path === field.name` so a nested sub-field that happens to share a
@@ -633,6 +810,12 @@ function requiredIsEnforced(
   path: string,
   options: ValidateEntryOptions
 ): boolean {
+  // An optional field group nobody filled in is absent, a password in it included.
+  if (options.untouchedInstance === true) return false;
+  // A draft waits for publishing to be complete; see `draft`. A password is
+  // the exception: no read returns a stored one, so publishing cannot see
+  // whether it was ever given, and it is required of the draft that sets it.
+  if (options.draft === true && field.type !== "password") return false;
   if (
     options.enforceLocalizedRequired === false &&
     field.name != null &&
@@ -655,6 +838,141 @@ function requiredIsEnforced(
  */
 export function isEmptyRequiredValue(value: unknown): boolean {
   return isEmpty(value);
+}
+
+/**
+ * Whether `value`, the instance a field group field holds, counts as absent: the field holds one
+ * instance, does not itself require it, and the instance holds nothing a person put there.
+ *
+ * A field group added to a collection reaches every existing entry empty, and the editor sends it
+ * as its form seeds it, each field blank or at its declared default. Judged as a value, a required
+ * field inside it refused every later save of those entries, though nobody had asked for the group.
+ * An optional group with nothing in it is absent instead, so its fields are required once it holds
+ * a value; a field that requires the group requires its fields always. A list's row is never
+ * absent: someone added it. Exported because three steps ask this one question: a held change
+ * leaves out a new instance nobody filled in, the instance write leaves one absent, and the entry's
+ * own walk asks nothing of one held in a group or repeater.
+ */
+export function untouchedOptionalInstance(
+  field: ValidatableField & { repeatable?: unknown },
+  value: unknown,
+  fields: readonly ValidatableField[]
+): boolean {
+  if (field.repeatable === true || isRequired(field)) return false;
+  return holdsNothingPut(instanceHeld(value), fields);
+}
+
+/** Whether an instance or a group's value holds only blanks and the defaults it was seeded with. */
+function holdsNothingPut(
+  value: unknown,
+  fields: readonly ValidatableField[]
+): boolean {
+  if (value === null || value === undefined) return true;
+  if (!isPlainObject(value)) return false;
+  // The fields stored on the instance, a group with no name contributing its own where it sits.
+  return addressableFieldsOf(fields).every(
+    field =>
+      typeof field.name !== "string" ||
+      isVirtualField(field) ||
+      // Its own value only: a field's name may be one every object inherits (`toString`).
+      leftAsSeeded(
+        field,
+        Object.hasOwn(value, field.name) ? value[field.name] : undefined
+      )
+  );
+}
+
+/**
+ * Whether a judging's issues are all required fields left empty: the one refusal a new field-group
+ * instance nobody filled in is spared, by staying absent. Asked of the issues as judged, before any
+ * is hidden from the writer. Exported for the instance write and the held change, which both ask.
+ */
+export function refusedOnlyForRequired(
+  issues: readonly ValidationIssue[]
+): boolean {
+  return issues.length > 0 && issues.every(issue => issue.code === "REQUIRED");
+}
+
+/**
+ * Whether one field's value is what the form seeds it with: nothing at all, its declared default,
+ * or, for a field declaring none, blank, an unticked box, or a group holding only those. Each field
+ * is held to its OWN default, so a box declared ticked that someone unticked holds a value, as does
+ * a default someone cleared. A field group placed inside is a value unless empty, as its own fields
+ * are not known here: the conservative answer, which keeps its required rules.
+ */
+function leftAsSeeded(
+  field: ValidatableField & { defaultValue?: unknown },
+  value: unknown
+): boolean {
+  // Left out, it holds nothing; an explicit null is a value judged against its default below.
+  if (value === undefined) return true;
+  const declared = declaredDefault(field);
+  if (declared !== undefined) {
+    // As the form seeds it (a list for a field holding many), or as declared, as a script sends it.
+    return (
+      isDeepStrictEqual(value, seededShapeOf(field, declared)) ||
+      isDeepStrictEqual(value, declared)
+    );
+  }
+  return blankForItsType(field, value);
+}
+
+/** The field types whose one value or list of values `hasMany` decides. */
+const HOLDS_ONE_OR_MANY = new Set([
+  "select",
+  "radio",
+  "relationship",
+  "upload",
+]);
+
+/**
+ * A declared default in the shape the editor's form seeds it, as the admin's form defaults do
+ * (`fromMultiplicityDefault` and `fromTextDefault`): a field holding many takes a list, a scalar
+ * default wrapped in one; a select, radio, relationship or upload holding one takes a list
+ * default's first entry. Any other field takes its default as declared. Exported so a test can hold
+ * it to the admin's seeding, which this package cannot import.
+ */
+export function seededShapeOf(
+  field: ValidatableField,
+  declared: unknown
+): unknown {
+  const many = field.hasMany === true;
+  if (field.type === "text" || HOLDS_ONE_OR_MANY.has(field.type)) {
+    if (many) {
+      if (Array.isArray(declared)) return declared;
+      return declared === "" ? [] : [declared];
+    }
+    if (field.type !== "text" && Array.isArray(declared)) {
+      return declared[0] ?? null;
+    }
+  }
+  return declared;
+}
+
+/**
+ * The default a field declares as a value, or `undefined` for none: a default written as a
+ * function is not known until it runs, so it counts as none, as does a declared `null`.
+ */
+function declaredDefault(
+  field: ValidatableField & { defaultValue?: unknown }
+): unknown {
+  const declared = field.defaultValue;
+  return declared === null || typeof declared === "function"
+    ? undefined
+    : declared;
+}
+
+/** Whether a value is what a field declaring no default starts as: blank, unticked, or a group of those. */
+function blankForItsType(field: ValidatableField, value: unknown): boolean {
+  if (isEmpty(value)) return true;
+  if (field.type === "checkbox" || field.type === "boolean") {
+    return value === false;
+  }
+  return (
+    field.type === "group" &&
+    Array.isArray(field.fields) &&
+    holdsNothingPut(value, field.fields)
+  );
 }
 
 function isEmpty(value: unknown): boolean {
@@ -945,6 +1263,10 @@ async function validateFieldValue(
       for (let i = 0; i < singles.length; i++) {
         const v = singles[i];
         const p = values ? `${path}[${i}]` : path;
+        if (readsAsDecimalText(field, v, options)) {
+          issues.push(...decimalBoundIssues(field, v, p, label));
+          continue;
+        }
         if (typeof v !== "number" || Number.isNaN(v)) {
           issues.push({
             path: p,
@@ -975,22 +1297,7 @@ async function validateFieldValue(
             message: `${label} must be a whole number.`,
           });
         }
-        const min = numberRule(field, "min");
-        const max = numberRule(field, "max");
-        if (min !== undefined && v < min) {
-          issues.push({
-            path: p,
-            code: "TOO_LOW",
-            message: `${label} must be at least ${min}.`,
-          });
-        }
-        if (max !== undefined && v > max) {
-          issues.push({
-            path: p,
-            code: "TOO_HIGH",
-            message: `${label} must be at most ${max}.`,
-          });
-        }
+        issues.push(...decimalBoundIssues(field, v, p, label));
       }
       break;
     }
@@ -1226,9 +1533,14 @@ async function validateFieldValue(
     const customValidate = field.validate as CustomFieldValidator;
     // Told the language the write is judged in (`req.locale`), as a plugin
     // type's validator is: none for the default language.
-    const locale = writtenLanguage(options.write);
+    const locale = writtenLanguage(entryWriteOf(options));
     try {
-      const result = await customValidate(value, {
+      // Written for the number: a decimal read as its text is handed over as
+      // the number it names, as the same value typed into a form is.
+      const judged = readsAsDecimalText(field, value, options)
+        ? Number(value)
+        : value;
+      const result = await customValidate(judged, {
         data,
         req: {
           ...(options.req ?? {}),
@@ -1313,9 +1625,7 @@ async function validatePluginFieldType(
       // while walking a repeater row, which says nothing about whether the
       // entry itself is being created.
       mode: write.mode,
-      ...(options.write === undefined
-        ? {}
-        : { write: fieldWriteFor(options.write, field.type) }),
+      ...pluginWriteArgs(options, field.type),
     });
 
     if (result === true) return;
@@ -1416,11 +1726,7 @@ async function validateContainedComponents(
     // The component write refuses a value that is not an object, and none
     // reaches this one, so the shape is refused here or it is stored as sent.
     if (typeof instance !== "object" || Array.isArray(instance)) {
-      issues.push({
-        path: at,
-        code: "INVALID_TYPE",
-        message: "Component data must be an object.",
-      });
+      issues.push(notAnInstance(at));
       continue;
     }
     const slug =
@@ -1441,6 +1747,10 @@ async function validateContainedComponents(
     // defaults filled only to judge it, so they are filled again here.
     const storedRow =
       options.judgeComponentInstances === true && !options.insideContainer;
+    // One held in a group or repeater that nobody filled in asks for nothing: it is stored as sent,
+    // in that container's value. A stored row is judged as stored, its required fields included:
+    // the write leaves a new one nobody filled in absent, so one going live was written.
+    const nothingRequired = requiredWaitsFor(storedRow, field, instance, own);
     if (!storedRow) {
       applyFieldDefaults(filled, own, getFieldFunctions("fieldGroup", slug));
     }
@@ -1461,18 +1771,39 @@ async function validateContainedComponents(
         ...(storedRow ? withoutEntryWrite(options) : options),
         mode: "create",
         insideContainer: !storedRow,
+        fieldGroupRow: storedRow,
+        ...nothingRequired,
       },
       issues
     );
   }
 }
 
-/** `options` without the entry write a plugin field type is handed. */
+/**
+ * The options that spare an instance held in a group or repeater its required rules where nobody
+ * filled it in. A stored row (`storedRow`) is spared nothing, nor is one sent with an id.
+ */
+function requiredWaitsFor(
+  storedRow: boolean,
+  field: ValidatableField,
+  instance: unknown,
+  own: readonly ValidatableField[]
+): Pick<ValidateEntryOptions, "untouchedInstance"> {
+  // One sent with an id names an instance, judged as the instance write judges one.
+  const named = isPlainObject(instance) && instance.id !== undefined;
+  return !storedRow && !named && untouchedOptionalInstance(field, instance, own)
+    ? { untouchedInstance: true }
+    : {};
+}
+
+/**
+ * `options` naming no entry write: a stored row's value is judged as it is
+ * kept, which no one is writing.
+ */
 function withoutEntryWrite(
   options: ValidateEntryOptions
 ): ValidateEntryOptions {
-  const { write: _entryWrite, ...rest } = options;
-  return rest;
+  return { ...options, write: NOT_AN_ENTRY_WRITE };
 }
 
 async function validateFields(
@@ -1539,10 +1870,31 @@ export async function validateEntryData(
   await validateFields(
     fields,
     data,
-    { data: options.write?.payload ?? data, mode: options.mode },
+    { data: entryWriteOf(options)?.payload ?? data, mode: options.mode },
     "",
     options,
     issues
   );
-  return issues;
+  return withoutAddressWaitingForTitle(issues);
+}
+
+/**
+ * The issues with an entry's `slug` REQUIRED left out where its `title` is
+ * REQUIRED too. An entry with no address takes one made from its title as
+ * soon as it has one, so while both are empty the title is the one field to
+ * fill: naming the address as well sends the author to a field the title
+ * fills. Every other issue on `slug` (a typed address the rule refuses, a
+ * taken one) is kept, as is `slug` REQUIRED wherever the title is present.
+ */
+function withoutAddressWaitingForTitle(
+  issues: ValidationIssue[]
+): ValidationIssue[] {
+  const titleMissing = issues.some(
+    issue => issue.path === "title" && issue.code === "REQUIRED"
+  );
+  return titleMissing
+    ? issues.filter(
+        issue => !(issue.path === "slug" && issue.code === "REQUIRED")
+      )
+    : issues;
 }

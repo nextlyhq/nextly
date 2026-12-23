@@ -22,15 +22,19 @@ type Transaction = ParticipantTransaction["transaction"];
 /**
  * The redirect a page holding `holds` now leaves from `old`, an address it
  * held before, or none: where it holds nothing in that language now, where
- * it holds the same address, or for a range at the root, which no pattern
- * can name. A range leaves a pattern carrying every address below it across.
+ * it holds the same address, or from a language's home root. The root is
+ * the site's own whoever leaves it: a page let go of it (the homepage no
+ * longer chosen, or no longer served by pages) gives it back rather than
+ * sending every visitor of the home page after it, and a range there is
+ * one no pattern can name. A range leaves a pattern carrying every address
+ * below it across.
  */
 export function movedRedirect(
   old: HeldAddress,
   holds: readonly HeldAddress[]
 ): RedirectInput | undefined {
+  if (old.path === "/") return undefined;
   const range = old.range === true;
-  if (range && old.path === "/") return undefined;
   const now = holds.find(
     held => held.locale === old.locale && (held.range === true) === range
   );

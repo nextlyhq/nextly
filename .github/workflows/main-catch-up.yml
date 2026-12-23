@@ -10,6 +10,8 @@ name: Main catch-up
 # the branch's last verdict is over three hours old: under runner starvation
 # every push's run is still queued when this looks, so it then tests the
 # branch anyway.
+# It also warns, in an annotation and its job summary, when the newest commit
+# Integration actually tested trails the branch's head by more than six hours.
 # `scripts/main-catch-up.mjs` has the rule.
 #
 # Also on every push to either branch: under load GitHub delays or drops
@@ -47,7 +49,7 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
       - name: Start what main's newest commit is missing

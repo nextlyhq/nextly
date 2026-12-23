@@ -25,6 +25,7 @@ import type { PluginDefinition } from "./plugin-context";
 import { collectPrincipalKinds } from "./principals/registry";
 import { resolvePlugins } from "./resolve";
 import { collectPluginRoutes } from "./routes/collect-routes";
+import { DEFAULT_TIMEOUT_SECONDS } from "./runtime/outbound-timeout";
 
 /** A read-only, introspectable summary of one registered plugin. */
 export interface PluginInfo {
@@ -63,6 +64,13 @@ export interface PluginInfo {
   manifest: {
     /** Hosts `ctx.fetch` may reach; empty when it has no `ctx.fetch`. */
     outbound: string[];
+    /**
+     * How long one `ctx.fetch` request may take, in seconds, redirects
+     * included: the declared limit, or the default for a plugin that names
+     * outbound hosts. Absent when it names no hosts and declares no limit, so
+     * no limit is claimed for a `ctx.fetch` it may not have.
+     */
+    timeoutSeconds?: number;
     rawSql: boolean;
     /** Whether it may finish logins, signing in an account it names. */
     completesLogins: boolean;
@@ -76,10 +84,20 @@ export interface PluginInfo {
 }
 
 /** What a plugin's manifest declares about its reach, with absences filled. */
-function manifestSummary(plugin: PluginDefinition): PluginInfo["manifest"] {
+export function manifestSummary(
+  plugin: PluginDefinition
+): PluginInfo["manifest"] {
   const capabilities = plugin.capabilities ?? {};
+  // Read through `?.` throughout: a disabled plugin's manifest is not checked
+  // at start, so `net` may be null here.
+  const outbound = capabilities.net?.outbound ?? [];
   return {
-    outbound: capabilities.net?.outbound ?? [],
+    outbound,
+    // Beside the hosts, because a raised limit is reach too: how long the
+    // plugin may hold a request open to them.
+    timeoutSeconds:
+      capabilities.net?.timeoutSeconds ??
+      (outbound.length > 0 ? DEFAULT_TIMEOUT_SECONDS : undefined),
     rawSql: capabilities.db?.rawSql === true,
     // The consent's own login-capable predicate: a determineUser hook makes
     // the plugin a login finisher too, and `nextly plugins info` must show

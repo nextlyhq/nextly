@@ -24,6 +24,7 @@ import {
   withStructuredData,
 } from "../provider";
 import { rulesFromOptions } from "../rules";
+import { siteView } from "../../__tests__/site-view";
 
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
@@ -60,6 +61,7 @@ const ctx = {
   },
   // The plugin's own Singles, none renamed by the host.
   self: { singles: {}, collections: {} },
+  site: siteView(),
 } as unknown as PluginContext;
 
 const input: PageMetadataInput = {
@@ -105,6 +107,22 @@ describe("withStructuredData", () => {
     // the one its pattern made for search results.
     expect(article?.headline).toBe("Hello");
     expect(resolver.tags?.(input)).toEqual(["media"]);
+  });
+
+  it("gives an article's card its dates and author, from the same details", async () => {
+    const resolver = withStructuredData(
+      ctx,
+      head,
+      rulesFromOptions("https://example.com", {})
+    );
+
+    const answer = await resolver.resolve(input);
+
+    expect(answer.social).toMatchObject({
+      image: { url: "/media/hello.png" },
+      type: "article",
+      article: { publishedTime: "2026-11-01", authors: ["Sara"] },
+    });
   });
 
   it("answers a page with no structured data without any", async () => {

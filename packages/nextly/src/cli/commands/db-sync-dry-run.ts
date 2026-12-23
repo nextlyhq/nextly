@@ -12,7 +12,6 @@
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import { loadBuilderEntities } from "../../di/load-dynamic-tables";
 import { assertNoMigrationInFlight } from "../../domains/field-groups/migration/sync-guard";
 import { runWithFieldTypes } from "../../domains/schema/field-types/field-type-scope";
 import { blockedConversionMessages } from "../../domains/schema/pipeline/classifier/conversion-refusal";
@@ -22,17 +21,15 @@ import type {
   ClassifierEvent,
   TypeChangeEvent,
 } from "../../domains/schema/pipeline/resolution/types";
-import { assertConfiguredSiblingFields } from "../../domains/schema/sibling-fields";
 import {
   describeClassed,
   describeRowCount,
 } from "../../domains/schema/value-conversion/describe";
 import { CollectionSyncService } from "../../services/collections/collection-sync-service";
 import type { Logger as ServiceLogger } from "../../services/shared/types";
-import { assertConfiguredAddresses } from "../../shared/address-rule";
 import { assertPluginFieldDeclarations } from "../../shared/lib/assert-plugin-field-declarations";
+import type { CommandContext } from "../context";
 import { projectPath, type DryRunChange, type DryRunPlan } from "../dry-run";
-import type { CommandContext } from "../program";
 import type { CLIDatabaseAdapter } from "../utils/adapter";
 import type { LoadConfigResult } from "../utils/config-loader";
 import { deletionChanges } from "../utils/data-loss-consent";
@@ -41,6 +38,7 @@ import type { ResolvedDevOptions } from "./db-sync";
 import { syncRefusalOf } from "./db-sync-registry";
 import { collectOrphanDeletions, publishExtensionSchema } from "./dev-build";
 import { desiredSchemaForSync } from "./dev-server";
+import { judgeConfiguredEntities } from "./judge-configured-entities";
 import { fieldsLeavingForSync } from "./sync-schema";
 
 /** What a sync's dry run does not show, and what its schema plan is made against. */
@@ -145,13 +143,8 @@ async function assertSyncAllowed(
     logger: context.logger,
     action: "db:sync",
   });
-  const registered = await loadBuilderEntities(adapter);
-  await assertConfiguredAddresses(configResult.config, registered, table =>
-    adapter.tableExists(table)
-  );
-  await assertConfiguredSiblingFields(configResult.config, registered, table =>
-    adapter.tableExists(table)
-  );
+  // As the sync judges them, by the one check the sync makes (`judgeConfiguredEntities`).
+  await judgeConfiguredEntities(configResult.config, adapter);
   assertPluginFieldDeclarations(configResult.config);
 }
 

@@ -18,6 +18,11 @@ export type RemovedFromCodeState =
   | { state: "drop-pending"; migration: string }
   /** An applied migration dropped its main table; its registry row remains. */
   | { state: "half-retired" }
+  /**
+   * It came from a plugin no longer in the configuration: kept until someone
+   * chooses to drop it, and changed again once the plugin is added back.
+   */
+  | { state: "plugin-removed"; plugin: string }
   /** Any other state, for which no step is named here. */
   | { state: "other" };
 

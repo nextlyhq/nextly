@@ -10,14 +10,20 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { NextlyError } from "../../../errors";
 import {
   getNextlyLogger,
   setNextlyLogger,
   type NextlyLogger,
 } from "../../../observability/logger";
-import { applyDueReleases, settleableComponents } from "../apply-due-releases";
+import {
+  applyDueReleases,
+  settleableComponents,
+  stopReasonsOf,
+} from "../apply-due-releases";
 import type {
   ApplyDueReleasesDeps,
+  MaterialisationOutcome,
   ReleaseMutations,
 } from "../apply-due-releases";
 import type { DrainMemberRow, ReleaseRow } from "../releases-repository";
@@ -120,6 +126,8 @@ function deps(over: {
       // that blocked the wrong ones — or every one — look identical to a pass
       // that blocked exactly the hopeless.
       blockReleases: blocked,
+      // Flushing is the repository's, best-effort; nothing here reads a page.
+      revalidateReleases: async () => {},
       listMembersOf: async ids =>
         members
           .filter(m => ids.includes(m.releaseId))
@@ -172,6 +180,24 @@ describe("applyDueReleases", () => {
       user: expect.objectContaining({ id: "u1", roles: ["editor"] }),
     });
     expect(result).toMatchObject({ applied: 1, failed: 0, published: 1 });
+  });
+
+  it("hands the write the release by its id and its name as the pass read it", async () => {
+    // The document's history names the release as what published it; the
+    // write still acts as the author, as the case above holds.
+    const publish = vi.fn(async (_input: { release: unknown }) => {});
+    await applyDueReleases(
+      deps({
+        releases: [release({ id: "r1", title: "Spring launch" })],
+        members: [member({ createdBy: "u1" })],
+        mutations: { publish },
+      })
+    );
+
+    expect(publish.mock.calls[0]?.[0].release).toEqual({
+      id: "r1",
+      name: "Spring launch",
+    });
   });
 
   it("REFUSES a member with no recorded author rather than picking one", async () => {
@@ -287,6 +313,44 @@ describe("applyDueReleases", () => {
     expect(result.outcomes.find(o => o.ref.entryId === "e1")?.failure).toBe(
       "WRITE_FAILED"
     );
+  });
+
+  it("records a write the publish gate refuses for approval as held, not as a failed write", async () => {
+    // The approval went between the component's question and this document's write, and the
+    // write's own gate refused it: the hold the question asks about, so not retried as a write.
+    const publish = vi.fn(async () => {
+      throw NextlyError.validation({
+        errors: [
+          { path: "shared", code: "NOT_APPROVED", message: "Not approved." },
+        ],
+      });
+    });
+    const result = await applyDueReleases(
+      deps({ members: [member({ entryId: "e1" })], mutations: { publish } })
+    );
+
+    expect(result.outcomes.map(outcome => outcome.failure)).toEqual([
+      "NOT_APPROVED",
+    ]);
+  });
+
+  it("keeps a gate refusal for anything besides approval a failed write", async () => {
+    // The control: a refusal naming another code is still a write that failed, retried.
+    const publish = vi.fn(async () => {
+      throw NextlyError.validation({
+        errors: [
+          { path: "shared", code: "NOT_APPROVED", message: "Not approved." },
+          { path: "es", code: "REQUIRED", message: "Required." },
+        ],
+      });
+    });
+    const result = await applyDueReleases(
+      deps({ members: [member({ entryId: "e1" })], mutations: { publish } })
+    );
+
+    expect(result.outcomes.map(outcome => outcome.failure)).toEqual([
+      "WRITE_FAILED",
+    ]);
   });
 
   it("REFUSES to write for a release cancelled after the pass began", async () => {
@@ -1482,5 +1546,352 @@ describe("a release nothing about retrying could fix is STOPPED", () => {
     const result = await applyDueReleases(d);
     expect(blockedBy(d)).toEqual([]);
     expect(result.blocked).toBe(0);
+  });
+});
+
+describe("applyDueReleases asks whether each document going live is held back", () => {
+  const blockedIn = (d: ApplyDueReleasesDeps): string[] =>
+    vi
+      .mocked(d.repository.blockReleases)
+      .mock.calls.flatMap(call => call[0].map(entry => entry.id));
+
+  it("flushes a begun component whose approval question fails, as it flushes one held back", async () => {
+    // An earlier pass wrote one member; the question about the rest fails. Kept scheduled, the
+    // component shows a reader nothing more, so its pages are flushed as for any hold.
+    const done = member({ id: "m-done", entryId: "e1" });
+    const waiting = member({ id: "m-wait", entryId: "e2" });
+    const base = deps({
+      members: [done, waiting],
+      marks: new Map([["m-done", 0]]),
+    });
+    const revalidateReleases = vi.fn(async (_ids: readonly string[]) => {});
+    const d: ApplyDueReleasesDeps = {
+      ...base,
+      repository: { ...base.repository, revalidateReleases },
+      notApproved: async () => {
+        throw new Error("connection reset");
+      },
+    };
+
+    const result = await applyDueReleases(d);
+
+    expect(result.outcomes.map(outcome => outcome.failure)).toContain(
+      "APPROVAL_CHECK_FAILED"
+    );
+    expect(blockedIn(d)).toEqual([]);
+    expect(revalidateReleases.mock.calls.flatMap(([ids]) => ids)).toEqual([
+      "r1",
+    ]);
+  });
+
+  it("refuses a held publish without writing it, and stops its release rather than retrying it", async () => {
+    const publish = vi.fn(async () => {});
+    const held = member({ entryId: "e1" });
+    const d: ApplyDueReleasesDeps = {
+      ...deps({ members: [held], mutations: { publish } }),
+      notApproved: async documents =>
+        new Set(documents.map(document => document.id)),
+    };
+
+    const result = await applyDueReleases(d);
+
+    expect(publish).not.toHaveBeenCalled();
+    expect(result.outcomes.map(outcome => outcome.failure)).toEqual([
+      "NOT_APPROVED",
+    ]);
+    expect(blockedIn(d)).toEqual(["r1"]);
+    expect(result).toMatchObject({ applied: 0, blocked: 1, published: 0 });
+  });
+
+  it("asks about every publish of a release before writing any, so a held later member leaves none of it live", async () => {
+    const publish = vi.fn(async () => {});
+    const unpublish = vi.fn(async () => {});
+    const first = member({ id: "m-first", entryId: "e1" });
+    const coming = member({
+      id: "m-down",
+      entryId: "e2",
+      action: "unpublish",
+    });
+    const later = member({ id: "m-later", entryId: "e3" });
+    const asked = vi.fn(
+      async (documents: readonly { id: string }[]) =>
+        new Set(
+          documents.map(document => document.id).filter(id => id === "m-later")
+        )
+    );
+    const d: ApplyDueReleasesDeps = {
+      ...deps({
+        members: [first, coming, later],
+        mutations: { publish, unpublish },
+      }),
+      notApproved: asked,
+    };
+
+    const result = await applyDueReleases(d);
+
+    // One question for the release's publishes, asked before its first write.
+    expect(asked.mock.calls.map(call => call[0].map(doc => doc.id))).toEqual([
+      ["m-first", "m-later"],
+    ]);
+    expect(publish).not.toHaveBeenCalled();
+    expect(unpublish).not.toHaveBeenCalled();
+    expect(
+      result.outcomes.map(outcome => [outcome.memberId, outcome.failure])
+    ).toEqual([
+      ["m-first", "NOT_APPROVED"],
+      ["m-down", "NOT_APPROVED"],
+      ["m-later", "NOT_APPROVED"],
+    ]);
+    // Only the held member is named as held; the others say what they wait for.
+    expect(
+      result.outcomes.find(outcome => outcome.memberId === "m-later")?.detail
+    ).toBeUndefined();
+    expect(
+      result.outcomes.find(outcome => outcome.memberId === "m-first")?.detail
+    ).toContain("m-later");
+    expect(blockedIn(d)).toEqual(["r1"]);
+    expect(result).toMatchObject({ applied: 0, blocked: 1, published: 0 });
+  });
+
+  it("keeps a release an earlier pass began scheduled when a later member is held, and finishes it once approved", async () => {
+    // Stopped, it would stay half live for good: the first document went live on a pass that was
+    // cut off, and nothing would ever write the second.
+    const publish = vi.fn(async () => {});
+    const done = member({ id: "m-done", entryId: "e1" });
+    const rest = member({ id: "m-rest", entryId: "e2" });
+    const notApproved = vi
+      .fn<NonNullable<ApplyDueReleasesDeps["notApproved"]>>()
+      .mockResolvedValueOnce(new Set(["m-rest"]))
+      .mockResolvedValue(new Set<string>());
+    const d: ApplyDueReleasesDeps = {
+      // The first member's mark, left by the pass that wrote it, for the release's revision.
+      ...deps({
+        members: [done, rest],
+        mutations: { publish },
+        marks: new Map([["m-done", 0]]),
+      }),
+      notApproved,
+    };
+
+    const first = await applyDueReleases(d);
+
+    expect(publish).not.toHaveBeenCalled();
+    expect(
+      first.outcomes.find(outcome => outcome.memberId === "m-rest")?.failure
+    ).toBe("NOT_APPROVED");
+    expect(blockedIn(d)).toEqual([]);
+    expect(first).toMatchObject({ blocked: 0, published: 0 });
+
+    const second = await applyDueReleases(d);
+
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(second).toMatchObject({ blocked: 0, published: 1 });
+  });
+
+  it("counts a release as begun from a receipt the planner drops, a losing publish's included", async () => {
+    // r1 published e1 on a pass that was cut off; r2, due since, takes e1 down and wins it, so
+    // the plan holds r2's takedown and not r1's applied publish. r1's other document is held.
+    const unpublish = vi.fn(async () => {});
+    const d: ApplyDueReleasesDeps = {
+      ...deps({
+        releases: [
+          release(),
+          release({
+            id: "r2",
+            scheduledAt: new Date("2026-03-01T00:00:00.000Z"),
+          }),
+        ],
+        members: [
+          member({ id: "m-pub", releaseId: "r1", entryId: "e1" }),
+          member({ id: "m-held", releaseId: "r1", entryId: "e2" }),
+          member({
+            id: "m-down",
+            releaseId: "r2",
+            entryId: "e1",
+            action: "unpublish",
+          }),
+        ],
+        mutations: { unpublish },
+        marks: new Map([["m-pub", 0]]),
+      }),
+      notApproved: async documents =>
+        new Set(
+          documents.map(document => document.id).filter(id => id === "m-held")
+        ),
+    };
+
+    const result = await applyDueReleases(d);
+
+    expect(unpublish).not.toHaveBeenCalled();
+    expect(blockedIn(d)).toEqual([]);
+    expect(result).toMatchObject({ blocked: 0, published: 0 });
+  });
+
+  it("asks about the member it is about to publish, by its id and document", async () => {
+    const asked = vi.fn(
+      async (_documents: readonly { id: string; entryId: string }[]) =>
+        new Set<string>()
+    );
+    const d: ApplyDueReleasesDeps = {
+      ...deps({ members: [member({ id: "m-pub", entryId: "e7" })] }),
+      notApproved: asked,
+    };
+
+    const result = await applyDueReleases(d);
+
+    expect(asked.mock.calls.map(call => call[0])).toEqual([
+      [
+        {
+          id: "m-pub",
+          scopeKind: "collection",
+          scopeSlug: "posts",
+          entryId: "e7",
+        },
+      ],
+    ]);
+    expect(result).toMatchObject({ applied: 1, published: 1 });
+  });
+
+  it("never asks about a document coming down", async () => {
+    const asked = vi.fn(async () => new Set(["anything"]));
+    const unpublish = vi.fn(async () => {});
+    const d: ApplyDueReleasesDeps = {
+      ...deps({
+        members: [member({ action: "unpublish" })],
+        mutations: { unpublish },
+      }),
+      notApproved: asked,
+    };
+
+    const result = await applyDueReleases(d);
+
+    expect(asked).not.toHaveBeenCalled();
+    expect(unpublish).toHaveBeenCalledTimes(1);
+    expect(result).toMatchObject({ applied: 1, blocked: 0, published: 1 });
+  });
+
+  it("writes nothing and retries when the question itself fails, without stopping the release", async () => {
+    const publish = vi.fn(async () => {});
+    const notApproved = vi
+      .fn<NonNullable<ApplyDueReleasesDeps["notApproved"]>>()
+      .mockRejectedValueOnce(new Error("connection reset"))
+      .mockResolvedValue(new Set<string>());
+    const d: ApplyDueReleasesDeps = {
+      ...deps({ mutations: { publish } }),
+      notApproved,
+    };
+
+    const result = await applyDueReleases(d);
+
+    expect(publish).not.toHaveBeenCalled();
+    expect(result.outcomes[0]).toMatchObject({
+      failure: "APPROVAL_CHECK_FAILED",
+      detail: "connection reset",
+    });
+    expect(blockedIn(d)).toEqual([]);
+    expect(result).toMatchObject({ blocked: 0, published: 0 });
+
+    // The next pass, the question answered, writes the member and settles its release.
+    const retried = await applyDueReleases(d);
+
+    // Asked again about the same member, not published on the strength of nothing.
+    expect(
+      notApproved.mock.calls.map(call => call[0].map(doc => doc.entryId))
+    ).toEqual([["e1"], ["e1"]]);
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(retried).toMatchObject({ applied: 1, blocked: 0, published: 1 });
+  });
+});
+
+describe("the reason each stopped release is given", () => {
+  /** One action's outcome for release `releaseId`. */
+  const outcome = (
+    releaseId: string,
+    failure: MaterialisationOutcome["failure"],
+    heldForAnother?: true
+  ): MaterialisationOutcome => ({
+    ref: {
+      scopeKind: "collection",
+      scopeSlug: "posts",
+      entryId: `${releaseId}-${failure ?? "ok"}`,
+      locale: null,
+    },
+    memberId: `m-${releaseId}`,
+    releaseId,
+    effect: "publish",
+    failure,
+    ...(heldForAnother ? { heldForAnother } : {}),
+  });
+
+  /** The outcomes, counting how many times they are walked from the start. */
+  function countedWalks(outcomes: readonly MaterialisationOutcome[]) {
+    const walks = { count: 0 };
+    const iterable: Iterable<MaterialisationOutcome> = {
+      [Symbol.iterator]() {
+        walks.count += 1;
+        return outcomes[Symbol.iterator]();
+      },
+    };
+    return { iterable, walks };
+  }
+
+  it("gives every release its own reason from one walk of the outcomes", () => {
+    const outcomes = [
+      // Withdrawn approvals, and one failure a retry could fix, which does not
+      // count against the release: still not approved.
+      outcome("approval", "NOT_APPROVED"),
+      outcome("approval", "WRITE_FAILED"),
+      outcome("approval", "NOT_APPROVED"),
+      // A withdrawn approval beside another lasting failure: a document problem.
+      outcome("mixed", "NOT_APPROVED"),
+      outcome("mixed", "AUTHOR_UNAVAILABLE"),
+      // A lasting failure, with a passing action and one a retry could fix beside it.
+      outcome("author", null),
+      outcome("author", "WRITE_FAILED"),
+      outcome("author", "NO_RECORDED_AUTHOR"),
+      // Held only for another release's document: no failure of its own.
+      outcome("held", "NOT_APPROVED", true),
+      // Only failures a retry could fix: none that stopped it.
+      outcome("transient", "IDENTITY_LOOKUP_FAILED"),
+      // A lasting failure of its own, interleaved after the others.
+      outcome("approval", null),
+      outcome("late", "LOCALE_SCOPE_UNSUPPORTED"),
+    ];
+    const { iterable, walks } = countedWalks(outcomes);
+    const permanent = new Set(["approval", "mixed", "author", "held", "late"]);
+
+    const reasonOf = stopReasonsOf(permanent, iterable);
+    const reasons = Object.fromEntries(
+      [
+        "approval",
+        "mixed",
+        "author",
+        "held",
+        "transient",
+        "late",
+        // A release sharing a document with them, with no outcome at all.
+        "beside",
+      ].map(id => [id, reasonOf(id)])
+    );
+
+    expect(reasons).toEqual({
+      approval: "not-approved",
+      mixed: "document-problem",
+      author: "document-problem",
+      held: "shares-documents",
+      transient: "shares-documents",
+      late: "document-problem",
+      beside: "shares-documents",
+    });
+    // Seven releases asked about, and the outcomes walked once for all of them.
+    expect(walks.count).toBe(1);
+  });
+
+  it("says a release that is not itself broken shares documents, whatever its outcomes say", () => {
+    const reasonOf = stopReasonsOf(new Set(["other"]), [
+      outcome("beside", "AUTHOR_UNAVAILABLE"),
+    ]);
+
+    expect(reasonOf("beside")).toBe("shares-documents");
   });
 });

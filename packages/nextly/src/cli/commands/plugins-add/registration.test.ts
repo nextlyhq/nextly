@@ -112,6 +112,104 @@ describe("a package's nextly.plugin declaration", () => {
       kind: "invalid",
     });
   });
+
+  it("is read from a full declaration's registration part", () => {
+    expect(
+      readDeclaration({
+        name: PKG,
+        nextly: {
+          format: 1,
+          core: "^0.0.2-alpha.81",
+          databases: ["sqlite"],
+          plugin: { export: "seoPlugin" },
+          collections: ["redirects"],
+        },
+      })
+    ).toEqual({
+      kind: "declared",
+      registration: {
+        exportName: "seoPlugin",
+        localName: "seoPlugin",
+        call: false,
+        options: {},
+      },
+    });
+  });
+
+  it("is absent from a full declaration that leaves its registration out", () => {
+    // Registered then by the one plugin its entry exports, as a package that
+    // declares nothing is.
+    expect(
+      readDeclaration({
+        name: PKG,
+        nextly: { format: 1, core: "^1.0.0", databases: ["sqlite"] },
+      })
+    ).toEqual({ kind: "none" });
+  });
+
+  it("refuses a malformed registration block alone in the words it always used", () => {
+    // A package with only today's block is refused as it was before the
+    // declaration had a format, naming the field within the block.
+    expect(
+      readDeclaration({ name: PKG, nextly: { plugin: { export: "a-b" } } })
+    ).toEqual({
+      kind: "invalid",
+      problem:
+        "Its `nextly.plugin` does not parse: export: `export` must be a JavaScript name, or `default`",
+    });
+    expect(
+      readDeclaration({
+        name: PKG,
+        nextly: {
+          plugin: { export: "a", options: { x: { description: "X" } } },
+        },
+      })
+    ).toEqual({
+      kind: "invalid",
+      problem:
+        "Its `nextly.plugin` does not parse: `options` are given to a call, so they need `call: true`",
+    });
+  });
+
+  it("refuses a full declaration that does not parse under its own code, naming the field", () => {
+    // Not PLUGIN_DECLARATION_INVALID, whose cause is the registration block:
+    // here the block may be fine or absent, and another field is not.
+    let refused: unknown;
+    try {
+      readDeclaration({
+        name: PKG,
+        nextly: {
+          format: 1,
+          core: "^1.0.0",
+          databases: [],
+          plugin: { export: "seoPlugin" },
+        },
+      });
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(CliError);
+    const error = refused as CliError;
+    expect(error.code).toBe("PLUGIN_DECLARATION_MALFORMED");
+    expect(error.why).toContain("nextly.databases:");
+  });
+
+  it("refuses a declaration in a newer format, naming the format and the Nextly it works with", async () => {
+    let refused: unknown;
+    try {
+      readDeclaration({
+        name: PKG,
+        nextly: { format: 3, core: "^3.0.0", plugin: { export: "seoPlugin" } },
+      });
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(CliError);
+    const error = refused as CliError;
+    expect(error.code).toBe("PLUGIN_DECLARATION_FORMAT_NEWER");
+    expect(error.what).toContain("format 3");
+    expect(error.why).toContain('works with Nextly "^3.0.0"');
+  });
 });
 
 describe("a package that declares nothing", () => {
@@ -163,14 +261,14 @@ const SEO: Registration = {
 describe("the options a declaration asks for", () => {
   it("are taken from --option", async () => {
     expect(
-      await settleOptions(PKG, SEO.options, ["siteUrl=https://example.com"])
+      await settleOptions(PKG, SEO, ["siteUrl=https://example.com"])
     ).toEqual({ siteUrl: "https://example.com" });
   });
 
   it("are asked for when not given, where someone can answer", async () => {
     const asked: string[] = [];
     expect(
-      await settleOptions(PKG, SEO.options, [], async name => {
+      await settleOptions(PKG, SEO, [], async name => {
         asked.push(name);
         return "https://example.com";
       })
@@ -179,7 +277,7 @@ describe("the options a declaration asks for", () => {
   });
 
   it("refuse a run that leaves one out with no one to ask", async () => {
-    expect(await codeOf(() => settleOptions(PKG, SEO.options, []))).toBe(
+    expect(await codeOf(() => settleOptions(PKG, SEO, []))).toBe(
       "PLUGIN_OPTION_MISSING"
     );
   });
@@ -199,7 +297,7 @@ describe("the options a declaration asks for", () => {
       "siteUrl=https://b.test",
     ],
   ])("refuse %s", async (_, ...given) => {
-    expect(await codeOf(() => settleOptions(PKG, SEO.options, given))).toBe(
+    expect(await codeOf(() => settleOptions(PKG, SEO, given))).toBe(
       "PLUGIN_OPTION_INVALID"
     );
   });
@@ -211,6 +309,88 @@ describe("the options a declaration asks for", () => {
     expect(entryText({ ...SEO, options: {} }, "seo", {})).toBe("seo()");
     expect(entryText({ ...SEO, call: false, options: {} }, "seo", {})).toBe(
       "seo"
+    );
+  });
+});
+
+/** A registration with a required option and one the plugin can do without. */
+const AI: Registration = {
+  exportName: "ai",
+  localName: "ai",
+  call: true,
+  options: {
+    providers: { description: "The provider to use" },
+    model: { description: "The model to use", required: false },
+  },
+};
+
+describe("an option the plugin can do without", () => {
+  it("is neither asked for nor refused when left out, and has no value", async () => {
+    const asked: string[] = [];
+    const ask = async (name: string) => {
+      asked.push(name);
+      return "openai";
+    };
+    expect(await settleOptions(PKG, AI, ["providers=openai"], ask)).toEqual({
+      providers: "openai",
+    });
+    expect(await settleOptions(PKG, AI, [], ask)).toEqual({
+      providers: "openai",
+    });
+    expect(asked).toEqual(["providers"]);
+  });
+
+  it("is written into the entry when given, and left out of it when not", async () => {
+    const given = await settleOptions(PKG, AI, [
+      "providers=openai",
+      "model=gpt-5",
+    ]);
+    expect(entryText(AI, "ai", given)).toBe(
+      'ai({ providers: "openai", model: "gpt-5" })'
+    );
+    const left = await settleOptions(PKG, AI, ["providers=openai"]);
+    expect(entryText(AI, "ai", left)).toBe('ai({ providers: "openai" })');
+  });
+
+  it("leaves the call with no options when none is given, as the entry is written", async () => {
+    const optional: Registration = {
+      ...AI,
+      options: { model: { description: "The model", required: false } },
+    };
+    const values = await settleOptions(PKG, optional, []);
+    expect(entryText(optional, "ai", values)).toBe("ai()");
+    const calls: unknown[][] = [];
+    await pluginFrom(
+      PKG,
+      {
+        ai: (...args: unknown[]) => {
+          calls.push(args);
+          return definition();
+        },
+      },
+      optional,
+      values
+    );
+    expect(calls).toEqual([[]]);
+  });
+});
+
+describe("the refusal of a required option left out", () => {
+  it("names the plugin and the option, with the exact command and the config line it writes", async () => {
+    const error = await settleOptions(PKG, AI, ["model=gpt-5"]).catch(
+      (caught: unknown) => caught
+    );
+    expect(error).toBeInstanceOf(CliError);
+    const refusal = error as CliError;
+    expect(refusal.code).toBe("PLUGIN_OPTION_MISSING");
+    expect(refusal.what).toBe('"@acme/seo" needs providers to be installed.');
+    expect(refusal.why).toContain("providers: The provider to use.");
+    // The options already given are repeated, so the command runs as shown.
+    expect(refusal.next).toContain(
+      "`nextly plugins add @acme/seo --option model=gpt-5 --option providers=<value>`"
+    );
+    expect(refusal.next).toContain(
+      '`ai({ providers: "<value>", model: "gpt-5" })` into nextly.config.ts'
     );
   });
 });

@@ -7,6 +7,11 @@
 export const NEXTLY_ERROR_STATUS = {
   VALIDATION_ERROR: 400,
   INVALID_INPUT: 400,
+  // A call to the command door naming a protocol version the site does not
+  // serve, or none. Separate from INVALID_INPUT: the call itself may be
+  // sound, and what fixes it is upgrading the command line or the site,
+  // which the message names.
+  PROTOCOL_VERSION_UNSUPPORTED: 400,
   AUTH_REQUIRED: 401,
   AUTH_INVALID_CREDENTIALS: 401,
   TOKEN_EXPIRED: 401,
@@ -37,6 +42,45 @@ export const NEXTLY_ERROR_STATUS = {
   // permission, and the row is what is wrong. Generic: it never says which
   // rule, or which field.
   ACTION_NOT_AVAILABLE: 403,
+  // An agent's run through the command door above what the site's AI access
+  // level lets agents run. Separate from FORBIDDEN: the person the agent acts
+  // for may hold every permission the run needs, and the setting, which the
+  // message names, is what an owner changes.
+  AI_ACCESS_LEVEL_EXCEEDED: 403,
+  // An agent pass asked for while the site's AI access is Off, or while
+  // `NEXTLY_AI=off` or the config's `ai: "off"` holds it there. Separate from
+  // FORBIDDEN: the person asking may hold every permission, and the switch,
+  // which the message names, is what keeps agents out.
+  AGENT_PASS_AI_ACCESS_OFF: 403,
+  // An API key an admin marked as an agent's, used while the site's AI
+  // access is Off, or while `NEXTLY_AI=off` or the config's `ai: "off"`
+  // holds it there. Separate from FORBIDDEN: the key may hold every
+  // permission, and the switch, which the message names, keeps agents out.
+  AGENT_KEY_AI_ACCESS_OFF: 403,
+  // A run through the site's command door or the AI apps' door refused by
+  // the approval policy while the site's AI access is Off, or held there by
+  // `NEXTLY_AI=off` or the config's `ai: "off"`: Off shuts those doors to
+  // every caller. Separate from FORBIDDEN: the caller may hold every
+  // permission, and the switch, which the message names, is what is shut.
+  RUN_REFUSED_AI_ACCESS_OFF: 403,
+  // The approval policy asked about a caller through a door it never comes
+  // through, such as an agent pass on the person's own machine. Refused
+  // rather than judged by another door's rules.
+  CALLER_NOT_ON_DOOR: 403,
+  // The command line's run on the person's own machine asked about a
+  // database that isn't on that machine: only a local database runs
+  // without asking. Separate from FORBIDDEN: the person's permissions are
+  // not the problem, the target is.
+  NOT_A_LOCAL_DATABASE: 403,
+  // The command line on this machine asked for a critical run, or one that
+  // removes data for good, on a database stamped production (reached at a
+  // local address through a tunnel, a proxy or a forwarded port), without
+  // that run's own leave. Separate from FORBIDDEN: the person may hold every
+  // permission, and the database's stamp is what refuses.
+  PRODUCTION_DATABASE_REFUSED: 403,
+  // The approval policy asked about a caller of a kind it does not know.
+  // Refused, never let through, since an unknown caller can't be judged.
+  UNKNOWN_CALLER: 403,
   NOT_FOUND: 404,
   // A write to a collection or Single removed from code: its registry row
   // says the app's code defines it, and the running configuration no longer
@@ -50,6 +94,28 @@ export const NEXTLY_ERROR_STATUS = {
   // ENTITY_REMOVED_FROM_CODE gives: retrying cannot change it, and
   // `nextly migrate` does.
   ENTITY_NOT_MIGRATED: 409,
+  // An API key an agent asked for, on a database `nextly migrate` has not
+  // yet given the agent mark every such key carries: refused before anything
+  // is made, naming `nextly migrate`. 409 as ENTITY_NOT_MIGRATED: the
+  // database is behind the code, and migrating it is the fix.
+  API_KEY_AGENT_MARK_NOT_MIGRATED: 409,
+  // An API key whose row was written but could not be read back, and then
+  // could not be revoked either: it may be live, and nothing can show its
+  // secret again, so the person is told to find it in API keys and revoke it.
+  // 500: the site failed, not the request.
+  API_KEY_UNCONFIRMED: 500,
+  // A restore or an emptying of a collection whose `restore-<collection>` or
+  // `empty-<collection>` a review workflow's step made first: that row is the
+  // workflow's, with its grants, so the trash will not take it for its own.
+  // 409 for the reason ENTITY_REMOVED_FROM_CODE gives: retrying cannot change
+  // it, and renaming the step's permission does.
+  TRASH_PERMISSION_HELD_BY_ANOTHER: 409,
+  // A run that needs a safety copy first (more than 25 items at once, or
+  // data removed for good, on a site that isn't on the person's machine)
+  // while this version can't take one: refused before anything changes.
+  // 409 for the reason ENTITY_REMOVED_FROM_CODE gives: retrying cannot
+  // change it, and a version that takes safety copies does.
+  SAFETY_COPY_NOT_AVAILABLE: 409,
   // The path exists and this verb is not one it serves. Distinct from NOT_FOUND, which would
   // tell the caller the address is wrong when only the method is; the response carries `Allow`.
   METHOD_NOT_ALLOWED: 405,
@@ -64,6 +130,11 @@ export const NEXTLY_ERROR_STATUS = {
   // allocation already answer and which a retry keys on: this one must never
   // be retried, since the same version stays out of date.
   STALE_VERSION: 409,
+  // A write or a schema change that waited the hold's 30 seconds for another change of the same
+  // collection (a collection delete, a Builder save deleting a field's values) and was refused
+  // before anything changed. Its own code beside CONFLICT so a caller, a release run among them,
+  // can tell the refusal is safe to try again once the other change ends.
+  COLLECTION_BEING_CHANGED: 409,
   // An update that must say which version of a document it was made from, or
   // that it overwrites whatever is stored, and said neither: 428, Precondition
   // Required. Its own code beside STALE_VERSION: nothing is out of date, the
@@ -77,6 +148,12 @@ export const NEXTLY_ERROR_STATUS = {
   // Deliberately NOT added to CANONICAL_CODE_FOR_STATUS -- that list drives the
   // status -> code direction, where 422 stays mapped to INVALID_INPUT.
   BUSINESS_RULE_VIOLATION: 422,
+  // A submit for review naming a step that is not a submit (an approval, a request for changes
+  // or a move). 400: the call names the wrong step, whatever the document's state.
+  WORKFLOW_STEP_NOT_SUBMIT: 400,
+  // A submit for review naming no step, of a part whose stage no submit step leaves. 409 like a
+  // stale write: the part's state stands in the way, not the call, and it may change.
+  WORKFLOW_NO_SUBMIT_STEP: 409,
   INTERNAL_ERROR: 500,
   DATABASE_ERROR: 500,
   // A request waited `pool.connectionTimeoutMs` for a database connection and
@@ -126,6 +203,9 @@ export const NEXTLY_ERROR_STATUS = {
   NEXTLY_LEGACY_BOOKKEEPING_DETECTED: 409,
   NEXTLY_UPGRADE_TABLE_NAME_COLLISION: 409,
   NEXTLY_UPGRADE_IN_PROGRESS: 409,
+  // A column the upgrade moves to the translations table is held by something a drop of it would
+  // break or silently change: an index on more columns than it, or one on part of it.
+  NEXTLY_UPGRADE_COLUMN_HELD: 409,
   // Plan C2 — nextly migrate phases.
   NEXTLY_MIGRATE_LOCK_BUSY: 409,
   // A schema change waited for a table another database session holds, past
@@ -300,6 +380,18 @@ export const NEXTLY_ERROR_STATUS = {
   // implicit English alone, and its translations in other languages would read as gone. 500 for the
   // same reason: the remedy is the server's configuration.
   NEXTLY_PER_LANGUAGE_STORAGE_LANGUAGES_UNDECLARED: 500,
+  // `nextly upgrade` found two configured language codes that become one code once in their
+  // standard form (`pt_BR` beside `pt-BR`): it changes nothing until the developer keeps one. 500
+  // for the same reason: the remedy is the site's configuration.
+  NEXTLY_LANGUAGE_CODES_COLLIDE: 500,
+  // The configuration writes a language code the earlier way (`pt_BR`) and the database still
+  // stores rows under it: the start refuses until `nextly upgrade` has moved them to the standard
+  // code they are read as. 500: the remedy is a command the developer runs.
+  NEXTLY_LANGUAGE_CODES_NOT_UPGRADED: 500,
+  // `nextly upgrade` found a translated entity whose values are both on its main table and in its
+  // translations table, with no record saying the copy across finished: which copy is current
+  // cannot be told, so it changes nothing until `nextly migrate --repair-localization` has run.
+  NEXTLY_UPGRADE_LOCALISATION_UNRESOLVED: 500,
   // `db.postgres.schema` names a schema holding no installation while another
   // schema of the database holds one: the setting moved on an existing site.
   // 500 for the same reason as the mismatch above: a boot-time refusal of the

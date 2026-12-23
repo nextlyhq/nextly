@@ -29,9 +29,11 @@ import {
   newestMigrationIn,
   type RunnersFolderReading,
 } from "./domains/schema/build-schema-version";
+import { NextlyError } from "./errors/nextly-error";
 import { nextlyTracingIncludes } from "./next-runtime-includes";
 import { statedDialect } from "./shared/lib/stated-dialect";
 import { DEFAULT_MIGRATIONS_DIR } from "./shared/types/migrations-dir-default";
+import { getSvgSecurityHeaders } from "./storage/svg-security";
 
 // The files `withNextly` adds to every route's trace, for a config that is not
 // wrapped in it to add itself.
@@ -63,6 +65,21 @@ const NEXTLY_SERVER_EXTERNAL_PACKAGES = [
   "drizzle-kit",
   // Auth (jose is a pure ESM package, no native bindings)
   "jose",
+  // Loaded at run time and broken by a bundle: the password hasher, the image
+  // library (a native binding) and the compiler that loads the config. A new
+  // project's config lists them; here too, for a config wrapped with no list.
+  "bcryptjs",
+  "sharp",
+  "esbuild",
+  // The command line's keychain: a native binding no bundler can place in a
+  // server chunk. No app graph reaches it (a test walks them); listed so a
+  // later reach loads it from node_modules instead of failing the bundle.
+  "@napi-rs/keyring",
+  // The SVG sanitiser (DOMPurify on jsdom; Next.js keeps jsdom out by
+  // itself). Where Node's require(esm) is off, it runs in a worker thread
+  // that loads it from disk, so it must be in the function's file trace,
+  // which a package bundled into a server chunk is not.
+  "isomorphic-dompurify",
 ];
 
 /**
@@ -74,7 +91,7 @@ const NEXTLY_SERVER_EXTERNAL_PACKAGES = [
  * Next.js, so a crawler Next.js adds is not silently dropped.
  */
 const NEXT_DEFAULT_HTML_LIMITED_BOTS =
-  "[\\w-]+-Google|Google-[\\w-]+|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight";
+  "[\\w-]-Google|Google-[\\w-]|Chrome-Lighthouse|Slurp|DuckDuckBot|baiduspider|yandex|sogou|bitlybot|tumblr|vkShare|quora link preview|redditbot|ia_archiver|Bingbot|BingPreview|applebot|facebookexternalhit|facebookcatalog|Twitterbot|LinkedInBot|Slackbot|Discordbot|WhatsApp|SkypeUriPreview|Yeti|googleweblight";
 
 /**
  * The crawlers a Nextly site also waits for, besides Next.js's own list: the
@@ -96,6 +113,13 @@ const NEXTLY_ADDED_HTML_LIMITED_BOTS = [
   "Amazonbot",
   "Bytespider",
   "meta-externalagent",
+  // Meta's and Amazon's AI search crawlers and the fetchers each sends for a
+  // person's request: they read the HTML they are sent, and none is known
+  // to run a page's script.
+  "meta-webindexer",
+  "meta-externalfetcher",
+  "Amzn-SearchBot",
+  "Amzn-User",
   "DuckAssistBot",
   "MistralAI-User",
   "cohere-ai",
@@ -117,6 +141,241 @@ export const nextlyHtmlLimitedBots: RegExp = new RegExp(
   [NEXT_DEFAULT_HTML_LIMITED_BOTS, ...NEXTLY_ADDED_HTML_LIMITED_BOTS].join("|"),
   "i"
 );
+
+/** A path separator as a request may spell it: `/` or `%2F`. */
+const SENT_SLASH = `(?:\\/|%2[fF])`;
+
+/** Options for {@link nextlyUploadHeaders}. */
+export interface NextlyUploadHeadersOptions {
+  /**
+   * The address local uploads are served at: the local storage's
+   * `publicPath`. Defaults to `/uploads`, that setting's default.
+   */
+  publicPath?: string;
+  /**
+   * Who may show the admin's pages in a frame. Unset, the admin's pages are
+   * sent `X-Frame-Options: SAMEORIGIN` alone, so only the site's own pages
+   * may frame them, which stops another site, even one on a sibling
+   * subdomain, laying its own page over the admin's buttons (clickjacking).
+   * Set, it is the sources of a `Content-Security-Policy: frame-ancestors`
+   * directive sent as well, such as `"'self' https://preview.example.com"`,
+   * with `X-Frame-Options` beside it for `'self'` (`SAMEORIGIN`) and
+   * `'none'` (`DENY`), the two values it can say. `false` sends neither.
+   * Either way the rule comes first, so a header rule of the site's own
+   * sending either header on an admin page overrides it.
+   */
+  adminFrameAncestors?: string | false;
+}
+
+/** A rule of a Next.js config's `headers()`. */
+export interface NextlyHeaderRule {
+  source: string;
+  headers: { key: string; value: string }[];
+}
+
+/**
+ * The admin's pages as a request may spell their address: `/admin` and
+ * every path below it, each character also percent-encoded (Next.js matches
+ * a header rule against the address as sent but routes it decoded, so
+ * `/%61dmin/approvals/1` is the approvals page), except the API handler at
+ * `/admin/api`, whose route sets its own `frame-ancestors 'none'` on what
+ * it answers (`createSecurityHeadersMiddleware`).
+ */
+const ADMIN_PAGES_SOURCE = `/:nextlyAdmin(${asSent("admin", false)}(?:${SENT_SLASH}(?!${asSent("api", false)}(?:${SENT_SLASH}|$)).*)?)`;
+
+/**
+ * The headers an admin page carries against being framed:
+ * `X-Frame-Options: SAMEORIGIN` by default, which every browser reads; a
+ * `frame-ancestors` policy only when the site names its sources, so a policy
+ * the site sends itself is never replaced by one of Nextly's.
+ */
+function adminFrameHeaders(
+  frameAncestors: string | false | undefined
+): NextlyHeaderRule["headers"] {
+  if (frameAncestors === false) return [];
+  if (frameAncestors === undefined) {
+    return [{ key: "X-Frame-Options", value: "SAMEORIGIN" }];
+  }
+  const sources = frameAncestorSources(frameAncestors);
+  const headers = [
+    { key: "Content-Security-Policy", value: `frame-ancestors ${sources}` },
+  ];
+  const xFrameOptions = X_FRAME_OPTIONS_FOR.get(sources);
+  if (xFrameOptions !== undefined) {
+    headers.push({ key: "X-Frame-Options", value: xFrameOptions });
+  }
+  return headers;
+}
+
+/**
+ * The `X-Frame-Options` value saying the same as a `frame-ancestors` list.
+ * It cannot list origins, so only these two have one; for any other the
+ * policy stands alone, which browsers that read `frame-ancestors` follow
+ * over `X-Frame-Options` anyway.
+ */
+const X_FRAME_OPTIONS_FOR: ReadonlyMap<string, string> = new Map([
+  ["'self'", "SAMEORIGIN"],
+  ["'none'", "DENY"],
+]);
+
+/**
+ * The sources `adminFrameAncestors` names. The value becomes part of a
+ * header, so it must be one directive's sources: never a second directive
+ * (`;`), a second policy (`,`) or a line break.
+ */
+function frameAncestorSources(frameAncestors: string): string {
+  const sources = frameAncestors.trim();
+  if (sources === "" || /[;,\r\n]/.test(sources)) {
+    throw NextlyError.configuration({
+      logMessage: `adminFrameAncestors must be the sources of one frame-ancestors directive, such as "'self' https://preview.example.com" (got ${JSON.stringify(frameAncestors)}).`,
+    });
+  }
+  return sources;
+}
+
+/**
+ * The rule sending {@link adminFrameHeaders} on the admin's pages; none when
+ * it sends nothing. Placed FIRST in every list of rules Nextly returns:
+ * Next.js applies every matching rule, and when two set the same header the
+ * later one wins ("If two headers match the same path and set the same
+ * header key, the last header key will override the first",
+ * https://nextjs.org/docs/app/api-reference/config/next-config-js/headers).
+ * A site rule of its own for either header, scoped to one admin route or
+ * conditional on `has`/`missing`, so overrides it on the requests it matches.
+ */
+function adminFrameRules(
+  frameAncestors: string | false | undefined
+): NextlyHeaderRule[] {
+  const headers = adminFrameHeaders(frameAncestors);
+  return headers.length === 0 ? [] : [{ source: ADMIN_PAGES_SOURCE, headers }];
+}
+
+/**
+ * Header rules for a Next.js config's `headers()`, for media stored on local
+ * disk. Next.js serves a file in `public/uploads` itself, as a static file,
+ * whenever it has it (every request in development, and every file present
+ * when a production server starts), so the uploads route never sees those
+ * requests and cannot set their headers. These rules send the same ones it
+ * does: `nosniff` on every upload, and on an SVG the policy that stops it
+ * running script or loading anything when opened directly
+ * (`getSvgSecurityHeaders`). An `<img>` or a CSS background draws it as
+ * before.
+ *
+ * They also carry the admin's pages' refusal to be framed by another site
+ * (`adminFrameAncestors`): the admin is prebuilt HTML Next.js serves itself,
+ * like those files, so a `headers()` rule is the one place its headers can
+ * be set, and this is the call every Nextly app's `headers()` already makes.
+ * That rule is first in the list, so the site's own rules listed after these
+ * override it on the requests they match. `withNextly` adds them; a config
+ * not wrapped in it adds them itself:
+ *
+ * ```ts
+ * import { nextlyUploadHeaders } from "nextly/next";
+ * const nextConfig = {
+ *   async headers() {
+ *     return [...nextlyUploadHeaders()];
+ *   },
+ * };
+ * ```
+ */
+export function nextlyUploadHeaders(
+  options: NextlyUploadHeadersOptions = {}
+): NextlyHeaderRule[] {
+  return [
+    ...adminFrameRules(options.adminFrameAncestors),
+    ...uploadFileRules(options.publicPath),
+  ];
+}
+
+/** The rules for local uploads alone: `nosniff`, and an SVG's policy. */
+function uploadFileRules(publicPath: string | undefined): NextlyHeaderRule[] {
+  const folder = (publicPath ?? "/uploads")
+    .split("/")
+    .filter(Boolean)
+    .map(segment => asSent(segment, false))
+    .join(SENT_SLASH);
+  const svg = getSvgSecurityHeaders();
+  return [
+    {
+      source: `/:nextlyUpload(${folder}${SENT_SLASH}.+)`,
+      headers: [
+        { key: "X-Content-Type-Options", value: svg["X-Content-Type-Options"] },
+      ],
+    },
+    {
+      // A name ending in `.svg` in any case, as an upload's type is read
+      // from its name case-insensitively, at any depth below the folder.
+      source: `/:nextlyUpload(${folder}${SENT_SLASH}.*${asSent(".svg", true)})`,
+      headers: Object.entries(svg).map(([key, value]) => ({ key, value })),
+    },
+  ];
+}
+
+/**
+ * A pattern for `text` as a request may spell it in an address: each
+ * character as itself or percent-encoded, in either hex case, and each
+ * letter in either case when `anyCase`.
+ *
+ * Next.js matches a header rule against the address as sent, but finds a
+ * static file by the address decoded, so `/uploads/icon.%73vg` is served
+ * `icon.svg`. A rule matching only the plain spelling would leave that
+ * request without the file's headers.
+ */
+function asSent(text: string, anyCase: boolean): string {
+  return [...text]
+    .map(char => {
+      const spellings = anyCase
+        ? [...new Set([char.toLowerCase(), char.toUpperCase()])]
+        : [char];
+      const alternatives = spellings.flatMap(spelling => [
+        spelling.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"),
+        `%${hexAnyCase(spelling.charCodeAt(0))}`,
+      ]);
+      return `(?:${alternatives.join("|")})`;
+    })
+    .join("");
+}
+
+/** A byte's two hex digits, each letter in either case. */
+function hexAnyCase(code: number): string {
+  return [...code.toString(16).padStart(2, "0")]
+    .map(digit =>
+      /[a-f]/.test(digit) ? `[${digit}${digit.toUpperCase()}]` : digit
+    )
+    .join("");
+}
+
+/**
+ * The app's own `headers()` between Nextly's rules: the admin's rule against
+ * being framed first, so any rule of the site's for the same header on an
+ * admin page overrides it, and the upload rules last, so an SVG upload keeps
+ * its stricter policy whatever a site-wide rule sets.
+ */
+function withUploadHeaders(
+  nextConfig: Record<string, unknown>,
+  options: WithNextlyOptions
+): () => Promise<NextlyHeaderRule[]> {
+  const theirs = nextConfig.headers as
+    | (() => Promise<NextlyHeaderRule[]>)
+    | undefined;
+  return async () => {
+    // A config that sends the upload rules itself, as a new project's does
+    // from its own `headers()`, gets them once: its copies are dropped and
+    // Nextly's put back in their places. Its copy is the default set, so
+    // that is dropped too when this config sets `adminFrameAncestors`.
+    const sent = new Set(
+      nextlyUploadHeaders().map(rule => JSON.stringify(rule))
+    );
+    const own = ((await theirs?.()) ?? []).filter(
+      rule => !sent.has(JSON.stringify(rule))
+    );
+    return [
+      ...adminFrameRules(options.adminFrameAncestors),
+      ...own,
+      ...uploadFileRules(undefined),
+    ];
+  };
+}
 
 /**
  * Wraps a Next.js config to add Nextly-required settings.
@@ -171,6 +430,151 @@ const ROOT_FILES = [
   "/llms-full.txt",
 ] as const;
 
+/**
+ * The neutral prefix a site's own generated files are served under, such as
+ * a stylesheet a plugin writes for every page: forwarded, path and all, to
+ * the API handler, where a plugin route mounted at the root under `/_site/`
+ * answers. Core knows nothing of what is served there. Like the root files,
+ * the site's own (a `public/_site` file, a page, a rewrite of its own) comes
+ * first; an `app/_site` folder is private to Next and serves nothing.
+ */
+const SITE_FILES_SOURCE = "/_site/:path*";
+
+/** An address under {@link SITE_FILES_SOURCE}, to ask whether the site rewrites them itself. */
+const SITE_FILES_SAMPLE = "/_site/file.css";
+
+/**
+ * The IndexNow key file: a key of 32 lower-case hex characters, served at the
+ * site's root, where the protocol requires it to prove the whole host. Like
+ * the files above, the site's own (a `public/` file, a route, a rewrite of
+ * its own) comes first, and a plugin route mounted at
+ * {@link KEY_FILE_ROUTE_PREFIX} answers it otherwise, with no Proxy needed.
+ */
+const KEY_FILE_SOURCE = "/:key([0-9a-f]{32}).txt";
+
+/**
+ * Where the key file is answered behind the API handler: `<prefix>/<key>`. A
+ * plugin's root route at `/indexnow-key/:key` answers it.
+ */
+export const KEY_FILE_ROUTE_PREFIX = "/indexnow-key";
+
+/**
+ * Where a feed file is answered behind the API handler: `<prefix><address>`,
+ * so `/blog/feed.xml` reaches `<api>/feed-files/blog/feed.xml`. A plugin's
+ * root route at that path answers it. A prefix of its own, as the key file's
+ * is, so a feed under a name the built-in router claims (`/users/feed.xml`)
+ * still reaches the plugin.
+ */
+export const FEED_FILE_ROUTE_PREFIX = "/feed-files";
+
+/**
+ * The feed addresses a plugin may answer: `feed.xml` at the site's root, or
+ * in one folder of it (`/blog/feed.xml`), the names feed readers and sites
+ * use for a site's feed and a section's. On the same terms as the files
+ * above: the site's own page, route file, `public/` file or rewrite of such
+ * an address comes first.
+ */
+const ROOT_FEED_SOURCE = "/feed.xml";
+const SECTION_FEED_SOURCE = "/:section/feed.xml";
+
+/**
+ * Where a folder's llms files are answered behind the API handler:
+ * `<prefix><address>`, so `/docs/llms.txt` reaches
+ * `<api>/llms-files/docs/llms.txt`. A plugin's root route at that path
+ * answers it, on the same terms as a folder's feed.
+ */
+export const LLMS_FILE_ROUTE_PREFIX = "/llms-files";
+
+/**
+ * The llms files a folder of the site may have of its own, as the llms.txt
+ * proposal allows a file to cover the addresses under its path.
+ */
+const FOLDER_LLMS_FILES = ["llms.txt", "llms-full.txt"] as const;
+
+/**
+ * A folder name no site's rule names, to ask whether a rule reaches every
+ * folder's file rather than one folder's.
+ */
+const ANY_FOLDER_SAMPLE = "nextly-any-folder-7f3a";
+
+/**
+ * A folder name a folder file's rewrite can leave to the site by name: the
+ * characters an address's segment holds unescaped, none of which a route
+ * pattern reads as anything but itself once `.` is escaped.
+ */
+const PLAIN_FOLDER = /^[A-Za-z0-9._~-]+$/;
+
+/**
+ * The source of the rewrite of `/<folder>/<file>` to a plugin, given the
+ * sources of the site's own rewrites; none where the site rewrites every
+ * folder's `file` itself. Next asks our `afterFiles` before the site's
+ * `fallback`, so a folder the site rewrites, such as `/blog/feed.xml` or
+ * `/blog/:path*`, is left out of the pattern by name and keeps reaching the
+ * site's rule. A site rule under a folder pattern this cannot read name by
+ * name (`/:lang(en|fr)/feed.xml`, `/:lang(en|fr)/:path*`) that reaches a
+ * folder's `file` keeps every folder's.
+ */
+function sectionFileSource(
+  theirs: readonly string[],
+  matches: (source: string, path: string) => boolean,
+  file: string
+): string | null {
+  const claimed = new Set<string>();
+  for (const source of theirs) {
+    // Asked of a folder no site names, so a rule for one folder (even one
+    // called `section`) is left out by name below rather than read as a
+    // rule for every folder.
+    if (matches(source, `/${ANY_FOLDER_SAMPLE}/${file}`)) return null;
+    const folder = /^\/([^/]+)\//.exec(source)?.[1];
+    if (folder === undefined) continue;
+    if (!PLAIN_FOLDER.test(folder)) {
+      // A folder pattern (`/:lang(en|fr)/:path*`) can't be left out by name:
+      // read as one plain folder, a rule whose rest reaches the file keeps
+      // every folder's for the site.
+      const rest = source.slice(folder.length + 1);
+      if (matches(`/x${rest}`, `/x/${file}`)) return null;
+      continue;
+    }
+    if (matches(source, `/${folder}/${file}`)) claimed.add(folder);
+  }
+  if (claimed.size === 0) return `/:section/${file}`;
+  // A lookahead at the folder's start, which Next's matcher accepts inside a
+  // non-capturing group: any folder but the ones the site rewrites.
+  const names = [...claimed].map(folder => folder.replace(/\./g, "\\."));
+  return `/:section((?:(?!(?:${names.join("|")})/)[^/]+))/${file}`;
+}
+
+/**
+ * The source of the forward of `/_site/`, around the site's own rules: none
+ * where a rule of the site's reaches any address under it (`/_site/:file`, a
+ * catch-all), and otherwise every address but those under a folder the site
+ * rewrites itself (`/_site/assets/:path*`), whichever phase its rule is in:
+ * Next asks `afterFiles` before `fallback`, so a forward of ours there would
+ * win over the site's own fallback.
+ */
+function siteFilesSource(
+  theirs: readonly string[],
+  matches: (source: string, path: string) => boolean
+): string | null {
+  const claimed = new Set<string>();
+  for (const source of theirs) {
+    if (matches(source, SITE_FILES_SAMPLE)) return null;
+    const folder = /^\/_site\/([^/]+)(?:\/|$)/.exec(source)?.[1];
+    if (folder === undefined) continue;
+    // A folder pattern can't be left out by name: the whole of `/_site/` is
+    // left to the site.
+    if (!PLAIN_FOLDER.test(folder)) return null;
+    claimed.add(folder);
+  }
+  if (claimed.size === 0) return SITE_FILES_SOURCE;
+  // Any address under `/_site/` but one in a folder the site rewrites.
+  const names = [...claimed].map(folder => folder.replace(/\./g, "\\."));
+  return `/_site/:path((?!(?:${names.join("|")})(?:/|$)).*)`;
+}
+
+/** A key file's address, to ask whether the site rewrites such addresses itself. */
+const KEY_FILE_SAMPLE = `/${"0".repeat(32)}.txt`;
+
 /** Options for {@link withNextly}. */
 export interface WithNextlyOptions {
   /**
@@ -180,6 +584,23 @@ export interface WithNextlyOptions {
   apiRoute?: string;
   /** More root files, beyond robots.txt, sitemap.xml, llms.txt and llms-full.txt, that a plugin answers. */
   rootFiles?: readonly string[];
+  /**
+   * Whether `/feed.xml` and `/<folder>/feed.xml` reach a plugin that answers
+   * feeds, where the site serves no file of its own there. On by default.
+   * Turn it off where the site's own dynamic route answers such an address
+   * (`app/[section]/feed.xml/route.ts`): a rewrite is asked before a dynamic
+   * route, so the plugin would answer it instead.
+   */
+  feedFiles?: boolean;
+  /**
+   * Whether `/<folder>/llms.txt` and `/<folder>/llms-full.txt` reach a
+   * plugin that answers a folder's own llms files, where the site serves no
+   * file of its own there. On by default. Turn it off where the site's own
+   * dynamic route answers such an address (`app/[section]/llms.txt/route.ts`):
+   * a rewrite is asked before a dynamic route, so the plugin would answer it
+   * instead.
+   */
+  folderLlmsFiles?: boolean;
   /**
    * The app's migrations folder, relative to the project root, as
    * `db.migrationsDir` in the Nextly config sets it. Defaults to
@@ -196,6 +617,13 @@ export interface WithNextlyOptions {
    * Nextly reads it at run time.
    */
   dialect?: "postgresql" | "mysql" | "sqlite";
+  /**
+   * Who may show the admin's pages in a frame, as
+   * {@link NextlyUploadHeadersOptions.adminFrameAncestors} says: unset,
+   * `X-Frame-Options: SAMEORIGIN` alone; a string, also that
+   * `frame-ancestors` policy; `false`, neither.
+   */
+  adminFrameAncestors?: string | false;
 }
 
 type Rewrite = Record<string, unknown>;
@@ -234,6 +662,52 @@ async function sourceMatcher(): Promise<SourceMatcher> {
 type GetPathMatch = (
   source: string
 ) => (path: string) => Record<string, unknown> | false;
+
+/** The rewrites of the feed files to the handler's feed routes, around the site's own rules. */
+function feedRewrites(
+  theirs: readonly string[],
+  matches: (source: string, path: string) => boolean,
+  apiRoute: string
+): Rewrite[] {
+  const rewrites: Rewrite[] = [];
+  if (!theirs.some(source => matches(source, ROOT_FEED_SOURCE))) {
+    rewrites.push({
+      source: ROOT_FEED_SOURCE,
+      destination: `${apiRoute}${FEED_FILE_ROUTE_PREFIX}${ROOT_FEED_SOURCE}`,
+    });
+  }
+  const section = sectionFileSource(theirs, matches, "feed.xml");
+  if (section !== null) {
+    rewrites.push({
+      source: section,
+      destination: `${apiRoute}${FEED_FILE_ROUTE_PREFIX}${SECTION_FEED_SOURCE}`,
+    });
+  }
+  return rewrites;
+}
+
+/**
+ * The rewrites of a folder's llms files to the handler's routes for them,
+ * around the site's own rules: each folder's left to a site that rewrites
+ * that folder's file itself.
+ */
+function folderLlmsRewrites(
+  theirs: readonly string[],
+  matches: (source: string, path: string) => boolean,
+  apiRoute: string
+): Rewrite[] {
+  return FOLDER_LLMS_FILES.flatMap(file => {
+    const source = sectionFileSource(theirs, matches, file);
+    return source === null
+      ? []
+      : [
+          {
+            source,
+            destination: `${apiRoute}${LLMS_FILE_ROUTE_PREFIX}/:section/${file}`,
+          },
+        ];
+  });
+}
 
 /**
  * The site's own rewrites, with each root file rewritten to the API handler
@@ -274,9 +748,64 @@ function withRootFileRewrites(
           )
       )
       .map(file => ({ source: file, destination: `${apiRoute}${file}` }));
+    // The key file, on the same terms: left to a site that rewrites such an
+    // address itself.
+    const keyFileRewrites = all.some(
+      rule =>
+        typeof rule.source === "string" && matches(rule.source, KEY_FILE_SAMPLE)
+    )
+      ? []
+      : [
+          {
+            source: KEY_FILE_SOURCE,
+            destination: `${apiRoute}${KEY_FILE_ROUTE_PREFIX}/:key`,
+          },
+        ];
+    // The site's generated files under `/_site/`, on the same terms: shaped
+    // around the folders under it the site rewrites itself (`siteFilesSource`).
+    const siteSource = siteFilesSource(
+      all.flatMap(rule =>
+        typeof rule.source === "string" ? [rule.source] : []
+      ),
+      matches
+    );
+    const siteFileRewrites =
+      siteSource === null
+        ? []
+        : [
+            {
+              source: siteSource,
+              // The whole address under `/_site/`, as the source captured it.
+              destination: `${apiRoute}/_site/${siteSource === SITE_FILES_SOURCE ? ":path*" : ":path"}`,
+            },
+          ];
+    // The feed files, on the same terms: the root's left to a site that
+    // rewrites it itself, each folder's to a site that rewrites that folder's,
+    // and all of them where the site turns them off.
+    // The sources of the site's own rules, which the folder files' rewrites
+    // are shaped around.
+    const theirSources = all.flatMap(rule =>
+      typeof rule.source === "string" ? [rule.source] : []
+    );
+    const feedFileRewrites =
+      options.feedFiles === false
+        ? []
+        : feedRewrites(theirSources, matches, apiRoute);
+    // A folder's own llms files, on the same terms as a folder's feed.
+    const llmsFileRewrites =
+      options.folderLlmsFiles === false
+        ? []
+        : folderLlmsRewrites(theirSources, matches, apiRoute);
     return {
       beforeFiles: phases.beforeFiles ?? [],
-      afterFiles: [...(phases.afterFiles ?? []), ...rootRewrites],
+      afterFiles: [
+        ...(phases.afterFiles ?? []),
+        ...rootRewrites,
+        ...keyFileRewrites,
+        ...siteFileRewrites,
+        ...feedFileRewrites,
+        ...llmsFileRewrites,
+      ],
       fallback: phases.fallback ?? [],
     };
   };
@@ -298,23 +827,38 @@ function loadRunnersReading(): RunnersFolderReading {
   return loaded.readMigrationFolderSync;
 }
 
-export function withNextly<T extends Record<string, unknown>>(
-  nextConfig: T,
+export function withNextly<T extends object>(
+  // A function is an object too, but not a config this can wrap.
+  nextConfig: T extends (...args: never[]) => unknown ? never : T,
   options: WithNextlyOptions = {}
 ): T {
+  // Next.js also takes a config written as a function of the build phase.
+  // Spread as an object it would keep none of the app's settings, so it is
+  // refused here, at the one place that would lose them, rather than lost.
+  if (typeof nextConfig === "function") {
+    throw NextlyError.configuration({
+      logMessage:
+        "withNextly() takes a Next.js config object, not a function of the build phase: call withNextly() on the object it returns.",
+    });
+  }
+  // Any object: Next.js types a config as `NextConfig`, an interface with no
+  // index signature, so asking for `Record<string, unknown>` refused
+  // `withNextly(nextConfig)` in a typed next.config.ts. Read through one view
+  // of its fields; what comes back keeps the config's own type.
+  const config = nextConfig as Record<string, unknown>;
   // Read while Next.js loads the config, before anything builds or serves.
   // Only here does Nextly see `partialPrefetching`: Next.js passes it to no
   // code at run time.
   warnIfCacheComponentsOff(
     {
-      cacheComponents: nextConfig.cacheComponents,
-      partialPrefetching: nextConfig.partialPrefetching,
+      cacheComponents: config.cacheComponents,
+      partialPrefetching: config.partialPrefetching,
     },
     "this next.config"
   );
 
   const existing =
-    (nextConfig.serverExternalPackages as string[] | undefined) ?? [];
+    (config.serverExternalPackages as string[] | undefined) ?? [];
 
   // Merge without duplicates
   const merged = [
@@ -333,10 +877,10 @@ export function withNextly<T extends Record<string, unknown>>(
   // app's own. So the app's entries, from either place, are merged with
   // Nextly's at the top level, and none is left under `experimental`.
   const { outputFileTracingIncludes: experimentalIncludes, ...experimental } =
-    (nextConfig.experimental as Record<string, unknown> | undefined) ?? {};
+    (config.experimental as Record<string, unknown> | undefined) ?? {};
   const includes = mergeIncludes(
     mergeIncludes(
-      nextConfig.outputFileTracingIncludes as TracingIncludes | undefined,
+      config.outputFileTracingIncludes as TracingIncludes | undefined,
       experimentalIncludes as TracingIncludes | undefined
     ),
     { "/**": nextlyTracingIncludes() }
@@ -362,7 +906,7 @@ export function withNextly<T extends Record<string, unknown>>(
   if (buildVersion !== undefined) {
     process.env[BUILD_SCHEMA_VERSION_ENV] = buildVersion;
   }
-  const env = nextConfig.env as Record<string, string> | undefined;
+  const env = config.env as Record<string, string> | undefined;
 
   return {
     ...nextConfig,
@@ -370,12 +914,15 @@ export function withNextly<T extends Record<string, unknown>>(
       ? {}
       : { env: { ...env, [BUILD_SCHEMA_VERSION_ENV]: buildVersion } }),
     serverExternalPackages: merged,
-    ...(nextConfig.experimental === undefined ? {} : { experimental }),
+    ...(config.experimental === undefined ? {} : { experimental }),
     outputFileTracingIncludes: includes,
     // The app's own list stands where it set one; otherwise Nextly's, so the
     // crawlers it names read each page's whole head in the first HTML.
-    htmlLimitedBots: nextConfig.htmlLimitedBots ?? nextlyHtmlLimitedBots,
-    rewrites: withRootFileRewrites(nextConfig, options),
+    htmlLimitedBots: config.htmlLimitedBots ?? nextlyHtmlLimitedBots,
+    rewrites: withRootFileRewrites(config, options),
+    // Local uploads Next.js serves as static files carry the headers the
+    // uploads route sends.
+    headers: withUploadHeaders(config, options),
   };
 }
 

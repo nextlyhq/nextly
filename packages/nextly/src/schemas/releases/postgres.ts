@@ -25,7 +25,10 @@ import {
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 
-import { NEXTLY_RELEASES_INDEXES, pgIndexes } from "../_internal/core-indexes";
+import {
+  NEXTLY_RELEASES_INDEXES,
+  pgIndexes,
+} from "../_internal/core-indexes-postgres";
 import type { VersionScopeKind } from "../versions/types";
 
 import type { ReleaseKind, ReleaseMemberAction, ReleaseState } from "./types";
@@ -139,6 +142,14 @@ export const nextlyReleaseMembersPg = pgTable(
       table.scopeSlug,
       table.entryId,
       table.locale
+    ),
+    // The walk of shared documents: members of given documents, read in document then id
+    // order a page at a time (`dueHoldersOf`), so a page starts and stops in the index.
+    index("nextly_release_members_doc_walk_idx").on(
+      table.scopeKind,
+      table.scopeSlug,
+      table.entryId,
+      table.id
     ),
     // Listing a release's contents, and cascading a delete.
     index("nextly_release_members_release_idx").on(table.releaseId),

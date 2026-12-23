@@ -50,6 +50,7 @@ import {
   type UserActor,
   type VisitorActor,
 } from "./actor";
+import { lookupFailureThrows } from "./lookup-failures";
 
 /**
  * A signed-in user's actor. With `executor`, the lookups read the caller's
@@ -89,6 +90,11 @@ export async function actorForUserFailingClosed(
       consoleLogger.error(`[rbac] Could not read the ${lookup} of ${userId}`, {
         error: result.reason,
       });
+      // Inside `withLookupsThatFail`, the failure is the answer: nothing is
+      // decided on a lookup that could not be read.
+      if (lookupFailureThrows(lookup === "roles" ? "roles" : "grants")) {
+        throw result.reason;
+      }
     }
   }
   return userActor({

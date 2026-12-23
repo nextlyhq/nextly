@@ -40,12 +40,25 @@ export interface Condition {
 /**
  * Interactive states styles can target. A closed set: extending it after the
  * format freeze is a document-format migration, not an edit.
+ *
+ * `disabled` was added after the others, additively: no stored value moves,
+ * and an older engine reading one writes nothing for it, with a warning. It
+ * is LAST because the order is the cascade (`envelopeRules`): a disabled
+ * button the pointer is over still matches `:hover`, and the later rule is
+ * the one that wins. Only a block that declares `mayBeDisabled` may store it
+ * (validation refuses it elsewhere), since no other element can match it.
  */
 /**
  * Derived from the list for the same reason as `DOCUMENT_KINDS`, in
  * `document`.
  */
-export const STYLE_STATES = ["base", "hover", "focus", "active"] as const;
+export const STYLE_STATES = [
+  "base",
+  "hover",
+  "focus",
+  "active",
+  "disabled",
+] as const;
 
 export type StyleState = (typeof STYLE_STATES)[number];
 

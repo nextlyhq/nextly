@@ -6,6 +6,9 @@
  * the DB with the resolved permission, and re-seeding is idempotent.
  *
  * The harness doesn't run the boot's seeding, so the test invokes it explicitly.
+ *
+ * A role bundling a permission only owners grant (`manage-ai-access`) refuses
+ * the start, before anything is seeded: a plugin never opens AI access.
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it } from "vitest";
@@ -52,6 +55,26 @@ describe("plugin role bundles", () => {
     const perms = await c.rolePermissions.listRolePermissions(role!.id);
     expect(perms).toContainEqual(
       expect.objectContaining({ action: "approve", resource: "posts" })
+    );
+  });
+
+  it("refuses the start of a plugin whose role bundles Manage AI access, naming the role and the plugin", async () => {
+    const opening = definePlugin({
+      name: "@test/ai-opener",
+      version: "1.0.0",
+      nextly: ">=0.0.0",
+      contributes: {
+        roles: [
+          {
+            slug: "ai-opener",
+            name: "AI opener",
+            permissionSlugs: ["manage-ai-access"],
+          },
+        ],
+      },
+    });
+    await expect(createTestNextly({ plugins: [opening] })).rejects.toThrow(
+      'Role "ai-opener", declared by "@test/ai-opener", bundles "manage-ai-access", which only an owner grants.'
     );
   });
 

@@ -39,7 +39,7 @@ export interface InstallDependencyInput {
   configured: readonly InstallCandidate[];
   /**
    * Ledger filenames whose NEWEST `file_apply` event is `applied` — see
-   * `appliedFilenames`. A module with an older `applied` row and a newer
+   * `appliedPluginModules`. A module with an older `applied` row and a newer
    * `rolled_back` one is not applied.
    */
   appliedFilenames: ReadonlySet<string>;
@@ -56,7 +56,8 @@ export type MissingDependency =
   | { name: string; reason: "pending-modules"; pending: string[] }
   | { name: string; reason: "never-installed" }
   | { name: string; reason: "uninstalling" }
-  | { name: string; reason: "uninstalled" };
+  | { name: string; reason: "uninstalled" }
+  | { name: string; reason: "removed-from-code" };
 
 /**
  * The target's dependencies that are not installed on this database, in
@@ -132,6 +133,10 @@ function notInstalledReason(
     case "uninstalled":
     case "orphaned":
       return { name: candidate.name, reason: "uninstalled" };
+    // Taken out of the config with its data kept: its install reinstates it,
+    // as it does after a `--keep-data` uninstall.
+    case "removed-from-code":
+      return { name: candidate.name, reason: "removed-from-code" };
   }
 }
 
@@ -148,6 +153,8 @@ function describeMissing(dep: MissingDependency): string {
       return `  - "${dep.name}": its uninstall began and did not finish — ${install}`;
     case "uninstalled":
       return `  - "${dep.name}": it was uninstalled — ${install}`;
+    case "removed-from-code":
+      return `  - "${dep.name}": it was removed from your config with its data kept — ${install}`;
   }
 }
 

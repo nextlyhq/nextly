@@ -1,14 +1,16 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
-import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
 
 import type { AccountsServer } from "../server/contract";
 import {
   callWithFields,
+  LINK_PAGE_OF,
+  withHeldToken,
   type AccountAction,
   type FieldOutcome,
 } from "../server/fields";
 import { accountsServer } from "../server/installed";
+
+import { redirectTo, requestCookies, requestHeaders } from "./request";
 
 /**
  * What an account action answers its form, for React's `useActionState`:
@@ -81,7 +83,7 @@ function accountAction(
         : server.returnPath(next, "");
     // Outside any try: a redirect is thrown, and Next.js answers it with a
     // 303, which a browser without JavaScript follows.
-    if (target !== "") redirect(target);
+    if (target !== "") await redirectTo(target);
 
     return state;
   };
@@ -94,18 +96,23 @@ async function settle(
   form: FormData
 ): Promise<AccountFormState> {
   try {
-    const requestHeaders = await headers();
+    const sent = await requestHeaders();
     // Next.js checks a server action's origin against the host it was sent
     // to; this checks it against the site's configured origin, as the REST
     // endpoints do, before any flow runs.
-    server.checkOrigin(requestHeaders);
+    server.checkOrigin(sent);
+    const link = await heldLink(server, action, sent);
+    const read = withHeldToken(name => text(form, name), link?.token);
     const outcome = await callWithFields(
       action,
       server,
-      server.visitorFrom(requestHeaders),
-      name => text(form, name)
+      server.visitorFrom(sent),
+      read
     );
     await writeCookies(server, outcome);
+    // The token is spent: the cookie the Proxy kept it in goes too, so it
+    // is held no longer than needed. A refusal keeps it for another try.
+    link?.clear();
 
     return {
       status: "done",
@@ -124,12 +131,41 @@ async function settle(
   }
 }
 
+/**
+ * The link page cookie an action reads its token from, on a link page of a
+ * site that asked for the cookie: the Proxy took the token out of the
+ * address into the page's HTTP-only cookie, so the form sends an empty
+ * token and the page and its scripts never hold it. Its token, by the rule
+ * the REST endpoints share, and the write that clears it. Elsewhere, and
+ * by default, there is none, and only the form's fields count.
+ */
+async function heldLink(
+  server: AccountsServer,
+  action: AccountAction,
+  sent: Headers
+): Promise<
+  { readonly token: string | undefined; readonly clear: () => void } | undefined
+> {
+  const page = LINK_PAGE_OF[action];
+  const held = page === undefined ? undefined : server.linkCookie(page, sent);
+  if (held === undefined) return undefined;
+  const jar = await requestCookies();
+
+  return {
+    token: jar.get(held.name)?.value,
+    clear: () => {
+      const { name, value, options } = held.clear;
+      jar.set(name, value, { ...options });
+    },
+  };
+}
+
 /** Writes the cookie changes an action answered, each with the plugin's own attributes. */
 async function writeCookies(
   server: AccountsServer,
   outcome: FieldOutcome
 ): Promise<void> {
-  const jar = await cookies();
+  const jar = await requestCookies();
   for (const change of outcome.cookies) {
     const { name, value, options } = server.cookieWrite(change);
     jar.set(name, value, { ...options });
@@ -264,6 +300,17 @@ export const confirmAddressChangeAction: AccountFormAction = accountAction(
  */
 export const cancelAddressChangeAction: AccountFormAction = accountAction(
   "cancelAddressChange"
+);
+
+/**
+ * Accepts an invitation (a link's `token`, `password`), signing the visitor
+ * in, then sends them to `next` when it is a path on the site, else home.
+ *
+ * @experimental
+ */
+export const acceptInvitationAction: AccountFormAction = accountAction(
+  "acceptInvitation",
+  "always"
 );
 
 /**

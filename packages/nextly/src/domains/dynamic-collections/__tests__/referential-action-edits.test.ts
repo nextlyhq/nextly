@@ -672,6 +672,38 @@ describe.each(["postgresql", "mysql", "sqlite"] as const)(
       expect(() => alter()).not.toThrow();
     });
 
+    it("neither refuses nor tightens the column of a collection keeping drafts", () => {
+      // A draft may leave a required field empty, so the column stays nullable
+      // and the nulls in it are drafts' (`draftRowFields`).
+      const sql = alter({
+        columnsContainingNull: new Set(["author"]),
+        wasStatus: true,
+        hasStatus: true,
+      });
+      expect(sql).not.toMatch(/NOT NULL/);
+      // Drafts turned off in the same save: the column tightens, and the
+      // nulls refuse it.
+      expect(() =>
+        alter({
+          columnsContainingNull: new Set(["author"]),
+          wasStatus: true,
+          hasStatus: false,
+        })
+      ).toThrow();
+    });
+
+    it("keeps a required relationship's resolved delete action in a collection keeping drafts", () => {
+      // Undeclared, `onDelete` is derived from `required` (restrict); turning
+      // drafts on relaxes the column alone and must not move the key to SET NULL.
+      const sql = service(dialect).generateAlterTableMigration(
+        "dc_posts",
+        [{ ...manyToOne(), required: true } as FieldDefinition],
+        [{ ...manyToOne(), required: true } as FieldDefinition],
+        { wasStatus: false, hasStatus: true }
+      );
+      expect(sql).not.toMatch(/SET NULL/);
+    });
+
     it("says nothing about a field that was ALREADY required", () => {
       // Not a transition: the column is already NOT NULL, so it cannot be
       // holding the null the set claims — and refusing here would make an

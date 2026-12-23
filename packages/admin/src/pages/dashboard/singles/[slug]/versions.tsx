@@ -15,6 +15,7 @@
 
 import type { JSX } from "react";
 
+import { useFieldsWrittenPerLanguage } from "@admin/components/features/translations/page/useTranslationDocument";
 import { useVersionDocumentTitle } from "@admin/components/features/versions/useVersionDocumentTitle";
 import {
   readLocaleParam,
@@ -24,7 +25,10 @@ import {
 } from "@admin/components/features/versions/version-search-params";
 import { VersionComparePage } from "@admin/components/features/versions/VersionComparePage";
 import { ROUTES, buildRoute } from "@admin/constants/routes";
-import { useSingleDocument } from "@admin/hooks/queries/useSingles";
+import {
+  useSingleDocument,
+  useSingleSchema,
+} from "@admin/hooks/queries/useSingles";
 import type { PageProps } from "@admin/lib/routing";
 
 export default function SingleVersionsPage({
@@ -33,6 +37,14 @@ export default function SingleVersionsPage({
 }: PageProps): JSX.Element {
   const slug = typeof params?.slug === "string" ? params.slug : "";
   const document = useSingleDocument(slug);
+  // Whether the Single is translated, from its schema, the read its editor
+  // makes too.
+  const single = useSingleSchema(slug || undefined).data;
+  const entityLocalized = single?.localized === true;
+  const writtenPerLanguage = useFieldsWrittenPerLanguage(
+    single,
+    read => read.fields
+  );
   const documentId = document.data?.id;
   // The language the address names, as an entry's comparison page honours it:
   // a link shared from a German history opens under the German title.
@@ -63,7 +75,10 @@ export default function SingleVersionsPage({
     <VersionComparePage
       scope={{ kind: "single", slug, documentId: String(documentId) }}
       documentHref={buildRoute(ROUTES.SINGLE_EDIT, { slug })}
-      documentTitle={documentTitle}
+      documentTitle={documentTitle.title}
+      trailKnown={documentTitle.known}
+      entityLocalized={entityLocalized}
+      writtenPerLanguage={writtenPerLanguage}
       // Reaching this page needs `read-${slug}`; the single's own editor needs
       // `update-${slug}`. `/admin/singles` is NOT the readable alternative it
       // looks like: it redirects straight to the first single the viewer can

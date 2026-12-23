@@ -3,12 +3,10 @@
  *
  * ## Why this exists
  *
- * A field group can be created through three transports, and only one of them made the table. The
- * dispatcher generated the DDL, ran it and wrote the registry row; `api/field-groups.ts` POST and
- * the Direct API wrote the row and returned success. The registry then described a `comp_<slug>`
- * table that did not exist, and every read and write to that field group failed against the
- * database. The reason was structural rather than careless: the code that provisions the table was
- * private to the dispatcher, so nothing else could reach it.
+ * A field group is created and changed through the dispatcher and through the routes in
+ * `api/field-groups.ts` and `api/field-groups-detail.ts`. A transport that wrote the registry row
+ * without making the table would leave the registry describing a `comp_<slug>` table that does not
+ * exist, and every read and write to that field group would fail against the database.
  *
  * One service owns both halves, and every transport goes through it.
  *
@@ -48,17 +46,22 @@ import {
 } from "../../../shared/address-rule";
 import type { Logger } from "../../../shared/types";
 import { storesPerLanguage } from "../../i18n/per-language-storage";
+import type { StructuredField } from "../../i18n/shared-structure";
 import type {
   BuilderSaveSetup,
+  CollectionSave,
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
 import { entitySaveDeps } from "../../schema/builder-save/entity-save-deps";
+import type { PendingCreateJournal } from "../../schema/builder-save/file-road-journal";
 import { fieldGroupEntity } from "../../schema/builder-save/stored-entity";
+import { adminAfterUpdate } from "../../schema/builder-save/update-save";
 import { writeRegistryRowsWith } from "../../schema/schema-version";
 import { identifierBytes } from "../../schema/services/index-name";
 import { withSchemaChangeExcluded } from "../../schema/services/schema-change-exclusion";
 import { assertNoNewSiblingClashes } from "../../schema/sibling-fields";
 import { assertSaveLeavesNoFieldGroupCycle } from "../field-group-cycles";
+import { judgeFieldGroupCopies } from "../field-group-fields-read-only";
 import { typeColumnForNewTable } from "../storage/resolve-storage-names";
 
 import { assertNotDiverged } from "./assert-not-diverged";
@@ -77,6 +80,8 @@ import { recordStrandedTransition } from "./record-stranded-transition";
 const loadEntitySave = () => import("../../schema/builder-save/entity-save");
 const loadCollectionSave = () =>
   import("../../schema/builder-save/collection-save");
+const loadFileRoadJournal = () =>
+  import("../../schema/builder-save/file-road-journal");
 
 /**
  * 🔴 The schema service and the table provisioning are loaded on demand, NOT at the top of this
@@ -106,6 +111,12 @@ export type FieldGroupMigrationStatus = Extract<
   SchemaFieldGroupMigrationStatus,
   "pending" | "applied" | "failed" | "diverged"
 >;
+
+/** How a create through the Builder save writer ended: its status, and why it failed where it did. */
+interface FieldGroupCreateApplied {
+  status: FieldGroupMigrationStatus;
+  problem?: string;
+}
 
 /**
  * The registry row to create, minus the one field this service owns.
@@ -140,7 +151,7 @@ export interface CreateFieldGroupResult {
  * A field group's metadata edit, with the physical change it implies.
  *
  * Every property is optional and `undefined` means UNTOUCHED rather than cleared, which is the
- * shape all three transports already spoke — a PATCH that omits `label` must not erase it. The
+ * shape every transport speaks — a PATCH that omits `label` must not erase it. The
  * distinction matters most for `localized`: absent leaves the persisted value alone, while `false`
  * is a request to disable and moves data back out of the companion table.
  */
@@ -241,12 +252,18 @@ export class FieldGroupMetadataService {
         migrationsDir: this.builderSave?.migrationsDir,
         issuesDdl: true,
       },
-      async () =>
-        this.createFieldGroupExcluded({
+      // The create's journal row, once its file has run, is recorded on every way out of it.
+      async () => {
+        const input = {
           ...request,
           tableName:
             request.tableName ?? (await this.newTableName(request.slug)),
-        })
+        };
+        const { withCreateJournal } = await loadFileRoadJournal();
+        return withCreateJournal(journal =>
+          this.createFieldGroupExcluded(input, journal)
+        );
+      }
     );
   }
 
@@ -264,7 +281,8 @@ export class FieldGroupMetadataService {
   }
 
   private async createFieldGroupExcluded(
-    input: CreateFieldGroupInput
+    input: CreateFieldGroupInput,
+    journal: PendingCreateJournal
   ): Promise<CreateFieldGroupResult> {
     // 0. RE-ESTABLISH every precondition the caller checked outside this exclusion.
     //
@@ -287,6 +305,8 @@ export class FieldGroupMetadataService {
       input.fields,
       null
     );
+    // Another field group's fields are changed only in its own editor, for a request's save.
+    await judgeFieldGroupCopies(input.fields);
     await this.assertSaveLeavesNoCycle(input.slug, input.fields);
     // A translated field marked unique needs an index this server may not be able to key. Refused
     // here, before the main table: the companion is provisioned after it, and a failure there is
@@ -346,10 +366,11 @@ export class FieldGroupMetadataService {
     // The direct apply never throws (a failure is a status the row records); the writer refuses
     // a save it could not write, leaving neither file nor table.
     const deps = this.saveDeps();
-    const migrationStatus =
+    const created: FieldGroupCreateApplied =
       deps === undefined
-        ? await this.applyCreateDdl(input, migrationSQL)
-        : await this.writeCreate(deps, input);
+        ? { status: await this.applyCreateDdl(input, migrationSQL) }
+        : await this.writeCreate(deps, input, journal);
+    const migrationStatus = created.status;
 
     // 3. RECORD, with the outcome already known.
     // The row and the stored schema version in one transaction, so the
@@ -367,6 +388,10 @@ export class FieldGroupMetadataService {
           })
         : this.registry.registerComponent({ ...input, migrationStatus })
     );
+
+    // The journal's row of a create whose file ran here, now that its status is recorded: one
+    // row, done or failed with the reason, never "done" for a create the row above records failed.
+    await journal.record(migrationStatus, created.problem);
 
     // 4. BIND the runtime schema, and only now.
     //
@@ -393,14 +418,8 @@ export class FieldGroupMetadataService {
   /**
    * Change a field group's schema and its registry row, as one operation.
    *
-   * 🔴 The founding defect of this service, still live on the UPDATE path until now. Three
-   * transports edit a field group and only the dispatcher moved the physical schema: the mounted
-   * route and the Direct API wrote new `fields` and a new `schema_hash` to the registry and ran no
-   * DDL at all, because the provisioning was private to the dispatcher. The row then described
-   * columns the table did not have. Bounded rather than silent — the registry marks
-   * `migration_status: "pending"` and a preview introspects the live database — but two transports
-   * performing different halves of one operation is not a difference any caller can be expected to
-   * know about.
+   * 🔴 Both halves for every transport. One that wrote new `fields` and a new `schema_hash` to the
+   * registry and ran no DDL would leave the row describing columns the table does not have.
    *
    * Inside the exclusion for the same reasons the create is, and one more. Rendering the companion
    * transition consults the process-global field-type registry, which an HMR reload replaces
@@ -441,7 +460,7 @@ export class FieldGroupMetadataService {
   }
 
   private async updateFieldGroupExcluded(
-    input: UpdateFieldGroupInput,
+    requested: UpdateFieldGroupInput,
     /** Already validated by the caller, which runs outside the lock. */
     requestedLocalized: boolean | undefined
   ): Promise<UpdateFieldGroupResult> {
@@ -455,7 +474,16 @@ export class FieldGroupMetadataService {
     // while proving nothing.
     // As stored, past the registry row cache: a row cached before the lock was taken describes
     // the state this read exists to re-establish.
-    const existing = await this.registry.getComponentForWrite(input.slug);
+    const existing = await this.registry.getComponentForWrite(requested.slug);
+    // The admin options the update sends, over the stored ones as they are now, so one it does not
+    // name stays (`adminAfterUpdate`). A code-first sync declares them all, and replaces them.
+    const input: UpdateFieldGroupInput =
+      requested.admin == null || requested.source === "code"
+        ? requested
+        : {
+            ...requested,
+            admin: adminAfterUpdate(existing.admin, requested.admin),
+          };
     // 🔴 A diverged field group is REFUSED for any edit that would move storage again.
     //
     // Recording the state is only half of it. Without this, an editor opened after the mark reads
@@ -510,7 +538,14 @@ export class FieldGroupMetadataService {
         input.fields,
         existing.fields ?? []
       );
+      // Another field group's fields are changed only in its own editor, for a request's save.
+      await judgeFieldGroupCopies(input.fields, () => existing.fields);
       await this.assertSaveLeavesNoCycle(input.slug, input.fields);
+      await this.assertInlineTextKept(
+        input.slug,
+        existing.fields ?? [],
+        input.fields
+      );
     }
 
     const localized = requestedLocalized ?? wasLocalized;
@@ -581,6 +616,26 @@ export class FieldGroupMetadataService {
         wasLocalized,
         isLocalized: localized,
         surface: "builder",
+      });
+    }
+
+    // What the companion reconcile below would drop of another owner's, refused before it runs or
+    // the writer writes anything (`removed-elements.ts`).
+    if (
+      this.adapter &&
+      (input.fields !== undefined || localized !== wasLocalized)
+    ) {
+      const { refuseComponentCompanionTakingOthersElements } = await import(
+        "./field-group-table-provisioning"
+      );
+      await refuseComponentCompanionTakingOthersElements({
+        slug: existing.slug,
+        tableName: existing.tableName,
+        oldFields: existing.fields as unknown as FieldDefinition[],
+        newFields: fields,
+        localized,
+        wasLocalized,
+        adapter: this.adapter,
       });
     }
 
@@ -806,8 +861,8 @@ export class FieldGroupMetadataService {
    * the flag constant asks the question this guard is for — does the FIELD SET edit need DDL — and
    * leaves the transition to the code that applies it.
    *
-   * A fourth opinion about where a column lives, or about what shape it takes, is exactly how the
-   * three transports came to disagree in the first place.
+   * A fourth opinion about where a column lives, or about what shape it takes, is exactly how
+   * transports come to disagree.
    */
   private async assertNoUnappliableSchemaChange(args: {
     existing: DynamicFieldGroupRecord;
@@ -1260,9 +1315,8 @@ export class FieldGroupMetadataService {
    * migration is recorded failed. Nothing is corrupted, but a field group exists that nothing can
    * query, and the request that made it reported a success shape.
    *
-   * Here rather than in a transport for the same reason the ownership check is: the mounted route
-   * bounded its slug and the other two transports did not, which is this service's founding defect
-   * reappearing one level up.
+   * Here rather than in a transport for the same reason the ownership check is: a bound kept by one
+   * transport is one the others can miss.
    */
   private async assertIdentifiersFit(
     input: CreateFieldGroupInput,
@@ -1308,6 +1362,55 @@ export class FieldGroupMetadataService {
    * others. Judged inside the exclusion against every field group as stored now, so two saves that
    * each close half of a cycle cannot both pass.
    */
+  /**
+   * Refuse an edit turning a field of this field group translated or shared while a collection or
+   * Single places it inline (inside a repeater or group, its instances held in that container's
+   * value). Such a container keeps each language's text of the field group's fields apart from
+   * its structure, by the field group's fields as they are now
+   * (`componentFieldsChangingTranslation`), and nothing converts the rows already stored: turned
+   * translated, a first save in a language
+   * strips the text every language read; turned shared, every language's text stops being read at
+   * once. Refused before anything changes, naming the fields and where it is placed.
+   */
+  private async assertInlineTextKept(
+    slug: string,
+    before: unknown,
+    after: unknown
+  ): Promise<void> {
+    const { componentFieldsChangingTranslation } = await import(
+      "../../i18n/shared-structure"
+    );
+    const changing = componentFieldsChangingTranslation(
+      slug,
+      (Array.isArray(before) ? before : []) as StructuredField[],
+      (Array.isArray(after) ? after : []) as StructuredField[]
+    );
+    if (changing.length === 0) return;
+    const placed = await this.registry.findInlinePlacements(slug);
+    if (placed.length === 0) return;
+    const fields = changing.map(name => `"${name}"`).join(", ");
+    const where = placed
+      .map(
+        p =>
+          `the ${p.entityType === "single" ? "Single" : "collection"} "${p.entitySlug}" (${p.fieldPath})`
+      )
+      .join(", ");
+    throw NextlyError.invalidInput({
+      message:
+        `Changing whether ${fields} of the field group "${slug}" is translated isn't supported ` +
+        `yet: it is placed inside a repeater or group in ${where}, and the text already stored ` +
+        `there, in every language, would be lost. Nothing was changed. To go on today, leave ` +
+        `${fields} as translated or shared as it is; or add a new field for the other kind of ` +
+        `text and fill it.`,
+      logContext: {
+        reason: "field-group-inline-translation-change",
+        slug,
+        fields: changing,
+        placed,
+      },
+    });
+  }
+
   private async assertSaveLeavesNoCycle(
     slug: string,
     fields: unknown
@@ -1443,23 +1546,34 @@ export class FieldGroupMetadataService {
    */
   private async writeCreate(
     deps: CollectionSaveDeps,
-    input: CreateFieldGroupInput
-  ): Promise<FieldGroupMigrationStatus> {
+    input: CreateFieldGroupInput,
+    journal: PendingCreateJournal
+  ): Promise<FieldGroupCreateApplied> {
     const { writeCollectionSave } = await loadCollectionSave();
-    await writeCollectionSave(deps, {
+    const save: CollectionSave = {
       kind: "fieldGroup",
       slug: input.slug,
       previous: null,
       entity: fieldGroupEntity(input),
       change: "create",
+    };
+    // The create's journal row is this service's to write, once the checks below have decided
+    // how the create went.
+    const written = await writeCollectionSave(deps, save, {
+      journal: "caller",
     });
-    if (!deps.applies) return "pending";
+    // Held from here: the file has run and committed, so every way out records the row.
+    journal.hold(
+      written.journalEvent === undefined
+        ? undefined
+        : { adapter: deps.adapter, save, event: written.journalEvent }
+    );
+    if (!deps.applies) return { status: "pending" };
     // Observed, not assumed, as the direct apply observes it.
     if (!(await deps.adapter.tableExists(input.tableName))) {
-      this.logger.error(
-        `[FieldGroups] Table "${input.tableName}" was not created by its migration`
-      );
-      return "failed";
+      const problem = `Table "${input.tableName}" was not created by its migration`;
+      this.logger.error(`[FieldGroups] ${problem}`);
+      return { status: "failed", problem };
     }
     const { reconcileComponentCompanion } = await import(
       "./field-group-table-provisioning"
@@ -1475,14 +1589,13 @@ export class FieldGroupMetadataService {
         adapter: deps.adapter,
       });
     } catch (error) {
-      this.logger.error(
-        `[FieldGroups] Companion provisioning failed for "${input.tableName}": ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Companion provisioning failed for "${input.tableName}": ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[FieldGroups] ${problem}`);
+      return { status: "failed", problem };
     }
-    return "applied";
+    return { status: "applied" };
   }
 
   /**

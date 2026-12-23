@@ -24,6 +24,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { TooltipProvider } from "@nextlyhq/ui";
 import * as React from "react";
@@ -147,6 +148,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
         open: boolean;
         onOpenChange: (open: boolean) => void;
         returnFocus: () => HTMLElement | null;
+        openedBy: "rail" | "request";
       }) => React.ReactNode;
     }): React.JSX.Element => (
       // Inside a tooltip provider, as the real shell renders everything: the
@@ -159,11 +161,13 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
            * would leave its assertions passing on absence.
            */}
           {/* The real shell renders the host's Settings on every pass, open
-            or not, which is where the breakpoint manager now lives. */}
+            or not; the gear's is the site's Settings, where the breakpoint
+            manager lives. */}
           {renderSettings?.({
-            open: false,
+            open: true,
             onOpenChange: () => {},
             returnFocus: () => null,
+            openedBy: "rail",
           })}
           {topBar}
           {topBarCenter}
@@ -239,10 +243,22 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
   };
 });
 
-// What the Settings dialog is told about the breakpoints is what its manager
-// is: recorded from the dialog, which the shell renders on every pass.
-vi.mock("./editor/settings-dialog", () => ({
-  SettingsDialog: (props: { breakpoints: Record<string, unknown> }): null => {
+// Page settings, drawn closed beside the site's Settings, is not this
+// file's to judge.
+vi.mock("./editor/page-settings/settings-dialog", () => ({
+  SettingsDialog: (): null => null,
+}));
+
+// What the site's Settings is told about the breakpoints is what its
+// manager is: recorded from the dialog the gear opens, which the shell
+// renders on every pass.
+vi.mock("./editor/site-settings/settings-site", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("./editor/site-settings/settings-site")
+  >()),
+  SiteSettingsDialog: (props: {
+    breakpoints: Record<string, unknown>;
+  }): null => {
     seen.breakpoints = props.breakpoints;
     return null;
   },
@@ -258,7 +274,7 @@ vi.mock("@nextlyhq/plugin-sdk/client", () => ({
 }));
 
 /** Asking the stored style again, as the editor does after a save. */
-const refetchStoredStyle = async () => ({ isError: false });
+const refetchStoredStyle = vi.fn(async () => ({ isError: false }));
 // The stored site style arrives through the editor's one read, the plugin's
 // route; that read's request is asserted in `site-style-read.test`.
 vi.mock("./site-style-read", () => ({
@@ -266,6 +282,20 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the editor draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: unknown }) => children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // Where the page opens and the pin's id, which the top bar reads; no
   // collection is named here, so the exit goes to the form.
   useDocumentOpensIn: () => null,
@@ -304,6 +334,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // No document around the field: the state every case here was written
   // against, and the one that offers every component.
   useDocumentIdentity: () => documentIdentity,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.
@@ -331,6 +365,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async () => ({
   // The session a header edited in place opens; none is opened here.
   useDocumentSession: () => closedDocumentSession(),
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   useDocumentLifeStage: () => null,
   useDocumentActions: () => null,
@@ -546,6 +581,61 @@ describe("when the stored style cannot be read at all", () => {
       document.querySelector('[data-canvas-state="loading"]')
     ).not.toBeNull();
     expect(document.querySelector('[data-canvas-state="failed"]')).toBeNull();
+  });
+});
+
+describe("when the stored style was read, and a later read of it fails", () => {
+  it("keeps the canvas on the style already read when a later read fails, and says so with a retry", () => {
+    // A read that answered and then could not answer again (asked after a
+    // save or a publish, on a slow site) keeps its answer, so there is a real
+    // style to draw with. Taking the canvas away left the author a blank
+    // editor that only a reload brought back.
+    siteStyleRead = {
+      data: { tokens: { tokens: [] } },
+      isPending: false,
+      error: new Error("timed out"),
+    };
+
+    openEditor();
+
+    expect(seen.canvas).toBeDefined();
+    expect(document.querySelector('[data-canvas-state="failed"]')).toBeNull();
+    // What the inspector says of the page on screen goes on with it.
+    expect(seen.inspector?.cascade).toBeDefined();
+    const note = document.querySelector('[data-canvas-state="style-stale"]');
+    expect(note?.textContent).toContain("could not be reloaded");
+    refetchStoredStyle.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetchStoredStyle).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds every change to the site's own styles back until they are read again, while the page goes on being edited", () => {
+    // What is drawn may be behind a colleague's save, so nothing is offered
+    // that would be composed from it: the screen sizes are stored whole, with
+    // no version for the server to refuse, and shared styles and variables
+    // wait with them.
+    siteStyleRead = {
+      data: { tokens: { tokens: [] }, classes: [] },
+      isPending: false,
+      error: new Error("timed out"),
+    };
+    shownPanel = "styles";
+
+    openEditor();
+
+    expect(seen.canvas).toBeDefined();
+    expect(seen.breakpoints?.status).toBe("unavailable");
+    expect(seen.inspector?.tokens).toBeUndefined();
+    expect(seen.classes).toMatchObject({ absence: "failed" });
+    expect(seen.classes?.library).toBeUndefined();
+    cleanup();
+
+    // The control: the same styles, read without a failure, open them all.
+    siteStyleRead = { ...siteStyleRead, error: null };
+    openEditor();
+    expect(seen.breakpoints?.status).toBe("ready");
+    expect(seen.inspector?.tokens).toBeDefined();
+    expect(seen.classes?.library).toBeDefined();
   });
 });
 
@@ -1203,7 +1293,16 @@ describe("what the Shared styles tab says a style declares", () => {
     // Drawn without the routes: what a style declares is read from the
     // library alone.
     render(<RealSharedStylesPanel {...props} access={undefined} />);
-    fireEvent.click(screen.getByRole("button", { name: /^hero, \.nx-c-hero/ }));
+    // The details open from the row's ⋯ menu; a click on the row itself
+    // opens the style editor.
+    fireEvent.pointerDown(
+      screen.getByRole("button", { name: "More actions for hero" }),
+      { button: 0, pointerType: "mouse" }
+    );
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(
+      within(menu).getByRole("menuitem", { name: /^Where it’s used/ })
+    );
     const details = await screen.findByRole("dialog", { name: "hero" });
     return (
       details.querySelector(".nx-shared-styles__declares")?.parentElement

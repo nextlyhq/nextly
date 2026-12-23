@@ -8,7 +8,7 @@ description: >-
   Nextly install shows no collections, fails to load nextly.config.ts, or its
   admin panel misbehaves after setup.
 metadata:
-  nextly-version: 0.0.2-alpha.78
+  nextly-version: 0.0.2-alpha.105
 ---
 
 # Install Nextly into an existing Next.js app
@@ -23,11 +23,11 @@ Checked against `nextly` 0.0.2-alpha.67 with Next.js 16.4. Run
 
 ## Before you start
 
-- Next.js `^16.4.1` and React `^19.3.0` (16.4.1 or later within 16.x, 19.3.0
+- Next.js `^16.5.1` and React `^19.3.0` (16.5.1 or later within 16.x, 19.3.0
   or later within 19.x), with the App Router (`app/` or `src/app/`). The
   [supported versions](https://nextlyhq.com/docs/getting-started/installation#requirements)
   are kept current there.
-- Node.js `^22.12.0 || >=24.0.0`. Node 20 and Node 23 are not supported.
+- Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`. Node 20, 23 and 25 are not supported.
 - A clean git working tree, so every change below is visible in one diff.
 
 ## 1. Run the generator in the project root
@@ -36,7 +36,7 @@ Checked against `nextly` 0.0.2-alpha.67 with Next.js 16.4. Run
 npx create-nextly-app@alpha          # npm
 pnpm dlx create-nextly-app@alpha     # pnpm
 yarn dlx create-nextly-app@alpha     # yarn 2 and later
-yarn create nextly-app               # yarn 1 (Classic): no tag; installs `latest`, the current release
+yarn create nextly-app               # yarn 1 (Classic): takes no tag; installs `latest`, which can be older than `@alpha`
 bunx create-nextly-app@alpha         # bun
 ```
 

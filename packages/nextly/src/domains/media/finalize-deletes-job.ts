@@ -9,9 +9,9 @@
  * (`/api/jobs/run`), which releases, webhooks and queued email ride too.
  *
  * The delete's own timer still finishes it at once on a server that keeps
- * running, and the library's reads still sweep any mark left due; whichever
- * comes first takes each mark by the one guarded statement, in the
- * transaction that removes the item's row (`PendingMediaDeletes`), so this is
+ * running, and the library reads' background sweep finishes any mark left
+ * due; whichever comes first takes each mark by the one guarded statement, in
+ * the transaction that removes the item's row (`PendingMediaDeletes`), so this is
  * idempotent: an item already finished, or brought back by Undo, has no mark
  * left and is passed over. A delete that fails leaves its mark, already due,
  * and one whose files were not all removed leaves a record of them, and the
@@ -32,8 +32,8 @@ export const MEDIA_FINALIZE_DELETES_JOB = "nextly:media-finalize-deletes";
 
 /**
  * Attempts before the job is given up on: with the queue's backoff from one
- * second, about a quarter of an hour. The library's reads still sweep a mark
- * left after that.
+ * second, about a quarter of an hour. The library reads' background sweep
+ * still finishes a mark left after that.
  */
 const MAX_ATTEMPTS = 10;
 

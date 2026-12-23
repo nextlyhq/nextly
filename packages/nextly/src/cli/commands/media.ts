@@ -1,10 +1,9 @@
-import { existsSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import type { Command } from "commander";
-import { config as loadEnvFile } from "dotenv";
 
 import {
   storedKeysOn,
@@ -38,7 +37,7 @@ import type { IStorageAdapter } from "../../storage/types";
 import { createContext } from "../context";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
 import { plannedOrRefused } from "../dry-run-refusal";
-import { environmentFilesRead } from "../environment";
+import { environmentFilesRead, readFurtherEnvironment } from "../environment";
 import { exitWithError, printCliError, type CliError } from "../errors";
 import {
   mediaApplyOutsideProject,
@@ -377,6 +376,21 @@ const MEDIA_APPLY: ProjectGuard = {
   configOutsideProject: mediaConfigOutsideProject,
 };
 
+/**
+ * `nextly media make-thumbnails` without `--dry-run`, which stores files and
+ * records them on media items: refused from outside the project as `--apply`
+ * is, in its own words.
+ */
+const MAKE_THUMBNAILS_RUN = {
+  ran: "nextly media make-thumbnails was run",
+  to: "make its thumbnails",
+};
+const MAKE_THUMBNAILS: ProjectGuard = {
+  outsideProject: cwd => mediaApplyOutsideProject(cwd, MAKE_THUMBNAILS_RUN),
+  configOutsideProject: (configPath, cwd) =>
+    mediaConfigOutsideProject(configPath, cwd, MAKE_THUMBNAILS_RUN),
+};
+
 /** `nextly media reindex-usage`, which rebuilds the database's usage record. */
 const REINDEX_USAGE: ProjectGuard = {
   outsideProject: cwd => mediaReindexOutsideProject(cwd),
@@ -395,7 +409,8 @@ const REINDEX_USAGE: ProjectGuard = {
  * another project's. So from another directory a command with a `guard`, one
  * that changes the database or what it describes, is refused, and a listing
  * warns naming each environment file the run read there; the project's own
- * `.env` sets what nothing has set yet.
+ * environment files, the ones Next.js reads for the run's mode, set what
+ * nothing has set yet.
  */
 function enterProject(
   cwd: string,
@@ -416,8 +431,8 @@ function enterProject(
         `The environment was read from ${loaded.join(", ")}, not from ${cwd}, so the database it names may be another project's.`
       );
     }
-    const projectEnv = path.join(cwd, ".env");
-    if (existsSync(projectEnv)) loadEnvFile({ path: projectEnv });
+    // The project's own files, read as the CLI reads the folder it runs in.
+    readFurtherEnvironment(cwd);
   }
   process.chdir(cwd);
 }
@@ -428,17 +443,19 @@ function enterProject(
  * given or discovered, that is not the project's own (`assertConfigInside`),
  * or from another directory.
  */
-async function projectConfig(
+export async function projectConfig(
   cwd: string,
   configPath: string | undefined,
   guard: ProjectGuard | null,
-  logger: Logger
+  logger: Logger,
+  /** `"refuse"` where the command reads the app's entities (`LoadConfigOptions.missing`). */
+  missing: "defaults" | "refuse" = "defaults"
 ): Promise<Awaited<ReturnType<typeof loadConfig>>> {
   if (guard) assertConfigInside(cwd, configPath, guard);
   enterProject(cwd, guard, logger);
   // The loader discovers the config from the project; a path is passed
   // only when one was given.
-  const loaded = await loadConfig({ configPath, cwd });
+  const loaded = await loadConfig({ configPath, cwd, missing });
   // The file the loader read, as discovery found it too: a project's own
   // config can be a link to another project's.
   if (guard) assertConfigInside(cwd, loaded.configPath, guard);
@@ -576,6 +593,42 @@ export async function mediaRemoveSizesAction(
   );
 }
 
+/**
+ * The action of `nextly media make-thumbnails`, loaded when it runs: gives
+ * image items uploaded before admin thumbnails existed their thumbnails and
+ * main color. A real run writes files and rows, so it refuses from outside
+ * the project; `--dry-run` only reads, over a read-only connection.
+ */
+export async function mediaMakeThumbnailsAction(
+  cmdOptions: { dryRun?: boolean },
+  cmd: Command
+): Promise<void> {
+  const dryRun = cmdOptions.dryRun === true;
+  await runMediaCommand(
+    cmd,
+    dryRun ? null : MAKE_THUMBNAILS,
+    async ({ context, drizzle, mediaStorage }) => {
+      const { runMakeThumbnails } = await import(
+        "../../domains/media/make-thumbnails"
+      );
+      const { getImageProcessor } = await import(
+        "../../storage/image-processor"
+      );
+      return runMakeThumbnails(
+        {
+          adapter: drizzle,
+          storage: mediaStorage,
+          source: mediaStorage.getAdapterForCollection("media"),
+          images: getImageProcessor(),
+          logger: context.logger,
+        },
+        { dryRun, say: line => console.log(line) }
+      );
+    },
+    { readOnly: dryRun }
+  );
+}
+
 /** The action of `nextly media reindex-usage`, loaded when it runs. */
 export async function mediaReindexUsageAction(
   cmdOptions: { dryRun?: boolean },
@@ -594,7 +647,9 @@ export async function mediaReindexUsageAction(
       // loaded config and sets up no media storage, so the two stay separate.
       // fallow-ignore-next-line code-duplication
       REINDEX_USAGE,
-      context.logger
+      context.logger,
+      // It rewrites the record from the configured collections, so a missing configuration refuses.
+      "refuse"
     );
     const db = databaseEnvOrThrow();
     if (cmdOptions.dryRun === true) {
@@ -714,11 +769,15 @@ interface MediaCommandRun {
  * (with a `guard`, refusing from outside it, since the database settings may
  * then be another project's), connects to its database, sets up its media
  * storage, and exits with the status `body` answers, disconnecting either way.
+ * With `readOnly`, the database is opened as a dry run opens it
+ * (`openCommandAdapter`): nothing is made, and one that is not there is
+ * reported as the real run's refusal, with exit 0.
  */
 async function runMediaCommand(
   cmd: Command,
   guard: ProjectGuard | null,
-  body: (run: MediaCommandRun) => Promise<number>
+  body: (run: MediaCommandRun) => Promise<number>,
+  options: { readOnly?: boolean } = {}
 ): Promise<void> {
   const context = createContext(cmd.optsWithGlobals());
   let adapter: CLIDatabaseAdapter | null = null;
@@ -733,19 +792,33 @@ async function runMediaCommand(
       context.logger
     );
     const db = databaseEnvOrThrow();
-    // A failure here already carries its code: `createCliAdapter` gives it one.
-    adapter = await createCliAdapter({
+    const connection = {
       dialect: db.dialect,
       databaseUrl: db.databaseUrl,
       logger: context.options.verbose ? context.logger : undefined,
-    });
+    };
+    if (options.readOnly === true) {
+      const opened = await openCommandAdapter(
+        { ...connection, dryRun: true },
+        context.logger
+      );
+      if (opened === undefined) process.exit(0);
+      adapter = opened;
+    } else {
+      // A failure here already carries its code: `createCliAdapter` gives it one.
+      adapter = await createCliAdapter(connection);
+    }
     const drizzle = adapter as unknown as DrizzleAdapter;
     installRegistryResolver(drizzle);
-    // Local disk is where the app keeps it, `public/uploads` in the
-    // project, resolved from --cwd rather than from where this runs.
+    // Local disk is where the app keeps it, `.nextly/uploads` in the
+    // project (and `public/uploads` until a site moves its files), resolved
+    // from --cwd rather than from where this runs.
     const mediaStorage = initializeMediaStorage({
       plugins: config.storage,
-      local: { uploadDir: path.resolve(cwd, "public/uploads") },
+      local: {
+        uploadDir: path.resolve(cwd, ".nextly/uploads"),
+        previousUploadDir: path.resolve(cwd, "public/uploads"),
+      },
     });
     const code = await body({
       context,
@@ -768,8 +841,9 @@ async function runMediaCommand(
  *
  * Booted as the plugin lifecycle command boots, with the config as the app
  * wrote it and boot migrations off, and torn down in a `finally`, so a
- * rebuild that fails leaves no running plugins behind. The connection stays
- * open for the caller to close.
+ * rebuild that fails leaves no running plugins behind, and no readiness read
+ * the boot began still running: the connection stays open for the caller to
+ * close, which it does at once.
  */
 async function reindexUsageWithServices(
   loaded: Awaited<ReturnType<typeof loadConfig>>,
@@ -786,6 +860,9 @@ async function reindexUsageWithServices(
   const { getHookRegistry } = await import("../../hooks/hook-registry");
   const { reindexMediaUsage } = await import(
     "../../domains/media/usage/reindex-usage"
+  );
+  const { stopCompanionReadinessWarmUp } = await import(
+    "../../init/warm-companion-readiness"
   );
   const { appConfig, pluginConsent, projectRoot } = loaded;
   try {
@@ -825,6 +902,8 @@ async function reindexUsageWithServices(
       say: line => console.log(line),
     });
   } finally {
+    // Before the teardown, while the command's connection is still open.
+    await stopCompanionReadinessWarmUp();
     await destroyRegisteredPlugins();
     clearServices();
   }

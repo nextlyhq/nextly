@@ -34,6 +34,9 @@ export type StructuredDataDetail =
   | "itemType"
   | "streetAddress"
   | "openingHours"
+  | "telephone"
+  | "geo"
+  | "businessType"
   | "dateModified"
   | "keywords"
   | "articleSection"
@@ -65,6 +68,9 @@ export const DETAIL_LABELS: Readonly<Record<StructuredDataDetail, string>> = {
   itemType: "item type",
   streetAddress: "street address",
   openingHours: "opening hours",
+  telephone: "phone",
+  geo: "map location",
+  businessType: "kind of business",
   dateModified: "date modified",
   keywords: "keywords",
   articleSection: "section",
@@ -110,6 +116,11 @@ export const DETAIL_GUESSES: Readonly<
   itemType: ["itemType", "itemReviewedType"],
   streetAddress: ["streetAddress", "address"],
   openingHours: ["openingHours", "hours"],
+  telephone: ["telephone", "phone", "phoneNumber"],
+  geo: ["geo", "geoPoint", "coordinates", "mapLocation"],
+  // Usually one kind for every place of a type, given as a fixed value
+  // (`{ value: "AutoDealer" }`) rather than a field.
+  businessType: ["businessType"],
   // A correction or review date is the one a reader should see; the row's
   // own `updatedAt` changes with every save, so it is the last guess.
   dateModified: [
@@ -137,6 +148,29 @@ export const DETAIL_GUESSES: Readonly<
   // The route's own questions win; a field is read where it gives none.
   questions: ["faq", "faqs", "questions"],
 };
+
+/**
+ * Whether `field` is the row's own save stamp, which every save moves, an
+ * SEO-only one included: never the date a page's content changed, so the
+ * date a page last changed is never read from it. Matched in any spelling,
+ * as a detail's guesses are, but only at the entry's own level.
+ */
+export function isSaveStamp(field: string): boolean {
+  // A path into a group (`updated.at`) names the page's own value, never the row's stamp.
+  if (field.includes(".")) return false;
+  return field.toLowerCase().replace(/[^a-z0-9]/g, "") === "updatedat";
+}
+
+/**
+ * The details an entry's own dates can stand for: when its page was
+ * published, or its video uploaded, which the day it was created or first
+ * published says. Its last save never does (`isSaveStamp`), and no own date
+ * says when the page last changed or when an event starts.
+ */
+export const ENTRY_DATE_DETAILS: ReadonlySet<StructuredDataDetail> = new Set([
+  "datePublished",
+  "uploadDate",
+]);
 
 /** One structured data type a page can be described as. */
 export interface StructuredDataType {
@@ -173,6 +207,7 @@ export interface StructuredDataType {
 export type StructuredDataTypeKey =
   | "article"
   | "blogPosting"
+  | "newsArticle"
   | "techArticle"
   | "webPage"
   | "aboutPage"
@@ -186,7 +221,8 @@ export type StructuredDataTypeKey =
   | "event"
   | "videoObject"
   | "review"
-  | "localBusiness";
+  | "localBusiness"
+  | "service";
 
 /** What an article of any kind is described with where the page has it. */
 const ARTICLE_EXTRAS: readonly StructuredDataDetail[] = [
@@ -211,6 +247,14 @@ export const STRUCTURED_DATA_TYPES: Readonly<
   blogPosting: {
     label: "Blog post",
     schemaType: "BlogPosting",
+    page: false,
+    needs: ["author", "datePublished", "image"],
+    uses: ARTICLE_EXTRAS,
+    richResult: true,
+  },
+  newsArticle: {
+    label: "News article",
+    schemaType: "NewsArticle",
     page: false,
     needs: ["author", "datePublished", "image"],
     uses: ARTICLE_EXTRAS,
@@ -345,8 +389,20 @@ export const STRUCTURED_DATA_TYPES: Readonly<
     schemaType: "LocalBusiness",
     page: false,
     needs: ["streetAddress", "openingHours"],
-    uses: ["image"],
+    // The kind of business replaces LocalBusiness as the node's type, such
+    // as `AutoDealer`, so search engines read what the place is.
+    uses: ["image", "telephone", "geo", "businessType"],
     richResult: true,
+  },
+  service: {
+    label: "Service",
+    schemaType: "Service",
+    page: false,
+    // Described from the page's own name and description, provided by
+    // whoever runs the site; Google shows no rich result for a service.
+    needs: [],
+    uses: ["image"],
+    richResult: false,
   },
 };
 

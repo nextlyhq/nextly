@@ -97,6 +97,11 @@ export interface VersionAuthor {
   kind?: HistoryActorKind;
   id: string | null;
   name: string | null;
+  /**
+   * The agent that wrote the version for this author ("Claude Code"). Absent
+   * when none did, and from a server that does not record it.
+   */
+  agentName?: string;
 }
 
 /** One version's metadata. Snapshots are never included in a list. */
@@ -144,6 +149,11 @@ export interface DocumentEvent {
   actorKind: HistoryActorKind;
   actorId: string | null;
   actorName: string | null;
+  /**
+   * The agent that acted for this actor ("Claude Code"), kept after the
+   * person's name is erased. Absent from a server that does not record it.
+   */
+  actorAgentName?: string | null;
   occurredAt: string;
   fromState: string | null;
   toState: string | null;
@@ -186,6 +196,12 @@ function documentPath(scope: VersionScope): string {
     ? `/singles/${scope.slug}`
     : `/collections/${scope.slug}/entries/${scope.entryId}`;
 }
+
+/**
+ * The part of a document a comparison may name: `shared`, the fields every
+ * language shares, compared on their own across languages.
+ */
+export type VersionComparisonPart = "shared";
 
 function basePath(scope: VersionScope): string {
   return `${documentPath(scope)}/versions`;
@@ -237,6 +253,17 @@ export interface AutosaveDetail {
 export interface SetVersionLabelResponse {
   message: string;
   item: VersionMeta;
+}
+
+/**
+ * What a restore reports back: the version restored from, the document's
+ * version after it, and what of the version the current schema no longer has.
+ */
+interface RestoreVersionResponse {
+  message: string;
+  restoredFrom: number;
+  [DOCUMENT_VERSION_KEY]?: string;
+  droppedFields: string[];
 }
 
 /** What a discard reports back: the live published document, now authoritative. */
@@ -335,6 +362,25 @@ export const versionApi = {
     protectedApi.patch<SetVersionLabelResponse>(
       `${basePath(scope)}/${versionNo}`,
       { label }
+    ),
+
+  /**
+   * Restore a version into the document's working draft, on the server: the
+   * draft it replaces is kept as a version first ("Before restore"), and
+   * nothing published moves, since a restore never names a status. Refused
+   * where the content keeps no drafts, and when the document changed since
+   * `version`, the version the editor's copy started from.
+   *
+   * @experimental
+   */
+  restore: (
+    scope: VersionScope,
+    versionNo: number,
+    version?: string
+  ): Promise<RestoreVersionResponse> =>
+    protectedApi.post<RestoreVersionResponse>(
+      `${basePath(scope)}/${versionNo}/restore`,
+      version ? { [DOCUMENT_VERSION_KEY]: version } : {}
     ),
 
   /**
@@ -438,20 +484,22 @@ export const versionApi = {
 
   /**
    * Compare two versions. A read of history, gated and field-redacted exactly
-   * like reading one version; both versions must share a locale. `from`/`to`
+   * like reading one version; both versions must share a locale, unless
+   * `part` is `shared`: the shared fields alone, across languages. `from`/`to`
    * are ordered older -> newer by the caller.
    */
   diff: (
     scope: VersionScope,
     from: number,
     to: number,
-    opts: { modifiedOnly?: boolean } = {}
+    opts: { modifiedOnly?: boolean; part?: VersionComparisonPart } = {}
   ): Promise<VersionDiff> => {
     const search = new URLSearchParams({
       from: String(from),
       to: String(to),
     });
     if (opts.modifiedOnly) search.set("modifiedOnly", "1");
+    if (opts.part !== undefined) search.set("part", opts.part);
     return protectedApi.get<VersionDiff>(
       `${basePath(scope)}/diff?${search.toString()}`
     );
@@ -468,15 +516,20 @@ export const versionApi = {
    * server pairs within that language, and without it takes the part with no
    * language, so a French address would be answered about another part. A
    * named version carries its own part, which the server takes instead.
+   *
+   * `part: "shared"` compares the shared fields across languages, from the
+   * shared part's own baselines (its approval, the newest publish in any
+   * language); it names no `locale`.
    */
   diffFromBaseline: (
     scope: VersionScope,
     baseline: string,
-    opts: { to?: number; locale?: string } = {}
+    opts: { to?: number; locale?: string; part?: VersionComparisonPart } = {}
   ): Promise<VersionDiff> => {
     const search = new URLSearchParams({ baseline });
     if (opts.to !== undefined) search.set("to", String(opts.to));
     if (opts.locale !== undefined) search.set("locale", opts.locale);
+    if (opts.part !== undefined) search.set("part", opts.part);
     return protectedApi.get<VersionDiff>(
       `${basePath(scope)}/diff?${search.toString()}`
     );

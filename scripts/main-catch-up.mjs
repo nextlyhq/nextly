@@ -32,9 +32,18 @@
  * skipped as superseded. One catch-up run at a time: while one is still on its
  * way, nothing more is started, so a slow queue never piles them up.
  *
+ * It also says how long a branch has gone without its real-database tests. A
+ * push run skipped as superseded concludes with every shard `skipped` and its
+ * run reads green, so the branch can look tested while nothing ran. When the
+ * newest commit Integration actually tested is more than `MAX_UNTESTED_GAP_MS`
+ * older than the branch's head, a warning names both commits and the gap.
+ *
  * Usage, in a workflow step: node scripts/main-catch-up.mjs [main|dev]
- * (main when no branch is named). Reads GITHUB_REPOSITORY and GH_TOKEN.
+ * (main when no branch is named). Reads GITHUB_REPOSITORY, GH_TOKEN and, for
+ * the warning's job summary, GITHUB_STEP_SUMMARY.
  */
+import { appendFileSync } from "node:fs";
+
 import { isCliEntry } from "./cli-entry.mjs";
 import { githubJson, githubRequest } from "./github-api.mjs";
 import { commandText } from "./workflow-context.mjs";
@@ -58,20 +67,38 @@ export const WORKFLOWS = {
     "Browser tests (PostgreSQL)",
     "Browser tests (MySQL)",
     // Not in CI gate (it does not block a merge), but a commit whose browser
-    // suite never reached a verdict is not tested.
-    "Browser tests",
+    // suite never reached a verdict is not tested. Every part of it, by the
+    // prefix its parts' names share.
+    "Browser tests part (",
   ],
   "integration.yml": [
     "Integration (postgres) shard (1)",
     "Integration (postgres) shard (2)",
     "Integration (postgres) shard (3)",
+    "Integration (postgres) shard (4)",
+    "Integration (postgres) shard (5)",
+    "Integration (postgres) shard (6)",
+    "Integration (postgres) shard (7)",
+    "Integration (postgres) shard (8)",
+    "Integration (postgres) shard (9)",
     "Integration (mysql) shard (1)",
     "Integration (mysql) shard (2)",
     "Integration (mysql) shard (3)",
     "Integration (mysql) shard (4)",
     "Integration (mysql) shard (5)",
+    "Integration (mysql) shard (6)",
+    "Integration (mysql) shard (7)",
+    "Integration (mysql) shard (8)",
+    "Integration (mysql) shard (9)",
+    "Integration (mysql) shard (10)",
+    "Integration (mysql) shard (11)",
+    "Integration (mysql) shard (12)",
+    "Integration (mysql) shard (13)",
+    "Integration (mysql) shard (14)",
     "Integration (sqlite) shard (1)",
     "Integration (sqlite) shard (2)",
+    "Integration (sqlite) shard (3)",
+    "Integration (sqlite) shard (4)",
   ],
 };
 
@@ -80,6 +107,12 @@ export const BRANCHES = ["main", "dev"];
 
 /** How old a branch's last verdict may grow before a queued run stops counting as on its way. */
 export const MAX_VERDICT_AGE_MS = 3 * 3_600_000;
+
+/** How far, by commit time, the newest commit a workflow tested may trail the branch's head before a warning. */
+export const MAX_UNTESTED_GAP_MS = 6 * 3_600_000;
+
+/** The workflows whose untested gap is reported: the real-database suites, which nothing else on a branch runs. */
+const GAP_WORKFLOWS = ["integration.yml"];
 
 /** The events whose runs on a branch test a commit of it. */
 const MAIN_EVENTS = new Set(["push", "workflow_dispatch"]);
@@ -166,6 +199,24 @@ function tested(jobs, gated) {
 }
 
 /**
+ * The warning for a workflow whose newest tested commit trails the branch's
+ * head by more than `MAX_UNTESTED_GAP_MS` of commit time, or none. Commit
+ * times rather than run times: a commit tested late is still that commit.
+ * When either time cannot be read, nothing is claimed either way.
+ */
+export async function untestedGap(workflow, head, { repository, context, branch }) {
+  const headTime = Date.parse(head.commit?.committer?.date ?? "");
+  if (Number.isNaN(headTime)) return null;
+  const verdict = await lastVerdict(workflow, await recentRuns(workflow, { repository, context, branch }), { repository, context });
+  if (!verdict) return `no run of ${workflow} on ${branch} tested a commit in its last ${VERDICT_SCAN} finished runs; its head ${head.sha.slice(0, 9)} is untested`;
+  const testedTime = Date.parse(verdict.head_commit?.timestamp ?? "");
+  if (Number.isNaN(testedTime)) return null;
+  const gap = headTime - testedTime;
+  if (gap <= MAX_UNTESTED_GAP_MS) return null;
+  return `the newest commit ${workflow} tested on ${branch} is ${verdict.head_sha.slice(0, 9)} (run ${verdict.id}), ${(gap / 3_600_000).toFixed(1)} h of commits behind its head ${head.sha.slice(0, 9)}`;
+}
+
+/**
  * Looks at the branch's newest commit for each workflow, dispatches where none
  * tested it, and returns the exit code. A branch this does not keep tested is
  * refused rather than looked at: a dispatch names the ref it runs on.
@@ -178,11 +229,19 @@ export async function main(env = process.env, { fetchImpl = fetch, now = Date.no
   const repository = env.GITHUB_REPOSITORY;
   const context = { token: env.GH_TOKEN, fetchImpl };
   try {
-    const { sha } = await githubJson(`repos/${repository}/commits/${branch}`, context);
+    const head = await githubJson(`repos/${repository}/commits/${branch}`, context);
+    const { sha } = head;
     for (const workflow of Object.keys(WORKFLOWS)) {
       const { action, reason } = await decision(workflow, sha, { repository, context, now, branch });
       console.log(`main-catch-up: ${branch}: ${workflow}: ${action} (${reason})`);
       if (action === "dispatch") await dispatch(workflow, branch, repository, context);
+    }
+    for (const workflow of GAP_WORKFLOWS) {
+      const warning = await untestedGap(workflow, head, { repository, context, branch });
+      if (!warning) continue;
+      console.log(`::warning title=Untested on ${branch}::${commandText(warning)}`);
+      // The job summary is where a reader of the run looks first; the annotation alone is easy to miss.
+      if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `### Untested on ${branch}\n\n${warning}\n\n`);
     }
     return 0;
   } catch (error) {

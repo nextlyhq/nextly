@@ -100,6 +100,71 @@ export type SystemColumnDefault =
   | { kind: "literal"; value: string }
   | { kind: "number"; value: number };
 
+/**
+ * The collation a MySQL `slug` column compares by where no server has said
+ * its own: MySQL's name for comparing exactly, as PostgreSQL and SQLite
+ * compare text, so `café` and `cafe`, `About` and `about`, and `tail` and
+ * `tail ` are each two addresses rather than one. It is binary and NO PAD:
+ * `utf8mb4_bin` ignores trailing spaces when it compares (PAD SPACE), so its
+ * unique index holds `tail` and `tail ` as one address. MySQL 8.0.17 and
+ * later have it, as do Aurora MySQL 3, PlanetScale and Vitess on 8.0, and
+ * TiDB 7.4 and later.
+ *
+ * Read through {@link slugCollationMysql}, which answers the connected
+ * server's own name for it (MariaDB's is `utf8mb4_nopad_bin`).
+ */
+const SLUG_COLLATION_MYSQL = "utf8mb4_0900_bin";
+
+/**
+ * A MySQL server as {@link slugCollationMysql} reads it: what its adapter
+ * reports, once connected, of the collation it compares text exactly by.
+ * Structural, so this module keeps no imports.
+ */
+export interface ExactCollationSource {
+  getCapabilities(): {
+    dialect: string;
+    exactCollation?: { name: string; padsTrailingSpaces: boolean };
+  };
+}
+
+/**
+ * The MySQL server this process works on. On `globalThis`, so every copy of
+ * this module in one process reads the same answer: a bundler can load it
+ * more than once (a server and a rendering layer, a reload in development).
+ */
+const serverStore = globalThis as unknown as {
+  __nextly_exactCollationSource?: ExactCollationSource;
+};
+
+/**
+ * Records the adapter whose server decides the collation a MySQL `slug`
+ * compares by. Read each time it is asked, so an adapter recorded before it
+ * connects is answered for once it has. Every adapter a database is reached
+ * through is recorded where it is made or handed in, as its dialect's tables
+ * are loaded; one of another dialect is ignored.
+ */
+export function useServerCollation(adapter: ExactCollationSource): void {
+  if (adapter.getCapabilities().dialect !== "mysql") return;
+  serverStore.__nextly_exactCollationSource = adapter;
+}
+
+/**
+ * The collation a MySQL `slug` column is declared with: the connected
+ * server's own exact collation, as its adapter reports it (MySQL's
+ * `utf8mb4_0900_bin`, MariaDB's `utf8mb4_nopad_bin`, or `utf8mb4_bin` where
+ * the server has nothing better), else {@link SLUG_COLLATION_MYSQL}.
+ *
+ * Read by every statement that creates or moves a slug column and by the
+ * diff's desired side, so a column made by one and judged by the other
+ * agree, and a second apply plans nothing.
+ */
+export function slugCollationMysql(): string {
+  return (
+    serverStore.__nextly_exactCollationSource?.getCapabilities().exactCollation
+      ?.name ?? SLUG_COLLATION_MYSQL
+  );
+}
+
 /** The physical column, for one dialect. */
 export interface SystemColumnShape {
   kind: SystemColumnKind;
@@ -108,6 +173,14 @@ export interface SystemColumnShape {
   nullable: boolean;
   primaryKey?: boolean;
   default?: SystemColumnDefault;
+  /**
+   * Whether the column compares exactly rather than by the table's default
+   * collation: MySQL's `slug`, so two addresses that differ only in accent
+   * marks, case or trailing spaces are two addresses, as on PostgreSQL and
+   * SQLite. Declared with the server's exact collation
+   * (`slugCollationMysql`). MySQL only.
+   */
+  comparesExactly?: true;
 }
 
 /**
@@ -276,7 +349,12 @@ export const SYSTEM_COLUMNS: readonly SystemColumnDeclaration[] = [
     reservedIn: ["builder"],
     shape: {
       postgresql: { kind: "text", nullable: false },
-      mysql: { kind: "varchar", length: 255, nullable: false },
+      mysql: {
+        kind: "varchar",
+        length: 255,
+        nullable: false,
+        comparesExactly: true,
+      },
       sqlite: { kind: "text", nullable: false },
     },
   },
@@ -677,6 +755,30 @@ export function reservedSystemFieldNames(
   return RESERVATION_SPELLINGS[surface] === "columnOnly"
     ? columns.map(column => column.name)
     : columns.flatMap(bothSpellings);
+}
+
+/**
+ * The dates every entry of `entity` holds by itself, by the names responses publish them under:
+ * when it was created and last saved, and, where the entity has the Draft/Published lifecycle,
+ * when it was first published.
+ *
+ * Derived from the declaration rather than listed, so a consumer that reads an entry's own dates
+ * (a plugin mapping a published date to one, say) names exactly what a response carries: a
+ * timestamp responses drop, such as the change stamp, is not one of them.
+ */
+export function entryDateFieldNames(
+  entity: SystemColumnEntity,
+  options: { statusLifecycle: boolean }
+): string[] {
+  return SYSTEM_COLUMNS.filter(
+    column =>
+      column.appliesTo.includes(entity) &&
+      column.publishedUnderCamelName &&
+      !column.strippedFromResponses &&
+      column.shape.postgresql.kind === "timestamp" &&
+      (column.presence === "always" ||
+        (column.presence === "withStatusLifecycle" && options.statusLifecycle))
+  ).map(column => column.camelName);
 }
 
 /**

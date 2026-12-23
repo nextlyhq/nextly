@@ -1,7 +1,14 @@
 import { createRequire } from "node:module";
 
 import type { PluginRoutePermissionScope } from "@nextlyhq/plugin-sdk";
-import { select, text } from "nextly";
+import { iconsTheAdminCannotDraw } from "@nextlyhq/plugin-sdk/testing/admin";
+import {
+  fieldGroup,
+  password,
+  select,
+  text,
+  validateCollectionConfig,
+} from "nextly";
 import type { FieldConfig } from "nextly";
 import { describe, expect, it } from "vitest";
 
@@ -101,8 +108,58 @@ describe("seoPlugin", () => {
   it("nests custom fields under the seo group too", () => {
     const custom = [text({ name: "focusKeyword" })];
     const plugin = seoPlugin({ collections: ["pages"], fields: custom });
-    // Custom overrides stay under `seo`, not at the collection's top level.
-    expect(seoGroup(plugin).fields).toBe(custom);
+    // Custom overrides stay under `seo`, not at the collection's top level, each translated
+    // per language where the content is.
+    expect(seoGroup(plugin).fields).toEqual([
+      { ...custom[0], localized: true },
+    ]);
+  });
+
+  // Only a field that can be translated as a whole is marked: a component keeps one structure in
+  // every language, and a password or a virtual field is never translated, so each refuses the
+  // flag at load, and a custom SEO config holding one would stop the site from starting.
+  it("marks translated only the custom fields a language can keep, so the collection still loads", () => {
+    const custom: FieldConfig[] = [
+      text({ name: "focusKeyword" }),
+      fieldGroup({ name: "card", component: "seocard" }),
+      password({ name: "previewKey" }),
+      text({ name: "shareUrl", virtual: true }),
+    ];
+    const group = seoGroup(
+      seoPlugin({ collections: ["pages"], fields: custom })
+    );
+
+    expect(
+      (group.fields as { name: string; localized?: boolean }[]).map(f => [
+        f.name,
+        f.localized,
+      ])
+    ).toEqual([
+      ["focusKeyword", true],
+      ["card", undefined],
+      ["previewKey", undefined],
+      ["shareUrl", undefined],
+    ]);
+    const loaded = validateCollectionConfig({
+      slug: "pages",
+      localized: true,
+      fields: [group as FieldConfig],
+    });
+    expect(loaded.errors).toEqual([]);
+  });
+
+  // A group keeps one structure in every language and is refused at load when marked
+  // translated: the group says nothing, and each field inside says it is translated, so every
+  // language keeps its own title, description and canonical, as before.
+  it("translates each SEO field, and never marks the group itself", () => {
+    const group = seoGroup(seoPlugin({ collections: ["pages"] }));
+    expect(group).not.toHaveProperty("localized");
+    for (const field of group.fields as {
+      name: string;
+      localized?: boolean;
+    }[]) {
+      expect(field.localized, field.name).toBe(true);
+    }
   });
 
   it("serves the sitemap and robots.txt at the site root by default, and the sitemap at its old address too", () => {
@@ -121,15 +178,28 @@ describe("seoPlugin", () => {
       ["GET", "/connections/search-console/callback", undefined, undefined],
       ["POST", "/connections/search-console/disconnect", undefined, undefined],
       ["GET", "/connections/search-console/report", undefined, undefined],
+      // The IndexNow key file at the root, through withNextly's rewrite, and
+      // the Connections tab's check of it.
+      ["GET", "/indexnow-key/:key", "root", true],
+      ["POST", "/connections/indexnow/key-check", undefined, undefined],
       ["GET", "/sitemap.xml", "root", true],
       ["GET", "/robots.txt", "root", true],
       // Registered always; it answers once switched on in the settings.
       ["GET", "/llms.txt", "root", true],
       ["GET", "/llms-full.txt", "root", true],
+      // A folder's own llms files, through withNextly's rewrite.
+      ["GET", "/llms-files/:section/llms.txt", "root", true],
+      ["GET", "/llms-files/:section/llms-full.txt", "root", true],
       ["GET", "/sitemap.xml", undefined, true],
+      // Each page's plain-text copy, which the Proxy rewrites `.md` to.
+      ["GET", "/plain-copy-files", "root", true],
       ["POST", "/share-image", undefined, undefined],
+      // The cards a page's own picture is served as, fetched by networks.
+      ["GET", "/share-card/:media/:file", undefined, true],
       // The settings screen's reads, for a signed-in reader of the settings.
       ["GET", "/settings/content-types", undefined, undefined],
+      // The AI files card's groups and llms.txt preview.
+      ["POST", "/settings/ai-files/preview", undefined, undefined],
       // Which sitemap pages own robots.txt rules being typed would block.
       ["POST", "/settings/robots-rules-check", undefined, undefined],
       ["GET", "/settings/document", undefined, undefined],
@@ -166,8 +236,10 @@ describe("seoPlugin", () => {
       ["GET", "/import/groups", undefined, undefined],
       ["POST", "/import/dry-run", undefined, undefined],
       ["POST", "/import/apply", undefined, undefined],
-      // The Overview's setup checklist, read and hidden or shown.
+      // The Overview's setup checklist, read, its progress reported, and
+      // hidden or shown.
       ["GET", "/overview/checklist", undefined, undefined],
+      ["GET", "/overview/setup-progress", undefined, undefined],
       ["POST", "/overview/checklist", undefined, undefined],
     ]);
   });
@@ -239,11 +311,18 @@ describe("seoPlugin", () => {
       "/connections/search-console/callback",
       "/connections/search-console/disconnect",
       "/connections/search-console/report",
+      "/indexnow-key/:key",
+      "/connections/indexnow/key-check",
       "/robots.txt",
       "/llms.txt",
       "/llms-full.txt",
+      "/llms-files/:section/llms.txt",
+      "/llms-files/:section/llms-full.txt",
+      "/plain-copy-files",
       "/share-image",
+      "/share-card/:media/:file",
       "/settings/content-types",
+      "/settings/ai-files/preview",
       "/settings/robots-rules-check",
       "/settings/document",
       "/redirects",
@@ -270,6 +349,7 @@ describe("seoPlugin", () => {
       "/import/dry-run",
       "/import/apply",
       "/overview/checklist",
+      "/overview/setup-progress",
       "/overview/checklist",
     ]);
     // The SEO fields are still contributed.
@@ -288,11 +368,18 @@ describe("seoPlugin", () => {
       "/connections/search-console/callback",
       "/connections/search-console/disconnect",
       "/connections/search-console/report",
+      "/indexnow-key/:key",
+      "/connections/indexnow/key-check",
       // Switched on and off in the settings, not by these options.
       "/llms.txt",
       "/llms-full.txt",
+      "/llms-files/:section/llms.txt",
+      "/llms-files/:section/llms-full.txt",
+      "/plain-copy-files",
       "/share-image",
+      "/share-card/:media/:file",
       "/settings/content-types",
+      "/settings/ai-files/preview",
       "/settings/robots-rules-check",
       "/settings/document",
       "/redirects",
@@ -319,6 +406,7 @@ describe("seoPlugin", () => {
       "/import/dry-run",
       "/import/apply",
       "/overview/checklist",
+      "/overview/setup-progress",
       "/overview/checklist",
     ]);
   });
@@ -362,8 +450,8 @@ describe("seoPlugin", () => {
   });
 
   it("does not validate baseUrl when the sitemap is disabled", () => {
-    // A disabled route never consumes baseUrl, so an env-specific/invalid value
-    // must not block boot.
+    // With the sitemap off, an invalid baseUrl is left out as no baseUrl would
+    // be, so an env-specific value never blocks boot.
     expect(() =>
       seoPlugin({
         collections: ["pages"],
@@ -991,5 +1079,34 @@ describe("SEO on every content type, where the site names none", () => {
     expect(() =>
       seoPlugin({ sitemap: { collections: ["posts"] } })
     ).not.toThrow();
+  });
+
+  it("opens each collection it contributes to every preset role, as before collections started closed to them", () => {
+    const collections =
+      seoPlugin({ collections: ["pages"] }).contributes?.collections ?? [];
+    expect(collections.length).toBeGreaterThan(0);
+    for (const collection of collections) {
+      expect({ slug: collection.slug, grants: collection.grants }).toEqual({
+        slug: collection.slug,
+        grants: { presets: ["admin", "editor", "author", "viewer"] },
+      });
+    }
+  });
+});
+
+describe("the SEO plugin's place in the admin rail", () => {
+  it("draws a globe, not the magnifier the rail's Search button wears", () => {
+    // The rail's Search button, which opens the command palette, draws Lucide
+    // `Search`; SEO drawing it too put two magnifiers on the rail, and the SEO
+    // one read as a second search.
+    const appearance = seoPlugin({ collections: ["pages"] }).admin?.appearance;
+    expect(appearance?.icon).not.toBe("Search");
+    expect(appearance?.icon).toBe("Globe");
+  });
+
+  it("names only icons the admin draws, for the rail and every menu item", () => {
+    expect(
+      iconsTheAdminCannotDraw(seoPlugin({ collections: ["pages"] }))
+    ).toEqual([]);
   });
 });

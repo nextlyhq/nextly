@@ -1,6 +1,7 @@
 // Collection and dynamic content types for the admin app
 
 import type { RemovedFromCodeMark } from "./removed-from-code";
+import type { WorkflowFallback, WorkflowStepKind } from "./workflows";
 
 /**
  * All supported field types in Nextly
@@ -266,6 +267,35 @@ export interface Collection extends RemovedFromCodeMark {
    */
   draftsEnabled?: boolean;
   /**
+   * The workflow that holds the collection's publishing, from the schema read;
+   * `null` (or absent) where none is attached. Read-only.
+   */
+  workflow?: {
+    slug: string;
+    label: string;
+    /**
+     * Its stages in order, by name and the label the code gives them, each with the action of its
+     * primary step where it has one: that action's permission here lets a reader assign a part in
+     * the stage, as `update` does.
+     */
+    stages?: { name: string; label: string; primaryAction?: string }[];
+    /** Its steps, each by name, label and kind, as the schema read summarises them. */
+    steps?: {
+      name: string;
+      label: string;
+      kind: WorkflowStepKind;
+      /** Whether the step needs a comment: a list taking it in bulk asks for one first. */
+      commentRequired?: boolean;
+      /** The action taking it needs (`sign-off` → `sign-off-<slug>`): who reviews this collection. */
+      action?: string;
+    }[];
+  } | null;
+  /**
+   * The workflow a Schema Builder collection's definition names that this start could not use,
+   * so it has none; `null` (or absent) where there is none.
+   */
+  workflowFallback?: WorkflowFallback | null;
+  /**
    * Why drafts are off, when the configuration asked for them. With
    * `localized-component`, a draft saved before the rule may still be held,
    * and the editor reads it (`readsHeldDraft`).
@@ -383,6 +413,8 @@ export interface CreateCollectionPayload {
   /** Whether writes are recorded to the webhook outbox. Default true; false
    *  keeps the collection's content out of the outbox and every delivery. */
   webhooks?: boolean;
+  /** The review workflow it names, by slug; absent for none. */
+  workflow?: string;
   /** Whether to auto-generate createdAt/updatedAt. Default true. */
   timestamps?: boolean;
   fields: FieldDefinition[];
@@ -406,13 +438,16 @@ export interface UpdateCollectionPayload {
   /** Toggle version history. Every save is recorded as a restorable version. */
   versions?: boolean;
   /** Durable versions kept per document. `false` = unlimited, a number = keep
-   *  that many, undefined = the default (50). Ignored when `versions` is off. */
-  versionsMaxPerDoc?: number | false;
+   *  that many, null = the default (50); undefined leaves it as it is. Ignored
+   *  when `versions` is off. */
+  versionsMaxPerDoc?: number | false | null;
   /** Toggle cache revalidation. Default true; false opts the collection out. */
   revalidate?: boolean;
   /** Toggle webhook recording. Default true; false keeps the collection's
    *  content out of the outbox and every delivery. */
   webhooks?: boolean;
+  /** The review workflow it names, by slug; null removes it. */
+  workflow?: string | null;
   /** i18n: toggle translatable fields. Toggling on adds the companion `_locales`
    *  table (migration-gated, via the schema-change preview). */
   localized?: boolean;

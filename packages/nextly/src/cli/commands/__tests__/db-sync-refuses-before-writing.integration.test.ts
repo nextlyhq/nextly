@@ -40,6 +40,10 @@ import {
 } from "../../__tests__/helpers/run-nextly";
 import { createLogger } from "../../utils/logger";
 import { collectionRegistryOn } from "../db-sync-registry";
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
+
+// `nextly db:sync` as every installation runs it: per-language storage (`storage-layout`).
+perLanguageStorageSuite();
 
 /** A collection in code throughout; the second configuration adds a column to it. */
 const POSTS = "dsr_posts";
@@ -66,6 +70,29 @@ const CONFIG_V2 = `export default {
 `;
 
 const logger = createLogger({ quiet: true });
+
+/**
+ * Whether an activity row, as `databaseState` holds it, is a schema sync's
+ * run that failed because the migrate lock was held. Its facts are stored as
+ * JSON text on some dialects and read back as an object on others.
+ */
+function refusedSyncRun(row: string): boolean {
+  const record: { collection?: unknown; metadata?: unknown } = JSON.parse(row);
+  const facts: unknown =
+    typeof record.metadata === "string"
+      ? JSON.parse(record.metadata)
+      : record.metadata;
+  if (facts === null || typeof facts !== "object") return false;
+  return (
+    record.collection === "system-runs" &&
+    "run" in facts &&
+    facts.run === "schema-sync" &&
+    "outcome" in facts &&
+    facts.outcome === "failed" &&
+    "failedReason" in facts &&
+    facts.failedReason === "NEXTLY_MIGRATE_LOCK_BUSY"
+  );
+}
 
 describe.each(LOCK_DIALECTS)(
   "db:sync refuses before its first write on %s",
@@ -136,11 +163,14 @@ describe.each(LOCK_DIALECTS)(
       const tables = (
         shape as { tables: { name: string; columns: { name: string }[] }[] }
       ).tables;
-      return (
-        tables
-          .find(table => table.name === `dc_${POSTS}`)
-          ?.columns.map(column => column.name) ?? []
-      );
+      // Wherever the posts' fields are kept: every installation keeps its translatable fields in
+      // the per-language table beside the main one.
+      return tables
+        .filter(
+          table =>
+            table.name === `dc_${POSTS}` || table.name === `dc_${POSTS}_locales`
+        )
+        .flatMap(table => table.columns.map(column => column.name));
     };
 
     beforeAll(async () => {
@@ -235,7 +265,31 @@ describe.each(LOCK_DIALECTS)(
         const run = await nextly(["db:sync"]);
         expect(run.status, run.stdout + run.stderr).toBe(1);
         expect(run.stderr).toContain("nextly migrate");
-        expect(await state()).toEqual(before);
+        // The sync records its own run, as every schema sync does, so the
+        // refusal is on file: failed, because the lock was held. That record
+        // is the one row it adds. On SQLite the holder keeps the database
+        // locked for writing, so the record, written best-effort, is refused
+        // as well.
+        const after = await state();
+        const activity = (of: typeof before) => of.database.rows.activity_log;
+        const added = activity(after).filter(
+          row => !activity(before).includes(row)
+        );
+        expect(added.map(refusedSyncRun)).toEqual(
+          dialect === "sqlite" ? [] : [true]
+        );
+        // Every row the log held is still there: the record is added, never
+        // written over an earlier one.
+        expect(
+          activity(before).filter(row => !activity(after).includes(row))
+        ).toEqual([]);
+        expect({
+          ...after,
+          database: {
+            ...after.database,
+            rows: { ...after.database.rows, activity_log: activity(before) },
+          },
+        }).toEqual(before);
 
         holder.send("release");
         await holder.printed("released");

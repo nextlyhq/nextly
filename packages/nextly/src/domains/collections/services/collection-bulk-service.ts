@@ -37,6 +37,7 @@ import { narrows } from "../../../services/collections/trust-grant";
 import type { Logger } from "../../../services/shared";
 import { BaseService } from "../../../shared/base-service";
 import { assertFilterableFields } from "../../../shared/lib/filterable-fields";
+import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
 import { PAGINATION_DEFAULTS } from "../../../types/pagination";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
 import { DOCUMENT_VERSION_KEY } from "../../versions/document-revision";
@@ -65,6 +66,7 @@ import type {
   CollectionServiceResult,
   UserContext,
 } from "./collection-types";
+import { readSourceCopy, type CopySource } from "./copied-from";
 import type { ReadReach } from "./write-filter-match";
 
 /**
@@ -359,6 +361,8 @@ type LegacyBatchVerdict =
       id: string;
       eventRecorded?: boolean;
       revalidationIntent?: RevalidationIntent;
+      /** What a delete took with the item; see `LegacyBatchState.takenAlong`. */
+      takenAlong?: readonly TakenDocument[];
     }
   | {
       ok: false;
@@ -371,7 +375,11 @@ type LegacyBatchVerdict =
       envelope: ServiceErrorEnvelope;
       eventRecorded?: boolean;
       revalidationIntent?: RevalidationIntent;
+      takenAlong?: readonly TakenDocument[];
     };
+
+/** An entry a delete took with an item, in its own collection. */
+type TakenDocument = { collection: string; entryId: string };
 
 /** One failed item in a legacy batch's accounting; every one carries a code. */
 type LegacyBatchError = BatchOperationResult["errors"][number] & {
@@ -395,6 +403,12 @@ interface LegacyBatchState {
   eventRecorded: boolean | undefined;
   /** Every committed item's intent, including committed-then-failed ones. */
   intents: RevalidationIntent[];
+  /**
+   * Every entry a committed item's delete took with it through a relation,
+   * gathered as the intents are: the releases holding them are rechecked
+   * once the batch commits, with those holding the items themselves.
+   */
+  takenAlong: TakenDocument[];
   /** Set when the operation's abort policy fired on a thrown error. */
   integrityAbort: boolean;
   /**
@@ -412,6 +426,7 @@ function newLegacyBatchState(): LegacyBatchState {
     errors: [],
     eventRecorded: undefined,
     intents: [],
+    takenAlong: [],
     integrityAbort: false,
   };
 }
@@ -525,6 +540,7 @@ async function runLegacyBatchItem<TItem>(
   if (verdict.revalidationIntent) {
     state.intents.push(verdict.revalidationIntent);
   }
+  if (verdict.takenAlong) state.takenAlong.push(...verdict.takenAlong);
   if (verdict.eventRecorded) state.eventRecorded = true;
 
   if (verdict.ok) {
@@ -695,6 +711,115 @@ function batchDeleteRowGate(
   return deleteRowGate(gate);
 }
 
+/**
+ * What a duplicate creates from the caller's read of its source: every field
+ * but the system ones (id, timestamps) and the unique slug, " (Copy)" after a
+ * title-like field, and the caller's overrides on top.
+ */
+function duplicateDataOf(
+  sourceEntry: Record<string, unknown>,
+  overrides: Record<string, unknown> | undefined
+): Record<string, unknown> {
+  const duplicateData: Record<string, unknown> = {};
+
+  // System fields to exclude (auto-generated or need special handling)
+  const excludedFields = new Set([
+    "id",
+    "createdAt",
+    "updatedAt",
+    "slug", // Unique field - should be cleared
+  ]);
+
+  // Copy all fields from source entry
+  for (const [key, value] of Object.entries(sourceEntry)) {
+    if (!excludedFields.has(key)) {
+      duplicateData[key] = value;
+    }
+  }
+
+  // Append " (Copy)" to common title fields
+  const titleFields = ["title", "name", "label", "subject"];
+  for (const field of titleFields) {
+    if (duplicateData[field] && typeof duplicateData[field] === "string") {
+      duplicateData[field] = `${duplicateData[field]} (Copy)`;
+    }
+  }
+
+  // Apply field overrides if provided
+  if (overrides) {
+    Object.assign(duplicateData, overrides);
+  }
+  return duplicateData;
+}
+
+/** What {@link CollectionBulkService.createFromSource} is asked. */
+type CreateFromSourceParams = Parameters<
+  CollectionBulkService["createFromSource"]
+>[0];
+
+/**
+ * The caller's own read of the source a copy is made from, as
+ * `createFromSource` explains it: never route-authorized, every lifecycle
+ * state the read path lets the caller see, the pending draft asked for only
+ * in the editor's view, and in the language the copy is written in.
+ */
+function sourceReadOf(
+  params: CreateFromSourceParams
+): Parameters<CollectionQueryService["getEntry"]>[0] {
+  return {
+    collectionName: params.source.collection,
+    entryId: params.source.id,
+    user: params.user,
+    overrideAccess: params.overrideAccess,
+    // The source read expands relationships, so the caller's bound has to
+    // reach it: without this a copy carries rows out of a collection the
+    // caller refused to trust, and the copy outlives the refusal.
+    trusted: params.trusted,
+    // A bounded trusted caller keeps the status-less read it always had.
+    status:
+      params.overrideAccess && narrows(params.trusted) ? undefined : "all",
+    ...(params.sourceView === "live" ? {} : { includeWorkingDraft: true }),
+    // In the language the copy is written in, which its validators read the
+    // source in too.
+    ...(params.locale === undefined ? {} : { locale: params.locale }),
+    context: params.context,
+    request: params.request,
+    // Judge the source read on the key's OWN read grant: a create-scoped key
+    // that lacks read must not copy fields from a row it cannot see.
+    authenticatedScope: params.authenticatedScope,
+  };
+}
+
+/**
+ * A refused source read as the copy's own answer. Forwarded whole rather
+ * than rebuilt from two of its fields: dropping its code left a rate limit on
+ * the source arriving as an internal error with no retry interval.
+ */
+function refusedSourceRead(
+  sourceResult: CollectionServiceResult
+): CollectionServiceResult {
+  return {
+    ...sourceResult,
+    success: false,
+    statusCode: sourceResult.statusCode || 404,
+    message: sourceResult.message || "Source entry not found",
+    data: null,
+  };
+}
+
+/** A copy that threw, as the service's failure envelope. */
+function failedCopy(error: unknown): CollectionServiceResult {
+  return {
+    success: false,
+    statusCode:
+      error instanceof Error && "statusCode" in error
+        ? (error as Error & { statusCode: number }).statusCode
+        : 500,
+    message: error instanceof Error ? error.message : "Failed to copy entry",
+    data: null,
+  };
+}
+
 export class CollectionBulkService extends BaseService {
   constructor(
     adapter: DrizzleAdapter,
@@ -743,134 +868,152 @@ export class CollectionBulkService extends BaseService {
      */
     authenticatedScope?: AuthenticatedScope;
   }): Promise<CollectionServiceResult> {
+    // A duplicate is a create that copies its source: the one path that reads
+    // the source as the caller and then creates, so the copy's field
+    // validators are told what it copies only after that read succeeded.
+    return this.createFromSource({
+      collectionName: params.collectionName,
+      source: { collection: params.collectionName, id: params.entryId },
+      // The live row is copied, never a pending working draft.
+      sourceView: "live",
+      data: sourceEntry => duplicateDataOf(sourceEntry, params.overrides),
+      user: params.user,
+      overrideAccess: params.overrideAccess,
+      trusted: params.trusted,
+      routeAuthorized: params.routeAuthorized,
+      context: params.context,
+      request: params.request,
+      actor: params.actor,
+      authenticatedScope: params.authenticatedScope,
+    });
+  }
+
+  /**
+   * @experimental Create an entry that copies a stored one: read the source as
+   * the caller, then create `data` in `collectionName`, its field validators
+   * told what it copies (`PluginFieldWrite.copiedFrom`). A duplicate is this,
+   * with data built from the source; a plugin saving part of a page as a new
+   * entry of another collection is this, with data of its own.
+   *
+   * The read is the precondition, and runs first: a source the caller may not
+   * read answers as the read answered (404 for one they cannot see), and
+   * nothing is created. The copy a validator is told is minted from that read
+   * alone (`readSourceCopy`), so no caller can claim one without it.
+   */
+  async createFromSource(
+    params: {
+      /** The collection the new entry is created in. */
+      collectionName: string;
+      /** The stored entry it copies. */
+      source: CopySource;
+      /** What to create, or how to build it from the caller's read of the source. */
+      data:
+        | Record<string, unknown>
+        | ((source: Record<string, unknown>) => Record<string, unknown>);
+      /**
+       * Which of the source the caller reads. `live`: the live row, as a
+       * duplicate copies it. `editor` (the default): as the editor's own read
+       * shows it, with its pending draft where the read path shows the caller
+       * one, so a copy may also hold what that draft holds.
+       */
+      sourceView?: "live" | "editor";
+      /** Write locale: translatable values are stored, and the source read, in it. */
+      locale?: string;
+      user?: UserContext;
+      /** When true, bypass all access control checks */
+      overrideAccess?: boolean;
+      /** See {@link duplicateEntry}'s `trusted`. */
+      trusted?: TrustBound;
+      /** Route auth already ran the create RBAC gate; skip only that re-check. */
+      routeAuthorized?: boolean;
+      /** Arbitrary data passed to hooks via context */
+      context?: Record<string, unknown>;
+      /** The HTTP request behind this operation, when one produced it. */
+      request?: Request;
+      /** Acting identity from the transport, forwarded to the recorded event. */
+      actor?: RequestActor;
+      /** The caller's authenticated scope, judging both the read and the create. */
+      authenticatedScope?: AuthenticatedScope;
+    },
+    /**
+     * The caller's transaction, where the copy is made inside one (a dry run
+     * rolled back after): the source is read on it and the entry created on
+     * it, so the copy is judged exactly as the same create outside one.
+     */
+    tx?: TransactionContext
+  ): Promise<CollectionServiceResult> {
     // Refused whole, before any row is read, when the collection is removed
     // from code, rather than once for each entry it names.
     await refuseWriteIfRemovedFromCode("collection", params.collectionName);
     try {
-      // 1. Fetch the source entry with a REAL read check. Duplicating a row is
-      // reading it plus creating a copy, and the route only authorized the
-      // create — so the caller must genuinely be able to READ the source under
+      // 1. Fetch the source entry with a REAL read check. Copying a row is
+      // reading it plus creating a copy, and a route authorizes the create
+      // only — so the caller must genuinely be able to READ the source under
       // its own (key-scoped) access. `overrideAccess` stays as passed (false
       // for route/untrusted callers), so a create-only caller without read is
-      // correctly denied rather than silently duplicating a row it can't see.
+      // correctly denied rather than silently copying a row it can't see.
       // The source is read as the editor's own read of it is (`status: "all"`),
       // so a never-published draft the caller may read can be copied. Which
       // lifecycle states that reaches is still the read path's decision: a
       // visitor sees published rows only, and a draft the caller's read rule
       // excludes answers 404 exactly as a missing id does. Route auth attested
       // the create only, which is why the read is checked here and never
-      // marked route-authorized. The live row is copied, not a pending working
-      // draft of a published entry: no `includeWorkingDraft`.
+      // marked route-authorized. A `live` read copies the live row, not a
+      // pending working draft: no `includeWorkingDraft`. An `editor` read asks
+      // for the working draft, which the read path shows only to a caller it
+      // trusts with it, and says so (`_isWorkingDraft`), which is how the copy
+      // learns whether the draft may vouch.
       // A bounded trusted caller keeps the status-less read it always had.
       // `expansionStatusScope` cannot tell a manufactured `"all"` from one
       // the caller asked for, and would carry it into every rejected target —
       // whose drafts would then be COPIED into the new row, outliving the
       // refusal as data.
-      const sourceStatus =
-        params.overrideAccess && narrows(params.trusted) ? undefined : "all";
-      const sourceResult = await this.queryService.getEntry({
-        collectionName: params.collectionName,
-        entryId: params.entryId,
-        user: params.user,
-        overrideAccess: params.overrideAccess,
-        // The source read expands relationships, so the caller's bound has to
-        // reach it: without this a duplicate COPIES rows out of a collection
-        // the caller refused to trust, and the copy outlives the refusal.
-        trusted: params.trusted,
-        status: sourceStatus,
-        context: params.context,
-        request: params.request,
-        // Judge the source read on the key's OWN read grant: a create-scoped key
-        // that lacks read must not copy fields from a row it cannot see.
-        authenticatedScope: params.authenticatedScope,
-      });
-
+      // On the caller's transaction where it runs in one, so the read and the
+      // create judge the same rows and the read never waits on the
+      // connection the transaction holds.
+      const read = () => this.queryService.getEntry(sourceReadOf(params));
+      const sourceResult = await (tx === undefined
+        ? read()
+        : runReadsInTransaction(tx, read));
       if (!sourceResult.success || !sourceResult.data) {
-        return {
-          // Forwarded whole rather than rebuilt from two of its fields: the
-          // source read's failure is this operation's failure, and dropping its
-          // code left a rate limit on the source arriving as an internal error
-          // with no retry interval.
-          ...sourceResult,
-          success: false,
-          statusCode: sourceResult.statusCode || 404,
-          message: sourceResult.message || "Source entry not found",
-          data: null,
-        };
+        return refusedSourceRead(sourceResult);
       }
 
-      const sourceEntry = sourceResult.data;
+      // 2. What the copy tells its validators, minted from that read alone.
+      const copiedFrom = readSourceCopy(params.source, sourceResult);
+      const data =
+        typeof params.data === "function"
+          ? params.data(sourceResult.data as Record<string, unknown>)
+          : params.data;
 
-      // 2. Create duplicate data by copying all fields except system fields
-      const duplicateData: Record<string, unknown> = {};
-
-      // System fields to exclude (auto-generated or need special handling)
-      const excludedFields = new Set([
-        "id",
-        "createdAt",
-        "updatedAt",
-        "slug", // Unique field - should be cleared
-      ]);
-
-      // Copy all fields from source entry
-      for (const [key, value] of Object.entries(sourceEntry)) {
-        if (!excludedFields.has(key)) {
-          duplicateData[key] = value;
-        }
-      }
-
-      // 3. Append " (Copy)" to common title fields
-      const titleFields = ["title", "name", "label", "subject"];
-      for (const field of titleFields) {
-        if (duplicateData[field] && typeof duplicateData[field] === "string") {
-          duplicateData[field] = `${duplicateData[field]} (Copy)`;
-        }
-      }
-
-      // 4. Apply field overrides if provided
-      if (params.overrides) {
-        Object.assign(duplicateData, params.overrides);
-      }
-
-      // 5. Create the new entry using createEntry (inherits all hooks and
+      // 3. Create the new entry using createEntry (inherits all hooks and
       // validation). Forward routeAuthorized + overrideAccess so a route that
       // already authorized the create is not re-gated under the wrong scope,
       // matching the other route write paths.
-      const createResult = await this.mutationService.createEntry(
-        {
-          collectionName: params.collectionName,
-          user: params.user,
-          // Duplicating reaches the instrumented create, so the event it records
-          // must name the acting identity rather than falling back to the API
-          // key's owner.
-          actor: params.actor,
-          overrideAccess: params.overrideAccess,
-          routeAuthorized: params.routeAuthorized,
-          // Judge the create-as-published on the key's own publish grant.
-          authenticatedScope: params.authenticatedScope,
-          // Each row in a batch is its own create, and a caller's hook context
-          // describes the CALL, so every row in it carries the same one.
-          context: params.context,
-          request: params.request,
-        },
-        duplicateData
-      );
-
-      return createResult;
-    } catch (error: unknown) {
-      this.logger.error("Error in duplicateEntry", { error: error });
-      const errMsg =
-        error instanceof Error ? error.message : "Failed to duplicate entry";
-      const errStatus =
-        error instanceof Error && "statusCode" in error
-          ? (error as Error & { statusCode: number }).statusCode
-          : 500;
-      return {
-        success: false,
-        statusCode: errStatus,
-        message: errMsg,
-        data: null,
+      const create = {
+        collectionName: params.collectionName,
+        user: params.user,
+        // A copy reaches the instrumented create, so the event it records
+        // must name the acting identity rather than falling back to the API
+        // key's owner.
+        actor: params.actor,
+        overrideAccess: params.overrideAccess,
+        routeAuthorized: params.routeAuthorized,
+        // Judge the create-as-published on the key's own publish grant.
+        authenticatedScope: params.authenticatedScope,
+        locale: params.locale,
+        // Each row in a batch is its own create, and a caller's hook context
+        // describes the CALL, so every row in it carries the same one.
+        context: params.context,
+        request: params.request,
+        copiedFrom,
       };
+      return await (tx === undefined
+        ? this.mutationService.createEntry(create, data)
+        : this.mutationService.createEntryInTransaction(tx, create, data));
+    } catch (error: unknown) {
+      this.logger.error("Error in createFromSource", { error: error });
+      return failedCopy(error);
     }
   }
 
@@ -1635,20 +1778,36 @@ export class CollectionBulkService extends BaseService {
       // in-transaction handler that serializes an entry's write with a row
       // lock then reads what committed before it took it. MySQL's default,
       // REPEATABLE READ, would answer each later read from the snapshot the
-      // batch's first read took.
-      await this.adapter.transaction(
-        async tx => {
-          await this.runCreateBatch(
-            tx,
-            params,
-            transitionAuth,
+      // batch's first read took. Opened through `entryTransaction`, so the batch holds the
+      // collection once, before its first item, against a Builder save deleting its values.
+      await this.mutationService.inWriteTries(async tries => {
+        await this.mutationService.entryTransaction(
+          params.collectionName,
+          async tx => {
+            await this.runCreateBatch(
+              tx,
+              params,
+              transitionAuth,
+              entries,
+              { batchSize, stopOnError, skipHooks },
+              state
+            );
+          },
+          { isolationLevel: "read committed" },
+          // Compared, under the hold, with the registry row the batch was made for: a field its
+          // entries set that a save removed while it waited is refused by name. Opened again where
+          // the definition changed otherwise: no item, and no hook of one, has run before the hold.
+          // Creates, so a batch that cannot be goes on where a save took out other fields.
+          await this.mutationService.loadedRegistryRowFor(
+            params.collectionName,
             entries,
-            { batchSize, stopOnError, skipHooks },
-            state
-          );
-        },
-        { isolationLevel: "read committed" }
-      );
+            {
+              insertsOnly: true,
+              tries,
+            }
+          )
+        );
+      });
     } catch (error: unknown) {
       // Transaction was rolled back (stopOnError case). Any outbox events an
       // item recorded before the abort were rolled back too, so clear the
@@ -1931,20 +2090,32 @@ export class CollectionBulkService extends BaseService {
       // entry's components, many-to-many ids, working draft and versions
       // would be read as they stood before another writer's committed
       // change, though the batch holds that entry's lock. PostgreSQL already
-      // reads committed, and SQLite runs one writer at a time.
-      await this.adapter.transaction(
-        async tx => {
-          await this.runUpdateBatch(
-            tx,
-            params,
-            transitionAuth,
-            entries,
-            { batchSize, stopOnError, skipHooks, rowGate, rowVerdicts },
-            state
-          );
-        },
-        { isolationLevel: "read committed" }
-      );
+      // reads committed, and SQLite runs one writer at a time. Opened through `entryTransaction`, so
+      // the batch holds the collection once, before its first item.
+      await this.mutationService.inWriteTries(async tries => {
+        await this.mutationService.entryTransaction(
+          params.collectionName,
+          async tx => {
+            await this.runUpdateBatch(
+              tx,
+              params,
+              transitionAuth,
+              entries,
+              { batchSize, stopOnError, skipHooks, rowGate, rowVerdicts },
+              state
+            );
+          },
+          { isolationLevel: "read committed" },
+          // Compared, under the hold, with the registry row the batch was made for: a field its
+          // entries set that a save removed while it waited is refused by name. Opened again where
+          // the definition changed otherwise: no item, and no hook of one, has run before the hold.
+          await this.mutationService.loadedRegistryRowFor(
+            params.collectionName,
+            entries.map(entry => entry.data),
+            { tries }
+          )
+        );
+      });
       committed = true;
     } catch (error: unknown) {
       // Transaction was rolled back (stopOnError case). Clear the aggregated
@@ -2260,19 +2431,34 @@ export class CollectionBulkService extends BaseService {
     let callbackThrew = false;
     let committed = false;
     try {
-      await this.adapter.transaction(async tx => {
-        try {
-          await this.runDeleteBatch(
-            tx,
-            params,
-            ids,
-            { batchSize, stopOnError, skipHooks, rowGate },
-            state
-          );
-        } catch (innerError) {
-          callbackThrew = true;
-          throw innerError;
-        }
+      // Opened through `entryTransaction`, so the batch holds the collection once, before its first
+      // item, against a Builder save deleting its values.
+      await this.mutationService.inWriteTries(async tries => {
+        await this.mutationService.entryTransaction(
+          params.collectionName,
+          async tx => {
+            try {
+              await this.runDeleteBatch(
+                tx,
+                params,
+                ids,
+                { batchSize, stopOnError, skipHooks, rowGate },
+                state
+              );
+            } catch (innerError) {
+              callbackThrew = true;
+              throw innerError;
+            }
+          },
+          undefined,
+          // Compared, under the hold, with the registry row the batch was made for, and opened
+          // again where it changed: no item, and no hook of one, has run before the hold.
+          await this.mutationService.loadedRegistryRowFor(
+            params.collectionName,
+            [],
+            { tries }
+          )
+        );
       });
       committed = true;
     } catch (error: unknown) {
@@ -2296,6 +2482,8 @@ export class CollectionBulkService extends BaseService {
       // their intents go with them — an undone delete busts no tags.
       state.eventRecorded = false;
       state.intents.length = 0;
+      // Nor does it take anything with it.
+      state.takenAlong.length = 0;
       // When the transaction callback itself threw (stopOnError or worker throw),
       // the aborting failure is the highest-index error recorded by the loop.
       // If the callback completed normally and the transaction failed on COMMIT,
@@ -2329,11 +2517,13 @@ export class CollectionBulkService extends BaseService {
     const result = toBatchResult(state);
     // The documents this batch was asked to delete, handed to the early stop
     // once, after the batch's own transaction, as the bulk update hands over
-    // its own and for the same reason every one asked.
+    // its own and for the same reason every one asked; with them, every entry
+    // a relation deleted with one of them.
     if (committed) {
       await this.mutationService.recheckReleasesHolding(
         params.collectionName,
-        ids
+        ids,
+        state.takenAlong
       );
     }
 
@@ -2453,7 +2643,9 @@ export class CollectionBulkService extends BaseService {
    * with one generic error per index (the public contract maps errors to
    * input indices, and the raw operational detail stays in the log); a
    * stopOnError abort clears the provisional successes and annotates the
-   * first recorded error with how many were rolled back.
+   * first recorded error with how many were rolled back. An abort before any
+   * item recorded anything (the collection's hold refused, say) reports every
+   * requested item as failed with the abort's code, whatever stopOnError says.
    */
   private rewriteCreateUpdateRollback(
     state: LegacyBatchState,
@@ -2494,7 +2686,7 @@ export class CollectionBulkService extends BaseService {
       // carries the abort's code.
       const { code } = failureFieldsOf(error);
       state.errors = items.map((_, index) => ({ index, error: message, code }));
-    } else if (stopOnError) {
+    } else if (stopOnError && itemRecorded(state)) {
       if (state.successful > 0) {
         this.logger.warn(`${operationLabel} rolled back due to stopOnError`, {
           collectionName,
@@ -2715,6 +2907,7 @@ export class CollectionBulkService extends BaseService {
               id: entryId,
               eventRecorded: deleteResult.eventRecorded,
               revalidationIntent: deleteResult.revalidationIntent,
+              takenAlong: deleteResult.takenAlong,
             }
           : {
               ok: false,
@@ -2722,6 +2915,7 @@ export class CollectionBulkService extends BaseService {
               envelope: deleteResult,
               eventRecorded: deleteResult.eventRecorded,
               revalidationIntent: deleteResult.revalidationIntent,
+              takenAlong: deleteResult.takenAlong,
             };
       },
       () => true
@@ -2797,4 +2991,9 @@ function everyItemRefused(
     })),
     ids: [],
   };
+}
+
+/** Whether an item of the batch recorded anything before its transaction rolled back. */
+function itemRecorded(state: LegacyBatchState): boolean {
+  return state.successful > 0 || state.failed > 0 || state.errors.length > 0;
 }

@@ -132,7 +132,7 @@ interface Direct {
   create(args: {
     collection: string;
     data: Record<string, unknown>;
-  }): Promise<{ item: { id: string | number } }>;
+  }): Promise<{ item: { id: string | number; _rev?: unknown } }>;
   find(args: { collection: string }): Promise<{ items: unknown[] }>;
 }
 
@@ -201,6 +201,12 @@ describe.each(getConfiguredTestDialects())(
     let bodyBlind = "";
     let alphaPageId = "";
     let alphaArticleId = "";
+    /**
+     * Each Alpha document's version as its create answered it: the opaque
+     * `_rev` a rename sends back, which the search must hand on unchanged.
+     */
+    let alphaPageRev = "";
+    let alphaArticleRev = "";
 
     beforeAll(async () => {
       t = await createTestNextly({
@@ -283,22 +289,24 @@ describe.each(getConfiguredTestDialects())(
 
       const idOf = (created: { item: { id: string | number } }) =>
         String(created.item.id);
-      alphaPageId = idOf(
-        await direct.create({
-          collection: PAGES,
-          data: { title: "Alpha page", slug: "alpha", status: "published" },
-        })
-      );
+      const revOf = (created: { item: { _rev?: unknown } }) =>
+        String(created.item._rev);
+      const alphaPage = await direct.create({
+        collection: PAGES,
+        data: { title: "Alpha page", slug: "alpha", status: "published" },
+      });
+      alphaPageId = idOf(alphaPage);
+      alphaPageRev = revOf(alphaPage);
       await direct.create({
         collection: PAGES,
         data: { title: "Beta page", slug: "beta", status: "draft" },
       });
-      alphaArticleId = idOf(
-        await direct.create({
-          collection: ARTICLES,
-          data: { headline: "Alpha article" },
-        })
-      );
+      const alphaArticle = await direct.create({
+        collection: ARTICLES,
+        data: { headline: "Alpha article" },
+      });
+      alphaArticleId = idOf(alphaArticle);
+      alphaArticleRev = revOf(alphaArticle);
       for (let i = 0; i < FILLER; i += 1) {
         await direct.create({
           collection: ARTICLES,
@@ -352,7 +360,7 @@ describe.each(getConfiguredTestDialects())(
             collectionPluralLabel: "Articles",
             field: "body",
             title: "Alpha article",
-            rev: "1",
+            rev: alphaArticleRev,
           },
           {
             id: alphaPageId,
@@ -362,7 +370,7 @@ describe.each(getConfiguredTestDialects())(
             field: "content",
             title: "Alpha page",
             status: "published",
-            rev: "1",
+            rev: alphaPageRev,
           },
         ]);
         expect(answer.meta.total).toBe(2);
@@ -384,6 +392,29 @@ describe.each(getConfiguredTestDialects())(
 
         expect(answer.items.map(item => item.id)).toEqual([alphaArticleId]);
         expect(answer.meta.total).toBe(1);
+      });
+
+      it("reads only the pages named by reference, with where each stands, and none that is gone", async () => {
+        const answer = await search(
+          {
+            refs: [
+              `${PAGES}:${alphaPageId}`,
+              `${ARTICLES}:${alphaArticleId}`,
+              `${PAGES}:no-such-page`,
+            ].join(","),
+            order: "collection",
+            limit: "20",
+          },
+          reader
+        );
+
+        expect(
+          answer.items.map(item => [item.collection, item.id, item.status])
+        ).toEqual([
+          [PAGES, alphaPageId, "published"],
+          [ARTICLES, alphaArticleId, undefined],
+        ]);
+        expect(answer.meta.total).toBe(2);
       });
 
       it("returns at most the limit asked for, and the total that matched", async () => {
@@ -432,6 +463,24 @@ describe.each(getConfiguredTestDialects())(
 
         // Core refused the articles read for this caller; the route adds no
         // decision of its own, and the refusal does not sink the search.
+        expect(answer.items.map(item => item.id)).toEqual([alphaPageId]);
+        expect(answer.meta.total).toBe(1);
+      });
+
+      it("gets none of its pages when it names them by reference, and counts none", async () => {
+        const answer = await search(
+          {
+            refs: [
+              `${PAGES}:${alphaPageId}`,
+              `${ARTICLES}:${alphaArticleId}`,
+            ].join(","),
+            limit: "20",
+          },
+          outsider
+        );
+
+        // The article reads as gone, as a deleted page does: nothing says it
+        // exists.
         expect(answer.items.map(item => item.id)).toEqual([alphaPageId]);
         expect(answer.meta.total).toBe(1);
       });

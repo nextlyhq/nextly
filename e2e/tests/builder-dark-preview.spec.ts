@@ -4,7 +4,7 @@
  * - The ☀/☾ switch is offered once some variable has a dark value, beside
  *   the device buttons, and goes again with the last one.
  * - Pressing ☾ draws the whole canvas dark at once, the page and the header
- *   and footer of its header & footer set, and the Design panel's values,
+ *   and footer drawn around it, and the Design panel's values,
  *   whatever the author's own device prefers; ☀ draws them light again.
  * - It is a preview only: nothing is written, the pick is kept while the
  *   author moves between pages in the session, a new session starts light,
@@ -12,8 +12,8 @@
  *
  * Seeded through the admin API: the site's variables (every built-in colour
  * light only, so the site starts with no dark value), a published header and
- * footer, a set holding both made the site's default, and two published
- * pages naming nothing. The site's variables and its previous default set
+ * footer, both made the site's defaults, and two published pages naming
+ * nothing. The site's variables and its previous default header and footer
  * are put back afterwards.
  *
  * Black box like the rest of `e2e/`: no product code is imported.
@@ -31,6 +31,13 @@ import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin, toRgb } from "./support/admin";
 import { expectNoAxeViolations } from "./support/axe";
 import { LOCK } from "./support/locks";
+import {
+  component,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
 
@@ -40,7 +47,6 @@ test.describe.configure({
 });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const SITE_STYLE = `${API}/singles/site-style`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
 const SWITCH_NAME = "Preview in dark mode";
@@ -93,7 +99,7 @@ const WITH_DARK: StoredToken[] = [
 interface Seeded {
   first: { id: string; slug: string };
   second: { id: string; slug: string };
-  previousDefault: string | null;
+  previousDefault: SiteParts;
   tokens: unknown;
 }
 
@@ -124,25 +130,13 @@ function button(id: string, label: string) {
   };
 }
 
-async function component(
-  api: APIRequestContext,
-  area: "header" | "footer"
-): Promise<string> {
-  return idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: `dark-preview-${area}`,
-        slug: `dark-preview-${area}-${STAMP}`,
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          nodes: [button("b", BUTTONS[area])],
-        },
-        status: "published",
-      },
-    }),
-    `creating the ${area}`
-  );
+function part(api: APIRequestContext, area: "header" | "footer") {
+  return partComponent(api, {
+    title: `dark-preview-${area}`,
+    slug: `dark-preview-${area}-${STAMP}`,
+    area,
+    nodes: [button("b", BUTTONS[area])],
+  });
 }
 
 async function pageEntry(
@@ -166,20 +160,6 @@ async function pageEntry(
     `creating the ${name} page`
   );
   return { id, slug };
-}
-
-/** Make a header & footer set the site's default, through the one route that may. */
-async function makeDefault(page: Page, id: string): Promise<void> {
-  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
-    token: string;
-  };
-  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
-    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
-  });
-  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
-    true
-  );
 }
 
 async function storedTokens(api: APIRequestContext): Promise<unknown> {
@@ -209,31 +189,18 @@ async function seed(page: Page): Promise<Seeded> {
   if (seeded !== undefined) return seeded;
   await gotoAdmin(page, "/");
   const api = page.request;
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as { meta: { defaultLayout: string | null } };
+  const previousDefault = await readSiteParts(api);
   const tokens = await storedTokens(api);
-  const header = await component(api, "header");
-  const footer = await component(api, "footer");
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Dark preview ${STAMP}`,
-        slug: `dark-preview-${STAMP}`,
-        areas: [
-          { area: "header", component: header },
-          { area: "footer", component: footer },
-        ],
-        status: "published",
-      },
-    }),
-    "creating the header & footer set"
-  );
-  await makeDefault(page, set);
+  const header = await part(api, "header");
+  const footer = await part(api, "footer");
+  await setSiteParts(page, {
+    header: component(header),
+    footer: component(footer),
+  });
   seeded = {
     first: await pageEntry(api, "first"),
     second: await pageEntry(api, "second"),
-    previousDefault: choices.meta.defaultLayout,
+    previousDefault,
     tokens,
   };
   return seeded;
@@ -245,9 +212,7 @@ test.afterAll(async ({ browser }) => {
   try {
     await gotoAdmin(page, "/");
     await setTokens(page.request, seeded.tokens);
-    if (seeded.previousDefault !== null) {
-      await makeDefault(page, seeded.previousDefault);
-    }
+    await setSiteParts(page, seeded.previousDefault);
   } finally {
     await page.close();
   }
@@ -346,7 +311,7 @@ test("is offered once the site has its first dark value, and goes with the last 
   await setTokens(page.request, { tokens: NO_DARK });
   await page.setViewportSize({ width: 1440, height: 900 });
   await openBuilder(page, first.id);
-  const panel = await designTab(page, "Colours");
+  const panel = await designTab(page, "Colors");
   const primaryRow = panel.getByRole("button", { name: /^Primary, light / });
   // CONTROL: the variables have arrived, so an absent switch is an answer.
   await expect(primaryRow).toBeVisible();

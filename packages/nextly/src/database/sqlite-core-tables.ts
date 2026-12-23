@@ -1,16 +1,23 @@
+import { APPROVAL_REQUESTS_TABLE } from "../schemas/approval-requests/table-name";
 import { CACHE_TAG_EXPIRIES_TABLE } from "../schemas/cache-tag-expiries/table-name";
+import { CLI_CREDENTIALS_TABLE } from "../schemas/cli-credentials/table-name";
+import { CLI_SIGN_IN_REQUESTS_TABLE } from "../schemas/cli-sign-in-requests/table-name";
 import { DASHBOARD_PINS_TABLE } from "../schemas/dashboard-pins/table-name";
 import { DASHBOARD_PREFERENCES_TABLE } from "../schemas/dashboard-preferences/table-name";
+import { DATA_RUNS_TABLE } from "../schemas/data-runs/table-name";
 import { EMAIL_BRAND_TABLE } from "../schemas/email-brand/table-name";
 import { EMAIL_QUEUE_TABLE } from "../schemas/email-queue/table-name";
 import { EMAIL_QUEUE_RECIPIENTS_TABLE } from "../schemas/email-queue-recipients/table-name";
 import { EMAIL_SEND_CLAIMS_TABLE } from "../schemas/email-send-claims/table-name";
 import { EXTERNAL_IDENTITIES_TABLE } from "../schemas/external-identities/table-name";
+import { HELD_WRITES_TABLE } from "../schemas/held-writes/table-name";
 import { LANGUAGES_TABLE } from "../schemas/languages/table-name";
 import { LIMIT_STORE_TABLE } from "../schemas/limit-store/table-name";
 import { MEDIA_USAGE_TABLE } from "../schemas/media-usage/table-name";
+import { NOTICE_SETTINGS_TABLE } from "../schemas/notice-settings/table-name";
 import { NOTICES_TABLE } from "../schemas/notices/table-name";
 import { RBAC_EPOCH_TABLE } from "../schemas/rbac-epoch/table-name";
+import { RECENT_ITEMS_TABLE } from "../schemas/recent-items/table-name";
 import { SCHEMA_OWNERS_TABLE } from "../schemas/schema-owners/table-name";
 import { SPENT_CHALLENGES_TABLE } from "../schemas/spent-challenges/table-name";
 import { STORAGE_FORMAT } from "../schemas/storage-format";
@@ -68,6 +75,8 @@ export function generateSqliteCoreTableStatements(): string[] {
     )`,
     `CREATE INDEX IF NOT EXISTS "users_created_at_idx"
       ON "users" ("created_at")`,
+    `CREATE INDEX IF NOT EXISTS "users_image_idx"
+      ON "users" ("image")`,
     `CREATE TABLE IF NOT EXISTS "password_reset_tokens" (
       "id" INTEGER PRIMARY KEY AUTOINCREMENT,
       "identifier" TEXT NOT NULL,
@@ -221,7 +230,11 @@ export function generateSqliteCoreTableStatements(): string[] {
       "folder_id" TEXT REFERENCES "media_folders"("id") ON DELETE SET NULL,
       "uploaded_by" TEXT REFERENCES "users"("id") ON DELETE CASCADE,
       "uploaded_at" INTEGER NOT NULL DEFAULT (unixepoch()),
-      "updated_at" INTEGER NOT NULL DEFAULT (unixepoch())
+      "updated_at" INTEGER NOT NULL DEFAULT (unixepoch()),
+      "sha256" TEXT,
+      "thumbnail_96_url" TEXT,
+      "thumbnail_320_url" TEXT,
+      "main_color" TEXT
     )`,
     `CREATE INDEX IF NOT EXISTS "media_uploaded_by_idx"
       ON "media" ("uploaded_by")`,
@@ -231,6 +244,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "media" ("uploaded_at")`,
     `CREATE INDEX IF NOT EXISTS "media_folder_id_idx"
       ON "media" ("folder_id")`,
+    `CREATE INDEX IF NOT EXISTS "media_sha256_idx"
+      ON "media" ("sha256")`,
     // The counter every instance reads to decide whether a cached
     // authorization answer is still current. One row, keyed `global`: the
     // primary key is what makes a second counter unrepresentable, so nothing
@@ -303,6 +318,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "webhooks" TEXT,
       "admin" TEXT,
       "hooks" TEXT,
+      "workflow" TEXT,
       "source" TEXT NOT NULL DEFAULT 'ui',
       "locked" INTEGER NOT NULL DEFAULT 0,
       "config_path" TEXT,
@@ -334,6 +350,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "admin" TEXT,
       "source" TEXT NOT NULL DEFAULT 'ui',
       "locked" INTEGER NOT NULL DEFAULT 0,
+      "workflow" TEXT,
       "status" INTEGER NOT NULL DEFAULT 0,
       "localized" INTEGER NOT NULL DEFAULT 0,
       "versions" TEXT,
@@ -415,7 +432,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       "base_draft_revision" INTEGER,
       "field_sources" TEXT,
       "changed_locales" TEXT,
-      "shared_changed" INTEGER
+      "shared_changed" INTEGER,
+      "import_run_id" TEXT
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_versions_seq_uidx"
       ON "nextly_versions" ("scope_kind", "scope_slug", "entry_id", "version_no")`,
@@ -476,6 +494,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "approved_by" TEXT,
       "approved_at" INTEGER,
       "definition_hash" TEXT NOT NULL,
+      "workflow" TEXT,
       "revision" INTEGER NOT NULL,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL
@@ -486,6 +505,8 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "nextly_review_states" ("scope_kind", "scope_slug", "entry_id")`,
     `CREATE INDEX IF NOT EXISTS "nextly_review_states_stage_idx"
       ON "nextly_review_states" ("scope_kind", "scope_slug", "stage")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_review_states_waiting_idx"
+      ON "nextly_review_states" ("scope_kind", "scope_slug", "stage", "entered_at", "part_key")`,
     `CREATE INDEX IF NOT EXISTS "nextly_review_states_assignee_idx"
       ON "nextly_review_states" ("assignee_kind", "assignee_id")`,
     // Where each translated value came from, per field and language. Columns
@@ -513,6 +534,74 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "nextly_translation_provenance" ("scope_kind", "scope_slug", "entry_id", "locale", "part_state", "field_path")`,
     `CREATE INDEX IF NOT EXISTS "nextly_translation_provenance_field_idx"
       ON "nextly_translation_provenance" ("scope_kind", "scope_slug", "entry_id", "field_path", "part_state")`,
+    // The source text each translation was made from. Columns match
+    // schemas/translation-sources/sqlite.ts.
+    `CREATE TABLE IF NOT EXISTS "nextly_translation_sources" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "scope_kind" TEXT NOT NULL,
+      "scope_slug" TEXT NOT NULL,
+      "entry_id" TEXT NOT NULL,
+      "source_locale" TEXT NOT NULL,
+      "field_path" TEXT NOT NULL,
+      "fingerprint" TEXT NOT NULL,
+      "content" TEXT NOT NULL,
+      "recorded_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_translation_sources_uidx"
+      ON "nextly_translation_sources" ("scope_kind", "scope_slug", "entry_id", "source_locale", "field_path", "fingerprint")`,
+    // Deleted items, kept until restored or removed for good. Columns match
+    // schemas/trash/sqlite.ts.
+    `CREATE TABLE IF NOT EXISTS "nextly_trash" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "kind" TEXT NOT NULL,
+      "scope_slug" TEXT NOT NULL,
+      "collection_id" TEXT,
+      "item_id" TEXT NOT NULL,
+      "label" TEXT,
+      "stored" TEXT NOT NULL,
+      "storage_key" TEXT,
+      "made_private" INTEGER NOT NULL DEFAULT 0,
+      "trashed_by_kind" TEXT,
+      "trashed_by_id" TEXT,
+      "trashed_by_name" TEXT,
+      "deleted_event_id" TEXT,
+      "trashed_at" INTEGER NOT NULL,
+      "purge_at" INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS "nextly_trash_item_idx"
+      ON "nextly_trash" ("scope_slug", "item_id")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_trash_purge_idx"
+      ON "nextly_trash" ("purge_at")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_trash_trashed_at_idx"
+      ON "nextly_trash" ("trashed_at")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_trash_deleted_event_idx"
+      ON "nextly_trash" ("deleted_event_id")`,
+    // The translation suggested for each text. Columns match
+    // schemas/translation-suggestions/sqlite.ts.
+    `CREATE TABLE IF NOT EXISTS "nextly_translation_suggestions" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "scope_kind" TEXT NOT NULL,
+      "scope_slug" TEXT NOT NULL,
+      "entry_id" TEXT NOT NULL,
+      "target_locale" TEXT NOT NULL,
+      "source_locale" TEXT NOT NULL,
+      "field_path" TEXT NOT NULL,
+      "unit_key" TEXT NOT NULL,
+      "unit_address" TEXT NOT NULL,
+      "value" TEXT NOT NULL,
+      "origin" TEXT NOT NULL,
+      "engine" TEXT,
+      "model" TEXT,
+      "source_fingerprint" TEXT NOT NULL,
+      "created_by_kind" TEXT,
+      "created_by_id" TEXT,
+      "created_by_principal_kind" TEXT,
+      "created_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_translation_suggestions_uidx"
+      ON "nextly_translation_suggestions" ("scope_kind", "scope_slug", "entry_id", "target_locale", "unit_key")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_translation_suggestions_field_idx"
+      ON "nextly_translation_suggestions" ("scope_kind", "scope_slug", "field_path")`,
     // What admins change for each workflow. Columns match schemas/workflow-settings/sqlite.ts.
     `CREATE TABLE IF NOT EXISTS "nextly_workflow_settings" (
       "id" TEXT PRIMARY KEY NOT NULL,
@@ -549,6 +638,7 @@ export function generateSqliteCoreTableStatements(): string[] {
       "actor_id" TEXT,
       "actor_principal_kind" TEXT,
       "actor_name" TEXT,
+      "actor_agent_name" TEXT,
       "occurred_at" INTEGER NOT NULL,
       "from_state" TEXT,
       "to_state" TEXT,
@@ -659,6 +749,9 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "nextly_release_members" ("release_id", "single_slot")`,
     `CREATE INDEX IF NOT EXISTS "nextly_release_members_doc_idx"
       ON "nextly_release_members" ("scope_kind", "scope_slug", "entry_id", "locale")`,
+    // The walk of shared documents' pages, in document then id order (`dueHoldersOf`).
+    `CREATE INDEX IF NOT EXISTS "nextly_release_members_doc_walk_idx"
+      ON "nextly_release_members" ("scope_kind", "scope_slug", "entry_id", "id")`,
     `CREATE INDEX IF NOT EXISTS "nextly_release_members_release_idx"
       ON "nextly_release_members" ("release_id")`,
     // Version pins. Columns match schemas/version-pins/sqlite.ts.
@@ -694,6 +787,9 @@ export function generateSqliteCoreTableStatements(): string[] {
       "locked_by" TEXT,
       "locked_until" INTEGER,
       "last_error" TEXT,
+      "cancel_requested_at" INTEGER,
+      "person_actions" TEXT,
+      "released_dedupe_key" TEXT,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL
     )`,
@@ -850,6 +946,141 @@ export function generateSqliteCoreTableStatements(): string[] {
     )`,
     `CREATE INDEX IF NOT EXISTS "ncte_expired_at_idx"
       ON "${CACHE_TAG_EXPIRIES_TABLE}" ("expired_at")`,
+    // The sign-ins and passes the command line and agents hold. Columns match
+    // schemas/cli-credentials/sqlite.ts; times are integers of milliseconds.
+    `CREATE TABLE IF NOT EXISTS "${CLI_CREDENTIALS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "purpose" TEXT NOT NULL,
+      "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "family_id" TEXT NOT NULL,
+      "parent_id" TEXT,
+      "agent_name" TEXT,
+      "door" TEXT NOT NULL,
+      "machine" TEXT,
+      "refresh_token_hash" TEXT,
+      "refresh_generation" INTEGER NOT NULL DEFAULT 0,
+      "session_epoch" INTEGER NOT NULL DEFAULT 0,
+      "created_at" INTEGER NOT NULL,
+      "last_used_at" INTEGER,
+      "idle_ends_at" INTEGER,
+      "ends_at" INTEGER NOT NULL,
+      "revoked_at" INTEGER,
+      "revoked_reason" TEXT
+    )`,
+    `CREATE INDEX IF NOT EXISTS "ncc_user_id_idx"
+      ON "${CLI_CREDENTIALS_TABLE}" ("user_id")`,
+    `CREATE INDEX IF NOT EXISTS "ncc_family_id_idx"
+      ON "${CLI_CREDENTIALS_TABLE}" ("family_id")`,
+    `CREATE INDEX IF NOT EXISTS "ncc_ends_at_idx"
+      ON "${CLI_CREDENTIALS_TABLE}" ("ends_at")`,
+    // The command line's sign-ins waiting to be approved. Columns match
+    // schemas/cli-sign-in-requests/sqlite.ts; times are integers of
+    // milliseconds, and every secret is a hash.
+    `CREATE TABLE IF NOT EXISTS "${CLI_SIGN_IN_REQUESTS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "flow" TEXT NOT NULL,
+      "code_challenge" TEXT,
+      "redirect_uri" TEXT,
+      "state" TEXT,
+      "user_code_hash" TEXT,
+      "poll_token_hash" TEXT,
+      "machine" TEXT,
+      "system" TEXT,
+      "place" TEXT,
+      "created_at" INTEGER NOT NULL,
+      "expires_at" INTEGER NOT NULL,
+      "approved_by" TEXT REFERENCES "users"("id") ON DELETE CASCADE,
+      "approved_at" INTEGER,
+      "approver_session_epoch" INTEGER,
+      "denied_at" INTEGER,
+      "exchange_code_hash" TEXT,
+      "spent_at" INTEGER
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ncsr_user_code_hash_unique"
+      ON "${CLI_SIGN_IN_REQUESTS_TABLE}" ("user_code_hash")`,
+    `CREATE INDEX IF NOT EXISTS "ncsr_expires_at_idx"
+      ON "${CLI_SIGN_IN_REQUESTS_TABLE}" ("expires_at")`,
+    // One row per long data run. Columns match schemas/data-runs/sqlite.ts;
+    // JSON is text and times are integer timestamps, as on nextly_jobs.
+    `CREATE TABLE IF NOT EXISTS "${DATA_RUNS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "kind" TEXT NOT NULL,
+      "state" TEXT NOT NULL,
+      "stage" TEXT,
+      "counts" TEXT,
+      "position" TEXT,
+      "input" TEXT,
+      "step" INTEGER NOT NULL DEFAULT 0,
+      "plan_digest" TEXT,
+      "started_by" TEXT,
+      "on_behalf_of" TEXT,
+      "site_role" TEXT,
+      "backup_id" TEXT,
+      "runs_in" TEXT NOT NULL,
+      "runner_id" TEXT,
+      "held_until" INTEGER,
+      "cancel_requested_at" INTEGER,
+      "error" TEXT,
+      "result" TEXT,
+      "queued_at" INTEGER NOT NULL,
+      "started_at" INTEGER,
+      "ended_at" INTEGER,
+      "updated_at" INTEGER NOT NULL
+    )`,
+    `CREATE INDEX IF NOT EXISTS "ndr_state_queued_idx"
+      ON "${DATA_RUNS_TABLE}" ("state", "queued_at")`,
+    `CREATE INDEX IF NOT EXISTS "ndr_kind_queued_idx"
+      ON "${DATA_RUNS_TABLE}" ("kind", "queued_at")`,
+    // What a data run's writes held back until it ends, one row per document
+    // written. Columns match schemas/held-writes/sqlite.ts.
+    `CREATE TABLE IF NOT EXISTS "${HELD_WRITES_TABLE}" (
+      "run_id" TEXT NOT NULL,
+      "scope_kind" TEXT NOT NULL,
+      "scope_slug" TEXT NOT NULL,
+      "entry_id" TEXT NOT NULL,
+      "action" TEXT NOT NULL,
+      "expires" TEXT,
+      "created_at" INTEGER NOT NULL,
+      PRIMARY KEY ("run_id", "scope_kind", "scope_slug", "entry_id")
+    )`,
+    // The runs held for a person's approval. Columns match
+    // schemas/approval-requests/sqlite.ts; JSON is text and times are
+    // integer milliseconds.
+    `CREATE TABLE IF NOT EXISTS "${APPROVAL_REQUESTS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "state" TEXT NOT NULL,
+      "person_id" TEXT NOT NULL,
+      "caller_kind" TEXT NOT NULL,
+      "credential_id" TEXT NOT NULL,
+      "credential_family_id" TEXT NOT NULL,
+      "agent_name" TEXT,
+      "door" TEXT NOT NULL,
+      "machine" TEXT,
+      "environment" TEXT NOT NULL,
+      "items" TEXT NOT NULL,
+      "summary" TEXT NOT NULL,
+      "dedupe_key" TEXT,
+      "run_id" TEXT,
+      "created_at" INTEGER NOT NULL,
+      "ends_at" INTEGER NOT NULL,
+      "decided_at" INTEGER,
+      "decided_by" TEXT,
+      "decided_via" TEXT,
+      "decided_device" TEXT,
+      "decided_place" TEXT,
+      "pass_at_approval" TEXT,
+      "result" TEXT,
+      "error_code" TEXT,
+      "ran_at" INTEGER,
+      "inputs_cleared_at" INTEGER,
+      "updated_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nar_dedupe_key_unique"
+      ON "${APPROVAL_REQUESTS_TABLE}" ("dedupe_key")`,
+    `CREATE INDEX IF NOT EXISTS "nar_person_state_created_idx"
+      ON "${APPROVAL_REQUESTS_TABLE}" ("person_id", "state", "created_at")`,
+    `CREATE INDEX IF NOT EXISTS "nar_family_created_idx"
+      ON "${APPROVAL_REQUESTS_TABLE}" ("credential_family_id", "created_at")`,
     // The two-factor challenges already answered, so an answer is accepted
     // once on every instance. An integer of milliseconds for the expiry, as
     // the Drizzle bundle declares.
@@ -872,7 +1103,13 @@ export function generateSqliteCoreTableStatements(): string[] {
       "dedupe_key" TEXT NOT NULL,
       "data" TEXT,
       "created_at" INTEGER NOT NULL,
-      "read_at" INTEGER
+      "read_at" INTEGER,
+      "intent" TEXT NOT NULL DEFAULT 'activity',
+      "group_key" TEXT,
+      "resolved_at" INTEGER,
+      "done_at" INTEGER,
+      "updated_at" INTEGER,
+      "critical" INTEGER NOT NULL DEFAULT 0
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_notices_dedupe_uidx"
       ON "${NOTICES_TABLE}" ("dedupe_key")`,
@@ -884,6 +1121,22 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${NOTICES_TABLE}" ("subject_type", "subject_id")`,
     `CREATE INDEX IF NOT EXISTS "nextly_notices_created_idx"
       ON "${NOTICES_TABLE}" ("created_at")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_notices_tab_idx"
+      ON "${NOTICES_TABLE}" ("user_id", "intent", "done_at", "updated_at", "id")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_notices_open_idx"
+      ON "${NOTICES_TABLE}" ("user_id", "intent", "resolved_at")`,
+    // What each person changed about how a kind of notice reaches them.
+    // Columns match schemas/notice-settings/sqlite.ts.
+    `CREATE TABLE IF NOT EXISTS "${NOTICE_SETTINGS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "kind" TEXT NOT NULL,
+      "in_app" INTEGER,
+      "email" INTEGER,
+      "updated_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_notice_settings_user_kind_uidx"
+      ON "${NOTICE_SETTINGS_TABLE}" ("user_id", "kind")`,
     // Each reader's pinned entries and Singles. Columns match
     // schemas/dashboard-pins/sqlite.ts; a Single's `entry_id` is "" so the
     // unique index holds without a partial index.
@@ -912,6 +1165,23 @@ export function generateSqliteCoreTableStatements(): string[] {
     )`,
     `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_dashboard_preferences_key_uidx"
       ON "${DASHBOARD_PREFERENCES_TABLE}" ("user_id", "preference_key")`,
+    // The entries and Singles each person opened in their editor. Columns
+    // match schemas/recent-items/sqlite.ts; a Single's `entry_id` is "" so the
+    // unique index holds without a partial index.
+    `CREATE TABLE IF NOT EXISTS "${RECENT_ITEMS_TABLE}" (
+      "id" TEXT PRIMARY KEY NOT NULL,
+      "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+      "target_type" TEXT NOT NULL,
+      "target_slug" TEXT NOT NULL,
+      "entry_id" TEXT NOT NULL,
+      "opened_at" INTEGER NOT NULL
+    )`,
+    `CREATE UNIQUE INDEX IF NOT EXISTS "nextly_recent_items_target_uidx"
+      ON "${RECENT_ITEMS_TABLE}" ("user_id", "target_type", "target_slug", "entry_id")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_recent_items_user_idx"
+      ON "${RECENT_ITEMS_TABLE}" ("user_id", "opened_at")`,
+    `CREATE INDEX IF NOT EXISTS "nextly_recent_items_target_idx"
+      ON "${RECENT_ITEMS_TABLE}" ("target_type", "target_slug", "entry_id")`,
     // Which media items each document uses. Columns match
     // schemas/media-usage/sqlite.ts; a Single's `document_id` and a shared
     // value's `locale` are "" so the unique index holds without a partial

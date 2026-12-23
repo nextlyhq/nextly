@@ -28,11 +28,13 @@ import {
   holdsExactly,
   lockHolder,
   reconcileHolder,
+  rootLocalesHeld,
+  rootLocalesOf,
   type Claims,
   type Holder,
   type Tx,
 } from "./claim-store";
-import { pageClaims, type PageClaims } from "./page-claims";
+import { pageClaims, withRoot, type PageClaims } from "./page-claims";
 
 /** How many pages one read of the walk takes. */
 const BATCH = 100;
@@ -77,6 +79,13 @@ export interface BackfillDeps {
    * before each page, so a superseded pass stops writing.
    */
   readonly current?: () => boolean;
+  /**
+   * Tell the site's address record what the homepage `ids` hold now, on
+   * `tx`, as a save of it would: called where the pass changed the claims of
+   * a page holding the site's root, such as a language added since it was
+   * chosen, whose root the page takes here and not in a save.
+   */
+  readonly recheck?: (tx: Tx, ids: readonly string[]) => Promise<boolean>;
 }
 
 /** Which pages the walk reads. */
@@ -287,8 +296,14 @@ async function settledAmong(
     if (typeof row.id !== "string" && typeof row.id !== "number") continue;
     const id = String(row.id);
     if (!asked.has(id)) continue;
-    const wanted = pageClaims(row, deps.locales, deps.pathTemplate);
-    if (holdsExactly(holdings.get(id) ?? [], wanted)) settled.add(id);
+    const held = holdings.get(id) ?? [];
+    // The home page keeps the root in every language the site serves.
+    const wanted = withRoot(
+      pageClaims(row, deps.locales, deps.pathTemplate),
+      rootLocalesOf(held),
+      deps.locales
+    );
+    if (holdsExactly(held, wanted)) settled.add(id);
   }
   return settled;
 }
@@ -305,16 +320,24 @@ async function settledAmong(
 async function claimPage(deps: BackfillDeps, id: string): Promise<boolean> {
   const holder = { collection: deps.pages, id };
   try {
-    await deps.withTransaction(async tx => {
+    const homeChanged = await deps.withTransaction(async tx => {
       const wanted = await wantedNow(deps, tx, holder);
       // Gone since the walk read it: its delete released what it held.
-      if (wanted === null) return;
+      if (wanted === null) return false;
       // Reconciled even when it holds nothing now, so claims for an address
       // it is no longer served at are given up.
-      await reconcileHolder(deps.claims, tx, holder, wanted, other =>
-        Promise.resolve(`${other.collection} ${other.id}`)
+      const changed = await reconcileHolder(
+        deps.claims,
+        tx,
+        holder,
+        wanted,
+        other => Promise.resolve(`${other.collection} ${other.id}`)
+      );
+      return (
+        changed && (await rootLocalesHeld(deps.claims, tx, holder)).length > 0
       );
     });
+    if (homeChanged) await recheckHomePage(deps, holder);
     return true;
   } catch (error) {
     if (!NextlyError.isCode(error, "CONFLICT")) {
@@ -326,6 +349,41 @@ async function claimPage(deps: BackfillDeps, id: string): Promise<boolean> {
     }
   }
   return waitForAddresses(deps, holder);
+}
+
+/**
+ * The homepage's claims changed in this pass (a language added since it was
+ * chosen gives it that language's root): the site's address record is told,
+ * as the homepage's choice tells it, so a sitemap that read the page before
+ * the pass, at its own address in that language, follows it to the root.
+ *
+ * In a transaction of its own, once the page's claims have committed: a
+ * save of the page takes the record's locks before the page's claims lock,
+ * so holding that lock here while the record takes its own could leave the
+ * two waiting on each other. Refused or failed, it is left as it was:
+ * nobody is saving the page now, and its next save or choice settles it.
+ */
+async function recheckHomePage(
+  deps: BackfillDeps,
+  holder: Holder
+): Promise<void> {
+  const recheck = deps.recheck;
+  if (recheck === undefined) return;
+  let told = false;
+  try {
+    told = await deps.withTransaction(tx => recheck(tx, [holder.id]));
+  } catch (error) {
+    deps.warn("The homepage's address record was not updated for its root.", {
+      page: holder.id,
+      error: String(error),
+    });
+    return;
+  }
+  if (!told) {
+    deps.warn("The homepage's address record was not updated for its root.", {
+      page: holder.id,
+    });
+  }
 }
 
 /**
@@ -345,7 +403,14 @@ async function wantedNow(
   // Under the page's own lock, so a save of it that has not committed yet
   // waits for this pass, and one that has is what this reads.
   const row = await deps.readPage(tx, holder.id);
-  return row === null ? null : pageClaims(row, deps.locales, deps.pathTemplate);
+  if (row === null) return null;
+  // The home page keeps the root in every language the site serves, a
+  // language added since it was chosen included.
+  return withRoot(
+    pageClaims(row, deps.locales, deps.pathTemplate),
+    await rootLocalesHeld(deps.claims, tx, holder),
+    deps.locales
+  );
 }
 
 /**

@@ -11,6 +11,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock("@admin/components/ui", () => ({ toast }));
 
+import { SERVER_UNREACHED } from "@admin/lib/api/no-answer";
+
 import type {
   DocumentActionOutcome,
   StoreReadiness,
@@ -161,6 +163,36 @@ describe("useStoringGate", () => {
     expect(outcome).toEqual({ ok: true });
   });
 
+  it("counts work stored by an action that then stopped to ask, and only where it stored it", async () => {
+    const { result } = renderGate();
+    const asks =
+      (stored: boolean) => async (): Promise<DocumentActionOutcome> => ({
+        ok: false,
+        reason: "cancelled",
+        message: "Choose what to publish.",
+        ...(stored ? { stored: true as const } : {}),
+      });
+    const fails = async (): Promise<DocumentActionOutcome> => ({
+      ok: false,
+      reason: "failed",
+      message: "The server is down.",
+    });
+
+    await act(async () => {
+      await result.current.storing("publish", fails)();
+    });
+    // Nothing was stored, so the failure still stands.
+    await act(async () => {
+      await result.current.storing("publish", asks(false))();
+    });
+    expect(result.current.lastStore.kind).toBe("failed");
+
+    await act(async () => {
+      await result.current.storing("publish", asks(true))();
+    });
+    expect(result.current.lastStore.kind).toBe("stored");
+  });
+
   it("marks a store a view's open edit stopped before its write", async () => {
     const { result } = renderGate();
     act(() => {
@@ -184,6 +216,32 @@ describe("useStoringGate", () => {
       message: "The block couldn't be committed.",
       beforeWrite: true,
     });
+  });
+
+  it("says the server couldn't be reached where a check before the store, or a write it waits for, got no answer", async () => {
+    // A publish asks the server what it needs before it stores anything, so
+    // a lost connection is met there first.
+    const { result } = renderGate();
+    const lost = () => new TypeError("Failed to fetch");
+    const withdraw = result.current.registerBeforeAction(async () => {
+      throw lost();
+    });
+    let outcome: DocumentActionOutcome | undefined;
+    await act(async () => {
+      outcome = await result.current.storing("publish", async () => ({
+        ok: true,
+      }))();
+    });
+    expect(outcome).toMatchObject({ ok: false, message: SERVER_UNREACHED });
+
+    withdraw();
+    let verdict: unknown;
+    await act(async () => {
+      result.current.trackWrite("Site colours", Promise.reject(lost()));
+      await Promise.resolve();
+      verdict = await result.current.settleWrites();
+    });
+    expect(verdict).toMatchObject({ message: SERVER_UNREACHED });
   });
 
   /**
@@ -301,5 +359,164 @@ describe("useStoringGate: the tracked writes alone", () => {
       label: "Site colours",
       message: "The server is down.",
     });
+  });
+});
+
+describe("steps run right before the work goes live", () => {
+  /** A handler that gives `step` for a publish, as a plugin's question does. */
+  function givesStep(step: (store: StoreReadiness) => void | Promise<void>) {
+    return (action: string, store: StoreReadiness) => {
+      if (action === "publish") store.beforeGoingLive(step);
+    };
+  }
+
+  it("runs a step after the handlers and before an action that publishes at once", async () => {
+    const { result } = renderGate();
+    const order: string[] = [];
+    act(() => {
+      result.current.registerBeforeAction((_action, store) => {
+        order.push("handler");
+        store.beforeGoingLive(() => {
+          order.push("step");
+        });
+      });
+    });
+
+    await act(async () => {
+      await result.current.storing("publish", async goingLive => {
+        order.push("publish");
+        // Run already: handing them over again runs nothing twice.
+        await goingLive();
+        return { ok: true };
+      })();
+    });
+
+    expect(order).toEqual(["handler", "step", "publish"]);
+  });
+
+  it("runs no step for an action that defers them and never goes live, as a choice opened instead", async () => {
+    const { result } = renderGate();
+    const step = vi.fn();
+    act(() => {
+      result.current.registerBeforeAction(givesStep(step));
+    });
+    const perform = vi.fn(async () => ({ ok: true }) as const);
+
+    await act(async () => {
+      await result.current.storing("publish", perform, {
+        defersGoingLive: true,
+      })();
+    });
+
+    expect(perform).toHaveBeenCalledTimes(1);
+    expect(step).not.toHaveBeenCalled();
+  });
+
+  it("runs a deferred step once, when the action goes live", async () => {
+    const { result } = renderGate();
+    const order: string[] = [];
+    act(() => {
+      result.current.registerBeforeAction((_action, store) => {
+        order.push("handler");
+        store.beforeGoingLive(() => {
+          order.push("step");
+        });
+      });
+    });
+
+    let refused: DocumentActionOutcome | null = null;
+    await act(async () => {
+      await result.current.storing(
+        "publish",
+        async goingLive => {
+          order.push("stored");
+          refused = await goingLive();
+          order.push("publish");
+          return { ok: true };
+        },
+        { defersGoingLive: true }
+      )();
+    });
+
+    expect(order).toEqual(["handler", "stored", "step", "publish"]);
+    expect(refused).toBeNull();
+  });
+
+  it("cancels the action when the author calls a step off", async () => {
+    const { result } = renderGate();
+    act(() => {
+      result.current.registerBeforeAction(
+        givesStep(() => {
+          throw new DOMException("No.", "AbortError");
+        })
+      );
+    });
+    const perform = vi.fn(async () => ({ ok: true }) as const);
+
+    let outcome: DocumentActionOutcome | undefined;
+    await act(async () => {
+      outcome = await result.current.storing("publish", perform)();
+    });
+
+    expect(perform).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({ ok: false, reason: "cancelled" });
+  });
+
+  it("answers a deferred step's refusal to the action, which then publishes nothing", async () => {
+    const { result } = renderGate();
+    act(() => {
+      result.current.registerBeforeAction(
+        givesStep(() => {
+          throw new Error("The parts could not be published.");
+        })
+      );
+    });
+    const publish = vi.fn();
+
+    let outcome: DocumentActionOutcome | undefined;
+    await act(async () => {
+      outcome = await result.current.storing(
+        "publish",
+        async goingLive => {
+          const refused = await goingLive();
+          if (refused !== null) return refused;
+          publish();
+          return { ok: true };
+        },
+        { defersGoingLive: true }
+      )();
+    });
+
+    expect(publish).not.toHaveBeenCalled();
+    expect(outcome).toMatchObject({
+      ok: false,
+      reason: "failed",
+      message: "The parts could not be published.",
+    });
+  });
+
+  it("runs a step again when its check finds the work changed after it", async () => {
+    const { result } = renderGate();
+    let edits = 0;
+    const asked: number[] = [];
+    act(() => {
+      result.current.registerBeforeAction(
+        givesStep(store => {
+          const askedAbout = edits;
+          asked.push(askedAbout);
+          // An edit lands while the first answer is on its way.
+          if (asked.length === 1) edits++;
+          store.checkBeforeWrite(() => edits === askedAbout);
+        })
+      );
+    });
+    const perform = vi.fn(async () => ({ ok: true }) as const);
+
+    await act(async () => {
+      await result.current.storing("publish", perform)();
+    });
+
+    expect(asked).toEqual([0, 1]);
+    expect(perform).toHaveBeenCalledTimes(1);
   });
 });

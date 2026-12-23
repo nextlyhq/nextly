@@ -102,11 +102,6 @@ vi.mock("../../cli/utils/config-loader", async importOriginal => {
         config,
         config.plugins ?? []
       );
-      // As the real loader does.
-      const { adoptPerLanguageStorage } = await import(
-        "../../domains/i18n/per-language-storage"
-      );
-      adoptPerLanguageStorage(merged.perLanguageStorage);
       return {
         config: merged,
         appConfig: config,
@@ -557,9 +552,13 @@ describe.each(getConfiguredTestDialects())(
         if (entry === "the Direct API") {
           const nextly = await getNextly({ config: served });
           await startSettled();
-          await nextly.find({ collection: SLUG });
+          await nextly.find({ overrideAccess: true, collection: SLUG });
           if (entryToAdd !== undefined) {
-            await nextly.create({ collection: SLUG, data: entryToAdd });
+            await nextly.create({
+              overrideAccess: true,
+              collection: SLUG,
+              data: entryToAdd,
+            });
           }
         } else {
           const handlers = createDynamicHandlers({ config: served });

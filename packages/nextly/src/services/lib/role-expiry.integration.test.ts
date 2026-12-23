@@ -23,6 +23,7 @@ import { and, eq } from "drizzle-orm";
 import { decodeJwt } from "jose";
 import { afterEach, describe, expect, it } from "vitest";
 
+import { inServiceTransaction } from "../../__tests__/helpers/service-transaction";
 import { buildAuthRouterDeps } from "../../auth/handlers/deps-bridge";
 import { handleLogin } from "../../auth/handlers/login";
 import { handleRefresh } from "../../auth/handlers/refresh";
@@ -465,10 +466,15 @@ describe.each(getConfiguredTestDialects())(
       const userId = await userWithThreeRoles(t);
       const userRoles = new ServiceContainer(t.adapter).userRoles;
 
-      const changed = await userRoles.replaceUserRoles(
-        userId,
-        [ROLES.current.id, ROLES.future.id, ROLES.lapsed.id],
-        t.adapter.getDrizzle()
+      // In a transaction as the user update that calls it opens one: the
+      // replacement records each role it gives in the security log, which
+      // joins the caller's transaction.
+      const changed = await inServiceTransaction(t, dialect, tx =>
+        userRoles.replaceUserRoles(
+          userId,
+          [ROLES.current.id, ROLES.future.id, ROLES.lapsed.id],
+          tx
+        )
       );
       expect(changed).toBe(true);
       expect(await hasPermission(userId, "read", ROLES.lapsed.resource)).toBe(

@@ -17,7 +17,6 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Alert, AlertDescription, AlertTitle, Button } from "@nextlyhq/ui";
 import type React from "react";
 import { useCallback, useMemo, useState } from "react";
-import { z } from "zod";
 
 import { ReconcileFieldGroupDialog } from "@admin/components/features/field-groups/ReconcileFieldGroupDialog";
 import {
@@ -53,36 +52,27 @@ import {
 } from "@admin/hooks/useFieldGroupsFirst";
 import { useFieldGroupUsedBy } from "@admin/hooks/useFieldGroupUsedBy";
 import { useSchemaChangeConfirmation } from "@admin/hooks/useSchemaChangeConfirmation";
-import {
-  displayLabel,
-  mirrorSchemaFile,
-  useSchemaSave,
-} from "@admin/hooks/useSchemaSave";
+import { displayLabel, useSchemaSave } from "@admin/hooks/useSchemaSave";
 import { useUnsavedDiscard } from "@admin/hooks/useUnsavedDiscard";
 import { createPreview } from "@admin/lib/builder/create-preview";
 import { fieldGroupCreatePayload } from "@admin/lib/builder/create-request";
+import { draftMovesOf } from "@admin/lib/builder/draft-moves";
+import { singularNameFormSchema } from "@admin/lib/builder/name-form-schemas";
 import { draftRenamesOf } from "@admin/lib/builder/rename-answers";
-import { fieldGroupEntityFromSettings } from "@admin/lib/builder/settings-to-manifest";
 import {
   removeUnsavedEntity,
   type UnsavedEntity,
   useUnsavedEntity,
 } from "@admin/lib/builder/unsaved-entities";
+import { fieldGroupSettingsUpdate } from "@admin/lib/builder/update-request";
+import type { z } from "@admin/lib/forms/form-zod";
 import { fieldGroupApi } from "@admin/services/fieldGroupApi";
-import { schemaFileApi } from "@admin/services/schemaFileApi";
 import type { FieldDefinition } from "@admin/types/collection";
 import type { ApiFieldGroup } from "@admin/types/entities";
 
 import { FIELD_GROUP_BUILDER_CONFIG } from "./builder-config";
 
-const componentFormSchema = z.object({
-  singularName: z
-    .string()
-    .min(1, "Name is required")
-    .max(255, "Name is too long"),
-});
-
-type FormData = z.infer<typeof componentFormSchema>;
+type FormData = z.infer<typeof singularNameFormSchema>;
 
 /** The name a field group displays under, falling back to its slug. */
 function fieldGroupName(fieldGroup: ApiFieldGroup): string {
@@ -101,7 +91,8 @@ function fieldGroupSettings(fieldGroup: ApiFieldGroup): BuilderSettingsValues {
     singularName: fieldGroupName(fieldGroup),
     slug: fieldGroup.slug,
     description: fieldGroup.description || "",
-    icon: (adminBlock.icon as string | undefined) || "Puzzle",
+    // As stored: what is drawn for a field group without one is not its own.
+    icon: (adminBlock.icon as string | undefined) ?? "",
     category: (adminBlock.category as string | undefined) || "",
     i18n: (fieldGroup as { localized?: boolean }).localized === true,
   };
@@ -155,7 +146,7 @@ export default function FieldGroupBuilderEditPage({
   useDocumentTitle(fieldGroup ? fieldGroupName(fieldGroup) : undefined);
 
   const builder = useFieldBuilder<FormData>({
-    resolver: zodResolver(componentFormSchema),
+    resolver: zodResolver(singularNameFormSchema),
     defaultValues: { singularName: "" },
   });
   const { handleDuplicateField, getValidatedFields } = useBuilderFieldActions(
@@ -242,58 +233,40 @@ export default function FieldGroupBuilderEditPage({
   // kinds: otherwise a name, description, icon or category changed in the same
   // save as a field would be pinned as saved while the registry kept the old
   // values.
-  const onSchemaApplied = useCallback(
-    async (fieldDefinitions: FieldDefinition[]) => {
-      if (!slug) return;
-      pinFields();
+  const onSchemaApplied = useCallback(() => {
+    if (!slug) return;
+    // Pinned whether or not there are settings to write: the fields landed, and
+    // the baseline has to move with them or the page reports unsaved work that
+    // is saved.
+    pinFields();
+    if (!settings) return;
 
-      // 🔴 No settings, no manifest write — and this is not the same as writing
-      // an empty one. The dev-schema endpoint FULL-REPLACES the entity by slug,
-      // so a projection built from absent settings would replace this field
-      // group's labels and description in ui-schema.json with nothing. The
-      // database write has already succeeded either way; skipping the mirror
-      // leaves the file as it was, which is the recoverable outcome.
-      //
-      // The fields are pinned above regardless: they landed, and the baseline
-      // has to move with them or the page reports unsaved work that is saved.
-      if (!settings) return;
-
-      updateFieldGroup(
-        {
-          fieldGroupSlug: slug,
-          updates: {
-            label: settings.singularName,
-            description: settings.description,
-            admin: {
-              category: settings.category,
-              icon: settings.icon,
-            },
-          },
+    updateFieldGroup(
+      {
+        fieldGroupSlug: slug,
+        updates: fieldGroupSettingsUpdate(settings, pending.settingChanges),
+      },
+      {
+        // The baseline moves only once the write lands. Clearing it first
+        // would show a clean form over a registry that still holds the old
+        // settings, with no way to retry.
+        onSuccess: () => pinSettings(settings),
+        onError: err => {
+          const m = (err as { message?: string })?.message;
+          toast.error(
+            `Schema applied, but the settings could not be saved${m ? `: ${m}` : ""}.`
+          );
         },
-        {
-          // The baseline moves only once the write lands. Clearing it first
-          // would show a clean form over a registry that still holds the old
-          // settings, with no way to retry.
-          onSuccess: () => pinSettings(settings),
-          onError: err => {
-            const m = (err as { message?: string })?.message;
-            toast.error(
-              `Schema applied, but the settings could not be saved${m ? `: ${m}` : ""}.`
-            );
-          },
-        }
-      );
-
-      await mirrorSchemaFile(
-        () =>
-          schemaFileApi.writeFieldGroup(
-            fieldGroupEntityFromSettings(slug, settings, fieldDefinitions)
-          ),
-        "Field group applied to the database"
-      );
-    },
-    [slug, settings, updateFieldGroup, pinFields, pinSettings]
-  );
+      }
+    );
+  }, [
+    slug,
+    settings,
+    updateFieldGroup,
+    pinFields,
+    pinSettings,
+    pending.settingChanges,
+  ]);
 
   const saveSettingsOnly = useCallback(
     (fieldDefinitions: FieldDefinition[]) => {
@@ -302,13 +275,8 @@ export default function FieldGroupBuilderEditPage({
         {
           fieldGroupSlug: slug,
           updates: {
-            label: settings.singularName,
-            description: settings.description,
+            ...fieldGroupSettingsUpdate(settings, pending.settingChanges),
             fields: fieldDefinitions,
-            admin: {
-              category: settings.category,
-              icon: settings.icon,
-            },
             // i18n: the component-level Internationalization toggle. Toggling on provisions the
             // companion comp_<slug>_locales table; always send the boolean so OFF also reaches the
             // server. Mirrors the collection/single builder.
@@ -334,7 +302,15 @@ export default function FieldGroupBuilderEditPage({
         }
       );
     },
-    [slug, settings, updateFieldGroup, pinFields, pinSettings, groupsFirst]
+    [
+      slug,
+      settings,
+      updateFieldGroup,
+      pinFields,
+      pinSettings,
+      groupsFirst,
+      pending.settingChanges,
+    ]
   );
 
   // The first save of an unsaved field group is its create: reviewed from the
@@ -354,26 +330,19 @@ export default function FieldGroupBuilderEditPage({
     [settings, entitySlug, createFieldGroup]
   );
 
-  // Created: the file mirror follows the create, and this tab lets the
-  // unsaved field group go, so the editor reads the server's from now on.
-  const onCreated = useCallback(
-    async (fieldDefinitions: FieldDefinition[]) => {
-      if (!settings) return;
-      await mirrorSchemaFile(
-        () =>
-          schemaFileApi.writeFieldGroup(
-            fieldGroupEntityFromSettings(entitySlug, settings, fieldDefinitions)
-          ),
-        "Field group created"
-      );
-      removeUnsavedEntity("field-group", entitySlug);
-    },
-    [settings, entitySlug]
-  );
+  // Created: this tab lets the unsaved field group go, so the editor reads the
+  // server's from now on.
+  const onCreated = useCallback(() => {
+    if (!settings) return;
+    removeUnsavedEntity("field-group", entitySlug);
+  }, [settings, entitySlug]);
 
-  const { handleSave, confirmApply, reviewedSettingChanges } = useSchemaSave({
+  const schemaSave = useSchemaSave({
     slug,
     missingSlugMessage: "Field group slug is missing",
+    // Wired as each kind's Builder page wires the one save hook, to its own service: the options
+    // read alike by design, as the pages do.
+    // fallow-ignore-next-line code-duplication
     label: displayLabel(settings, entitySlug),
     confirmation,
     // Judged against the fields as last saved, so a draft that changes a
@@ -385,11 +354,16 @@ export default function FieldGroupBuilderEditPage({
     // The i18n flag, as for the other kinds: the preview reports what a field
     // leaving translation moves to the archive, which depends on it. An
     // unsaved field group's review is its create, built here.
-    preview: fields =>
+    preview: (fields, hints) =>
       unsaved
         ? Promise.resolve(createPreview(fields))
-        : fieldGroupApi.previewSchemaChanges(entitySlug, fields, localized),
-    apply: (fields, version, resolutions, renames, acknowledged) =>
+        : fieldGroupApi.previewSchemaChanges(
+            entitySlug,
+            fields,
+            localized,
+            hints
+          ),
+    apply: (fields, version, resolutions, renames, acknowledged, hints) =>
       unsaved
         ? createUnsaved(fields)
         : fieldGroupApi.applySchemaChanges(
@@ -399,7 +373,8 @@ export default function FieldGroupBuilderEditPage({
             resolutions,
             renames,
             localized,
-            acknowledged
+            acknowledged,
+            hints
           ),
     onNoChanges: saveSettingsOnly,
     onApplied: unsaved ? onCreated : onSchemaApplied,
@@ -461,7 +436,7 @@ export default function FieldGroupBuilderEditPage({
         groupsFirst.release();
       }}
       savedFieldIds={savedFieldIds}
-      onSave={handleSave}
+      onSave={schemaSave.handleSave}
       settings={settings}
       onSettingsChange={onSettingsChange}
       unsavedAddress={unsavedAddress}
@@ -524,6 +499,8 @@ export default function FieldGroupBuilderEditPage({
       // Save waits while an unsaved entity's new address is checked.
       saveHeld={saveHeld}
       savingLabel="Saving field group changes…"
+      // A move the server refused is marked at its field.
+      refusedMoves={schemaSave.refusedMoves}
     >
       <ReconcileFieldGroupDialog
         open={reconcileOpen}
@@ -534,12 +511,13 @@ export default function FieldGroupBuilderEditPage({
 
       <BuilderSchemaChangeDialogs
         draftRenames={draftRenamesOf(pending.changes)}
+        draftMoves={draftMovesOf(pending.changes).moves}
         confirmation={confirmation}
         kind={FIELD_GROUP_BUILDER_CONFIG.kind}
         entityName={slug}
-        onConfirm={confirmApply}
+        onConfirm={schemaSave.confirmApply}
         creating={unsaved !== undefined}
-        settingChanges={reviewedSettingChanges}
+        settingChanges={schemaSave.reviewedSettingChanges}
         fieldGroupCreates={groupsFirst.creates}
       />
     </BuilderPageLayout>

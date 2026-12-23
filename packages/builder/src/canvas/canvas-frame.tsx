@@ -22,7 +22,8 @@
  * **One iframe element for the life of the editor.** It is never re-keyed: a
  * new iframe starts from a blank page before its content loads — visibly in
  * Firefox — and everything portalled into the old one is lost with it.
- * Changing device changes its width, nothing else.
+ * Changing device changes its width, nothing else, and the part of the page
+ * in view stays in view across it (`frame-place.ts`).
  *
  * **`srcdoc`, never a blob URL.** The admin's content security policy allows
  * frames from its own origin only, which a blob is not; a `srcdoc` document is
@@ -50,9 +51,12 @@ import { cn } from "@nextlyhq/ui/utils";
 import * as React from "react";
 import { createPortal } from "react-dom";
 
-import { isHTMLElement } from "../dom-kind";
 import { frameContentOrigin, pointToHost } from "../geometry";
-import { BUILDER_CHROME_CLASS, CANVAS_ROOT_CLASS } from "../shell-state";
+import {
+  BUILDER_CHROME_CLASS,
+  CANVAS_ROOT_CLASS,
+  CANVAS_WELL,
+} from "../shell-state";
 
 import {
   CanvasFrameProvider,
@@ -69,6 +73,7 @@ import {
   PreviewWidthEdges,
   type PreviewWidthControl,
 } from "./canvas-preview-width-edges";
+import { useRegionSize } from "./canvas-region-size";
 import { EMPTY_REGION_ATTRIBUTE } from "./canvas-regions";
 import {
   frameFillingRegion,
@@ -76,6 +81,8 @@ import {
   type FrameSize,
 } from "./canvas-width";
 import { FIT_ZOOM, usableScale, type CanvasZoom } from "./canvas-zoom";
+import { isHTMLElement } from "./dom-kind";
+import { FramePlaceKeeper } from "./frame-place";
 import {
   CANVAS_FRAME_BOX_ATTRIBUTE,
   CANVAS_LAYER_ATTRIBUTE,
@@ -85,6 +92,7 @@ import {
   frameViewportOf,
   rootInFrameViewport,
 } from "./geometry-dom";
+import { JUST_ADDED_ATTRIBUTE } from "./reveal-node";
 import { useSiteChrome, type SiteChromeDrawn } from "./site-chrome";
 import { SiteChromeCues } from "./site-chrome-cues";
 import { pageSchemeOf } from "./site-ground";
@@ -171,6 +179,12 @@ export type CanvasFrameFallback = "other-origin" | "not-served" | "not-ready";
  */
 const SITE_PAGE_READY_WITHIN_MS = 20_000;
 
+/**
+ * How long the frame waits on a site's page before it shows `waiting`: long
+ * enough that a site answering at once never flashes it.
+ */
+const WAITING_SHOWN_AFTER_MS = 400;
+
 /** The page's colour scheme, stated on the chrome layer for its marks. */
 const PAGE_SCHEME_ATTRIBUTE = "data-nx-page-scheme";
 
@@ -252,8 +266,10 @@ export interface CanvasFrameProps {
   lang?: string | undefined;
   /**
    * The direction the page's content is written in, as `dir` on the frame's
-   * root element, for the same reason as `lang`. Left out, the editor
-   * document's own direction, where it states one.
+   * root element, for the same reason as `lang`. Left out, the page's own,
+   * where the site's page states one; else the content takes the direction
+   * of its own words (`dir="auto"` on the element it is drawn into). Never
+   * the editor document's: the admin's language says nothing of the page's.
    */
   dir?: "ltr" | "rtl" | undefined;
   /** The editor's chrome, drawn over the frame in the editor's document. */
@@ -286,6 +302,14 @@ export interface CanvasFrameProps {
    * which the author is looking at.
    */
   onSourceFallback?: (reason: CanvasFrameFallback | null) => void;
+  /**
+   * What stands in the page's place while the site's page is on its way: the
+   * frame hides that page until the canvas is drawn in it, so the site's
+   * layout around an empty mount point is never shown as if it were the page,
+   * and shows this once the wait has lasted a moment. Never shown on the
+   * editor's blank page, which has nothing to wait for.
+   */
+  waiting?: React.ReactNode;
   /**
    * Told where the site's own layout draws around the page whenever that
    * changes: as the site's page arrives, as its layout draws a part later or
@@ -342,7 +366,7 @@ function FramedCanvas({
   // The chrome drawn over the frame, apart from the markers the page's own
   // document is given.
   // The preview width control is the frame's own, never a page marker.
-  const { overlay, pinned, previewWidth, ...markers } = rest;
+  const { overlay, pinned, previewWidth, waiting, ...markers } = rest;
   const stage = React.useRef<HTMLDivElement | null>(null);
   const layer = React.useRef<HTMLDivElement | null>(null);
   const layerContent = React.useRef<HTMLDivElement | null>(null);
@@ -354,6 +378,7 @@ function FramedCanvas({
   const { shown, pending, refuse } = useShownSource(source, onSourceFallback);
   const { page, mountPoint } = useFramePage(frame, shown, refuse);
   const siteChrome = useSiteChrome(page, mountPoint, onSiteChrome);
+  const awaited = waitsForSite(shown, mountPoint);
 
   const region = useRegionSize(stage);
   const { height, scale } = frameLayout(width, statedHeight, region, zoom);
@@ -379,7 +404,14 @@ function FramedCanvas({
   useLayerPlacement(frame, page, mountPoint, layer, layerContent, scale);
 
   return (
-    <div ref={stage} className={cn("nx-canvas-stage", className)}>
+    <div
+      ref={stage}
+      className={cn("nx-canvas-stage", className)}
+      // The well round the page, which the region's size is fitted inside
+      // (`useRegionSize`): a ring outside a block at the page's edge is drawn
+      // in it.
+      style={{ padding: CANVAS_WELL }}
+    >
       <div
         className="nx-canvas-frame"
         {...{ [CANVAS_FRAME_BOX_ATTRIBUTE]: "" }}
@@ -399,8 +431,10 @@ function FramedCanvas({
             height,
             transform: `scale(${String(scale)})`,
             ...frameColorScheme(markers.theme),
+            ...hiddenWhile(awaited),
           }}
         />
+        <FrameWaiting awaited={awaited}>{waiting}</FrameWaiting>
         <ChromeLayer
           layer={layer}
           content={layerContent}
@@ -428,8 +462,72 @@ function FramedCanvas({
         />
       </div>
       <FramePage mountPoint={mountPoint}>{children}</FramePage>
+      {/* The part of the page in view, kept while the width changes: read in
+          the moment before this render changes the frame's width. */}
+      <FramePlaceKeeper
+        root={mountPoint}
+        width={width}
+        scale={scale}
+        held={resizing}
+        settled={settled}
+      />
     </div>
   );
+}
+
+/** Whether the site's page is asked for, and the canvas not drawn in it yet. */
+function waitsForSite(
+  shown: CanvasFrameSource,
+  mountPoint: HTMLElement | null
+): boolean {
+  return "src" in shown && mountPoint === null;
+}
+
+/** Hidden while the site's page has no canvas drawn in it yet. */
+function hiddenWhile(
+  awaited: boolean
+): { visibility: "hidden" } | Record<string, never> {
+  return awaited ? { visibility: "hidden" } : {};
+}
+
+/**
+ * What the host gave the frame to wait with, over the frame's box at the top
+ * where the page starts, once the wait has lasted a moment.
+ */
+function FrameWaiting({
+  awaited,
+  children,
+}: {
+  awaited: boolean;
+  children: React.ReactNode;
+}): React.JSX.Element | null {
+  const shown = useShownAfter(awaited, WAITING_SHOWN_AFTER_MS);
+  if (!shown || children === undefined) return null;
+  return (
+    <div
+      data-nx-canvas-waiting=""
+      className="absolute inset-0 flex items-start justify-center pt-12"
+    >
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Whether `active` has held for `ms`: false as soon as it stops, and again
+ * for its next stretch.
+ */
+function useShownAfter(active: boolean, ms: number): boolean {
+  const [due, setDue] = React.useState(false);
+  React.useEffect(() => {
+    if (!active) return;
+    const timer = setTimeout(() => setDue(true), ms);
+    return () => {
+      clearTimeout(timer);
+      setDue(false);
+    };
+  }, [active, ms]);
+  return active && due;
 }
 
 /**
@@ -630,12 +728,13 @@ function useShownSource(
   React.useEffect(() => {
     latest.current = onSourceFallback;
   }, [onSourceFallback]);
-  const asked = "src" in source;
   React.useEffect(() => {
     // Only a site's page can be fallen back from; the blank page is the
-    // fallback, so a host given that has nothing to be told.
-    if (asked) latest.current?.(reason);
-  }, [asked, reason]);
+    // fallback, so a host given that has nothing to be told. Said again for
+    // each new source, even for the reason the last one had: a host that
+    // tries the page again forgets the reason meanwhile.
+    if ("src" in source) latest.current?.(reason);
+  }, [source, reason]);
   return {
     shown: reason === null ? source : SRCDOC_FRAME_SOURCE,
     pending,
@@ -855,57 +954,6 @@ function readinessDeadline(
 }
 
 /**
- * The nearest ancestor that lays the stage out, skipping boxless wrappers.
- *
- * A `display: contents` element — the block menu's trigger wraps the canvas in
- * one — generates no box, and an observer on it reports a size of zero.
- */
-function layoutRegionOf(element: HTMLElement | null): HTMLElement | null {
-  const view = element?.ownerDocument.defaultView ?? null;
-  if (view === null) return null;
-  for (
-    let node = element?.parentElement ?? null;
-    node !== null;
-    node = node.parentElement
-  ) {
-    if (view.getComputedStyle(node).display !== "contents") return node;
-  }
-  return null;
-}
-
-/**
- * The room the region gives the frame: its CONTENT box, padding excluded, or
- * `undefined` until it has been measured.
- *
- * The region rather than the stage, because the stage grows with a frame
- * zoomed past the region and the fit would then be measured against a box the
- * frame itself made larger.
- */
-function useRegionSize(
-  stage: React.RefObject<HTMLElement | null>
-): FrameSize | undefined {
-  const [size, setSize] = React.useState<FrameSize | undefined>(undefined);
-  React.useEffect(() => {
-    const region = layoutRegionOf(stage.current);
-    // From the region's own window, the realm of what it observes.
-    const Sizes = region?.ownerDocument.defaultView?.ResizeObserver;
-    if (region === null || typeof Sizes !== "function") return;
-    const observer = new Sizes(entries => {
-      const box = entries[0]?.contentRect;
-      if (box === undefined) return;
-      setSize(current =>
-        current?.width === box.width && current.height === box.height
-          ? current
-          : { width: box.width, height: box.height }
-      );
-    });
-    observer.observe(region);
-    return () => observer.disconnect();
-  }, [stage]);
-  return size;
-}
-
-/**
  * Report the scale to the host, keyed on the value and on whether anyone is
  * listening, never on the reporter's identity: a host passing an inline
  * setter would otherwise re-report on every render.
@@ -973,8 +1021,14 @@ function useFrameViewport(
  *   editor's document. Empty containers always show, so nothing else about
  *   them is stated.
  * - The admin's tokens the page's own chrome reads (see `usePageTokens`).
- * - The page's language and direction: those named, else the page's own, else
- *   the editor document's, so a site page keeps the language it states.
+ * - The page's language: the one named, else the page's own, else the editor
+ *   document's, so a site page keeps the language it states.
+ * - The page's direction: the one named, else the page's own; with neither,
+ *   the element the content is drawn into reads it from the content's own
+ *   words (`dir="auto"`, the first letter that has a direction), so an Urdu
+ *   page reads right to left in an English admin, and an English page left
+ *   to right in an Urdu one. Only the content: a site's header and the
+ *   page's title are not its words.
  */
 function usePageMarkers(
   frame: HTMLIFrameElement | null,
@@ -993,8 +1047,15 @@ function usePageMarkers(
     // which on a page the site serves is the site's own, live mode.
     stateMarker(root, DARK_MODE_ATTRIBUTE, theme);
     stateMarker(root, "lang", lang, editorRoot?.lang);
-    stateMarker(root, "dir", dir, editorRoot?.dir);
-  }, [frame, page, theme, lang, dir]);
+    stateMarker(root, "dir", dir);
+    if (mountPoint !== null && mountPoint !== root) {
+      // A direction named, or stated by the site's page on any element
+      // around the content (its root, its body, a wrapper), is kept.
+      const stated =
+        mountPoint.parentElement?.closest("[dir]:not([dir=''])") != null;
+      stateMarker(mountPoint, "dir", undefined, stated ? undefined : "auto");
+    }
+  }, [frame, page, mountPoint, theme, lang, dir]);
 }
 
 /**
@@ -1097,7 +1158,8 @@ const PAGE_CHROME_TOKENS: readonly {
 }[] = [
   {
     // A header or footer's edge, and its outline and tag, which take the
-    // select hue for the page's ground as the block marks do.
+    // component purple for the page's ground, a region being a component
+    // shared by many pages.
     selector: ".nx-canvas-region",
     tokens: [
       "--nx-builder-border",
@@ -1105,6 +1167,10 @@ const PAGE_CHROME_TOKENS: readonly {
       "--nx-builder-select-on-dark",
       "--nx-builder-select-text-on-light",
       "--nx-builder-select-text-on-dark",
+      "--nx-builder-component-on-light",
+      "--nx-builder-component-on-dark",
+      "--nx-builder-component-text-on-light",
+      "--nx-builder-component-text-on-dark",
       "--nx-builder-halo",
     ],
   },
@@ -1145,7 +1211,7 @@ const PAGE_CHROME_TOKENS: readonly {
   {
     // The band where an area has no region holds the admin's words and
     // buttons alone, so it takes the admin's scheme, colours and face.
-    selector: `[${EMPTY_REGION_ATTRIBUTE}]`,
+    selector: `[${EMPTY_REGION_ATTRIBUTE}], .nx-canvas-entry-frame__bar`,
     tokens: [
       "--nx-builder-scheme",
       "--nx-builder-text",
@@ -1161,6 +1227,12 @@ const PAGE_CHROME_TOKENS: readonly {
     // Its tag holds the admin's words alone, so it takes the admin's face.
     selector: ".nx-canvas-region__tag",
     tokens: ["--font-sans"],
+  },
+  {
+    // A block just added is outlined for a moment in the editor's
+    // selection colour, the mark the editor draws around a selected block.
+    selector: `[${JUST_ADDED_ATTRIBUTE}]`,
+    tokens: ["--nx-builder-select"],
   },
 ];
 

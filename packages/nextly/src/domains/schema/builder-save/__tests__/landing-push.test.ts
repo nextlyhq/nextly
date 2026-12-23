@@ -10,7 +10,12 @@ import { tableBusyError } from "../../busy-table/report";
 import type { BusyTableOutcome, BusyTableStop } from "../../busy-table/types";
 import type { PipelineResult } from "../../pipeline/pushschema-pipeline";
 import { NextlyError } from "../../../../errors/nextly-error";
-import { FirstQuestionWatch, landingPush, partWayPush } from "../landing-push";
+import {
+  FirstQuestionWatch,
+  landingPush,
+  nextSteps,
+  partWayPush,
+} from "../landing-push";
 
 const answered = (success: boolean) => (): Promise<PipelineResult> =>
   Promise.resolve({ success, statementsExecuted: 0, renamesApplied: 0 });
@@ -51,15 +56,24 @@ describe("landingPush", () => {
     expect(tracked.landed()).toBe(true);
   });
 
-  it("counts a refused push as nothing applied on PostgreSQL, whose push runs in one transaction", async () => {
-    const tracked = landingPush(answered(false), "postgresql");
-    await tracked.push();
-    expect(tracked.landed()).toBe(false);
-  });
+  it.each(["postgresql", "sqlite"] as const)(
+    "counts a refused or thrown push as nothing applied on %s, whose push runs in one transaction",
+    async dialect => {
+      const refused = landingPush(answered(false), dialect);
+      await refused.push();
+      expect(refused.landed()).toBe(false);
 
-  // MySQL commits each schema statement as it runs, and SQLite's push keeps the statements that
-  // ran before one that fails: a refused push on either may have changed the database.
-  it.each(["mysql", "sqlite"] as const)(
+      const thrown = landingPush(
+        () => Promise.reject(new Error("the statement failed")),
+        dialect
+      );
+      await expect(thrown.push()).rejects.toThrow("the statement failed");
+      expect(thrown.landed()).toBe(false);
+    }
+  );
+
+  // MySQL commits each schema statement as it runs: a refused push may have changed the database.
+  it.each(["mysql"] as const)(
     "counts a refused push on %s as possibly part applied",
     async dialect => {
       const refused = landingPush(answered(false), dialect);
@@ -119,6 +133,40 @@ describe("landingPush", () => {
       expect(refused.landed()).toBe(true);
     }
   );
+
+  // MySQL's and SQLite's pipeline says how many statements of a failed apply stay applied: the
+  // push counts as landed exactly when one does, whatever the failure was.
+  const keeping = (statementsKept: number) => (): Promise<PipelineResult> =>
+    Promise.resolve({
+      success: false,
+      statementsExecuted: 0,
+      renamesApplied: 0,
+      statementsKept,
+      error: { code: "DDL_EXECUTION_FAILED", message: "the statement failed" },
+    });
+
+  it.each(["mysql", "sqlite"] as const)(
+    "counts a failed push on %s as landed exactly when its pipeline says a statement stayed",
+    async dialect => {
+      const none = landingPush(keeping(0), dialect);
+      await none.push();
+      expect(none.landed()).toBe(false);
+
+      const some = landingPush(keeping(2), dialect);
+      await some.push();
+      expect(some.landed()).toBe(true);
+    }
+  );
+
+  it("counts a failed push whose apply completed as landed, whatever it says stayed", async () => {
+    const tracked = landingPush(keeping(0), "mysql", {
+      starting: () => {},
+      stopped: () => false,
+      completed: () => true,
+    });
+    await tracked.push();
+    expect(tracked.landed()).toBe(true);
+  });
 });
 
 // A writer's push that says when it failed after changing the database: a failure before keeps
@@ -173,6 +221,33 @@ describe("partWayPush", () => {
         "by hand, run `nextly migrate:resolve --applied 0002_posts.sql`; then run " +
         "`nextly migrate`, which brings the registry in step with the recorded file. Or " +
         "reverse what of it ran and run `nextly migrate`, which runs it from the start."
+    );
+  });
+
+  // A translated save's translations-table file has no snapshot and comes after the one that
+  // does, so the steps check the file the writer names, not the last.
+  it("checks the kept file with a snapshot, not a snapshotless one after it", async () => {
+    const pushed = partWayPush(onLanded => {
+      onLanded();
+      return Promise.reject(new Error("refused"));
+    });
+    await pushed.appliedBy();
+
+    const thrown = (() => {
+      try {
+        pushed.throwIfFailed(
+          ["0002_main.sql", "0003_locales.sql"],
+          "0002_main.sql"
+        );
+      } catch (error) {
+        return error as NextlyError;
+      }
+    })();
+    expect(thrown?.publicMessage).toContain(
+      "record the files in order: " +
+        "`nextly migrate:resolve --applied 0002_main.sql`, then " +
+        "`nextly migrate:resolve --applied 0003_locales.sql --skip-verify`; " +
+        "the one without `--skip-verify` is checked against the database."
     );
   });
 
@@ -241,14 +316,18 @@ describe("landingPush, a push refused at its first question", () => {
     }
   );
 
-  it.each(["mysql", "sqlite"] as const)(
-    "counts a failed push on %s that went past its first question as landed",
-    async dialect => {
-      const refused = landingPush(answered(false), dialect, watch(false));
-      await refused.push();
-      expect(refused.landed()).toBe(true);
-    }
-  );
+  it("counts a failed push on mysql that went past its first question as landed", async () => {
+    const refused = landingPush(answered(false), "mysql", watch(false));
+    await refused.push();
+    expect(refused.landed()).toBe(true);
+  });
+
+  // SQLite's push runs in one transaction: past its first question, a failure still leaves nothing.
+  it("counts a failed push on sqlite that went past its first question as nothing applied", async () => {
+    const refused = landingPush(answered(false), "sqlite", watch(false));
+    await refused.push();
+    expect(refused.landed()).toBe(false);
+  });
 
   it("counts a push that succeeded as landed whatever the watch says", async () => {
     const pushed = landingPush(answered(true), "sqlite", watch(true));
@@ -352,5 +431,40 @@ describe("landingPush, a run whose apply completed", () => {
     );
     await expect(tracked.push()).rejects.toThrow("refused");
     expect(tracked.landed()).toBe(false);
+  });
+});
+
+// Only a file with a snapshot can be checked against the database; a translations table's file,
+// which may come after it, has none, so it is recorded without the check, whatever its place.
+describe("nextSteps, the file checked against the database", () => {
+  it("checks the last file where none is named", () => {
+    expect(nextSteps(["0002_a.sql", "0003_b.sql"])).toContain(
+      "`nextly migrate:resolve --applied 0002_a.sql --skip-verify`, then " +
+        "`nextly migrate:resolve --applied 0003_b.sql`, which checks the database against the last"
+    );
+  });
+
+  it("records every file without the check where none has a snapshot", () => {
+    expect(nextSteps(["0003_locales.sql"], null)).toContain(
+      "run `nextly migrate:resolve --applied 0003_locales.sql --skip-verify`; then run `nextly migrate`"
+    );
+    expect(nextSteps(["0003_locales.sql", "0004_locales.sql"], null)).toContain(
+      "`nextly migrate:resolve --applied 0003_locales.sql --skip-verify`, then " +
+        "`nextly migrate:resolve --applied 0004_locales.sql --skip-verify`; " +
+        "none of them has a snapshot to check the database against."
+    );
+  });
+
+  it("checks the named file and records each other one without the check, in run order", () => {
+    expect(
+      nextSteps(["0002_main.sql", "0003_locales.sql"], "0002_main.sql")
+    ).toBe(
+      "Finish the change by hand, record the files in order: " +
+        "`nextly migrate:resolve --applied 0002_main.sql`, then " +
+        "`nextly migrate:resolve --applied 0003_locales.sql --skip-verify`; " +
+        "the one without `--skip-verify` is checked against the database. " +
+        "Then run `nextly migrate`, which brings the registry in step with the recorded files. " +
+        "Or reverse what of it ran and run `nextly migrate`, which runs them from the start."
+    );
   });
 });

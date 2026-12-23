@@ -13,8 +13,10 @@ import { parseApiError } from "@admin/lib/api/parseApiError";
 import {
   choosesAnything,
   defaultPartsChoice,
+  otherLanguagesChoice,
   partsOutcomeSentence,
   refusalsByPart,
+  sameParts,
   sharedSentence,
   withLanguage,
   type PartsChoice,
@@ -59,6 +61,42 @@ describe("the choice the menu opens with", () => {
   });
 });
 
+describe("the choice of other languages", () => {
+  const overview = {
+    en: { pendingChange: true },
+    es: { pendingChange: true },
+    // A draft, never live: not chosen for the person.
+    ar: {},
+  };
+
+  it("chooses the others that hold a saved change, never the one on screen", () => {
+    expect(
+      otherLanguagesChoice({
+        languages: LANGUAGES,
+        onScreen: "en",
+        overview,
+      })
+    ).toEqual({ locales: ["es"], shared: false });
+    expect(
+      otherLanguagesChoice({
+        languages: LANGUAGES,
+        onScreen: "ar",
+        overview,
+      })
+    ).toEqual({ locales: ["en", "es"], shared: false });
+  });
+
+  it("chooses none where no language's state was read", () => {
+    expect(
+      otherLanguagesChoice({
+        languages: LANGUAGES,
+        onScreen: "en",
+        overview: undefined,
+      })
+    ).toEqual({ locales: [], shared: false });
+  });
+});
+
 describe("choosing parts", () => {
   it("keeps the app's order of languages, whatever order they are ticked in", () => {
     let choice: PartsChoice = { locales: [], shared: false };
@@ -74,6 +112,28 @@ describe("choosing parts", () => {
     expect(choosesAnything({ locales: [], shared: false })).toBe(false);
     expect(choosesAnything({ locales: [], shared: true })).toBe(true);
     expect(choosesAnything({ locales: ["es"], shared: false })).toBe(true);
+  });
+});
+
+describe("whether two choices are of the same parts", () => {
+  const CHOICE: PartsChoice = { locales: ["en", "es"], shared: false };
+
+  it("is so in whatever order they were chosen", () => {
+    expect(sameParts(CHOICE, { locales: ["es", "en"], shared: false })).toBe(
+      true
+    );
+  });
+
+  it("is not so for a language more, less or other, or for the shared fields", () => {
+    for (const other of [
+      { ...CHOICE, locales: ["en"] },
+      { ...CHOICE, locales: ["en", "ar"] },
+      { ...CHOICE, locales: ["en", "es", "ar"] },
+      { ...CHOICE, shared: true },
+    ]) {
+      expect(sameParts(CHOICE, other)).toBe(false);
+      expect(sameParts(other, CHOICE)).toBe(false);
+    }
   });
 });
 

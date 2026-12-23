@@ -25,6 +25,8 @@ import type {
   MutationResponse,
 } from "../lib/api/response-types";
 
+import type { EmailRule } from "./emailProviderApi";
+
 // ============================================================
 // Types
 // ============================================================
@@ -88,11 +90,30 @@ export type EmailTemplateOwner =
   | { kind: "plugin"; name: string; installed: boolean }
   | { kind: "site" };
 
+/**
+ * A written template's blocks, as the server stores and checks them: derived
+ * from the draft preview's contract, which carries them, so the admin never
+ * restates the shape the server validates.
+ */
+export type WrittenDocument = NonNullable<
+  DraftPreviewRequest["template"]["blocks"]
+>;
+
+/** One block of a written template. */
+export type WrittenBlock = WrittenDocument["blocks"][number];
+
+/** Whether a template is written in blocks or coded in HTML. */
+export type TemplateFormat = "code" | "written";
+
 export interface EmailTemplateRecord {
   id: string;
   name: string;
   slug: string;
   kind: EmailTemplateKind;
+  /** Written in blocks, or coded; absent or null on a template stored before blocks were, which is coded. */
+  format?: TemplateFormat | null;
+  /** A written template's blocks; null for a coded one. Its HTML is written from them. */
+  blocks?: WrittenDocument | null;
   subject: string;
   htmlContent: string;
   plainTextContent: string | null;
@@ -262,6 +283,9 @@ export interface CreateEmailTemplatePayload {
   description?: string | null;
   cc?: string[] | null;
   bcc?: string[] | null;
+  /** "written" with its blocks for a template written in blocks; left out for a coded one. */
+  format?: TemplateFormat;
+  blocks?: WrittenDocument | null;
 }
 
 export interface UpdateEmailTemplatePayload {
@@ -281,6 +305,9 @@ export interface UpdateEmailTemplatePayload {
   description?: string | null;
   cc?: string[] | null;
   bcc?: string[] | null;
+  /** A written template's blocks; "code" converts it to code, one way. */
+  format?: TemplateFormat;
+  blocks?: WrittenDocument | null;
 }
 
 export interface EmailTemplatePreviewResult {
@@ -472,6 +499,11 @@ export interface TestDelivery {
   provider: string;
   type: string;
   delivers: boolean;
+  /**
+   * The email rule of the site's environment the send follows, where it
+   * sends otherwise than as addressed: the log, or the catch-all address.
+   */
+  rule?: EmailRule;
 }
 
 /** Where a test would go, before anything is sent. */
@@ -486,6 +518,9 @@ export interface SendTestTarget {
  * absent field is the stored one.
  */
 export interface TemplateTestDraft {
+  /** A written email's format and blocks, so a test sends the blocks on screen. */
+  format?: TemplateFormat;
+  blocks?: WrittenDocument | null;
   subject?: string;
   preheader?: string | null;
   htmlContent?: string;
@@ -503,6 +538,8 @@ export interface SendTestEmailResult {
   success: boolean;
   messageId?: string;
   delivery?: TestDelivery;
+  /** The site is held, so the test was kept, unsent. */
+  held?: true;
 }
 
 /**
@@ -553,6 +590,55 @@ export async function getSendTestTarget(
 export interface TemplateEngine {
   kept: boolean;
   reasons: Array<{ field: string; label: string; reason: string }>;
+}
+
+/** One real record a template's owner offers for its test data. */
+export interface SampleRecordSummary {
+  id: string;
+  /** What the record is called, such as "Order A-104". */
+  label: string;
+}
+
+/** The real records a template's owner offers, and what they are. */
+export interface SampleRecords {
+  /** What the records are, such as "A real order". */
+  label: string;
+  items: SampleRecordSummary[];
+}
+
+/**
+ * The real records a template's owner offers for its test data, newest first.
+ * Refused with 404 where the owner offers none, and 403 to a person who may
+ * not read what they are read from.
+ */
+export async function listSampleRecords(
+  templateId: string
+): Promise<SampleRecords> {
+  const result = await fetcher<{
+    items: SampleRecordSummary[];
+    meta: { label: string };
+  }>(
+    `/email-templates/${encodeURIComponent(templateId)}/sample-records`,
+    {},
+    true
+  );
+  return { label: result.meta.label, items: result.items };
+}
+
+/** One real record's values for the template's variables, by name. */
+export async function loadSampleRecord(
+  templateId: string,
+  recordId: string
+): Promise<Record<string, unknown>> {
+  const result = await fetcher<{
+    id: string;
+    variables: Record<string, unknown>;
+  }>(
+    `/email-templates/${encodeURIComponent(templateId)}/sample-records/${encodeURIComponent(recordId)}`,
+    {},
+    true
+  );
+  return result.variables;
 }
 
 export async function getTemplateEngine(

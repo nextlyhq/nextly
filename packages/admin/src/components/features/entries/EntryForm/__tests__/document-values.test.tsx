@@ -13,6 +13,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   DocumentFormSource,
   useDocumentField,
+  useDocumentFieldsOfType,
   useDocumentValues,
   type DocumentField,
 } from "../document-values";
@@ -304,5 +305,66 @@ describe("useDocumentField", () => {
     let field: DocumentField | null | undefined;
     render(<FieldControl path="title" onField={f => (field = f)} />);
     expect(field).toBeNull();
+  });
+});
+
+describe("useDocumentFieldsOfType", () => {
+  /** A form with a repeater of two rows, each holding a field of the type. */
+  function rowsForm(
+    read: (r: ReturnType<typeof useDocumentFieldsOfType>) => void
+  ) {
+    function Reader() {
+      read(useDocumentFieldsOfType("doc"));
+      return null;
+    }
+    function Rows() {
+      const form = useForm<Record<string, unknown>>({
+        defaultValues: { sections: [{ body: { v: 1 } }, { body: { v: 2 } }] },
+      });
+      return (
+        <DocumentFormSource
+          form={form}
+          contentHeld={false}
+          fields={[
+            {
+              name: "sections",
+              type: "repeater",
+              fields: [{ name: "body", type: "doc" }],
+            } as never,
+          ]}
+        >
+          <button
+            type="button"
+            onClick={() =>
+              form.setValue("sections", [{ body: { v: 1 } }], {
+                shouldDirty: true,
+              })
+            }
+          >
+            Remove a row
+          </button>
+          <Reader />
+        </DocumentFormSource>
+      );
+    }
+    render(<Rows />);
+  }
+
+  it("reads the rows as typed, and as saved, a removed row unsaved among them", async () => {
+    let read: ReturnType<typeof useDocumentFieldsOfType> = null;
+    rowsForm(r => {
+      read = r;
+    });
+    await userEvent.click(screen.getByRole("button", { name: "Remove a row" }));
+
+    const asRead = () => {
+      if (read === null) throw new Error("no read outside a document");
+      return read;
+    };
+    expect(asRead()().map(field => field.path)).toEqual(["sections.0.body"]);
+    expect(asRead()({ saved: true })).toEqual([
+      { path: "sections.0.body", value: { v: 1 }, perLanguage: false },
+      { path: "sections.1.body", value: { v: 2 }, perLanguage: false },
+    ]);
   });
 });

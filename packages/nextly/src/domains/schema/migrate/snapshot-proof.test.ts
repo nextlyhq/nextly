@@ -299,6 +299,43 @@ describe("statementsShownBySnapshot: what fails the first condition", () => {
     expect(shown("SET GLOBAL foreign_key_checks = 0", "mysql")).toBe(false);
   });
 
+  // Recorded as applied, the second assignment of a list would never run.
+  it.each([
+    ["SET LOCK_WAIT_TIMEOUT = 5, GLOBAL max_connections = 10", "mysql"],
+    [
+      "SET SESSION lock_wait_timeout = 5, @@GLOBAL.max_connections = 10",
+      "mysql",
+    ],
+    ["SET foreign_key_checks = 0, unique_checks = 0", "mysql"],
+    ["SET LOCAL lock_timeout = '5s', search_path = other", "postgresql"],
+  ] as const)(
+    "a SET list with a second assignment: %s",
+    (statement, dialect) => {
+      expect(shown(statement, dialect)).toBe(false);
+    }
+  );
+
+  it.each([
+    ["SET foreign_key_checks = (SELECT f())", "mysql"],
+    ["SET lock_wait_timeout = @wait", "mysql"],
+    ["SET lock_timeout = 5 + 5", "postgresql"],
+    ["SET lock_timeout", "postgresql"],
+  ] as const)(
+    "a SET whose value is not one literal: %s",
+    (statement, dialect) => {
+      expect(shown(statement, dialect)).toBe(false);
+    }
+  );
+
+  it.each([
+    ['SAVEPOINT "a" DROP TABLE "dc_posts"'],
+    ['RELEASE SAVEPOINT "a" DROP TABLE "dc_posts"'],
+    ['ROLLBACK TO SAVEPOINT "a" DROP TABLE "dc_posts"'],
+    ["SAVEPOINT"],
+  ])("a savepoint statement carrying more: %s", statement => {
+    expect(shown(statement)).toBe(false);
+  });
+
   describe("a table neither side of the snapshot holds", () => {
     it.each([
       ['CREATE TABLE "audit" ("id" text)'],
@@ -337,6 +374,34 @@ describe("statementsShownBySnapshot: what passes the first condition", () => {
     ['ALTER TABLE "dc_posts" VALIDATE CONSTRAINT "dc_posts_slug_check"'],
     ["SET LOCAL lock_timeout = '5s'"],
   ])("%s", statement => {
+    expect(shown(statement)).toBe(true);
+  });
+
+  it.each([
+    ["SET LOCAL lock_timeout = '5s'", "postgresql"],
+    ["SET lock_timeout TO '5s'", "postgresql"],
+    ["SET statement_timeout = 0", "postgresql"],
+    ["SET LOCAL statement_timeout = 30000", "postgresql"],
+    ["SET idle_in_transaction_session_timeout TO DEFAULT", "postgresql"],
+    ["SET lock_timeout = '1s, 2s'", "postgresql"],
+    ["SET FOREIGN_KEY_CHECKS=0", "mysql"],
+    ["SET unique_checks = 1", "mysql"],
+    ["SET SESSION lock_wait_timeout = 50", "mysql"],
+    ["SET SESSION innodb_lock_wait_timeout = DEFAULT", "mysql"],
+    ["/*!40014 SET FOREIGN_KEY_CHECKS=0 */", "mysql"],
+    ["SET innodb_lock_wait_timeout = -1", "mysql"],
+    ["SET lock_wait_timeout = 'a, GLOBAL max_connections = 10'", "mysql"],
+  ] as const)("a single session setting: %s", (statement, dialect) => {
+    expect(shown(statement, dialect)).toBe(true);
+  });
+
+  it.each([
+    ['SAVEPOINT "nextly_step"'],
+    ['RELEASE SAVEPOINT "nextly_step"'],
+    ["RELEASE nextly_step"],
+    ['ROLLBACK TO SAVEPOINT "nextly_step"'],
+    ["ROLLBACK TO nextly_step"],
+  ])("a savepoint statement alone: %s", statement => {
     expect(shown(statement)).toBe(true);
   });
 
@@ -492,6 +557,10 @@ describe("proveStatements: rows a statement fills with its default", () => {
     settingsReadable: () => true,
     generatesKey: () => true,
     identityMode: () => undefined,
+    checkEnforced: () => true,
+    keyDeferrability: () => "not",
+    indexShape: () => "plain",
+    counterCovers: () => true,
   };
 
   /** The statuses `proveStatements` gives, with `nulls` NULL rows in every column it counts. */
@@ -677,6 +746,10 @@ describe("constraints a file adds that the database holds but does not enforce",
               settingsReadable: () => true,
               generatesKey: () => true,
               identityMode: () => undefined,
+              checkEnforced: () => true,
+              keyDeferrability: () => "not",
+              indexShape: () => "plain",
+              counterCovers: () => true,
             },
             nullsIn: () => Promise.resolve(0),
           },
@@ -729,12 +802,27 @@ const liveWith = (facts: {
   identity?: "always" | "by-default";
   /** A column the database no longer has: the earlier name of one a `CHANGE` renamed. */
   gone?: string;
+  /** Whether every check the database holds is enforced. */
+  enforced?: boolean;
+  /** How every foreign key the database holds defers its check. */
+  deferrability?: "not" | "immediate" | "deferred";
+  /** How every index the database holds is built; `null` for one the read did not find. */
+  index?: "plain" | "other" | null;
+  /** Whether every AUTOINCREMENT counter covers its table's rows. */
+  counter?: boolean;
+  /** Whether every constraint the database holds is validated. */
+  validated?: boolean;
 }): LiveSchemaWithColumnFacts => ({
   hasTable: () => true,
   hasColumn: (_table, column) => column !== facts.gone,
   hasIndex: () => true,
   hasConstraint: () => true,
-  usable: () => true,
+  usable: () => facts.validated ?? true,
+  checkEnforced: () => facts.enforced ?? true,
+  keyDeferrability: () => facts.deferrability ?? "not",
+  indexShape: () =>
+    facts.index === null ? undefined : (facts.index ?? "plain"),
+  counterCovers: () => facts.counter ?? true,
   untrackedSettings: () => facts.settings ?? [],
   settingsReadable: () => facts.readable ?? true,
   generatesKey: () => facts.generatesKey ?? true,
@@ -859,6 +947,76 @@ describe("a MySQL column restated by MODIFY or CHANGE", () => {
     ]) {
       const statement = `ALTER TABLE \`dc_posts\` MODIFY COLUMN \`slug\` ${tail}`;
       expect(shown(statement, "mysql"), statement).toBe(true);
+    }
+  });
+
+  it("is shown and proven where it names the collation the file's end records for the column, and kept from no other", async () => {
+    // A slug moved to the exact collation, which the snapshot records, by a database a
+    // development start already brought to the file's end.
+    const exact = {
+      before: { tables: [posts("title", "slug")] },
+      target: {
+        tables: [
+          {
+            ...posts("title"),
+            columns: [
+              ...posts("title").columns,
+              {
+                name: "slug",
+                type: "varchar(255)",
+                nullable: true,
+                collation: "utf8mb4_0900_bin",
+              },
+            ],
+          },
+        ],
+      },
+    };
+    const moved =
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin";
+    expect(statementsShownBySnapshot([moved], "mysql", exact)[0].status).toBe(
+      "shown"
+    );
+    // The column holds that collation: the statement puts back nothing it does not state.
+    expect(
+      await statusesAgainst(
+        [moved],
+        "mysql",
+        liveWith({ settings: ["COLLATE utf8mb4_0900_bin"] }),
+        exact
+      )
+    ).toEqual(["shown"]);
+    // It holds another collation than the one the statement names: that one is reset.
+    expect(
+      await statusesAgainst(
+        [moved],
+        "mysql",
+        liveWith({ settings: ["COLLATE utf8mb4_nopad_bin"] }),
+        exact
+      )
+    ).toEqual(["keeps"]);
+    // It holds that collation and a comment the statement would take off: not proven.
+    expect(
+      await statusesAgainst(
+        [moved],
+        "mysql",
+        liveWith({ settings: ["COLLATE utf8mb4_0900_bin", "COMMENT"] }),
+        exact
+      )
+    ).toEqual(["keeps"]);
+    // A collation the file's end does not record for the column is not shown, nor one on a
+    // column it records none for.
+    for (const statement of [
+      // The recorded collation beside a character set the snapshot does not record.
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin",
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_0900_bin CHARACTER SET utf8mb4",
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `slug` varchar(255) COLLATE utf8mb4_bin",
+      "ALTER TABLE `dc_posts` MODIFY COLUMN `title` text COLLATE utf8mb4_0900_bin",
+    ]) {
+      expect(
+        statementsShownBySnapshot([statement], "mysql", exact)[0].status,
+        statement
+      ).toBe("unshown");
     }
   });
 
@@ -1287,5 +1445,608 @@ describe("rows dangling through one of two keys between the same tables", () => 
     expect(danglingOnAddedKeys(between, [unnamed])).toEqual([unnamed]);
     const unread = { ...unnamed, columns: [] };
     expect(danglingOnAddedKeys(between, [unread])).toEqual([unread]);
+  });
+});
+
+describe("what a hand-made database can hold under the names a file writes", () => {
+  const one = async (
+    statement: string,
+    dialect: SupportedDialect,
+    facts: Parameters<typeof liveWith>[0],
+    later: string[] = []
+  ) =>
+    (await statusesAgainst([statement, ...later], dialect, liveWith(facts)))[0];
+
+  it("a constraint a file validates must be validated in the database", async () => {
+    const VALIDATE =
+      'ALTER TABLE "dc_posts" VALIDATE CONSTRAINT "dc_posts_author_fk"';
+    expect(await one(VALIDATE, "postgresql", { validated: false })).toBe(
+      "not-done"
+    );
+    expect(await one(VALIDATE, "postgresql", { validated: true })).toBe(
+      "shown"
+    );
+    // One a later statement of the file drops is not asked about.
+    expect(
+      await one(VALIDATE, "postgresql", { validated: false }, [
+        'ALTER TABLE "dc_posts" DROP CONSTRAINT "dc_posts_author_fk"',
+      ])
+    ).toBe("shown");
+  });
+
+  it("a MySQL check is held to the enforcement the file declares", async () => {
+    const ADD =
+      "ALTER TABLE `dc_posts` ADD CONSTRAINT `dc_posts_title_ck` CHECK (`title` <> '')";
+    for (const [statement, enforced, status] of [
+      [ADD, true, "shown"],
+      // Altered by hand to NOT ENFORCED under the file's name: there, and checking nothing.
+      [ADD, false, "not-done"],
+      [`${ADD} NOT ENFORCED`, false, "shown"],
+      [`${ADD} NOT ENFORCED`, true, "not-done"],
+      [`${ADD} ENFORCED`, false, "not-done"],
+      [
+        "CREATE TABLE `dc_posts` (`id` varchar(36) PRIMARY KEY, `title` text, CONSTRAINT `dc_posts_title_ck` CHECK (`title` <> ''))",
+        false,
+        "not-done",
+      ],
+    ] as const) {
+      expect(await one(statement, "mysql", { enforced }), statement).toBe(
+        status
+      );
+    }
+    // One a later statement of the file drops is not asked about, and the table is followed.
+    expect(
+      await one(ADD, "mysql", { enforced: false }, [
+        "ALTER TABLE `dc_posts` DROP CHECK `dc_posts_title_ck`",
+      ])
+    ).toBe("shown");
+  });
+
+  it("a PostgreSQL foreign key is held to the deferrability the file declares", async () => {
+    const ADD =
+      'ALTER TABLE "dc_posts" ADD CONSTRAINT "dc_posts_author_fk" FOREIGN KEY ("title") REFERENCES "dc_posts" ("id")';
+    for (const [tail, live, status] of [
+      ["", "not", "shown"],
+      // Made by hand DEFERRABLE under the file's name.
+      ["", "immediate", "not-done"],
+      ["", "deferred", "not-done"],
+      [" NOT DEFERRABLE", "not", "shown"],
+      [" DEFERRABLE", "immediate", "shown"],
+      [" DEFERRABLE INITIALLY IMMEDIATE", "immediate", "shown"],
+      [" DEFERRABLE INITIALLY DEFERRED", "deferred", "shown"],
+      [" DEFERRABLE INITIALLY DEFERRED", "immediate", "not-done"],
+      [" DEFERRABLE", "not", "not-done"],
+      // Deferrable without the word: `INITIALLY DEFERRED` alone makes it so.
+      [" INITIALLY DEFERRED", "deferred", "shown"],
+    ] as const) {
+      expect(
+        await one(`${ADD}${tail}`, "postgresql", { deferrability: live }),
+        `${tail} against ${live}`
+      ).toBe(status);
+    }
+    // MySQL has no deferrable keys, and SQLite's are not read: neither is asked.
+    expect(
+      await one(
+        "ALTER TABLE `dc_posts` ADD CONSTRAINT `dc_posts_author_fk` FOREIGN KEY (`title`) REFERENCES `dc_posts` (`id`)",
+        "mysql",
+        { deferrability: "deferred" }
+      )
+    ).toBe("shown");
+  });
+
+  it("a constraint named inside a column's definition is asked what a table-level one is", async () => {
+    const KEY = `"author" text CONSTRAINT "dc_posts_author_fk" REFERENCES "dc_posts" ("id")`;
+    const CREATE_KEY = (tail: string) =>
+      `CREATE TABLE "dc_posts" ("id" text PRIMARY KEY, ${KEY}${tail})`;
+    const ADD_KEY = (tail: string) =>
+      `ALTER TABLE "dc_posts" ADD COLUMN ${KEY}${tail}`;
+    const MYSQL_CHECK = "CONSTRAINT `dc_posts_title_ck` CHECK (`title` <> '')";
+    const CREATE_CHECK = (tail: string) =>
+      `CREATE TABLE \`dc_posts\` (\`id\` varchar(36) PRIMARY KEY, \`title\` text ${MYSQL_CHECK}${tail})`;
+    const ADD_CHECK = (tail: string) =>
+      `ALTER TABLE \`dc_posts\` ADD COLUMN \`title\` text ${MYSQL_CHECK}${tail}`;
+    const UNIQUE = `ALTER TABLE "dc_posts" ADD COLUMN "slug" text CONSTRAINT "dc_posts_slug_key" UNIQUE`;
+    for (const [statement, dialect, facts, status] of [
+      // PostgreSQL: the key's deferrability, as the definition declares it.
+      [
+        CREATE_KEY(" DEFERRABLE INITIALLY DEFERRED"),
+        "postgresql",
+        { deferrability: "not" },
+        "not-done",
+      ],
+      [
+        CREATE_KEY(" DEFERRABLE INITIALLY DEFERRED"),
+        "postgresql",
+        { deferrability: "deferred" },
+        "shown",
+      ],
+      [
+        CREATE_KEY(""),
+        "postgresql",
+        { deferrability: "immediate" },
+        "not-done",
+      ],
+      [CREATE_KEY(""), "postgresql", { deferrability: "not" }, "shown"],
+      [
+        ADD_KEY(" DEFERRABLE"),
+        "postgresql",
+        { deferrability: "not" },
+        "not-done",
+      ],
+      [
+        ADD_KEY(" DEFERRABLE"),
+        "postgresql",
+        { deferrability: "immediate" },
+        "shown",
+      ],
+      // Words of the column's next constraint are not the key's: SET NULL is its action.
+      [
+        ADD_KEY(" ON DELETE SET NULL DEFERRABLE"),
+        "postgresql",
+        { deferrability: "immediate" },
+        "shown",
+      ],
+      [ADD_KEY(" NOT NULL"), "postgresql", { deferrability: "not" }, "shown"],
+      // A unique constraint's index, by the default method.
+      [UNIQUE, "postgresql", { index: "other" }, "not-done"],
+      [UNIQUE, "postgresql", { index: "plain" }, "shown"],
+      // MySQL: a column check's enforcement.
+      [CREATE_CHECK(""), "mysql", { enforced: false }, "not-done"],
+      [CREATE_CHECK(""), "mysql", { enforced: true }, "shown"],
+      [ADD_CHECK(" NOT ENFORCED"), "mysql", { enforced: true }, "not-done"],
+      [ADD_CHECK(" NOT ENFORCED"), "mysql", { enforced: false }, "shown"],
+    ] as const) {
+      expect(await one(statement, dialect, facts), statement).toBe(status);
+    }
+    // A name that is itself a word opening a column constraint still names the constraint.
+    expect(
+      await one(
+        `ALTER TABLE "dc_posts" ADD COLUMN "author" text CONSTRAINT generated REFERENCES "dc_posts" ("id") DEFERRABLE INITIALLY DEFERRED`,
+        "postgresql",
+        { deferrability: "not" }
+      )
+    ).toBe("not-done");
+    // A column a later statement drops takes its constraints with it: nothing is asked of them.
+    expect(
+      await one(
+        ADD_KEY(" DEFERRABLE"),
+        "postgresql",
+        { deferrability: "not" },
+        ['ALTER TABLE "dc_posts" DROP COLUMN "author"']
+      )
+    ).toBe("shown");
+  });
+
+  it("a later drop ends only an object of its own kind under the name", async () => {
+    const CHECK =
+      "ALTER TABLE `dc_posts` ADD CONSTRAINT `dc_posts_title_ck` CHECK (`title` <> '')";
+    // MySQL: an index or a key of the check's name is another object, so the check is still asked.
+    for (const later of [
+      "DROP INDEX `dc_posts_title_ck` ON `dc_posts`",
+      "ALTER TABLE `dc_posts` DROP INDEX `dc_posts_title_ck`",
+      "ALTER TABLE `dc_posts` DROP KEY `dc_posts_title_ck`",
+      "ALTER TABLE `dc_posts` DROP FOREIGN KEY `dc_posts_title_ck`",
+    ]) {
+      expect(
+        await one(CHECK, "mysql", { enforced: false }, [later]),
+        later
+      ).toBe("not-done");
+    }
+    // A drop of its own kind ends it, a drop of any constraint included.
+    for (const later of [
+      "ALTER TABLE `dc_posts` DROP CHECK `dc_posts_title_ck`",
+      "ALTER TABLE `dc_posts` DROP CONSTRAINT `dc_posts_title_ck`",
+    ]) {
+      expect(
+        await one(CHECK, "mysql", { enforced: false }, [later]),
+        later
+      ).toBe("shown");
+    }
+    // PostgreSQL: an index of a foreign key's name is another object.
+    const KEY =
+      'ALTER TABLE "dc_posts" ADD CONSTRAINT "dc_posts_author_fk" FOREIGN KEY ("title") REFERENCES "dc_posts" ("id")';
+    expect(
+      await one(KEY, "postgresql", { deferrability: "deferred" }, [
+        'DROP INDEX "dc_posts_author_fk"',
+      ])
+    ).toBe("not-done");
+    expect(
+      await one(KEY, "postgresql", { deferrability: "deferred" }, [
+        'ALTER TABLE "dc_posts" DROP CONSTRAINT "dc_posts_author_fk"',
+      ])
+    ).toBe("shown");
+    // A validated constraint is ended by a constraint's drop, not by an index's.
+    const VALIDATE =
+      'ALTER TABLE "dc_posts" VALIDATE CONSTRAINT "dc_posts_author_fk"';
+    expect(
+      await one(VALIDATE, "postgresql", { validated: false }, [
+        'DROP INDEX "dc_posts_author_fk"',
+      ])
+    ).toBe("not-done");
+    // A unique constraint is an index on MySQL, which an index's drop ends; not on PostgreSQL.
+    expect(
+      await one(
+        "ALTER TABLE `dc_posts` ADD CONSTRAINT `dc_posts_slug_uq` UNIQUE (`slug`)",
+        "mysql",
+        { index: "other" },
+        ["DROP INDEX `dc_posts_slug_uq` ON `dc_posts`"]
+      )
+    ).toBe("shown");
+    expect(
+      await one(
+        'ALTER TABLE "dc_posts" ADD CONSTRAINT "dc_posts_slug_uq" UNIQUE ("slug")',
+        "postgresql",
+        { index: "other" },
+        ['DROP INDEX "dc_posts_slug_uq"']
+      )
+    ).toBe("not-done");
+    // An index is not ended by a constraint's drop.
+    expect(
+      await one(
+        "ALTER TABLE `dc_posts` ADD INDEX `dc_posts_slug_idx` (`slug`)",
+        "mysql",
+        { index: "other" },
+        ["ALTER TABLE `dc_posts` DROP CHECK `dc_posts_slug_idx`"]
+      )
+    ).toBe("not-done");
+    for (const plain of [
+      "ALTER TABLE `dc_posts` ADD INDEX `dc_posts_slug_idx` (`slug`)",
+      "CREATE INDEX `dc_posts_slug_idx` ON `dc_posts` (`slug`)",
+    ]) {
+      expect(
+        await one(plain, "mysql", { index: null }, [
+          "ALTER TABLE `dc_posts` DROP CONSTRAINT `dc_posts_slug_idx`",
+        ]),
+        plain
+      ).toBe("not-done");
+    }
+    // A MySQL unique index is a constraint too, which a constraint's drop removes.
+    for (const unique of [
+      "ALTER TABLE `dc_posts` ADD UNIQUE INDEX `dc_posts_slug_uq` (`slug`)",
+      "CREATE UNIQUE INDEX `dc_posts_slug_uq` ON `dc_posts` (`slug`)",
+    ]) {
+      expect(
+        await one(unique, "mysql", { index: null }, [
+          "ALTER TABLE `dc_posts` DROP CONSTRAINT `dc_posts_slug_uq`",
+        ]),
+        unique
+      ).toBe("shown");
+    }
+  });
+
+  it("MySQL's RENAME INDEX moves an index and not a check of the same name", async () => {
+    const asked: string[] = [];
+    await statusesAgainst(
+      [
+        "ALTER TABLE `dc_posts` ADD CONSTRAINT `dc_posts_title_ck` CHECK (`title` <> '')",
+        "ALTER TABLE `dc_posts` RENAME INDEX `dc_posts_title_ck` TO `renamed`",
+      ],
+      "mysql",
+      {
+        ...liveWith({}),
+        checkEnforced: (table, name) => {
+          asked.push(`${table}.${name}`);
+          return true;
+        },
+      }
+    );
+    expect(asked).toEqual(["dc_posts.dc_posts_title_ck"]);
+  });
+
+  it("an index a file creates must be a plain one in the database", async () => {
+    const CREATE = 'CREATE INDEX "dc_posts_slug_idx" ON "dc_posts" ("slug")';
+    const ADD = "ALTER TABLE `dc_posts` ADD INDEX `dc_posts_slug_idx` (`slug`)";
+    for (const [statement, dialect] of [
+      [CREATE, "postgresql"],
+      [CREATE, "sqlite"],
+      [ADD, "mysql"],
+      [
+        "CREATE UNIQUE INDEX `dc_posts_slug_idx` ON `dc_posts` (`slug`)",
+        "mysql",
+      ],
+      [
+        "ALTER TABLE `dc_posts` ADD UNIQUE `dc_posts_slug_idx` (`slug`)",
+        "mysql",
+      ],
+      [
+        "ALTER TABLE `dc_posts` ADD CONSTRAINT `dc_posts_slug_idx` UNIQUE (`slug`)",
+        "mysql",
+      ],
+    ] as const) {
+      expect(await one(statement, dialect, { index: "plain" }), statement).toBe(
+        "shown"
+      );
+      // Made by hand under the file's name by another method.
+      expect(await one(statement, dialect, { index: "other" }), statement).toBe(
+        "not-done"
+      );
+      // One the read did not find is not taken for a plain one.
+      expect(await one(statement, dialect, { index: null }), statement).toBe(
+        "not-done"
+      );
+    }
+    // One a later statement of the file drops is not asked about.
+    expect(
+      await one(CREATE, "postgresql", { index: "other" }, [
+        'DROP INDEX "dc_posts_slug_idx"',
+      ])
+    ).toBe("shown");
+    // The same name dropped on another table is another index.
+    expect(
+      await one(ADD, "mysql", { index: "other" }, [
+        "ALTER TABLE `dc_pages` DROP INDEX `dc_posts_slug_idx`",
+      ])
+    ).toBe("not-done");
+    // An index a later statement renames is asked about under its last name.
+    const asked: string[] = [];
+    await statusesAgainst(
+      [
+        ADD,
+        "ALTER TABLE `dc_posts` RENAME INDEX `dc_posts_slug_idx` TO `renamed`",
+      ],
+      "mysql",
+      {
+        ...liveWith({}),
+        hasIndex: (name: string) => name !== "dc_posts_slug_idx",
+        indexShape: (table, name) => {
+          asked.push(`${table}.${name}`);
+          return "plain";
+        },
+      }
+    );
+    expect(asked).toEqual(["dc_posts.renamed"]);
+  });
+
+  it("an index statement that states a direction, a NULL order or a method is not shown", () => {
+    for (const [statement, dialect] of [
+      ['CREATE INDEX "i" ON "dc_posts" ("slug" DESC)', "postgresql"],
+      ['CREATE INDEX "i" ON "dc_posts" ("slug" NULLS FIRST)', "postgresql"],
+      ['CREATE INDEX "i" ON "dc_posts" USING hash ("slug")', "postgresql"],
+      ['CREATE INDEX "i" ON "dc_posts" ("slug" DESC)', "sqlite"],
+      ["CREATE INDEX `i` ON `dc_posts` (`slug` DESC)", "mysql"],
+      ["CREATE INDEX `i` USING HASH ON `dc_posts` (`slug`)", "mysql"],
+      ["CREATE FULLTEXT INDEX `i` ON `dc_posts` (`slug`)", "mysql"],
+      ["ALTER TABLE `dc_posts` ADD INDEX `i` (`slug` DESC)", "mysql"],
+      ["ALTER TABLE `dc_posts` ADD INDEX `i` USING HASH (`slug`)", "mysql"],
+      [
+        "ALTER TABLE `dc_posts` ADD CONSTRAINT `i` UNIQUE (`slug` DESC)",
+        "mysql",
+      ],
+    ] as const) {
+      expect(shown(statement, dialect), statement).toBe(false);
+    }
+    // The plain statements the generator writes stay shown, a key prefix and a predicate included.
+    for (const [statement, dialect] of [
+      ['CREATE INDEX IF NOT EXISTS "i" ON "dc_posts" ("slug")', "postgresql"],
+      ['CREATE INDEX "i" ON "dc_posts" USING btree ("slug")', "postgresql"],
+      [
+        'CREATE UNIQUE INDEX "i" ON "dc_posts" ("slug") WHERE "slug" IS NOT NULL',
+        "postgresql",
+      ],
+      ['CREATE INDEX "i" ON "dc_posts" ((lower("slug")))', "postgresql"],
+      ["CREATE INDEX `i` ON `dc_posts` (`slug`(191))", "mysql"],
+      ["ALTER TABLE `dc_posts` ADD UNIQUE INDEX `i` (`slug`)", "mysql"],
+    ] as const) {
+      expect(shown(statement, dialect), statement).toBe(true);
+    }
+  });
+
+  it("a MySQL index declared inside CREATE TABLE is read as the statement forms are", () => {
+    const create = (element: string) =>
+      `CREATE TABLE \`dc_posts\` (\`id\` varchar(36) PRIMARY KEY, \`slug\` text, ${element})`;
+    for (const element of [
+      "INDEX `i` USING HASH (`slug`)",
+      "KEY `i` (`slug` DESC)",
+      "UNIQUE KEY `i` (`slug`) USING HASH",
+      "CONSTRAINT `i` UNIQUE (`slug` DESC)",
+      "FULLTEXT INDEX `i` (`slug`)",
+    ]) {
+      expect(shown(create(element), "mysql"), element).toBe(false);
+    }
+    for (const element of [
+      "INDEX `i` (`slug`(191))",
+      "UNIQUE KEY `i` (`slug`(191))",
+      "KEY `i` USING BTREE (`slug`(191))",
+      "CONSTRAINT `i` UNIQUE (`slug`(191))",
+    ]) {
+      expect(shown(create(element), "mysql"), element).toBe(true);
+    }
+  });
+
+  it("a key or exclusion that states what no snapshot records is not shown, on every road", () => {
+    const create = (element: string) =>
+      `CREATE TABLE "dc_posts" ("id" text PRIMARY KEY, "slug" text, ${element})`;
+    const unshown: Array<[string, SupportedDialect]> = [
+      [
+        create('CONSTRAINT "u" UNIQUE NULLS NOT DISTINCT ("slug")'),
+        "postgresql",
+      ],
+      [create('UNIQUE NULLS NOT DISTINCT ("slug")'), "postgresql"],
+      [
+        create('CONSTRAINT "x" EXCLUDE USING gist ("slug" WITH =)'),
+        "postgresql",
+      ],
+      [create('EXCLUDE USING gist ("slug" WITH =)'), "postgresql"],
+      [
+        create('CONSTRAINT "u" UNIQUE ("slug") USING INDEX TABLESPACE "fast"'),
+        "postgresql",
+      ],
+      [create('UNIQUE ("slug" DESC)'), "sqlite"],
+      [
+        'CREATE TABLE "dc_posts" ("id" text, "slug" text, PRIMARY KEY ("id" DESC))',
+        "sqlite",
+      ],
+      // The same forms added to a table, named or not: an unnamed EXCLUDE is not a column.
+      [
+        'ALTER TABLE "dc_posts" ADD EXCLUDE USING gist ("slug" WITH =)',
+        "postgresql",
+      ],
+      [
+        'ALTER TABLE "dc_posts" ADD CONSTRAINT "x" EXCLUDE USING gist ("slug" WITH =)',
+        "postgresql",
+      ],
+      [
+        'ALTER TABLE "dc_posts" ADD UNIQUE NULLS NOT DISTINCT ("slug")',
+        "postgresql",
+      ],
+      [
+        'ALTER TABLE "dc_posts" ADD CONSTRAINT "u" UNIQUE NULLS NOT DISTINCT ("slug")',
+        "postgresql",
+      ],
+      // The same key declared on its column, in a body or added with the column.
+      [
+        'CREATE TABLE "dc_posts" ("id" text PRIMARY KEY, "slug" text UNIQUE NULLS NOT DISTINCT)',
+        "postgresql",
+      ],
+      [
+        'ALTER TABLE "dc_posts" ADD COLUMN "slug" text UNIQUE NULLS NOT DISTINCT',
+        "postgresql",
+      ],
+      [
+        'ALTER TABLE "dc_posts" ADD COLUMN "slug" text CONSTRAINT "u" UNIQUE NULLS NOT DISTINCT',
+        "postgresql",
+      ],
+      [
+        'CREATE TABLE "dc_posts" ("id" integer PRIMARY KEY DESC, "slug" text)',
+        "sqlite",
+      ],
+    ];
+    expect(unshown.filter(([s, d]) => shown(s, d))).toEqual([]);
+    // A plain key stays shown on every road and dialect.
+    const plain: Array<[string, SupportedDialect]> = [
+      [create('CONSTRAINT "u" UNIQUE ("slug")'), "postgresql"],
+      [create('UNIQUE ("slug")'), "sqlite"],
+      [
+        'CREATE TABLE "dc_posts" ("id" text, "slug" text, PRIMARY KEY ("id", "slug"))',
+        "sqlite",
+      ],
+      ['ALTER TABLE "dc_posts" ADD UNIQUE ("slug")', "postgresql"],
+      ['ALTER TABLE "dc_posts" ADD PRIMARY KEY ("id")', "postgresql"],
+      [
+        'ALTER TABLE "dc_posts" ADD CONSTRAINT "u" UNIQUE ("slug")',
+        "postgresql",
+      ],
+      // Plain keys on their column, and a column PostgreSQL lets be named `exclude`.
+      [
+        'CREATE TABLE "dc_posts" ("id" text PRIMARY KEY, "slug" text UNIQUE NOT NULL)',
+        "postgresql",
+      ],
+      [
+        'CREATE TABLE "dc_posts" ("id" integer PRIMARY KEY AUTOINCREMENT, "slug" text)',
+        "sqlite",
+      ],
+      ['ALTER TABLE "dc_posts" ADD COLUMN "slug" text UNIQUE', "postgresql"],
+      [
+        'CREATE TABLE "dc_posts" ("id" text PRIMARY KEY, exclude text)',
+        "postgresql",
+      ],
+      ['ALTER TABLE "dc_posts" ADD exclude boolean', "postgresql"],
+    ];
+    expect(plain.filter(([s, d]) => !shown(s, d))).toEqual([]);
+  });
+
+  it("a MySQL index's own name is not read as an order word, on every road", () => {
+    const create = (element: string) =>
+      `CREATE TABLE \`dc_posts\` (\`id\` varchar(36) PRIMARY KEY, \`slug\` text, ${element})`;
+    const named = [
+      create("INDEX nulls (`slug`(191))"),
+      create("UNIQUE KEY nulls (`slug`(191))"),
+      create("KEY nulls USING BTREE (`slug`(191))"),
+      create("CONSTRAINT `u` UNIQUE nulls (`slug`(191))"),
+      "ALTER TABLE `dc_posts` ADD INDEX nulls (`slug`(191))",
+      "ALTER TABLE `dc_posts` ADD UNIQUE KEY nulls (`slug`(191))",
+      "ALTER TABLE `dc_posts` ADD CONSTRAINT `u` UNIQUE INDEX nulls (`slug`(191))",
+      // A foreign key's own index may be named too.
+      "ALTER TABLE `dc_posts` ADD CONSTRAINT `fk` FOREIGN KEY nulls (`title`) REFERENCES `dc_posts` (`id`)",
+    ];
+    expect(named.filter(statement => !shown(statement, "mysql"))).toEqual([]);
+    // What follows the name is still read.
+    const stating = [
+      create("INDEX nulls (`slug` DESC)"),
+      "ALTER TABLE `dc_posts` ADD INDEX nulls USING HASH (`slug`)",
+      "ALTER TABLE `dc_posts` ADD CONSTRAINT `u` UNIQUE nulls (`slug` DESC)",
+      // `CONSTRAINT` with no name before the key it opens.
+      create("CONSTRAINT UNIQUE (`slug` DESC)"),
+    ];
+    expect(stating.filter(statement => shown(statement, "mysql"))).toEqual([]);
+  });
+
+  it("a key named inside a column reads past the table it references", async () => {
+    const add = (target: string, tail: string) =>
+      `ALTER TABLE "dc_posts" ADD COLUMN "author" text CONSTRAINT "dc_posts_author_fk" REFERENCES ${target}${tail}`;
+    const wrong: string[] = [];
+    for (const target of [
+      'generated ("id")',
+      'public.generated ("id")',
+      "generated",
+    ]) {
+      const statement = add(target, " DEFERRABLE INITIALLY DEFERRED");
+      for (const [live, status] of [
+        ["deferred", "shown"],
+        ["not", "not-done"],
+      ] as const) {
+        const got = await one(statement, "postgresql", { deferrability: live });
+        if (got !== status) wrong.push(`${target} against ${live}: ${got}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("a SQLite rebuild's sequence carry needs a counter that covers the table's rows", async () => {
+    const REBUILD = [
+      "INSERT INTO sqlite_sequence (name, seq) SELECT '__new_dc_posts', seq FROM sqlite_sequence WHERE name = 'dc_posts'",
+      'CREATE TABLE "__new_dc_posts" ("id" text NOT NULL, "title" text, "slug" text)',
+      'INSERT INTO "__new_dc_posts" ("id", "title") SELECT "id", "title" FROM "dc_posts"',
+      'DROP TABLE "dc_posts"',
+      'ALTER TABLE "__new_dc_posts" RENAME TO "dc_posts"',
+    ];
+    const asked: string[] = [];
+    const live = (covers: boolean): LiveSchemaWithColumnFacts => ({
+      ...liveWith({}),
+      counterCovers: table => {
+        asked.push(table);
+        return covers;
+      },
+    });
+    expect((await statusesAgainst(REBUILD, "sqlite", live(false)))[0]).toBe(
+      "not-done"
+    );
+    expect((await statusesAgainst(REBUILD, "sqlite", live(true)))[0]).toBe(
+      "shown"
+    );
+    // Asked of the table the counter is carried for, under the name the file leaves it with.
+    expect(new Set(asked)).toEqual(new Set(["dc_posts"]));
+  });
+
+  it("a same-name foreign key of another shape counts as one the file adds", () => {
+    const key = (referencesTable: string) => ({
+      name: "fk_dc_posts_author",
+      columns: ["author"],
+      referencesTable,
+      referencesColumns: ["id"],
+      onDelete: "no action" as const,
+      onUpdate: "no action" as const,
+    });
+    const retargeted = {
+      before: { tables: [{ ...posts("title"), foreignKeys: [key("users")] }] },
+      target: {
+        tables: [{ ...posts("title"), foreignKeys: [key("accounts")] }],
+      },
+    };
+    const dangling = {
+      table: "dc_posts",
+      parent: "accounts",
+      rows: 2,
+      columns: ["author"],
+      referencesColumns: ["id"],
+    };
+    expect(danglingOnAddedKeys(retargeted, [dangling])).toEqual([dangling]);
+    // The same key on both sides is not the file's.
+    expect(
+      danglingOnAddedKeys(
+        { before: retargeted.target, target: retargeted.target },
+        [dangling]
+      )
+    ).toEqual([]);
   });
 });

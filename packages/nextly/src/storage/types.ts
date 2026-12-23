@@ -5,7 +5,7 @@
  * Supports cloud storage adapters via plugins.
  *
  * Storage Backends:
- * - AWS S3 / Cloudflare R2 / MinIO (via @nextlyhq/storage-s3)
+ * - AWS S3 and S3-compatible services (via @nextlyhq/storage-s3)
  * - Vercel Blob (via @nextlyhq/storage-vercel-blob)
  */
 
@@ -26,6 +26,15 @@ export interface UploadOptions {
   collection?: string;
   /** Optional Content-Disposition header value (e.g., 'attachment' for SVG security) */
   contentDisposition?: "inline" | "attachment";
+  /**
+   * The file is never rewritten: a changed version is stored as a new file
+   * (a thumbnail made from an original). An adapter that gives each upload a
+   * key of its own can then store a cache header that lets a browser keep it
+   * for a year without asking again; an adapter whose key can be reused, or
+   * that sets no per-file header, ignores this. Optional, so an adapter
+   * written before it keeps working.
+   */
+  immutable?: boolean;
 }
 
 export interface UploadResult {
@@ -88,12 +97,11 @@ export interface ProcessedImage {
 
 /**
  * Storage type identifier.
- * - "s3": AWS S3 or S3-compatible services (R2, MinIO, DigitalOcean Spaces)
+ * - "s3": AWS S3 or S3-compatible services (R2, DigitalOcean Spaces, self-hosted servers)
  * - "vercel-blob": Vercel Blob Storage
  * - "local": Local disk storage (default for development)
- * - "uploadthing": Uploadthing cloud storage
  */
-export type StorageType = "s3" | "vercel-blob" | "local" | "uploadthing";
+export type StorageType = "s3" | "vercel-blob" | "local";
 
 /**
  * Information about a storage adapter's capabilities.
@@ -129,6 +137,80 @@ export interface StorageAdapterInfo {
   supportsSignedUrls: boolean;
   /** Whether this adapter supports client-side (direct) uploads */
   supportsClientUploads: boolean;
+  /**
+   * Whether files written through the private calls (`putPrivate`,
+   * `getPrivateUploadUrl`) can be reached only through Nextly: no public
+   * address serves them. An adapter says so only when it is configured that
+   * way, for example with no public URL in front of its bucket. Absent means
+   * no, so a collection of private files is never stored where it may be
+   * public.
+   *
+   * @experimental
+   */
+  supportsPrivateFiles?: boolean;
+  /**
+   * What to change so this storage can keep files private, said to the
+   * operator when it is refused a collection of private files because it
+   * cannot (`supportsPrivateFiles` is not true). One sentence in the
+   * adapter's own terms, such as which option to remove; absent, the refusal
+   * says only what is needed.
+   *
+   * @experimental
+   */
+  privateFilesHint?: string;
+}
+
+/**
+ * What a storage says about an object it holds, read without its bytes.
+ *
+ * @experimental
+ */
+export interface StoredObjectHead {
+  /** The object's size in bytes, as stored. */
+  size: number;
+  /** The type it was stored with, where the storage keeps one. */
+  contentType?: string;
+  /** When it was last written, where the storage says. */
+  lastModified?: Date;
+}
+
+/**
+ * Bounds for a read handed back as a stream.
+ *
+ * @experimental
+ */
+export interface StorageStreamOptions {
+  /**
+   * Give up when the storage has not started answering after this long. The
+   * transfer itself is not bounded: its reader decides how long it takes.
+   */
+  timeoutMs?: number;
+}
+
+/**
+ * A short-lived link to a private file, as the private download call takes it.
+ *
+ * @experimental
+ */
+export interface PrivateDownloadUrlOptions {
+  /** How long the link lasts, in seconds, within the adapter's own cap. */
+  expiresIn: number;
+  /** The Content-Disposition the storage answers the link with. */
+  contentDisposition: string;
+  /** The Content-Type the storage answers the link with. */
+  contentType?: string;
+}
+
+/**
+ * A direct upload of a private file, as the private upload call takes it.
+ *
+ * @experimental
+ */
+export interface PrivateUploadUrlOptions {
+  /** The file's exact size in bytes; storage refuses a body of another length. */
+  contentLength: number;
+  /** How long the URL lasts, in seconds, within the adapter's own cap. */
+  expiresIn: number;
 }
 
 // ============================================================
@@ -228,6 +310,17 @@ export interface StoragePlugin {
    * Called when signedDownloads is enabled for a collection.
    */
   getSignedDownloadUrl?: (path: string, expiresIn?: number) => Promise<string>;
+  /**
+   * Whether this plugin's storage is the home of every collection of private
+   * files that no storage plugin lists in its `collections`, in place of the
+   * local private folder. A collection a plugin lists stays with that
+   * plugin. Only one plugin may say so: a second is refused at start. Lets a
+   * site keep a plugin's private collections, whose slugs it never declared,
+   * in its own private storage.
+   *
+   * @experimental
+   */
+  defaultForPrivateFiles?: boolean;
 }
 
 // ============================================================
@@ -306,8 +399,8 @@ export interface StoredFileEntry {
   lastModified?: Date;
   /**
    * The name it was uploaded under, where the storage keeps that apart from
-   * its path: UploadThing's keys carry no name. Elsewhere the name is the
-   * path's last segment.
+   * its path, as one that chooses every key itself and puts no name in it
+   * does. Elsewhere the name is the path's last segment.
    */
   name?: string;
 }
@@ -382,4 +475,63 @@ export interface IStorageAdapter {
    * them, which is said rather than taken as "none".
    */
   list?(): AsyncIterable<StoredFileEntry>;
+
+  /**
+   * What the storage holds at `filePath`, its size and type, without reading
+   * it (optional); `null` when nothing is there.
+   *
+   * @experimental
+   */
+  head?(filePath: string): Promise<StoredObjectHead | null>;
+
+  /**
+   * The file's bytes as a stream, for a response that should not hold the
+   * whole file in memory (optional); `null` when nothing is there.
+   *
+   * @experimental
+   */
+  readStream?(
+    filePath: string,
+    options?: StorageStreamOptions
+  ): Promise<ReadableStream<Uint8Array> | null>;
+
+  /**
+   * Store a private file at exactly `key` (optional). Unlike `upload`, the key
+   * is core's (it names no file and no person), no public address is formed,
+   * the original file name is kept nowhere in the storage, and the object is
+   * marked never to be cached. Required, with the two calls below, for a
+   * collection of private files.
+   *
+   * @experimental
+   */
+  putPrivate?(
+    key: string,
+    buffer: Buffer,
+    options: { mimeType: string }
+  ): Promise<void>;
+
+  /**
+   * A pre-signed URL a browser sends one private file to, at exactly `key`
+   * (optional). Like `getPresignedUploadUrl`, it binds the type and exact
+   * length; unlike it, the object it writes is private and never cached.
+   *
+   * @experimental
+   */
+  getPrivateUploadUrl?(
+    key: string,
+    mimeType: string,
+    options: PrivateUploadUrlOptions
+  ): Promise<ClientUploadData>;
+
+  /**
+   * A link to a private file that lasts `options.expiresIn` seconds and is
+   * answered as an attachment that is never cached (optional). Only Nextly's
+   * checked download hands one out, after the caller's access was checked.
+   *
+   * @experimental
+   */
+  getPrivateDownloadUrl?(
+    key: string,
+    options: PrivateDownloadUrlOptions
+  ): Promise<string>;
 }

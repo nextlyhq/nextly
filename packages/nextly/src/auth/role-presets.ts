@@ -15,6 +15,8 @@
  * @module auth/role-presets
  */
 
+import { APP_OWNER } from "../plugins/permissions/collect-permissions";
+import { parsePermissionSlug } from "../plugins/routes/permission-slug";
 import { isSystemResource } from "../schemas/_zod/rbac";
 
 /**
@@ -62,8 +64,66 @@ export interface RolePreset {
 /** Resources whose write actions hand out access, rather than use it. */
 const ESCALATION_RESOURCES = new Set(["roles", "permissions", "users"]);
 
+/**
+ * System resources only owners hold by default: no preset takes any of their
+ * permissions, and no role a config or plugin declares may bundle one
+ * (`plugins/roles/collect-roles`), so a role reaches one only when an owner
+ * gives it in the admin. The AI access setting decides how far AI agents
+ * reach into the site, which is an owner's decision rather than an
+ * administrator's, a configuration file's or a plugin's.
+ */
+const OWNER_ONLY_RESOURCES = new Set(["ai-access"]);
+
+/**
+ * Whether the permission `slug` (`manage-ai-access`) is on a resource only
+ * owners hold by default: the one list both the presets and declared roles
+ * are judged by.
+ */
+export function isOwnerOnlyPermission(slug: string): boolean {
+  return OWNER_ONLY_RESOURCES.has(parsePermissionSlug(slug).resource);
+}
+
 /** Actions that only ever read. */
 const READ_ONLY_ACTIONS = new Set(["read"]);
+
+/**
+ * System resources whose read the Viewer preset does not take: the staff
+ * accounts, the API keys and the Activity log. Reading them tells who can
+ * sign in, what each key may do and what everyone did, which is not content,
+ * and a person given Viewer to look at a site's content has no need of it.
+ */
+const VIEWER_WITHHELD_READS = new Set(["users", "api-keys", "activity-log"]);
+
+/**
+ * The slugs of the built-in preset roles, the names a collection's
+ * `grants.presets` and a declared permission's `presets` open them by.
+ */
+export const PRESET_ROLE_SLUGS = [
+  "admin",
+  "editor",
+  "author",
+  "viewer",
+] as const;
+
+/** One of the built-in preset roles, by slug. */
+export type PresetRoleSlug = (typeof PRESET_ROLE_SLUGS)[number];
+
+/**
+ * Which presets a permission may reach at all, before each preset's own rule
+ * is asked: `undefined` where every preset may, as each one's rule decides,
+ * or the presets it is opened to, an empty set where it is opened to none.
+ *
+ * Kept apart from {@link RolePreset.grants}, which says what a role MEANS
+ * (an author does not publish), because this says something else: whether a
+ * resource has been opened to the preset roles at all. A collection is
+ * reachable by a preset only once it is opened to it by name, so adding one
+ * never widens what an existing role can do; the seeder works this out from
+ * the configuration and the grants a site held before that rule
+ * (`auth/preset-reach`).
+ */
+export interface PresetReach {
+  presetsFor(permission: PresetPermission): ReadonlySet<string> | undefined;
+}
 
 /**
  * The presets every project starts with.
@@ -88,8 +148,10 @@ export const ROLE_PRESETS: RolePreset[] = [
     // Everything but escalation. Someone who can edit roles can give
     // themselves anything, so an admin who is not a super admin stops there.
     // Reading them is fine — it is changing them that escalates.
+    // Nor what only owners hold.
     grants: ({ action, resource }, { isWorkflow }) =>
       !isWorkflow &&
+      !OWNER_ONLY_RESOURCES.has(resource) &&
       !(ESCALATION_RESOURCES.has(resource) && !READ_ONLY_ACTIONS.has(action)),
   },
   {
@@ -117,40 +179,99 @@ export const ROLE_PRESETS: RolePreset[] = [
     grants: ({ action, resource }, { isSystem, isPlugin, isWorkflow }) => {
       if (isPlugin || isWorkflow) return false;
       if (isSystem && resource !== "media") return false;
-      return !["delete", "publish", "unpublish", "manage"].includes(action);
+      // The trash's two actions go with `delete`: an author neither brings a
+      // deleted entry back nor removes one for good.
+      return ![
+        "delete",
+        "publish",
+        "unpublish",
+        "manage",
+        "restore",
+        "empty",
+      ].includes(action);
     },
   },
   {
     slug: "viewer",
     name: "Viewer",
-    description: "Read everything, change nothing",
+    description: "Read content, change nothing",
     level: 10,
-    grants: ({ action }) => READ_ONLY_ACTIONS.has(action),
+    // Every read but the staff accounts' and the API keys'.
+    grants: ({ action, resource }) =>
+      READ_ONLY_ACTIONS.has(action) &&
+      !VIEWER_WITHHELD_READS.has(resource) &&
+      !OWNER_ONLY_RESOURCES.has(resource),
   },
 ];
 
 /**
- * Which permissions a preset resolves to, against the live permission list. `isWorkflow` says which
- * ones a workflow seeded (`workflowSeededPermissions`), which only the seeder, reading the attached
- * workflows, can tell.
+ * Whether the preset `slug` grants `action` on an ordinary content
+ * collection: one that is not the framework's own, whose permission no plugin
+ * or workflow declared. Read from `ROLE_PRESETS`, so a test that checks what a
+ * preset holds asks the rule itself rather than keeping a copy of it, which
+ * would fall behind when a preset changes. An unknown slug grants nothing.
  */
-export function resolvePreset<P extends PresetPermission>(
-  preset: RolePreset,
-  permissions: P[],
-  isWorkflow: (permission: P) => boolean = () => false
-): P[] {
-  return permissions.filter(permission =>
-    preset.grants(permission, {
-      isSystem: isSystemResource(permission.resource),
-      isPlugin: permission.owner !== null,
-      isWorkflow: isWorkflow(permission),
-    })
+export function presetGrantsContentAction(
+  slug: string,
+  action: string
+): boolean {
+  const preset = ROLE_PRESETS.find(candidate => candidate.slug === slug);
+  return (
+    preset?.grants(
+      { action, resource: "content", owner: null },
+      { isSystem: false, isPlugin: false, isWorkflow: false }
+    ) ?? false
   );
 }
 
 /**
+ * Which permissions a preset resolves to, against the live permission list: those `reach` lets the
+ * preset hold at all, and of them those its own rule grants. `isWorkflow` says which ones a workflow
+ * seeded (`workflowSeededPermissions`), which only the seeder, reading the attached workflows, can
+ * tell.
+ *
+ * `reach` is required rather than defaulted to "every preset": a caller that forgot it would hand
+ * every preset each new collection, which is the widening it exists to prevent.
+ */
+export function resolvePreset<P extends PresetPermission>(
+  preset: RolePreset,
+  permissions: P[],
+  reach: PresetReach,
+  isWorkflow: (permission: P) => boolean = () => false
+): P[] {
+  return permissions.filter(permission => {
+    const opened = reach.presetsFor(permission);
+    if (opened !== undefined && !opened.has(preset.slug)) return false;
+    // A plugin's permission whose `presets` name this preset is meant for it,
+    // so the preset's blanket "not a plugin's permission" gives way: an Editor
+    // or an Author takes a plugin's "Use AI" that names them. The preset's own
+    // meaning still decides the rest: an author never takes `manage`, a viewer
+    // only a read. A permission the app's config declares keeps the rule it
+    // had: its `presets` only narrow.
+    const named =
+      permission.owner !== null &&
+      permission.owner !== APP_OWNER &&
+      opened !== undefined;
+    // A plugin may spell its action in any case ("Manage"); the preset's own
+    // meaning is written in lower case, so a named permission is judged by
+    // its action lower-cased, or an Author would take a "Manage" it never
+    // takes as "manage". The stored spelling is left as it is.
+    const judged = named
+      ? { ...permission, action: permission.action.toLowerCase() }
+      : permission;
+    return preset.grants(judged, {
+      isSystem: isSystemResource(permission.resource),
+      isPlugin: permission.owner !== null && !named,
+      isWorkflow: isWorkflow(permission),
+    });
+  });
+}
+
+/**
  * The preset roles that would end up holding `read-<slug>` for a collection
- * created under that slug.
+ * created under that slug, where it is opened to the presets `openedTo` names:
+ * none of them by default, since a new collection reaches a preset only once
+ * it is opened to it by name.
  *
  * Asked of the predicates rather than answered by a list, for the reason
  * {@link RolePreset.grants} is a predicate at all: which presets cover a
@@ -162,17 +283,23 @@ export function resolvePreset<P extends PresetPermission>(
  * would collide with either is refused at creation — so those two flags are
  * facts about the question, not variables in it.
  */
-export function presetsGrantingReadOf(slug: string): string[] {
+export function presetsGrantingReadOf(
+  slug: string,
+  openedTo: readonly string[] = []
+): string[] {
   const permission: PresetPermission = {
     action: "read",
     resource: slug,
     owner: null,
   };
-  return ROLE_PRESETS.filter(preset =>
-    preset.grants(permission, {
-      isSystem: false,
-      isPlugin: false,
-      isWorkflow: false,
-    })
+  const opened = new Set(openedTo);
+  return ROLE_PRESETS.filter(
+    preset =>
+      opened.has(preset.slug) &&
+      preset.grants(permission, {
+        isSystem: false,
+        isPlugin: false,
+        isWorkflow: false,
+      })
   ).map(preset => preset.slug);
 }

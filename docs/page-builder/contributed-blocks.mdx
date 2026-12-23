@@ -128,6 +128,35 @@ props: {
 },
 ```
 
+### Limit a short text
+
+<Callout type="info">
+  `maxLength` and `actionLabel` are **experimental**: their names and shape may
+  change before they are marked stable.
+</Callout>
+
+Give a `text` or `textarea` prop a `maxLength` to hold it to that many characters,
+counted as people see them: an emoji, or an Urdu letter with its marks, is one. On a
+list of texts (an `array` of `text`), the limit holds for each item.
+
+```ts
+props: {
+  label: { type: "text", label: "Label", role: "content", maxLength: 200, actionLabel: true },
+  caption: { type: "textarea", label: "Caption", role: "content", maxLength: 1000 },
+},
+```
+
+The limit is declared once and read everywhere the text arrives. The Content tab's
+field shows how many characters are left from 80% of the limit and says when the text
+is over it. A page's save refuses a text over its limit, naming the block and the
+field, whether the page comes from the editor, the API, an import or a duplicate. The
+text is never cut: whatever was typed stays for the author to shorten. A text a page
+already stored over the limit is kept until that text is changed.
+
+`actionLabel: true` marks a text as the words of a button: once they would wrap on the
+narrowest screen, the field advises "Consider a shorter action label. Put extra details
+beside the button." It's advice only; the page still saves.
+
 A select whose options fit side by side is drawn as a row of buttons, and a longer one
 as a menu. Set `display: "menu"` to keep a select a menu however few its options are,
 for a prop that should look the same on every block whatever options each offers.

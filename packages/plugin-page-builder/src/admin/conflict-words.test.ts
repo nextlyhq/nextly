@@ -292,22 +292,26 @@ describe("naming an entry", () => {
     ).toBe("c9");
   });
 
-  it("names the colour order in words", () => {
+  it("names the order in Design, which every list shares, in words", () => {
+    // A spacing moved on one side, a text style on the other: the order
+    // holds both, so neither is called a color order.
     const order: EntryConflict = {
       key: "order",
       setting: true,
       kind: "changed",
       kept: "mine",
-      base: undefined,
-      mine: ["a"],
-      theirs: ["b"],
+      base: ["space.sm", "space.md"],
+      mine: ["space.md", "space.sm"],
+      theirs: ["space.sm", "space.md", "ts-quote", "ts-lead"],
     };
-    expect(conflictWords("tokens", bySam(order))).toBe(
-      "Sam changed the colour order while you were editing. Your value was kept. Undo puts theirs back."
+    const words = conflictWords("tokens", bySam(order));
+    expect(words).toBe(
+      "Sam changed the order in Design while you were editing. Your value was kept. Undo puts theirs back."
     );
+    expect(words).not.toMatch(/colou?r/i);
   });
 
-  it("names the built-in colours setting in words", () => {
+  it("names the built-in colors setting in words", () => {
     const shown: EntryConflict = {
       key: "builtInColoursShown",
       setting: true,
@@ -318,7 +322,7 @@ describe("naming an entry", () => {
       theirs: true,
     };
     expect(conflictWords("tokens", bySam(shown))).toBe(
-      "Sam changed the built-in colours setting while you were editing. Your value was kept. Undo puts theirs back."
+      "Sam changed the built-in colors setting while you were editing. Your value was kept. Undo puts theirs back."
     );
   });
 
@@ -348,7 +352,7 @@ describe("naming an entry", () => {
       theirs: { h1: { fontSize: "44px" } },
     };
     expect(conflictWords("tokens", bySam(rows))).toBe(
-      "Sam changed Site text while you were editing. Your value was kept. Undo puts theirs back."
+      "Sam changed Default text while you were editing. Your value was kept. Undo puts theirs back."
     );
   });
 });

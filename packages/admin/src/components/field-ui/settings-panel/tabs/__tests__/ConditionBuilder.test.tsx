@@ -220,6 +220,8 @@ describe("ConditionBuilder -- backwards-compat", () => {
     );
     // Should render the condition as if operator = equals.
     // Source field "Status" should be selected.
-    expect(screen.getByText("Status")).toBeInTheDocument();
+    expect(
+      screen.getByRole("combobox", { name: /^Condition field: Status/ })
+    ).toBeInTheDocument();
   });
 });

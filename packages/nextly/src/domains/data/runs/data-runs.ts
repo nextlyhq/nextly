@@ -1,0 +1,315 @@
+/**
+ * Data runs: start one, read them, cancel one, resume one.
+ *
+ * The internal API the run's readers and steerers build on (`nextly jobs`,
+ * the run page, long operations through the doors, `data copy`, bulk jobs).
+ * Kept small on purpose: a run is started from a registered kind and an
+ * input, read by id or listed, cancelled, or resumed. Everything else about a
+ * run is its row, and two things worked out on read (`DataRunView`).
+ *
+ * ## "No runner is set up"
+ *
+ * A run waiting on the site's jobs runner says so when the site's scheduled
+ * work is late or not running, by the one rule every reader of that question
+ * asks (`domains/health/scheduled-work-state`): no pass started in the last
+ * 15 minutes and work due for longer, quiet for a new site's first hour and
+ * under `next dev`. It is worked out whenever runs are read, because on a site
+ * with no runner nothing else ever runs, and nothing is stored: the run stays
+ * `queued` (or `running`, between passes), and once a runner is set up it
+ * goes on by itself and stops saying so.
+ *
+ * @module domains/data/runs/data-runs
+ */
+
+import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
+
+import { NextlyError } from "../../../errors";
+import type { DataRunRunner } from "../../../schemas/data-runs/types";
+import type { ScheduledWorkLevel } from "../../health/health-types";
+import { SCHEDULED_WORK_DOCS } from "../../health/scheduled-work-health";
+import { enqueueInTransaction } from "../../jobs/jobs-repository";
+
+import { DATA_RUN_JOB_SLUG } from "./data-run-job";
+import type { RunHeldEffects } from "./run-held-effects";
+import { runnerStopped } from "./run-hold";
+import type { RunJson, RunKindRegistry } from "./run-kinds";
+import { assertRunMove, CANCEL_AT_ONCE_STATES } from "./run-states";
+import {
+  RunsRepository,
+  type DataRunRow,
+  type RunFence,
+} from "./runs-repository";
+
+/** Why a run waiting on the jobs runner is not moving, and where to read how to fix it. */
+export interface NoRunner {
+  /** The site's scheduled-work level: late (a warning) or not running. */
+  level: Exclude<ScheduledWorkLevel, "none">;
+  /** The page that says how to set a runner up on each host. */
+  docs: string;
+}
+
+/** A run as its readers are given it: its row, and what is worked out on read. */
+export interface DataRunView extends DataRunRow {
+  /** Set while the run waits on a jobs runner that is not running; see above. */
+  noRunner: NoRunner | null;
+  /**
+   * A running run whose runner stopped part-way (`run-hold`): no step is in
+   * flight, and it can be cancelled at once or resumed from where it stopped.
+   */
+  runnerStopped: boolean;
+}
+
+export interface DataRunsDeps {
+  /** The site's database: the runs, and what the scheduled-work rule reads. */
+  adapter: DrizzleAdapter;
+  kinds: RunKindRegistry;
+  heldEffects: RunHeldEffects;
+  now?: () => Date;
+}
+
+/** What starting a run takes. */
+export interface StartDataRun {
+  kind: string;
+  input: RunJson;
+  /** `jobs` (the default) queues it for the jobs runner; `local` is the CLI. */
+  runsIn?: DataRunRunner;
+  startedBy?: string | null;
+  onBehalfOf?: string | null;
+  siteRole?: string | null;
+  planDigest?: string | null;
+  backupId?: string | null;
+  /**
+   * Record it waiting for a person's approval of what it will do: no pass
+   * is queued until `resume` lets it go on, and a cancel ends it at once.
+   */
+  waitForApproval?: boolean;
+}
+
+export class DataRuns {
+  private readonly now: () => Date;
+  private readonly repo: RunsRepository;
+
+  constructor(private readonly deps: DataRunsDeps) {
+    this.now = deps.now ?? (() => new Date());
+    this.repo = new RunsRepository(deps.adapter);
+  }
+
+  /**
+   * Record a new run, queued (or waiting for approval, when asked), at the
+   * position its kind starts from. A queued run
+   * for the jobs runner has its first pass queued in the same transaction,
+   * and is handed to it, so there is never a queued run with no pass coming,
+   * or a pass with no run, and a first pass that never comes (its job
+   * cancelled) lets the hand-over's hold lapse, as any later pass's does.
+   */
+  async start(request: StartDataRun): Promise<DataRunView> {
+    const kind = this.deps.kinds.get(request.kind);
+    if (kind === undefined) {
+      throw NextlyError.invalidInput({
+        message: `No data run kind is registered as "${request.kind}".`,
+      });
+    }
+    const id = crypto.randomUUID();
+    const now = this.now();
+    const begin = await kind.start(request.input, { runId: id, now });
+    const runsIn = request.runsIn ?? "jobs";
+    const waits = request.waitForApproval === true;
+
+    await this.deps.adapter.transaction(async tx => {
+      // A run that waits for approval gets its first pass when it is let go.
+      const pass =
+        runsIn === "jobs" && !waits ? await queuePass(tx, id, now) : null;
+      await this.repo.create(tx, {
+        id,
+        kind: kind.kind,
+        input: request.input,
+        position: begin.position,
+        stage: begin.stage,
+        counts: begin.counts,
+        runsIn,
+        planDigest: request.planDigest ?? null,
+        startedBy: request.startedBy ?? null,
+        onBehalfOf: request.onBehalfOf ?? null,
+        siteRole: request.siteRole ?? null,
+        backupId: request.backupId ?? null,
+        handedTo: pass?.id ?? null,
+        ...(waits ? { state: "waiting_for_approval" as const } : {}),
+        now,
+      });
+    });
+    return this.read(id);
+  }
+
+  /** One run, or `null` when there is no such run. */
+  async get(id: string): Promise<DataRunView | null> {
+    const run = await this.repo.get(id);
+    return run === null ? null : (await this.views([run]))[0];
+  }
+
+  /** Runs, newest first; see `RunsRepository.list` for the filters and the cursor. */
+  async list(
+    input: Parameters<RunsRepository["list"]>[0]
+  ): Promise<DataRunView[]> {
+    return this.views(await this.repo.list(input));
+  }
+
+  /**
+   * A run's kind, or `null` when there is no such run. Reads that one column
+   * and works nothing out, for a caller that only asks who may read the run.
+   */
+  kindOf(id: string): Promise<string | null> {
+    return this.repo.kindOf(id);
+  }
+
+  /**
+   * Cancel a run. One with no step in flight stops now: one waiting (queued,
+   * paused, waiting for approval), or a running one whose runner stopped. A
+   * running one is otherwise asked, and its runner stops it at the end of
+   * the current step, keeping what was done.
+   */
+  async cancel(id: string): Promise<DataRunView> {
+    const run = await this.row(id);
+    assertRunMove(run.state, "cancelled");
+    const now = this.now();
+    await this.repo.requestCancel(id, now);
+    if (CANCEL_AT_ONCE_STATES.includes(run.state) || runnerStopped(run, now)) {
+      // Fenced on the run as read: if a runner took it up or saved a step
+      // in the meantime, this matches nothing and releases nothing, and that
+      // runner sees the request at the end of its step instead.
+      await this.repo.markCancelled(asRead(run), now, tx =>
+        this.deps.heldEffects.endEarly(id, tx)
+      );
+    }
+    return this.read(id);
+  }
+
+  /**
+   * Resume a paused or failed run from its stored position, let one that
+   * waited for approval go on, or take up again one whose runner stopped: a
+   * running run, or a queued one handed to a pass that never came. A run for
+   * the jobs runner gets its next pass queued with it; a local run is taken
+   * up again by the CLI.
+   */
+  async resume(id: string): Promise<DataRunView> {
+    const run = await this.row(id);
+    const now = this.now();
+    const stopped = runnerStopped(run, now);
+    // A precondition, before any write: a run its runner still holds is
+    // being run, and a second runner would take the same steps.
+    if (run.state === "running" && !stopped) {
+      throw NextlyError.conflict({
+        reason: "state",
+        message:
+          "The data run is still running. It can be resumed once its runner has stopped.",
+        logContext: { runId: id, heldUntil: run.heldUntil },
+      });
+    }
+    // A queued run handed to a pass that never came is queued again with a
+    // new pass; any other run moves only as the state table allows.
+    if (!stopped) assertRunMove(run.state, "queued");
+    await this.deps.adapter.transaction(async tx => {
+      const pass = run.runsIn === "jobs" ? await queuePass(tx, id, now) : null;
+      // Thrown inside, so the pass queued above rolls back with it.
+      if (!(await this.repo.requeue(tx, asRead(run), pass?.id ?? null, now))) {
+        throw NextlyError.conflict({
+          reason: "state",
+          message:
+            "The data run changed while it was being resumed. Read it again.",
+          logContext: { runId: id },
+        });
+      }
+    });
+    return this.read(id);
+  }
+
+  /**
+   * Runs as their readers are given them. The scheduled-work rule is read
+   * once, and only when a run waits on the jobs runner.
+   */
+  private async views(runs: DataRunRow[]): Promise<DataRunView[]> {
+    const now = this.now();
+    const level = runs.some(waitsOnJobsRunner)
+      ? await scheduledWorkLevel(this.deps.adapter, now)
+      : "none";
+    return runs.map(run => ({
+      ...run,
+      noRunner:
+        level !== "none" && waitsOnJobsRunner(run)
+          ? { level, docs: SCHEDULED_WORK_DOCS }
+          : null,
+      runnerStopped: runnerStopped(run, now),
+    }));
+  }
+
+  private async read(id: string): Promise<DataRunView> {
+    return (await this.views([await this.row(id)]))[0];
+  }
+
+  private async row(id: string): Promise<DataRunRow> {
+    const run = await this.repo.get(id);
+    if (run === null) {
+      throw NextlyError.notFound({ logContext: { runId: id } });
+    }
+    return run;
+  }
+}
+
+/**
+ * Whether a run is waiting on the site's jobs runner for its next step:
+ * queued, or running between passes. A run in the CLI's own process waits
+ * on no runner.
+ */
+function waitsOnJobsRunner(run: DataRunRow): boolean {
+  return (
+    run.runsIn === "jobs" && (run.state === "queued" || run.state === "running")
+  );
+}
+
+/**
+ * The site's scheduled-work level now. Loaded when asked, as the rule brings
+ * the jobs and releases repositories with it. A read that fails is thrown:
+ * no answer is not "a runner is set up".
+ */
+async function scheduledWorkLevel(
+  adapter: DrizzleAdapter,
+  now: Date
+): Promise<ScheduledWorkLevel> {
+  const { readScheduledWorkState } = await import(
+    "../../health/read-scheduled-work-state"
+  );
+  return (await readScheduledWorkState(adapter, { now })).level;
+}
+
+/**
+ * The fence a cancel or a resume writes on: the run as it was read, at its
+ * step, in its state, and held by the runner (or handed to the pass) that
+ * held it then.
+ */
+function asRead(run: DataRunRow): RunFence {
+  return {
+    id: run.id,
+    step: run.step,
+    states: [run.state],
+    holder: run.runnerId,
+  };
+}
+
+/**
+ * Queue a pass of the jobs runner for a run, in the caller's transaction,
+ * and give back its job's id: the pass the run is handed to.
+ */
+async function queuePass(
+  tx: Parameters<typeof enqueueInTransaction>[0],
+  runId: string,
+  now: Date
+): Promise<{ id: string }> {
+  return enqueueInTransaction(tx, {
+    slug: DATA_RUN_JOB_SLUG,
+    input: { runId },
+    runAt: null,
+    // The pass acts as nobody: what a run may do was decided when it was
+    // started and planned, and the run's own record says who started it.
+    runAsUserId: null,
+    now,
+  });
+}

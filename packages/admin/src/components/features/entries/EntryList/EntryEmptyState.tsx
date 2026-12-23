@@ -12,6 +12,7 @@ import { Button } from "@nextlyhq/ui";
 import type { JSX } from "react";
 
 import { FileText, Plus } from "@admin/components/icons";
+import { labelInSentence } from "@admin/lib/collection-label";
 
 // ============================================================================
 // Types
@@ -78,7 +79,7 @@ export function EntryEmptyState({
           </p>
           <Button onClick={onCreateClick}>
             <Plus className="h-4 w-4" />
-            Create {singularName}
+            Create {labelInSentence(singularName)}
           </Button>
         </>
       )}

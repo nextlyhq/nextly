@@ -6,18 +6,46 @@ import { Plus, Trash2, TriangleAlert } from "lucide-react";
 import * as React from "react";
 
 import {
+  CONTAINER_WIDTH_WORDS,
+  SCREEN_SIZE_WORDS,
+  screenSizeLimits,
+} from "../glossary";
+import {
   BASE_BREAKPOINT,
   BREAKPOINT_AXES,
+  shownLimitFor,
   storedLimitFor,
   validateBreakpoints,
   type BreakpointAxis,
   type BreakpointDef,
   type BreakpointIssue,
   type BreakpointSet,
-} from "../breakpoints";
+} from "../styles/breakpoints";
 
-/** What the container axis is called, where a site uses it. */
-const CONTAINER_TITLE = "Container widths";
+import { deviceName, deviceOptions } from "./breakpoint-switcher";
+
+/** What each list's rows are called, and how one is added. */
+const AXIS_WORDS: Record<
+  BreakpointAxis,
+  { one: string; add: string; namePlaceholder: string }
+> = {
+  viewport: {
+    one: SCREEN_SIZE_WORDS.screenSize.toLowerCase(),
+    add: SCREEN_SIZE_WORDS.add,
+    namePlaceholder: SCREEN_SIZE_WORDS.tablet,
+  },
+  container: {
+    one: CONTAINER_WIDTH_WORDS.containerWidth.toLowerCase(),
+    add: CONTAINER_WIDTH_WORDS.add,
+    namePlaceholder: CONTAINER_WIDTH_WORDS.namePlaceholder,
+  },
+};
+
+/** The one limit the editor states, for both lists. */
+const LIMITS = screenSizeLimits(
+  shownLimitFor("viewport"),
+  shownLimitFor("container")
+);
 
 /** A new breakpoint's id, made from its name: styles are filed under it. */
 function idFromName(name: string): string {
@@ -34,28 +62,6 @@ function uniqueId(base: string, taken: ReadonlySet<string>): string {
   let n = 2;
   while (taken.has(`${base}-${n}`)) n += 1;
   return `${base}-${n}`;
-}
-
-/**
- * Where a breakpoint applies, in the device buttons' words: from just above
- * the next narrower breakpoint up to its own width.
- */
-function rangeOf(rows: readonly DraftRow[], row: DraftRow): string {
-  const width = Number(row.width);
-  if (row.width.trim() === "" || !Number.isFinite(width) || width <= 0) {
-    return "";
-  }
-  const narrower = rows
-    .map(other => Number(other.width))
-    .filter(other => Number.isFinite(other) && other > 0 && other < width);
-  if (narrower.length === 0) return `up to ${width}px`;
-  const below = Math.max(...narrower);
-  // A whole pixel more is where the range starts only between whole widths:
-  // a fractional width hands over just above itself, so "481.5" after 480.5
-  // would leave out a real stretch the wider breakpoint already covers.
-  return Number.isInteger(below) && Number.isInteger(width)
-    ? `${below + 1}–${width}px`
-    : `above ${below}px, up to ${width}px`;
 }
 
 /**
@@ -190,6 +196,27 @@ function toSet(draft: Record<BreakpointAxis, DraftRow[]>): BreakpointSet {
   };
 }
 
+/**
+ * Whether a row was added here and nothing has been typed into it yet.
+ *
+ * Such a row is not part of the set: it shows no error and is not saved,
+ * so pressing "Add" never puts an error on screen before the author has
+ * typed, and an "Add" pressed by mistake costs nothing.
+ */
+function untouched(row: DraftRow): boolean {
+  return row.isNew && row.label.trim() === "" && row.width.trim() === "";
+}
+
+/** The rows that make up the set: every row but the untouched new ones. */
+function keptRows(
+  draft: Record<BreakpointAxis, DraftRow[]>
+): Record<BreakpointAxis, DraftRow[]> {
+  return {
+    viewport: draft.viewport.filter(row => !untouched(row)),
+    container: draft.container.filter(row => !untouched(row)),
+  };
+}
+
 /** The issues for one row, keyed by the field they belong to. */
 function issuesForRow(
   issues: BreakpointIssue[],
@@ -263,10 +290,22 @@ export function BreakpointEditor({
   };
   const [refusal, setRefusal] = React.useState<string | undefined>(undefined);
 
-  const issues = React.useMemo(
-    () => validateBreakpoints(toSet(draft)),
-    [draft]
-  );
+  // What a save would store, and what is wrong with it: the rows typed
+  // into, by their place among those rows.
+  const kept = React.useMemo(() => keptRows(draft), [draft]);
+  const issues = React.useMemo(() => validateBreakpoints(toSet(kept)), [kept]);
+  // Desktop's range as the set being edited would give it, in the device
+  // buttons' own words: from every width typed, a row not named yet included
+  // (each row stands in under its own key, as id and name, which no two rows
+  // share).
+  const base = deviceOptions({
+    viewport: kept.viewport.map(row => ({
+      ...toDef(row),
+      id: row.key,
+      label: row.key,
+    })),
+    container: [],
+  })[0];
 
   /*
    * Every edit is refused while a save is in flight, and the fields say so.
@@ -356,7 +395,7 @@ export function BreakpointEditor({
   const save = (): void => {
     if (issues.length > 0 || saving || blocked !== undefined) return;
     setRefusal(undefined);
-    const outcome = onSave(toSet(draft));
+    const outcome = onSave(toSet(kept));
     /*
      * A THENABLE, not an `instanceof Promise`.
      *
@@ -395,7 +434,7 @@ export function BreakpointEditor({
         setRefusal(
           reason instanceof Error
             ? reason.message
-            : "These breakpoints could not be saved."
+            : "These changes could not be saved."
         );
       })
       .finally(() => {
@@ -425,26 +464,36 @@ export function BreakpointEditor({
         ).map(axis => {
           const rows = draft[axis];
           const left = storedLimitFor(axis) - rows.length;
+          const words = AXIS_WORDS[axis];
           return (
             <section key={axis} className="space-y-2">
               {axis === "container" ? (
-                <h4 className="text-sm font-medium">{CONTAINER_TITLE}</h4>
+                <h4 className="text-sm font-medium">
+                  {CONTAINER_WIDTH_WORDS.containerWidths}
+                </h4>
               ) : null}
               <div className="divide-y divide-border rounded-md border border-border">
-                {axis === "viewport" ? (
-                  <div className="flex items-center gap-2 px-3 py-2 text-sm">
-                    <span className="font-medium">Desktop</span>
+                {axis === "viewport" && base !== undefined ? (
+                  // Desktop as the device buttons and the list name it,
+                  // its range following the widths being typed.
+                  <div className="px-3 py-2 text-sm" data-base-row="">
+                    <span className="font-medium">{base.label}</span>
                     <span className="text-muted-foreground">
-                      the base, always applies
+                      {deviceName(base).slice(base.label.length)}
                     </span>
                   </div>
                 ) : null}
-                {rows.map((row, index) => {
-                  const rowIssues = issuesForRow(issues, axis, index);
+                {rows.map(row => {
+                  // An untouched new row is not in the set, so it has none.
+                  const rowIssues = issuesForRow(
+                    issues,
+                    axis,
+                    kept[axis].indexOf(row)
+                  );
                   return (
                     <div
                       key={row.key}
-                      className="grid grid-cols-[1fr_8rem_7rem_auto] items-start gap-2 px-3 py-2"
+                      className="grid grid-cols-[1fr_auto_8rem_auto] items-start gap-2 px-3 py-2"
                     >
                       <Field
                         id={`${fieldId}-${row.key}-label`}
@@ -452,17 +501,23 @@ export function BreakpointEditor({
                         label="Name"
                         hideLabel
                         value={row.label}
-                        placeholder="Tablet"
+                        placeholder={words.namePlaceholder}
                         // The id is the name's, and shown nowhere: a clash is
                         // said about the name, in plain words.
                         error={rowIssues.label ?? rowIssues.id}
                         onChange={label => renameRow(axis, row.key, label)}
                       />
+                      {/* Shown, so the row reads as the size is described
+                          everywhere: "Tablet · up to 1024px". */}
+                      <Label
+                        htmlFor={`${fieldId}-${row.key}-width`}
+                        className="pt-2 text-sm font-normal text-muted-foreground"
+                      >
+                        {SCREEN_SIZE_WORDS.upTo}
+                      </Label>
                       <Field
                         id={`${fieldId}-${row.key}-width`}
                         readOnly={saving}
-                        label="Up to"
-                        hideLabel
                         value={row.width}
                         placeholder={axis === "container" ? "any" : "991"}
                         inputMode="numeric"
@@ -470,14 +525,11 @@ export function BreakpointEditor({
                         error={rowIssues.maxWidth}
                         onChange={width => updateRow(axis, row.key, { width })}
                       />
-                      <span className="pt-2 text-sm text-muted-foreground tabular-nums">
-                        {rangeOf(rows, row)}
-                      </span>
                       <Button
                         type="button"
                         variant="ghost"
                         size="icon"
-                        aria-label={`Remove ${row.label.trim() || "breakpoint"}`}
+                        aria-label={`Remove ${row.label.trim() || words.one}`}
                         disabled={saving}
                         onClick={() => removeRow(axis, row.key)}
                       >
@@ -487,40 +539,28 @@ export function BreakpointEditor({
                   );
                 })}
               </div>
-              <div className="flex items-center gap-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={left <= 0 || saving}
-                  onClick={() => addRow(axis)}
-                >
-                  <Plus className="size-4" />
-                  Add breakpoint
-                </Button>
-                <span className="text-xs text-muted-foreground">
-                  {left <= 0
-                    ? "That is as many as a site can have."
-                    : `You can add up to ${left} more.`}
-                </span>
-              </div>
+              <AddRow
+                words={words.add}
+                full={left <= 0}
+                disabled={saving}
+                onAdd={() => addRow(axis)}
+              />
             </section>
           );
         })}
         {draft.container.length === 0 ? (
           // The first container width has to start somewhere: a site that has
           // none sees this in place of the section.
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
+          <AddRow
+            words={CONTAINER_WIDTH_WORDS.add}
+            full={false}
             disabled={saving}
-            onClick={() => addRow("container")}
-          >
-            <Plus className="size-4" />
-            Add a container width
-          </Button>
+            onAdd={() => addRow("container")}
+          />
         ) : null}
+        {/* One limit, said once for both lists, never a count left that
+            differs between them. */}
+        <p className="text-xs text-muted-foreground">{LIMITS}</p>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p
@@ -565,7 +605,7 @@ export function BreakpointEditor({
             disabled={issues.length > 0 || saving || blocked !== undefined}
             onClick={save}
           >
-            {saving ? "Saving…" : "Save breakpoints"}
+            {saving ? "Saving…" : SCREEN_SIZE_WORDS.save}
           </Button>
         </div>
       </div>
@@ -573,7 +613,42 @@ export function BreakpointEditor({
   );
 }
 
-/** One labelled field with its error, associated for assistive technology. */
+/**
+ * "Add screen size" or "Add container width". At the limit it is disabled
+ * and its tooltip gives the limit the editor states.
+ */
+function AddRow({
+  words,
+  full,
+  disabled,
+  onAdd,
+}: {
+  words: string;
+  full: boolean;
+  disabled: boolean;
+  onAdd: () => void;
+}): React.JSX.Element {
+  return (
+    <div>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={full || disabled}
+        title={full ? LIMITS : undefined}
+        onClick={onAdd}
+      >
+        <Plus className="size-4" />
+        {words}
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * One field with its error, associated for assistive technology, labelled
+ * here or, without `label`, by a label drawn beside it.
+ */
 function Field({
   id,
   label,
@@ -589,7 +664,7 @@ function Field({
   onChange,
 }: {
   id: string;
-  label: string;
+  label?: string;
   hideLabel?: boolean;
   value: string;
   placeholder?: string;
@@ -605,9 +680,11 @@ function Field({
   const hintId = `${id}-hint`;
   return (
     <div className="space-y-1">
-      <Label htmlFor={id} className={cn("text-xs", hideLabel && "sr-only")}>
-        {label}
-      </Label>
+      {label === undefined ? null : (
+        <Label htmlFor={id} className={cn("text-xs", hideLabel && "sr-only")}>
+          {label}
+        </Label>
+      )}
       <div className="relative">
         <Input
           id={id}

@@ -11,8 +11,10 @@
 
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import type { RequestActor } from "../../auth/request-actor";
+import type { UpdateDryRun } from "../../domains/collections/services/update-dry-run";
 import { maskingServiceLogger } from "../../observability/mask-emails";
 import type { HookExemptRead } from "../../services/collections/trust-grant";
+import { debugSwitchOn } from "../lib/debug-switch";
 
 /**
  * Type alias for Drizzle database instance.
@@ -61,6 +63,20 @@ export interface RequestContext {
   locale?: string;
   /** Fallback locale (or `false` to disable fallback) for localized reads. */
   fallbackLocale?: string | false;
+  /**
+   * Whole-document fallback for a read of one entry by id: where the entry is
+   * not published in `locale`, it answers in the first language of the
+   * fallback chain it is published in, and says which in `_locale`. Read only
+   * by `findEntryById`.
+   */
+  wholeDocumentFallback?: boolean;
+  /**
+   * @experimental Make the update and roll it back: it answers the entry the
+   * update would store, and stores nothing. Read only by `updateEntry`; every
+   * other method refuses it, since it would otherwise make the write it was
+   * asked only to try. See `update-dry-run`.
+   */
+  dryRun?: UpdateDryRun;
   /** Unique request identifier for tracing/logging */
   requestId?: string;
   /**
@@ -339,7 +355,7 @@ function consoleLevel(
       : console[level](`[${label}] ${msg}`, meta);
 }
 
-export const consoleLogger: Logger = maskingServiceLogger({
+const maskedConsoleLogger: Logger = maskingServiceLogger({
   // Wrapped so that outside development and test every email address in a
   // message or its fields is masked before it reaches the console: this is
   // the logger every service falls back to.
@@ -348,6 +364,22 @@ export const consoleLogger: Logger = maskingServiceLogger({
   warn: consoleLevel("warn", "WARN"),
   error: consoleLevel("error", "ERROR"),
 });
+
+/**
+ * The fallback logger. Its debug lines are written only while the debug
+ * switch is on (`DEBUG=1`): services log at that level on every read, and a
+ * production build or a command run printed thousands of them. The switch is
+ * checked before the masking wrapper, so a line not written costs no walk of
+ * its fields.
+ */
+export const consoleLogger: Logger = {
+  debug: (message, meta) => {
+    if (debugSwitchOn()) maskedConsoleLogger.debug(message, meta);
+  },
+  info: (message, meta) => maskedConsoleLogger.info(message, meta),
+  warn: (message, meta) => maskedConsoleLogger.warn(message, meta),
+  error: (message, meta) => maskedConsoleLogger.error(message, meta),
+};
 
 // Access control types (shared across collections, singles, auth)
 export * from "./access";

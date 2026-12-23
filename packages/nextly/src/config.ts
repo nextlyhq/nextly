@@ -23,6 +23,7 @@ export {
   type HttpMethod,
   type HookHandler,
 } from "./collections/config/define-collection";
+export type { CollectionFilesConfig } from "./collections/config/collection-files";
 export type {
   PreviewViewport,
   PreviewViewportsDeclaration,
@@ -51,7 +52,7 @@ export {
   type SinglePreviewConfig,
 } from "./singles/config/define-single";
 
-// Editorial workflows (@experimental): a workflow defined in code, attached
+// Editorial workflows: a workflow defined in code, attached
 // to collections and Singles with their `workflow` option. Only modules that
 // reach no Node built-in are exported here, so a collection file can import
 // them beside `defineCollection`; the definition hash is computed at boot.
@@ -212,7 +213,22 @@ export {
   isPluginCategory,
   type PluginCategory,
 } from "./plugins/plugin-categories";
-export { pluginAdminSlug, pluginPageAddress } from "./plugins/plugin-slug";
+export {
+  pluginAdminSlug,
+  pluginPageAddress,
+  pluginSettingsPageAddress,
+} from "./plugins/plugin-slug";
+// The Settings addresses core's own pages use, which a plugin's settings
+// group may not take: start-up refuses one, and the admin routes none.
+export { CORE_SETTINGS_SEGMENTS } from "./plugins/settings-segments";
+// The eight tints a plugin's tile can take, from the module the declaration's
+// format and the plugin's admin config read: import-free, so the admin draws
+// exactly the palette a declaration may name. @experimental.
+export {
+  PLUGIN_TILE_TINTS,
+  isPluginTileTint,
+  type PluginTileTint,
+} from "./plugins/declaration/tints";
 // The plugin pages' startup reads the admin layout writes into the prebuilt
 // page, and the one rule and bound of the startup request they keep to: the
 // layout, the admin's startup request and the route answering it read the
@@ -330,11 +346,19 @@ export type {
   // The document-action overrides a plugin publishes, which the admin draws.
   OverridableDocumentAction,
   PluginDocumentActionOverride,
+  // An entry's hold on a built-in action, as a plugin's route answers it.
+  PluginActionHold,
+  PluginActionHoldsAnswer,
 } from "./plugins/admin-contributions";
 // And the list those actions are, a value: the admin holds every one of them
 // while it cannot yet tell whether a plugin overrides it. The module imports
-// types only, so this adds the list and nothing behind it.
-export { OVERRIDABLE_DOCUMENT_ACTIONS } from "./plugins/admin-contributions";
+// types only, so this adds the list and nothing behind it. With it, the query
+// parameter an action holds read names its ids in, one spelling for the
+// admin that asks and the plugin that answers.
+export {
+  ACTION_HOLDS_IDS_PARAM,
+  OVERRIDABLE_DOCUMENT_ACTIONS,
+} from "./plugins/admin-contributions";
 //
 // Taken from the leaf modules rather than from `domains/widgets/index.ts`: that
 // barrel also carries `executeWidgetQuery`, and through it the Direct API, which
@@ -377,8 +401,10 @@ export {
   drawnSetup,
   isSkippableKind,
   setupAllSet,
+  stepCounted,
   stepFinished,
   talliedSetup,
+  type EmailSetupStep,
   type SampleRoute,
   type SampleRun,
   type SampleSetupStep,
@@ -389,6 +415,8 @@ export {
   type SetupStepKind,
   type SetupStepStatus,
   type SkippableSetupStepKind,
+  type StorageSetupStep,
+  type StyleSetupStep,
 } from "./domains/widgets/setup-steps";
 export type {
   SourcelessWidgetQuery,
@@ -449,6 +477,11 @@ export {
   entryTitleField,
   readableTitleText,
 } from "./domains/collections/entry-title";
+// Which of a Single's `title` and `slug` are its author's own fields rather
+// than the ones Nextly keeps beside every Single, read from its definition as
+// the admin's editor and the save path read it, so a plugin naming a Single's
+// page tells the two apart by the same rule rather than a second one.
+export { ownIdentityFieldNames } from "./collections/config/declared-config";
 // A VALUE, and the only one in this block. The admin batches a dashboard's
 // widgets into requests `POST /api/dashboard/query` will accept, so it needs the
 // number that endpoint refuses above -- and a second copy of it on the client

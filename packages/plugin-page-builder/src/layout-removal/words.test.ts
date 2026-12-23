@@ -1,116 +1,61 @@
 /**
- * The sentence a removal stopped by pages is told: the pages the remover may
- * read by title, the rest counted, and "at least" when the scan stopped short.
+ * What the sets' guards say: a set is removed by the carry-over to each
+ * page's own header and footer, never by a person, and a page write meeting
+ * the fence is told why.
  *
  * @module layout-removal/words.test
  */
 import { describe, expect, it } from "vitest";
 
 import {
+  defaultLayoutRefusal,
   LAYOUT_EDIT_DURING_REMOVAL,
   pageLayoutRefusal,
-  pagesUseItRefusal,
-  pickerRemovalNote,
   REMOVE_LAYOUT_REFUSAL,
-  stillUsedAfterDelete,
 } from "./words";
 
-describe("the refusal when pages use the Layout", () => {
-  it("names the readable pages and counts the rest", () => {
-    expect(
-      pagesUseItRefusal({
-        titles: ["Home", "About"],
-        unreadable: 1,
-        complete: true,
-      })
-    ).toBe(
-      '3 pages use this header & footer set: "Home", "About" and 1 you can\'t view. Choose another header & footer set for them first.'
+describe("the refusal of the site default", () => {
+  it("says one sentence for a delete, and its twin for an unpublish", () => {
+    // Neither names "Make site default", which is gone with the set screens.
+    expect(defaultLayoutRefusal("delete")).toBe(
+      "This is the site default header & footer, so it can't be deleted. It is removed once every page has its own header and footer."
     );
-  });
-
-  it("reads as one page when there is one", () => {
-    expect(
-      pagesUseItRefusal({ titles: ["Home"], unreadable: 0, complete: true })
-    ).toBe(
-      '1 page uses this header & footer set: "Home". Choose another header & footer set for it first.'
+    expect(defaultLayoutRefusal("unpublish")).toBe(
+      "This is the site default header & footer, so it can't be unpublished. It is removed once every page has its own header and footer."
     );
-  });
-
-  it("says 'at least' when the scan did not reach every page", () => {
-    // The count found so far is a floor, not the total: pages past the budget
-    // were never read.
-    expect(
-      pagesUseItRefusal({ titles: ["Home"], unreadable: 1, complete: false })
-    ).toContain("At least 2 pages use this header & footer set");
-  });
-
-  it("refuses an unfinished scan that found nothing, rather than reading it as none", () => {
-    const told = pagesUseItRefusal({
-      titles: [],
-      unreadable: 0,
-      complete: false,
-    });
-    expect(told).toContain("Not every page could be checked");
-    expect(told).toContain("can't be removed yet");
   });
 });
 
 describe("what a write meeting the fence is told", () => {
   it("tells a Layout edit during a removal to try again shortly", () => {
     expect(LAYOUT_EDIT_DURING_REMOVAL).toBe(
-      "This header & footer set is being removed. Try again in a moment."
+      "This header & footer is being removed. Try again in a moment."
     );
   });
 
   it("tells a page choosing a Layout being removed to choose another", () => {
     expect(pageLayoutRefusal("removing")).toBe(
-      "This header & footer set is being removed, so pages can't choose it. Choose another header & footer set."
+      "This header & footer is being removed, so pages can't choose it. Choose another header & footer."
     );
   });
 
   it("tells a page choosing a Layout Remove Layout unpublished when it can again", () => {
     expect(pageLayoutRefusal("unpublished")).toBe(
-      "This header & footer set was unpublished with Remove header & footer set, so pages can't choose it until it is published again. Choose another header & footer set."
+      "This header & footer was unpublished with Remove header & footer, so pages can't choose it until it is published again. Choose another header & footer."
     );
   });
 
   it("tells a page choosing a deleted Layout to choose another", () => {
     expect(pageLayoutRefusal("deleted")).toBe(
-      "This header & footer set was deleted, so pages can't choose it. Choose another header & footer set."
+      "This header & footer was deleted, so pages can't choose it. Choose another header & footer."
     );
   });
 });
 
-describe("a Layout's own delete or unpublish", () => {
-  it("names the action and where it is, in words the API can carry too", () => {
+describe("a set's own delete or unpublish", () => {
+  it("says who removes a set, naming no screen that is gone", () => {
     expect(REMOVE_LAYOUT_REFUSAL).toBe(
-      "Use Remove header & footer set… on the set's screen to take it down safely."
-    );
-  });
-});
-
-describe("the picker's note on a Layout behind the fence", () => {
-  it("is short, beside the Layout's own name", () => {
-    expect(pickerRemovalNote("removing")).toBe("Being removed");
-    expect(pickerRemovalNote("unpublished")).toBe(
-      "Unpublished. Publish it again to choose it."
-    );
-    expect(pickerRemovalNote("deleted")).toBe("Deleted");
-  });
-});
-
-describe("a delete that a page published meanwhile still names", () => {
-  it("names the page and says what it shows", () => {
-    expect(stillUsedAfterDelete({ titles: ["Home"], unreadable: 0 })).toBe(
-      "Home still uses this header & footer set. It shows the site default until it is published with another header & footer set."
-    );
-  });
-
-  it("speaks of several pages, and counts those the author can't view", () => {
-    expect(
-      stillUsedAfterDelete({ titles: ["Home", "About"], unreadable: 1 })
-    ).toBe(
-      "Home, About and 1 page you can't view still use this header & footer set. They show the site default until they are published with another header & footer set."
+      "A header & footer is removed once every page has its own header and footer, never on its own."
     );
   });
 });

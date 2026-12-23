@@ -37,6 +37,18 @@ function makeAdapter(
       delete: vi.fn().mockReturnValue({
         where: vi.fn().mockResolvedValue({ rowCount: 3 }),
       }),
+      // The translation transition record is looked up and not found: there is none to forget.
+      select: vi.fn().mockReturnValue({
+        from: vi.fn().mockReturnValue({
+          where: vi.fn().mockReturnValue({
+            limit: vi.fn().mockReturnValue(
+              Object.assign(Promise.resolve([]), {
+                for: vi.fn().mockResolvedValue([]),
+              })
+            ),
+          }),
+        }),
+      }),
     }),
   };
 }
@@ -92,10 +104,14 @@ describe("teardownEntityI18n dialect SQL", () => {
   });
 
   it("reports the purged archive row count when the archive exists", async () => {
-    // Every table but the provenance record, whose purge has a test of its own on each dialect.
+    // Every table but the provenance record and the source text kept beside it, whose purges have
+    // tests of their own on each dialect, and the suggestions, counted below.
     const adapter = makeAdapter(
       "postgresql",
-      name => name !== "nextly_translation_provenance"
+      name =>
+        name !== "nextly_translation_provenance" &&
+        name !== "nextly_translation_sources" &&
+        name !== "nextly_translation_suggestions"
     );
 
     const result = await teardownEntityI18n({
@@ -109,7 +125,24 @@ describe("teardownEntityI18n dialect SQL", () => {
       companionDropped: true,
       archiveRowsPurged: 3,
       provenanceRowsPurged: 0,
+      sourceRowsPurged: 0,
+      suggestionRowsPurged: 0,
+      transitionRecordsPurged: 0,
     });
+  });
+
+  it("reports the suggestions purged with a translated entity, and none for a field group", async () => {
+    const only = (name: string) => name === "nextly_translation_suggestions";
+    const torn = async (kind: "single" | "fieldGroup") =>
+      teardownEntityI18n({
+        adapter: makeAdapter("postgresql", only),
+        slug: "home",
+        kind,
+        tableName: "home",
+      });
+
+    expect((await torn("single")).suggestionRowsPurged).toBe(3);
+    expect((await torn("fieldGroup")).suggestionRowsPurged).toBe(0);
   });
 
   it("drops the companion but leaves the archive alone when the slug is unknown", async () => {
@@ -128,6 +161,8 @@ describe("teardownEntityI18n dialect SQL", () => {
       companionDropped: true,
       archiveRowsPurged: 0,
       provenanceRowsPurged: 0,
+      sourceRowsPurged: 0,
+      suggestionRowsPurged: 0,
     });
     expect(adapter.getDrizzle).not.toHaveBeenCalled();
     expect(adapter.executeQuery).toHaveBeenCalledWith(

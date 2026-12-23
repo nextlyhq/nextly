@@ -4,7 +4,7 @@
  * the example file keeps a placeholder, and no user name, password or query
  * parameter from it is printed or passed to any command the scaffold runs.
  */
-import { mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
+import { mkdir, readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,7 +19,8 @@ import {
 
 import { createNextly } from "../create-nextly";
 
-import { ui } from "./clack-recorder";
+import { KEYS, ui } from "./clack-recorder";
+import { REVIEW, drive, freshTerminal } from "./questions-harness";
 import {
   type FakeRun,
   HERMETIC,
@@ -28,6 +29,7 @@ import {
   captureConsole,
   installFakeManagers,
   makeWorkdir,
+  removeWorkdir,
   printed,
   runCli,
 } from "./scaffold-harness";
@@ -38,6 +40,23 @@ vi.mock("@clack/prompts", async () =>
 vi.mock("@nextlyhq/telemetry", async () =>
   (await import("./clack-recorder")).telemetry()
 );
+// These runs are about other things than the connection: the server they
+// name is not there, so the test before writing answers "connected". What it
+// does with a real or an unreachable server is connection-test*.test.ts's.
+// The guided setup draws on a terminal of the test's own.
+vi.mock("../prompts/guided-terminal", async () =>
+  (await import("./questions-harness")).guidedTerminalModule()
+);
+vi.mock("../connection-test/test-connection", async importOriginal => ({
+  ...(await importOriginal<
+    typeof import("../connection-test/test-connection")
+  >()),
+  testConnection: async () => ({
+    ok: true,
+    server: "PostgreSQL 17.2",
+    database: "app",
+  }),
+}));
 
 const USER = "scaffold_user";
 const PASSWORD = "S3cr3t-Pa55";
@@ -57,11 +76,14 @@ beforeEach(async () => {
   await mkdir(work);
   fakes = await installFakeManagers(dir);
   vi.stubEnv("npm_config_user_agent", USER_AGENTS.pnpm);
+  // A DATABASE_URL on the machine running the tests would answer for a
+  // missing --database-url.
+  vi.stubEnv("DATABASE_URL", "");
 });
 afterEach(async () => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
-  await rm(dir, { recursive: true, force: true });
+  await removeWorkdir(dir);
 });
 
 const allOutput = () => [...ui.out, ...printed].join("\n");
@@ -260,18 +282,43 @@ describe("the connection string is kept secret", () => {
     expect(allOutput()).toContain("read nothing from standard input");
   });
 
-  it("asked at a terminal, the connection string prompt is masked", async () => {
-    ui.answers.password = URL_WITH_SECRETS;
+  it("asked at a terminal, the connection string is masked as it is typed", async () => {
+    const term = freshTerminal();
+    // Everything drawn on the terminal, every frame, not only what stays.
+    const drawn: string[] = [];
+    const write = term.output.write.bind(term.output);
+    term.output.write = ((chunk: unknown, ...rest: never[]) => {
+      drawn.push(String(chunk));
+      return write(chunk as string, ...rest);
+    }) as typeof term.output.write;
+    const driver = drive([
+      { on: "◆ Where will the site run?", keys: [KEYS.enter] },
+      {
+        on: "◆ PostgreSQL connection string",
+        keys: [
+          ...Array.from({ length: 60 }, () => KEYS.backspace),
+          ...URL_WITH_SECRETS,
+          KEYS.enter,
+        ],
+      },
+      { on: "◆ Features", keys: [KEYS.tab] },
+      { on: REVIEW, keys: [KEYS.enter] },
+    ]);
 
     const code = await runCli(
       ["my-app", "-t", "blank", "-d", "postgresql", ...HERMETIC],
       { cwd: work, tty: true }
     );
+    await driver.done;
 
     expect(code).toBe(0);
-    expect(ui.asked).toEqual([
-      expect.stringMatching(/^password: .*PostgreSQL connection string/),
-    ]);
+    expect(ui.asked).toEqual([]);
+    for (const secret of SECRETS) {
+      expect(drawn.join("")).not.toContain(secret);
+    }
+    expect(term.screen()).toContain(
+      "◇ PostgreSQL connection string · postgresql://•••••••••••••:•••••••••••@db.example.com:5432/app?••••••••••••••••••••••••"
+    );
     await expectKeptSecret(path.join(work, "my-app"));
   });
 });

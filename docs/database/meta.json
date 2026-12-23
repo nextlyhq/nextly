@@ -6,6 +6,8 @@
     "mysql",
     "sqlite",
     "support",
+    "transactions",
+    "repair-columns",
     "encrypted-connections",
     "extending-the-schema",
     "coming-from-payload"

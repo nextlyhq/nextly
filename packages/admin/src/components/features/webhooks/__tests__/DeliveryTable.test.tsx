@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { WebhookEventTypeEntry } from "@admin/types/webhooks";
@@ -38,10 +38,16 @@ function renderTable(
   return { onEventTypeChange };
 }
 
-/** The event filter's options, read once the list is open. */
+/**
+ * The event filter's options, read from its own listbox once it is open. The
+ * open picker leaves the rest of the page reachable, so the pager's page-size
+ * options are options on the page too; only the listbox's are the filter's.
+ */
 function openEventFilter(): string[] {
   fireEvent.click(screen.getByLabelText("Filter by event"));
-  return screen.getAllByRole("option").map(option => option.textContent ?? "");
+  return within(screen.getByRole("listbox"))
+    .getAllByRole("option")
+    .map(option => option.textContent ?? "");
 }
 
 describe("DeliveryTable's event filter", () => {

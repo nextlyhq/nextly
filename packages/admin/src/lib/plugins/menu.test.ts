@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { PluginMetadata } from "@admin/types/branding";
 
 import {
-  menuDestinations,
+  firstMenuLink,
   menuItemsMatching,
   resolveVisibleMenuItems,
 } from "./menu";
@@ -11,6 +11,166 @@ import {
 const allow = () => true;
 
 describe("resolveVisibleMenuItems", () => {
+  /**
+   * A link to one of the plugin's own pages is listed only for a reader the
+   * page's own permission lets in, whatever the item itself asks: a menu
+   * never offers a page that would refuse the reader. An item asking nothing
+   * is the case that separates the two rules.
+   */
+  it("hides an item, or a child, linking to a page of its plugin the reader may not open", () => {
+    const plugins = [
+      {
+        name: "tools",
+        collections: [],
+        pages: [
+          {
+            path: "secret",
+            component: "x#Secret",
+            requiredPermission: "read-secret",
+          },
+          { path: "open", component: "x#Open" },
+        ],
+        menu: [
+          { label: "Secret", to: "/admin/plugins/tools/secret?tab=1" },
+          {
+            label: "Parent",
+            to: "/admin/plugins/tools/open",
+            children: [
+              { label: "Secret child", to: "/admin/plugins/tools/secret" },
+              { label: "Open child", to: "/admin/plugins/tools/open#top" },
+            ],
+          },
+        ],
+      },
+    ] satisfies PluginMetadata[];
+
+    const lacking = resolveVisibleMenuItems(plugins, () => false);
+    expect(lacking.map(i => i.label)).toEqual(["Parent"]);
+    expect(lacking[0].children?.map(c => c.label)).toEqual(["Open child"]);
+
+    const holding = resolveVisibleMenuItems(
+      plugins,
+      permission => permission === "read-secret"
+    );
+    expect(holding.map(i => i.label)).toEqual(["Secret", "Parent"]);
+    expect(holding[1].children?.map(c => c.label)).toEqual([
+      "Secret child",
+      "Open child",
+    ]);
+  });
+
+  /**
+   * A branch is drawn as a button that opens its children, not as a link to
+   * its own address, so its children decide whether it is listed: a branch
+   * whose own page refuses the reader stays while one of its children opens.
+   * Left with no child, it would be drawn as a link to its own page, so then
+   * that page decides.
+   */
+  it("keeps a branch whose own page is refused while a child opens, and drops it when none does", () => {
+    const plugins = [
+      {
+        name: "tools",
+        collections: [],
+        pages: [
+          {
+            path: "secret",
+            component: "x#Secret",
+            requiredPermission: "read-secret",
+          },
+          { path: "open", component: "x#Open" },
+        ],
+        menu: [
+          {
+            label: "Reports",
+            to: "/admin/plugins/tools/secret",
+            children: [
+              { label: "Open child", to: "/admin/plugins/tools/open" },
+            ],
+          },
+          {
+            label: "Locked",
+            to: "/admin/plugins/tools/secret",
+            children: [
+              { label: "Locked child", to: "/admin/plugins/tools/secret" },
+            ],
+          },
+        ],
+      },
+    ] satisfies PluginMetadata[];
+
+    const items = resolveVisibleMenuItems(plugins, () => false);
+    expect(items.map(i => i.label)).toEqual(["Reports"]);
+    expect(items[0].children?.map(c => c.label)).toEqual(["Open child"]);
+  });
+
+  /**
+   * An item's own permission is judged with its page's, before a branch is
+   * kept for its children: a branch kept for a child the reader may not open
+   * would be drawn as a link to its own refused page.
+   */
+  it("drops a branch whose page is refused and whose only child's item permission the reader lacks", () => {
+    const plugins = [
+      {
+        name: "tools",
+        collections: [],
+        pages: [
+          {
+            path: "secret",
+            component: "x#Secret",
+            requiredPermission: "read-secret",
+          },
+          { path: "open", component: "x#Open" },
+        ],
+        menu: [
+          {
+            label: "Reports",
+            to: "/admin/plugins/tools/secret",
+            children: [
+              {
+                label: "Child",
+                to: "/admin/plugins/tools/open",
+                requiredPermission: "read-child",
+              },
+            ],
+          },
+        ],
+      },
+    ] satisfies PluginMetadata[];
+
+    expect(resolveVisibleMenuItems(plugins, () => false)).toEqual([]);
+  });
+
+  /**
+   * The route registry keeps the last page declared at a path, so a link is
+   * judged by that page's permission, the one the route checks.
+   */
+  it("judges a link by the last page declared at its path, as the route does", () => {
+    const declaring = (pages: PluginMetadata["pages"]) =>
+      resolveVisibleMenuItems(
+        [
+          {
+            name: "tools",
+            collections: [],
+            pages,
+            menu: [{ label: "Report", to: "/admin/plugins/tools/report" }],
+          },
+        ],
+        () => false
+      ).map(item => item.label);
+    expect(
+      declaring([
+        { path: "report", component: "x#A", requiredPermission: "read-a" },
+        { path: "report", component: "x#B" },
+      ])
+    ).toEqual(["Report"]);
+    expect(
+      declaring([
+        { path: "report", component: "x#A" },
+        { path: "report", component: "x#B", requiredPermission: "read-b" },
+      ])
+    ).toEqual([]);
+  });
+
   it("flattens menus from all plugins and sorts by order (default 100)", () => {
     const plugins = [
       {
@@ -73,6 +233,55 @@ describe("resolveVisibleMenuItems", () => {
     expect(items.map(i => i.label)).toEqual(["Forms", "Open"]);
   });
 
+  it("lists an item naming several permissions for a holder of any one, and for no one else", () => {
+    const plugins = [
+      {
+        name: "@a/p",
+        collections: [],
+        menu: [
+          {
+            label: "Settings",
+            to: "/admin/plugins/a-p/settings",
+            requiredPermission: ["manage-site", "update-style"],
+            children: [
+              {
+                label: "Fonts",
+                to: "/f",
+                requiredPermission: ["update-style"],
+              },
+              { label: "Closed", to: "/c", requiredPermission: [] },
+            ],
+          },
+        ],
+        // The page the item opens, asking the same two.
+        pages: [
+          {
+            path: "settings",
+            component: "@a/p/admin#Settings",
+            requiredPermission: ["manage-site", "update-style"],
+          },
+        ],
+      },
+    ] satisfies PluginMetadata[];
+    const seenBy = (...held: string[]) =>
+      resolveVisibleMenuItems(plugins, slug => held.includes(slug)).map(
+        item => [item.label, (item.children ?? []).map(child => child.label)]
+      );
+
+    expect(seenBy("manage-site")).toEqual([["Settings", []]]);
+    expect(seenBy("update-style")).toEqual([["Settings", ["Fonts"]]]);
+    expect(seenBy("manage-site", "update-style")).toEqual([
+      ["Settings", ["Fonts"]],
+    ]);
+    expect(seenBy("read-pages")).toEqual([]);
+    expect(seenBy()).toEqual([]);
+    // Nothing named is not everyone: an empty list is closed to all.
+    const everything = resolveVisibleMenuItems(plugins, allow);
+    expect(everything[0]?.children?.map(child => child.label)).toEqual([
+      "Fonts",
+    ]);
+  });
+
   it("hides a child the user cannot access", () => {
     const plugins = [
       {
@@ -107,7 +316,7 @@ describe("resolveVisibleMenuItems", () => {
   });
 });
 
-describe("resolveVisibleMenuItems — section attribution", () => {
+describe("resolveVisibleMenuItems — where an item is listed", () => {
   const always = () => true;
 
   const plugins = [
@@ -117,47 +326,121 @@ describe("resolveVisibleMenuItems — section attribution", () => {
       placement: "settings",
       menu: [
         { label: "Reports", to: "/r" },
-        { label: "Elsewhere", to: "/e", section: "media" as const },
+        { label: "People report", to: "/pr", section: "users" },
+        { label: "Own panel", to: "/o", section: "standalone" },
+        { label: "Hidden away", to: "/h", section: "none" },
       ],
     },
     {
       name: "@acme/plain",
       collections: [],
+      placement: "none",
       menu: [{ label: "Plain", to: "/p" }],
+    },
+    {
+      // From an older server: places since retired.
+      name: "@acme/legacy",
+      collections: [],
+      menu: [
+        { label: "Old plugins item", to: "/lp", section: "plugins" },
+        { label: "Old media item", to: "/lm", section: "media" },
+        { label: "Old dashboard item", to: "/ld", section: "dashboard" },
+        { label: "Unplaced", to: "/lu" },
+      ],
     },
   ] as unknown as PluginMetadata[];
 
-  it("lists an item under the section its plugin was placed in", () => {
-    // The defect this covers: the field was declarable and nothing read it,
-    // so every item appeared under Plugins whatever it said.
+  const labelsIn = (panel: Parameters<typeof resolveVisibleMenuItems>[2]) =>
+    resolveVisibleMenuItems(plugins, always, panel).map(i => i.label);
+
+  it("lists an item under the place its plugin was placed in", () => {
+    expect(labelsIn("settings")).toEqual(["Reports"]);
+  });
+
+  it("lists an item placed in Users in the Users group, and not in Settings' list", () => {
+    expect(labelsIn("users")).toEqual(["People report"]);
+    expect(labelsIn("settings")).not.toContain("People report");
+  });
+
+  it("lists an item placed standalone in its own plugin's panel alone", () => {
+    expect(labelsIn("standalone-acme-reports")).toEqual(["Own panel"]);
+    expect(labelsIn("standalone-acme-plain")).toEqual([]);
+  });
+
+  it("lists an item placed nowhere in no panel", () => {
+    for (const panel of [
+      "collections",
+      "singles",
+      "settings",
+      "users",
+      "standalone-acme-reports",
+      "standalone-acme-plain",
+    ] as const) {
+      const labels = labelsIn(panel);
+      expect(labels, panel).not.toContain("Hidden away");
+      expect(labels, panel).not.toContain("Plain");
+    }
+  });
+
+  it("lists an item naming a retired place, or none from an older server, in no panel", () => {
+    const everyPanel = [
+      "collections",
+      "singles",
+      "settings",
+      "users",
+      "standalone-acme-legacy",
+    ] as const;
+    const legacy = [
+      "Old plugins item",
+      "Old media item",
+      "Old dashboard item",
+      "Unplaced",
+    ];
+    for (const panel of everyPanel) {
+      for (const label of legacy) {
+        expect(labelsIn(panel), `${label} in ${panel}`).not.toContain(label);
+      }
+    }
+  });
+
+  it("returns every item the reader may open when no panel is named", () => {
+    // Asserts the population the panels are drawn from, so a filter that
+    // dropped everything could not pass the cases above vacuously; and the
+    // items placed nowhere are in it, for the places that list every item.
     expect(
-      resolveVisibleMenuItems(plugins, always, "settings").map(i => i.label)
-    ).toEqual(["Reports"]);
+      resolveVisibleMenuItems(plugins, always)
+        .map(item => item.label)
+        .sort()
+    ).toEqual(
+      [
+        "Reports",
+        "People report",
+        "Own panel",
+        "Hidden away",
+        "Plain",
+        "Old plugins item",
+        "Old media item",
+        "Old dashboard item",
+        "Unplaced",
+      ].sort()
+    );
   });
 
-  it("lets an item OVERRIDE its plugin's placement", () => {
+  it("never lets a place grant what the item's permission withholds", () => {
+    const gated = [
+      {
+        name: "@acme/gated",
+        collections: [],
+        placement: "users",
+        menu: [{ label: "Gated", to: "/g", requiredPermission: "read-g" }],
+      },
+    ] as unknown as PluginMetadata[];
+    expect(resolveVisibleMenuItems(gated, () => false, "users")).toEqual([]);
     expect(
-      resolveVisibleMenuItems(plugins, always, "media").map(i => i.label)
-    ).toEqual(["Elsewhere"]);
-  });
-
-  it("keeps an item whose plugin declared nothing under Plugins", () => {
-    expect(
-      resolveVisibleMenuItems(plugins, always, "plugins").map(i => i.label)
-    ).toEqual(["Plain"]);
-  });
-
-  it("does not list a placed item under Plugins as well", () => {
-    // Appearing in both places is the failure a partition must not have.
-    const underPlugins = resolveVisibleMenuItems(plugins, always, "plugins");
-    expect(underPlugins.map(i => i.label)).not.toContain("Reports");
-    expect(underPlugins.map(i => i.label)).not.toContain("Elsewhere");
-  });
-
-  it("returns every item when no section is named", () => {
-    // Asserts the population the partition is drawn from, so a filter that
-    // dropped everything could not pass the per-section cases vacuously.
-    expect(resolveVisibleMenuItems(plugins, always)).toHaveLength(3);
+      resolveVisibleMenuItems(gated, p => p === "read-g", "users").map(
+        i => i.label
+      )
+    ).toEqual(["Gated"]);
   });
 });
 
@@ -197,49 +480,25 @@ describe("menuItemsMatching", () => {
   });
 });
 
-describe("resolveVisibleMenuItems with the panels drawn", () => {
-  const plugins = [
-    {
-      name: "@a/p",
-      collections: [],
-      menu: [
-        { label: "Report", to: "/report", section: "dashboard" },
-        { label: "Library", to: "/library" },
-      ],
-    },
-  ] satisfies PluginMetadata[];
-  const allow = () => true;
-
-  it("lists an item whose section draws no panel under Plugins", () => {
-    const none = (section: string) => section !== "dashboard";
+describe("firstMenuLink", () => {
+  /**
+   * A branch is a button that opens its children, so the first link of a
+   * list that starts with one is its first child: the address a rail entry
+   * landing on it must open, never the branch's own page.
+   */
+  it("is a branch's first child, and a leaf's own address", () => {
     expect(
-      resolveVisibleMenuItems(plugins, allow, "plugins", none).map(
-        item => item.label
-      )
-    ).toEqual(["Report", "Library"]);
-  });
-
-  it("keeps it in its own section where that section draws a panel", () => {
-    const all = () => true;
-    expect(
-      resolveVisibleMenuItems(plugins, allow, "plugins", all).map(
-        item => item.label
-      )
-    ).toEqual(["Library"]);
-  });
-});
-
-describe("menuDestinations", () => {
-  it("holds every item's address, children included", () => {
-    expect([
-      ...menuDestinations([
+      firstMenuLink([
         {
           label: "Reports",
-          to: "/r",
-          children: [{ label: "Weekly", to: "/r/weekly" }],
+          to: "/admin/plugins/tools/secret",
+          children: [{ label: "Open", to: "/admin/plugins/tools/open" }],
         },
-      ]),
-    ]).toEqual(["/r", "/r/weekly"]);
-    expect(menuDestinations([]).size).toBe(0);
+      ])
+    ).toBe("/admin/plugins/tools/open");
+    expect(
+      firstMenuLink([{ label: "Leaf", to: "/admin/plugins/tools/leaf" }])
+    ).toBe("/admin/plugins/tools/leaf");
+    expect(firstMenuLink([])).toBeUndefined();
   });
 });

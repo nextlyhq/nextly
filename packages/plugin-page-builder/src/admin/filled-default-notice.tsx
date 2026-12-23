@@ -3,7 +3,7 @@
 /**
  * Telling the author that the header (or footer) they just published now
  * shows on every page: "<Name> now shows on every page.", "Pages that chose a
- * different header keep theirs." and "Change in Header & footer".
+ * different header keep theirs." and "Change in Settings".
  *
  * The fill happens on the server, after the publish commits, from whichever
  * screen published (`default-layout/first-fill-hook`). The screen asks for
@@ -14,9 +14,9 @@
  * it and a later visit says nothing.
  *
  * Mounted by the component's own screens: the builder and the admin's form.
- * "Change in Header & footer" opens the Pages panel at its Header & footer
- * group in the builder, as "Manage headers & footers" does there, and the
- * admin's list of sets on the form, which has no such panel.
+ * "Change in Settings" opens the site's Settings, where the default header
+ * and footer are chosen, from either, for those who may choose them there.
+ * Anyone else is told of the fill without it.
  *
  * @module admin/filled-default-notice
  */
@@ -31,47 +31,40 @@ import { toast } from "@nextlyhq/ui";
 import { useEffect, useRef } from "react";
 
 import {
-  CHANGE_IN_HEADER_FOOTER,
+  CHANGE_IN_SETTINGS,
   FILL_NOTICES_ROUTE_PATH,
   fillDetail,
   fillHeadline,
   type FillNoticesResult,
 } from "../default-layout/fill-notice-contract";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
+import { SETTINGS_PAGE_HREF } from "../overview/contract";
+
+import { useMayManageSite } from "./may-manage-site";
 
 /** Long enough to read both lines and reach the link. */
 const FILL_NOTICE_MS = 12_000;
 
 /**
- * The builder's way to its sets: open the Pages panel and show its Header &
- * footer group. Absent on a screen without that panel.
- */
-export interface BuilderSets {
-  readonly requestPanel: (panel: "pages") => void;
-  readonly pages: { readonly revealSets: () => void };
-}
-
-/**
- * Say each fill, with the link to where the sets are changed: the builder's
- * own sets where `sets` is given, else the admin's list.
+ * Say each fill, with the link to the site's Settings, where the default
+ * header and footer are changed, for someone who may change them there.
  */
 export function showFillNotices(
   result: FillNoticesResult,
-  sets?: BuilderSets
+  mayManageSite: boolean
 ): void {
-  const open = (): void => {
-    if (sets === undefined) {
-      navigateTo(result.setsAddress);
-      return;
-    }
-    sets.requestPanel("pages");
-    sets.pages.revealSets();
-  };
   for (const fill of result.fills) {
     toast.success(fillHeadline(fill), {
       description: fillDetail(fill),
       duration: FILL_NOTICE_MS,
-      action: { label: CHANGE_IN_HEADER_FOOTER, onClick: open },
+      ...(mayManageSite
+        ? {
+            action: {
+              label: CHANGE_IN_SETTINGS,
+              onClick: () => navigateTo(SETTINGS_PAGE_HREF),
+            },
+          }
+        : {}),
     });
   }
 }
@@ -97,10 +90,14 @@ async function takeFillNotices(): Promise<FillNoticesResult | undefined> {
  * Ask for, and say, the fills waiting for the author once, right after a
  * component was published from a screen that is not its own: a header
  * published while it is edited in place, from the page it sits on.
+ * `mayManageSite` is asked as the answer comes, so permissions arriving
+ * meanwhile count.
  */
-export async function sayFillNotices(sets?: BuilderSets): Promise<void> {
+export async function sayFillNotices(
+  mayManageSite: () => boolean
+): Promise<void> {
   const result = await takeFillNotices();
-  if (result !== undefined) showFillNotices(result, sets);
+  if (result !== undefined) showFillNotices(result, mayManageSite());
 }
 
 /**
@@ -112,25 +109,23 @@ export async function sayFillNotices(sets?: BuilderSets): Promise<void> {
  * throughout, so only the store's time says a publish landed). Nothing for
  * any other kind of document.
  */
-export function useFilledDefaultNotice(
-  documentKind: string,
-  sets?: BuilderSets
-): void {
+export function useFilledDefaultNotice(documentKind: string): void {
   const isComponent = documentKind === "component";
-  // The latest way to the sets, read when a notice is said: asking again
-  // whenever the editor's panels re-render would ask the server again.
-  const setsRef = useRef(sets);
-  setsRef.current = sets;
   const status = useDocumentStatus();
   const live =
     status !== null && status.status === "published" && !status.hasWorkingDraft;
   const stored = storedAtOf(useDocumentActions()?.saveState);
+  // Read as the answer comes, so permissions arriving meanwhile count and
+  // their arrival asks for nothing again.
+  const mayManageSite = useMayManageSite();
+  const mayManageNow = useRef(mayManageSite);
+  mayManageNow.current = mayManageSite;
   useEffect(() => {
     if (!isComponent || !live) return;
     // Said even when this screen has closed by the time the answer comes:
     // the server answers a fill once, so one not said now is never said.
     void takeFillNotices().then(result => {
-      if (result !== undefined) showFillNotices(result, setsRef.current);
+      if (result !== undefined) showFillNotices(result, mayManageNow.current);
     });
   }, [isComponent, live, stored]);
 }

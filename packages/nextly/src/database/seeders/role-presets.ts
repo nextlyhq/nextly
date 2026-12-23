@@ -17,10 +17,19 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
 import {
+  collectionDeciding,
+  formatPresetReachNotice,
+  presetDeclarationsOf,
+  presetReachNotice,
+  presetReachOf,
+  type PresetDeclarationSource,
+} from "../../auth/preset-reach";
+import {
   ROLE_PRESETS,
   resolvePreset,
   type PresetContext,
   type PresetPermission,
+  type PresetReach,
   type RolePreset,
 } from "../../auth/role-presets";
 import type { RolePermissionService } from "../../domains/auth/services/role-permission-service";
@@ -43,6 +52,7 @@ export {
   resolvePreset,
   type PresetContext,
   type PresetPermission,
+  type PresetReach,
   type RolePreset,
 };
 
@@ -70,21 +80,37 @@ export {
  */
 export async function seedRolePresets(
   adapter: DrizzleAdapter,
-  logger: Logger
+  logger: Logger,
+  /**
+   * The configuration whose collections' `grants.presets`, declared
+   * permissions' `presets` and `presetGrants` open them to the presets.
+   * Without one, nothing is opened by configuration: every collection the
+   * grandfather record does not keep is closed to the presets.
+   */
+  declared: PresetDeclarationSource = {}
 ): Promise<void> {
   // Loaded when the presets are seeded, not by importing this module: the
   // container imports every core service.
   const container = await serviceContainerFor(adapter);
   const recording = presetGrantsRecording();
   if (recording !== undefined) {
-    await setPresetGrantsRecorded(adapter, container, recording, logger);
+    await setPresetGrantsRecorded(
+      adapter,
+      container,
+      recording,
+      logger,
+      declared
+    );
     return;
   }
   const roleService = container.roles;
   const rolePermissionService = container.rolePermissions;
 
-  for (const { preset, permissionIds } of await resolvePresetGrants(
-    container
+  for (const { preset, permissionIds, keep } of await resolvePresetGrants(
+    adapter,
+    container,
+    logger,
+    declared
   )) {
     try {
       // Returns the row, not the id, despite the name.
@@ -110,11 +136,12 @@ export async function seedRolePresets(
       // orphaned one is in no preset's set. Set by difference alone, that
       // took a preset's grant of it away at the start that orphaned it; an
       // orphan mark takes nothing away, so its grants are left as they are,
-      // and are there as they were when it is declared again.
+      // and are there as they were when it is declared again. A kept
+      // permission the role holds is kept, decided under the role's lock.
       await rolePermissionService.setRolePermissions(
         String(existing.id),
         permissionIds,
-        { leaveOrphanedGrants: true }
+        { leaveOrphanedGrants: true, keep }
       );
     } catch (error) {
       // One bad preset must not stop the rest, and must never stop boot.
@@ -145,19 +172,94 @@ export function withPresetGrantsRequired<T>(run: () => Promise<T>): Promise<T> {
   return presetGrantsRequired.run(true, run);
 }
 
-/** A preset, and the ids of the stored permissions it resolves to. */
+/** A preset, the ids of the stored permissions it resolves to, and what its roles keep. */
 interface PresetGrants {
   preset: RolePreset;
   permissionIds: string[];
+  /**
+   * The keys of the flagged permissions this preset's own `presets` no longer
+   * name: whoever holds one keeps it, decided under the role's lock when the
+   * grants are written.
+   */
+  keep?: ReadonlySet<string>;
 }
 
 /**
  * Each preset with the permissions it resolves to over the stored ones: the
  * one resolution both ways of seeding set the roles from.
+ *
+ * A collection's permissions reach a preset only where the configuration
+ * opens the collection to it, or the grandfather record keeps it open
+ * (`auth/preset-reach`). The record is written here, before any grant is set,
+ * where this database has none yet: set by difference first, the presets
+ * would lose every existing collection's grants at the first run after the
+ * upgrade.
+ *
+ * A declared permission whose presets stop naming a role — or which names
+ * none at all, the flag standing alone — is kept by whoever holds it
+ * (`keepWhenPresetsDropIt`): the keys of the ones dropped travel with the
+ * grants, and the write keeps what the role holds of them, decided under
+ * the role's lock. A role without them — a new install's preset included —
+ * is given none, and a drop the collection's opening decides is the site's
+ * word, not undone.
  */
 async function resolvePresetGrants(
-  container: ServiceContainer
+  adapter: DrizzleAdapter,
+  container: ServiceContainer,
+  logger: Logger,
+  declared: PresetDeclarationSource
 ): Promise<PresetGrants[]> {
+  const [
+    { CollectionRegistryService },
+    { MetaService },
+    { grandfatheredPresetGrants },
+  ] = await Promise.all([
+    import("../../domains/collections/services/collection-registry-service"),
+    import("../../domains/meta/services/meta-service"),
+    import("../../domains/meta/preset-grants-grandfathered"),
+  ]);
+  // As stored: the grants are written from them.
+  const collectionSlugs = (
+    await new CollectionRegistryService(adapter, logger).getAllLabels({
+      forWrite: true,
+    })
+  ).map(({ slug }) => String(slug));
+  const collections = new Set(collectionSlugs);
+  const presetRoleIds = async () => {
+    const found: Array<{ slug: string; id: string }> = [];
+    for (const { slug } of ROLE_PRESETS) {
+      const role = await container.roles.findRoleIdBySlug(slug);
+      if (role) found.push({ slug, id: String(role.id) });
+    }
+    return found;
+  };
+  const grandfathered = await grandfatheredPresetGrants({
+    meta: new MetaService(adapter, logger),
+    presetRolesExist: async () => (await presetRoleIds()).length > 0,
+    presetHoldings: async () => {
+      const holdings = new Map<string, string[]>();
+      for (const { slug, id } of await presetRoleIds()) {
+        for (const {
+          resource,
+        } of await container.rolePermissions.listRolePermissions(id)) {
+          if (!collections.has(resource)) continue;
+          const presets = holdings.get(resource) ?? [];
+          if (!presets.includes(slug)) presets.push(slug);
+          holdings.set(resource, presets);
+        }
+      }
+      return holdings;
+    },
+  });
+  const declarations = presetDeclarationsOf(declared);
+  const inputs = {
+    collectionSlugs,
+    declarations,
+    grandfathered,
+  };
+  tellPresetReach(formatPresetReachNotice(presetReachNotice(inputs)), logger);
+  const reach = presetReachOf(inputs);
+
   const all = await container.permissions.listPermissions({ limit: 100000 });
   const permissions = all.data.map(p => ({
     id: String(p.id),
@@ -181,13 +283,42 @@ async function resolvePresetGrants(
   const isWorkflow = (p: (typeof permissions)[number]) =>
     attached(p) || isWorkflowSeededRow(p);
 
+  // A flagged permission, as the reach asks about it: its resource and
+  // owner.
+  const flaggedByKey = new Map(
+    permissions.map(p => [
+      `${p.action.toLowerCase()}:${p.resource.toLowerCase()}`,
+      { resource: p.resource, owner: p.owner },
+    ])
+  );
+  // The one reading of a permission's collection restriction, shared with
+  // the resolution above.
+  const deciding = collectionDeciding(inputs);
+
   return ROLE_PRESETS.map(preset => {
-    const matched = resolvePreset(preset, permissions, isWorkflow);
+    const matched = resolvePreset(preset, permissions, reach, isWorkflow);
+    // The flagged permissions this preset's own `presets` dropped: the ones
+    // the seeding keeps for whoever holds them — and only where the reach
+    // still permits the role, asked of the reach's own reading. A drop the
+    // collection's opening decides, alone or stacked on the presets' drop,
+    // is the site's word, and none of these. A declaration with no list at
+    // all consults neither: retention is the flag's promise there.
+    const keep = new Set(
+      [...declarations.kept].filter(key => {
+        const named = declarations.permissions.get(key);
+        if (named === undefined) return true;
+        if (named.includes(preset.slug)) return false;
+        const flagged = flaggedByKey.get(key);
+        const consulted = flagged === undefined ? undefined : deciding(flagged);
+        return consulted === undefined || consulted.includes(preset.slug);
+      })
+    );
     return {
       preset,
       permissionIds: permissions
         .filter(p => matched.includes(p))
         .map(p => p.id),
+      ...(keep.size > 0 ? { keep } : {}),
     };
   });
 }
@@ -216,7 +347,8 @@ async function setPresetGrantsRecorded(
   adapter: DrizzleAdapter,
   container: ServiceContainer,
   recording: PresetGrantsRecording,
-  logger: Logger
+  logger: Logger,
+  declared: PresetDeclarationSource
 ): Promise<void> {
   // Loaded here, as the container is: a start that imports this module and
   // records nothing never loads them.
@@ -241,16 +373,21 @@ async function setPresetGrantsRecorded(
   const roleService: RoleService = container.roles;
   const rolePermissionService: RolePermissionService =
     container.rolePermissions;
-  const resolved = await resolvePresetGrants(container);
+  const resolved = await resolvePresetGrants(
+    adapter,
+    container,
+    logger,
+    declared
+  );
   const settled = async (): Promise<boolean> => {
-    for (const { preset, permissionIds } of resolved) {
+    for (const { preset, permissionIds, keep } of resolved) {
       const existing = await roleService.findRoleIdBySlug(preset.slug);
       if (
         !existing ||
         !(await rolePermissionService.rolePermissionsSettled(
           String(existing.id),
           permissionIds,
-          { leaveOrphanedGrants: true }
+          { leaveOrphanedGrants: true, keep }
         ))
       ) {
         return false;
@@ -278,7 +415,7 @@ async function setPresetGrantsRecorded(
           leftTo = standing.recorded;
           return;
         }
-        for (const { preset, permissionIds } of resolved) {
+        for (const { preset, permissionIds, keep } of resolved) {
           const role = await roleService.ensureSystemRoleOn(tx, {
             name: preset.name,
             slug: preset.slug,
@@ -286,13 +423,14 @@ async function setPresetGrantsRecorded(
             level: preset.level,
           });
           // Orphaned permissions' grants are left as they are, as the
-          // unrecorded seeding leaves them.
+          // unrecorded seeding leaves them; a kept permission the role
+          // holds is kept, decided under the role's lock.
           if (
             await rolePermissionService.replaceRolePermissionsOn(
               tx,
               role.id,
               permissionIds,
-              { leaveOrphanedGrants: true }
+              { leaveOrphanedGrants: true, keep }
             )
           ) {
             changed.push(role.id);
@@ -323,4 +461,19 @@ async function setPresetGrantsRecorded(
     }
     if (changed.length > 0) await afterGrantsChanged();
   });
+}
+
+/**
+ * Logs which collections the preset roles reach only by the grandfather
+ * record (a warning, since they close the day the configuration says nothing
+ * and the record is gone) and which they reach not at all (for information).
+ * Said at each seeding, which is each development start and each `nextly
+ * migrate`, so it is seen until the configuration speaks for each one.
+ */
+function tellPresetReach(
+  { kept, closed }: { kept: string | null; closed: string | null },
+  logger: Logger
+): void {
+  if (kept !== null) logger.warn?.(kept);
+  if (closed !== null) logger.info?.(closed);
 }

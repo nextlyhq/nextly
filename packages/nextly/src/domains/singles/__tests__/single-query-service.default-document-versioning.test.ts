@@ -6,7 +6,7 @@
  * so v1 must omit those defaults and stay untagged by locale; otherwise
  * restoring v1 resurrects translations that were never persisted or visible.
  */
-import { describe, it, expect, vi } from "vitest";
+import { beforeAll, describe, it, expect, vi } from "vitest";
 
 import { SingleQueryService } from "../services/single-query-service";
 
@@ -17,6 +17,15 @@ import {
   createMockHookRegistry,
   siteSettingsMeta,
 } from "./single-test-helpers";
+import { loadDialectTables } from "../../../database/dialect-tables";
+
+// Each dialect's builders, which this file reaches; the unit setup loads only
+// the run's own dialect, as an app's adapter would.
+beforeAll(async () => {
+  await Promise.all(
+    ["postgresql", "mysql", "sqlite"].map(d => loadDialectTables(d))
+  );
+});
 
 // Intercept the version write so the test asserts exactly the snapshot + locale
 // the service hands to capture, without running real version persistence.
@@ -97,12 +106,16 @@ describe("createDefaultDocument initial version + localized default seeding", ()
     capturedCalls.length = 0;
     // The probe hits a not-yet-migrated table → missing-table error → companion
     // absent, so the seed no-ops and v1 must not carry the localized default.
+    // The table is missing from the catalog too: the probe asks the catalog
+    // instead of querying the table while the adapter reports a transaction
+    // open in the calling flow, as this mock adapter does.
     const adapter = createMockAdapter({
       executeQuery: vi
         .fn()
         .mockRejectedValue(
           new Error('relation "single_site_settings_locales" does not exist')
         ),
+      tableExists: vi.fn().mockResolvedValue(false),
       execute: vi.fn().mockResolvedValue([]),
     });
     const service = createService(adapter);

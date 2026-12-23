@@ -40,7 +40,7 @@
   //
   // Documentation: https://turborepo.com/docs/reference/configuration
 
-  "$schema": "https://v2-9-7.turborepo.dev/schema.json",
+  "$schema": "https://v2-11-14.turborepo.dev/schema.json",
   "ui": "tui", // Terminal UI for better task visualization
 
   // The local cache's bound. Turbo keeps every task's outputs until told
@@ -131,6 +131,7 @@
   "globalPassThroughEnv": [
     "npm_config_user_agent", // create-nextly-app reads this to detect the invoking PM
     "BLOB_READ_WRITE_TOKEN", // @nextlyhq/storage-vercel-blob runtime config
+    "BLOB_STORE_ID", // @nextlyhq/storage-vercel-blob: a connected store's id, used with Vercel's OIDC token
     "S3_BUCKET",
     "S3_ENDPOINT",
     "S3_REGION",
@@ -143,8 +144,6 @@
     "R2_ACCOUNT_ID",
     "R2_ACCESS_KEY_ID",
     "R2_SECRET_ACCESS_KEY",
-    "UPLOADTHING_TOKEN",
-    "UPLOADTHING_SECRET",
     "RESEND_BASE_URL", // Resend email provider: capture server / egress proxy host
     "RESEND_USER_AGENT", // Resend email provider: User-Agent some proxies filter on
     "DATABASE_URL",
@@ -154,6 +153,11 @@
     // it does DATABASE_URL and DB_DIALECT. Passed through, not hashed: a
     // secret changes no output, and a cache key should never carry one.
     "NEXTLY_SECRET",
+    // The site's environment. nextly/testing: createTestNextly keeps one
+    // already set, else boots its sites as production and puts the
+    // environment back after it, as it does NEXTLY_SECRET. Passed through,
+    // not hashed: it is read when a site runs, never baked into a build.
+    "NEXTLY_ENV",
     // The machine's worker limit, set by scripts/bounded.mjs for a local run
     // and read by the playground's Next.js build for its page-data workers.
     // A memory bound has to reach the task to bound it; strict env mode drops
@@ -161,6 +165,7 @@
     // workers build the output, never the output.
     "NEXTLY_LOCAL_MAX_WORKERS",
     "NEXT_PHASE", // nextly boot: a production build seeds no permissions or roles
+    "NEXT_DEPLOYMENT_ID", // plugin-seo: tells builds apart that share one BUILD_ID
     "GITHUB_ACTOR", // nextly migrate: appliedBy actor in CI
     "USER", // nextly migrate: appliedBy actor on dev laptops
     "DEBUG",
@@ -192,7 +197,6 @@
     "TEST_MYSQL_URL",
     "TEST_POSTGRES_URL",
     "TEST_SQLITE_URL",
-    "UPLOADTHING_TOKEN", // @nextlyhq/storage-uploadthing runtime config
     "TEST_DATABASE_URL_POSTGRES", // @nextlyhq/adapter-postgres integration tests
     "TEST_DATABASE_URL_MYSQL", // @nextlyhq/adapter-mysql integration tests
     "TRUSTED_PROXY_IPS", // nextly trust-proxy CIDR list
@@ -232,7 +236,12 @@
     // Outputs:
     //   - dist/ = Compiled package code for npm
     //   - .next/ = Next.js build output (for apps/playground)
-    //   - .tsbuildinfo = TypeScript incremental build cache
+    //
+    //   No `.tsbuildinfo`: no build writes one (tsdown writes none, and
+    //   nextly's declaration `tsc` runs with `incremental: false`), so listing
+    //   it only captured what a type-check had left in the package, and a
+    //   cache hit replayed that file into another checkout, where `tsc` read
+    //   its stored errors as current. It is `check-types`' alone, below.
     //
     // Environment Variables:
     //   - NODE_ENV affects build output (production vs development)
@@ -256,7 +265,7 @@
         "!**/__tests__/**",
         "!**/*.md"
       ],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**", "**/*.tsbuildinfo"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**"],
       "env": ["NODE_ENV", "NEXTLY_DEV_DIAGNOSTICS"]
     },
 
@@ -284,7 +293,7 @@
         "$TURBO_ROOT$/templates/**",
         "$TURBO_ROOT$/skills/**"
       ],
-      "outputs": ["dist/**", "templates/**", "skills/**", "**/*.tsbuildinfo"],
+      "outputs": ["dist/**", "templates/**", "skills/**"],
       "env": ["NODE_ENV", "NEXTLY_DEV_DIAGNOSTICS"]
     },
 
@@ -301,7 +310,7 @@
     //     neighbour at its source and the rest resolve through package exports,
     //     which point at `dist`
     //   - "build" = this package's OWN artifact, for ordering rather than
-    //     coverage: both tasks write one `.tsbuildinfo` per package
+    //     coverage: see the note on it below
     //
     // This section previously said the opposite — no `^build`, runs in parallel
     // with builds, validates source without artifacts. That was true of the
@@ -310,8 +319,8 @@
     // recorded rather than deleted because the claim is an attractive one to
     // re-derive from the task name.
     //
-    // Note: Uses incremental compilation (.tsbuildinfo) for speed. That file is
-    // shared with `build`, which is what the third edge orders.
+    // Note: Uses incremental compilation (.tsbuildinfo) for speed. Only this
+    // task writes that file and only this task caches it; no build lists it.
     "check-types": {
       // A package's TypeScript PROGRAM crosses workspace boundaries, so its
       // hash has to as well. `packages/admin` maps the bare `nextly` specifier
@@ -362,19 +371,13 @@
       // different reason than the two beside it: ordering, not coverage.
       // `${configDir}/.tsbuildinfo` is one file per package, `incremental` is on
       // in the shared config, and this `tsc --noEmit` writes it. tsup's
-      // declaration pass wrote it too, which is why both tasks declare it under
-      // `outputs`; tsdown's writes none, and the order below costs nothing. Before `^build` existed the two never shared a run, so
-      // nothing ordered them and nothing had to. Pulling every dependency's
-      // build into this graph put 19 packages' `build` and `check-types` in one
-      // run as unordered siblings, free to write and restore that file at the
-      // same moment — and the note in `packages/tsconfig/base.json` records what
-      // a shared build-info file does when two writers reach it.
-      //
-      // Ordering is what removes that, rather than a second output path: the
-      // file is named by the shared tsconfig, so splitting it means every
-      // package's script carrying its own `--tsBuildInfoFile`, which is a
-      // second place for the two halves to disagree. The build this waits on is
-      // one turbo has almost always already done.
+      // declaration pass wrote it too, and both tasks once declared it under
+      // `outputs`. tsdown's writes none, so `build` no longer lists it: a build
+      // replayed from cache restored whatever a type-check had left there, from
+      // another checkout and another tree, and `tsc` read its stored errors as
+      // current. The edge is kept as ordering, which costs nothing: the build
+      // this waits on is one turbo has almost always already done, and no
+      // build writes or restores the file this task owns.
       "dependsOn": ["^check-types", "^build", "build"],
       // Every extension TypeScript follows, not only `.ts`/`.tsx`. A task input
       // glob decides what turbo HASHES: a change confined to an extension
@@ -596,7 +599,18 @@
     // copying the curated list, so there is nothing here to drift out of step
     // with it. `dependsOn` is restated because replacement drops that too.
     "create-nextly-app#test": {
-      "dependsOn": ["^build", "build:surface-declarations"],
+      // `scaffold-plugin.test.ts` also runs the scaffolded plugin's own
+      // declaration test, against the BUILT `nextly` and `@nextlyhq/plugin-sdk`
+      // linked from this checkout. Neither is a dependency of this package, so
+      // `^build` does not build them and their sources are not in this hash:
+      // without the two builds and inputs below, a commit that changes only
+      // the declaration check replays a cached pass of the test that runs it.
+      "dependsOn": [
+        "^build",
+        "build:surface-declarations",
+        "nextly#build",
+        "@nextlyhq/plugin-sdk#build"
+      ],
       // The repo-root `skills/` is read by the bundle test, and the coding-agents
       // docs page by the test that holds it to the update command the CLI
       // prints, so each is hashed with the templates for the same reason.
@@ -604,7 +618,9 @@
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/templates/**",
         "$TURBO_ROOT$/skills/**",
-        "$TURBO_ROOT$/docs/guides/coding-agents.mdx"
+        "$TURBO_ROOT$/docs/guides/coding-agents.mdx",
+        "$TURBO_ROOT$/packages/nextly/src/**",
+        "$TURBO_ROOT$/packages/plugin-sdk/src/**"
       ],
       "outputs": ["coverage/**"],
       "cache": true
@@ -627,11 +643,23 @@
       ],
       "outputs": [],
       "cache": false,
-      "env": ["TEST_POSTGRES_URL", "TEST_MYSQL_URL", "TEST_SQLITE_URL"],
+      // TEST_PGBOUNCER_URL: a transaction-mode PgBouncer in front of the
+      // TEST_POSTGRES_URL server, which the suites run behind a pooler read and
+      // skip without.
+      "env": [
+        "TEST_POSTGRES_URL",
+        "TEST_PGBOUNCER_URL",
+        "TEST_MYSQL_URL",
+        "TEST_SQLITE_URL"
+      ],
       // How many workers run nextly's integration files. Passed through
       // rather than hashed: the worker count changes how long a run takes,
       // not its results, and strict environment mode would otherwise drop it.
-      "passThroughEnv": ["NEXTLY_INTEGRATION_WORKERS"]
+      // NEXTLY_TRACE_OUT: the folder the mutation trace writes its file to,
+      // for comparing two commits (src/__tests__/mutation-trace.integration.test.ts).
+      // Passed through for the same reason: it says where the trace goes, not
+      // what any test checks.
+      "passThroughEnv": ["NEXTLY_INTEGRATION_WORKERS", "NEXTLY_TRACE_OUT"]
     },
 
     // test:e2e - Drive the admin in a real browser (see e2e/README.md)
@@ -656,16 +684,27 @@
       // is served, beside the servers E2E_PORT and E2E_PROD_PORT place.
       // E2E_SERVER and E2E_PRODUCTION_PREBUILT choose the server the suite
       // runs against (dev or production) and whether that build is reused;
-      // E2E_DEV_SPECS_ONLY runs only the specs that need the dev server.
+      // E2E_DEV_SPECS_ONLY runs only the specs that need the dev server, and
+      // E2E_DEV_SPECS_PART one of the three runs CI cuts them into.
       // E2E_FONT_CATALOGUE_PORT: where the stand-in font catalogue the fonts
       // spec reads is served, beside E2E_PORT by default.
       // E2E_HEADER_FOOTER_IN_CODE_ONLY runs only the specs of a site that
       // draws its header and footer in code, on a playground started so.
+      // E2E_PAGE_BUILDER_SPECS runs the page builder's specs alone (`only`)
+      // or everything else (`without`), so CI shards each half by itself.
+      // E2E_FOLDED_BLOCKS_ONLY runs only the specs of a site holding the
+      // collection whose blocks fields no usage count reaches, and
+      // E2E_FIRST_FILL_ONLY only the spec of the site default's first fill.
       "env": [
         "CI",
         "E2E_DEV_SPECS_ONLY",
+        "E2E_DEV_SPECS_PART",
+        "E2E_FIRST_FILL_ONLY",
+        "E2E_FOLDED_BLOCKS_ONLY",
         "E2E_FONT_CATALOGUE_PORT",
         "E2E_HEADER_FOOTER_IN_CODE_ONLY",
+        "E2E_LANGUAGES_UNLOCKED_ONLY",
+        "E2E_PAGE_BUILDER_SPECS",
         "E2E_PORT",
         "E2E_PROD_PORT",
         "E2E_PRODUCTION_PREBUILT",

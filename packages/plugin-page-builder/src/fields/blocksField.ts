@@ -23,6 +23,7 @@ import {
   type BlockRegistryReader,
   type BreakpointSet,
   type IssueCode,
+  type PageEditDefinitions,
 } from "@nextlyhq/blocks-engine";
 import type {
   PluginFieldInstance,
@@ -38,11 +39,10 @@ import {
   openRemovalFor,
   type OpenRemovalReader,
 } from "../breakpoint-removal/lock-acceptance";
-import { formsChangedBy } from "../component-cycle-guard";
 import { pageCodeOf } from "../site-code/page-code";
 import { siteBreakpoints } from "../site-style";
 
-import { storedFormsFor } from "./added-undefined-ids";
+import { storedFormsFor, type StoredForms } from "./added-undefined-ids";
 import { newBindingIssues } from "./binding-judgement";
 import {
   compositionIssues,
@@ -52,7 +52,8 @@ import {
 import { emptyBlockDocument } from "./blocks-document";
 import type { BlocksFieldOptions } from "./blocks-options";
 import { blocksOptionsOf, DEFAULT_ACCEPTED_KINDS } from "./blocks-options";
-import { validateBlocksValue } from "./blocks-validator";
+import { BLOCKS_TYPE } from "./blocks-type";
+import { TEXT_TOO_LONG, validateBlocksValue } from "./blocks-validator";
 import { newBreakpointIssues } from "./breakpoint-reference-judgement";
 import { newClassReferenceIssues } from "./class-reference-judgement";
 import { customCssHeldBy, customCssIssues } from "./custom-css-judgement";
@@ -63,12 +64,12 @@ import {
   withLockIssues,
 } from "./layers-lock-judgement";
 import { newConditionIssues, newListQueryIssues } from "./list-query-judgement";
-import { readStoredForms } from "./lock-baselines";
 import {
   changedFormsBaseline,
   pageCodeIssues,
   type PageCodeJudgeDeps,
 } from "./page-code-judgement";
+import { roleRightIssues } from "./role-rights-judgement";
 import { newTokenReferenceIssues } from "./token-reference-judgement";
 
 /** The engine's issue for a child of a contentOnly slot changed besides content. */
@@ -104,10 +105,13 @@ const STORED_MAY_HOLD: ReadonlySet<string> = new Set<string>([
   // A block's visibility condition problems, alike: a condition stored before
   // operators were judged keeps saving with a warning until it is edited.
   ...Object.keys(CONDITION_ISSUE_CODES),
+  // A text over the limit its block declares, stored before the limit was:
+  // kept until that text is changed.
+  TEXT_TOO_LONG,
 ]);
 
-/** The field type id. Was a built-in token; now this plugin's to own. */
-export const BLOCKS_TYPE = "blocks";
+// The field type id, kept where the admin bundle can read it alone.
+export { BLOCKS_TYPE };
 
 /**
  * The control the entry form renders for a blocks field: a summary of the
@@ -181,10 +185,15 @@ function judgedByRules(
       typeof args.field.label === "string" ? args.field.label : args.path,
       policyOf(args.field),
       siteBlocksOf(blocks),
-      // The set this factory was built with; the empty set otherwise,
-      // which the engine treats permissively (a breakpoint reference warns).
+      // The set this factory was built with; the built-in screen sizes
+      // otherwise, as the canvas draws them (a breakpoint reference warns).
       breakpoints ?? siteBreakpoints(),
-      stored
+      stored,
+      // The caps the site's pages are drawn under, as the other checks of
+      // this write read them. Read without waiting, so a value judged with
+      // no site set up is still answered at once, under the engine's
+      // defaults.
+      composition?.()?.limits
     );
   // Composed only once the document is well formed: the composition walks
   // the tree the rules above vouched for, and a malformed one would report
@@ -215,13 +224,8 @@ function judgedByRules(
   ) {
     return issues;
   }
-  const status = (args.data as { status?: unknown } | undefined)?.status;
-  return readStoredForms(
-    args.write,
-    args.path,
-    formsChangedBy(typeof status === "string" ? status : undefined),
-    (args.field as { localized?: unknown }).localized === true
-  ).then(async stored => {
+  // The forms the write changes, read once for the whole judgement.
+  return changedFormsBaseline(args)().then(async stored => {
     const again = await judgedAgainstStored(
       judge,
       issues,
@@ -305,7 +309,7 @@ export function blocksFieldType(
    */
   pageCode?: PageCodeJudgeDeps
 ): PluginFieldType {
-  return withPageCodeJudged(composition, pageCode, {
+  const judged = withPageCodeJudged(composition, pageCode, {
     type: BLOCKS_TYPE,
     storage: "json",
     component: BLOCKS_FIELD_COMPONENT,
@@ -583,7 +587,86 @@ export function blocksFieldType(
       },
     },
   });
+  // And the caller's Page Builder switches, on top of every other rule.
+  return withRoleRightsJudged(composition, blocks, judged);
 }
+
+/**
+ * The field type with the caller's Page Builder switches judged too, on any
+ * write of a value, whatever the other rules answered, so one round names
+ * every problem (`role-rights-judgement`). A field built with no block
+ * registry judges against none, so every prop change asks every switch: the
+ * other rules refuse to judge such a document anyway.
+ */
+function withRoleRightsJudged(
+  composition: (() => CompositionSetup | undefined) | undefined,
+  blocks: BlockRegistryReader | undefined,
+  type: PluginFieldType
+): PluginFieldType {
+  return judgedOnTop(
+    type,
+    // Core says no entry write is behind the value: no page is changed,
+    // nothing to ask. A value with no write and no such word is judged, and
+    // refused.
+    (_value, args) => args.write === undefined && args.notAnEntryWrite === true,
+    (value, args, label, stored) => {
+      const setup = composition?.();
+      return roleRightIssues(value, args, label, stored, {
+        definitions: blocks ?? NO_BLOCKS,
+        ...(blocks === undefined
+          ? {}
+          : {
+              migration: blocks.migrationSource(),
+              detach: {
+                nesting: blocks.nestingSource(),
+                blocks: blocks.blockSource(),
+              },
+            }),
+        library: { patterns: setup?.patterns, components: setup?.store },
+      });
+    }
+  );
+}
+
+/**
+ * A field type with more issues judged on top of its own rules, whatever
+ * they answered, so one round names every problem, from one read of the
+ * stored forms the write changes. `skips` answers the type's own verdict
+ * alone, for a value there is nothing more to judge in.
+ */
+function judgedOnTop(
+  type: PluginFieldType,
+  skips: (value: unknown, args: PluginFieldValidateArgs) => boolean,
+  judge: (
+    value: unknown,
+    args: PluginFieldValidateArgs,
+    label: string,
+    stored: () => Promise<StoredForms>
+  ) => Promise<readonly PluginFieldIssue[]>
+): PluginFieldType {
+  const judged = type.validate;
+  if (judged === undefined) return type;
+  return {
+    ...type,
+    validate: (value, args) => {
+      const answered = judged(value, args);
+      if (skips(value, args)) return answered;
+      const label =
+        typeof args.field.label === "string" ? args.field.label : args.path;
+      const stored = onceAsked(changedFormsBaseline(args));
+      return Promise.resolve(answered).then(async verdict =>
+        withLockIssues(
+          verdict,
+          await judge(value, args, label, stored),
+          args.path
+        )
+      );
+    },
+  };
+}
+
+/** No blocks: every prop is one no block declares, so every change asks every switch. */
+const NO_BLOCKS: PageEditDefinitions = { get: () => undefined };
 
 /**
  * The field type with no site breakpoints attached.
@@ -594,9 +677,15 @@ export function blocksFieldType(
  */
 export const BLOCKS_FIELD_TYPE: PluginFieldType = blocksFieldType();
 
-/** Whether a blocks value holds custom CSS, its own or any block's. */
-function holdsCustomCss(value: unknown): boolean {
-  const held = customCssHeldBy(value);
+/**
+ * Whether a blocks value holds custom CSS, its own or any block's, read
+ * within the site's node cap where the site is set up.
+ */
+function holdsCustomCss(
+  value: unknown,
+  limits: CompositionSetup["limits"] | undefined
+): boolean {
+  const held = customCssHeldBy(value, limits);
   return held.document !== null || held.blocks.length > 0;
 }
 
@@ -612,42 +701,33 @@ function withPageCodeJudged(
   pageCode: PageCodeJudgeDeps | undefined,
   type: PluginFieldType
 ): PluginFieldType {
-  const judged = type.validate;
-  if (judged === undefined) return type;
-  return {
-    ...type,
+  // The caps the site's pages are drawn under, so the CSS of every block a
+  // page draws is read; the engine's defaults where it is not set up.
+  const limitsNow = () => composition?.()?.limits;
+  return judgedOnTop(
+    type,
     // Run on every write, whatever else is set up: with no write behind the
-    // value, code and CSS are refused as from nobody.
-    validate: (value, args) => {
-      const answered = judged(value, args);
-      // No write, and neither code nor CSS: nothing of either to judge.
-      if (
-        args.write === undefined &&
-        pageCodeOf(value) === null &&
-        !holdsCustomCss(value)
-      ) {
-        return answered;
-      }
-      const label =
-        typeof args.field.label === "string" ? args.field.label : args.path;
-      // One read of the stored forms the write changes, for both.
-      const stored = onceAsked(changedFormsBaseline(args));
-      return Promise.resolve(answered).then(async verdict => {
-        const code = await pageCodeIssues(value, args, label, pageCode, stored);
-        const css = await customCssIssues(
-          value,
-          args,
-          label,
-          stored,
-          // Where saved sections and components are kept, once the setup
-          // is installed.
-          {
-            patterns: composition?.()?.patterns,
-            components: composition?.()?.store,
-          }
-        );
-        return withLockIssues(verdict, [...code, ...css], args.path);
-      });
-    },
-  };
+    // value, code and CSS are refused as from nobody. No write, and neither
+    // code nor CSS: nothing of either to judge.
+    (value, args) =>
+      args.write === undefined &&
+      pageCodeOf(value) === null &&
+      !holdsCustomCss(value, limitsNow()),
+    async (value, args, label, stored) => [
+      ...(await pageCodeIssues(value, args, label, pageCode, stored)),
+      ...(await customCssIssues(
+        value,
+        args,
+        label,
+        stored,
+        // Where saved sections and components are kept, once the setup is
+        // installed.
+        {
+          patterns: composition?.()?.patterns,
+          components: composition?.()?.store,
+        },
+        limitsNow()
+      )),
+    ]
+  );
 }

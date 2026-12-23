@@ -32,8 +32,18 @@ import type { BaseAdapterConfig } from "@nextlyhq/adapter-drizzle/types";
 
 import { validatePostgresSchema } from "../domains/schema/services/postgres-schema";
 import { env, readPoolSettings } from "../lib/env";
+import { useServerCollation } from "../lib/system-columns";
+import {
+  MISSING_DATABASE_URL_ADVICE,
+  schemaDatabaseUrl,
+} from "../shared/lib/database-url";
 
 import { loadDialectTables } from "./dialect-tables";
+import {
+  projectFixManager,
+  sqliteDriverError,
+  sqliteDriverFault,
+} from "./sqlite-driver-build";
 
 /**
  * Supported database adapter types
@@ -67,6 +77,13 @@ export interface AdapterConfig extends BaseAdapterConfig {
    * connect either way.
    */
   readOnly?: boolean;
+
+  /**
+   * SQLite only: whether the connect switches the file to WAL. Unset, it does,
+   * as an application's own adapter does. `false` leaves the file in the
+   * journal mode it is in. PostgreSQL and MySQL have no journal mode to keep.
+   */
+  wal?: boolean;
 }
 
 /**
@@ -100,6 +117,7 @@ function mergedAdapterConfig(
       max: settings.DB_POOL_MAX,
       min: settings.DB_POOL_MIN,
       idleTimeoutMs: settings.DB_POOL_IDLE_TIMEOUT,
+      connectionTimeoutMs: settings.DB_POOL_CONNECTION_TIMEOUT,
     }),
     queryTimeout: overEnvDefaults(
       { value: (explicit as { queryTimeout?: number }).queryTimeout },
@@ -211,12 +229,12 @@ export async function createAdapter(
 ): Promise<DrizzleAdapter> {
   // Determine adapter type from config or environment
   const type = config?.type ?? detectAdapterType();
-  const url = config?.url ?? env.DATABASE_URL;
+  const url = config?.url ?? environmentConnectionUrl();
 
   // Validate DATABASE_URL requirement (SQLite can use default path)
   if (!url && type !== "sqlite") {
     throw new Error(
-      "DATABASE_URL environment variable is required for PostgreSQL and MySQL"
+      `A database URL is required for PostgreSQL and MySQL. ${MISSING_DATABASE_URL_ADVICE}`
     );
   }
 
@@ -258,8 +276,46 @@ export async function createAdapter(
     loadAdapter(type, adapterConfig, url),
     loadDialectTables(type),
   ]);
-  await adapter.connect();
+  try {
+    await adapter.connect();
+  } catch (error) {
+    // A SQLite driver whose compiled file is missing or built for another
+    // Node.js fails here with a list of paths or a loader error. It is said
+    // instead with the command that builds it, for the package manager this
+    // project uses (`sqlite-driver-build`). Any other failure is thrown as it
+    // was.
+    // The project's files are read only once the failure is known to be one.
+    if (type !== "sqlite" || sqliteDriverFault(error) === undefined) {
+      throw error;
+    }
+    throw sqliteDriverError(error, projectFixManager(process.cwd())) ?? error;
+  }
+  // A MySQL server names the collation its slug columns compare exactly by
+  // (`slugCollationMysql`). Recorded once connected, so an adapter that
+  // failed to connect never replaces one whose server has answered.
+  if (type === "mysql") useServerCollation(adapter);
   return adapter;
+}
+
+/**
+ * The URL the app's adapter connects with where none is handed in.
+ *
+ * The app's URL (`env.DATABASE_URL`, which holds `POSTGRES_URL` where only
+ * that is set), so app traffic goes through the provider's pooler where its
+ * URL is a pooled one. In development the app applies schema changes itself:
+ * the Schema Builder runs its migration files, and a changed configuration is
+ * pushed. That work holds a session across statements, which a
+ * transaction-mode pooler does not keep, so there the app connects with the
+ * direct URL paired with its own (`schemaDatabaseUrl`), as `nextly migrate`
+ * does. Everywhere else, `next build` and `next start` included, the app
+ * changes no schema.
+ */
+function environmentConnectionUrl(): string | undefined {
+  // Read first: it validates the environment, so a missing or malformed URL is
+  // refused with the environment's own message.
+  const appUrl = env.DATABASE_URL;
+  if (env.NODE_ENV !== "development") return appUrl;
+  return schemaDatabaseUrl(process.env)?.url ?? appUrl;
 }
 
 /**
@@ -289,11 +345,20 @@ export async function createAdapterFromEnv(
    * `db.postgres.schema` is the first: it comes from `nextly.config.ts`, not
    * from an env var, and the adapter is the thing that has to apply it.
    */
-  options?: { schema?: string; readOnly?: boolean }
+  options?: {
+    schema?: string;
+    readOnly?: boolean;
+    /**
+     * Pool settings a start asks for, each winning over its `DB_POOL_*`
+     * variable, as the Proxy's start in a serverless function does.
+     */
+    pool?: BaseAdapterConfig["pool"];
+  }
 ): Promise<DrizzleAdapter> {
   return createAdapter({
     ...(options?.schema !== undefined ? { schema: options.schema } : {}),
     ...(options?.readOnly === true ? { readOnly: true } : {}),
+    ...(options?.pool !== undefined ? { pool: options.pool } : {}),
   });
 }
 
@@ -365,11 +430,11 @@ export function validateDatabaseEnv(): { valid: boolean; errors: string[] } {
     );
   }
 
-  // DATABASE_URL is required for PostgreSQL and MySQL (SQLite can use default)
+  // DATABASE_URL is required for PostgreSQL and MySQL (SQLite can use default).
+  // `env.DATABASE_URL` holds POSTGRES_URL's value where only that is set.
   if (dialect && dialect !== "sqlite" && !url) {
     errors.push(
-      `DATABASE_URL is required for ${dialect}. ` +
-        "Please set DATABASE_URL environment variable with your connection string."
+      `A database URL is required for ${dialect}. ${MISSING_DATABASE_URL_ADVICE}`
     );
   }
 

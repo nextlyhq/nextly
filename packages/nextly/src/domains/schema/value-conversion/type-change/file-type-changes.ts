@@ -17,6 +17,10 @@
  */
 import { NextlyError } from "../../../../errors/nextly-error";
 import type { FieldDefinition } from "../../../../schemas/dynamic-collections";
+import {
+  type FieldGroupNaming,
+  underNaming,
+} from "../../../field-groups/services/field-group-storage-names";
 import { DEFAULT_TABLE_NAME_RESOLVERS } from "../../migrate/resolved-schema";
 import { renamesIn, tablesChangedIn } from "../../migrate/statement-targets";
 import type {
@@ -24,6 +28,7 @@ import type {
   RecordedEntitySettings,
   SettingsEntityKind,
 } from "../../migrate-create/entity-settings";
+import { conversionBetweenShapes } from "../../pipeline/diff/types";
 import { builtByFor } from "../../pipeline/registered-collections";
 import { mysqlLiveRunAt } from "../../pipeline/sql-templates/mysql-live-restate";
 import {
@@ -39,8 +44,10 @@ import { type ColumnAt, columnDescriptorAt } from "./field-type";
 import {
   type EntityTypeChangeInput,
   entityLabel,
+  type FieldTypeChange,
   fieldTypeChangeRefusals,
   fieldTypeChangesOf,
+  perLanguageAfter,
   perLanguageBefore,
   type TypeChangeRefusal,
   typeChangeError,
@@ -54,6 +61,8 @@ export interface FileTypeChangeSource {
   before: EntitySettingsRecord | undefined;
   /** The entities the file's own snapshot records. */
   target: EntitySettingsRecord | undefined;
+  /** The names the file's history keeps field groups under (`snapshotFieldGroupNaming`). */
+  fieldGroupNaming: FieldGroupNaming;
   /**
    * The UP statements, as the runner splits them, of every file the change between the two
    * snapshots is written in, in run order, for the renames they make: the migration's own and the
@@ -62,6 +71,12 @@ export interface FileTypeChangeSource {
    */
   statements: readonly string[];
   dialect: SupportedDialect;
+  /**
+   * The fields each translations table's columns are retyped for by the change's own `retypes`
+   * files, by the table's name lower-cased: a translated change is refused for its column only
+   * where none of them gives it the new type.
+   */
+  retyped?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 /** One refusal of a file's type changes, with the entity it is of. */
@@ -83,7 +98,8 @@ const KINDS = [
 function tableOf(
   kind: SettingsEntityKind,
   slug: string,
-  settings: RecordedEntitySettings["settings"]
+  settings: RecordedEntitySettings["settings"],
+  fieldGroupNaming: FieldGroupNaming
 ): string {
   const dbName =
     typeof settings.dbName === "string" && settings.dbName !== ""
@@ -94,7 +110,10 @@ function tableOf(
     ? DEFAULT_TABLE_NAME_RESOLVERS.collection(entity)
     : kind === "single"
       ? DEFAULT_TABLE_NAME_RESOLVERS.single(entity)
-      : DEFAULT_TABLE_NAME_RESOLVERS.component(entity);
+      : underNaming(
+          fieldGroupNaming,
+          DEFAULT_TABLE_NAME_RESOLVERS.component(entity)
+        );
 }
 
 /** A recorded declaration's fields, or undefined where it records none. */
@@ -109,14 +128,14 @@ function fieldsOf(
  * The renames the statements make: each column's (a plain `RENAME COLUMN`, and on MySQL the
  * prepared run `migrate:create` writes to rename a column a check uses, which amounts to the plain
  * rename, `mysqlLiveRunAt`), and each table's new name by its old one, lower-cased as they are
- * read. The run's other statements rename nothing.
+ * read, in the order they run. The run's other statements rename nothing.
  */
 function renamesMadeBy(
   statements: readonly string[],
   dialect: SupportedDialect
-): { columns: ConfirmedColumnRename[]; tables: Map<string, string> } {
+): { columns: ConfirmedColumnRename[]; tables: [string, string][] } {
   const columns: ConfirmedColumnRename[] = [];
-  const tables = new Map<string, string>();
+  const tables: [string, string][] = [];
   statements.forEach((statement, at) => {
     const run =
       dialect === "mysql" ? mysqlLiveRunAt(statements, at) : undefined;
@@ -133,7 +152,7 @@ function renamesMadeBy(
           toColumn: rename.to,
         });
       } else {
-        tables.set(rename.from, rename.to);
+        tables.push([rename.from, rename.to]);
       }
     }
   });
@@ -196,14 +215,63 @@ interface RecordedEntity {
 function entitiesByTable(
   record: EntitySettingsRecord,
   key: keyof EntitySettingsRecord,
-  kind: SettingsEntityKind
+  kind: SettingsEntityKind,
+  fieldGroupNaming: FieldGroupNaming
 ): Map<string, RecordedEntity> {
   return new Map(
     Object.entries(record[key]).map(([slug, recorded]) => {
-      const table = tableOf(kind, slug, recorded.settings);
+      const table = tableOf(kind, slug, recorded.settings, fieldGroupNaming);
       return [table.toLowerCase(), { slug, table, recorded }];
     })
   );
+}
+
+/**
+ * Whether the file guards the whole of a relationship's change itself: a change of shape whose
+ * guard refuses every held link (`requireEmpty`), or one whose conversion carries the links into
+ * the new shape with the same targets. A conversion carrying links to other targets (an author's
+ * id wrapped into a list of media ids) guards only the shape, so the change is judged here.
+ */
+function guardedByTheFile(change: FieldTypeChange): boolean {
+  const was = change.fromType.relation;
+  const now = change.toType.relation;
+  if (was === undefined || now === undefined) return false;
+  if (was.kept === "join" || now.kept === "join") return false;
+  const conversion = conversionBetweenShapes(was.kept, now.kept);
+  if (conversion === undefined) return false;
+  if (conversion === "requireEmpty") return true;
+  return (
+    was.upload === now.upload &&
+    was.targets.length === now.targets.length &&
+    was.targets.every((target, i) => target === now.targets[i])
+  );
+}
+
+/**
+ * Each table the file leaves renamed, by the name it had before the file, following the renames in
+ * the order they run: a table renamed twice keeps its first name. A table the file made itself and
+ * renamed into place (SQLite's rebuild writes `__new_<table>` and renames it over the table) is
+ * no table of the entity before, so it never replaces the name the table had, whether the table
+ * was renamed before the rebuild or is renamed after it.
+ */
+function tablesBefore(
+  renames: readonly (readonly [string, string])[],
+  before: EntitySettingsRecord,
+  fieldGroupNaming: FieldGroupNaming
+): Map<string, string> {
+  const known = new Set(
+    KINDS.flatMap(([key, kind]) => [
+      ...entitiesByTable(before, key, kind, fieldGroupNaming).keys(),
+    ])
+  );
+  const origin = new Map<string, string>();
+  for (const [from, to] of renames) {
+    const first = origin.get(from) ?? from;
+    origin.delete(from);
+    if (!known.has(first) && (origin.has(to) || known.has(to))) continue;
+    origin.set(to, first);
+  }
+  return origin;
 }
 
 /**
@@ -219,13 +287,12 @@ export function fileTypeChangesOf(
   const { before, target, dialect } = source;
   if (before === undefined || target === undefined) return [];
   const renames = renamesMadeBy(source.statements, dialect);
-  const tableBefore = new Map(
-    [...renames.tables].map(([from, to]) => [to, from])
-  );
+  const naming = source.fieldGroupNaming;
+  const tableBefore = tablesBefore(renames.tables, before, naming);
   return KINDS.flatMap(([key, kind]) => {
     // Paired by their table, not their slug: a slug the file renames keeps its table where it
     // states one (`dbName`), and a table the file renames is paired through the rename.
-    const beforeByTable = entitiesByTable(before, key, kind);
+    const beforeByTable = entitiesByTable(before, key, kind, naming);
     const paired = new Set<RecordedEntity>();
     const unpaired: {
       slug: string;
@@ -233,7 +300,7 @@ export function fileTypeChangesOf(
       after: RecordedEntitySettings;
     }[] = [];
     const changes = Object.entries(target[key]).flatMap(([slug, after]) => {
-      const table = tableOf(kind, slug, after.settings);
+      const table = tableOf(kind, slug, after.settings, naming);
       const was = recordedBefore(beforeByTable, tableBefore, table);
       if (was === undefined) {
         unpaired.push({ slug, table, after });
@@ -342,12 +409,19 @@ function entityTypeChange(args: {
     ...stated,
     ...sameColumnRenames(previous, next, stated, columnOf),
   ]);
+  // The old columns as the old owner made them: an entity the file moves between the Schema
+  // Builder and code (a Builder's unbounded text becoming code's bounded one) changes type there.
+  const builtByBefore = columnAtFor(kind, args.was.recorded).builtBy;
   const changes = fieldTypeChangesOf({
     previous,
     next,
     ...(renamed.size > 0 ? { renamed } : {}),
     dialect,
     ...at,
+    ...(builtByBefore !== at.builtBy ? { builtByBefore } : {}),
+    // A field inside a named group or a repeater too: the file changes no column for it, so its
+    // values are judged where the file runs, as the save that wrote it judged them.
+    nested: true,
   });
   const unread = unreadRenameFields({
     statements: source.statements,
@@ -359,6 +433,18 @@ function entityTypeChange(args: {
     at,
   });
   if (changes.length === 0 && unread.length === 0) return [];
+  // A relationship whose links change where they are kept is the file's own to answer for: the
+  // diff writes it as the guarded conversion `conversionBetweenShapes` names (a reference list's,
+  // a single reference's, or the guard that refuses a held link), which runs first with its own
+  // message on every database. Any other change, a relationship becoming another type or one
+  // keeping its shape under other targets (a relationship becoming an upload), is judged here: no
+  // statement of the file converts or guards it. Never one held inside JSON, which no statement
+  // converts: it stays judged under its path, and its own name names no field on the row.
+  const relationsShaped = new Set(
+    changes
+      .filter(change => change.within === undefined && guardedByTheFile(change))
+      .map(change => change.to.name)
+  );
   return [
     {
       kind,
@@ -372,13 +458,29 @@ function entityTypeChange(args: {
         // companion is always named and each value read from whichever table holds it.
         translationsTable,
         ...perLanguageBefore(args.was.recorded.settings, readFrom, previous),
+        ...perLanguageAfter(after.settings, next),
         previous,
         next,
         ...(renamed.size > 0 ? { renamed } : {}),
+        ...(relationsShaped.size > 0 ? { ignore: relationsShaped } : {}),
+        ...(builtByBefore !== at.builtBy ? { builtByBefore } : {}),
+        ...retypedOf(source, [translationsTable, `${table}_locales`]),
         ...at,
       },
     },
   ];
+}
+
+/** The fields the change's `retypes` files retype in the first of `tables` they name. */
+function retypedOf(
+  source: FileTypeChangeSource,
+  tables: readonly string[]
+): Pick<EntityTypeChangeInput, "retypedTranslations"> {
+  for (const table of tables) {
+    const fields = source.retyped?.get(table.toLowerCase());
+    if (fields !== undefined) return { retypedTranslations: fields };
+  }
+  return {};
 }
 
 /**

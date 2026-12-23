@@ -52,6 +52,11 @@ export {
 } from "../plugin-events/postgres";
 export { nextlyLimitStore } from "../limit-store/postgres";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/postgres";
+export { nextlyCliCredentialsPg as nextlyCliCredentials } from "../cli-credentials/postgres";
+export { nextlyCliSignInRequestsPg as nextlyCliSignInRequests } from "../cli-sign-in-requests/postgres";
+export { nextlyDataRunsPg as nextlyDataRuns } from "../data-runs/postgres";
+export { nextlyApprovalRequestsPg as nextlyApprovalRequests } from "../approval-requests/postgres";
+export { nextlyHeldWritesPg as nextlyHeldWrites } from "../held-writes/postgres";
 export { nextlySpentChallenges } from "../spent-challenges/postgres";
 export { nextlySchemaOwners } from "../schema-owners/postgres";
 export { nextlyWidgetLayout } from "../widget-layout/postgres";
@@ -142,11 +147,16 @@ export { nextlyJobsPg as nextlyJobs } from "../jobs/postgres";
 // Each person's own notices; in the bundle for the reason the releases note
 // above gives — this map is what the push creates.
 export { nextlyNoticesPg as nextlyNotices } from "../notices/postgres";
+export { nextlyNoticeSettingsPg as nextlyNoticeSettings } from "../notice-settings/postgres";
 // Each reader's pinned entries and dashboard preferences; in the bundle for
 // the reason the releases note above gives — this map is what the push
 // creates.
 export { nextlyDashboardPinsPg as nextlyDashboardPins } from "../dashboard-pins/postgres";
 export { nextlyDashboardPreferencesPg as nextlyDashboardPreferences } from "../dashboard-preferences/postgres";
+// The entries and Singles each person opened in their editor; in the bundle
+// for the reason the releases note above gives — this map is what the push
+// creates.
+export { nextlyRecentItemsPg as nextlyRecentItems } from "../recent-items/postgres";
 // Which media items each document uses; in the bundle for the reason the
 // releases note above gives — this map is what the push creates.
 export { nextlyMediaUsagePg as nextlyMediaUsage } from "../media-usage/postgres";
@@ -164,6 +174,8 @@ export { nextlyExternalIdentitiesPg as nextlyExternalIdentities } from "../exter
 export { nextlyVersionViewsPg as nextlyVersionViews } from "../version-views/postgres";
 export { nextlyReviewStatesPg as nextlyReviewStates } from "../review-states/postgres";
 export { nextlyTranslationProvenancePg as nextlyTranslationProvenance } from "../translation-provenance/postgres";
+export { nextlyTranslationSourcesPg as nextlyTranslationSources } from "../translation-sources/postgres";
+export { nextlyTranslationSuggestionsPg as nextlyTranslationSuggestions } from "../translation-suggestions/postgres";
 export { nextlyWorkflowSettingsPg as nextlyWorkflowSettings } from "../workflow-settings/postgres";
 export { nextlyScheduleWindowsPg as nextlyScheduleWindows } from "../schedule-windows/postgres";
 // The record of content events; in the bundle so freshPushSchema creates the
@@ -176,3 +188,5 @@ export {
 // a fresh database, for the reason the release tables above give.
 export { nextlyPreviewLinksPg as nextlyPreviewLinks } from "../preview-links/postgres";
 export { nextlyLanguagesPg as nextlyLanguages } from "../languages/postgres";
+// Deleted items, kept until restored or removed for good.
+export { nextlyTrashPg as nextlyTrash } from "../trash/postgres";

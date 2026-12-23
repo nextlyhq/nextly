@@ -101,9 +101,18 @@ export type { DocumentCreateDialogProps } from "@nextlyhq/admin/kit/core";
  *   page also every field of `DocumentPanelSectionProps`.
  * - `DocumentTabProps`: a tab declared at an edit page's place
  *   (`kind: "tab"`): the place's `context` and `entry`, `setBadge` to show a
- *   count beside the tab's label, the document form's `control` to read what
- *   the author typed and write values the bar's Save stores, and
- *   `documentLock`. Handed on a saved entry, a new one and a Single alike.
+ *   count beside the tab's label, and `documentLock`. On the live document
+ *   the tab also holds the document form's `control`, to read what the
+ *   author typed and write values the bar's Save stores. While a past
+ *   version is on screen it holds a read-only view of that version's values
+ *   under `pastVersion.values` (empty while `pastVersion.loading` says the
+ *   version is still being read, or once `pastVersion.failed` says it could
+ *   not be), the lock held (`readOnly` and
+ *   `actionsDisabled` both `true`), and no `control`, so it neither reads
+ *   nor offers actions on the live form; the document hooks read that
+ *   version there too, and write nothing. A tab tells the two arms apart by
+ *   `"pastVersion" in props`. Handed on a saved entry, a new one and a
+ *   Single alike.
  *
  * All are drawn inside the document's editor, so `useDocumentLocale()` names
  * the language being edited — the one a replaced Unpublish acts on — and
@@ -301,10 +310,24 @@ export { useLeaveWithoutWarning } from "@nextlyhq/admin/kit/document";
  *   `store.checkBeforeWrite(check)` (@experimental) has the store make
  *   `check` immediately before it writes, after every handler and tracked
  *   write: a handler that judged the work checks there that it is unchanged,
- *   and `false` runs every handler again.
+ *   and `false` runs every handler again. `store.beforeGoingLive(step)`
+ *   (@experimental) runs `step` right before the language on screen goes
+ *   live, and only then: after the handlers where the action publishes at
+ *   once, and inside a Publish that first stores the work, right before it
+ *   publishes. A Publish that opens "Choose what to publish…" instead runs no
+ *   step; ask there through `usePublishPartsSection`. The step is handed a
+ *   store of its own run, with `writesSettled` and `checkBeforeWrite`.
  * - `useTrackedWrite()` counts a write the document depends on but does not
  *   contain. Storing actions wait for it and are refused, naming it, while its
  *   latest attempt has failed.
+ *
+ * - `useDocumentMenuActions()` (@experimental) is the header's ⋯ rows for a
+ *   view that draws `<DocumentSaveAndPublish />`: `{ document, danger }`, in
+ *   the header's order with each row's reason, less what the pair's Publish
+ *   arrow holds (Unpublish). The same rows `useDocumentActions().actions`
+ *   lists, read before that list flattens the arrow's rows into `menu`; run
+ *   one with `run(id)`. Null outside a document editor. Intended to be
+ *   stable once the page editor that first uses it settles.
  *
  * Running an action never bypasses the editor: a colleague's claim, a past
  * version on screen, a save in flight and the questions Unpublish and Discard
@@ -312,15 +335,18 @@ export { useLeaveWithoutWarning } from "@nextlyhq/admin/kit/document";
  */
 export {
   useDocumentActions,
+  useDocumentMenuActions,
   useBeforeDocumentAction,
   useTrackedWrite,
   type DocumentActions,
+  type DocumentMenuActions,
   type DocumentAction,
   type ActionPlacement,
   type ActionGroup,
   type DocumentActionOutcome,
   type DocumentSaveState,
   type BeforeDocumentAction,
+  type GoingLiveStep,
   type StoreReadiness,
   type SubmitRefusal,
 } from "@nextlyhq/admin/kit/document";
@@ -404,6 +430,109 @@ export {
 } from "@nextlyhq/admin/kit/document";
 
 /**
+ * What would hold the document's publishing back now (@experimental), for a
+ * view that covers the form and says so before Publish is pressed.
+ *
+ * - `useDocumentPublishHolds()`: each field the rules the editor's Publish
+ *   judges by would refuse now (`path`, `label`, `message`), with `show()`,
+ *   which shows the field where the editor around the view can (the form's
+ *   own body in a view's Details) and answers whether it could. Judged by the
+ *   editor's own publish rules, never a copy of them. Null where it is not
+ *   known: outside a document's form, or an editor that records no publish
+ *   rules. What only the server can judge is said when Publish asks it.
+ *
+ * Intended to be stable once the page editor that first uses it settles.
+ */
+export {
+  useDocumentPublishHolds,
+  type DocumentPublishHold,
+} from "@nextlyhq/admin/kit/document";
+
+/**
+ * The document's share popover (@experimental), for a view that offers
+ * "Share preview link…" in a control of its own.
+ *
+ * - `useCanSharePreview()`: whether the editor offers to share a preview link
+ *   for this document, on the same terms as its own "Share preview link…".
+ * - `<DocumentSharePreview open onOpenChange>{anchor}</DocumentSharePreview>`:
+ *   the editor's share popover for this document, hanging from `anchor`;
+ *   `anchor` alone where nothing may be shared.
+ *
+ * Intended to be stable once the page editor that first uses it settles.
+ */
+export {
+  DocumentSharePreview,
+  useCanSharePreview,
+  type DocumentSharePreviewProps,
+} from "@nextlyhq/admin/kit/document";
+
+/**
+ * The document's Languages button as its editor draws it in the header
+ * (@experimental), for a full-window view's bar that replaces the header.
+ *
+ * `<DocumentLanguages />` counts the translations that need work and opens
+ * the menu: each language with its state and its word ("Edit", "Translate"
+ * where the person may change it, "Open" where they may only read it), a
+ * filter once the site has more than eight languages, then "Publish other
+ * languages…" and "Manage languages…" where the person may. `iconOnly` keeps
+ * the globe alone, the word spoken, for a bar too narrow for it, as the
+ * editor's button does on a phone; the bar decides by its own room.
+ *
+ * Drawn by the admin from the props the editor gives its own header's
+ * button, so the two can't disagree. Nothing outside a document editor, on a
+ * document that is not translated, or on a site with one language.
+ *
+ * Experimental while the first view that places it settles: its props may
+ * change, and it may come to read the bar's room itself.
+ */
+export { DocumentLanguages } from "@nextlyhq/admin/kit/document";
+
+/**
+ * The site's environment for a full-window view's bar (@experimental), as
+ * the admin's top bar shows it: a view that hides the top bar draws
+ * `<EnvironmentBarMark />` in its own bar, after its back control and before
+ * the document's title, so a person editing the live site still sees "Live"
+ * there.
+ *
+ * On production it is the calm "Live" label, the site's own label for its
+ * environment beside it, and "HELD" while the site is held; it opens the
+ * environment's details. On local and staging the admin's strip above the
+ * window carries the environment, and this draws nothing, as the top bar's
+ * does. Drawn by the admin from the answer its strip asks for, so it asks
+ * for nothing itself.
+ *
+ * Experimental while the views that place it settle: it may come to take
+ * the bar's room into account.
+ */
+export { EnvironmentBarMark } from "@nextlyhq/admin/kit/document";
+
+/**
+ * The rules `<DocumentSaveAndPublish />` reads its Save and Publish by
+ * (@experimental), for a Save and Publish that store something other than
+ * the document, so their states can't drift from the document's:
+ *
+ * - `saveButtonView`: "Save", "Saving…", "Retry save" with the reason, or a
+ *   quiet "Saved" with when in its tooltip, first match wins.
+ * - `publishButtonView`: "Publishing…", "Scheduled", "Publish", "Publish
+ *   changes" or a quiet "Published", first match wins, decided from a
+ *   `DocumentLifecycle` (whether it has ever been live, is live now, and has
+ *   saved changes beside the live version).
+ *
+ * Experimental while editing a second document in place settles: an input
+ * may gain fields as the document's own Save and Publish do, and a view may
+ * gain a state.
+ */
+export {
+  publishButtonView,
+  saveButtonView,
+  type DocumentLifecycle,
+  type PublishButtonInput,
+  type PublishButtonView,
+  type SaveButtonInput,
+  type SaveButtonView,
+} from "@nextlyhq/admin/kit/document";
+
+/**
  * How a document view restores its own field from a recovery point
  * (@experimental).
  *
@@ -469,6 +598,8 @@ export {
  * entry header draws it), `group: "content"` everything else; and
  * `leaveOut` names top-level fields the surface draws its own way, such as
  * another editor of its kind. A left-out field keeps its value in the form.
+ * `addressLabel` names the dialog's address otherwise than "Address", where
+ * the surface draws another address of the entry above it.
  * `null` answers the same question for what is asked: nothing left to draw.
  *
  * ```tsx
@@ -518,6 +649,57 @@ export type {
  * caller is mounted; outside a document view nothing asks.
  */
 export { useRevealField, type FieldReveal } from "@nextlyhq/admin/kit/document";
+
+/**
+ * Show the document's own form beside a document view's surface
+ * (@experimental). `useDocumentDetails()` answers `{ shown, show }`, or
+ * `null` where the editor gives the view no form body: `shown` is whether the
+ * address (`?view=details`) shows the form's body in place of the view's own
+ * surface, and `show(true | false, { tab })` moves between the two as a new
+ * history entry, never saving and never asking about unsaved work. Call it
+ * with `{ offer: true }` where the view offers the body to the author (where
+ * it draws the way to it): only then does a refused field's "Show me" open
+ * the body at the field.
+ * `<DocumentDetailsBody tabs={…} />` draws that body (its tabs, plugins'
+ * among them, and its fields) where the view places it; keep it drawn,
+ * hidden, while the surface shows, so the form keeps its place. `tabs` are
+ * the view's own place's tabs (`usePlaceTabs`), drawn after the form's in the
+ * same row; `unsaved` is the view's own field as it holds it, not yet in the
+ * form, which a tab in the body reads through `useDocumentViewUnsaved()` in
+ * place of the form's value (a preview worked out from the content).
+ */
+export {
+  DocumentDetailsBody,
+  useDocumentDetails,
+  useDocumentViewUnsaved,
+  type DocumentDetails,
+  type DocumentViewUnsaved,
+} from "@nextlyhq/admin/kit/document";
+
+/**
+ * A document view's History (@experimental). `useDocumentViewHistory()`
+ * answers the document's version history for a view to place in its own
+ * layout, or `null` outside a document view the admin gives one to:
+ * `offered` (the document is saved, keeps versions and the person may read
+ * them), `open` and `setOpen(open)` (kept in the address, `?history=1`, so
+ * Back closes it), `version` (the version chosen in the list, with its
+ * stored `values` by field name once read, and who saved it when), and that
+ * version's actions: `compare()` (a wide comparison with the newest saved
+ * version, over the view), `restore()` (asks once, then restores the version
+ * as the working draft on the server, keeping the draft it replaces in
+ * History as "Before restore", publishing nothing; absent where the person
+ * may not or the content keeps no drafts) and `backToCurrent()`. After a
+ * restore the view is drawn afresh over the restored values, as after a
+ * recovery restore. `<DocumentHistoryPanel />` is the element the list is
+ * drawn in, where the view places it (its right panel); it draws nothing
+ * while History is closed.
+ */
+export {
+  DocumentHistoryPanel,
+  useDocumentViewHistory,
+  type DocumentViewHistory,
+  type DocumentViewPastVersion,
+} from "@nextlyhq/admin/kit/document";
 
 /**
  * Edit this site's rich text from your own surface (@experimental).
@@ -1016,6 +1198,74 @@ export type {
 } from "@nextlyhq/admin/kit/core";
 
 /**
+ * Add to "Choose what to publish…" (@experimental), the dialog that publishes
+ * a document's chosen languages and shared fields as stored, past the
+ * editor's own Publish, so a `useBeforeDocumentAction` question never reaches
+ * it.
+ *
+ * - `usePublishPartsSection(section)` draws `section`, a component made once,
+ *   under the chosen parts while the caller is mounted inside the document
+ *   editor; `null` draws none. It is given the document and the parts as
+ *   chosen (`locales`, `shared`), kept current as the choice changes. The
+ *   dialog draws none of its words: the section owns them.
+ * - `useBeforePublishParts(step)`, called inside the section, runs `step`
+ *   once the person confirms, before the parts go live, with the parts as
+ *   sent, and a `signal` that aborts where the person closes the dialog
+ *   meanwhile: checked before acting on the server. It may wait for an
+ *   answer still on its way. An `AbortError` keeps the dialog open with
+ *   nothing published; any other error is said in the dialog, which stays
+ *   open too. A step registered while an earlier one waits runs in its turn.
+ *
+ * ```tsx
+ * function UsedParts({ document, locales }: PublishPartsSectionProps) {
+ *   useBeforePublishParts(async (_chosen, signal) => {
+ *     if (!signal.aborted) await publishWhatTheyUse(document, locales);
+ *   });
+ *   return <p>Publishing these languages publishes what they use too.</p>;
+ * }
+ * function AskBeforePublish(): null {
+ *   usePublishPartsSection(UsedParts);
+ *   return null;
+ * }
+ * ```
+ */
+export {
+  useBeforePublishParts,
+  usePublishPartsSection,
+} from "@nextlyhq/admin/kit/document";
+export type {
+  BeforePublishParts,
+  PublishPartsChosen,
+  PublishPartsDocument,
+  PublishPartsSection,
+  PublishPartsSectionProps,
+} from "@nextlyhq/admin/kit/document";
+
+/**
+ * A component drawn once in each document editor whose fields include a field
+ * of a type the plugin owns (@experimental), at any depth and whether that
+ * field is drawn or not: a field in a collapsed group or a repeater row not
+ * shown has no component of its own on screen. For what a plugin does for
+ * every such field at once, such as asking about all of them before a
+ * publish (`usePublishPartsSection` with `useDocumentFieldsOfType`). Drawn in
+ * the document's own editor only, never in a nested form, and given the
+ * document's form (`control`).
+ *
+ * ```tsx
+ * function AskBeforePublish(): null {
+ *   usePublishPartsSection(UsedParts);
+ *   return null;
+ * }
+ * registerFieldTypeCompanion("my-field", AskBeforePublish);
+ * ```
+ */
+export { registerFieldTypeCompanion } from "@nextlyhq/admin/kit/document";
+export type {
+  FieldTypeCompanion,
+  FieldTypeCompanionProps,
+} from "@nextlyhq/admin/kit/document";
+
+/**
  * The live values of the document being edited (@experimental), for any
  * component a plugin draws inside the editor: a block, a side panel section
  * or a tab, on an entry, a new one or a Single. A place's `entry` prop is the
@@ -1028,15 +1278,28 @@ export type {
  *   document changed, or writes nothing and answers `false` while the
  *   document's content is held. `set(null)` returns a field to automatic.
  *
- * Both read the editor's own form, never the nearest form context, so a
- * plugin component with a form of its own still reads the document. Both
- * answer `null` outside a document editor.
+ * - `useDocumentFieldsOfType(fieldType)`: a read of every field of a type,
+ *   its form path and value now, and whether it keeps a value per language
+ *   (`perLanguage`), drawn or not: each one outside repeaters,
+ *   and one for each row of a repeater as it stands, saved or not; read
+ *   `{ saved: true }`, as last saved, so for what is stored. For a surface
+ *   acting for every field of its type at once, such as a question asked
+ *   before a publish about all of them.
+ *
+ * They read the editor's own form, never the nearest form context, so a
+ * plugin component with a form of its own still reads the document. Each
+ * answers `null` outside a document editor.
  */
 export {
   useDocumentField,
+  useDocumentFieldsOfType,
   useDocumentValues,
 } from "@nextlyhq/admin/kit/document";
-export type { DocumentField } from "@nextlyhq/admin/kit/document";
+export type {
+  DocumentField,
+  DocumentFieldOfType,
+  DocumentFieldsOfTypeRead,
+} from "@nextlyhq/admin/kit/document";
 
 /**
  * Draw the contributions sent to an admin place (@experimental): blocks with
@@ -1249,6 +1512,18 @@ export type {
 } from "@nextlyhq/admin/kit/plugin-parts";
 
 /**
+ * Ask before a move away drops a plugin page's unsaved work (@experimental).
+ * Wrap the page in `<LeaveGuard isDirty={changed}>`: while `isDirty`, a link
+ * inside the admin, Back or Forward, or closing the tab asks the admin's own
+ * unsaved-changes question, the one every editor asks, and the page stays
+ * unless the author discards. `disabled` asks nothing; `onDiscard` hears a
+ * leave the author chose. Inside it, `useLeaveWithoutWarning()` lets a move
+ * the page has already asked about go unquestioned.
+ */
+export { LeaveGuard } from "@nextlyhq/admin/kit/plugin-parts";
+export type { LeaveGuardProps } from "@nextlyhq/admin/kit/plugin-parts";
+
+/**
  * A segmented control (@experimental): a radio group drawn as one row of
  * options, for a short choice that should stay in view — a page's View / Edit
  * switch, a filter of three states, a setting such as a title separator.
@@ -1435,6 +1710,34 @@ export type {
   FixedFieldSetting,
 } from "@nextlyhq/admin/kit/field-ui";
 /**
+ * One field's row in a list of fields, drawn as the Schema Builder's list
+ * draws it, so a plugin's field list reads like every other:
+ * - `FieldListRow` is the row: a type box with the type's short mark, the
+ *   label, the plain type name and the field's name, and its badges as pills.
+ *   Before and after the row's text, `leading` and `trailing` hold a drag
+ *   handle and the row's actions; `renderItem` draws the element the text
+ *   sits in (a button that selects the field, say); `selected` marks it.
+ * - `FieldListRowBadge` is one badge: its text, what a screen reader says in
+ *   place of a short text, and a title for its detail.
+ * - `widthBadge` is the badge for a field below full width ("50%", said as
+ *   "half width"), or `null` for a full-width one.
+ * - `FieldTypeMark` is the type box alone, and `FieldListBadge` one badge alone.
+ * Experimental until every built-in field list uses them.
+ *
+ * @experimental
+ */
+export {
+  FieldListBadge,
+  FieldListRow,
+  FieldTypeMark,
+  widthBadge,
+} from "@nextlyhq/admin/kit/field-ui";
+export type {
+  FieldListRowBadge,
+  FieldListRowProps,
+  WidthBadge,
+} from "@nextlyhq/admin/kit/field-ui";
+/**
  * Whether a numeric validation bound can be kept as it stands — the rule the
  * field settings panel says under each bound. A surface that saves what the
  * panel edited asks this of every bound before it persists, so a bound the
@@ -1490,6 +1793,27 @@ export { useMediaResolver } from "@nextlyhq/admin/kit/core";
  * @experimental
  */
 export { useMediaSearcher } from "@nextlyhq/admin/kit/core";
+/**
+ * The address to draw a stored media file from in the admin: an image on
+ * this site's local disk (`/uploads/...`) is drawn through the admin's own
+ * media route, which the signed-in session reaches and which checks it may
+ * read media; an address on another host is drawn as it is. Use it for every
+ * `<img>` a plugin's admin screen draws from a media item's `url` or
+ * `thumbnailUrl`, and keep storing the item's own address.
+ *
+ * @experimental
+ */
+export { adminMediaSrc } from "@nextlyhq/admin/kit/core";
+
+/**
+ * Loads the icon set the admin's icon fields offer (`lucide:<name>` ids), on
+ * demand: the same chunk the admin's own icon picker loads, loaded once. Hand
+ * it to `@nextlyhq/ui`'s `IconField` as `loadIcons`, or resolve an icon by id
+ * from the source it returns and draw it with `IconGlyph`.
+ *
+ * @experimental
+ */
+export { loadLucideIcons } from "@nextlyhq/admin/kit/core";
 
 /**
  * @experimental The media library as a dialog a plugin can open: browse,
@@ -1712,6 +2036,11 @@ export type {
   PluginMenuItemFields,
   PluginPanelGroup,
 } from "nextly";
+/**
+ * @experimental The groups and pages a plugin hosts in the admin's Settings,
+ * as the package root exports them.
+ */
+export type { PluginSettingsGroup, PluginSettingsPage } from "nextly";
 
 /**
  * `WEB_FONT_FORMATS` — the web font formats the host accepts, serves and

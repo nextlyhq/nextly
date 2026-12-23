@@ -1,17 +1,19 @@
 /**
  * Auth / RBAC dispatch handlers.
  *
- * Groups two closely related method maps into one file:
+ * Groups three closely related method maps into one file:
  *
  * - `AUTH_METHODS` — login, register, password flows, email verification
  *   against `container.auth`.
  * - `RBAC_METHODS` — role / permission / role-permission / user-role /
  *   role-inheritance operations that need access to multiple sub-services
  *   on the container, so the handler receives the full `ServiceContainer`.
+ * - `IDENTITY_METHODS` — a user's external identities, listed and unlinked
+ *   through the container's identity service.
  *
  * Every handler returns a Response built via the respondX helpers in
- * `../../api/response-shapes.ts`. See spec §5.1 for the canonical shape
- * contract.
+ * `../../api/response-shapes.ts`. The dispatcher passes the Response
+ * through unchanged. See spec §5.1 for the canonical shape contract.
  */
 
 import { z } from "zod";
@@ -22,8 +24,14 @@ import {
   respondDoc,
   respondList,
   respondMutation,
+  withSessionCacheHeaders,
 } from "../../api/response-shapes";
+import { currentRequestCaller } from "../../auth/caller-scope";
+import { getService } from "../../di/service-access";
+import type { SecurityActor } from "../../domains/auth/services/api-key-service";
+import { withTurnsOnWith } from "../../domains/auth/services/permission-turns-on-with";
 import { NextlyError } from "../../errors/nextly-error";
+import { bootedPlugins } from "../../route-handler/handler-config";
 import type { ServiceContainer } from "../../services";
 import { toPaginationMeta } from "../helpers/service-envelope";
 import {
@@ -35,6 +43,7 @@ import {
 import type { MethodHandler, Params } from "../types";
 
 type AuthService = ServiceContainer["auth"];
+type IdentityService = ServiceContainer["identities"];
 type RbacContainer = ServiceContainer;
 
 // ============================================================
@@ -64,6 +73,16 @@ function assignmentRefusal(statusCode: number): NextlyError {
     });
   }
   return NextlyError.internal({ logContext: { statusCode } });
+}
+
+/**
+ * Who a role change dispatched here is recorded as made by: the caller the
+ * request authenticated as, or `null`, core, for server code dispatching
+ * with no request. Never omitted, which would read as the site's own work
+ * and write no row (`role-change-rows`).
+ */
+function requestCaller(): SecurityActor | null {
+  return currentRequestCaller() ?? null;
 }
 
 /** A role made through a request may not be marked as a system role. */
@@ -255,8 +274,11 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       // only `false`, and the service decides a role made here is not a
       // system role.
       const { isSystem: _requested, ...input } = b as Record<string, unknown>;
+      // Who the request authenticated as, for the role's security row;
+      // `null` for server code dispatching with no request, recorded as core.
       const role = await c.roles.createRole(
-        input as Parameters<typeof c.roles.createRole>[0]
+        input as Parameters<typeof c.roles.createRole>[0],
+        { by: requestCaller() }
       );
       return respondMutation("Role created.", role, { status: 201 });
     },
@@ -265,14 +287,15 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
     execute: async (c, p, body) => {
       if (!p.roleId || !body)
         throw new Error("RoleId and changes data are required");
-      const role = await c.roles.updateRole(p.roleId, body);
+      const role = await c.roles.updateRole(p.roleId, body, requestCaller());
       return respondMutation("Role updated.", role);
     },
   },
   deleteRole: {
     execute: async (c, p) => {
       const role = await c.roles.deleteRole(
-        requireParam(p, "roleId", "RoleId")
+        requireParam(p, "roleId", "RoleId"),
+        requestCaller()
       );
       return respondMutation("Role deleted.", role);
     },
@@ -295,7 +318,28 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
         // more enforces nothing, so it must not be offered as a choice.
         includeOrphaned: toBoolean(p.includeOrphaned),
       });
-      return respondList(result.data, toPaginationMeta(result.meta));
+      // With the permissions each one turns on with, so the role editor can
+      // give a role made the usual way what an upgrade gave existing ones.
+      const items = await withTurnsOnWith(result.data, {
+        // As the running runtime booted them, with the route config or without.
+        plugins: bootedPlugins(),
+        schemas: async () => ({
+          entities: [
+            ...(await getService(
+              "collectionRegistryService"
+            ).getAllCollectionsForRead()),
+            ...(await getService(
+              "singleRegistryService"
+            ).getAllSinglesForRead()),
+          ],
+          fieldGroups: new Map(
+            (
+              await getService("fieldGroupRegistryService").getAllComponents()
+            ).map(record => [String(record.slug), record.fields])
+          ),
+        }),
+      });
+      return respondList(items, toPaginationMeta(result.meta));
     },
   },
   getPermissionById: {
@@ -328,12 +372,16 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
           "Action, resource, name, and slug parameters are required"
         );
       }
+      // Who the request authenticated as, for the permission's security
+      // row; `null` for server code dispatching with no request.
       const permission = await c.permissions.ensurePermission(
         action,
         resource,
         name,
         slug,
-        description
+        description,
+        undefined,
+        requestCaller()
       );
       // ensurePermission may create OR return existing; status 200 covers
       // both since this operation is idempotent and the caller can't tell
@@ -347,7 +395,8 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
         throw new Error("PermissionId and changes data are required");
       const permission = await c.permissions.updatePermission(
         p.permissionId,
-        body
+        body,
+        requestCaller()
       );
       return respondMutation("Permission updated.", permission);
     },
@@ -358,7 +407,8 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
         throw new Error("Action and resource parameters are required");
       const permission = await c.permissions.deletePermission(
         p.action,
-        p.resource
+        p.resource,
+        requestCaller()
       );
       return respondMutation("Permission deleted.", permission);
     },
@@ -366,7 +416,8 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
   deletePermissionById: {
     execute: async (c, p) => {
       const permission = await c.permissions.deletePermissionById(
-        requireParam(p, "permissionId", "PermissionId")
+        requireParam(p, "permissionId", "PermissionId"),
+        requestCaller()
       );
       return respondMutation("Permission deleted.", permission);
     },
@@ -394,10 +445,11 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       // addPermissionToRole may return void or a row; either way, the
       // useful info for the client is the role/action/resource trio
       // they just changed.
-      await c.rolePermissions.addPermissionToRole(p.roleId, {
-        action: b.action,
-        resource: b.resource,
-      });
+      await c.rolePermissions.addPermissionToRole(
+        p.roleId,
+        { action: b.action, resource: b.resource },
+        requestCaller()
+      );
       return respondAction("Permission added to role.", {
         roleId: p.roleId,
         action: b.action,
@@ -414,10 +466,11 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
         // NextlyError(NOT_FOUND) for missing rows, which propagates to
         // the caller as an error response.
         const perm = await c.permissions.getPermissionById(p.permissionId);
-        await c.rolePermissions.removePermissionFromRole(p.roleId, {
-          action: perm.action,
-          resource: perm.resource,
-        });
+        await c.rolePermissions.removePermissionFromRole(
+          p.roleId,
+          { action: perm.action, resource: perm.resource },
+          requestCaller()
+        );
         return respondAction("Permission removed from role.", {
           roleId: p.roleId,
           permissionId: p.permissionId,
@@ -429,10 +482,11 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
           "RoleId and permission data (action, resource) are required"
         );
       }
-      await c.rolePermissions.removePermissionFromRole(p.roleId, {
-        action: b.action,
-        resource: b.resource,
-      });
+      await c.rolePermissions.removePermissionFromRole(
+        p.roleId,
+        { action: b.action, resource: b.resource },
+        requestCaller()
+      );
       return respondAction("Permission removed from role.", {
         roleId: p.roleId,
         action: b.action,
@@ -451,7 +505,8 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       // asked for is stored as the plain four it stands for.
       const stored = await c.rolePermissions.setRolePermissions(
         p.roleId,
-        permissionIds
+        permissionIds,
+        { by: requestCaller() }
       );
       return respondAction("Role permissions updated.", {
         roleId: p.roleId,
@@ -497,12 +552,15 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
           ],
         });
       }
+      // Who the request authenticated as, for the change's security row;
+      // none for server code dispatching with no request.
+      const by = currentRequestCaller();
       const result = await c.userRoles.assignRoleToUser(
         p.userId,
         roleId,
         options.data.expiresAt === undefined
-          ? {}
-          : { expiresAt: options.data.expiresAt }
+          ? { by }
+          : { expiresAt: options.data.expiresAt, by }
       );
       // A result that says it failed is a refusal, not a success with a
       // message the caller never reads.
@@ -517,7 +575,12 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
     execute: async (c, p) => {
       if (!p.userId || !p.roleId)
         throw new Error("UserId and roleId parameters are required");
-      await c.userRoles.unassignRoleFromUser(p.userId, p.roleId);
+      // Who the request authenticated as, for the change's security row.
+      await c.userRoles.unassignRoleFromUser(
+        p.userId,
+        p.roleId,
+        currentRequestCaller()
+      );
       return respondAction("Role unassigned from user.", {
         userId: p.userId,
         roleId: p.roleId,
@@ -550,7 +613,11 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       if (!childRoleId || !p.parentRoleId) {
         throw new Error("ChildRoleId and parentRoleId parameters are required");
       }
-      await c.roleInheritance.addRoleInheritance(childRoleId, p.parentRoleId);
+      await c.roleInheritance.addRoleInheritance(
+        childRoleId,
+        p.parentRoleId,
+        requestCaller()
+      );
       return respondAction("Role inheritance added.", {
         childRoleId,
         parentRoleId: p.parentRoleId,
@@ -564,7 +631,8 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
       }
       await c.roleInheritance.removeRoleInheritance(
         p.childRoleId,
-        p.parentRoleId
+        p.parentRoleId,
+        requestCaller()
       );
       return respondAction("Role inheritance removed.", {
         childRoleId: p.childRoleId,
@@ -574,6 +642,23 @@ const RBAC_METHODS: Record<string, MethodHandler<RbacContainer>> = {
   },
 };
 
+/**
+ * The methods {@link AUTH_METHODS} dispatches, by name: read from the map
+ * itself, so a method added to it is in this list. What a check over every
+ * dispatched operation enumerates.
+ */
+export const AUTH_METHOD_NAMES: readonly string[] = Object.freeze(
+  Object.keys(AUTH_METHODS)
+);
+
+/**
+ * The methods {@link RBAC_METHODS} dispatches, by name: read from the map
+ * itself, so a method added to it is in this list. What a check over every
+ * dispatched operation enumerates.
+ */
+export const RBAC_METHOD_NAMES: readonly string[] = Object.freeze(
+  Object.keys(RBAC_METHODS)
+);
 // ============================================================
 // Dispatch entrypoints
 // ============================================================
@@ -587,6 +672,74 @@ export function dispatchAuth(
   const handler = AUTH_METHODS[method];
   if (!handler) throw new Error(`Unknown method: ${method}`);
   return handler.execute(services.auth, params, body);
+}
+
+/**
+ * A user's external identities: the listing and the unlink of the rows the
+ * user's account owns, answered in the canonical shapes — the listing as one
+ * page of `{ items, meta }`, the unlink as `{ message, item }` naming the
+ * identity removed, as the Direct API answers both. The listing is told to
+ * one caller, so its answer is never cached for another.
+ */
+const IDENTITY_METHODS: Record<string, MethodHandler<IdentityService>> = {
+  listUserIdentities: {
+    execute: async (svc, p) => {
+      const identities = await svc.listExternalIdentities(
+        requireParam(p, "userId", "UserId")
+      );
+      // Every identity in one page: the listing is not paginated.
+      const limit = Math.max(identities.length, 1);
+      return withSessionCacheHeaders(
+        respondList(
+          identities,
+          toPaginationMeta({
+            total: identities.length,
+            page: 1,
+            limit,
+            totalPages: 1,
+          })
+        )
+      );
+    },
+  },
+  unlinkUserIdentity: {
+    execute: async (svc, p) => {
+      const userId = requireParam(p, "userId", "UserId");
+      const identityId = requireParam(p, "identityId", "IdentityId");
+      // Who the request authenticated as, for the unlink's security row.
+      await svc.unlinkExternalIdentity(userId, identityId, requestCaller());
+      return respondMutation("Identity unlinked.", { id: identityId });
+    },
+  },
+};
+
+/**
+ * Dispatch an identities method call. The handlers take the container's
+ * identity service, as the auth ones take its auth service: it is the one
+ * service they reach.
+ */
+/**
+ * The methods {@link IDENTITY_METHODS} dispatches, by name: read from the map
+ * itself, so a method added to it is in this list. What a check over every
+ * dispatched operation enumerates.
+ */
+export const IDENTITY_METHOD_NAMES: readonly string[] = Object.freeze(
+  Object.keys(IDENTITY_METHODS)
+);
+
+export function dispatchIdentities(
+  services: ServiceContainer,
+  method: string,
+  params: Params,
+  body: unknown
+): Promise<unknown> {
+  const handler = IDENTITY_METHODS[method];
+  if (!handler) {
+    throw NextlyError.internal({
+      logContext: { reason: "unknown-identity-method", method },
+    });
+  }
+  return handler.execute(services.identities, params, body);
 }
 
 export function dispatchRbac(

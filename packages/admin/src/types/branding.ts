@@ -4,6 +4,7 @@ import type {
   PluginDocumentActionOverride,
   AdminContributionsMeta,
   PluginListFilterDeclaration,
+  PluginRouteMount,
   PublishedContentSource,
 } from "nextly/config";
 import type { PluginFieldTypeMeta } from "nextly/field-catalog";
@@ -32,22 +33,27 @@ export type PluginUserMenuItemMeta = {
 export interface ResolvedBrandingColors {
   primary?: string;
   primaryForeground?: string;
+  /** The primary button's hover fill, chosen with the label. */
+  primaryHover?: string;
   accent?: string;
   accentForeground?: string;
 }
 
 /**
- * Where a plugin's admin surfaces appear in the sidebar, as delivered via
- * `/admin-meta`. Mirrors the server's `PluginNavSection`.
+ * The place a plugin's menu item or page is drawn in, as delivered via
+ * `/admin-meta`. Mirrors the server's `PluginNavSection`: the plugin's own
+ * standalone panel, Collections, Singles, the Users group of Settings,
+ * Settings, or no menu at all (`"none"`). There is no Plugins place. An older
+ * server can still send a value outside this list ("plugins", "media"), which
+ * the admin reads as no place (`pluginPlace`).
  */
 export type PluginNavSectionMeta =
-  | "dashboard"
+  | "standalone"
   | "collections"
   | "singles"
-  | "media"
-  | "plugins"
+  | "users"
   | "settings"
-  | "standalone";
+  | "none";
 
 /**
  * A plugin sidebar menu item, delivered via `/admin-meta`. Mirrors the
@@ -58,10 +64,14 @@ export interface PluginMenuItemMeta {
   to: string;
   icon?: string;
   order?: number;
-  requiredPermission?: string;
+  /** One permission, or a list of which any one is enough. */
+  requiredPermission?: string | string[];
   /**
-   * Which sidebar section lists this item, as declared by the plugin. Absent
-   * defers to the plugin's own `placement` rather than meaning "Plugins".
+   * The place this item is listed in, resolved by the server from the site's
+   * override, the item's own `section` and its plugin's placement; listed
+   * there and nowhere else, and in no menu for `"none"`. Absent (an older
+   * server) defers to the plugin's own `placement`. A child carries none: it
+   * is drawn under its parent.
    */
   section?: PluginNavSectionMeta;
   /**
@@ -74,6 +84,11 @@ export interface PluginMenuItemMeta {
   count?: PluginItemCountMeta;
   /** A pill beside the label, shown only while its number is above 0. */
   badge?: PluginItemCountMeta;
+  /**
+   * Beside a `badge` only: the item is left out of the panel while its
+   * number reads 0, and shown while it is read or could not be.
+   */
+  hidesAtZero?: boolean;
   children?: PluginMenuItemMeta[];
 }
 
@@ -92,14 +107,45 @@ export interface PluginPanelGroupMeta {
   label: string;
 }
 
+/**
+ * A group of the Settings menu a plugin hosts pages in, delivered via
+ * `/admin-meta` (`contributes.admin.settingsGroups`).
+ */
+export interface PluginSettingsGroupMeta {
+  /** The address segment after `/admin/settings/`, and the group's key. */
+  id: string;
+  label: string;
+  /** The id of the Settings group this one follows. */
+  after?: string;
+}
+
+/**
+ * A page a plugin hosts in Settings, at `/admin/settings/<group>/<path>`,
+ * delivered via `/admin-meta` (`contributes.admin.settingsPages`).
+ */
+export interface PluginSettingsPageMeta {
+  group: string;
+  path: string;
+  label: string;
+  component: string;
+  /** A lucide icon name. */
+  icon?: string;
+  order?: number;
+  /** One permission, or a list of which any one is enough. */
+  requiredPermission?: string | string[];
+}
+
 /** A plugin custom admin page, delivered via `/admin-meta`. */
 export interface PluginPageMeta {
   path: string;
   component: string;
-  requiredPermission?: string;
+  /** One permission, or a list of which any one is enough. */
+  requiredPermission?: string | string[];
   /**
-   * Which sidebar section is selected while this page is open, as declared by
-   * the plugin. Absent defers to the plugin's own `placement`.
+   * The place this page belongs to, resolved by the server (a menu item
+   * linking to it, then its own `section`, then its plugin's placement): the
+   * rail section lit while it is open, and none for `"none"`. Absent (an older
+   * server) defers to the plugin's own `placement`.
    */
   section?: PluginNavSectionMeta;
 }
@@ -171,18 +217,31 @@ export interface PluginMetadata {
   dependsOn?: Record<string, string>;
   /** @deprecated Use `placement` instead. */
   group?: string;
-  /** Immutable sidebar placement from plugin config. */
+  /**
+   * The plugin's place, from the site's override or the plugin's own
+   * `admin.placement` (`PluginNavSectionMeta`): where its menu items that
+   * name none of their own are listed. `"none"` for a plugin naming no place.
+   * Typed as a string because an older server can send a retired value.
+   */
   placement?: string;
   order?: number;
   /** Position anchor for standalone plugins (which built-in section to appear after). */
   after?: string;
   /**
-   * Where a standalone plugin's rail item goes, as an admin address the
-   * server has already resolved and checked against what the plugin owns.
-   * Absent when the plugin names none; the rail then opens the first
-   * collection or menu item its panel lists (`standalonePluginLanding`).
+   * The plugin's main page, as an admin address the server has already
+   * resolved and checked against what the plugin owns: where its "Open" goes
+   * (`pluginOpenDestination`) and, for a standalone plugin, its rail item.
+   * Absent when the plugin names none; those then open the first collection
+   * or menu item the reader may open (`standalonePluginLanding`).
    */
   landing?: string;
+  /**
+   * The plugin's settings page (one of its own pages,
+   * `/admin/plugins/<slug>/<path>`): where its "Settings" goes
+   * (`pluginSettingsDestination`). Absent when it marks none, and for a
+   * disabled plugin.
+   */
+  settingsPage?: string;
   collections: string[];
   /** Slugs of contributed singles, for the detail page's contributions view. */
   singles?: string[];
@@ -230,6 +289,14 @@ export interface PluginMetadata {
   panel?: { groups: PluginPanelGroupMeta[] };
   /** Custom admin pages contributed via `contributes.admin.pages`. */
   pages?: PluginPageMeta[];
+  /** Settings groups the plugin hosts pages in; absent when it declares none. */
+  settingsGroups?: PluginSettingsGroupMeta[];
+  /** Pages the plugin hosts in Settings; absent when it declares none. */
+  settingsPages?: PluginSettingsPageMeta[];
+  /** Every Settings group the plugin declares, by id, enabled or not. */
+  settingsGroupIds?: string[];
+  /** The plugin's Settings groups holding pages this reader may not open, by id. */
+  settingsGroupsWithheld?: string[];
   /**
    * Plugin settings UI contributed via `contributes.admin.settings`, with the
    * permission a change to those settings needs: the one the server's gate
@@ -287,6 +354,12 @@ export interface PluginMetadata {
        * entries open in this view. Present when declared.
        */
       createDialog?: string;
+      /**
+       * @experimental Present when the view draws a document read-only for
+       * someone who may read it but not change it, so they open it there
+       * rather than the form.
+       */
+      opensForReaders?: true;
     } & (
       | { slug: string }
       /**
@@ -296,8 +369,9 @@ export interface PluginMetadata {
       | {
           fieldType: string;
           /**
-           * Present when the view asks to open first on a collection whose
-           * main field is of this type, unless the collection says otherwise.
+           * Present when the view asks to open first on a collection with a
+           * field of this type wherever it sits (the one it names, of
+           * several), unless the collection says otherwise.
            */
           opensFirst?: "mainField";
         }
@@ -313,6 +387,16 @@ export interface PluginMetadata {
     slug: string;
     action: OverridableDocumentAction;
     override: PluginDocumentActionOverride;
+  }>;
+  /**
+   * @experimental The route each collection's action holds are read from,
+   * contributed via `contributes.admin.views[<slug>].actionHolds`, on the
+   * slug the admin routes. Present only for enabled plugins.
+   */
+  actionHolds?: Array<{
+    slug: string;
+    path: string;
+    mount?: PluginRouteMount;
   }>;
   /**
    * @experimental Sections added to a collection's document panel, after
@@ -376,6 +460,39 @@ export interface AdminBranding {
    * not arrived yet, not that the server is in development.
    */
   devReload?: boolean;
+
+  /**
+   * The collections and Singles a workflow holds that this reader may read,
+   * by slug, from the session-gated half alone. Absent means the server did
+   * not say (the answer has not arrived, or it comes from a server that does
+   * not send it), never that nothing is held.
+   */
+  workflowEntities?: string[];
+  /**
+   * Uploads as the server takes them: `maxFileSize` is the largest file an
+   * upload can send, in bytes (the site's `limits.fileSize`, lowered to what
+   * the host lets a request carry). Workspace half only.
+   */
+  uploads?: {
+    maxFileSize?: number;
+  };
+
+  /**
+   * Whether this reader may change the schema, as the server's definition
+   * routes judge it (every schema-change permission, all of them). From the
+   * session-gated half alone: absent means the server did not say, never that
+   * the reader may, so only `true` opens the Builders.
+   */
+  mayChangeSchema?: boolean;
+
+  /**
+   * The collections and Singles with translated fields that this reader may
+   * update in at least one language they could translate into (the site's
+   * languages but the default), by slug, from the session-gated half alone.
+   * Translations is offered to a reader it names anything for. Absent means
+   * the server did not say, never that there is nothing to translate.
+   */
+  translatableEntities?: string[];
 
   /**
    * INSTALLED plugin metadata, for sidebar rendering and plugin settings pages.

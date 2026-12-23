@@ -19,12 +19,27 @@ export const ROUTES = {
   USERS_EDIT: "/admin/users/edit/[id]",
   /** The signed-in person's own account page. */
   ACCOUNT: "/admin/account",
+  /** The signed-in person's own Inbox: every item, paged and filtered. */
+  INBOX: "/admin/inbox",
+
+  // Where a person approves a command line's sign-in (experimental): from the
+  // browser `nextly login` opens, and by the code `nextly login --device` shows.
+  CLI_SIGN_IN: "/admin/cli-sign-in",
+  CLI_SIGN_IN_CODE: "/admin/cli-sign-in/code",
+  // Where a person approves or refuses what an agent, or their own command
+  // line, asked to do on the site (experimental): the link a held run prints.
+  APPROVAL: "/admin/approvals/[id]",
 
   // Media routes
   MEDIA: "/admin/media",
 
   // Translations
   TRANSLATIONS: "/admin/translations",
+  // One document in one language: an entry by its id, or a Single. Outside
+  // /admin/collections and /admin/singles, whose third segment is a plugin's
+  // document view.
+  TRANSLATION_ENTRY: "/admin/translations/collections/[slug]/[id]",
+  TRANSLATION_SINGLE: "/admin/translations/singles/[slug]",
 
   // Content releases: a batch of documents that goes live at one instant.
   // Top-level rather than nested under a collection, because a release spans
@@ -51,17 +66,24 @@ export const ROUTES = {
   BUILDER_FIELD_GROUPS: "/admin/builder/field-groups",
   BUILDER_FIELD_GROUPS_NEW: "/admin/builder/field-groups/new",
   BUILDER_FIELD_GROUPS_EDIT: "/admin/builder/field-groups/[slug]",
+  // The schema-change history. The Builders panel links to it only once a
+  // page is registered here.
+  BUILDER_SCHEMA_CHANGES: "/admin/builder/schema-changes",
 
-  // The Content overview: every collection and Single the reader may open, in
-  // two tables. The rail's Content item and the Content panel's title lead
-  // here; COLLECTIONS and SINGLES below show one table each.
+  // Content's own address: it sends the reader where a click on Content lands
+  // (the list, Single or View they last opened, or the panel's first item),
+  // or says there is nothing they can open. COLLECTIONS and SINGLES below
+  // lead to the same place.
   CONTENT: "/admin/content",
+  // What waits for the reader's review across every collection and Single a workflow holds: the
+  // Content panel's first link where a workflow holds any content.
+  CONTENT_WAITING: "/admin/content/waiting",
 
   // ============================================================
   // Section landing pages.
   //
-  // /admin/collections and /admin/singles are the Content overview with
-  // one kind's table. Field groups have no content surface, so
+  // /admin/collections and /admin/singles lead where a click on Content
+  // lands, as /admin/content does. Field groups have no content surface, so
   // /admin/field-groups is a static redirect to /admin/builder/field-groups.
   // ============================================================
   COLLECTIONS: "/admin/collections",
@@ -108,10 +130,15 @@ export const ROUTES = {
 
   // Settings routes
   SETTINGS: "/admin/settings",
-  // Users fields routes
-  USERS_FIELDS: "/admin/users/fields",
-  USERS_FIELDS_CREATE: "/admin/users/fields/create",
-  USERS_FIELDS_EDIT: "/admin/users/fields/edit/[id]",
+  // The user fields pages, under Builders beside the entities they sit with.
+  USERS_FIELDS: "/admin/builder/user-fields",
+  USERS_FIELDS_CREATE: "/admin/builder/user-fields/create",
+  USERS_FIELDS_EDIT: "/admin/builder/user-fields/edit/[id]",
+  // Where the user fields pages were, under Users: each redirects to its
+  // address under Builders, so old links and bookmarks still arrive.
+  USERS_FIELDS_LEGACY: "/admin/users/fields",
+  USERS_FIELDS_CREATE_LEGACY: "/admin/users/fields/create",
+  USERS_FIELDS_EDIT_LEGACY: "/admin/users/fields/edit/[id]",
   // The Email hub, a Settings destination: Messages (the hub's landing page),
   // Design, Sending and Activity, each a tab, with the editors under the tab
   // they belong to.
@@ -152,6 +179,20 @@ export const ROUTES = {
   // rather than in the rail because it is machinery an operator watches, not
   // editorial work — the same reasoning that puts webhooks there.
   SETTINGS_BACKGROUND_JOBS: "/admin/settings/background-jobs",
+  // Workflows: each workflow the code defines, read-only, with the choices
+  // admins own about it (who takes each step, default reviewers, labels and
+  // emails) on its own page.
+  SETTINGS_WORKFLOWS: "/admin/settings/workflows",
+  SETTINGS_WORKFLOW_DETAIL: "/admin/settings/workflows/[slug]",
+  // Languages: the languages content is written in, their order and the
+  // default, changed here unless the configuration declares them.
+  SETTINGS_LANGUAGES: "/admin/settings/languages",
+  // Settings › Environments: which copy of the site this is, and what it does
+  // differently outside production.
+  SETTINGS_ENVIRONMENTS: "/admin/settings/environments",
+  // Activity log: every row of the activity and security records the reader
+  // may see, newest first, with its filters kept in the address.
+  SETTINGS_ACTIVITY_LOG: "/admin/settings/activity-log",
 
   // Plugin routes
   PLUGINS: "/admin/plugins",

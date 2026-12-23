@@ -161,7 +161,7 @@ vi.mock(
       read() {
         return Promise.resolve([]);
       }
-      deletePluginOwner() {
+      deletePluginOwnStream() {
         return Promise.resolve();
       }
     },
@@ -228,8 +228,11 @@ describe("the lifecycle hook's boot", () => {
   it("judges the project --cwd names", async () => {
     await runPluginInstall("@acme/fx", {}, context);
 
+    // A lifecycle hook's boot is a full start: only a dry run's is plan-only.
+    // It tells the plugins it began for a hook, so they skip start-up work.
     expect(registerServices).toHaveBeenCalledWith(
-      expect.objectContaining({ appRoot: "/projects/site" })
+      expect.objectContaining({ appRoot: "/projects/site" }),
+      { mode: "full", forPluginHooks: true }
     );
   });
 });

@@ -9,6 +9,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
+import { mainMenuRow } from "./support/document-bar";
 import { createEntry } from "./support/runtime-collection";
 import { test } from "./support/test";
 
@@ -39,7 +40,7 @@ test('a builder-first row\'s menu reaches "Edit details" by keyboard, and it ope
   // Tab from the page's start to the row's menu button, as a keyboard user
   // does; the bound only keeps a regression from looping forever.
   const rowMenu = rowOf(page, title).getByRole("button", {
-    name: "Row actions",
+    name: /^Actions for /,
   });
   await page.locator("body").focus();
   let reached = false;
@@ -86,7 +87,9 @@ test("a post's row menu and its form's bar both open it in the builder", async (
   );
 
   await gotoAdmin(page, "/collections/posts");
-  await rowOf(page, title).getByRole("button", { name: "Row actions" }).click();
+  await rowOf(page, title)
+    .getByRole("button", { name: /^Actions for / })
+    .click();
   await expect(
     page.getByRole("menuitem", { name: "Edit details" })
   ).toHaveCount(0);
@@ -94,9 +97,8 @@ test("a post's row menu and its form's bar both open it in the builder", async (
   await expect(page).toHaveURL(builder);
 
   await gotoAdmin(page, `/collections/posts/${id}`);
-  const inBar = page
-    .getByTestId("document-bar")
-    .getByRole("link", { name: OPEN_IN_BUILDER });
+  // The bar's way in is a link row of its main button's menu.
+  const inBar = await mainMenuRow(page, OPEN_IN_BUILDER);
   await expect(inBar).toHaveAttribute("href", builder);
   await inBar.click();
   await expect(page).toHaveURL(builder);

@@ -16,10 +16,15 @@
  * @module auth/access/entity-read
  */
 import type { RBACAccessControlService } from "../../domains/auth/services/rbac-access-control-service";
+import {
+  registeredContentSnapshot,
+  type ContentRegistrySnapshot,
+} from "../../services/lib/registered-content-slugs";
 import { scopeRowsAgree, slugGrants } from "../authenticated-scope";
 import { codeAccessAllows, type ReadAccessCaller } from "../code-access";
 
 import { holdsPermission, isSuperAdmin, type Actor } from "./actor";
+import { superAdminRefusedOn } from "./closed-to-super-admin-refusal";
 import { declaresRule, type AccessTarget } from "./decide";
 import { targetAsDeclared } from "./declared-rules";
 import { deviate } from "./deviations";
@@ -52,13 +57,13 @@ function keyActorOf(caller: ReadAccessCaller): Actor {
   });
 }
 
-/** The entity reader's answer for an API key. */
+/** The entity reader's answer for an API key, about `target`. */
 async function keyReads(
   slug: string,
   caller: ReadAccessCaller,
-  rbac: RBACAccessControlService | undefined
+  rbac: RBACAccessControlService | undefined,
+  target: AccessTarget
 ): Promise<FilteredRead> {
-  const target = targetOf(slug, rbac);
   const actor = keyActorOf(caller);
   // A key carrying its maker's super-admin authority reads every entity a
   // super-admin's session does.
@@ -93,13 +98,13 @@ async function keyReads(
   return filteredRead(actor, target);
 }
 
-/** The entity reader's answer for a signed-in user. */
+/** The entity reader's answer for a signed-in user, about `target`. */
 async function userReads(
   slug: string,
   caller: ReadAccessCaller,
-  rbac: RBACAccessControlService | undefined
+  rbac: RBACAccessControlService | undefined,
+  target: AccessTarget
 ): Promise<FilteredRead> {
-  const target = targetOf(slug, rbac);
   // A lookup that fails counts as holding nothing of its kind, so the read
   // is refused rather than failed.
   const actor = () => actorForUserFailingClosed(caller.userId);
@@ -125,16 +130,75 @@ async function userReads(
 }
 
 /**
+ * Whether `slug` names a Single now, by the content registry, which reads a
+ * slug a collection and a Single both hold as the collection's. A collection
+ * the access service knows answers at once. A registry that could not answer
+ * names no Single, so a mark it would have lifted stands.
+ */
+async function namesASingle(
+  slug: string,
+  rbac: RBACAccessControlService | undefined,
+  snapshot?: ContentRegistrySnapshot
+): Promise<boolean> {
+  if (rbac?.getRegisteredTarget(slug)?.kind === "collection") return false;
+  const content = snapshot ?? (await registeredContentSnapshot());
+  return content.kinds.get(slug) === "single";
+}
+
+/**
+ * The target a read of `slug` by `caller` is judged against, and whether a
+ * collection's closure mark refuses it to them: the one answer every way in
+ * that asks the mark takes.
+ *
+ * A mark on `slug` refuses a super-admin, or a key with super-admin
+ * authority, before the shortcuts that pass them, and only on a collection:
+ * closing is a collection's, as the access gate asks it. So a Single is never
+ * refused by a mark a removed collection of its slug left stored, and is
+ * judged as the Single it is. The registry is asked only where a mark would
+ * refuse, so a read no mark touches pays nothing for it.
+ *
+ * `snapshot` is the content registry as the caller already read it, so one
+ * decision never reads it twice across a change.
+ *
+ * `reading` is the kind of content the read is of, where the caller knows it
+ * (a deleted document states the kind it belonged to). A read of a
+ * collection's content keeps the mark whatever the slug names now; only a
+ * read of a Single's, or of whatever the slug is now, can lift it.
+ */
+export async function closureVerdict(
+  slug: string,
+  caller: ReadAccessCaller,
+  rbac: RBACAccessControlService | undefined,
+  reading?: "collection" | "single",
+  snapshot?: ContentRegistrySnapshot
+): Promise<{ target: AccessTarget; refused: boolean }> {
+  const target = targetOf(slug, rbac);
+  const marked = await superAdminRefusedOn(slug, {
+    userId: caller.userId ?? undefined,
+    ...(caller.authMethod === "api-key"
+      ? { keyHoldsSuperAdmin: caller.keyHoldsSuperAdmin === true }
+      : {}),
+  });
+  if (!marked) return { target, refused: false };
+  if (reading === "collection") return { target, refused: true };
+  return (await namesASingle(slug, rbac, snapshot))
+    ? { target: { ...target, kind: "single" }, refused: false }
+    : { target, refused: true };
+}
+
+/**
  * What the entity reader lets `caller` read of `slug`: every entry, none, or
  * those a read rule's filter matches, with `rbac` the access-control service,
  * or `undefined` when none is registered.
  */
-export function readsEntity(
+export async function readsEntity(
   slug: string,
   caller: ReadAccessCaller,
   rbac: RBACAccessControlService | undefined
 ): Promise<FilteredRead> {
+  const { target, refused } = await closureVerdict(slug, caller, rbac);
+  if (refused) return readOf(false);
   return caller.authMethod === "api-key"
-    ? keyReads(slug, caller, rbac)
-    : userReads(slug, caller, rbac);
+    ? keyReads(slug, caller, rbac, target)
+    : userReads(slug, caller, rbac, target);
 }

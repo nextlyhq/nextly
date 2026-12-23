@@ -19,7 +19,6 @@ import {
   MenuEntries,
   PluginMenuItems,
 } from "@admin/components/features/dashboard/PluginMenuItems";
-import type { ActiveNavSection } from "@admin/constants/nav-sections";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
 import { usePluginPanelCounts } from "@admin/hooks/queries/usePluginPanelCounts";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
@@ -40,7 +39,7 @@ import { SidebarMenu } from "./index";
 
 interface StandalonePanelItemsProps {
   /** The panel showing: `standalone-<slug>`. */
-  section: ActiveNavSection;
+  section: `standalone-${string}`;
   isActive: (href?: string) => boolean;
 }
 
@@ -61,7 +60,7 @@ export function StandalonePanelItems({
 /** The plugin whose standalone panel `section` is. */
 function panelPlugin(
   plugins: readonly PluginMetadata[] | undefined,
-  section: ActiveNavSection
+  section: `standalone-${string}`
 ): PluginMetadata | undefined {
   return (plugins ?? []).find(
     plugin => standaloneEntryId(pluginSlug(plugin.name)) === section
@@ -88,25 +87,40 @@ function shownNumber(
   return number === undefined ? { kind } : { kind, number };
 }
 
+/**
+ * Whether an item asks to be left out at 0 and its badge has read 0. Only an
+ * answered 0: while the number is read, or where it could not be, the item
+ * is shown, so a slow or failed count never hides a way in.
+ */
+function hiddenAtZero(
+  item: PluginMenuItemMeta,
+  numbers: ReadonlyMap<number, PanelItemNumber>
+): boolean {
+  if (item.hidesAtZero !== true || item.badge === undefined) return false;
+  const place = panelPlaceOf(item);
+  const number = place === undefined ? undefined : numbers.get(place);
+  return number !== undefined && number.value === 0 && !number.atLeast;
+}
+
 function DeclaredPanelItems({
   plugin,
   section,
   isActive,
 }: {
   plugin: PluginMetadata;
-  section: ActiveNavSection;
+  section: `standalone-${string}`;
   isActive: (href?: string) => boolean;
 }): JSX.Element | null {
   const { hasPermission } = useCurrentUserPermissions();
   // The items the panel lists for the reader, by the same filter and order
   // every panel lists plugin items with, each marked with its place among the
   // published menu first, which its number is keyed by.
+  const numbers = usePluginPanelCounts(plugin);
   const items = resolveVisibleMenuItems(
     [{ ...plugin, menu: withPanelPlaces(plugin.menu ?? []) }],
     hasPermission,
     section
-  );
-  const numbers = usePluginPanelCounts(plugin);
+  ).filter(item => !hiddenAtZero(item, numbers));
   const { ungrouped, groups } = panelItemsByGroup(
     items,
     plugin.panel?.groups ?? []

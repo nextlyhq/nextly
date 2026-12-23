@@ -52,6 +52,14 @@ export type SettingsSource = "code" | "builder";
 export interface RecordedEntitySettings {
   source: SettingsSource;
   settings: SettingsObject;
+  /**
+   * The plugin that contributes the entity, by name, where a plugin does. A plugin's entity is
+   * declared in the configuration like the app's own, so only this says, once the plugin has left
+   * the configuration, that the entity is the plugin's and stays (`departed-plugin-entities.ts`).
+   * Never compared as a setting: it changes nothing stored with the entity. Absent from a record
+   * written before it was kept, and from every entity of the app's own.
+   */
+  plugin?: string;
 }
 
 /** The three kinds of entity a snapshot records settings for. */
@@ -89,6 +97,19 @@ const RECORD_KEYS: Record<SettingsEntityKind, keyof EntitySettingsRecord> = {
   single: "singles",
   fieldGroup: "fieldGroups",
 };
+
+/** One entity's declaration as `record` holds it, if it holds one. */
+export function recordedSettingsOf(
+  record: EntitySettingsRecord | undefined,
+  kind: SettingsEntityKind,
+  slug: string
+): RecordedEntitySettings | undefined {
+  const ofKind = record?.[RECORD_KEYS[kind]];
+  // Own keys only: a slug such as `constructor` is not a declaration the record holds.
+  return ofKind !== undefined && Object.hasOwn(ofKind, slug)
+    ? ofKind[slug]
+    : undefined;
+}
 
 const KIND_ORDER: readonly SettingsEntityKind[] = [
   "collection",
@@ -350,6 +371,12 @@ export function settingsChangesBetween(
 }
 
 /** One entity's changes; see `settingsChanges` for what each word means. */
+/**
+ * The one change named for an entity whose previous snapshot predates recording settings: what it
+ * declares is recorded for the first time, which is no change of what it declared before.
+ */
+export const SETTINGS_RECORDED = "settings recorded";
+
 function entityChanges(
   was: RecordedEntitySettings | undefined,
   now: RecordedEntitySettings | undefined,
@@ -357,12 +384,29 @@ function entityChanges(
   declaredNow: boolean
 ): string[] {
   if (now === undefined) return declaredNow ? [] : ["removed"];
-  if (!previousKnown) return ["settings recorded"];
+  if (!previousKnown) return [SETTINGS_RECORDED];
   if (was === undefined) return ["added"];
   return [
     ...(was.source !== now.source ? ["source"] : []),
     ...diffSettings(was.settings, now.settings, ""),
   ];
+}
+
+/**
+ * What to do besides writing a migration where a change takes a setting off a field that stays, or
+ * undefined where none does. A definition file an earlier release wrote can have lost a field's
+ * options (a number's `integer`, say) with nobody changing them. They are named rather than kept,
+ * since an option may decide the field's column, so the reader is told the way back as well.
+ */
+export function lostFieldSettingsAdvice(
+  changes: readonly EntitySettingsChange[]
+): string | undefined {
+  const lost = changes.some(({ changes: named }) =>
+    named.some(change => /^fields\..+ \(cleared\)$/.test(change))
+  );
+  return lost
+    ? "If nobody removed the field settings named as cleared, write no migration: put each back where the field is declared, with the value the newest snapshot in the migrations folder's `meta` records."
+    : undefined;
 }
 
 /** `posts: description, admin.group`, with the kind named for a non-collection. */

@@ -10,6 +10,7 @@
 // Pure functions. No I/O. No semicolons.
 
 import type {
+  ChangeColumnCollationOp,
   ChangeColumnDefaultOp,
   ChangeColumnNullableOp,
   ChangeColumnTypeOp,
@@ -22,6 +23,7 @@ import { referenceConversionStatements } from "../reference-list-conversion";
 
 import { commonStatementSql, dropConstraintSql } from "./common-statements";
 import { createIndexSql, tableColumnTypes } from "./create-index";
+import { columnDefinition } from "./create-table-body";
 import {
   changeForeignKeyActionSql,
   unsupportedOperation,
@@ -68,6 +70,8 @@ export function generateMysqlSQL(
       return generateChangeColumnNullable(op);
     case "change_column_default":
       return generateChangeColumnDefault(op);
+    case "change_column_collation":
+      return generateChangeColumnCollation(op);
     case "drop_check":
       return dropConstraintSql(op.tableName, op.check.name, "DROP CHECK", q);
     case "drop_foreign_key":
@@ -122,7 +126,22 @@ function generateChangeColumnType(op: ChangeColumnTypeOp): string {
     op.nullable === undefined ? "" : op.nullable ? " NULL" : " NOT NULL";
   const columnDefault =
     op.columnDefault === undefined ? "" : ` DEFAULT ${op.columnDefault}`;
-  return `ALTER TABLE ${q(op.tableName)} MODIFY COLUMN ${q(op.columnName)} ${op.toType}${nullability}${columnDefault}`;
+  // A column that must compare exactly keeps its collation through the change.
+  const collation = op.collation ? ` COLLATE ${op.collation}` : "";
+  return `ALTER TABLE ${q(op.tableName)} MODIFY COLUMN ${q(op.columnName)} ${op.toType}${collation}${nullability}${columnDefault}`;
+}
+
+/**
+ * A column moved to another collation: `MODIFY COLUMN` restating the whole
+ * column the op carries, its type, nullability and default kept, with the
+ * new `COLLATE` (none for the table's default, `""`). The stored values are
+ * not rewritten; a unique index over the column is rebuilt by MySQL.
+ */
+function generateChangeColumnCollation(op: ChangeColumnCollationOp): string {
+  return `ALTER TABLE ${q(op.tableName)} MODIFY COLUMN ${columnDefinition(
+    { ...op.column, collation: op.toCollation },
+    q
+  )}`;
 }
 
 // F11 PR 3 review fix #1: previously emitted SQL with a comment-as-

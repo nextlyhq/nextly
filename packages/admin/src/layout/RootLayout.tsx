@@ -6,7 +6,7 @@ import { PortalProvider, ShortcutProvider, toast } from "@nextlyhq/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { ADMIN_ROBOTS } from "nextly/config";
 import type React from "react";
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, memo, useEffect, useState } from "react";
 
 import { AllPinsHost } from "../components/features/dashboard/AllPinsHost";
 import { SessionStallNotice } from "../components/guards/AdminPending";
@@ -14,6 +14,7 @@ import { BuilderGuard } from "../components/guards/BuilderGuard";
 import { PermissionGuard } from "../components/guards/PermissionGuard";
 import { PrivateRoute } from "../components/guards/PrivateRoute";
 import { PublicRoute } from "../components/guards/PublicRoute";
+import { AdminCommandPalette } from "../components/shared/command-palette";
 import { WaitClockContext } from "../components/shared/loading-frame/delayed-reveal";
 import { ScreenOutlineFor } from "../components/shared/loading-frame/screen-outline-for";
 import { PluginPageRegistrar } from "../components/shared/plugin-page-registrar";
@@ -104,6 +105,7 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
     accessSubject,
     entityAccess,
     requiresBuilder,
+    frame,
   } = route;
 
   // Wrap component with appropriate route guard
@@ -113,8 +115,11 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
     // A private screen's code arriving shows the screen's outline, which is
     // also what it shows while its data loads, so the outline stays put.
     // The same while a lazily fetched route's code arrives (`lazyRoute`).
+    // A screen drawn on its own has no frame to outline.
     const routeOutline =
-      routeType === "private" ? <ScreenOutlineFor pathname={pathname} /> : null;
+      routeType === "private" && frame !== "solo" ? (
+        <ScreenOutlineFor pathname={pathname} />
+      ) : null;
     const suspended = (
       <Suspense fallback={routeOutline}>
         <RouteLoadingOutline.Provider value={routeOutline}>
@@ -144,20 +149,36 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
         componentElement
       );
 
+      // In the admin's column, scrolling on its own where the form is taller
+      // than the window.
+      const signIn = (
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <LoginPage />
+        </div>
+      );
+
+      // A screen drawn on its own is signed in like any other, but outside
+      // the admin's frame: it draws its own bar. While the session is checked
+      // it shows nothing of the reader's, as the frame's outline shows
+      // nothing; a check the server holds long offers to try again.
+      if (frame === "solo") {
+        return (
+          <PrivateRoute signIn={signIn}>
+            {confirmed => (
+              <div className="h-full min-h-0 flex-1 overflow-y-auto">
+                {confirmed ? content : <SessionStallNotice />}
+              </div>
+            )}
+          </PrivateRoute>
+        );
+      }
+
       // One frame for both moments: while the session is checked it draws
       // the screen's outline and no data, and once the server confirms it,
       // the screen. The same layout element across both, so the frame is
       // never redrawn when the answer lands.
       return (
-        <PrivateRoute
-          signIn={
-            // In the admin's column, scrolling on its own where the form is
-            // taller than the window.
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-              <LoginPage />
-            </div>
-          }
-        >
+        <PrivateRoute signIn={signIn}>
           {confirmed => (
             <div className="flex-1 min-h-0 h-full overflow-hidden">
               <DashboardLayout sessionConfirmed={confirmed}>
@@ -170,6 +191,13 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
                   </>
                 )}
               </DashboardLayout>
+              {/* The command palette, mounted by the admin itself so it opens
+                  in every host app without code of the host's own, and only
+                  for a session the server has confirmed: beside the sign-in
+                  form or the outline drawn while the session is checked, it
+                  would offer screens the visitor may not open, and its reads
+                  would be refused. */}
+              {confirmed && <AdminCommandPalette />}
             </div>
           )}
         </PrivateRoute>
@@ -293,7 +321,17 @@ export interface RootLayoutProps {
   nonce?: string;
 }
 
-const RootLayout = ({ nonce }: RootLayoutProps = {}): React.ReactElement => {
+/**
+ * The admin, below the host app's page. The host's router re-renders that page
+ * on every history change, the admin's own and its libraries' alike, and with
+ * nothing memoised between them each one re-rendered the whole admin, frame and
+ * all. Memoised on its one prop, it stops there: what changes inside the admin
+ * (its route, its session, its settings) reaches what reads it through the
+ * admin's own stores and contexts, as before.
+ */
+const AdminRoot = memo(function AdminRoot({
+  nonce,
+}: RootLayoutProps): React.ReactElement {
   return (
     <>
       {/* The admin's robots tag, where the app's layout has not put one in
@@ -314,6 +352,10 @@ const RootLayout = ({ nonce }: RootLayoutProps = {}): React.ReactElement => {
       </ThemeProvider>
     </>
   );
-};
+});
+
+const RootLayout = ({ nonce }: RootLayoutProps = {}): React.ReactElement => (
+  <AdminRoot nonce={nonce} />
+);
 
 export { RootLayout };

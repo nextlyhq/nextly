@@ -36,6 +36,7 @@ import { NextlyError } from "../../errors/nextly-error";
 import { SCHEMA_OWNERS_TABLE } from "../../schemas/schema-owners/table-name";
 import type { OwnerRecord } from "../schema/ownership/owner-registry";
 import { queryLiveColumnTypes } from "../schema/pipeline/live-column-types";
+import { pgRelationOf } from "../schema/pipeline/pg-visible-relation";
 
 import {
   holdsStoredSizes,
@@ -470,8 +471,8 @@ const SIZES_SAVEPOINT = "nextly_retired_sizes";
  * A drop of the column after that ask fails this read with a missing column,
  * read as no sizes, as the pooled reader reads it. On PostgreSQL that failure
  * aborts the whole transaction, so the read runs under a savepoint wherever
- * the transaction has them and only the savepoint is rolled back. MySQL has
- * none here, and a failed statement there does not end its transaction.
+ * the transaction has them and only the savepoint is rolled back. Where it
+ * has none (TiDB), a failed statement does not end the transaction either.
  */
 export async function retiredSizesOnTransaction(
   tx: SizesTransaction,
@@ -526,9 +527,11 @@ async function foreignKeysToImageSizes(
 ): Promise<InboundForeignKey[]> {
   const table = sql.identifier("table");
   const name = sql.identifier("name");
+  // On PostgreSQL the table is resolved by its stored name as every catalog read resolves one
+  // (`pgRelationOf`).
   const statement =
     dialect === "postgresql"
-      ? sql`SELECT conrelid::regclass::text AS ${table}, conname AS ${name} FROM pg_constraint WHERE contype = 'f' AND confrelid = to_regclass(${RETIRED_IMAGE_SIZES_TABLE})`
+      ? sql`SELECT conrelid::regclass::text AS ${table}, conname AS ${name} FROM pg_constraint WHERE contype = 'f' AND confrelid = ${pgRelationOf(RETIRED_IMAGE_SIZES_TABLE)}`
       : dialect === "mysql"
         ? sql`SELECT DISTINCT TABLE_NAME AS ${table}, CONSTRAINT_NAME AS ${name} FROM information_schema.KEY_COLUMN_USAGE WHERE REFERENCED_TABLE_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME = ${RETIRED_IMAGE_SIZES_TABLE}`
         : sql`SELECT m.name AS ${table}, 'on column ' || f."from" AS ${name} FROM sqlite_master m JOIN pragma_foreign_key_list(m.name) f WHERE m.type = 'table' AND f."table" = ${RETIRED_IMAGE_SIZES_TABLE}`;

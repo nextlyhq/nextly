@@ -920,7 +920,10 @@ function valueTextFor(
   label: string
 ): ValueText {
   if (!value) {
-    return { name: "Choose an icon", set: "", spoken: `${label}: none chosen` };
+    // Spoken as shown, after the label: a speech-input user says the words
+    // on the button, so its name holds them.
+    const name = "Choose an icon";
+    return { name, set: "", spoken: `${label}: ${name}` };
   }
   const parts = partsOf(value);
   const setName =

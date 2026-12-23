@@ -1,6 +1,7 @@
 import type { PluginEmailTemplate } from "@nextlyhq/plugin-sdk";
 
 import type { AccountsEmail } from "../flows/mail";
+import type { KindSentWithout } from "../flows/secret-fields";
 
 type Kind = AccountsEmail["kind"];
 
@@ -19,6 +20,11 @@ interface Template {
    * so no template copy (cc or bcc) may ever be added to it.
    */
   carriesSecret?: true;
+  /**
+   * Variables the email carries that its body does not use, declared so a
+   * site editing its copy can use them too.
+   */
+  alsoCarries?: string[];
 }
 
 /**
@@ -29,7 +35,7 @@ const TEMPLATES: Record<Kind, Template> = {
   "verify-address": {
     name: "Verify an address",
     description:
-      "Sent when someone signs up, with the link and code that verify their address and a link to remove the account.",
+      'Sent when someone signs up, with the link and code that verify their address and a link to remove the account. When the job queue runs after the code has expired, "Verify an address, sent after its code expired" goes instead.',
     sentBy: ["Someone signs up", "Someone asks for a new verification link"],
     carriesSecret: true,
     subject: "Confirm your email address",
@@ -75,7 +81,7 @@ const TEMPLATES: Record<Kind, Template> = {
   "confirm-new-address": {
     name: "Confirm a new address",
     description:
-      "Sent to a new address an account asked to move to, with the link and code that confirm it.",
+      'Sent to a new address an account asked to move to, with the link and code that confirm it. When the job queue runs after the code has expired, "Confirm a new address, sent after its code expired" goes instead.',
     sentBy: ["Someone asks to change their account's email address"],
     carriesSecret: true,
     subject: "Confirm your new email address",
@@ -112,6 +118,64 @@ const TEMPLATES: Record<Kind, Template> = {
     sentBy: ["An account's password is changed"],
     subject: "Your password changed",
     html: `<p>Your account's password changed. If you didn't do this, reset it now.</p>`,
+  },
+  invitation: {
+    name: "An invitation",
+    description:
+      "Sent when the site invites an address that has no account, with the link that makes one.",
+    sentBy: ["The site invites someone to make an account"],
+    carriesSecret: true,
+    subject: "You're invited to make an account",
+    // Greets by name and says when the link stops working, and reads
+    // plainly too where the email holds neither, as one queued before
+    // invitations carried them does.
+    html: `<p>{% if name %}Hello {{name}},{% else %}Hello,{% endif %}</p><p>You're invited to make an account with this address. <a href="{{link}}">Choose a password</a> to start.{% if expiresAtText %} The link works until {{expiresAtText}} ({{timeZone}}).{% endif %}</p><p>If you weren't expecting this, you can ignore this email.</p>`,
+    alsoCarries: ["expiresAt"],
+  },
+  "invitation-has-account": {
+    name: "An invitation to an address that has an account",
+    description:
+      "Sent when the site invites an address that already has an account, which signs in instead.",
+    sentBy: ["The site invites someone whose address already has an account"],
+    subject: "You're invited to sign in",
+    html: `<p>You're invited to use your account here, and this address already has one. <a href="{{signInLink}}">Sign in</a>, or <a href="{{resetLink}}">reset your password</a> if you've forgotten it. If your account was closed, contact us.</p>`,
+  },
+};
+
+/**
+ * What an email is sent with once its code has expired, when the job queue
+ * ran after that: its link still works, so it goes, saying nothing of a
+ * code. A template of its own rather than a condition in the first: a site
+ * edits its copy of either, and one whose copy of the first names the code,
+ * or how long it lasts, still sends neither. Keyed by the kinds that go
+ * without a secret, so one added without a template fails to compile.
+ *
+ * Plain variables only, no conditions: a site upgrading from before
+ * templates had them may send one of these before its first start has moved
+ * its templates to the engine that reads them.
+ */
+const TEMPLATES_WITHOUT_CODE: Record<KindSentWithout, Template> = {
+  "verify-address": {
+    name: "Verify an address, sent after its code expired",
+    description:
+      "Sent instead of \"Verify an address\" when the job queue ran only after the email's code had expired. It has the link alone, so don't add a code here.",
+    sentBy: [
+      "Someone signs up, and the job queue runs after their code has expired",
+    ],
+    carriesSecret: true,
+    subject: "Confirm your email address",
+    html: `<p>Confirm your email address: <a href="{{link}}">confirm</a>.</p><p>Didn't sign up? <a href="{{notMeLink}}">Remove this account</a>.</p>`,
+  },
+  "confirm-new-address": {
+    name: "Confirm a new address, sent after its code expired",
+    description:
+      "Sent instead of \"Confirm a new address\" when the job queue ran only after the email's code had expired. It has the link alone, so don't add a code here.",
+    sentBy: [
+      "Someone asks to change their account's email address, and the job queue runs after the code has expired",
+    ],
+    carriesSecret: true,
+    subject: "Confirm your new email address",
+    html: `<p>Confirm this as your account's new address: <a href="{{link}}">confirm</a> while signed in.</p>`,
   },
 };
 
@@ -154,6 +218,18 @@ const VARIABLE_PRESENTATION: Record<
     label: "Sign-in link",
     example: "https://example.com/account/sign-in?token=sample",
   },
+  name: { type: "text", label: "Name", example: "Ayesha Khan" },
+  expiresAt: {
+    type: "text",
+    label: "Link expiry (ISO 8601, UTC)",
+    example: "2026-11-30T12:00:00.000Z",
+  },
+  expiresAtText: {
+    type: "text",
+    label: "Link expiry",
+    example: "30 November 2026, 5:00 PM",
+  },
+  timeZone: { type: "text", label: "Time zone", example: "Asia/Karachi" },
 };
 
 /** The slug an email kind's template is registered under. */
@@ -161,31 +237,89 @@ export function templateSlug(kind: Kind): string {
   return `accounts-${kind}`;
 }
 
-/** The templates the plugin contributes, one per email kind. */
-export function accountsEmailTemplates(): PluginEmailTemplate[] {
-  return (Object.entries(TEMPLATES) as Array<[Kind, Template]>).map(
-    ([kind, template]) => ({
-      slug: templateSlug(kind),
-      name: template.name,
-      description: template.description,
-      ...(template.sentBy ? { sentBy: template.sentBy } : {}),
-      ...(template.carriesSecret ? { carriesSecret: true } : {}),
-      subject: template.subject,
-      htmlContent: template.html,
-      variables: variablesIn(template.html).map(name => ({
-        name,
-        required: true,
-        ...VARIABLE_PRESENTATION[name],
-      })),
-    })
-  );
+/**
+ * The slug of the template an email of this kind is sent with once its code
+ * has expired.
+ *
+ * @throws TypeError for a kind that never goes without one of its secrets
+ */
+export function templateSlugWithoutCode(kind: Kind): string {
+  if (!Object.hasOwn(TEMPLATES_WITHOUT_CODE, kind))
+    throw new TypeError(`The ${kind} email has no template without a code.`);
+  return `${templateSlug(kind)}-code-expired`;
 }
 
-/** An email's fields as its template's variables: everything but its kind, its account and its recipient. */
-export function emailVariables(email: AccountsEmail): Record<string, string> {
+/**
+ * The templates the plugin contributes: one per email kind, and one more
+ * for each kind that still goes once its code has expired.
+ */
+export function accountsEmailTemplates(): PluginEmailTemplate[] {
+  return [
+    ...(Object.entries(TEMPLATES) as Array<[Kind, Template]>).map(
+      ([kind, template]) => contributed(templateSlug(kind), template)
+    ),
+    ...(
+      Object.entries(TEMPLATES_WITHOUT_CODE) as Array<
+        [KindSentWithout, Template]
+      >
+    ).map(([kind, template]) =>
+      contributed(
+        templateSlugWithoutCode(kind),
+        template,
+        // A site that switched the first off sends this email its own way, in
+        // time or late.
+        templateSlug(kind)
+      )
+    ),
+  ];
+}
+
+/** A template as core takes it from a plugin, and the one it is sent in place of, where it is. */
+function contributed(
+  slug: string,
+  template: Template,
+  sentInPlaceOf?: string
+): PluginEmailTemplate {
+  return {
+    slug,
+    name: template.name,
+    description: template.description,
+    ...(template.sentBy ? { sentBy: template.sentBy } : {}),
+    ...(template.carriesSecret ? { carriesSecret: true } : {}),
+    ...(sentInPlaceOf === undefined ? {} : { sentInPlaceOf }),
+    subject: template.subject,
+    htmlContent: template.html,
+    variables: [
+      ...variablesIn(template.html),
+      ...(template.alsoCarries ?? []),
+    ].map(name => ({
+      name,
+      required: true,
+      ...VARIABLE_PRESENTATION[name],
+    })),
+  };
+}
+
+/** What an email holds that is never one of its template's variables. */
+const NOT_VARIABLES = new Set([
+  "kind",
+  "accountId",
+  "to",
+  "refs",
+  "refsExpireAt",
+]);
+
+/**
+ * An email's fields as its template's variables: everything but its kind,
+ * its account, its recipient and the refs its secrets are sent by. Takes the
+ * email a send rebuilt from its queued form as well as one a flow built.
+ */
+export function emailVariables(
+  email: AccountsEmail | Readonly<Record<string, unknown>>
+): Record<string, string> {
   const variables: Record<string, string> = {};
   for (const [name, value] of Object.entries(email)) {
-    if (name === "kind" || name === "accountId" || name === "to") continue;
+    if (NOT_VARIABLES.has(name)) continue;
     variables[name] = String(value);
   }
 

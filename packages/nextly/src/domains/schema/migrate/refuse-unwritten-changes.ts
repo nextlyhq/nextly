@@ -20,6 +20,10 @@ import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { APP_OWNER } from "../../../plugins/permissions/collect-permissions";
 import type { EntitySettingsChange } from "../migrate-create/entity-settings";
+import {
+  collationsNotRecordedNotice,
+  translationsNotRecordedNotice,
+} from "../pending/pending-changes";
 import type { Operation } from "../pipeline/diff/types";
 
 import { configurationRegistryRows } from "./first-run";
@@ -48,6 +52,37 @@ export type RefuseUnwrittenChangesArgs = Omit<
 };
 
 /**
+ * What the app's migration inputs (`appMigrationInputs`) read from the database a command runs
+ * against, read only: the one reading for every command that compares the declared schema with a
+ * database, so each declares the same app schema for it.
+ */
+export function appInputsFromDatabase(
+  adapter: DrizzleAdapter,
+  dialect: SupportedDialect
+): Required<
+  Pick<UnwrittenChangesArgs, "firstFieldGroupNaming" | "entityProvenance">
+> {
+  return {
+    // A project with no migration yet is named under the field-group names its database holds,
+    // as `migrate:create` writes its first migration under them.
+    firstFieldGroupNaming: async () => {
+      const { standingRegistryNaming } = await import(
+        "../../field-groups/services/field-group-new-site"
+      );
+      return standingRegistryNaming(adapter);
+    },
+    // Which plugin each entity the registries record belongs to, so a departed plugin's
+    // entities recorded before snapshots named their plugin are kept, not read as removed.
+    entityProvenance: async () => {
+      const { readEntityProvenance } = await import(
+        "../migrate-create/departed-plugin-entities"
+      );
+      return readEntityProvenance(adapter.getDrizzle(), dialect);
+    },
+  };
+}
+
+/**
  * Throws the refusal naming every change the configuration holds that no
  * migration records, before anything is changed; returns where there is none.
  */
@@ -57,6 +92,7 @@ export async function refuseUnwrittenChanges(
   const changes = await unwrittenChangesOf({
     ...args,
     recorded: (_entities, newest) => recordedInDatabase(args, newest),
+    ...appInputsFromDatabase(args.adapter, args.dialect),
   });
   const error = unwrittenChangesError(changes, {
     baselineFirst:
@@ -64,6 +100,16 @@ export async function refuseUnwrittenChanges(
       (await holdsAnyAddedTable(args.adapter, changes.tables)),
   });
   if (error !== undefined) throw error;
+  if (changes.besideNotRecorded !== undefined) {
+    args.logger.warn(translationsNotRecordedNotice(changes.besideNotRecorded));
+  }
+  // A collation the newest snapshot never recorded: a notice, as for the files above, never a
+  // refusal, so an upgrade with an unchanged configuration still migrates and starts.
+  if (changes.collationsNotRecorded !== undefined) {
+    args.logger.warn(
+      collationsNotRecordedNotice(changes.collationsNotRecorded)
+    );
+  }
 }
 
 /** `tableExists`, where the adapter has it. */
@@ -133,13 +179,14 @@ async function recordedInDatabase(
     return {
       settingsDiffer: await settingsBehindConfiguration(args),
       permissions:
-        record.ownedPermissions === undefined || record.point !== newest
+        record.ownedPermissions === undefined ||
+        snapshotAppliedSince(record.point, newest)
           ? await live()
           : livePermissionsByOwner(record.ownedPermissions, APP_OWNER),
     };
   }
   const settingsDiffer = await settingsBehindConfiguration(args, baseline);
-  if (record.point !== newest) {
+  if (snapshotAppliedSince(record.point, newest)) {
     return { settingsDiffer, permissions: await live() };
   }
   return {
@@ -153,6 +200,23 @@ async function recordedInDatabase(
           ),
         }),
   };
+}
+
+/**
+ * Whether a migration with a snapshot (`newest`, its base name) applied after
+ * the record's point. Base names begin with their timestamp, so they sort in
+ * the order the migrations run. A point later than the newest snapshot is a
+ * migration written without one (the per-language table a schema change
+ * creates or extends, written with it), which records nothing the record does
+ * not, so the record's own permissions still hold there. Exported for its
+ * unit test, which pins the order rule.
+ */
+export function snapshotAppliedSince(
+  point: string | null,
+  newest: string | null
+): boolean {
+  if (newest === null) return false;
+  return point === null || newest > point;
 }
 
 /**

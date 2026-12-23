@@ -78,9 +78,12 @@ import { describe, expect, it } from "vitest";
 // changes — leaving the guard silent for exactly the edit it exists to catch.
 import * as blocksEntry from "./blocks/index";
 import * as environmentEntry from "./environment";
+import * as formSendEntry from "./form-send";
+import * as formStateEntry from "./form-state";
 import * as iconsEntry from "./icons/lucide";
 import * as rootEntry from "./index";
 import * as nextEntry from "./next";
+import * as softLinkEntry from "./soft-link";
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -95,6 +98,9 @@ const SENTINELS: Readonly<Record<string, string>> = {
   "./next": "createBlocksPage",
   "./blocks": "coreBlocks",
   "./environment": "useBlockEnvironment",
+  "./form-state": "SendingForm",
+  "./form-send": "sendPageForm",
+  "./soft-link": "IntentLink",
   "./icons/lucide": "resolveLucideIcon",
 };
 
@@ -104,6 +110,9 @@ const ENTRY_MODULES: Readonly<Record<string, Record<string, unknown>>> = {
   "./next": nextEntry,
   "./blocks": blocksEntry,
   "./environment": environmentEntry,
+  "./form-state": formStateEntry,
+  "./form-send": formSendEntry,
+  "./soft-link": softLinkEntry,
   "./icons/lucide": iconsEntry,
 };
 
@@ -114,7 +123,12 @@ const ENTRY_MODULES: Readonly<Record<string, Record<string, unknown>>> = {
  * graph walk produces: the loop below asserts these derive NOTHING, so a type
  * that later reaches one of them puts it back under the obligation.
  */
-const ENGINE_FREE_ENTRIES: ReadonlySet<string> = new Set(["./environment"]);
+const ENGINE_FREE_ENTRIES: ReadonlySet<string> = new Set([
+  "./environment",
+  "./form-state",
+  "./form-send",
+  "./soft-link",
+]);
 
 /** The root entry, whose exports satisfy every other entry's obligation. */
 const ROOT_SUBPATH = ".";

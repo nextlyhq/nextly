@@ -3,8 +3,9 @@
 import type React from "react";
 import { useCallback, useState, useMemo } from "react";
 
-import * as Icons from "@admin/components/icons";
 import { Database } from "@admin/components/icons";
+import { iconByName } from "@admin/components/icons/icon-by-name";
+import { RailSearchButton } from "@admin/components/shared/command-palette/PaletteSearchButton";
 import { SIDEBAR_NAVIGATION } from "@admin/constants/navigation";
 import {
   useBranding,
@@ -16,26 +17,32 @@ import {
   useCollections,
 } from "@admin/hooks/queries/useCollections";
 import {
+  useContentMenuCollections,
+  useContentMenuSingles,
+} from "@admin/hooks/queries/useContentMenu";
+import {
   NAV_SINGLES_PARAMS,
   useSingles,
 } from "@admin/hooks/queries/useSingles";
 import { useCurrentUserPermissions } from "@admin/hooks/useCurrentUserPermissions";
 import { useRouter } from "@admin/hooks/useRouter";
+import { useHostedSettings, useSettingsNav } from "@admin/hooks/useSettingsNav";
 import { useSidebarNavigation } from "@admin/hooks/useSidebarNavigation";
+import { contentAddressFrom } from "@admin/lib/content-address";
 import {
-  isMultilingual,
-  type LocalizationConfig,
-} from "@admin/lib/localization";
-import {
+  buildersEntry,
   filterCollectionItems,
   filterSingleItems,
+  translationsFor,
 } from "@admin/lib/permissions/authorization";
 import { resolveCollectionPlacement } from "@admin/lib/plugins/collection-placement";
 import { resolveVisibleMenuItems } from "@admin/lib/plugins/menu";
+import { hasMainMenuPlace } from "@admin/lib/plugins/plugin-place";
 import { pluginSettingsLinks } from "@admin/lib/plugins/plugin-settings-permission";
 import { pluginSlug } from "@admin/lib/plugins/plugin-slug";
 import { resolvePluginIcon } from "@admin/lib/plugins/resolve-plugin-icon";
 import type { ApiCollection } from "@admin/types/entities";
+import type { AdminCapabilities } from "@admin/types/permissions";
 
 import { useSuppressedChrome } from "../ChromeSuppression";
 
@@ -47,16 +54,13 @@ import {
   sectionShown,
 } from "./lib/content-rail";
 import { hasCollectionsSection as hasCollectionsSectionHelper } from "./lib/has-collections-section";
-import {
-  hasPluginsSection,
-  hasVisiblePluginCollection,
-} from "./lib/has-plugins-section";
+import { hasPluginsSection } from "./lib/has-plugins-section";
 import {
   canAccessApiKeys,
   canAccessWebhooks,
   hasSettingsSection as hasSettingsSectionHelper,
 } from "./lib/has-settings-section";
-import { isSubSidebarCategory } from "./lib/has-sub-sidebar";
+import { isPanelReleased, isSubSidebarCategory } from "./lib/has-sub-sidebar";
 import {
   placeStandalonePlugins,
   standaloneEntryId,
@@ -64,7 +68,7 @@ import {
 import { KeepSidebarMenu } from "./lib/remembered-menu";
 import { resolveItemHref as resolveItemHrefHelper } from "./lib/resolve-item-href";
 import { resolveActiveSection } from "./lib/resolve-section";
-import { resolveSettingsLanding } from "./lib/resolve-settings-landing";
+import { resolveSettingsEntry } from "./lib/resolve-settings-landing";
 import { resolveStandaloneLabel } from "./lib/resolve-standalone-label";
 import {
   railAnswersIn,
@@ -72,6 +76,7 @@ import {
   settledRailItems,
 } from "./lib/settled-rail";
 import { standalonePluginCollections } from "./lib/standalone-plugin-collections";
+import { withPanelCollections } from "./lib/standalone-plugin-landing";
 import { standalonePluginsVisibleTo } from "./lib/standalone-plugins-visible-to";
 import { RailAccount } from "./RailAccount";
 import { RailColumn, RailEntry, RailGhostItems } from "./RailColumn";
@@ -80,8 +85,9 @@ import type {
   MainMenuItem,
   RailItemId,
 } from "./sidebar-types";
-import { getFilteredMenuItems } from "./sidebar-types";
+import { railMenuItems } from "./sidebar-types";
 import { SubSidebarPanel } from "./SubSidebarPanel";
+import { initialSidebarSection, useDrawerColumn } from "./use-drawer-column";
 
 /** Whether each rail entry's section has something to show, keyed by entry id. */
 type RailSections = Readonly<Record<string, boolean>>;
@@ -102,7 +108,8 @@ interface RailSectionAnswers {
   hasMediaSection: boolean;
   hasSettingsSection: boolean;
   hasBuildersSection: boolean;
-  branding: { locales?: LocalizationConfig } | null | undefined;
+  /** Whether Translations is for the reader (`mayUseTranslations`). */
+  hasTranslationsSection: boolean;
 }
 
 /**
@@ -119,8 +126,9 @@ function railSections(answers: RailSectionAnswers): RailSections {
     media: answers.hasMediaSection,
     settings: answers.hasSettingsSection,
     builders: answers.hasBuildersSection,
-    // Only a site with two or more locales has anything to translate.
-    translations: isMultilingual(answers.branding?.locales),
+    // A site with two or more locales, and a reader who may update something
+    // with translated fields: the page's work is theirs to do.
+    translations: answers.hasTranslationsSection,
   };
 }
 
@@ -142,12 +150,90 @@ function railEntryNavigates(entry: {
   return entry.href !== "#" && !staysOnPage;
 }
 
+/**
+ * Whether the rail offers the Collections and Singles sections, decided by the Content menu's own
+ * read, the one its panel draws: whole, and without the types declared internal. The general
+ * lists still answer a plugin's internal collection or Single, so a reader who may read only that
+ * one would otherwise get an entry that opens an empty panel. Each `…Loading` is what the rail
+ * waits on for its entry: the general list (which the rest of the rail reads) and this read.
+ */
+function useContentSections(inputs: {
+  capabilities: AdminCapabilities;
+  contentAnswerPending: boolean;
+  collectionsLoading: boolean;
+  singlesLoading: boolean;
+  placementOf: (collection: ApiCollection) => string | undefined;
+  /**
+   * Whether the reader may open a plugin menu item placed inside Collections,
+   * or inside Singles, by the item's own permission. The section's panel is
+   * the only menu that lists it, so it keeps the entry, as the section's own
+   * types do; the place grants nothing.
+   */
+  pluginItems: { collections: boolean; singles: boolean };
+}): {
+  collections: boolean;
+  singles: boolean;
+  collectionsLoading: boolean;
+  singlesLoading: boolean;
+} {
+  const collections = useContentMenuCollections();
+  const singles = useContentMenuSingles();
+  const listedCollections = useMemo(
+    () => filterCollectionItems(collections.data ?? [], inputs.capabilities),
+    [collections.data, inputs.capabilities]
+  );
+  const listedSingles = useMemo(
+    () => filterSingleItems(singles.data ?? [], inputs.capabilities),
+    [singles.data, inputs.capabilities]
+  );
+  return {
+    collections:
+      inputs.pluginItems.collections ||
+      hasCollectionsSectionHelper(inputs.capabilities, {
+        isPending: inputs.contentAnswerPending || collections.isLoading,
+        isError: collections.isError,
+        permittedCollections: listedCollections,
+        placementOf: inputs.placementOf,
+      }),
+    singles:
+      inputs.pluginItems.singles ||
+      (inputs.capabilities.canViewCollections &&
+        (inputs.contentAnswerPending ||
+          singles.isLoading ||
+          singles.isError ||
+          listedSingles.some(single => !single.admin?.hidden))),
+    collectionsLoading: inputs.collectionsLoading || collections.isLoading,
+    singlesLoading: inputs.singlesLoading || singles.isLoading,
+  };
+}
+
+/**
+ * One of the sidebar's two columns, drawn where `drawn` holds: both off a
+ * phone, one at a time in the phone's drawer (`useDrawerColumn`).
+ */
+function DrawerColumn({
+  drawn,
+  children,
+}: {
+  drawn: boolean;
+  children: React.ReactNode;
+}): React.JSX.Element | null {
+  return drawn ? <>{children}</> : null;
+}
+
 interface DualSidebarProps {
   isMobile?: boolean;
+  /**
+   * The panel the phone's drawer opens on: Content's, where a trail's
+   * "< Content" opened it; else the page's own section's, or the list of
+   * entries where that section has no panel.
+   */
+  opensOn?: "content";
 }
 
 export function DualSidebar({
   isMobile,
+  opensOn,
 }: DualSidebarProps = {}): React.JSX.Element {
   const { pathname, route, isHydrated } = useRouter();
   const { isFolderTreeVisible } = useMediaContext();
@@ -160,32 +246,22 @@ export function DualSidebar({
     content,
   } = useCurrentUserPermissions();
   const branding = useBranding();
+  const hostedSettings = useHostedSettings();
+  const settingsNav = useSettingsNav();
   const { isPending: isWorkspacePending } = useBrandingStatus();
   const showBuilder = branding?.showBuilder ?? true;
-
-  // Runtime-controlled builder visibility from /api/admin-meta
+  // The Builders entry for this reader: whether it shows, and where it leads.
+  const builders = buildersEntry(branding, hasPermission);
   const baseMenuItems = useMemo(
-    () => getFilteredMenuItems(showBuilder),
-    [showBuilder]
+    () => railMenuItems({ shown: builders.shown, href: builders.href }),
+    [builders.shown, builders.href]
   );
 
-  // Compute standalone plugins from branding metadata
+  // The plugins with an entry of their own in the main menu: placed there, or
+  // with an item or page placed there on its own.
   const standalonePlugins = useMemo(
-    () => (branding?.plugins ?? []).filter(p => p.placement === "standalone"),
+    () => (branding?.plugins ?? []).filter(hasMainMenuPlace),
     [branding?.plugins]
-  );
-
-  const visibleStandalonePlugins = useMemo(
-    () => standalonePluginsVisibleTo(standalonePlugins, capabilities),
-    [standalonePlugins, capabilities]
-  );
-
-  const visibleStandaloneIds = useMemo(
-    () =>
-      new Set<string>(
-        visibleStandalonePlugins.map(p => standaloneEntryId(pluginSlug(p.name)))
-      ),
-    [visibleStandalonePlugins]
   );
 
   // Standalone plugins take their place in the rail by the anchor they declare.
@@ -195,7 +271,6 @@ export function DualSidebar({
   // its entry shows: the rail then knows where an entry would go before the
   // answer that decides it arrives, so it can hold the entries after it back.
   const filteredMenuItems = useMemo(() => {
-    const iconMap = Icons as unknown as Record<string, React.ElementType>;
     return placeStandalonePlugins(baseMenuItems, standalonePlugins, {
       slugOf: pluginSlug,
       iconFor: plugin => {
@@ -207,7 +282,7 @@ export function DualSidebar({
           fallback: "Database",
           allowAsset: false,
         });
-        return iconMap[resolved.name] || Database;
+        return iconByName(resolved.name) ?? Database;
       },
     });
   }, [baseMenuItems, standalonePlugins]);
@@ -215,29 +290,39 @@ export function DualSidebar({
   // Fetch data for automatic navigation. The shared params keep these on the
   // cache entries the browser tab's title reads its labels from, so naming a
   // collection or Single in the tab costs no request of its own.
-  const {
-    data: collectionsData,
-    isLoading: isCollectionsLoading,
-    isError: isCollectionsError,
-  } = useCollections(NAV_COLLECTIONS_PARAMS);
+  const { data: collectionsData, isLoading: isCollectionsLoading } =
+    useCollections(NAV_COLLECTIONS_PARAMS);
 
-  const {
-    data: singlesData,
-    isLoading: isSinglesLoading,
-    isError: isSinglesError,
-  } = useSingles(NAV_SINGLES_PARAMS);
+  const { isLoading: isSinglesLoading } = useSingles(NAV_SINGLES_PARAMS);
+
+  // What a standalone plugin's entry needs to know of the reader: the
+  // collections its panel lists, the answer about them, and the slugs that
+  // gate its items and pages. One reader for the entry's visibility, its
+  // address and its panel, so the three agree.
+  const standaloneReader = useMemo(
+    () => ({
+      collections: collectionsData?.items ?? [],
+      capabilities,
+      can: hasPermission,
+    }),
+    [collectionsData?.items, capabilities, hasPermission]
+  );
+
+  // A plugin's own entry shows where it opens something for the reader.
+  const visibleStandalonePlugins = useMemo(
+    () => standalonePluginsVisibleTo(standalonePlugins, standaloneReader),
+    [standalonePlugins, standaloneReader]
+  );
+
+  const visibleStandaloneIds = useMemo(
+    () =>
+      new Set<string>(
+        visibleStandalonePlugins.map(p => standaloneEntryId(pluginSlug(p.name)))
+      ),
+    [visibleStandalonePlugins]
+  );
 
   const pluginMetadata = branding?.plugins;
-
-  const permittedCollections = useMemo(() => {
-    const allCollections = collectionsData?.items ?? [];
-    return filterCollectionItems(allCollections, capabilities);
-  }, [collectionsData?.items, capabilities]);
-
-  const permittedSingles = useMemo(() => {
-    const allSingles = singlesData?.items ?? [];
-    return filterSingleItems(allSingles, capabilities);
-  }, [singlesData?.items, capabilities]);
 
   // Bound to this render's metadata rather than reimplemented: the rail's
   // visibility and the panel's contents must agree about where a collection
@@ -257,19 +342,23 @@ export function DualSidebar({
   // list: a list that failed would otherwise keep them pending for good.
   const contentAnswerPending = !isHydrated || content.isLoading;
 
-  const hasCollectionsSection = hasCollectionsSectionHelper(capabilities, {
-    isPending: contentAnswerPending || isCollectionsLoading,
-    isError: isCollectionsError,
-    permittedCollections,
+  const contentSections = useContentSections({
+    pluginItems: {
+      collections:
+        resolveVisibleMenuItems(branding?.plugins, hasPermission, "collections")
+          .length > 0,
+      singles:
+        resolveVisibleMenuItems(branding?.plugins, hasPermission, "singles")
+          .length > 0,
+    },
+    capabilities,
+    contentAnswerPending,
+    collectionsLoading: isCollectionsLoading,
+    singlesLoading: isSinglesLoading,
     placementOf: getCollectionPlacement,
   });
-
-  const hasSinglesSection =
-    capabilities.canViewCollections &&
-    (contentAnswerPending ||
-      isSinglesLoading ||
-      isSinglesError ||
-      permittedSingles.some(single => !single.admin?.hidden));
+  const hasCollectionsSection = contentSections.collections;
+  const hasSinglesSection = contentSections.singles;
 
   // Shown while the grants are still resolving, like the rest of the rail. The
   // alternative flashes: an entry appearing a moment after the page settles
@@ -279,58 +368,38 @@ export function DualSidebar({
     : capabilities.canViewMedia;
   const apiKeysReachable = canAccessApiKeys(hasPermission);
   const webhooksReachable = canAccessWebhooks(hasPermission);
-  const hasSettingsSection = hasSettingsSectionHelper(capabilities, {
+  // The plugin menu items placed inside Settings or Users that this reader
+  // may open, which the Settings panel alone lists: without the entry, an
+  // item a plugin placed there for them would have no way to it.
+  const settingsPluginItems = [
+    ...resolveVisibleMenuItems(branding?.plugins, hasPermission, "settings"),
+    ...resolveVisibleMenuItems(branding?.plugins, hasPermission, "users"),
+  ];
+  const coreSettingsReachable = hasSettingsSectionHelper(capabilities, {
     isPending: hasPermissionDataPending,
     hasPermission,
   });
-  const hasBuildersSection = showBuilder;
-
-  /**
-   * Whether a section other than Plugins draws a panel this reader can open:
-   * it has one at all, and its rail entry shows to them. A plugin menu item
-   * whose own section fails this is listed under Plugins instead, so every
-   * item the reader may open is reachable.
-   */
-  const sectionReachable = (section: string): boolean => {
-    if (!isSubSidebarCategory(section, isFolderTreeVisible)) return false;
-    if (section.startsWith("standalone-")) {
-      return visibleStandaloneIds.has(section);
-    }
-    switch (section) {
-      case "collections":
-        return hasCollectionsSection;
-      case "singles":
-        return hasSinglesSection;
-      case "media":
-        return hasMediaSection;
-      case "settings":
-        return hasSettingsSection;
-      case "builders":
-        return hasBuildersSection;
-      default:
-        return false;
-    }
-  };
+  // Where the Settings entry leads, and whether a plugin's item or a page a
+  // plugin hosts in Settings is a way in through it for this reader.
+  const settingsEntry = resolveSettingsEntry({
+    access: {
+      hasPermission,
+      canAccessApiKeys: apiKeysReachable,
+      canAccessWebhooks: webhooksReachable,
+    },
+    nav: settingsNav,
+    hosted: hostedSettings,
+    coreReachable: coreSettingsReachable,
+    pluginItems: settingsPluginItems,
+  });
+  const hasSettingsSection = hasSettingsSectionHelper(capabilities, {
+    isPending: hasPermissionDataPending,
+    hasPermission,
+    hasPluginItem: settingsEntry.pluginReachable,
+  });
+  const hasBuildersSection = builders.shown;
 
   const pluginsSectionVisible = hasPluginsSection(capabilities, {
-    // Loading only. A FAILED collections query is not pending: it will never
-    // resolve into visible collections, and for a user without
-    // `canManageSettings` the panel then has no destination at all, so keeping
-    // the rail item would open an empty panel rather than defer a decision.
-    isPending: contentAnswerPending || isCollectionsLoading,
-    hasVisiblePluginCollection: hasVisiblePluginCollection(
-      permittedCollections,
-      getCollectionPlacement
-    ),
-    // A plugin's own menu item the reader may open is a destination of the
-    // panel too, a page with no collection beside it included.
-    hasVisibleMenuItem:
-      resolveVisibleMenuItems(
-        branding?.plugins,
-        hasPermission,
-        "plugins",
-        sectionReachable
-      ).length > 0,
     // A plugin settings page a role of the plugin's own may open, which only
     // this panel links to: the panel's own function, so the rail shows the
     // entry exactly when the panel draws the link.
@@ -351,7 +420,7 @@ export function DualSidebar({
     hasMediaSection,
     hasSettingsSection,
     hasBuildersSection,
-    branding,
+    hasTranslationsSection: translationsFor(branding),
   });
 
   const isMenuItemShown = useCallback(
@@ -397,8 +466,8 @@ export function DualSidebar({
       hydrated: isHydrated,
       permissionsLoading: isPermissionsLoading,
       contentAnswerPending,
-      collectionsLoading: isCollectionsLoading,
-      singlesLoading: isSinglesLoading,
+      collectionsLoading: contentSections.collectionsLoading,
+      singlesLoading: contentSections.singlesLoading,
     });
     return {
       items: settledRailItems(filteredMenuItems, isMenuItemShown, pending),
@@ -411,8 +480,8 @@ export function DualSidebar({
     isHydrated,
     isPermissionsLoading,
     contentAnswerPending,
-    isCollectionsLoading,
-    isSinglesLoading,
+    contentSections.collectionsLoading,
+    contentSections.singlesLoading,
   ]);
 
   const activeCategory = useMemo(
@@ -435,8 +504,16 @@ export function DualSidebar({
     ]
   );
 
-  const [selectedMain, setSelectedMain] =
-    useState<MainMenuCategory>(activeCategory);
+  // Content's own part where the drawer was opened on Content; else the
+  // route's section (`initialSidebarSection`).
+  const mobile = Boolean(isMobile);
+  const [selectedMain, setSelectedMain] = useState<MainMenuCategory>(() =>
+    initialSidebarSection(
+      activeCategory,
+      { isMobile: mobile, opensOn },
+      { collections: hasCollectionsSection, singles: hasSinglesSection }
+    )
+  );
   // Which content kinds the reader can see now, read by every content decision
   // below so none can answer from a different pair.
   const contentAvailable = {
@@ -447,9 +524,6 @@ export function DualSidebar({
   // content kind once the lists settle.
   const shownMain = sectionShown(selectedMain, contentAvailable);
 
-  // One search for both content kinds: it carries over when the Content panel
-  // switches between Collections and Singles.
-  const [contentSearch, setContentSearch] = useState("");
   const [pluginSearch, setPluginSearch] = useState("");
 
   /**
@@ -481,31 +555,41 @@ export function DualSidebar({
   const hasSubSidebarCategory = (id: string) =>
     isSubSidebarCategory(id, isFolderTreeVisible);
 
-  // The Settings icon lands on the first subpage the user can actually OPEN.
-  // Read off the panel's own table rather than listed here: this chain named
-  // seven destinations in an order of its own, and a destination added to the
-  // table and not to the chain became unreachable from the rail. Background
-  // Jobs was exactly that — the entry appeared, the link fell through every
-  // arm, and a jobs-only operator landed on General Settings, which answers to
-  // manage-settings and returns 403. The Settings crumb of the pages inside
-  // the panel asks the same function (`useSettingsLanding`), so the two
-  // cannot disagree.
-  const settingsHref = resolveSettingsLanding({
-    hasPermission,
-    canAccessApiKeys: apiKeysReachable,
-    canAccessWebhooks: webhooksReachable,
+  // The sections the panel draws, read by the panel and by the drawer alike.
+  const panelIds = panelSectionIds(
+    visibleMenuItems.map(item => item.id),
+    contentAvailable
+  );
+
+  // Which of the rail and the panel are drawn: on a phone, the drawer's one
+  // column (`useDrawerColumn`); elsewhere both.
+  const drawer = useDrawerColumn({
+    isMobile: mobile,
+    shownMain,
+    panelIds,
+    isFolderTreeVisible,
+    suppressed: suppressedChrome,
   });
+  // Whether a page took the panel's width back, which never holds in the
+  // phone's drawer.
+  const panelReleased = isPanelReleased(suppressedChrome, mobile);
+
+  // The Settings icon lands on the first subpage the user can actually OPEN,
+  // read off the panel's own table (`resolveSettingsEntry`); the Settings
+  // crumb of the pages inside the panel asks the same table
+  // (`useSettingsLanding`), so the two cannot disagree.
+  const settingsHref = settingsEntry.href;
+
+  // The panel's title, on a Single's page, names that Single as the one being
+  // left: Content may otherwise open that same Single, its reader's last list.
+  const contentTitleHref = contentAddressFrom(pathname);
 
   const resolveItemHref = (item: MainMenuItem): string =>
     resolveItemHrefHelper(
       item,
       visibleStandalonePlugins,
       // The panel's own inputs, so a rail item opens what its panel lists.
-      {
-        collections: collectionsData?.items ?? [],
-        capabilities,
-        can: hasPermission,
-      },
+      standaloneReader,
       settingsHref,
       capabilities.canManageSettings
     );
@@ -518,7 +602,7 @@ export function DualSidebar({
     const sp = visibleStandalonePlugins.find(p => pluginSlug(p.name) === slug);
     if (!sp) return [];
     return standalonePluginCollections(
-      sp,
+      withPanelCollections(sp),
       collectionsData?.items ?? [],
       capabilities
     );
@@ -552,71 +636,81 @@ export function DualSidebar({
         standalonePlugins={visibleStandalonePlugins}
         parts={contentAvailable}
       />
-      {/* 1. Icon Sidebar (Main Menu) */}
-      <RailColumn
-        settled={rail.settled}
-        // The rail's foot: the reader's Inbox and account menu, the same on
-        // every page.
-        foot={<RailAccount className="mt-4 shrink-0" />}
-      >
-        {rail.items.map(item => {
-          const href = resolveItemHref(item);
-          return (
-            <RailEntry
-              key={item.id}
-              label={item.label}
-              icon={item.icon}
-              href={href}
-              selected={railItemOf(shownMain) === item.id}
-              asLink={railEntryNavigates({
-                href,
-                isMobile: Boolean(isMobile),
-                opensPanel: hasSubSidebarCategory(item.id),
-                panelReleased: suppressedChrome.has("subSidebar"),
-              })}
-              onSelect={() => selectRailItem(item.id)}
-            />
-          );
-        })}
-        {/* While the answers that decide the rest are out, neutral shapes
+      {/* 1. Icon Sidebar (Main Menu); on a phone, the list of entries by name,
+          in the drawer's one column while no panel is shown. */}
+      <DrawerColumn drawn={drawer.railDrawn}>
+        <RailColumn
+          named={mobile}
+          settled={rail.settled}
+          // The rail's foot: the reader's Inbox and account menu, the same on
+          // every page.
+          foot={<RailAccount className="mt-4 shrink-0" />}
+          search={<RailSearchButton />}
+        >
+          {rail.items.map(item => {
+            const href = resolveItemHref(item);
+            return (
+              <RailEntry
+                key={item.id}
+                named={mobile}
+                label={item.label}
+                icon={item.icon}
+                href={href}
+                selected={railItemOf(shownMain) === item.id}
+                asLink={railEntryNavigates({
+                  href,
+                  isMobile: mobile,
+                  opensPanel: hasSubSidebarCategory(item.id),
+                  panelReleased,
+                })}
+                onSelect={() => {
+                  selectRailItem(item.id);
+                  // On a phone, the chosen entry's panel takes the list's place.
+                  drawer.showPanel();
+                }}
+              />
+            );
+          })}
+          {/* While the answers that decide the rest are out, neutral shapes
             hold their places, so the rail never reads as empty; the entries
             replace them where they stand. */}
-        {rail.settled ? null : (
-          <RailGhostItems
-            from={rail.items.length}
-            count={filteredMenuItems.length - rail.items.length}
-          />
-        )}
-      </RailColumn>
+          {rail.settled ? null : (
+            <RailGhostItems
+              from={rail.items.length}
+              count={filteredMenuItems.length - rail.items.length}
+            />
+          )}
+        </RailColumn>
+      </DrawerColumn>
 
-      {/* 2. Sub Sidebar (Detail Menu) */}
-      <SubSidebarPanel
-        isMobile={Boolean(isMobile)}
-        selectedMain={shownMain}
-        visibleMenuItemIds={panelSectionIds(
-          visibleMenuItems.map(item => item.id),
-          contentAvailable
-        )}
-        isFolderTreeVisible={isFolderTreeVisible}
-        standaloneLabel={standaloneLabel}
-        content={{
-          selectedMain: shownMain,
-          standaloneLabel,
-          contentSearch,
-          onContentSearchChange: setContentSearch,
-          hasCollectionsSection,
-          hasSinglesSection,
-          pluginSearch,
-          onPluginSearchChange: setPluginSearch,
-          isActive,
-          hasPermission,
-          canAccessApiKeys: apiKeysReachable,
-          canAccessWebhooks: webhooksReachable,
-          pluginCollectionsForSection,
-          showBuilder,
-          hasPanel: sectionReachable,
-        }}
-      />
+      {/* 2. Sub Sidebar (Detail Menu); on a phone, only while it is the
+          drawer's one column, with its way back to the list. */}
+      <DrawerColumn drawn={drawer.panelDrawn}>
+        <SubSidebarPanel
+          isMobile={mobile}
+          {...drawer.backProps}
+          selectedMain={shownMain}
+          contentAnswered={content.hasAnswer}
+          contentTitleHref={contentTitleHref}
+          visibleMenuItemIds={panelIds}
+          isFolderTreeVisible={isFolderTreeVisible}
+          standaloneLabel={standaloneLabel}
+          content={{
+            selectedMain: shownMain,
+            standaloneLabel,
+            hasCollectionsSection,
+            hasSinglesSection,
+            pluginSearch,
+            onPluginSearchChange: setPluginSearch,
+            isActive,
+            hasPermission,
+            canAccessApiKeys: apiKeysReachable,
+            canAccessWebhooks: webhooksReachable,
+            pluginCollectionsForSection,
+            showBuilder,
+          }}
+        />
+      </DrawerColumn>
     </div>
   );
 }

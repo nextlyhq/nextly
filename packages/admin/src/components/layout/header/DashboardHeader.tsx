@@ -1,5 +1,6 @@
 import type { JSX } from "react";
 
+import { EnvironmentBarMark } from "@admin/components/features/environments/EnvironmentMark";
 import { Menu, PanelLeftClose, PanelLeftOpen } from "@admin/components/icons";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { useBranding } from "@admin/context/providers/BrandingProvider";
@@ -9,19 +10,28 @@ import { useSuppressedChrome } from "../ChromeSuppression";
 import { usePanelFold } from "../PanelFold";
 import { RailAccount } from "../sidebar/RailAccount";
 
-import { BAR_ROOM_ATTRIBUTE, END_PLACE_ROOM } from "./bar-fold";
+import {
+  BAR_ROOM_ATTRIBUTE,
+  END_PLACE_ROOM,
+  START_PLACE_FOLDED_ROOM,
+} from "./bar-fold";
 import { pluginHeaderItems } from "./header-visibility";
-import { HeaderTrail } from "./HeaderTrail";
+import { HeaderTrail, useMenuOpener, type MenuOpener } from "./HeaderTrail";
 import { STAND_IN_PLACE, TopBarPlaceTarget } from "./TopBarPlaces";
 
 interface DashboardHeaderProps {
   className?: string;
-  /** Opens the navigation drawer, below the width where the rail shows. */
-  onOpenMenu?: () => void;
+  /**
+   * Opens the navigation drawer, below the width where the rail shows: on
+   * the panel of the page's own section, or, from a trail's Content, on the
+   * Content panel (`"content"`).
+   */
+  onOpenMenu?: MenuOpener;
 }
 
 /**
- * The admin's one top bar: the page's own place, and nothing global.
+ * The admin's one top bar: the page's own place, and nothing global but the
+ * environment's "Live" label at its left on production.
  *
  * Its left part says where the page is: the trail an open document registered,
  * or the breadcrumb the page drew into the bar's `start` place. Its right part,
@@ -49,6 +59,9 @@ export function DashboardHeader({
 }: DashboardHeaderProps): JSX.Element {
   const pluginItems = pluginHeaderItems(useBranding()?.plugins);
   const railSuppressed = useSuppressedChrome().has("primaryRail");
+  // What opens the menu drawer, offered to the page's trail: a trail with no
+  // step that has a page of its own makes it the way back on a narrow bar.
+  useMenuOpener(onOpenMenu);
   return (
     <header
       className={cn(
@@ -63,13 +76,18 @@ export function DashboardHeader({
       {onOpenMenu && (
         <button
           type="button"
-          onClick={onOpenMenu}
+          // Called with nothing, not the click: the drawer then opens on the
+          // page's own section.
+          onClick={() => onOpenMenu()}
           aria-label="Open the navigation menu"
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary lg:hidden"
         >
           <Menu className="h-5 w-5" aria-hidden="true" />
         </button>
       )}
+      {/* On production, the calm "Live" label at the bar's left, before the
+          page's own place: the environment, on every page with a bar. */}
+      <EnvironmentBarMark />
       {/* The room the trail and the page's right part share: the bar less
           a plugin's header items beside them, which keep their own width.
           A document's controls fold by this room's width (`bar-fold`), so
@@ -82,7 +100,12 @@ export function DashboardHeader({
             gives way first; the right part takes the rest, so an open
             document's status sits right after the trail and its actions at the
             bar's right end. */}
-        <div className="flex min-w-0 max-w-1/2 items-center gap-4">
+        <div
+          className={cn(
+            "flex min-w-0 max-w-1/2 items-center gap-4",
+            START_PLACE_FOLDED_ROOM
+          )}
+        >
           <PanelFoldToggle />
           <HeaderTrail />
           <TopBarPlaceTarget

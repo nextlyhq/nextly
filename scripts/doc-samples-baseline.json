@@ -8,25 +8,37 @@
       "samples": 5,
       "compiled": 5
     },
+    "docs/ai/index.mdx": {
+      "samples": 3,
+      "compiled": 1
+    },
     "docs/api-reference/block-document-format.mdx": {
       "samples": 3,
       "compiled": 3
     },
     "docs/api-reference/direct-api.mdx": {
-      "samples": 46,
-      "compiled": 45
+      "samples": 49,
+      "compiled": 48
     },
     "docs/api-reference/rest-api.mdx": {
       "samples": 3,
       "compiled": 2
     },
+    "docs/audit-log/index.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/cli/errors/config-invalid-export.mdx": {
       "samples": 1,
       "compiled": 1
     },
+    "docs/cli/login.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/configuration/collections.mdx": {
-      "samples": 10,
-      "compiled": 3
+      "samples": 14,
+      "compiled": 4
     },
     "docs/configuration/environment.mdx": {
       "samples": 1,
@@ -37,15 +49,15 @@
       "compiled": 6
     },
     "docs/configuration/fields.mdx": {
-      "samples": 43,
-      "compiled": 3
+      "samples": 44,
+      "compiled": 4
     },
     "docs/configuration/index.mdx": {
       "samples": 1,
       "compiled": 1
     },
     "docs/configuration/limit-store.mdx": {
-      "samples": 5,
+      "samples": 6,
       "compiled": 3
     },
     "docs/configuration/media-upload-security.mdx": {
@@ -53,8 +65,8 @@
       "compiled": 1
     },
     "docs/configuration/nextly-config.mdx": {
-      "samples": 25,
-      "compiled": 8
+      "samples": 27,
+      "compiled": 9
     },
     "docs/configuration/public-addresses.mdx": {
       "samples": 2,
@@ -96,6 +108,14 @@
       "samples": 1,
       "compiled": 1
     },
+    "docs/environments/index.mdx": {
+      "samples": 2,
+      "compiled": 2
+    },
+    "docs/environments/safety-defaults.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/getting-started/build-a-blog.mdx": {
       "samples": 5,
       "compiled": 5
@@ -116,25 +136,33 @@
       "samples": 7,
       "compiled": 6
     },
+    "docs/guides/build-your-front-end-in-code.mdx": {
+      "samples": 13,
+      "compiled": 13
+    },
     "docs/guides/deployment.mdx": {
-      "samples": 3,
-      "compiled": 3
+      "samples": 4,
+      "compiled": 4
     },
     "docs/guides/draft-published-status.mdx": {
-      "samples": 4,
-      "compiled": 3
+      "samples": 5,
+      "compiled": 4
     },
     "docs/guides/email.mdx": {
-      "samples": 14,
+      "samples": 15,
       "compiled": 7
     },
     "docs/guides/isr-caching.mdx": {
-      "samples": 7,
+      "samples": 8,
       "compiled": 6
     },
     "docs/guides/media-storage.mdx": {
       "samples": 16,
       "compiled": 10
+    },
+    "docs/guides/private-files.mdx": {
+      "samples": 6,
+      "compiled": 5
     },
     "docs/guides/production-migrations.mdx": {
       "samples": 3,
@@ -144,15 +172,27 @@
       "samples": 17,
       "compiled": 15
     },
+    "docs/guides/trash.mdx": {
+      "samples": 1,
+      "compiled": 0
+    },
+    "docs/guides/upgrading.mdx": {
+      "samples": 2,
+      "compiled": 1
+    },
     "docs/jobs/index.mdx": {
-      "samples": 5,
-      "compiled": 5
+      "samples": 7,
+      "compiled": 7
     },
     "docs/localization/index.mdx": {
-      "samples": 8,
-      "compiled": 5
+      "samples": 9,
+      "compiled": 6
     },
     "docs/notices/index.mdx": {
+      "samples": 2,
+      "compiled": 2
+    },
+    "docs/page-builder/code-and-admin-settings.mdx": {
       "samples": 1,
       "compiled": 1
     },
@@ -161,19 +201,27 @@
       "compiled": 4
     },
     "docs/page-builder/contributed-blocks.mdx": {
-      "samples": 11,
+      "samples": 12,
       "compiled": 5
     },
     "docs/page-builder/custom-css.mdx": {
       "samples": 1,
       "compiled": 1
     },
+    "docs/page-builder/design-panel.mdx": {
+      "samples": 1,
+      "compiled": 0
+    },
     "docs/page-builder/editor.mdx": {
-      "samples": 4,
+      "samples": 5,
       "compiled": 2
     },
     "docs/page-builder/forms.mdx": {
-      "samples": 1,
+      "samples": 4,
+      "compiled": 2
+    },
+    "docs/page-builder/home-page.mdx": {
+      "samples": 4,
       "compiled": 1
     },
     "docs/page-builder/index.mdx": {
@@ -181,8 +229,8 @@
       "compiled": 10
     },
     "docs/page-builder/layouts.mdx": {
-      "samples": 2,
-      "compiled": 2
+      "samples": 3,
+      "compiled": 3
     },
     "docs/page-builder/locked-areas.mdx": {
       "samples": 2,
@@ -191,6 +239,10 @@
     "docs/page-builder/named-queries.mdx": {
       "samples": 3,
       "compiled": 3
+    },
+    "docs/page-builder/options.mdx": {
+      "samples": 2,
+      "compiled": 2
     },
     "docs/page-builder/placement.mdx": {
       "samples": 1,
@@ -201,20 +253,28 @@
       "compiled": 4
     },
     "docs/page-builder/starter-pages.mdx": {
-      "samples": 4,
+      "samples": 5,
       "compiled": 3
     },
     "docs/permissions/index.mdx": {
-      "samples": 11,
-      "compiled": 7
+      "samples": 15,
+      "compiled": 11
+    },
+    "docs/plugins/accounts.mdx": {
+      "samples": 1,
+      "compiled": 1
     },
     "docs/plugins/admin-ui.mdx": {
-      "samples": 34,
-      "compiled": 20
+      "samples": 37,
+      "compiled": 21
+    },
+    "docs/plugins/ai-tasks.mdx": {
+      "samples": 1,
+      "compiled": 1
     },
     "docs/plugins/api-reference.mdx": {
-      "samples": 37,
-      "compiled": 7
+      "samples": 42,
+      "compiled": 9
     },
     "docs/plugins/auth.mdx": {
       "samples": 5,
@@ -232,13 +292,17 @@
       "samples": 2,
       "compiled": 2
     },
+    "docs/plugins/declaration.mdx": {
+      "samples": 3,
+      "compiled": 2
+    },
     "docs/plugins/distribution.mdx": {
       "samples": 1,
       "compiled": 1
     },
     "docs/plugins/form-builder.mdx": {
-      "samples": 25,
-      "compiled": 18
+      "samples": 27,
+      "compiled": 20
     },
     "docs/plugins/index.mdx": {
       "samples": 6,
@@ -248,17 +312,21 @@
       "samples": 7,
       "compiled": 3
     },
+    "docs/plugins/mcp.mdx": {
+      "samples": 1,
+      "compiled": 1
+    },
     "docs/plugins/permissions.mdx": {
-      "samples": 3,
+      "samples": 5,
       "compiled": 1
     },
     "docs/plugins/proxy.mdx": {
-      "samples": 2,
-      "compiled": 2
+      "samples": 5,
+      "compiled": 3
     },
     "docs/plugins/public-addresses.mdx": {
-      "samples": 4,
-      "compiled": 3
+      "samples": 5,
+      "compiled": 4
     },
     "docs/plugins/routes.mdx": {
       "samples": 13,
@@ -269,28 +337,28 @@
       "compiled": 7
     },
     "docs/plugins/security-helpers.mdx": {
-      "samples": 6,
-      "compiled": 5
+      "samples": 8,
+      "compiled": 7
     },
     "docs/plugins/security.mdx": {
-      "samples": 5,
-      "compiled": 3
+      "samples": 7,
+      "compiled": 4
     },
     "docs/plugins/seo.mdx": {
-      "samples": 28,
-      "compiled": 20
+      "samples": 39,
+      "compiled": 26
     },
     "docs/plugins/services.mdx": {
-      "samples": 19,
-      "compiled": 3
+      "samples": 22,
+      "compiled": 8
     },
     "docs/plugins/signed-in-people.mdx": {
-      "samples": 10,
+      "samples": 11,
       "compiled": 5
     },
     "docs/plugins/testing.mdx": {
-      "samples": 3,
-      "compiled": 3
+      "samples": 4,
+      "compiled": 4
     },
     "docs/preview/index.mdx": {
       "samples": 5,
@@ -305,7 +373,7 @@
       "compiled": 3
     },
     "docs/webhooks/index.mdx": {
-      "samples": 2,
+      "samples": 3,
       "compiled": 0
     },
     "docs/webhooks/retention.mdx": {
@@ -315,6 +383,10 @@
     "docs/widgets/index.mdx": {
       "samples": 10,
       "compiled": 8
+    },
+    "docs/workflows/index.mdx": {
+      "samples": 5,
+      "compiled": 3
     },
     "packages/adapter-drizzle/README.md": {
       "samples": 1,
@@ -336,9 +408,13 @@
       "samples": 2,
       "compiled": 2
     },
+    "packages/blocks-engine/README.md": {
+      "samples": 1,
+      "compiled": 1
+    },
     "packages/blocks-react/README.md": {
-      "samples": 4,
-      "compiled": 4
+      "samples": 2,
+      "compiled": 2
     },
     "packages/builder/README.md": {
       "samples": 2,
@@ -356,6 +432,14 @@
       "samples": 2,
       "compiled": 2
     },
+    "packages/plugin-accounts/README.md": {
+      "samples": 2,
+      "compiled": 2
+    },
+    "packages/plugin-ai/README.md": {
+      "samples": 1,
+      "compiled": 1
+    },
     "packages/plugin-commerce/README.md": {
       "samples": 3,
       "compiled": 3
@@ -366,26 +450,22 @@
     },
     "packages/plugin-mcp/README.md": {
       "samples": 2,
-      "compiled": 2
+      "compiled": 1
     },
     "packages/plugin-page-builder/README.md": {
-      "samples": 5,
-      "compiled": 4
+      "samples": 2,
+      "compiled": 2
     },
     "packages/plugin-sdk/README.md": {
       "samples": 2,
       "compiled": 2
     },
     "packages/plugin-seo/README.md": {
-      "samples": 7,
-      "compiled": 7
+      "samples": 2,
+      "compiled": 1
     },
     "packages/storage-s3/README.md": {
       "samples": 4,
-      "compiled": 1
-    },
-    "packages/storage-uploadthing/README.md": {
-      "samples": 1,
       "compiled": 1
     },
     "packages/storage-vercel-blob/README.md": {
@@ -410,12 +490,10 @@
     "docs/plugins/auth.mdx": 2,
     "docs/plugins/distribution.mdx": 1,
     "docs/plugins/lifecycle.mdx": 2,
-    "packages/blocks-react/README.md": 1,
     "packages/builder/README.md": 1,
     "docs/api-reference/direct-api.mdx": 3,
     "docs/database/mysql.mdx": 3,
-    "docs/guides/isr-caching.mdx": 1,
-    "docs/plugins/services.mdx": 7
+    "docs/guides/isr-caching.mdx": 1
   },
   "findings": {
     "docs/getting-started/build-a-blog.mdx": {
@@ -441,9 +519,6 @@
       "#1 error TS2304: Cannot find name 'a'.": 1,
       "#1 error TS2304: Cannot find name 'b'.": 1
     },
-    "packages/blocks-react/README.md": {
-      "#3 error TS2304: Cannot find name 'myPosts'.": 1
-    },
     "packages/builder/README.md": {
       "#0 error TS2304: Cannot find name 'router'.": 1,
       "reader-name #0 error TS2552: Cannot find name 'MyPanel'. Did you mean 'panel'?": 1,
@@ -453,19 +528,19 @@
       "reader-name #0 error TS2304: Cannot find name 'MyCanvas'.": 1
     },
     "docs/api-reference/direct-api.mdx": {
-      "#9 error TS18004: No value exists in scope for the shorthand property 'id'. Either declare one or provide an initializer.": 2,
-      "#9 error TS18047: 'page' is possibly 'null'.": 1,
-      "suppressed #45 error TS2322: Type 'unknown' is not assignable to type 'Key | null | undefined'.": 1,
-      "suppressed #45 error TS2322: Type 'unknown' is not assignable to type 'ReactNode'.": 1,
-      "suppressed #45 error TS2322: Type 'unknown' is not assignable to type 'string | TrustedHTML'.": 1,
-      "suppressed #10 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
-      "suppressed #14 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
-      "suppressed #15 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
-      "suppressed #9 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
-      "context #9 error TS18004: No value exists in scope for the shorthand property 'id'. Either declare one or provide an initializer.": 2,
-      "context #9 error TS18047: 'page' is possibly 'null'.": 1,
+      "#12 error TS18004: No value exists in scope for the shorthand property 'id'. Either declare one or provide an initializer.": 2,
+      "#12 error TS18047: 'page' is possibly 'null'.": 1,
+      "suppressed #48 error TS2322: Type 'unknown' is not assignable to type 'Key | null | undefined'.": 1,
+      "suppressed #48 error TS2322: Type 'unknown' is not assignable to type 'ReactNode'.": 1,
+      "suppressed #48 error TS2322: Type 'unknown' is not assignable to type 'string | TrustedHTML'.": 1,
+      "suppressed #12 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
+      "suppressed #13 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
+      "suppressed #17 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
+      "suppressed #18 error TS2322: Type 'unknown' is not assignable to type 'string'.": 2,
+      "context #12 error TS18004: No value exists in scope for the shorthand property 'id'. Either declare one or provide an initializer.": 2,
+      "context #12 error TS18047: 'page' is possibly 'null'.": 1,
       "reader-file #0 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1,
-      "reader-file #45 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
+      "reader-file #48 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/database/mysql.mdx": {
       "#6 error TS2304: Cannot find name 'orderData'.": 1,
@@ -473,22 +548,10 @@
       "#6 error TS2304: Cannot find name 'where'.": 1
     },
     "docs/guides/isr-caching.mdx": {
-      "#4 error TS18004: No value exists in scope for the shorthand property 'data'. Either declare one or provide an initializer.": 1,
-      "uninstalled #5 error TS2307: Cannot find module '@nextly-config' or its corresponding type declarations.": 1,
+      "#5 error TS18004: No value exists in scope for the shorthand property 'data'. Either declare one or provide an initializer.": 1,
+      "uninstalled #6 error TS2307: Cannot find module '@nextly-config' or its corresponding type declarations.": 1,
       "reader-file #1 error TS2307: Cannot find module '../../../../../nextly.config' or its corresponding type declarations.": 1,
-      "reader-file #2 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1
-    },
-    "docs/plugins/services.mdx": {
-      "#14 error TS2304: Cannot find name 'ctx'.": 3,
-      "#5 error TS2304: Cannot find name 'ctx'.": 2,
-      "#5 error TS2304: Cannot find name 'slug'.": 2,
-      "context #8 error TS2304: Cannot find name 'ctx'.": 2,
-      "context #8 error TS2304: Cannot find name 'id'.": 1,
-      "context #8 error TS18004: No value exists in scope for the shorthand property 'id'. Either declare one or provide an initializer.": 1,
-      "context #8 error TS2304: Cannot find name 'layout'.": 1,
-      "context #4 error TS2304: Cannot find name 'ctx'.": 1,
-      "context #4 error TS2304: Cannot find name 'slug'.": 1,
-      "implicit-any #14 error TS7006: Parameter 'tx' implicitly has an 'any' type.": 1
+      "reader-file #3 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/getting-started/index.mdx": {
       "suppressed #1 error TS2322: Type 'unknown' is not assignable to type 'Key | null | undefined'.": 1,
@@ -525,12 +588,12 @@
       "reader-file #11 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/admin-ui.mdx": {
-      "uninstalled #33 error TS2307: Cannot find module '@acme/nextly-plugin-reports' or its corresponding type declarations.": 1,
+      "uninstalled #35 error TS2307: Cannot find module '@acme/nextly-plugin-reports' or its corresponding type declarations.": 1,
       "reader-file #0 error TS2307: Cannot find module './ReportsView' or its corresponding type declarations.": 1,
       "reader-file #1 error TS2882: Cannot find module or type declarations for side-effect import of '../../../types/generated/plugin-admin-imports.generated'.": 1,
       "reader-file #2 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1,
       "reader-file #2 error TS2307: Cannot find module '../../../types/generated/plugin-admin-components.generated' or its corresponding type declarations.": 1,
-      "reader-file #30 error TS2307: Cannot find module './widgets' or its corresponding type declarations.": 1
+      "reader-file #32 error TS2307: Cannot find module './widgets' or its corresponding type declarations.": 1
     },
     "docs/plugins/commerce/index.mdx": {
       "uninstalled #0 error TS2307: Cannot find module '@nextlyhq/plugin-commerce' or its corresponding type declarations.": 1,
@@ -545,9 +608,7 @@
       "uninstalled #2 error TS2307: Cannot find module '@nextlyhq/plugin-commerce/testing' or its corresponding type declarations.": 1
     },
     "packages/plugin-sdk/README.md": {
-      "uninstalled #1 error TS2307: Cannot find module '@acme/nextly-plugin-hello' or its corresponding type declarations.": 1,
-      "reader-name #0 error TS2552: Cannot find name 'MyPluginOptions'. Did you mean 'GainOptions'?": 1,
-      "reader-name #0 error TS2304: Cannot find name 'Greetings'.": 1
+      "uninstalled #1 error TS2307: Cannot find module '@acme/nextly-plugin-hello' or its corresponding type declarations.": 1
     },
     "templates/blog/README.md": {
       "uninstalled #1 error TS2307: Cannot find module '@nextly-config' or its corresponding type declarations.": 1
@@ -595,14 +656,28 @@
     "docs/getting-started/project-structure.mdx": {
       "reader-file #2 error TS2307: Cannot find module '../db/schemas/collections/zod' or its corresponding type declarations.": 1
     },
+    "docs/guides/build-your-front-end-in-code.mdx": {
+      "reader-file #11 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #11 error TS2307: Cannot find module '@/lib/post-path' or its corresponding type declarations.": 1,
+      "reader-file #11 error TS2307: Cannot find module '@/lib/site-url' or its corresponding type declarations.": 1,
+      "reader-file #2 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #2 error TS2307: Cannot find module '@/lib/post-path' or its corresponding type declarations.": 1,
+      "reader-file #3 error TS2307: Cannot find module '../../../../../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #4 error TS2307: Cannot find module '@/lib/post-path' or its corresponding type declarations.": 1,
+      "reader-file #5 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #5 error TS2307: Cannot find module '@/lib/post-path' or its corresponding type declarations.": 1,
+      "reader-file #5 error TS2307: Cannot find module '@/lib/site-url' or its corresponding type declarations.": 1,
+      "reader-file #6 error TS2307: Cannot find module '@/lib/site-url' or its corresponding type declarations.": 1,
+      "reader-file #9 error TS2307: Cannot find module './src/lib/post-path' or its corresponding type declarations.": 1
+    },
     "docs/guides/email.mdx": {
-      "reader-file #8 error TS2307: Cannot find module '@/nextly' or its corresponding type declarations.": 1
+      "reader-file #9 error TS2307: Cannot find module '@/nextly' or its corresponding type declarations.": 1
     },
     "docs/jobs/index.mdx": {
       "reader-file #1 error TS2307: Cannot find module './jobs/send-digest' or its corresponding type declarations.": 1
     },
     "docs/notices/index.mdx": {
-      "reader-file #0 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
+      "reader-file #1 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/page-builder/contributed-blocks.mdx": {
       "reader-file #1 error TS2307: Cannot find module './blocks' or its corresponding type declarations.": 1,
@@ -610,6 +685,9 @@
     },
     "docs/page-builder/custom-css.mdx": {
       "reader-file #0 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
+    },
+    "docs/page-builder/forms.mdx": {
+      "reader-file #1 error TS2307: Cannot find module './analytics' or its corresponding type declarations.": 1
     },
     "docs/page-builder/index.mdx": {
       "reader-file #2 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1,
@@ -620,6 +698,9 @@
       "reader-file #1 error TS2307: Cannot find module './app/named-queries' or its corresponding type declarations.": 1,
       "reader-file #2 error TS2307: Cannot find module '../../nextly.config' or its corresponding type declarations.": 1
     },
+    "docs/page-builder/options.mdx": {
+      "reader-file #1 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1
+    },
     "docs/page-builder/site-code.mdx": {
       "reader-file #1 error TS2882: Cannot find module or type declarations for side-effect import of '@/nextly/cached-read'.": 1
     },
@@ -627,24 +708,29 @@
       "reader-file #1 error TS2307: Cannot find module './app/starter-pages' or its corresponding type declarations.": 1
     },
     "docs/plugins/api-reference.mdx": {
-      "reader-file #28 error TS2307: Cannot find module './Invoice' or its corresponding type declarations.": 1
+      "reader-file #30 error TS2307: Cannot find module './Invoice' or its corresponding type declarations.": 1
     },
     "docs/plugins/author-guide.mdx": {
       "reader-file #1 error TS2307: Cannot find module '../package.json' or its corresponding type declarations.": 1,
       "reader-file #5 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1
     },
+    "docs/plugins/declaration.mdx": {
+      "reader-file #0 error TS2307: Cannot find module './index' or its corresponding type declarations.": 1
+    },
     "docs/plugins/proxy.mdx": {
-      "reader-file #0 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1
+      "reader-file #0 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #1 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/seo.mdx": {
-      "reader-file #16 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
-      "reader-file #17 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #25 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
+      "reader-file #26 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
       "reader-file #8 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1,
       "reader-file #9 error TS2307: Cannot find module '../nextly.config' or its corresponding type declarations.": 1
     },
     "docs/plugins/testing.mdx": {
       "reader-file #0 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
-      "reader-file #2 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1
+      "reader-file #2 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1,
+      "reader-file #3 error TS2307: Cannot find module '../src' or its corresponding type declarations.": 1
     },
     "docs/preview/index.mdx": {
       "reader-file #2 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
@@ -661,16 +747,13 @@
     "packages/admin/README.md": {
       "reader-file #1 error TS2307: Cannot find module '../../../../nextly.config' or its corresponding type declarations.": 1
     },
-    "packages/plugin-page-builder/README.md": {
-      "reader-file #1 error TS2307: Cannot find module '../../../nextly.config' or its corresponding type declarations.": 1
-    },
     "docs/plugins/form-builder.mdx": {
       "reader-name #0 error TS2304: Cannot find name 'Posts'.": 1,
       "reader-name #0 error TS2304: Cannot find name 'Users'.": 1,
       "reader-name #0 error TS2304: Cannot find name 'Media'.": 1,
-      "reader-name #22 error TS2304: Cannot find name 'Posts'.": 1,
-      "reader-name #22 error TS2304: Cannot find name 'Users'.": 1,
-      "reader-name #22 error TS2304: Cannot find name 'Media'.": 1
+      "reader-name #24 error TS2304: Cannot find name 'Posts'.": 1,
+      "reader-name #24 error TS2304: Cannot find name 'Users'.": 1,
+      "reader-name #24 error TS2304: Cannot find name 'Media'.": 1
     }
   }
 }

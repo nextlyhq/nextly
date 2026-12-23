@@ -33,10 +33,9 @@ import { buildClaims, signAccessToken } from "nextly/auth";
 import { createDynamicHandlers } from "nextly/runtime";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { pageBuilder } from "../plugin";
-
 import { startupSettled } from "./entry-page-claims-harness";
 import { naming, openStatementLog } from "./statement-log";
+import { withSweepsHeld } from "./sweeps-held";
 
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
@@ -64,25 +63,100 @@ type Route = "direct" | "rest";
  * measured once the components a page places are read in one query per
  * form. The same for both fixtures, as nothing a publish reads grows with
  * the components the page places.
+ *
+ * One read more than before page code and custom CSS were judged: a publish
+ * is compared with the live row as well as the draft, to see it leaves the
+ * page's code and CSS as a stored form holds them, and nothing else a publish
+ * judges reads the live row. Each stored form is read once for every check
+ * of the field's write, so the checks share the draft the Layers lock reads.
+ *
+ * On MySQL, two more than before its transactions took savepoints: the
+ * version a publish records is inserted under a savepoint of its own, taken
+ * and released, as it is on PostgreSQL.
+ *
+ * Raised (from 67/68, 70/72 and 72/73) when every installation came to keep
+ * its translatable fields per language, by design:
+ * - each read of the page also reads its per-language row (the page's title
+ *   and slug), six on a publish; the components a page places read theirs
+ *   once; and the page's per-language revisions are read for the version the
+ *   publish answers with;
+ * - the change's event records one more part, its language;
+ * - the REST save sends the title and slug, which are written to the page's
+ *   per-language row (an insert and an update) with where each value came
+ *   from (a read and two writes);
+ * - each working-draft lookup runs once per part, the shared one
+ *   (`locale IS NULL`) and the language's: five more version reads
+ *   ({@link VERSION_READS}), which one query could answer (a follow-up).
+ *
+ * On MySQL, three more (from 86/95) since an entry write holds its collection
+ * against a Builder save that deletes a field's values: the publish's write
+ * transaction takes the collection's named locks, reads its registry row for
+ * share and lets the named locks go (`holdEntityForWrite`), measured as
+ * exactly those three statements more on each route.
+ *
+ * On SQLite one more (from 78/87) and on PostgreSQL two more (from 83/93)
+ * since an entry write holds its collection there too: it reads its registry
+ * row's id and version under the hold, and on PostgreSQL takes the
+ * collection's advisory lock before it. Measured with the hold and without
+ * it, on each route.
+ *
+ * Two fewer on the REST save (from 88, 95 and 98) since a value sent as it was
+ * keeps the record of where it came from: the save sends the title and slug
+ * unchanged, so their records are read and not written again. Measured
+ * without the hold as two fewer too, on SQLite and PostgreSQL (85 and 91).
+ *
+ * One more on each route and dialect (from 79/86, 85/93 and 89/96) since a
+ * form shows the pages it is placed on: a publish reads the page's form usage
+ * (`page_builder__form_usage`) beside its class, component and token usage,
+ * to record which forms it places. Measured on each dialect, with the
+ * "System writes" activity row taken by a warm-up publish first.
+ *
+ * One fewer on each route (from 80/87, 86/94 and 90/97) since a page's text
+ * is stored as typed (`sanitize: false` on the pages collection,
+ * nextlyhq/nextly#5913): core's sanitizing hook no longer reads the
+ * collection's registry row for its fields on a page's write.
+ *
+ * Two more on the REST save since a save that sends the stored address back
+ * unchanged keeps it exactly as stored (nextlyhq/nextly#5914): the update
+ * reads the page's stored per-language slug to compare, a read of the
+ * collection's registry row for its per-language table and one of that
+ * table. The Direct API publish sends no slug and reads neither. Each
+ * change measured on SQLite at the commit before it and at it; the pins
+ * measured on each dialect.
+ *
+ * Two more on the REST save (from 88, 95 and 98) since nextlyhq/nextly#5831:
+ * after a publish commits, two reads decide which translators are now behind
+ * (their standing notices, and the provenance rows without current text).
+ * The REST save sends the page's per-language title and slug, which those
+ * reads follow; the Direct API publish sends neither. Measured on SQLite
+ * with that change taken out and put back, and the pins on each dialect.
  */
 const PINS: Readonly<Record<TestDialect, Readonly<Record<Route, number>>>> = {
-  sqlite: { direct: 66, rest: 67 },
-  postgresql: { direct: 69, rest: 71 },
-  mysql: { direct: 69, rest: 70 },
+  sqlite: { direct: 79, rest: 90 },
+  postgresql: { direct: 85, rest: 97 },
+  mysql: { direct: 89, rest: 100 },
 };
 
 /**
  * The reads the server makes at most once per interval rather than once per
  * request, by the table each reads: the stored languages (each second), the
- * stored schema version (each two) and the session's standing (each five).
- * Whether a publish pays one depends on how long ago the last was paid, so
- * they are held to a bound of their own rather than to the pin: each at most
- * twice, as a publish that runs past an interval pays it again.
+ * stored schema version (each two), the session's standing (each five) and
+ * the site's general settings (each two, `GENERAL_SETTINGS_READ_INTERVAL_MS`),
+ * which a REST answer reads for the time zone it writes dates in
+ * (`configuredTimezone`). Whether a publish pays one depends on how long ago
+ * the last was paid, so they are held to a bound of their own rather than to
+ * the pin: each at most twice, as a publish that runs past an interval pays
+ * it again.
  */
-const TIMED_READS = ["nextly_languages", "nextly_meta", "nextly_rbac_epoch"];
+const TIMED_READS = [
+  "nextly_languages",
+  "nextly_meta",
+  "nextly_rbac_epoch",
+  "site_settings",
+];
 
-/** The most reads on a timer one publish sends. */
-const MOST_TIMED_READS = 2 * TIMED_READS.length;
+/** The most reads of each table on a timer one publish sends. */
+const MOST_READS_PER_TIMER = 2;
 
 /**
  * Reads of the components the page places: one query per form, in the check
@@ -93,8 +167,10 @@ const COMPONENT_READS = 6;
 /**
  * Reads of the version history: the components' working drafts in one query
  * per check, the page's own, and what recording the published version reads.
+ * Each working-draft lookup is made once per part, the shared one and the
+ * language's, so five of them twice: 12 before drafts were kept by part.
  */
-const VERSION_READS = 12;
+const VERSION_READS = 17;
 
 const heading = (id: string, text: string) => ({
   id,
@@ -123,48 +199,6 @@ function pageDocument(text: string, placed: readonly string[][]) {
         ids.map((id, use) => placing(`c${String(at)}-${String(use)}`, id))
       ),
     ],
-  };
-}
-
-/** The jobs service as the plugin's own context hands it over. */
-type JobsService = { runSweepNow(...args: unknown[]): Promise<unknown> };
-
-/**
- * The page builder, with each sweep it starts held until `release`: a sweep
- * is the jobs pass's work, started by a write at most once a second, so a
- * count it may or may not land in is a count no two runs agree on.
- */
-function withSweepsHeld(): {
-  plugin: ReturnType<typeof pageBuilder>;
-  release: () => Promise<void>;
-} {
-  const plugin = pageBuilder();
-  const held: (() => Promise<unknown>)[] = [];
-  const init = plugin.init;
-  if (init === undefined) throw new Error("the page builder has no init");
-  plugin.init = ctx => {
-    const services = ctx.services as unknown as { jobs: JobsService };
-    const own = Object.getOwnPropertyDescriptor(services, "jobs");
-    Object.defineProperty(services, "jobs", {
-      configurable: true,
-      get: () => {
-        const jobs = (own?.get?.call(services) ?? own?.value) as JobsService;
-        return {
-          ...jobs,
-          runSweepNow: (...args: unknown[]) => {
-            held.push(() => jobs.runSweepNow(...args));
-            return Promise.resolve({ claimed: 0 });
-          },
-        };
-      },
-    });
-    return init(ctx);
-  };
-  return {
-    plugin,
-    release: async () => {
-      while (held.length > 0) await held.shift()?.();
-    },
   };
 }
 
@@ -273,6 +307,32 @@ describe.each(getConfiguredTestDialects())(
             overrideAccess: true,
           })
         );
+        // The site's own first publish of a page in a process writes one
+        // "System writes" activity row, and none after it. A throwaway page
+        // published first takes that row, so neither fixture's counted
+        // publish pays it, whichever of them runs first.
+        const warmUpId = idOf(
+          await t.nextly.create({
+            collection: "pages",
+            data: {
+              title: "Warm-up page",
+              slug: "warm-up-page",
+              content: pageDocument("Warm-up", []),
+              status: "published",
+            },
+            overrideAccess: true,
+          })
+        );
+        await t.nextly.update({
+          collection: "pages",
+          id: warmUpId,
+          data: {
+            content: pageDocument("Warmed up", []),
+            status: "published",
+            _overwrite: true,
+          },
+          overrideAccess: true,
+        });
         const cookie = await ownerCookie(t);
         const entry = ["collections", "pages", "entries", pageId];
 
@@ -334,7 +394,14 @@ describe.each(getConfiguredTestDialects())(
           expect(sent.statements.length - timed.length, route).toBe(
             PINS[dialect][route]
           );
-          expect(timed.length, route).toBeLessThanOrEqual(MOST_TIMED_READS);
+          // Each table on its own, so a read that stops following its
+          // interval fails here rather than hiding under the others' room.
+          for (const table of TIMED_READS) {
+            expect(
+              naming(sent.statements, table).length,
+              `${route}: ${table}`
+            ).toBeLessThanOrEqual(MOST_READS_PER_TIMER);
+          }
           expect(naming(sent.statements, "dc_components").length, route).toBe(
             COMPONENT_READS
           );

@@ -26,8 +26,13 @@ import {
 } from "../site-code/page-code";
 import { judgeCode, type PageBuilderSiteCodeOptions } from "../site-code/route";
 
-import type { JudgedField, StoredForms } from "./added-undefined-ids";
-import { readStoredForms } from "./lock-baselines";
+import {
+  storedFormsOnce,
+  type JudgedField,
+  type StoredForms,
+} from "./added-undefined-ids";
+import { copiedSourceValues } from "./copied-source";
+import { ROLE_RIGHTS } from "./role-rights";
 
 /** The issue code a refused change to page code carries. */
 export const PAGE_CODE_REFUSED = "PAGE_CODE_REFUSED";
@@ -50,14 +55,23 @@ export interface PageCodeJudgeDeps {
  * Whether the write changes the page's code: whether it holds code other than
  * what either stored form holds. A stored value that can't be read counts as
  * a change, so a write that might add or remove code is judged rather than
- * let through.
+ * let through. Code the entry a create copies already holds, in a form the
+ * caller could read, is no change: the copy places it, unchanged, on a new
+ * page (`copiedSourceValues`).
  */
 async function changesCode(
   written: HeldPageCode | null,
+  args: JudgedField,
   stored: () => Promise<StoredForms>
 ): Promise<boolean> {
   const forms = await stored();
   if (!forms.readable) return true;
+  if (written !== null) {
+    const copied = await copiedSourceValues(args);
+    if (copied.some(value => samePageCode(pageCodeOf(value), written))) {
+      return false;
+    }
+  }
   const held = forms.forms.map(form => pageCodeOf(form));
   // A new page holds nothing yet: no code is no change.
   if (held.length === 0) return written !== null;
@@ -75,12 +89,12 @@ export function changedFormsBaseline(
   args: JudgedField & Pick<PluginFieldValidateArgs, "data">
 ): () => Promise<StoredForms> {
   const status = (args.data as { status?: unknown } | undefined)?.status;
+  // The forms read once for the whole judgement, so the reference and lock
+  // checks judging the same write read them no second time.
   return () =>
-    readStoredForms(
-      args.write,
-      args.path,
-      formsChangedBy(typeof status === "string" ? status : undefined),
-      (args.field as { localized?: unknown } | undefined)?.localized === true
+    storedFormsOnce(
+      args,
+      formsChangedBy(typeof status === "string" ? status : undefined)
     );
 }
 
@@ -123,8 +137,9 @@ export interface CallerRefusalWords {
 /**
  * Whether the write's caller may change what runs or draws on every visit
  * to a published page (page code, custom CSS): a person (or trusted code),
- * never an API key, holding the site settings permission. Answers the
- * refusal's words, or null where the caller may.
+ * never an API key, holding the site settings permission and the role's
+ * "Edit code" switch. Answers the refusal's words, or null where the caller
+ * may.
  */
 export async function siteSettingsCallerRefusal(
   args: JudgedField,
@@ -137,7 +152,14 @@ export async function siteSettingsCallerRefusal(
     PAGE_CODE_PERMISSION.action,
     PAGE_CODE_PERMISSION.resource
   );
-  return may ? null : words.notPermitted;
+  if (!may) return words.notPermitted;
+  // And the role's "Edit code" switch, which narrows the site settings
+  // permission rather than replacing it, so an upgrade that grants the switch
+  // to every editor gives code to nobody who could not write it before.
+  const { action, resource, label } = ROLE_RIGHTS.code;
+  return (await caller.can(action, resource))
+    ? null
+    : `This change needs "${label}", which your role doesn't have.`;
 }
 
 /** What a caller refused a change to page code is told. */
@@ -184,11 +206,11 @@ export async function pageCodeIssues(
     return [
       refusal(
         args,
-        `${label}: only a page keeps code of its own, not a collection template, a saved section or a component.`
+        `${label}: only a page keeps code of its own, not a collection template, a section or a component.`
       ),
     ];
   }
-  if (!(await changesCode(written, stored))) return [];
+  if (!(await changesCode(written, args, stored))) return [];
   // The caller first, before anything about the code is read out.
   const refused = await siteSettingsCallerRefusal(args, PAGE_CODE_CALLER_WORDS);
   if (refused !== null) return [refusal(args, `${label}: ${refused}`)];

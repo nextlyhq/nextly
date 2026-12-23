@@ -3,7 +3,8 @@
 /**
  * The site's breakpoints, as Settings' Site tab shows and edits them.
  *
- * A list in the device buttons' own words, and an "Edit breakpoints" control
+ * A list in the device buttons' own words ("Desktop · 1025px and wider",
+ * "Tablet · up to 1024px"), and an "Edit screen sizes" control
  * that turns the section into the editor in place. The editor is the whole of
  * editing: its rows, its validation, its cascade preview, its Save and Cancel
  * and the reason a save was refused. A breakpoint set validates as a whole, so
@@ -19,15 +20,16 @@ import { Button } from "@nextlyhq/ui";
 import { Check } from "lucide-react";
 import * as React from "react";
 
+import { SCREEN_SIZE_WORDS } from "../glossary";
 import {
   authoredBreakpoints,
   BASE_BREAKPOINT,
   sameBreakpoints,
   type BreakpointSet,
-} from "../breakpoints";
+} from "../styles/breakpoints";
 
 import { BreakpointEditor } from "./breakpoint-editor";
-import { deviceOptions, tierIcon } from "./breakpoint-switcher";
+import { deviceName, deviceOptions, tierIcon } from "./breakpoint-switcher";
 
 /**
  * Props for BreakpointManager.
@@ -74,9 +76,11 @@ export interface BreakpointManagerProps {
   blocked?: string;
   /**
    * A short word shown beside a breakpoint, by its id: what the host has just
-   * done to it ("put back"), said for as long as the host passes it.
+   * done to it ("put back"), said for as long as the host passes it. A word
+   * is drawn as a quiet tag; a host's own element (a "Changed here" mark) is
+   * drawn as given.
    */
-  tags?: ReadonlyMap<string, string>;
+  tags?: ReadonlyMap<string, React.ReactNode>;
   /**
    * Counted up by the host to open the editor, as Edit breakpoints does: a
    * step that ends with editing as the way on opens it in one click.
@@ -99,14 +103,17 @@ function editUnavailable(
     : "Your site's saved styles could not be read, so editing them here could overwrite them.";
 }
 
-/** One breakpoint in the list: its device glyph, name and range, and a tag. */
+/**
+ * One breakpoint in the list: its device glyph, then its name and range as
+ * the device buttons describe it, the name in the stronger weight, and a tag.
+ */
 function DeviceRow({
   device,
   tag,
 }: {
   device: ReturnType<typeof deviceOptions>[number];
   /** What the host says of it just now ("put back"), when anything. */
-  tag: string | undefined;
+  tag: React.ReactNode;
 }): React.JSX.Element {
   const Glyph = tierIcon(
     device.id === BASE_BREAKPOINT ? undefined : device.preview
@@ -117,12 +124,20 @@ function DeviceRow({
         className="size-4 shrink-0 text-muted-foreground"
         aria-hidden="true"
       />
-      <span className="font-medium">{device.label}</span>
-      <span className="text-muted-foreground">{device.range}</span>
-      {tag === undefined ? null : (
+      <span>
+        <span className="font-medium">{device.label}</span>
+        {/* The rest of the device's one description after its name, so the
+            row reads exactly as its button is named. */}
+        <span className="text-muted-foreground">
+          {deviceName(device).slice(device.label.length)}
+        </span>
+      </span>
+      {typeof tag === "string" ? (
         <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
           {tag}
         </span>
+      ) : (
+        tag
       )}
     </li>
   );
@@ -306,7 +321,7 @@ export function BreakpointManager({
           // breakpoints with a set it never chose.
           title={editUnavailable(status, blocked)}
         >
-          Edit breakpoints
+          {SCREEN_SIZE_WORDS.edit}
         </Button>
         {/* After a save, in the save chip's word, beside what made it; a
             refused save stays in the editor with its reason. */}

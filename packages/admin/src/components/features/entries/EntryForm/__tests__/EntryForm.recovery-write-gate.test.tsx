@@ -13,6 +13,7 @@ import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { cleanup, createTestQueryClient } from "@admin/__tests__/utils";
+import type { LanguagesHold } from "@admin/components/features/languages-menu/document-languages";
 import type { RefusedForm } from "@admin/hooks/useSharedFieldsRecovery";
 
 const {
@@ -20,16 +21,19 @@ const {
   updateOptions,
   autosaveOffer,
   savedCount,
-  publishAllHeld,
+  holds,
+  siteLocales,
   update,
   answer,
 } = vi.hoisted(() => ({
   useDocumentLock: vi.fn(),
   // How many saves the editor last reported, which its preview follows.
   savedCount: { current: 0 },
-  // Whether each language panel drawn was told to hold publishing every
-  // language, in the order they were drawn.
-  publishAllHeld: { current: [] as boolean[] },
+  // What the Languages menu drawn was told holds the language on screen, in
+  // the order it was drawn.
+  holds: { current: [] as LanguagesHold[] },
+  // The site's languages; none unless a case configures them.
+  siteLocales: { list: [] as { code: string; label: string }[] },
   // The server's answer on changing the entry in the language on screen.
   answer: { current: "allowed" as "allowed" | "switching" },
   // The entry's update, where a save leaves the editor.
@@ -43,6 +47,18 @@ const {
   },
 }));
 
+// The panel's details read, answered with nothing, so the panel is drawn on
+// the first render: holding it until the read answers is the sidebar's own
+// test.
+vi.mock(
+  "@admin/components/features/entries/EntryForm/entry-details-read",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("@admin/components/features/entries/EntryForm/entry-details-read")
+    >()),
+    useEntryDetailsRead: () => ({ details: undefined, settled: true }),
+  })
+);
 vi.mock("@admin/hooks/queries/useDocumentLock", () => ({ useDocumentLock }));
 // The form the editor hands its update mutation, which the recovery uses.
 vi.mock("@admin/hooks/queries/useUpdateEntry", () => ({
@@ -64,19 +80,12 @@ vi.mock("@admin/hooks/useAutosaveRecovery", () => ({
     };
   },
 }));
-// The language panels, inline and in the rail, as what the editor hands them.
+// The Languages menu, as what the editor hands it.
 vi.mock(
-  "@admin/components/features/entries/LanguagePanel",
-  async importOriginal => ({
-    ...(await importOriginal<
-      typeof import("@admin/components/features/entries/LanguagePanel")
-    >()),
-    DocumentLanguagePanel: ({
-      publishAllDisabled,
-    }: {
-      publishAllDisabled?: boolean;
-    }) => {
-      publishAllHeld.current.push(publishAllDisabled === true);
+  "@admin/components/features/languages-menu/DocumentLanguagesButton",
+  () => ({
+    DocumentLanguagesButton: ({ hold }: { hold: LanguagesHold }) => {
+      holds.current.push(hold);
       return null;
     },
   })
@@ -90,7 +99,7 @@ vi.mock("@admin/hooks/useDocumentAutosave", async importOriginal => ({
 vi.mock("@admin/hooks/useLocalization", () => ({
   useLocalization: () => ({
     enabled: false,
-    locales: [],
+    locales: siteLocales.list,
     defaultLocale: "en",
     fallback: true,
     getLocale: () => undefined,
@@ -123,7 +132,16 @@ const collection = {
     { name: "summary", type: "text", label: "Summary" },
   ],
 } as never;
+/** The same collection, its entries translated. */
+const translated = Object.assign({}, collection, { localized: true }) as never;
 const entry = { id: "e1", title: "Hello", status: "published" } as never;
+
+const NOTHING_HELD: LanguagesHold = {
+  viewingPastVersion: false,
+  recovering: false,
+  changeAwaiting: false,
+  documentHeld: false,
+};
 
 function lockedBy(status: "held-by-me" | "held-by-other") {
   useDocumentLock.mockReturnValue({
@@ -146,7 +164,8 @@ beforeEach(() => {
   updateOptions.current = undefined;
   autosaveOffer.current = null;
   savedCount.current = 0;
-  publishAllHeld.current = [];
+  holds.current = [];
+  siteLocales.list = [];
 });
 
 afterEach(() => {
@@ -197,7 +216,7 @@ describe("the entry editor's recovery from a refused publish", () => {
       expect(summary).not.toHaveAttribute("readonly");
       // An edit, so the entry has a write on offer to hold.
       fireEvent.change(summary, { target: { value: "Edited" } });
-      expect(writeControls().some(control => !control.disabled)).toBe(true);
+      expect(writeControls().some(control => !isHeld(control))).toBe(true);
 
       // Made before the recovery starts, which runs its work a task later.
       const finish = {} as Finish;
@@ -233,7 +252,7 @@ describe("the entry editor's recovery from a refused publish", () => {
       expect(summary.closest("form")).toHaveAttribute("aria-busy", "true");
       // And so is every write the document offers.
       for (const control of writeControls()) {
-        expect(control, control.textContent ?? "").toBeDisabled();
+        expect(isHeld(control), control.textContent ?? "").toBe(true);
       }
 
       await act(async () => {
@@ -365,14 +384,18 @@ describe("the entry editor's recovery from a refused publish", () => {
     expect(savedCount.current).toBe(2);
   });
 
-  it("holds publishing every language while the recovery runs, as it holds the entry's other writes", async () => {
+  it("holds the move to another language while the recovery runs", async () => {
+    siteLocales.list = [
+      { code: "en", label: "English" },
+      { code: "de", label: "German" },
+    ];
     lockedBy("held-by-me");
-    render(<EntryForm collection={collection} entry={entry} mode="edit" />, {
+    render(<EntryForm collection={translated} entry={entry} mode="edit" />, {
       wrapper: Providers,
     });
-    // The author's own entry: publishing every language is offered.
-    expect(publishAllHeld.current.length).toBeGreaterThan(0);
-    expect(publishAllHeld.current).not.toContain(true);
+    // The author's own entry: nothing holds it.
+    expect(holds.current.length).toBeGreaterThan(0);
+    expect(holds.current.at(-1)).toEqual(NOTHING_HELD);
 
     let finishTake: () => void = () => {};
     const take = vi.fn(
@@ -381,7 +404,7 @@ describe("the entry editor's recovery from a refused publish", () => {
           finishTake = resolve;
         })
     );
-    publishAllHeld.current = [];
+    holds.current = [];
     let running: Promise<unknown> | undefined;
     act(() => {
       running = updateOptions.current?.refusedForm?.recover(take);
@@ -390,16 +413,51 @@ describe("the entry editor's recovery from a refused publish", () => {
       await vi.waitFor(() => expect(take).toHaveBeenCalled());
     });
 
-    // Every panel drawn from the action on holds it.
-    expect(publishAllHeld.current.length).toBeGreaterThan(0);
-    expect(publishAllHeld.current).not.toContain(false);
+    // Every menu drawn from the action on is held.
+    expect(holds.current.length).toBeGreaterThan(0);
+    expect(holds.current.every(hold => hold.recovering)).toBe(true);
 
     await act(async () => {
       finishTake();
       await running;
     });
     // Let go with the rest of the editor.
-    expect(publishAllHeld.current.at(-1)).toBe(false);
+    expect(holds.current.at(-1)).toEqual(NOTHING_HELD);
+  });
+
+  it("holds the move to another language while a colleague holds the entry", () => {
+    siteLocales.list = [
+      { code: "en", label: "English" },
+      { code: "de", label: "German" },
+    ];
+    lockedBy("held-by-other");
+    render(<EntryForm collection={translated} entry={entry} mode="edit" />, {
+      wrapper: Providers,
+    });
+    expect(holds.current.at(-1)).toEqual({
+      ...NOTHING_HELD,
+      documentHeld: true,
+    });
+  });
+
+  it("offers no languages for an entry that is not translated", () => {
+    siteLocales.list = [
+      { code: "en", label: "English" },
+      { code: "de", label: "German" },
+    ];
+    lockedBy("held-by-me");
+    const { unmount } = render(
+      <EntryForm collection={collection} entry={entry} mode="edit" />,
+      { wrapper: Providers }
+    );
+    expect(holds.current).toEqual([]);
+    unmount();
+
+    // The same entry, where its collection is translated.
+    render(<EntryForm collection={translated} entry={entry} mode="edit" />, {
+      wrapper: Providers,
+    });
+    expect(holds.current.length).toBeGreaterThan(0);
   });
 
   it("keeps the entry's claim and its editor through the recovery", async () => {
@@ -584,9 +642,21 @@ describe("the entry editor's recovery from a refused publish", () => {
 
 /** The document's Save and Publish controls, wherever they are drawn. */
 function writeControls(): HTMLButtonElement[] {
-  return screen.getAllByRole("button", {
-    name: /save|publish/i,
-  }) as HTMLButtonElement[];
+  // The document's own actions (`data-action`), not the arrow that opens the
+  // main button's menu, which writes nothing itself.
+  return (
+    screen.getAllByRole("button", {
+      name: /save|publish/i,
+    }) as HTMLButtonElement[]
+  ).filter(control => control.hasAttribute("data-action"));
+}
+
+/**
+ * Whether a write control is held: disabled, or held by the model and
+ * explaining why (`data-held`), which runs nothing when pressed.
+ */
+function isHeld(control: HTMLButtonElement): boolean {
+  return control.disabled || control.hasAttribute("data-held");
 }
 
 interface Finish {

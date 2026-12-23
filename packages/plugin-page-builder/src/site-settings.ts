@@ -54,12 +54,6 @@ import {
   undoReport,
   type SharedStylesNow,
 } from "./breakpoint-removal/undo-report";
-import { LAYOUTS_SLUG } from "./collections/layouts";
-import { PAGE_BUILDER_SETTINGS_SLUG } from "./default-layout/settings-single";
-import {
-  readLayoutSettings,
-  type DefaultLayoutDirectApi,
-} from "./default-layout/store";
 import { asOverwrite, withVersionFrom } from "./document-version";
 import {
   documentKeyOf,
@@ -71,7 +65,6 @@ import {
   SITE_BREAKPOINT_REMOVAL_ROUTE_PATH,
   SITE_BREAKPOINT_REMOVAL_RUN_PARAM,
   SITE_BREAKPOINTS_ROUTE_PATH,
-  SITE_SETTINGS_ROUTE_PATH,
   type SiteBreakpointRemoval,
   type SiteBreakpointRemovalRead,
   type SiteBreakpointRemovalRequest,
@@ -82,22 +75,24 @@ import {
   type SiteBreakpointsRequest,
   type SiteBreakpointsSaved,
   type SiteBreakpointUndo,
-  type SiteLayoutOption,
-  type SiteSettingsRead,
   type StoredSiteStyle,
 } from "./library-contract";
 import {
+  emptiedSetRefusal,
   resolveSiteStyle,
+  codeLocks,
+  sameSettingValue,
   siteBreakpoints,
-  siteCssPrefix,
+  siteSetting,
   type SiteStyleData,
 } from "./site-style";
 import {
   checkStoredBreakpoints,
+  configuredClassesOver,
   readSiteStyleRecord,
 } from "./site-style-record";
 import {
-  readStoredSiteStyleVersioned,
+  refuseLockedSetting,
   SITE_SETTINGS_WRITE_CONTEXT,
   SITE_STYLE_SLUG,
 } from "./site-style-storage";
@@ -105,7 +100,7 @@ import { isStaleVersion, retryOnStale } from "./stale-retry";
 import { readStoredJson, sameStoredValue } from "./stored-json";
 
 /** The permission a role needs to change the site's settings, in its parts. */
-const MANAGE_SITE = {
+export const MANAGE_SITE = {
   action: "manage",
   resource: "page-builder-site",
 } as const;
@@ -173,7 +168,7 @@ async function readBreakpoints(req: Request): Promise<{
   }
   const parsed = BreakpointsBody.safeParse(raw);
   if (!parsed.success || parsed.data.breakpoints === undefined) {
-    throw invalidBreakpoints(["The request is not a set of breakpoints."]);
+    throw invalidBreakpoints(["The request is not a set of screen sizes."]);
   }
   // The Single's own check, so the route stores nothing the Single's field
   // would refuse. `null` is a set too: it clears the stored one, and the
@@ -338,7 +333,7 @@ async function dryRunBreakpoints(
   );
   const counted = await removal.count(removed, current.classes ?? [], ctx);
   return respondMutation<SiteBreakpointsDryRun>(
-    "Nothing was saved: this is what saving these breakpoints would drop.",
+    "Nothing was saved: this is what saving these screen sizes would drop.",
     {
       dryRun: true,
       breakpoints,
@@ -372,15 +367,15 @@ export async function writeSiteStyle(
 
 /** What a save that removes a breakpoint while its removal is open is told. */
 const READDED_WHILE_REMOVING =
-  "A breakpoint in this set is still being removed. Try again when its removal has finished.";
+  "A screen size in this set is still being removed. Try again when its removal has finished.";
 
 /** What a save defining a breakpoint a draft still holds values under is told. */
 const READDED_UNDER_A_DRAFT =
-  "Some pages still hold styles for that breakpoint (a draft is waiting to be published). Publish or discard those drafts, then add it again.";
+  "Some pages still hold styles for that screen size (a draft is waiting to be published). Publish or discard those drafts, then add it again.";
 
 /** What a save defining a breakpoint other left content still holds is told. */
 const READDED_UNDER_LEFT_CONTENT =
-  "Some content still holds styles for that breakpoint that could not be removed yet. Once that content can be saved, finish the breakpoint's removal, then add it again.";
+  "Some content still holds styles for that screen size that could not be removed yet. Once that content can be saved, finish the screen size's removal, then add it again.";
 
 /** What a run still holding `readded` tells the person saving. */
 function readdedMessage(held: HoldingRun): string {
@@ -616,7 +611,7 @@ export function removalAnswer<T>(
 
 /** What a save is told when the breakpoints changed while it was made. */
 const BREAKPOINTS_CHANGED =
-  "The site's breakpoints were changed while this was being saved. Reload to see them, then save again.";
+  "The site's screen sizes were changed while this was being saved. Reload to see them, then save again.";
 
 /** What a removal's write of its set is handed. */
 interface RemovalSetWrite {
@@ -647,9 +642,11 @@ async function attemptRemovalSet(
   args: RemovalSetWrite,
   read: VersionedSiteStyle
 ): Promise<void> {
+  // The code's classes as the site draws them across its stored range, so a
+  // stripped override of a fluid text style keeps following that range.
   const classes = strippedClassTier(
     read.classes,
-    args.removal.defaults?.classes,
+    configuredClassesOver(args.removal.defaults, read.tokens),
     args.removedIds
   );
   const kept =
@@ -796,11 +793,11 @@ export async function setLanded(
 
 /** What a confirmed removal not made from a dry run is told. */
 const CONFIRMED_WITHOUT_DRY_RUN =
-  "Check what removing these breakpoints drops before confirming it.";
+  "Check what removing these screen sizes drops before confirming it.";
 
 /** What a confirmed removal made from an earlier set is told. */
 const CHANGED_SINCE_SHOWN =
-  "The site's breakpoints changed after you checked what removing them drops. Check again before removing them.";
+  "The site's screen sizes changed after you checked what removing them drops. Check again before removing them.";
 
 /**
  * Refuse a confirmed removal that is not of exactly what its dry run showed:
@@ -835,9 +832,9 @@ function refuseUnshownRemoval(
 
 /** What a save answers once its set is stored. */
 const SAVED = {
-  finished: "The site's breakpoints were saved.",
+  finished: "The site's screen sizes were saved.",
   going:
-    "The site's breakpoints were saved. The styles under the removed breakpoints are still being removed.",
+    "The site's screen sizes were saved. The styles under the removed screen sizes are still being removed.",
 };
 
 /**
@@ -965,8 +962,20 @@ export async function writeSiteBreakpoints(
   nextly: SiteSettingsDirectApi,
   removal?: BreakpointRemoval
 ): Promise<Response> {
-  const { breakpoints, dryRun, confirmRemoval, version } =
-    await readBreakpoints(req);
+  const read = await readBreakpoints(req);
+  const { dryRun, confirmRemoval, version } = read;
+  // Screen sizes the site's code locks are refused before anything is read
+  // or counted, a dry run's included.
+  refuseLockedSetting(removal?.defaults, "breakpoints");
+  const breakpoints = leftToTheCode(read.breakpoints, removal?.defaults);
+  // An emptied set, refused as the editor refuses it (`emptiedSetRefusal`),
+  // before anything is read or stored, where the installed plugin hands the
+  // config's set. A `null` clears the stored set on purpose.
+  const refused =
+    removal === undefined || breakpoints === null
+      ? undefined
+      : emptiedSetRefusal(breakpoints, removal.defaults);
+  if (refused !== undefined) throw invalidBreakpoints([refused]);
   if (dryRun) {
     // Counted only where the installed plugin can walk the site.
     if (removal === undefined) {
@@ -997,6 +1006,23 @@ export async function writeSiteBreakpoints(
 }
 
 /**
+ * The set a save stores: nothing (`null`) where it is the set the site's code
+ * states, so the admin's change is removed ("Use the code value" sends the
+ * code's set) and a later change to the code's set reaches the site.
+ */
+function leftToTheCode(
+  breakpoints: SiteBreakpointsRequest["breakpoints"],
+  defaults: SiteStyleData | undefined
+): SiteBreakpointsRequest["breakpoints"] {
+  if (breakpoints === null) return null;
+  const { code } = siteSetting("breakpoints", defaults, undefined);
+  return code !== undefined &&
+    sameSettingValue("breakpoints", breakpoints, code)
+    ? null
+    : breakpoints;
+}
+
+/**
  * The route Settings writes the site's breakpoints through, and asks first
  * what a removal would drop (`dryRun`), under the same permission.
  */
@@ -1019,8 +1045,8 @@ const RemovalBody = z.strictObject({ runId: z.string().min(1).max(64) });
 
 /** What carrying a removal on answers. */
 const CARRIED = {
-  finished: "The styles under the removed breakpoints were removed.",
-  going: "The styles under the removed breakpoints are still being removed.",
+  finished: "The styles under the removed screen sizes were removed.",
+  going: "The styles under the removed screen sizes are still being removed.",
 };
 
 /**
@@ -1051,7 +1077,7 @@ async function carryOnRemoval(
         {
           path: "runId",
           code: "INVALID_VALUE",
-          message: "The request does not name a breakpoint removal.",
+          message: "The request does not name a screen size removal.",
         },
       ],
     });
@@ -1142,10 +1168,12 @@ export async function sharedStylesNow(
   removal: BreakpointRemoval,
   ctx: SiteSettingsRouteContext
 ): Promise<SharedStylesNow> {
+  const stored = await removal.stored(ctx);
   return {
     slug: ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
-    stored: (await removal.stored(ctx)).classes,
-    supplied: removal.defaults?.classes ?? [],
+    stored: stored.classes,
+    // As the strip met them: across the range the site stores.
+    supplied: configuredClassesOver(removal.defaults, stored.tokens),
   };
 }
 
@@ -1182,7 +1210,7 @@ const REMOVALS_SHOWN = 3;
  * judged against the runs by the route, which refuses what an open removal
  * forbids.
  */
-async function removalStatuses(
+export async function removalStatuses(
   removal: BreakpointRemoval | undefined
 ): Promise<SiteBreakpointRemovalsRead | undefined> {
   const cascade = removal?.cascade;
@@ -1201,7 +1229,15 @@ async function removalStatuses(
     for (const held of shown) {
       removals.push(await removalStatusOf(held, removal.defaults, service));
     }
-    return { removals, undoable: await undoableOr(service, removal, null) };
+    return {
+      removals,
+      // Putting removed sizes back changes them: not offered where the
+      // site's code locks them, in the settings read and the status read
+      // alike.
+      undoable: codeLocks(removal.defaults, "breakpoints")
+        ? null
+        : await undoableOr(service, removal, null),
+    };
   } catch (error) {
     cascade.logError?.(
       "[page-builder] the breakpoint removals could not be read for Settings.",
@@ -1323,7 +1359,7 @@ export function siteBreakpointRemovalStatusRoute(
             {
               path: SITE_BREAKPOINT_REMOVAL_RUN_PARAM,
               code: "INVALID_VALUE",
-              message: "The request does not name a breakpoint removal.",
+              message: "The request does not name a screen size removal.",
             },
           ],
         });
@@ -1359,126 +1395,5 @@ async function removalStatusOf(
     waitingOnDrafts:
       leftReasons.length > 0 &&
       leftReasons.every(reason => reason === PENDING_DRAFT),
-  };
-}
-
-/** What a caller who may not manage the site is told: nothing about it. */
-const NOTHING: SiteSettingsRead = {
-  mayManageSite: false,
-  mayChooseDefaultLayout: false,
-  defaultLayout: null,
-  breakpoints: null,
-  layouts: [],
-};
-
-/**
- * What the Site tab shows, and what this caller may change there: the site
- * permission offers the tab, and with it the rights to update and publish
- * Layouts let the default Layout be chosen from the Header & footer list, as
- * make-default asks. The default is read past the Layouts' own read rule, as
- * make-default's checks are, and only for a caller the site permission
- * admits.
- */
-export async function readSiteSettings(
-  ctx: SiteSettingsRouteContext,
-  nextly: Pick<DefaultLayoutDirectApi, "find" | "findSingle">,
-  /** The configured site style, which the stored breakpoints sit over. */
-  defaults?: SiteStyleData,
-  /** How the installed plugin carries removals out, to report the open ones. */
-  removal?: BreakpointRemoval
-): Promise<SiteSettingsRead> {
-  const { caller } = ctx;
-  if (caller === null) return NOTHING;
-  if (!(await caller.can(MANAGE_SITE.action, MANAGE_SITE.resource))) {
-    return NOTHING;
-  }
-  const slugs = {
-    layouts: ctx.self.collections[LAYOUTS_SLUG] ?? LAYOUTS_SLUG,
-    settings:
-      ctx.self.singles[PAGE_BUILDER_SETTINGS_SLUG] ??
-      PAGE_BUILDER_SETTINGS_SLUG,
-  };
-  const mayChooseDefaultLayout =
-    (await caller.can("update", slugs.layouts)) &&
-    (await caller.can("publish", slugs.layouts));
-  const { defaultLayout } = await readLayoutSettings(nextly, slugs);
-  const layouts = await defaultNamed(nextly, slugs.layouts, defaultLayout);
-  // The breakpoints as the canvas resolves them, read past Design's read:
-  // the site permission admits their write, so it admits seeing them. The
-  // stored record is kept apart too, so the prefix can say which tier set it.
-  const { stored } = await readStoredSiteStyleVersioned({
-    nextly,
-    // The Single the route writes, renamed or not.
-    slug: ctx.self.singles[SITE_STYLE_SLUG] ?? SITE_STYLE_SLUG,
-  });
-  const record = readSiteStyleRecord(stored);
-  const { breakpoints } = resolveSiteStyle(defaults, record);
-  const read = await removalStatuses(removal);
-  return {
-    mayManageSite: true,
-    breakpoints: breakpoints ?? null,
-    prefix: siteCssPrefix(defaults, record),
-    mayChooseDefaultLayout,
-    defaultLayout,
-    layouts,
-    ...(read === undefined
-      ? {}
-      : { removals: read.removals, undoable: read.undoable }),
-  };
-}
-
-/**
- * The current default, when it is published, so the Site tab can name it;
- * none otherwise. Only that one: another set is made the default from the
- * Header & footer list, not here. Read past the sets' own read rule, as
- * make-default's checks are.
- */
-async function defaultNamed(
-  nextly: Pick<DefaultLayoutDirectApi, "find">,
-  layouts: string,
-  defaultLayout: string | null
-): Promise<SiteLayoutOption[]> {
-  if (defaultLayout === null) return [];
-  const found = await nextly.find({
-    collection: layouts,
-    where: { id: { in: [defaultLayout] } },
-    status: "published",
-    limit: 1,
-    depth: 0,
-    select: { id: true, title: true },
-    overrideAccess: true,
-  });
-  const named: SiteLayoutOption[] = [];
-  for (const row of found.items ?? []) {
-    const { id, title } = row;
-    if (typeof id === "string" && typeof title === "string") {
-      named.push({ id, title });
-    }
-  }
-  return named;
-}
-
-/**
- * The route the Site tab reads before it draws. Authenticated, with no
- * required permission: the permission is what it reports on, and gating the
- * question on the answer would refuse exactly the authors it tells "no".
- */
-export function siteSettingsRoute(
-  defaults?: SiteStyleData,
-  removal?: BreakpointRemoval
-): {
-  method: "GET";
-  checksAccess: true;
-  path: string;
-  handler: (req: Request, ctx: SiteSettingsRouteContext) => Promise<Response>;
-} {
-  return {
-    method: "GET",
-    path: SITE_SETTINGS_ROUTE_PATH,
-    checksAccess: true, // The handler judges each caller.
-    handler: async (_req, ctx) =>
-      Response.json(
-        await readSiteSettings(ctx, await getCachedNextly(), defaults, removal)
-      ),
   };
 }

@@ -18,6 +18,7 @@ import {
   type LiveColumns,
   type RegistryRows,
 } from "../registry-consistency";
+import { _resetPerLanguageStorage } from "../../../i18n/per-language-storage";
 import type { RegisteredCollectionRow as Row } from "../../pipeline/registered-collections";
 import type { EntityKind } from "../resolved-schema";
 
@@ -131,6 +132,29 @@ describe("compareRegistryWithTables — columns", () => {
     expect(report.missingColumns.map(d => d.field)).toEqual(["views"]);
   });
 
+  it("leaves an untranslated entity's translatable fields to its companion, where every installation keeps them", () => {
+    // The layout every installation runs, not this file's earlier one
+    // (`__tests__/storage-layout`), which the next test gets back.
+    _resetPerLanguageStorage();
+    const report = compare({
+      rows: rows({
+        single: [
+          {
+            slug: "homepage",
+            tableName: "single_homepage",
+            fields: [
+              { name: "heroTitle", type: "text" },
+              { name: "showSearch", type: "checkbox" },
+            ],
+          },
+        ],
+      }),
+      live: live({ single_homepage: ["id"] }),
+    });
+
+    expect(report.missingColumns.map(d => d.field)).toEqual(["showSearch"]);
+  });
+
   it("expects a column for a many-to-many on a field group's row", () => {
     const report = compare({
       rows: rows({
@@ -197,9 +221,31 @@ describe("compareRegistryWithTables — tables and rows", () => {
     });
 
     expect(report.missingTables).toEqual([
-      { kind: "single", slug: "home", table: "single_home" },
+      { kind: "single", slug: "home", table: "single_home", declared: false },
     ]);
     expect(report.missingColumns).toEqual([]);
+  });
+
+  it("says whether the configuration declares the entity whose table is gone", () => {
+    const report = compare({
+      rows: rows({
+        fieldGroup: [
+          { slug: "card", tableName: "fg_card", fields: [] },
+          { slug: "meta", tableName: "fg_meta", fields: [] },
+        ],
+      }),
+      live: live({}),
+      // The same slug declared as another kind does not declare the field group.
+      declared: [
+        { kind: "fieldGroup", slug: "card" },
+        { kind: "collection", slug: "meta" },
+      ],
+    });
+
+    expect(report.missingTables).toEqual([
+      { kind: "fieldGroup", slug: "card", table: "fg_card", declared: true },
+      { kind: "fieldGroup", slug: "meta", table: "fg_meta", declared: false },
+    ]);
   });
 
   it("looks for a declared entity's row in its own registry only", () => {
@@ -247,7 +293,9 @@ describe("registryDisagreementLines", () => {
   it("names each disagreement, with the commands after the tables and columns", () => {
     expect(
       registryDisagreementLines({
-        missingTables: [{ kind: "collection", slug: "a", table: "dc_a" }],
+        missingTables: [
+          { kind: "collection", slug: "a", table: "dc_a", declared: true },
+        ],
         missingColumns: [
           {
             kind: "fieldGroup",
@@ -266,6 +314,30 @@ describe("registryDisagreementLines", () => {
       'field group "b": field "linkUrl" has no column "link_url" in table "comp_b".',
       "The database has not been migrated for the tables and columns above. Run `nextly migrate:create` for a change that has no migration yet, then `nextly migrate`.",
       'single "c" is declared in the configuration but has no registry row.',
+    ]);
+  });
+
+  // A row nothing declares is left from an entity removed outside the migrations: no
+  // `migrate:create` would write its table, so it is not sent there.
+  it("names a row the configuration does not declare apart, without the migrate commands", () => {
+    expect(
+      registryDisagreementLines({
+        missingTables: [
+          {
+            kind: "fieldGroup",
+            slug: "meta",
+            table: "fg_meta",
+            declared: false,
+          },
+        ],
+        missingColumns: [],
+        unregistered: [],
+        behindSnapshot: [],
+        unreadable: [],
+      })
+    ).toEqual([
+      'field group "meta": its registry row names table "fg_meta", which does not exist, and the configuration does not declare it.',
+      "The rows above are left from entities removed outside the migrations, with their tables. With no table, no content of theirs remains and none is served; `nextly migrate` leaves them, since a registry row is removed only by the migration that drops its entity.",
     ]);
   });
 

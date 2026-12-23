@@ -16,6 +16,7 @@ import { expect, type APIRequestContext, type Page } from "@playwright/test";
 
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
+import { entryWrite, publishFromBar } from "./support/entry-writes";
 import { test } from "./support/test";
 
 const ENTRIES = "/admin/api/collections/pages/entries";
@@ -79,16 +80,6 @@ async function openBuilder(page: Page, id: string): Promise<void> {
   });
 }
 
-/** The write of this page, and not the other requests under its path. */
-function pageWrite(page: Page, id: string) {
-  return page.waitForResponse(
-    response =>
-      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
-      ["PATCH", "PUT"].includes(response.request().method()) &&
-      response.ok()
-  );
-}
-
 /** The editor storing this page's recovery point. */
 function recoveryPointStored(page: Page, id: string) {
   return page.waitForResponse(
@@ -150,17 +141,14 @@ test.describe("the builder's page status", () => {
     await expect(bar.getByText("Changed")).toHaveCount(0);
 
     // Saved as a draft of the live page: saved, and the live page behind.
-    const saved = pageWrite(page, id);
+    const saved = entryWrite(page, id);
     await saveButton(page).click();
     await saved;
     await expect(saveButton(page)).toHaveText("Saved");
     await expect(publishButton(page)).toHaveText("Publish changes");
     await expect(status(page)).toHaveText("Page status: Published");
 
-    const published = pageWrite(page, id);
-    await publishButton(page).click();
-    await published;
-    await expect(publishButton(page)).toHaveText("Published");
+    await publishFromBar(page, id);
   });
 
   test("changes from a last visit open with Save enabled, and Save keeps them", async ({
@@ -173,15 +161,15 @@ test.describe("the builder's page status", () => {
     await expect(saveButton(page)).toHaveText("Save");
     await expect(saveButton(page)).not.toHaveAttribute("aria-disabled", "true");
 
-    // Save says what they are, and offers both answers.
-    await saveButton(page).click();
+    // Save says what they are, and offers both answers: its offer is open
+    // as the page arrives, so a press on Save would close it.
     const popover = page.getByRole("dialog");
     await expect(popover.getByText(LAST_VISIT)).toBeVisible();
     await expect(
       popover.getByRole("button", { name: "Discard" })
     ).toBeVisible();
 
-    const saved = pageWrite(page, id);
+    const saved = entryWrite(page, id);
     await popover.getByRole("button", { name: "Save" }).click();
     await saved;
     await expect(saveButton(page)).toHaveText("Saved");
@@ -205,7 +193,7 @@ test.describe("the builder's page status", () => {
     await openBuilder(page, id);
     await expect(saveButton(page)).toHaveText("Save");
 
-    await saveButton(page).click();
+    // The offer is open as the page arrives, from the bar's Save.
     await page
       .getByRole("dialog")
       .getByRole("button", { name: "Discard" })

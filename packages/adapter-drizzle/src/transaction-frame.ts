@@ -73,6 +73,13 @@ export interface TransactionFrame {
    */
   rollbackHeld: HeldEffect[];
   /**
+   * Effects held with `afterRollback` from a part a context savepoint rolled
+   * back, in registration order: that part's writes are undone whatever the
+   * outermost transaction does, so these run once it ends, committed or rolled
+   * back. Only the outermost transaction's list is used.
+   */
+  undoneRollbackHeld: HeldEffect[];
+  /**
    * Set once a part joined to this outermost transaction failed in a way the
    * transaction cannot commit past (`TransactionSteps.dooms`): its COMMIT is
    * then refused, it rolls back and rejects with this error, and every later
@@ -111,6 +118,19 @@ export interface HeldEffect {
   frame: TransactionFrame;
   /** `frame.writesAfterClosing` when it was registered. */
   writesBefore: number;
+  /**
+   * Its place among the `afterRollback` effects registered in this process,
+   * so effects held in two lists run in the order they were registered.
+   * Absent on `afterCommit` effects, which are held in one list.
+   */
+  registered?: number;
+}
+
+/** Effects in the order they were registered, from lists held apart. */
+export function inRegistrationOrder(effects: HeldEffect[]): HeldEffect[] {
+  return effects.sort(
+    (first, second) => (first.registered ?? 0) - (second.registered ?? 0)
+  );
 }
 
 /**
@@ -150,6 +170,13 @@ export interface TransactionSteps<C = TransactionContext> {
    * outermost transaction can answer. Absent, none does.
    */
   dooms?(error: unknown): boolean;
+  /**
+   * For a joined part: true when it sets no savepoint of its own (a flat
+   * join), so its end leaves standing every savepoint the transaction's
+   * context set inside it. Absent, the part's RELEASE or ROLLBACK TO ends
+   * them with its own savepoint.
+   */
+  flat?: boolean;
 }
 
 /**
@@ -243,6 +270,7 @@ export function openFrame(place: FramePlace): TransactionFrame {
     writesAfterClosing: 0,
     held: [],
     rollbackHeld: [],
+    undoneRollbackHeld: [],
     doomed: undefined,
     queue: Promise.resolve(),
     open: parent ? parent.open : [],
@@ -303,6 +331,19 @@ export function undone(frame: TransactionFrame, writesBefore: number): boolean {
     if (at.rolledBack) return true;
   }
   return false;
+}
+
+/**
+ * Whether a part `frame` does not run inside is open on its connection now:
+ * one beside it, which a statement sent from `frame`'s context lands in all the
+ * same, savepoints on one connection forming one stack.
+ */
+export function partOpenBeside(frame: TransactionFrame): boolean {
+  const around = new Set<TransactionFrame>();
+  for (let at: TransactionFrame | undefined = frame; at; at = at.parent) {
+    around.add(at);
+  }
+  return frame.open.some(open => !around.has(open));
 }
 
 /** Chain `run` onto a frame's queue, keeping the queue itself unrejected. */

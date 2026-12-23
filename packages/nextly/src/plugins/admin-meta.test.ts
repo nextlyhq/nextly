@@ -272,6 +272,25 @@ describe("buildPluginAdminMeta", () => {
     expect(disabled.panelSections).toBeUndefined();
   });
 
+  it("publishes a collection's action holds read on its routed slug, for an enabled plugin only", () => {
+    const declaration = {
+      ...base,
+      renameMap: { pages: "site-pages" },
+      contributes: {
+        admin: { views: { pages: { actionHolds: { path: "/holds" } } } },
+      },
+    };
+    const [enabled] = buildPluginAdminMeta(asPlugins([declaration]), undefined);
+    expect(enabled.actionHolds).toEqual([
+      { slug: "site-pages", path: "/holds" },
+    ]);
+    const [disabled] = buildPluginAdminMeta(
+      asPlugins([{ ...declaration, enabled: false }]),
+      undefined
+    );
+    expect(disabled.actionHolds).toBeUndefined();
+  });
+
   it("publishes the collections whose screens start folded on their routed slug, for an enabled plugin only", () => {
     const declaration = {
       ...base,
@@ -331,6 +350,8 @@ describe("buildPluginAdminMeta", () => {
         to: "/admin/collections/forms",
         icon: "file-text",
         order: 10,
+        // Its plugin names no place, so it gets no menu link.
+        section: "none",
       },
     ]);
     expect(meta[0].pages?.[0]).toMatchObject({
@@ -339,6 +360,50 @@ describe("buildPluginAdminMeta", () => {
       requiredPermission: "read-reports",
     });
     expect(meta[0].settings?.component).toBe("@acme/p/admin#Settings");
+  });
+
+  it("serves an item's, a child's and a page's list of permissions as declared", () => {
+    const either = ["manage-site", "update-style"];
+    const meta = buildPluginAdminMeta(
+      asPlugins([
+        {
+          ...base,
+          contributes: {
+            admin: {
+              menu: [
+                {
+                  label: "Settings",
+                  to: "/admin/plugins/acme-p/settings",
+                  requiredPermission: either,
+                  children: [
+                    {
+                      label: "Fonts",
+                      to: "/admin/plugins/acme-p/fonts",
+                      requiredPermission: either,
+                    },
+                  ],
+                },
+              ],
+              pages: [
+                {
+                  path: "settings",
+                  component: "@acme/p/admin#Settings",
+                  requiredPermission: either,
+                },
+                // Registered, as the child's link to it is left out otherwise.
+                { path: "fonts", component: "@acme/p/admin#Fonts" },
+              ],
+            },
+          },
+        },
+      ]),
+      undefined
+    );
+    // As the browser reads it, after the trip as JSON.
+    const served = JSON.parse(JSON.stringify(meta[0])) as (typeof meta)[0];
+    expect(served.menu?.[0]?.requiredPermission).toEqual(either);
+    expect(served.menu?.[0]?.children?.[0]?.requiredPermission).toEqual(either);
+    expect(served.pages?.[0]?.requiredPermission).toEqual(either);
   });
 
   describe("the permission the settings page asks for", () => {
@@ -556,9 +621,9 @@ describe("buildPluginAdminMeta", () => {
     expect(meta[0].collections).toEqual(["forms"]);
   });
 
-  it("defaults placement to 'plugins' and has no admin keys when none declared", () => {
+  it("places a plugin that names no place nowhere, and has no admin keys when none declared", () => {
     const meta = buildPluginAdminMeta(asPlugins([{ ...base }]), undefined);
-    expect(meta[0].placement).toBe("plugins");
+    expect(meta[0].placement).toBe("none");
     expect(meta[0].menu).toBeUndefined();
     expect(meta[0].pages).toBeUndefined();
     expect(meta[0].settings).toBeUndefined();
@@ -1243,6 +1308,7 @@ describe("buildPluginAdminMeta menu slugs", () => {
       label: "Pages",
       to: "/admin/collections/patterns",
       icon: "Layout",
+      section: "none",
     });
   });
 
@@ -1795,7 +1861,7 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
     const item = { label: "Layouts", to: "/admin/collections/layouts" };
     const meta = metaOf(library({ menu: [item] }));
     expect(meta.panel).toBeUndefined();
-    expect(meta.menu).toEqual([item]);
+    expect(meta.menu).toEqual([{ ...item, section: "standalone" }]);
   });
 
   it("resolves a collection count through the host's rename, with its where", () => {
@@ -1845,6 +1911,7 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
     expect(meta.menu?.[0]).toEqual({
       label: "Layouts",
       to: "/admin/collections/layouts",
+      section: "standalone",
     });
   });
 
@@ -1863,6 +1930,7 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
     expect(meta.menu?.[0]).toEqual({
       label: "Posts",
       to: "/admin/collections/posts",
+      section: "standalone",
     });
   });
 
@@ -1881,6 +1949,7 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
     expect(meta.menu?.[0]).toEqual({
       label: "Checks",
       to: "/admin/plugins/acme-p/checks",
+      section: "standalone",
     });
   });
 
@@ -1904,6 +1973,7 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
       {
         label: "Checks",
         to: "/admin/plugins/acme-p/checks#top",
+        section: "standalone",
         children: [{ label: "Kept", to: "/admin/plugins/acme-p/checks?all=1" }],
       },
     ]);
@@ -1917,7 +1987,9 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
       { label: "General", to: "/admin/settings" },
       { label: "Docs", to: "https://example.com/docs" },
     ];
-    expect(metaOf(library({ menu })).menu).toEqual(menu);
+    expect(metaOf(library({ menu })).menu).toEqual(
+      menu.map(item => ({ ...item, section: "standalone" }))
+    );
   });
 
   it("sends no panel and no menu for a disabled plugin", () => {
@@ -1930,5 +2002,217 @@ describe("buildPluginAdminMeta, a standalone plugin's panel", () => {
     } as PluginDefinition);
     expect(meta.panel).toBeUndefined();
     expect(meta.menu).toBeUndefined();
+  });
+});
+
+describe("buildPluginAdminMeta — where each item and page is placed", () => {
+  const OVERVIEW = "/admin/plugins/acme-p/overview";
+  const SETTINGS = "/admin/plugins/acme-p/settings";
+  const IMPORT = "/admin/plugins/acme-p/import";
+
+  function placesPlugin(admin: Record<string, unknown>, menu: unknown[]) {
+    return {
+      ...base,
+      admin,
+      contributes: {
+        collections: [{ slug: "notes" }],
+        admin: {
+          pages: ["overview", "settings", "import"].map(path => ({
+            path,
+            component: "@acme/p/admin#Page",
+          })),
+          menu,
+        },
+      },
+    };
+  }
+
+  const MENU = [
+    { label: "Overview", to: OVERVIEW },
+    { label: "Settings", to: SETTINGS, section: "settings" },
+    { label: "Notes", to: "/admin/collections/notes", collection: "notes" },
+  ];
+
+  it("serves each item's own place, or its plugin's, or none", () => {
+    const placed = buildPluginAdminMeta(
+      asPlugins([placesPlugin({ placement: "standalone" }, MENU)]),
+      undefined
+    )[0];
+    expect(placed.menu?.map(item => [item.label, item.section])).toEqual([
+      ["Overview", "standalone"],
+      ["Settings", "settings"],
+      ["Notes", "standalone"],
+    ]);
+
+    const unplaced = buildPluginAdminMeta(
+      asPlugins([placesPlugin({}, MENU)]),
+      undefined
+    )[0];
+    expect(unplaced.placement).toBe("none");
+    expect(unplaced.menu?.map(item => [item.label, item.section])).toEqual([
+      ["Overview", "none"],
+      ["Settings", "settings"],
+      ["Notes", "none"],
+    ]);
+  });
+
+  it("applies a site's override for the whole plugin and for one item", () => {
+    const meta = buildPluginAdminMeta(
+      asPlugins([placesPlugin({ placement: "standalone" }, MENU)]),
+      {
+        "acme-p": {
+          placement: "collections",
+          items: {
+            [SETTINGS]: { placement: "standalone", order: 3 },
+            // A link to one of its collections, keyed by its address.
+            "/admin/collections/notes": { placement: "users" },
+          },
+        },
+      }
+    )[0];
+    expect(meta.placement).toBe("collections");
+    expect(
+      meta.menu?.map(item => [item.label, item.section, item.order])
+    ).toEqual([
+      ["Overview", "collections", undefined],
+      ["Settings", "standalone", 3],
+      ["Notes", "users", undefined],
+    ]);
+  });
+
+  it("serves an item an override puts in Plugins with no place", () => {
+    const meta = buildPluginAdminMeta(
+      asPlugins([placesPlugin({ placement: "standalone" }, MENU)]),
+      { "acme-p": { items: { [OVERVIEW]: { placement: "plugins" as never } } } }
+    )[0];
+    expect(meta.menu?.[0]).toMatchObject({
+      label: "Overview",
+      section: "none",
+    });
+  });
+
+  it("serves each page's place: a linking item's, its own, or its plugin's", () => {
+    const meta = buildPluginAdminMeta(
+      asPlugins([placesPlugin({ placement: "standalone" }, MENU)]),
+      undefined
+    )[0];
+    expect(meta.pages?.map(page => [page.path, page.section])).toEqual([
+      ["overview", "standalone"],
+      ["settings", "settings"],
+      ["import", "standalone"],
+    ]);
+    const unplaced = buildPluginAdminMeta(
+      asPlugins([placesPlugin({}, [])]),
+      undefined
+    )[0];
+    expect(unplaced.pages?.map(page => page.section)).toEqual([
+      "none",
+      "none",
+      "none",
+    ]);
+  });
+
+  it("serves the settings page it marks, and drops one it does not register", () => {
+    const marked = buildPluginAdminMeta(
+      asPlugins([
+        placesPlugin({ placement: "standalone", settingsPage: SETTINGS }, MENU),
+      ]),
+      undefined
+    )[0];
+    expect(marked.settingsPage).toBe(SETTINGS);
+    for (const settingsPage of [
+      "/admin/plugins/acme-p/preferences",
+      "/admin/collections/notes",
+    ]) {
+      const meta = buildPluginAdminMeta(
+        asPlugins([placesPlugin({ settingsPage }, MENU)]),
+        undefined
+      )[0];
+      expect(meta.settingsPage).toBeUndefined();
+    }
+  });
+
+  it("serves the main page wherever the plugin is placed", () => {
+    const meta = buildPluginAdminMeta(
+      asPlugins([placesPlugin({ placement: "users", landing: IMPORT }, MENU)]),
+      undefined
+    )[0];
+    expect(meta.landing).toBe(IMPORT);
+  });
+});
+
+describe("buildPluginAdminMeta: the tile's tint and where setup lives", () => {
+  const OVERVIEW = "/admin/plugins/acme-p/overview";
+  const handler = () => new Response(null);
+
+  /** A plugin with an Overview page and a route that reports its setup. */
+  function setupPlugin(admin: Record<string, unknown>, enabled = true) {
+    return {
+      ...base,
+      enabled,
+      admin,
+      contributes: {
+        admin: {
+          pages: [{ path: "overview", component: "@acme/p/admin#Overview" }],
+        },
+        routes: [
+          { method: "GET", path: "/setup-progress", handler },
+          { method: "POST", path: "/setup-step", handler },
+        ],
+      },
+    };
+  }
+
+  const metaOf = (plugin: unknown, overrides?: never) =>
+    buildPluginAdminMeta(asPlugins([plugin]), overrides)[0];
+
+  it("serves a tint from the palette with the appearance", () => {
+    const meta = metaOf(
+      setupPlugin({ appearance: { icon: "Search", tint: "blue" } })
+    );
+    expect(meta?.appearance).toEqual({ icon: "Search", tint: "blue" });
+  });
+
+  it("leaves out a tint outside the palette, so the tile draws slate", () => {
+    // A plugin written in JavaScript is not held to the type.
+    const meta = metaOf(
+      setupPlugin({ appearance: { icon: "Search", tint: "#ff0000" } })
+    );
+    expect(meta?.appearance).toEqual({ icon: "Search" });
+  });
+
+  it("serves the setup page and the address of the route that reports progress, never a count", () => {
+    const meta = metaOf(
+      setupPlugin({ setup: { page: OVERVIEW, progress: "/setup-progress" } })
+    );
+    expect(meta?.setup).toEqual({
+      page: OVERVIEW,
+      progress: {
+        method: "GET",
+        path: "/setup-progress",
+        fullPath: "/plugins/@acme/p/setup-progress",
+      },
+    });
+  });
+
+  it("serves the setup page alone when the progress route is not a GET it serves", () => {
+    for (const progress of [undefined, "/setup-step", "/missing"]) {
+      const meta = metaOf(setupPlugin({ setup: { page: OVERVIEW, progress } }));
+      expect(meta?.setup).toEqual({ page: OVERVIEW });
+    }
+  });
+
+  it("serves no setup for a page the plugin does not register, or a disabled plugin", () => {
+    expect(
+      metaOf(setupPlugin({ setup: { page: "/admin/plugins/acme-p/setup" } }))
+        ?.setup
+    ).toBeUndefined();
+    expect(
+      metaOf(setupPlugin({ setup: { page: "/admin/collections/notes" } }))
+        ?.setup
+    ).toBeUndefined();
+    expect(
+      metaOf(setupPlugin({ setup: { page: OVERVIEW } }, false))?.setup
+    ).toBeUndefined();
   });
 });

@@ -55,8 +55,7 @@
  * @module canvas-escape
  */
 
-import { isElement, isInput, isTextArea } from "../dom-kind";
-
+import { isElement, isInput, isTextArea } from "./dom-kind";
 import { CANVAS_FRAME_BOX_ATTRIBUTE } from "./geometry-dom";
 
 /** The priority that puts the editor's claim above a host page's bindings. */
@@ -70,10 +69,30 @@ export const CANVAS_ESCAPE_PRIORITY = 1;
  * to the body and are outside every React tree this could subscribe to. The
  * attribute pair is what the dialog primitive already publishes, so this reads
  * a contract rather than a convention.
+ *
+ * A popover is drawn as an open dialog too, but it is not a modal: it floats
+ * beside its control, positioned in the floating layer ({@link inFloatingLayer}),
+ * and the page around it stays in use. The page's recovery offer opens that
+ * way without taking focus, so the author can keep working. A press that
+ * reaches a popover is its own already: it closes on Escape and marks the key
+ * handled, which the shortcut manager honours before the editor is asked. A
+ * press on the canvas page never reaches it, since the canvas is another
+ * document; counting the popover here left that press doing nothing at all.
+ * So a dialog counts where it is drawn outside the floating layer, as the
+ * dialog primitive's modals are (it marks none `aria-modal`), or where it says
+ * `aria-modal="true"`, as a host's own modal may. A popover the primitive
+ * makes modal traps the focus inside itself, so every press it could miss
+ * starts inside it, where the floating-layer rule already leaves it alone.
  */
 export function modalIsOpen(root: Document | undefined): boolean {
   if (root === undefined) return false;
-  return root.querySelector('[role="dialog"][data-state="open"]') !== null;
+  for (const dialog of root.querySelectorAll(
+    '[role="dialog"][data-state="open"]'
+  )) {
+    if (dialog.getAttribute("aria-modal") === "true") return true;
+    if (!inFloatingLayer(dialog)) return true;
+  }
+  return false;
 }
 
 /**
@@ -158,7 +177,8 @@ const NON_TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
  * every floating layer of the design system is positioned in, so a new menu
  * inherits the rule.
  */
-function inFloatingLayer(element: Element): boolean {
+export function inFloatingLayer(element: Element | null): boolean {
+  if (element === null) return false;
   return element.closest("[data-radix-popper-content-wrapper]") !== null;
 }
 
@@ -212,7 +232,7 @@ export function pressOrigin(event: Event): Element | null {
  * the page inside it is. The body holds the frame as well, and answers the
  * same through "nothing focused".
  */
-function startedOnCanvas(
+export function startedOnCanvas(
   origin: Element,
   canvasFrame: HTMLIFrameElement
 ): boolean {
@@ -225,7 +245,7 @@ function startedOnCanvas(
  * Whether a press started with nothing focused: the browser then delivers it
  * to the document's body, or to its root element where there is no body.
  */
-function startedOnNothing(origin: Element | null): boolean {
+export function startedOnNothing(origin: Element | null): boolean {
   if (origin === null) return true;
   const owner = origin.ownerDocument;
   return origin === owner.body || origin === owner.documentElement;

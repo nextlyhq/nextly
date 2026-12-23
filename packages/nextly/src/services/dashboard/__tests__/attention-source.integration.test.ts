@@ -161,7 +161,7 @@ describe.each(getConfiguredTestDialects())(
         });
       }
       // The Single, published and then edited: one pending change.
-      const trusted = new Nextly();
+      const trusted = new Nextly({ overrideAccess: true });
       await trusted.updateSingle({
         slug: HOME,
         data: { heading: "Live", status: "published", _overwrite: true },

@@ -8,6 +8,8 @@
  * hidden, for a CSS `:target` rule to show. A provider's form is drawn the
  * same way (`form.provider.test.tsx`).
  */
+import { readFileSync } from "node:fs";
+
 import type { BlockDocument, BlockNode } from "@nextlyhq/blocks-engine";
 import {
   blockPartClassName,
@@ -39,7 +41,7 @@ import {
   FORM_SENT_MESSAGE,
   type FormProps,
 } from "./form";
-import { FORM_RESULT_CSS } from "./form-draw";
+import { FORM_RESULT_CSS, FORM_WHOLE_ROW_TYPES, formRows } from "./form-draw";
 
 /** A receiver to post to, as a published page's route gives one. */
 const FORMS: PageForms = {
@@ -413,6 +415,19 @@ describe("sending, with no script", () => {
     expect(out).not.toContain('name="_form"');
   });
 
+  it("keeps Send pressable, never disabled, while a required field is empty", async () => {
+    // A Send button that looks disabled would hide which field is missing:
+    // pressed, the browser names it. So a form never disables its Send
+    // button, and nothing Disabled is drawn on it.
+    const out = await html({
+      fields: [{ label: "Email", type: "email", required: true }],
+    });
+    expect(out).toContain('required=""');
+    expect(out).toMatch(/<button class="[^"]*" type="submit">Send<\/button>/);
+    expect(out).not.toMatch(/<button[^>]*disabled/);
+    expect(form.mayBeDisabled).toBeUndefined();
+  });
+
   it("gives the button words when none were stored", async () => {
     expect(await html({})).toContain('type="submit">Send</button>');
     expect(await html({ submitText: "Ask us" })).toContain(">Ask us</button>");
@@ -457,8 +472,10 @@ describe("the answers a send comes back to", () => {
 
   it("carries the rules with every form, to be hoisted once per page", async () => {
     // Hoisted by React as `data-href`, which is how one copy is kept.
+    // React joins the form's rules of one precedence into one element,
+    // naming each in its `data-href`.
     expect(await drawn({})).toMatch(
-      /^<style data-precedence="default" data-href="nx-form-results">/
+      /^<style data-precedence="default" data-href="nx-form-results[ "]/
     );
   });
 });
@@ -488,7 +505,8 @@ describe("a form saved before this version", () => {
       migrationSourceFor(resolver)
     );
     const [node] = doc.nodes;
-    expect(node?.version).toBe(2);
+    // Upgraded through every step to the block's current version.
+    expect(node?.version).toBe(form.version);
     expect(node?.props).toEqual({
       action: "https://hooks.example.com/in",
       fields: v1.props.fields,
@@ -593,6 +611,10 @@ describe("a control an author can SEE", () => {
       .match(new RegExp(`(?:^|[;{\\s])${property}:\\s*([^;}]+)`))?.[1]
       .trim();
   }
+
+  it("keeps the button no wider than the form, so its words wrap inside it", () => {
+    expect(declaredValue(partCss("submit"), "max-width")).toBe("100%");
+  });
 
   function expectNonZero(css: string, property: string): void {
     const value = declaredValue(css, property);
@@ -723,6 +745,7 @@ describe("a control an author can SEE", () => {
         base: {
           ...BUTTON_BASE_STYLES.base.base,
           width: "fit-content",
+          maxWidth: "100%",
           minHeight: "2.75rem",
         },
       },
@@ -739,6 +762,31 @@ describe("a control an author can SEE", () => {
         ],
       })
     ).not.toContain("style=");
+  });
+});
+
+describe("one long unbroken word", () => {
+  /** The declarations the page's form rules give `selector`, joined. */
+  function rulesFor(out: string, selector: string): string {
+    const styles = [...out.matchAll(/<style[^>]*>([^<]*)<\/style>/g)]
+      .map(match => match[1] ?? "")
+      .join("");
+    return [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, prelude]) => (prelude ?? "").includes(selector))
+      .map(([, , body]) => body ?? "")
+      .join(";");
+  }
+
+  it("wraps inside the form's labels and its button, never spilling out", async () => {
+    const out = await drawn({
+      submitText: "W".repeat(80),
+      fields: [{ label: "L".repeat(80), name: "long" }],
+    });
+    for (const part of ["field", "submit", "message"]) {
+      expect(rulesFor(out, blockPartClassName("core/form", part))).toContain(
+        "overflow-wrap:anywhere"
+      );
+    }
   });
 });
 
@@ -800,6 +848,45 @@ describe("what a stored form can hold", () => {
   it("labels a field that has no label with the name it sends under", async () => {
     expect(await html({ fields: [{ name: "phone" }] })).toContain(
       '<label for="n1-field-0">phone</label>'
+    );
+  });
+});
+
+/** The shared table of width cases, read by path as every surface's test reads it. */
+interface WidthCases {
+  wholeRowTypes: string[];
+  cases: Array<{
+    name: string;
+    fields: Array<{ type: string; width?: string }>;
+    rows: number[][];
+  }>;
+}
+const widthCases = JSON.parse(
+  readFileSync(
+    new URL(
+      "../../../admin/src/lib/forms/field-width-cases.json",
+      import.meta.url
+    ),
+    "utf8"
+  )
+) as WidthCases;
+
+describe("the shared table of width cases, in the Form block", () => {
+  it("has cases to run", () => {
+    expect(widthCases.cases.length).toBeGreaterThan(10);
+  });
+
+  it.each(widthCases.cases.map(c => [c.name, c] as const))("%s", (_name, c) => {
+    const rows = formRows(
+      c.fields.map((field, index) => ({ ...field, index })),
+      field => field
+    ).map(row => row.map(field => field.index));
+    expect(rows).toEqual(c.rows);
+  });
+
+  it("names the same whole-row types the rule keeps", () => {
+    expect([...FORM_WHOLE_ROW_TYPES].sort()).toEqual(
+      [...widthCases.wholeRowTypes].sort()
     );
   });
 });

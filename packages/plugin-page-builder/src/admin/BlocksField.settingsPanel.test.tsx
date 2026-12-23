@@ -122,7 +122,7 @@ vi.mock("@nextlyhq/builder/shell", async importOriginal => {
 
 // The dialog stands in as what it is handed: the document it is for and the
 // field the builder edits, beside which it asks for the entry's own fields.
-vi.mock("./editor/settings-dialog", () => ({
+vi.mock("./editor/page-settings/settings-dialog", () => ({
   SettingsDialog: ({
     kind,
     fieldName,
@@ -151,6 +151,20 @@ vi.mock("./site-style-read", () => ({
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
+  // No second view of the page: the editor draws no Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the editor draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: unknown }) => children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
+  // The site's environment in the editor's bar: the admin's own, tested
+  // beside it, and nothing here.
+  EnvironmentBarMark: () => null,
   // Where the page opens and the pin's id, which the top bar reads; no
   // collection is named here, so the exit goes to the form.
   useDocumentOpensIn: () => null,
@@ -187,6 +201,10 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
   // No document around the field: the state every case here was written
   // against, and the one that offers every component.
   useDocumentIdentity: () => null,
+  // The template's live address, read by the publish question: none here.
+  useDocumentValues: () => null,
+  useDocumentFieldsOfType: () => null,
+  usePublishPartsSection: () => undefined,
   navigateTo: vi.fn(),
   // Nor a language the field could know: the component read asks for the
   // app default.
@@ -217,6 +235,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
   // The session a header edited in place opens; none is opened here.
   useDocumentSession: () => closedDocumentSession(),
   // The header's controls the bar places; drawn by the admin, not here.
+  DocumentLanguages: () => null,
   DocumentSaveAndPublish: () => null,
   // The page's life stage as the admin answers it from the saved status:
   // the rule itself is the admin's, tested there; here it stands for it,
@@ -250,7 +269,7 @@ vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => ({
  */
 const unsavedWorkTold: boolean[] = [];
 
-vi.mock("./editor/pages-panel", () => ({
+vi.mock("./editor/panels/pages-panel", () => ({
   usePagesPanel: () => ({
     currentPage: null,
     settingsRequest: undefined,

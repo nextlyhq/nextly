@@ -239,6 +239,7 @@ describe("init - Nextly API", () => {
     const PUBLIC_MEMBERS = [
       "access",
       "adapter",
+      "ai",
       "apiKeys",
       "bulkDelete",
       "changePassword",
@@ -246,6 +247,7 @@ describe("init - Nextly API", () => {
       "contentEvents",
       "count",
       "create",
+      "createFromSource",
       "delete",
       "duplicate",
       "email",
@@ -253,6 +255,7 @@ describe("init - Nextly API", () => {
       "emailProviders",
       "emailTemplates",
       "fieldGroups",
+      "files",
       "find",
       "findByID",
       "findSingle",
@@ -281,6 +284,8 @@ describe("init - Nextly API", () => {
       "shutdown",
       "storage",
       "timeseries",
+      "translations",
+      "trash",
       "unpublish",
       "update",
       "updateMe",
@@ -289,6 +294,7 @@ describe("init - Nextly API", () => {
       "userService",
       "users",
       "verifyEmail",
+      "webhooks",
       "workflows",
     ];
 

@@ -65,7 +65,14 @@ import type { Command } from "commander";
 
 import { getDialectTables } from "../../database/index";
 import { SchemaRegistry } from "../../database/schema-registry";
-import { loadBuilderEntities } from "../../di/load-dynamic-tables";
+import {
+  failureCode,
+  finishSystemRun,
+  openSystemRun,
+  runInSystemRun,
+  systemRunTargetFor,
+  type SystemRun,
+} from "../../domains/audit/system-run";
 import {
   assertNoMigrationInFlight,
   withMigrationExcluded,
@@ -81,17 +88,18 @@ import {
   ACCEPT_DATA_LOSS_ENV,
   resolveDataLossConsent,
 } from "../../domains/schema/migrate/data-loss-consent";
-import { assertConfiguredSiblingFields } from "../../domains/schema/sibling-fields";
-import { assertConfiguredAddresses } from "../../shared/address-rule";
+import { introspectLiveSnapshot } from "../../domains/schema/pipeline/diff/introspect-live";
 import { assertPluginFieldDeclarations } from "../../shared/lib/assert-plugin-field-declarations";
-import { reportDryRun } from "../dry-run";
-import { exitWithError } from "../errors";
-import { CliError } from "../errors/cli-error";
 import {
   createContext,
   type CommandContext,
   type GlobalOptions,
-} from "../program";
+} from "../context";
+import { reportDryRun } from "../dry-run";
+import { exitWithError } from "../errors";
+import { entitiesNotSynced } from "../errors/areas/sync";
+import { CliError } from "../errors/cli-error";
+import { formatCliError } from "../errors/render";
 import {
   createCliAdapter,
   getDialectDisplayName,
@@ -115,11 +123,18 @@ import {
   judgeOrphanRemoval,
   performPermissionSeeding,
   syncUserFields,
+  newDatabaseNamingOf,
 } from "./dev-build";
 import { ensureCoreTables, productionSyncRefusal } from "./dev-server";
-import { planWithStoredData, storedDataOfRun } from "./stored-data-of-run";
 import { createDebouncedSync } from "./dev-watcher";
+import {
+  collectEntitiesNotSynced,
+  type EntityNotSynced,
+} from "./entities-not-synced";
+import { judgeConfiguredEntities } from "./judge-configured-entities";
+import { planWithStoredData, storedDataOfRun } from "./stored-data-of-run";
 import { syncSchemaInOrder } from "./sync-schema";
+import { upgradeSiteOf } from "./upgrade-steps/localisation-site";
 
 // ============================================================================
 // Types
@@ -346,6 +361,8 @@ export async function runDbSync(
   const storedData = storedDataOfRun({
     adapter: adapter as unknown as DrizzleAdapter,
     command: "nextly db:sync",
+    // The site the data steps bring an earlier release's content in step with.
+    site: upgradeSiteOf(configResult.config),
     // The sync goes on registering tables in the registry it installed.
     restoreResolver: () =>
       (adapter as unknown as DrizzleAdapter).setTableResolver(schemaRegistry),
@@ -365,6 +382,10 @@ export async function runDbSync(
   });
 
   const takesDataSteps = options.autoSync !== false;
+  /** The entities the sync could not bring up to date, for the run's closing error. */
+  let notSynced: EntityNotSynced[] = [];
+  /** The sync's activity run, once the core tables can hold its marker. */
+  let sync: SystemRun | undefined;
 
   try {
     // Step 3.4: Work of that kind whose backup nobody confirmed is refused
@@ -378,12 +399,24 @@ export async function runDbSync(
       );
     }
 
+    // The schema as it stands before anything below changes it, so a refusal the data steps make
+    // after the sync names the schema changes only where the sync made some (`liveSchemaOf`).
+    const schemaBefore = takesDataSteps
+      ? await liveSchemaOf(adapter)
+      : undefined;
+
     // Step 3.5: Ensure core tables exist.
     // For fresh databases, the system tables (users, roles, permissions,
     // dynamic_collections, etc.) must exist before any sync or query.
     // Uses drizzle-kit pushSchema() to create ALL tables from the Drizzle
     // schema definitions, guaranteeing they match 100%.
-    await ensureCoreTables(adapter, options, context);
+    await ensureCoreTables(adapter, options, context, () =>
+      newDatabaseNamingOf(configResult.config, context.cwd)
+    );
+    // The sync's one activity row, written as it ends, finished or failed.
+    // Opened once the core tables exist, so its marker has somewhere to be
+    // kept; a watched re-sync after it is a development push, and gets none.
+    sync = await openSchemaSync(adapter);
 
     // Step 3.55: Refuse while a field group storage migration is in flight.
     //
@@ -430,76 +463,85 @@ export async function runDbSync(
         // claim on an interrupt costs nothing a rerun does not fix.
         releaseOnInterrupt: true,
       },
+      // Inside the sync's run, where it has one, so a write any step makes is
+      // counted into the sync's one row rather than recorded beside it.
       async () =>
-        await runWithFieldTypes(configResult.fieldTypes, async () => {
-          // The configuration's new addresses, judged by the one address rule as a start judges
-          // them, before this sync reads or writes any schema.
-          // Its sibling fields too: a pair the registry row does not hold is new and refused.
-          const liveAdapter = adapter as unknown as DrizzleAdapter;
-          const registered = await loadBuilderEntities(liveAdapter);
-          await assertConfiguredAddresses(
-            configResult.config,
-            registered,
-            table => liveAdapter.tableExists(table)
-          );
-          await assertConfiguredSiblingFields(
-            configResult.config,
-            registered,
-            table => liveAdapter.tableExists(table)
-          );
-
-          // Step 3.6: Register the runtime schema of every component in the database. The registry
-          // built above holds STATIC system tables only, so `comp_` tables are unaddressable by
-          // the ORM until this runs — and the orphan cleanup below has to delete rows from them.
-          // Reads from `dynamic_components` rather than the config so components already removed
-          // from code are still reachable.
-          await registerComponentSchemas({
-            adapter: adapter as unknown as DrizzleAdapter,
-            registry: schemaRegistry,
-            dialect: (adapter as unknown as DrizzleAdapter).getCapabilities()
-              .dialect,
-            logger,
-          });
-
-          assertPluginFieldDeclarations(configResult.config);
-
-          // Every orphan `--remove-orphaned` would delete, judged with the
-          // data-loss consent before anything below changes the database: a
-          // no, or a consent leaving one out, ends the run with none deleted.
-          await judgeOrphanRemoval(configResult, adapter, options, context);
-
-          // The registry read, the companion passes, the pushes and the move of fields a translated
-          // entity makes shared, in one order (`syncSchemaInOrder`).
-          await syncSchemaInOrder(configResult, adapter, options, context);
-
-          if (collectionCount === 0) {
-            logger.warn("No collections defined in config");
-            logger.info(
-              "Add collections to your nextly.config.ts to get started."
+        await withinSchemaSync(sync, () =>
+          runWithFieldTypes(configResult.fieldTypes, async () => {
+            // The configuration's new addresses and sibling fields, judged before this sync reads or
+            // writes any schema (`judgeConfiguredEntities`).
+            const liveAdapter = adapter as unknown as DrizzleAdapter;
+            await judgeConfiguredEntities(configResult.config, liveAdapter);
+            // A Builder save left part-way refuses the sync before it reads or writes any schema,
+            // asked under the schema lock so a save that started while the sync waited is seen: the
+            // sync's push would change the tables the save's record is judged against. Another
+            // host's save made outside development changed no table, and is named only.
+            const { refuseWhileSaveInProgress } = await import(
+              "../../domains/schema/builder-save/save-in-progress"
             );
-          }
+            await refuseWhileSaveInProgress(liveAdapter, {
+              notice: line => logger.warn(line),
+            });
 
-          // Step 5.6: Sync user_ext table (always — handles both code and UI fields)
-          await syncUserFields(configResult, adapter, options, context);
+            // Step 3.6: Register the runtime schema of every component in the database. The registry
+            // built above holds STATIC system tables only, so `comp_` tables are unaddressable by
+            // the ORM until this runs — and the orphan cleanup below has to delete rows from them.
+            // Reads from `dynamic_components` rather than the config so components already removed
+            // from code are still reachable.
+            await registerComponentSchemas({
+              adapter: adapter as unknown as DrizzleAdapter,
+              registry: schemaRegistry,
+              dialect: (adapter as unknown as DrizzleAdapter).getCapabilities()
+                .dialect,
+              logger,
+            });
 
-          // Step 5.7: Seed permissions for collections and singles (always, idempotent).
-          // demo content seeding moved to a Payload-style admin-triggered POST
-          // route in the project itself (src/app/admin/api/seed/route.ts).
-          await performPermissionSeeding(adapter, options, context);
-        })
+            assertPluginFieldDeclarations(configResult.config);
+
+            // Every orphan `--remove-orphaned` would delete, judged with the
+            // data-loss consent before anything below changes the database: a
+            // no, or a consent leaving one out, ends the run with none deleted.
+            await judgeOrphanRemoval(configResult, adapter, options, context);
+
+            // The registry read, the companion passes, the pushes and the move of fields a translated
+            // entity makes shared, in one order (`syncSchemaInOrder`). An entity whose column or table
+            // the database refused is recorded failed and the rest goes on; the run ends naming it.
+            ({ notSynced } = await collectEntitiesNotSynced(() =>
+              syncSchemaInOrder(configResult, adapter, options, context)
+            ));
+
+            if (collectionCount === 0) {
+              logger.warn("No collections defined in config");
+              logger.info(
+                "Add collections to your nextly.config.ts to get started."
+              );
+            }
+
+            // Step 5.6: Sync user_ext table (always — handles both code and UI fields)
+            await syncUserFields(configResult, adapter, options, context);
+
+            // Step 5.7: Seed permissions for collections and singles (always, idempotent).
+            // demo content seeding moved to a Payload-style admin-triggered POST
+            // route in the project itself (src/app/admin/api/seed/route.ts).
+            await performPermissionSeeding(adapter, options, context);
+          })
+        )
     );
 
-    // Step 6: Data an earlier release stored, brought up to date under the
-    // schema lock, which the sync above has let go: once in a run, a watched
-    // one included. A backup refusal made only now, for work the check before
-    // the sync could not see, ends the run with the sync applied.
-    if (takesDataSteps) {
-      await runWithFieldTypes(configResult.fieldTypes, () =>
-        storedData.takeAfterSchemaChanges()
-      );
-    }
-    const storedDataRefused = storedData.refusal();
-    if (storedDataRefused !== null) throw storedDataRefused;
+    // Step 6, and the entities the sync could not bring up to date (`finishAfterSync`).
+    const watchedFailure = await finishAfterSync({
+      takesDataSteps,
+      notSynced,
+      storedData,
+      schemaBefore,
+      adapter,
+      fieldTypes: configResult.fieldTypes,
+      watch: options.watch === true,
+      logger,
+    });
+    // A watch goes on past entities it could not sync, and its pass's run
+    // ends failed with them, as a run that stops on them does.
+    await endSchemaSync(sync, ...(watchedFailure ? [watchedFailure] : []));
 
     // Step 7: Watch mode. Gated on any entity kind this command syncs, not just
     // collections and singles: `loadConfig({ watch: true })` has already opened
@@ -534,6 +576,9 @@ export async function runDbSync(
       logger.divider();
       logger.success(`Dev sync completed in ${formatDuration(duration)}`);
     }
+  } catch (error) {
+    await endSchemaSync(sync, error);
+    throw error;
   } finally {
     // Cleanup on exit (only for non-watch mode)
     if (!options.watch) {
@@ -541,6 +586,104 @@ export async function runDbSync(
       clearConfigCache();
     }
   }
+}
+
+/**
+ * Open the schema sync's run, as the site's own work, keeping its marker from
+ * the start so a sync that dies part-way is recorded as stopped at the next
+ * start. `undefined` where the adapter cannot hold its row.
+ */
+async function openSchemaSync(
+  adapter: CLIDatabaseAdapter
+): Promise<SystemRun | undefined> {
+  const target = systemRunTargetFor(adapter);
+  if (target === undefined) return undefined;
+  return openSystemRun(
+    { kind: "schema-sync", title: "Schema sync", actor: { kind: "system" } },
+    target
+  );
+}
+
+/** Run `work` inside the schema sync's run, where one was opened; as it is otherwise. */
+function withinSchemaSync<T>(
+  sync: SystemRun | undefined,
+  work: () => Promise<T>
+): Promise<T> {
+  return sync === undefined ? work() : runInSystemRun(sync, work);
+}
+
+/**
+ * End the schema sync's run, where one was opened: `finished`, or `failed`
+ * with the code of `error`. A run already ended is left as it is.
+ */
+async function endSchemaSync(
+  sync: SystemRun | undefined,
+  ...failure: [error: unknown] | []
+): Promise<void> {
+  if (sync === undefined) return;
+  await (failure.length === 0
+    ? finishSystemRun(sync, "finished")
+    : finishSystemRun(sync, "failed", {
+        facts: { failedReason: failureCode(failure[0]) },
+      }));
+}
+
+/**
+ * What a sync run does once the sync itself is done.
+ *
+ * Step 6: data an earlier release stored, brought up to date under the schema lock, which the sync
+ * has let go: once in a run, a watched one included. A backup refusal made only now, for work the
+ * check before the sync could not see, ends the run with the sync applied. Not where an entity could
+ * not be synced: the steps read the tables as the configuration describes them, so they wait for a
+ * run that syncs every entity, and the run names the passwords still stored as given.
+ *
+ * Then the entities the sync could not sync: a run ends with them, and exit code 1; a watch reports
+ * them and goes on watching, as it does for a re-sync, and answers the failure it reported, so the
+ * pass is recorded as failed.
+ */
+async function finishAfterSync(args: {
+  takesDataSteps: boolean;
+  notSynced: readonly EntityNotSynced[];
+  storedData: ReturnType<typeof storedDataOfRun>;
+  schemaBefore: Awaited<ReturnType<typeof liveSchemaOf>> | undefined;
+  adapter: CLIDatabaseAdapter;
+  fieldTypes: Parameters<typeof runWithFieldTypes>[0];
+  watch: boolean;
+  logger: CommandContext["logger"];
+}): Promise<CliError | undefined> {
+  const { storedData, notSynced, logger } = args;
+  if (args.takesDataSteps) {
+    await takeStoredDataSteps(args);
+  }
+  const storedDataRefused = storedData.refusal();
+  if (storedDataRefused !== null) throw storedDataRefused;
+
+  if (notSynced.length === 0) return undefined;
+  const failure = entitiesNotSynced([...notSynced]);
+  if (!args.watch) throw failure;
+  // In full, as a run ends with it: its next step and its page.
+  logger.error(formatCliError(failure));
+  return failure;
+}
+
+/** Step 6 of `finishAfterSync`: the steps, or, with an entity not synced, why they wait. */
+async function takeStoredDataSteps(
+  args: Parameters<typeof finishAfterSync>[0]
+): Promise<void> {
+  if (args.notSynced.length > 0) {
+    args.logger.warn(
+      "The steps over data an earlier release stored were not taken: they wait for a `nextly db:sync` that syncs every entity."
+    );
+    await args.storedData.warnOfPasswordsLeft();
+    return;
+  }
+  const schemaChanged =
+    args.schemaBefore !== (await liveSchemaOf(args.adapter));
+  await runWithFieldTypes(args.fieldTypes, () =>
+    args.storedData.takeAfterSchemaChanges(
+      schemaChanged ? "the schema changes this sync applied" : undefined
+    )
+  );
 }
 
 /**
@@ -596,6 +739,7 @@ async function reportSyncDryRun(
       storedDataOfRun({
         adapter: adapter as unknown as DrizzleAdapter,
         command: "nextly db:sync",
+        site: upgradeSiteOf(configResult.config),
         logger,
         backupConfirmed: options.backupConfirmed === true,
         lockTtlSeconds: undefined,
@@ -745,4 +889,34 @@ export async function dbSyncAction(
   }
 }
 
-export { registerDbSyncCommand } from "./db-sync.command";
+/**
+ * The live schema of every table, as one comparable text: its tables, their columns, indexes,
+ * keys and checks (`introspectLiveSnapshot`). Read before and after a sync, the two say whether
+ * the sync changed the schema at all, which none of its steps reports. The catalogs return a
+ * table's keys, checks and indexes in no set order, so each is sorted before it is compared: an
+ * unchanged schema reads the same twice.
+ */
+async function liveSchemaOf(adapter: CLIDatabaseAdapter): Promise<string> {
+  const drizzle = adapter as unknown as DrizzleAdapter;
+  const tables = await drizzle.listTables();
+  const snapshot = await introspectLiveSnapshot(
+    drizzle.getDrizzle(),
+    drizzle.getCapabilities().dialect,
+    [...tables].sort()
+  );
+  const inOrder = <T>(items: readonly T[] | undefined) =>
+    items
+      ?.map(item => JSON.stringify(item))
+      .sort()
+      .join("\n");
+  return JSON.stringify(
+    [...snapshot.tables]
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map(table => ({
+        ...table,
+        foreignKeys: inOrder(table.foreignKeys),
+        checks: inOrder(table.checks),
+        indexes: inOrder(table.indexes),
+      }))
+  );
+}

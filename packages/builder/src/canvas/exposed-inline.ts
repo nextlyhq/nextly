@@ -33,13 +33,14 @@ import {
   type ResolvedBlockNode,
   type RichTextValue,
   type SlotDefaultSource,
+  takesLineBreaks,
 } from "@nextlyhq/blocks-engine";
 
-import { composedHolds } from "../component-holds";
-import { setOverrideOp } from "../instance-inspector";
-import { lockBlockingEdit } from "../locking";
+import { setOverrideOp } from "../inspector/instance-inspector";
 import type { BuilderOp } from "../op-vocabulary";
+import { lockBlockingEdit } from "../store/locking";
 
+import { composedHolds } from "./component-holds";
 import { inlinePropKind } from "./inline-prop-kind";
 import { richTextChanged } from "./inline-rich-text";
 
@@ -53,6 +54,8 @@ export interface ExposedTextTarget {
   /** The exposure id the value is stored under. */
   readonly exposureId: string;
   readonly multiline: boolean;
+  /** Whether Shift+Enter breaks the line, as `InlineTextTarget` says. */
+  readonly lineBreaks: boolean;
   /** The value the page shows now. */
   readonly value: string;
 }
@@ -165,6 +168,7 @@ export function composedTextAt(
       placementId: placement.id,
       exposureId,
       multiline: schema?.type === "textarea",
+      lineBreaks: takesLineBreaks(schema),
       value: shown,
     },
   };

@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nextlyhq.com/schemas/archive/v1/entry.schema.json",
+  "title": "Nextly archive entry line",
+  "description": "One line of content/<collection>/<n>.ndjson: one entry, with every language.",
+  "type": "object",
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "maxLength": 255 },
+    "status": {
+      "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }]
+    },
+    "createdAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "An instant in ISO 8601, in UTC or with an offset."
+        },
+        { "type": "null" }
+      ]
+    },
+    "updatedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "An instant in ISO 8601, in UTC or with an offset."
+        },
+        { "type": "null" }
+      ]
+    },
+    "firstPublishedAt": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "An instant in ISO 8601, in UTC or with an offset."
+        },
+        { "type": "null" }
+      ]
+    },
+    "createdBy": {
+      "anyOf": [
+        { "type": "string", "minLength": 1, "maxLength": 255 },
+        { "type": "null" }
+      ],
+      "description": "The id of the person who made the entry."
+    },
+    "values": {
+      "type": "object",
+      "propertyNames": { "type": "string" },
+      "additionalProperties": { "$ref": "#/$defs/__schema0" },
+      "description": "The values every language shares: every value, where there are no languages."
+    },
+    "languages": {
+      "type": "object",
+      "propertyNames": { "type": "string", "minLength": 1, "maxLength": 35 },
+      "additionalProperties": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "null" }],
+            "description": "The language's own status, where each language is published on its own."
+          },
+          "values": {
+            "type": "object",
+            "propertyNames": { "type": "string" },
+            "additionalProperties": { "$ref": "#/$defs/__schema0" },
+            "description": "The translated fields' values in this language."
+          }
+        },
+        "required": ["status", "values"],
+        "additionalProperties": false
+      },
+      "description": "Each language the document has, by code."
+    },
+    "workingDrafts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "locale": {
+            "anyOf": [
+              { "type": "string", "minLength": 1, "maxLength": 35 },
+              { "type": "null" }
+            ],
+            "description": "The language it holds; null for the shared part or a document with no languages."
+          },
+          "snapshot": { "$ref": "#/$defs/__schema0" },
+          "createdBy": {
+            "anyOf": [
+              { "type": "string", "minLength": 1, "maxLength": 255 },
+              { "type": "null" }
+            ]
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "description": "An instant in ISO 8601, in UTC or with an offset."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+            "description": "An instant in ISO 8601, in UTC or with an offset."
+          },
+          "changedLocales": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1, "maxLength": 35 }
+              },
+              { "type": "null" }
+            ]
+          },
+          "sharedChanged": { "type": ["boolean", "null"] }
+        },
+        "required": [
+          "locale",
+          "snapshot",
+          "createdBy",
+          "createdAt",
+          "updatedAt",
+          "changedLocales",
+          "sharedChanged"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "id",
+    "status",
+    "createdAt",
+    "updatedAt",
+    "firstPublishedAt",
+    "createdBy",
+    "values",
+    "languages",
+    "workingDrafts"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "__schema0": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" },
+        { "type": "array", "items": { "$ref": "#/$defs/__schema0" } },
+        {
+          "type": "object",
+          "propertyNames": { "type": "string" },
+          "additionalProperties": { "$ref": "#/$defs/__schema0" }
+        }
+      ]
+    }
+  }
+}

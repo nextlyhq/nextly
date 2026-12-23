@@ -15,6 +15,7 @@ import {
   readableEntities,
 } from "../../auth/entity-read-access";
 import { SETTINGS_ACTIVITY_NAMESPACES } from "../../domains/audit/settings-activity-namespaces";
+import { readableSettingsAreas } from "../../domains/audit/settings-area-readers";
 import { registeredContentSlugs } from "../lib/registered-content-slugs";
 
 import {
@@ -39,10 +40,13 @@ import {
  * Rotating SMTP credentials is one of those rows. See
  * {@link SETTINGS_ACTIVITY_NAMESPACES}.
  *
- * Widening the CANDIDATES is not widening the answer: each name still goes to
- * `canReadEntity`, and each settings namespace has a real verdict there because
- * its `read-{name}` permission is seeded and already authorizes the
- * corresponding settings route.
+ * Widening the CANDIDATES is not widening the answer. A content name goes to
+ * `canReadEntity`; a settings namespace is asked for the permission it states
+ * (`readWith`), or owners alone where it states none, never for its name. A
+ * content type may take a namespace's name, and its read rule must not hand
+ * over the namespace's rows: such a name is readable only by who may read the
+ * namespace, since the feed filters by the name alone and cannot tell the
+ * two apart.
  *
  * The per-collection COUNTS are unaffected by the third source.
  * `getRegisteredCollections` filters the registry list BY this scope, and
@@ -84,6 +88,13 @@ async function registeredEntitySlugs(): Promise<string[]> {
 export async function resolveReadableResources(
   caller: ReadCaller
 ): Promise<ReadableResources> {
-  const slugs = await registeredEntitySlugs();
-  return someResources(await readableEntities(slugs, readAccessCaller(caller)));
+  const access = readAccessCaller(caller);
+  const namespaces = new Set<string>(SETTINGS_ACTIVITY_NAMESPACES);
+  const content = (await registeredEntitySlugs()).filter(
+    slug => !namespaces.has(slug)
+  );
+  return someResources([
+    ...(await readableEntities(content, access)),
+    ...(await readableSettingsAreas(access)),
+  ]);
 }

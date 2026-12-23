@@ -25,7 +25,13 @@ const WHOLE: MoveContext = {
   containerChanges: true,
   describeFieldGroup: slug =>
     slug === "seo"
-      ? { label: "SEO", usedBy: ["the collection posts", "the Single home"] }
+      ? {
+          uses: [
+            { entityType: "collection", entitySlug: "posts" },
+            { entityType: "single", entitySlug: "home" },
+          ],
+          complete: true,
+        }
       : undefined,
 };
 /** What the Builder asks today. */
@@ -105,7 +111,7 @@ describe("Move to…", () => {
     );
     expect(seo?.disabled).toBe(true);
     expect(noteOf(seo!)).toBe(
-      "SEO uses the field group SEO, which is changed only in its own editor, where a change reaches every place that uses it. It is used by the collection posts, the Single home."
+      "Summary cannot be moved into or out of the field group seo: a field group is changed only in its own editor. It is used by the collection posts, the Single home."
     );
   });
 
@@ -157,14 +163,19 @@ describe("Move to…", () => {
     );
   });
 
-  it("offers only the field's own place today, saying why not the others", async () => {
+  it("offers a group today but not repeating rows, saying why", async () => {
     const { probe, user } = setup(TODAY);
     const dialog = await openMoveTo(user, "summary_a");
     const listed = places(dialog);
+    // A group's values move with the field: the save sends the move.
     const meta = listed.get("Meta (name in the database and API: meta)");
-    expect(meta?.disabled).toBe(true);
-    expect(noteOf(meta!)).toBe(
-      "Moving a field into or out of a group or repeating rows is not available yet."
+    expect(meta?.disabled).toBe(false);
+    const sections = listed.get(
+      "Sections (name in the database and API: sections)"
+    );
+    expect(sections?.disabled).toBe(true);
+    expect(noteOf(sections!)).toBe(
+      "Moving a saved field into or out of repeating rows is not available yet. It can move into and out of named groups."
     );
     // Where it already is, nothing is moved.
     const move = within(dialog).getByRole("button", { name: "Move" });

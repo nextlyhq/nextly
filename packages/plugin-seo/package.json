@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-seo",
-  "version": "0.0.2-alpha.78",
+  "version": "0.0.2-alpha.105",
   "description": "First-party SEO plugin for Nextly: adds an SEO meta field group to content collections",
   "license": "MIT",
   "type": "module",
@@ -26,8 +26,140 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "project-files"
   ],
+  "nextly": {
+    "format": 1,
+    "core": ">=0.0.2-alpha.105",
+    "databases": [
+      "postgresql",
+      "mysql",
+      "sqlite"
+    ],
+    "plugin": {
+      "export": "seoPlugin",
+      "call": true
+    },
+    "plugins": {
+      "worksWith": {
+        "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.105"
+      }
+    },
+    "access": {
+      "outbound": [
+        "api.indexnow.org",
+        "oauth2.googleapis.com",
+        "www.googleapis.com",
+        "searchconsole.googleapis.com"
+      ],
+      "secrets": [
+        "indexNowKey",
+        "searchConsole.refreshToken",
+        "searchConsolePending.state",
+        "searchConsolePending.verifier"
+      ]
+    },
+    "tables": [
+      "not_found",
+      "addresses",
+      "notes",
+      "content_dates",
+      "code_addresses"
+    ],
+    "collections": [
+      "nx_seo_addresses",
+      "nx_seo_redirects",
+      "nx_seo_not_found",
+      "nx_seo_problems",
+      "nx_seo_code_pages",
+      "nx_seo_route_values"
+    ],
+    "singles": [
+      "seo-settings"
+    ],
+    "extends": [
+      {
+        "every": [
+          "collection",
+          "single"
+        ]
+      }
+    ],
+    "files": [
+      {
+        "from": "project-files/proxy.ts",
+        "to": "src/proxy.ts"
+      },
+      {
+        "edit": "wrap",
+        "to": "next.config.ts",
+        "wrapper": {
+          "import": "nextly/next",
+          "export": "withNextly"
+        }
+      }
+    ],
+    "conflictingFiles": [
+      {
+        "path": "src/middleware.ts",
+        "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+      },
+      {
+        "path": "middleware.ts",
+        "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+      }
+    ],
+    "steps": {
+      "install": true,
+      "uninstall": true
+    },
+    "admin": {
+      "pages": [
+        {
+          "path": "overview",
+          "place": "standalone"
+        },
+        {
+          "path": "pages",
+          "place": "standalone"
+        },
+        {
+          "path": "pages/import",
+          "place": "standalone"
+        },
+        {
+          "path": "pages/inspect",
+          "place": "standalone"
+        },
+        {
+          "path": "problems",
+          "place": "standalone"
+        },
+        {
+          "path": "redirects",
+          "place": "standalone"
+        },
+        {
+          "path": "settings",
+          "place": "standalone"
+        },
+        {
+          "path": "bulk",
+          "place": "standalone"
+        },
+        {
+          "path": "received",
+          "place": "standalone"
+        }
+      ],
+      "main": "overview",
+      "settings": "settings",
+      "setup": "overview",
+      "icon": "Globe",
+      "tint": "blue"
+    }
+  },
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
@@ -37,18 +169,18 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@nextlyhq/plugin-sdk": "workspace:*",
+    "@nextlyhq/plugin-sdk": "workspace:^",
     "zod": "^4.6.7"
   },
   "peerDependencies": {
-    "@nextlyhq/admin": "0.0.2-alpha.78",
+    "@nextlyhq/admin": "0.0.2-alpha.105",
     "@nextlyhq/ui": "workspace:^",
     "lucide-react": ">=0.400.0",
-    "next": "^16.4.1",
-    "nextly": "0.0.2-alpha.78",
+    "next": "^16.5.1",
+    "nextly": "0.0.2-alpha.105",
     "react": "^19.3.0",
     "react-hook-form": "^7.66.0",
-    "sharp": "^0.35.5"
+    "sharp": "^0.35.6"
   },
   "peerDependenciesMeta": {
     "@nextlyhq/admin": {
@@ -80,25 +212,25 @@
     "@nextlyhq/tsconfig": "workspace:*",
     "@nextlyhq/ui": "workspace:*",
     "@testing-library/jest-dom": "^6.9.1",
-    "@testing-library/react": "^16.3.0",
-    "@testing-library/user-event": "^14.6.1",
+    "@testing-library/react": "^16.3.3",
+    "@testing-library/user-event": "^14.6.15",
     "@types/node": "^22.20.5",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "jsdom": "^27.1.0",
     "lucide-react": "^0.544.0",
-    "next": "^16.4.2",
+    "next": "^16.5.1",
     "nextly": "workspace:*",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-hook-form": "^7.66.0",
-    "sharp": "^0.35.5",
+    "react-hook-form": "^7.93.0",
+    "sharp": "^0.35.6",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "keywords": [
     "nextly",

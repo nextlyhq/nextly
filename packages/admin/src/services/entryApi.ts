@@ -22,24 +22,17 @@
 import { fetcher } from "../lib/api/fetcher";
 import { protectedApi } from "../lib/api/protectedApi";
 import type { BulkResponse, ListResponse } from "../lib/api/response-types";
-import {
-  DOCUMENT_REVS_KEY,
-  everyLanguageBody,
-  type EveryLanguageVersion,
-} from "../lib/document-version";
+import { DOCUMENT_REVS_KEY } from "../lib/document-version";
 import type { HookWarning, MutationResult } from "../lib/mutation-warnings";
 import type { Entry, EntryValue, FieldDefinition } from "../types/collection";
 
-import type {
-  PublishAllLanguageOutcome,
-  PublishAllPreview,
-} from "./publishAllPreview";
 import {
   publishPartsBody,
   type PublishPartsChoice,
   type PublishPartsDirection,
   type PublishPartsResult,
 } from "./publishParts";
+import { readTranslationUnits, type TranslationUnit } from "./translationUnits";
 
 /** The canonical mutation envelope, exactly as the server sends it. */
 interface MutationResponse<T> {
@@ -85,6 +78,17 @@ export interface FindParams {
    * are translated + each one's draft/published status). Sent as `?translation-status=1`.
    */
   translationStatus?: boolean;
+  /**
+   * Request every language's stored value of each translatable field, under
+   * `_allLocales` as field name, then language (`?translations=all`). A read of
+   * one entry only.
+   */
+  everyLanguage?: boolean;
+  /**
+   * Request each row's review state under `_review` (`?reviewState=true`): each part where it
+   * stands in the collection's workflow, as the Review column and the bulk moves read it.
+   */
+  reviewState?: boolean;
   /**
    * Count the total no further than the server's cap (`?count=capped`), so a
    * very large list says "1000+" instead of counting every row.
@@ -393,6 +397,10 @@ export const buildFindQuery = (params: FindParams): string => {
   if (params.cappedCount) {
     query.set("count", "capped");
   }
+  // Opt into each row's review state, for a collection a workflow holds.
+  if (params.reviewState) {
+    query.set("reviewState", "true");
+  }
 
   return query.toString();
 };
@@ -567,7 +575,12 @@ export const entryApi = {
     id: string,
     options?: Pick<
       FindParams,
-      "depth" | "locale" | "fallbackLocale" | "draft" | "translationStatus"
+      | "depth"
+      | "locale"
+      | "fallbackLocale"
+      | "draft"
+      | "translationStatus"
+      | "everyLanguage"
     > & {
       /**
        * Also answer with the entry as stored, as a depth-0 read in the same
@@ -589,6 +602,7 @@ export const entryApi = {
     if (options?.draft !== undefined) query.set("draft", String(options.draft));
     // Opt into the per-locale translation-status overview map.
     if (options?.translationStatus) query.set("translation-status", "1");
+    if (options?.everyLanguage) query.set("translations", "all");
     if (options?.stored && collectionSlug !== "users") query.set("stored", "1");
     // Why: admin context is trusted (the route is gated by
     // requireCollectionAccess). Pass `status=all` so the server's default
@@ -900,53 +914,6 @@ export const entryApi = {
   },
 
   /**
-   * Publish every language of an entry at once.
-   * Hits `POST /api/collections/{slug}/entries/{id}/publish-all`.
-   */
-  publishAllLocales: async (
-    collectionSlug: string,
-    id: string,
-    /**
-     * The version of every language, as a read of every language gives it: a
-     * publish of every language is refused when any of them changed since.
-     * Or the overwrite choice, from a caller refused that read.
-     */
-    version?: EveryLanguageVersion
-  ): Promise<{
-    id: string;
-    status?: string;
-    languages?: PublishAllLanguageOutcome[];
-  }> => {
-    // The publish reports each language's outcome beside the entry, which
-    // the result message names language by language.
-    const result = await protectedApi.post<{
-      message: string;
-      item: {
-        id: string;
-        status?: string;
-        languages?: PublishAllLanguageOutcome[];
-      };
-    }>(
-      `/collections/${collectionSlug}/entries/${id}/publish-all`,
-      everyLanguageBody(version)
-    );
-    return result.item;
-  },
-
-  /**
-   * What publishing every language of an entry would do, language by
-   * language, without doing it: asked as the publish is, and writing nothing.
-   * Hits `GET /api/collections/{slug}/entries/{id}/publish-all`.
-   */
-  previewPublishAllLocales: async (
-    collectionSlug: string,
-    id: string
-  ): Promise<PublishAllPreview> =>
-    protectedApi.get<PublishAllPreview>(
-      `/collections/${collectionSlug}/entries/${id}/publish-all`
-    ),
-
-  /**
    * Publish or unpublish the parts of an entry a person chose: some of its languages, and
    * separately its shared fields. With `describe`, say what that would do and change nothing.
    * Hits `POST /api/collections/{slug}/entries/{id}/publish` (or `/unpublish`).
@@ -968,6 +935,22 @@ export const entryApi = {
     );
     return result.item;
   },
+
+  /**
+   * The entry's translatable texts in one language, as this reader may know them.
+   * Hits `GET /api/collections/{slug}/entries/{id}/translation-units`.
+   *
+   * @experimental
+   */
+  translationUnits: (
+    collectionSlug: string,
+    id: string,
+    locale: string
+  ): Promise<readonly TranslationUnit[]> =>
+    readTranslationUnits(
+      `/collections/${collectionSlug}/entries/${id}`,
+      locale
+    ),
 
   // ===========================================================================
   // Legacy Methods (for backwards compatibility with internal table components)

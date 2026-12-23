@@ -40,12 +40,14 @@ export type ActionPlacement = "primary" | "toolbar" | "menu";
  * Where the editor's own header draws an action: the public placements, and
  * `publish-menu`.
  *
- * `publish-menu` is the menu on the primary action's own arrow: the other
- * ways of putting this document live, such as at a time or with a release.
+ * `publish-menu` is the menu on the primary action's own arrow: the main
+ * button's companions, such as saving a draft, the other ways of putting this
+ * document live (at a time, with a release) and the steps that do not lead.
  * They sit beside the act they vary rather than in More, where nobody
- * deciding WHEN to publish would look. With no primary action drawn, they
- * join More's document rows instead, so a person who may not publish still
- * finds them and reads why they are held.
+ * deciding WHEN to publish would look, and the header draws no second button
+ * for them. With no primary action drawn, they join More's document rows
+ * instead, so a person who may not publish still finds them and reads why
+ * they are held.
  *
  * Kept off the published {@link ActionPlacement}, which a plugin's document
  * view reads through `useDocumentActions()` and may handle exhaustively. That
@@ -98,6 +100,34 @@ export interface DocumentAction {
 export interface EditorDocumentAction
   extends Omit<DocumentAction, "placement"> {
   placement: EditorActionPlacement;
+  /**
+   * What holds a held Publish, as "Ready to publish?" lists it when the held
+   * press is pressed. Set only where a workflow holds publishing; any other
+   * hold says its `disabledReason` alone.
+   */
+  hold?: PublishHold;
+  /**
+   * Whether it waits on a read of the review state it acts on: drawn busy,
+   * still focusable, and running nothing until the read lands.
+   */
+  busy?: boolean;
+}
+
+/** One thing that holds Publish, with who can move it on. */
+export interface PublishHold {
+  /** What holds it: "Not approved yet", or why the review is not known. */
+  title: string;
+  /** Where the part stands, where a stage holds it. */
+  stage?: {
+    label: string;
+    /** Who it waits for, as words; null where it waits for no one. */
+    waitingFor: string | null;
+    /** When it entered the stage and when it is due, as ISO strings; null where unknown. */
+    enteredAt: string | null;
+    dueAt: string | null;
+  };
+  /** Who can move it on, as a sentence; absent where the review names no one. */
+  unblock?: string;
 }
 
 /**
@@ -132,16 +162,76 @@ export interface DocumentActionState {
   isDirty: boolean;
   /** Whether the document can be duplicated — an edit-mode affordance. */
   canDuplicate: boolean;
+
   /**
    * Whether the server refuses every write to this document whoever asks: its
    * collection or Single was removed from code. Then only what reads is
    * offered, with no permission bringing a write back. Absent means false.
    */
   writesRefused?: boolean;
+  /**
+   * Where the part on screen stands in the workflow that holds publishing,
+   * while it stands in a stage. Absent where no workflow is attached, or the
+   * part has nothing waiting to go live: the actions are then exactly those
+   * of a document without one.
+   */
+  review?: ReviewActionState;
+  /**
+   * Whether a workflow holds this collection's publishing, known before the
+   * document exists. Absent means false.
+   */
+  workflowAttached?: boolean;
 }
 
-/** The reason every action is unavailable while a past version is on screen. */
-const HISTORY_REASON =
+/** What a workflow step does, which decides where it is drawn. */
+export type ReviewStepKind = "submit" | "approve" | "request-changes" | "move";
+
+/** A step leaving the part's stage, and whether this person may take it. */
+export interface ReviewStepState {
+  name: string;
+  label: string;
+  kind: ReviewStepKind;
+  /** Whether this person may take it, as the server judges it. */
+  held: boolean;
+  /** Whether it is the stage's primary step, which leads. */
+  primary: boolean;
+}
+
+/** The facts about the part's review the actions depend on. */
+export interface ReviewActionState {
+  /** The stage's label, as the reason a held Publish gives names it. */
+  stageLabel: string;
+  /** Whether the stage allows publishing. */
+  publishable: boolean;
+  /** The steps leaving the stage. */
+  steps: readonly ReviewStepState[];
+  /** Who the part waits for, as words; null where it waits for no one. */
+  waitingFor: string | null;
+  /** Why no step can be taken at this moment, such as unsaved edits. */
+  stepReason?: string;
+  /**
+   * Why Publish is held other than for approval: the review state is not
+   * known yet, or could not be read. Said in place of the stage it waits in.
+   */
+  publishReason?: string;
+  /** When the part entered its stage, and when it is due: ISO strings, null where none. */
+  enteredAt?: string | null;
+  dueAt?: string | null;
+  /** Who can move the part on, as a sentence; absent where no one is named. */
+  unblock?: string;
+  /**
+   * Whether the review state is being read again, after a save or a step:
+   * every step and Publish wait for it, busy, so none acts on parts the read
+   * is about to replace.
+   */
+  rereading?: boolean;
+}
+
+/**
+ * The reason every action is unavailable while a past version is on screen;
+ * the review's own actions outside the header say the same.
+ */
+export const HISTORY_REASON =
   "You are viewing a past version. Return to the current one to make changes.";
 
 /**
@@ -255,6 +345,26 @@ function primaryAction(
   // Nothing leads where every write is refused, not even a publish a
   // reader's own permission would offer.
   if (state.writesRefused === true) return undefined;
+  // Where a workflow holds publishing, its next step leads, or a Publish held
+  // with why, AHEAD of every rule below: a step stores nothing of the form,
+  // so it leads for a reviewer who may not edit the document too.
+  const blocked = state.readingHistory ? HISTORY_REASON : undefined;
+  const reviewLead = reviewPrimary(state);
+  if (reviewLead !== undefined) {
+    return withReason(
+      {
+        id: reviewLead.id,
+        label: reviewLead.label,
+        placement: "primary",
+        // What holds a held Publish, where the workflow is what holds it: a
+        // past version on screen holds it for its own reason alone.
+        ...(blocked === undefined && reviewLead.hold !== undefined
+          ? { hold: reviewLead.hold }
+          : {}),
+      },
+      blocked ?? reviewLead.reason
+    );
+  }
   // Every leading action but a publish stores the form, which a user who may
   // not change the document cannot do: a page they may only read leads with a
   // publish or with nothing.
@@ -264,7 +374,6 @@ function primaryAction(
     : readerPrimary(state);
   if (chosen === undefined) return undefined;
   const { id, label } = chosen;
-  const blocked = state.readingHistory ? HISTORY_REASON : undefined;
   return withReason(
     { id, label, placement: "primary" },
     /*
@@ -355,23 +464,26 @@ function permissionReason(verb: string): string {
  */
 const BUILT_IN_ACTIONS: readonly ActionRule[] = [
   /*
-   * Saving a published document is offered BESIDE publishing it, not folded
+   * Saving a published document is offered WITH publishing it, not folded
    * into it. They are different acts once drafts are enabled — one keeps the
    * work private, the other shows it to readers — and an author part-way
-   * through a rewrite needs the first without the second.
+   * through a rewrite needs the first without the second. It is a row of the
+   * main button's menu rather than a button beside it, so the header draws
+   * one main action.
    */
   {
     id: "save",
     applies: s => isPublishedEdit(s) && s.hasWorkingDraft && s.canPublish,
     label: s => (s.draftsEnabled ? "Save" : "Save changes"),
-    placement: "toolbar",
+    placement: "publish-menu",
     mutates: true,
     edits: true,
   },
   /*
    * A DRAFT — or a document being created where a lifecycle exists — keeps its
-   * save in the toolbar for the same reason from the other side: Publish leads,
-   * and an author not ready for readers still needs somewhere to put the work.
+   * save on the main button's menu for the same reason from the other side:
+   * Publish leads, and an author not ready for readers still needs somewhere to
+   * put the work.
    * Creating is included because a collection with a lifecycle has always
    * offered both from the start; dropping one would take away the ability to
    * begin a document without publishing it.
@@ -383,7 +495,7 @@ const BUILT_IN_ACTIONS: readonly ActionRule[] = [
       s.hasStatus &&
       (s.mode === "create" || s.status === "draft"),
     label: () => "Save draft",
-    placement: "toolbar",
+    placement: "publish-menu",
     mutates: true,
     edits: true,
   },
@@ -394,10 +506,26 @@ const BUILT_IN_ACTIONS: readonly ActionRule[] = [
     placement: "menu",
     group: "document",
     mutates: true,
-    edits: true,
+    // A copy is a create, which its own permission judges: someone who may
+    // create entries but not change this one may still copy it.
+    edits: false,
   },
   /*
-   * The one action that survives a historical view, and deliberately so.
+   * The document's id, copied whole, where the title's menu is open anyway:
+   * the panel's Details, which also offers it, sits at the panel's foot.
+   * Reading only, so it survives a historical view as the API response does.
+   */
+  {
+    id: "copy-id",
+    applies: state => state.mode === "edit",
+    label: () => "Copy ID",
+    placement: "menu",
+    group: "document",
+    mutates: false,
+    edits: false,
+  },
+  /*
+   * An action that survives a historical view, and deliberately so.
    *
    * Everything else here WRITES, and the document on screen is not the live one
    * — so a mutation would write the wrong thing. Reading what the API returns
@@ -482,8 +610,9 @@ const BUILT_IN_ACTIONS: readonly ActionRule[] = [
  * public sees, and it belongs with the other destructive verbs.
  */
 export function documentActions(
-  state: DocumentActionState
+  given: DocumentActionState
 ): EditorDocumentAction[] {
+  const state = createHeldByWorkflow(given);
   const blocked = state.readingHistory ? HISTORY_REASON : undefined;
   const built = BUILT_IN_ACTIONS.filter(
     rule =>
@@ -506,8 +635,276 @@ export function documentActions(
       (rule.mutates ? blocked : undefined) ?? rule.reason?.(state)
     )
   );
+  const reviewRows =
+    state.writesRefused === true ? [] : reviewActions(state, blocked);
   const primary = primaryAction(state);
-  return primary === undefined ? built : [primary, ...built];
+  const all =
+    primary === undefined
+      ? [...built, ...reviewRows]
+      : [primary, ...built, ...reviewRows];
+  return state.review?.rereading === true ? all.map(busyWhileRereading) : all;
+}
+
+/**
+ * An action as it stands while the review state is read again: each step, and
+ * Publish, busy until the read lands, so none acts on parts it is about to
+ * replace. Every other action (Save, the document's menu) is untouched.
+ */
+function busyWhileRereading(
+  action: EditorDocumentAction
+): EditorDocumentAction {
+  const waits =
+    action.id === "publish" || action.id.startsWith(REVIEW_STEP_ACTION_PREFIX);
+  return waits ? { ...action, busy: true } : action;
+}
+
+/**
+ * A document being created where a workflow holds publishing cannot go live
+ * as it is created: nothing of it has been approved, and the server refuses a
+ * create that names `published`. It is offered as to a person who may not
+ * publish — Save draft leads, and Publish is not offered — so the one action
+ * drawn as the thing to press is one that can succeed.
+ */
+function createHeldByWorkflow(state: DocumentActionState): DocumentActionState {
+  return state.mode === "create" && state.workflowAttached === true
+    ? { ...state, canPublish: false }
+    : state;
+}
+
+/**
+ * The id of "Publish without review…", which a page contributes where the
+ * person may publish past the workflow. Named here so the header can draw it
+ * last on the main button's menu, apart from the everyday rows: it skips the
+ * review, and asks why.
+ */
+export const PUBLISH_WITHOUT_REVIEW_ACTION_ID = "publish-without-review";
+
+/** The id a workflow step is offered under, apart from every built-in. */
+const REVIEW_STEP_ACTION_PREFIX = "review-step:";
+
+/** The action id of the workflow step `name`. */
+export function reviewStepActionId(name: string): string {
+  return `${REVIEW_STEP_ACTION_PREFIX}${name}`;
+}
+
+/**
+ * Whether an action id is a workflow step's, so a surface that draws its own
+ * Publish can put the step that leads in Publish's place.
+ */
+export function isReviewStepActionId(id: string): boolean {
+  return id.startsWith(REVIEW_STEP_ACTION_PREFIX);
+}
+
+/**
+ * Which kinds of step may lead, most specific first. Asking for changes is
+ * never the main action: it sends the work back, beside the approval.
+ */
+const LEADING_STEP_KINDS: readonly ReviewStepKind[] = [
+  "approve",
+  "submit",
+  "move",
+];
+
+/**
+ * The step a stage leads with: its primary step, as the review state marks
+ * it. Where none is marked, an approval, else a submission, else a move;
+ * asking for changes never leads.
+ */
+export function leadingReviewStep<
+  T extends { kind: ReviewStepKind; primary: boolean },
+>(steps: readonly T[]): T | undefined {
+  const primary = steps.find(step => step.primary);
+  if (primary !== undefined) return primary;
+  for (const kind of LEADING_STEP_KINDS) {
+    const step = steps.find(candidate => candidate.kind === kind);
+    if (step !== undefined) return step;
+  }
+  return undefined;
+}
+
+/** Whether the workflow holds this document's publishing at its stage. */
+function heldByReview(
+  state: DocumentActionState
+): state is DocumentActionState & { review: ReviewActionState } {
+  return (
+    state.review !== undefined &&
+    !state.review.publishable &&
+    state.hasStatus &&
+    state.mode === "edit"
+  );
+}
+
+/** The step this person leads with, while the workflow holds publishing. */
+function stepThatLeads(
+  state: DocumentActionState
+): ReviewStepState | undefined {
+  if (!heldByReview(state)) return undefined;
+  const step = leadingReviewStep(state.review.steps);
+  return step?.held === true ? step : undefined;
+}
+
+/** Whether there is anything to publish: a draft, or changes held for a live page. */
+function hasSomethingToPublish(state: DocumentActionState): boolean {
+  return state.status !== "published" || state.hasWorkingDraft;
+}
+
+/** Publish's own words for the state, as its primary rows say them. */
+function publishLabel(state: DocumentActionState): string {
+  return isPublishedEdit(state) && state.hasWorkingDraft
+    ? "Publish changes"
+    : "Publish";
+}
+
+/**
+ * Why a held Publish cannot run: the stage it waits in, and who it waits for
+ * where the review state names anyone; or, before the review state is known,
+ * why it is not.
+ */
+function needsApprovalReason(review: ReviewActionState): string {
+  if (review.publishReason !== undefined) return review.publishReason;
+  return review.waitingFor === null
+    ? `Needs approval: ${review.stageLabel}`
+    : `Needs approval: ${review.stageLabel}, waiting for ${review.waitingFor}`;
+}
+
+/**
+ * What holds Publish, from the same review state as its one-line reason, for
+ * "Ready to publish?": the review not known yet, said as that; a part in a
+ * stage an approval leaves from, not approved yet; any other stage, not
+ * submitted for review yet. Each with where the part stands and who can move
+ * it on, as the review state names them.
+ */
+function publishHoldOf(review: ReviewActionState): PublishHold {
+  if (review.publishReason !== undefined) {
+    return { title: review.publishReason };
+  }
+  const awaitsApproval = review.steps.some(step => step.kind === "approve");
+  return {
+    title: awaitsApproval ? "Not approved yet" : "Not submitted for review",
+    stage: {
+      label: review.stageLabel,
+      waitingFor: review.waitingFor,
+      enteredAt: review.enteredAt ?? null,
+      dueAt: review.dueAt ?? null,
+    },
+    ...(review.unblock === undefined ? {} : { unblock: review.unblock }),
+  };
+}
+
+/**
+ * What leads where a workflow holds publishing, or undefined to leave the
+ * choice to the rules every document follows:
+ *
+ * - a person holding the stage's leading step leads with it (Submit for
+ *   review, Approve);
+ * - otherwise a person who may publish sees Publish leading, drawn held with
+ *   the stage and who it waits for, so "not now" reads as a reason and not as
+ *   a missing control.
+ *
+ * In a stage that allows publishing the workflow says nothing, and Publish
+ * leads exactly as it does without one.
+ */
+function reviewPrimary(state: DocumentActionState):
+  | {
+      id: string;
+      label: string;
+      reason: string | undefined;
+      hold?: PublishHold;
+    }
+  | undefined {
+  const step = stepThatLeads(state);
+  if (step !== undefined) {
+    return {
+      id: reviewStepActionId(step.name),
+      label: step.label,
+      reason: state.review?.stepReason,
+    };
+  }
+  if (heldByReview(state) && state.canPublish && hasSomethingToPublish(state)) {
+    return {
+      id: "publish",
+      label: publishLabel(state),
+      reason: needsApprovalReason(state.review),
+      hold: publishHoldOf(state.review),
+    };
+  }
+  return undefined;
+}
+
+/**
+ * The workflow's rows beside the one that leads.
+ *
+ * - Where a step leads, the work still needs a Save, on the main button's
+ *   menu. Publish is not offered beside the step: a held Publish next to it
+ *   would be a second main-looking control the person cannot use, and
+ *   publishing past the review is its own row (publish without review).
+ * - Every other step the person holds is offered too. Asking for changes sits
+ *   beside the leading step while the stage holds publishing (Request changes
+ *   beside Approve), the one secondary control the header draws; any other
+ *   step is a row of the main button's menu; and once the stage allows
+ *   publishing, asking for changes is the rarer act, in More.
+ */
+function reviewActions(
+  state: DocumentActionState,
+  blocked: string | undefined
+): EditorDocumentAction[] {
+  const review = state.review;
+  if (review === undefined || !state.hasStatus || state.mode !== "edit") {
+    return [];
+  }
+  const leading = stepThatLeads(state);
+  const rows: EditorDocumentAction[] = [];
+  if (leading !== undefined && state.canEdit && !builtInSave(state)) {
+    rows.push(
+      withReason(
+        { id: "save", label: saveLabel(state), placement: "publish-menu" },
+        blocked
+      )
+    );
+  }
+  for (const step of review.steps) {
+    if (!step.held || step === leading) continue;
+    rows.push(
+      withReason(
+        {
+          id: reviewStepActionId(step.name),
+          label: step.label,
+          ...stepPlacement(step, review),
+        },
+        blocked ?? review.stepReason
+      )
+    );
+  }
+  return rows;
+}
+
+/**
+ * Where a step that does not lead is drawn: asking for changes beside the
+ * main button while the stage holds publishing, any other step on its menu,
+ * and every step in More once the stage allows publishing.
+ */
+function stepPlacement(
+  step: ReviewStepState,
+  review: ReviewActionState
+): Pick<EditorDocumentAction, "placement" | "group"> {
+  if (review.publishable) return { placement: "menu", group: "document" };
+  return step.kind === "request-changes"
+    ? { placement: "toolbar" }
+    : { placement: "publish-menu" };
+}
+
+/** Whether a built-in rule already offers Save beside the leading action. */
+function builtInSave(state: DocumentActionState): boolean {
+  return BUILT_IN_ACTIONS.some(
+    rule =>
+      rule.id === "save" && rule.placement !== "menu" && rule.applies(state)
+  );
+}
+
+/** Save's words where the work lands, as the rows above say them. */
+function saveLabel(state: DocumentActionState): string {
+  if (!isPublishedEdit(state)) return "Save draft";
+  return state.draftsEnabled ? "Save" : "Save changes";
 }
 
 /**

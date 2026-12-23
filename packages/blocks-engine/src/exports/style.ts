@@ -62,6 +62,10 @@ export {
   // builder's shadow fields read a shadow the same way, so the fields and
   // the check agree on what a part is.
   shadowLayerParts,
+  // A layer colour at an opacity, read and written one way for the fields,
+  // the export and the check alike.
+  shadowColourOpacity,
+  writeShadowColourOpacity,
   // The other direction, public for the same reason. A caller that decoded a
   // name to compare it has to escape it again before writing it back, or a name
   // holding a space or a quote is emitted as tokens the parser reads apart.
@@ -87,6 +91,7 @@ export {
   collectStyleTokens,
   documentTokenUsage,
   forEachStyleValues,
+  nodeWordVariables,
   onlySiteProperties,
   onlyVariableIdentities,
   styleEnvelopeProperties,
@@ -94,10 +99,13 @@ export {
   styleSitePropertiesIn,
   styleVariablesIn,
   type TokenUsage,
+  variantWordVariables,
 } from "../style/document-token-usage";
 export type {
   CssValueRejection,
   MayFetchUrl,
+  // What `shadowColourOpacity` returns, named so a caller can hold it.
+  ShadowColourOpacity,
   ShadowPart,
   ShadowPartKind,
 } from "../style/css-value";
@@ -214,9 +222,18 @@ export type { ModeFile, ModesRead } from "../style/dtcg-modes";
 // Whether two tokens say the same thing: one answer for a stored override and
 // for an editor's Reset.
 export { sameJsonValue, sameSiteToken } from "../style/same-token";
+// What a value is for: one check for every reader of stored or imported values.
+export { isTokenPurpose } from "../style/token-purpose";
+export type { TokenPurpose } from "../style/token-purpose";
 // A colour written as a value rather than through a variable, which the
 // inspector marks as not adapted to dark mode.
 export { isRawColour } from "../style/raw-colour";
+// The code name a name as written makes: the one rule for the Design
+// panel's new variable and an imported name with spaces. @experimental
+export { codeNameOf } from "../style/colour-text";
+// One pasted line read as a colour, the reader an imported string goes
+// through too, so Paste colors and import accept the same. @experimental
+export { readColourLine, type ColourLine } from "../style/colour-text";
 // Interop and judgement, both pure: the format other design-token tools read,
 // and the contrast a person needs while a colour picker is open.
 export {
@@ -252,11 +269,8 @@ export type { ContrastLevel, ContrastResult, Rgb } from "../style/contrast";
 // The one CSS-colour policy. Both surfaces that put a stored colour on a page
 // read it from here: the React renderer, which may not import the CMS, and the
 // CMS's own serializer, which lives where the renderer cannot reach.
-export {
-  cssColor,
-  hasCssInjection,
-  normalizeCssValue,
-} from "../style/css-color";
+export { cssColor } from "../style/css-color";
+export { hasCssInjection, normalizeCssValue } from "../style/css-injection";
 // One reading of a rich-text inline style. The CMS serializer, the React
 // renderer and the versions differ all ask this module rather than each other.
 export {
@@ -266,6 +280,21 @@ export {
   readInlineStyle,
   sanitizeInlineStyle,
 } from "../style/inline-style";
+export type { InlineStyleOptions } from "../style/inline-style";
+// Colours on a run of words: the form rich text stores the site's in, what a
+// style says in colours alone, and the form an editor draws. @experimental
+export {
+  type ColoursOnly,
+  siteColourId,
+  siteColourReference,
+  siteColoursOnly,
+  wordColoursOnly,
+} from "../style/site-colour";
+export {
+  drawSiteColours,
+  siteColourVar,
+  storeSiteColours,
+} from "../style/site-colour-css";
 export type {
   CompiledPageCss,
   // A host's checker for author-written CSS, which the compile asks before it
@@ -338,9 +367,24 @@ export {
   paintsBackgroundImage,
 } from "../style/declarations";
 export type { CompiledDeclarations, Declaration } from "../style/declarations";
-// What a colour order the site can store is: the stored site style and a
-// design token file's reader ask the same rule.
-export { isColourOrder } from "../style/colour-order";
+// Pointing an imported file's `$token` and `var()` references at the site
+// importing it: the one remap a design token file and a transfer file share.
+export {
+  cssTextProperties,
+  remapTokenReferences,
+  remapWordColours,
+} from "../style/token-remap";
+export type { TokenRemap } from "../style/token-remap";
+
+// What an order the site can store is: the stored site style and a design
+// token file's reader ask the same rule; and how a list reads it and how a
+// move writes it, which the Design panel and every picker share.
+export {
+  inStoredOrder,
+  isColourOrder,
+  orderWithMove,
+} from "../style/colour-order";
+export type { OrderMove } from "../style/colour-order";
 /**
  * A background overlay's two custom properties, for an editor drawing their
  * controls.
@@ -443,6 +487,20 @@ export {
   TEXT_STYLE_PROPERTIES,
   textStylesOf,
 } from "../style/named-class";
+// A block style's icon: what a block draws beside its text when the style
+// it wears carries one, and the one rule its own icon goes over it by.
+// `@experimental` until button styles with an icon settle.
+export type { IconPlace, IconWearer, StyleIcon } from "../style/style-icon";
+export {
+  classIconOf,
+  drawnIcon,
+  ICON_PLACES,
+  MAX_ICON_ID_LENGTH,
+  NO_ICON,
+  styleIconIssue,
+  styleIconsKey,
+  styleIconsOf,
+} from "../style/style-icon";
 /**
  * @experimental A block type's looks (its named variants: a button's Outline), as the shared
  * styles a site receives, bound to the block type and written before every other shared style.
@@ -473,6 +531,8 @@ export type { StyleQuery, StyleSubject } from "../style/style-origin";
 // The stylesheet every page of a site shares, compiled once and addressed by its content.
 export type { SiteSheetArtifact, SiteSheetInput } from "../style/site-sheet";
 export { compileSiteSheet, compileSiteTokenSheet } from "../style/site-sheet";
+// How the compiler reads a stored row: the renderer asks the same question.
+export { directionRunsAsColumn, displayLinesUp } from "../style/contain-inset";
 // `outranksEntry` is published beside `styleOrigin` because that function
 // cannot answer every form of the question it answers: it is asked once per
 // STATE, so comparing two states' winners falls to the caller. Published, that
@@ -491,7 +551,25 @@ export { BREAKPOINT_AXES } from "../style/breakpoint-axes";
  * two would agree about what a breakpoint IS and disagree about which rows an
  * author defined and in what order they apply.
  */
-export { authoredBreakpoints, inCascadeOrder } from "../style/breakpoint-set";
+export {
+  authoredBreakpoints,
+  breakpointsOrBuiltIn,
+  BUILT_IN_BREAKPOINTS,
+  inCascadeOrder,
+} from "../style/breakpoint-set";
+
+/**
+ * The width a device is previewed at, a typical screen of its kind inside
+ * the widths it styles. Public because the editor's canvas and the admin's
+ * page preview (on the server) both offer a site's devices at a width, and
+ * must give one device the same one.
+ */
+export {
+  deviceKind,
+  type DeviceKind,
+  TYPICAL_PREVIEW_WIDTHS,
+  typicalPreviewWidth,
+} from "../style/device-preview-width";
 
 /**
  * The value a size made with Fluid… takes, for a site's fluid range. Public
@@ -523,15 +601,21 @@ export {
  * links, buttons and captions, set once for every page of a site. Public
  * because the block library compiles it, the plugin stores and judges it, and
  * the editor draws its rows, and each must read one map the same way.
+ * A list's markers and a quotation's line are public for the same reason:
+ * the List and Quote blocks draw with the very defaults every list and quote
+ * on a page takes.
  */
 export {
   DEFAULT_SITE_TEXT,
+  listMarkerStyles,
+  quoteLineStyles,
   resolveSiteText,
   SITE_TEXT_LABELS,
   SITE_TEXT_ROLES,
   SITE_TEXT_ROOT,
   SITE_TEXT_UNDERLINES,
   siteTextElementBases,
+  siteTextElementTiers,
   siteTextIssues,
   siteTextRoleOf,
   siteTextStyles,

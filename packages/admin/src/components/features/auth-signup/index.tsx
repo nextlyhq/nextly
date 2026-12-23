@@ -50,7 +50,9 @@ function RegistrationClosed(): JSX.Element {
     >
       <Link
         href={ROUTES.LOGIN}
-        className="inline-flex items-center text-primary cursor-pointer font-medium transition-colors"
+        // In the text colour, underlined: a brand's primary is a fill and
+        // can fall under AA as small text.
+        className="inline-flex items-center text-foreground underline underline-offset-2 cursor-pointer font-medium transition-colors"
       >
         <ArrowLeft className="h-4 w-4" />
         Back to Sign In
@@ -124,7 +126,7 @@ function SignupForm(): JSX.Element {
             size="md"
             type="submit"
             disabled={isLoading}
-            className="w-full h-11 rounded-md shadow-none bg-primary text-primary-foreground hover:bg-primary/90 active:scale-[0.98] transition-all duration-100"
+            className="w-full h-11 rounded-md shadow-none active:scale-[0.98] transition-all duration-100"
           >
             {isLoading ? (
               <Loader2 className="h-4 w-4 animate-spin mr-2" />
@@ -143,7 +145,9 @@ function SignupForm(): JSX.Element {
           Already have an account?{" "}
           <Link
             href={ROUTES.LOGIN}
-            className="text-primary cursor-pointer font-medium transition-colors"
+            // In the text colour, underlined: a brand's primary is a fill and
+            // can fall under AA as small text.
+            className="text-foreground underline underline-offset-2 cursor-pointer font-medium transition-colors"
           >
             Sign in
           </Link>

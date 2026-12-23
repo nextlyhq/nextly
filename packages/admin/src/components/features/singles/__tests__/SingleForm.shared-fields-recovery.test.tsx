@@ -28,13 +28,14 @@ import {
   screen,
   waitFor,
 } from "@admin/__tests__/utils";
+import type { LanguagesHold } from "@admin/components/features/languages-menu/document-languages";
 import type { RefusedForm } from "@admin/hooks/useSharedFieldsRecovery";
 import {
   clearRegistry,
   registerComponent,
 } from "@admin/lib/plugins/component-registry";
 
-const { useDocumentLock, autosaveOffer, savedCount, publishAllHeld } =
+const { useDocumentLock, autosaveOffer, savedCount, holds, siteLocales } =
   vi.hoisted(() => ({
     useDocumentLock: vi.fn(),
     // A recovery point the editor offers back, when a test sets one.
@@ -43,29 +44,33 @@ const { useDocumentLock, autosaveOffer, savedCount, publishAllHeld } =
     },
     // How many saves the editor last reported, which its preview follows.
     savedCount: { current: 0 },
-    // Whether each language panel drawn was told to hold publishing every
-    // language, in the order they were drawn.
-    publishAllHeld: { current: [] as boolean[] },
+    // What the Languages menu drawn was told holds the language on screen, in
+    // the order it was drawn.
+    holds: { current: [] as LanguagesHold[] },
+    // The site's languages; none unless a case configures them.
+    siteLocales: { list: [] as { code: string; label: string }[] },
   }));
 
 vi.mock("@admin/hooks/queries/useDocumentLock", () => ({ useDocumentLock }));
-// The language panels, inline and in the rail, as what the Single hands them.
+// The Languages menu, as what the Single hands it.
 vi.mock(
-  "@admin/components/features/entries/LanguagePanel",
-  async importOriginal => ({
-    ...(await importOriginal<
-      typeof import("@admin/components/features/entries/LanguagePanel")
-    >()),
-    DocumentLanguagePanel: ({
-      publishAllDisabled,
-    }: {
-      publishAllDisabled?: boolean;
-    }) => {
-      publishAllHeld.current.push(publishAllDisabled === true);
+  "@admin/components/features/languages-menu/DocumentLanguagesButton",
+  () => ({
+    DocumentLanguagesButton: ({ hold }: { hold: LanguagesHold }) => {
+      holds.current.push(hold);
       return null;
     },
   })
 );
+vi.mock("@admin/hooks/useLocalization", () => ({
+  useLocalization: () => ({
+    enabled: false,
+    locales: siteLocales.list,
+    defaultLocale: "",
+    fallback: true,
+    getLocale: () => undefined,
+  }),
+}));
 vi.mock("@admin/hooks/useAutosaveRecovery", () => ({
   // As the hook does: an offer is withdrawn once a save lands, which the
   // editor reports through `savedCount` (see the hook's own tests).
@@ -172,6 +177,13 @@ function refusedOnce() {
     .mockResolvedValue(undefined);
 }
 
+const NOTHING_HELD: LanguagesHold = {
+  viewingPastVersion: false,
+  recovering: false,
+  changeAwaiting: false,
+  documentHeld: false,
+};
+
 /** The form the page was handed with the refused save. */
 function refusedFormOf(
   onSubmit: ReturnType<typeof refusedOnce>
@@ -183,7 +195,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   autosaveOffer.current = null;
   savedCount.current = 0;
-  publishAllHeld.current = [];
+  holds.current = [];
+  siteLocales.list = [];
   heldWork.current = false;
   registerComponent(VIEW, EditorView);
   useDocumentLock.mockReturnValue({
@@ -444,7 +457,7 @@ describe("a Single's form, for a publish refused over shared values", () => {
       fireEvent.submit(container.querySelector("form") as HTMLFormElement);
       await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
       expect(hero).not.toHaveAttribute("readonly");
-      expect(writeControls().some(control => !control.disabled)).toBe(true);
+      expect(writeControls().some(control => !isHeld(control))).toBe(true);
 
       // Made before the recovery starts, which runs its work a task later.
       const finish = {} as Finish;
@@ -477,7 +490,7 @@ describe("a Single's form, for a publish refused over shared values", () => {
       expect(hero.closest("form")).toHaveAttribute("aria-busy", "true");
       // And so is every write the document offers.
       for (const control of writeControls()) {
-        expect(control, control.textContent ?? "").toBeDisabled();
+        expect(isHeld(control), control.textContent ?? "").toBe(true);
       }
 
       await act(async () => {
@@ -582,10 +595,18 @@ describe("a Single's form, for a publish refused over shared values", () => {
     expect(savedCount.current).toBe(2);
   });
 
-  it("holds publishing every language while the recovery runs, as it holds the Single's other writes", async () => {
+  it("holds the move to another language while the recovery runs", async () => {
+    siteLocales.list = [
+      { code: "en", label: "English" },
+      { code: "de", label: "German" },
+    ];
     const onSubmit = refusedOnce();
     render(
-      <SingleForm schema={schema} document={first} onSubmit={onSubmit} />,
+      <SingleForm
+        schema={{ ...schema, localized: true }}
+        document={first}
+        onSubmit={onSubmit}
+      />,
       { wrapper: Providers }
     );
     // An edit, so the Single has a Save to offer.
@@ -594,9 +615,9 @@ describe("a Single's form, for a publish refused over shared values", () => {
     });
     fireEvent.submit(document.querySelector("form") as HTMLFormElement);
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
-    // The author's own Single: publishing every language is offered.
-    expect(publishAllHeld.current.length).toBeGreaterThan(0);
-    expect(publishAllHeld.current).not.toContain(true);
+    // The author's own Single: nothing holds it.
+    expect(holds.current.length).toBeGreaterThan(0);
+    expect(holds.current.at(-1)).toEqual(NOTHING_HELD);
 
     let finishTake: () => void = () => {};
     const take = vi.fn(
@@ -605,7 +626,7 @@ describe("a Single's form, for a publish refused over shared values", () => {
           finishTake = resolve;
         })
     );
-    publishAllHeld.current = [];
+    holds.current = [];
     let running: Promise<unknown> | undefined;
     act(() => {
       running = refusedFormOf(onSubmit)?.recover(take);
@@ -614,16 +635,16 @@ describe("a Single's form, for a publish refused over shared values", () => {
       await waitFor(() => expect(take).toHaveBeenCalled());
     });
 
-    // Every panel drawn from the action on holds it.
-    expect(publishAllHeld.current.length).toBeGreaterThan(0);
-    expect(publishAllHeld.current).not.toContain(false);
+    // Every menu drawn from the action on is held.
+    expect(holds.current.length).toBeGreaterThan(0);
+    expect(holds.current.every(hold => hold.recovering)).toBe(true);
 
     await act(async () => {
       finishTake();
       await running;
     });
     // Let go with the rest of the Single.
-    expect(publishAllHeld.current.at(-1)).toBe(false);
+    expect(holds.current.at(-1)).toEqual(NOTHING_HELD);
   });
 
   it("takes nothing where every Save of the Single would publish it", async () => {
@@ -658,9 +679,21 @@ describe("a Single's form, for a publish refused over shared values", () => {
 
 /** The document's Save and Publish controls, wherever they are drawn. */
 function writeControls(): HTMLButtonElement[] {
-  return screen.getAllByRole("button", {
-    name: /save|publish/i,
-  }) as HTMLButtonElement[];
+  // The document's own actions (`data-action`), not the arrow that opens the
+  // main button's menu, which writes nothing itself.
+  return (
+    screen.getAllByRole("button", {
+      name: /save|publish/i,
+    }) as HTMLButtonElement[]
+  ).filter(control => control.hasAttribute("data-action"));
+}
+
+/**
+ * Whether a write control is held: disabled, or held by the model and
+ * explaining why (`data-held`), which runs nothing when pressed.
+ */
+function isHeld(control: HTMLButtonElement): boolean {
+  return control.disabled || control.hasAttribute("data-held");
 }
 
 interface Finish {

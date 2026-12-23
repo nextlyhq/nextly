@@ -1,0 +1,24 @@
+---
+title: AI_PROVIDER_QUOTA_USED_UP
+description: "A key test found an AI provider saying the account behind its key has no credit left, so the check wasn't answered."
+---
+
+## Cause
+
+A key test found an AI provider saying the account behind its key has no credit left, so the check wasn't answered.
+
+The provider answered that the account behind the key has used its credit or quota, as OpenAI's `insufficient_quota` says. Unlike a rate limit, waiting doesn't free it.
+
+## Fix
+
+- Check the account's billing with the provider, and add credit or raise its limit.
+- Run `nextly ai test` again.
+
+## Example
+
+```text
+✗ The provider says the account has no credit left. Check its billing.
+  Why:  The provider answered that the account has used its credit or quota (OpenAI's `insufficient_quota`, for example). Unlike a rate limit, waiting doesn't free it: the account needs paying for or its limit raising.
+  Next: Check the account's billing with the provider, then test again with `nextly ai test`.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-provider-quota-used-up  (AI_PROVIDER_QUOTA_USED_UP)
+```

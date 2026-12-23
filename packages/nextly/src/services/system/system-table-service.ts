@@ -38,12 +38,25 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
+import { readMigrationState } from "../../domains/field-groups/migration/state";
 import { MIGRATION_TARGET } from "../../domains/field-groups/migration/target";
+import {
+  storageNamesFor,
+  type FieldGroupNaming,
+} from "../../domains/field-groups/services/field-group-storage-names";
 import {
   forgetFieldGroupStorageNames,
   resolveFieldGroupRegistryName,
   resolveFieldGroupRegistryTable,
 } from "../../domains/field-groups/storage/resolve-storage-names";
+import { MetaService } from "../../domains/meta/services/meta-service";
+import { readIdentifierCaseRules } from "../../domains/schema/utils/read-identifier-case";
+import {
+  indexCatalog,
+  resolveCatalogName,
+} from "../../domains/schema/utils/resolve-catalog-name";
+import { NextlyError } from "../../errors/nextly-error";
+import { redactCredentialsInText } from "../../observability/mask-emails";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
 import { BaseService } from "../base-service";
 import type { Logger } from "../shared";
@@ -421,7 +434,16 @@ export class SystemTableService extends BaseService {
    * }
    * ```
    */
-  async ensureSystemTables(): Promise<SystemTableInitResult> {
+  async ensureSystemTables(
+    options: {
+      /**
+       * The names the field-group registry is created under where the database has none: given by
+       * a setup of a new site. Otherwise the ones the storage migration's marker records, so a
+       * registry dropped from a site on the current names is not put back under the legacy one.
+       */
+      fieldGroupNaming?: FieldGroupNaming;
+    } = {}
+  ): Promise<SystemTableInitResult> {
     const created: string[] = [];
     const existing: string[] = [];
 
@@ -456,9 +478,12 @@ export class SystemTableService extends BaseService {
         existing.push(registryTable);
         this.logger.info(`System table '${registryTable}' already exists`);
       } else {
-        await this.createDynamicComponentsTable();
-        created.push(registryTable);
-        this.logger.info(`Created system table '${registryTable}'`);
+        const { registryTable: name } = storageNamesFor(
+          options.fieldGroupNaming ?? (await this.recordedFieldGroupNaming())
+        );
+        await this.createDynamicComponentsTable(name);
+        created.push(name);
+        this.logger.info(`Created system table '${name}'`);
       }
 
       // `nextly_migrations` is not created. It is where an earlier release kept
@@ -469,8 +494,13 @@ export class SystemTableService extends BaseService {
 
       return { created, existing, success: true };
     } catch (error) {
+      // A NextlyError's message is its generic public text; its log message says what failed.
       const errorMessage =
-        error instanceof Error ? error.message : String(error);
+        error instanceof NextlyError && error.logMessage !== undefined
+          ? error.logMessage
+          : error instanceof Error
+            ? error.message
+            : String(error);
       this.logger.error("Failed to ensure system tables", {
         error: errorMessage,
       });
@@ -627,9 +657,65 @@ export class SystemTableService extends BaseService {
     await this.executeSQL(sql.createDynamicCollections);
   }
 
-  private async createDynamicComponentsTable(): Promise<void> {
+  private async createDynamicComponentsTable(
+    registryTable: string
+  ): Promise<void> {
     const sql = this.getSQLTemplates();
-    await this.executeSQL(sql.createDynamicComponents);
+    // The table alone is named: its indexes keep one spelling under either name, as the table
+    // builder names them (`buildDynamicFieldGroups`).
+    const legacy = STORAGE_FORMAT.registryTable;
+    await this.executeSQL(
+      sql.createDynamicComponents
+        .replaceAll(`"${legacy}"`, `"${registryTable}"`)
+        .replaceAll(`\`${legacy}\``, `\`${registryTable}\``)
+    );
+  }
+
+  /**
+   * The names this database's field groups are on as the storage migration's marker records them,
+   * legacy where it records nothing.
+   *
+   * 🔴 Refused where the marker cannot be read, whether the read fails or the marker is corrupt:
+   * it may record the current names, and a legacy registry created beside such a marker is
+   * storage every later check refuses. The repair fails instead, and is tried again once the
+   * marker reads.
+   */
+  private async recordedFieldGroupNaming(): Promise<FieldGroupNaming> {
+    let state: Awaited<ReturnType<typeof readMigrationState>>;
+    try {
+      // A database with no meta table has never recorded a marker: it is on the legacy names, as
+      // one whose table holds no marker row is. Asked first, since reading the table would fail,
+      // and matched as the server matches names: SQLite reads `NEXTLY_META` as the same table.
+      const rules = await readIdentifierCaseRules(this.adapter);
+      const catalog = indexCatalog(
+        await this.adapter.listTables(),
+        rules.tables
+      );
+      if (resolveCatalogName(catalog, "nextly_meta") === undefined) {
+        return "legacy";
+      }
+      state = await readMigrationState(
+        new MetaService(this.adapter, this.logger)
+      );
+    } catch (error) {
+      // The read's own reason goes into the text, since the text is all the caller reports: a
+      // dropped connection and a corrupt marker need different repairs. Credentials a driver
+      // message may quote are taken out.
+      const why =
+        error instanceof NextlyError && error.logMessage !== undefined
+          ? error.logMessage
+          : error instanceof Error
+            ? error.message
+            : String(error);
+      throw NextlyError.serviceUnavailable({
+        logMessage: `cannot put the field-group registry back: the storage migration's marker, which says which names it goes under, cannot be read (${redactCredentialsInText(why)})`,
+        logContext: { reason: "field-group-registry-repair-marker-unreadable" },
+        cause: error instanceof Error ? error : undefined,
+      });
+    }
+    return state.status === "settled" && state.generation !== "legacy"
+      ? "current"
+      : "legacy";
   }
 
   private async executeSQL(sql: string): Promise<void> {

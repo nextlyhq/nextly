@@ -26,7 +26,9 @@ import {
   SYSTEM_COLUMNS,
   type SystemColumnEntity,
 } from "../../../lib/system-columns";
+import { isDecimalText, sameDecimal } from "../../../shared/lib/decimal-text";
 import { normalizeStoredValue } from "../../../shared/lib/normalize-stored-value";
+import { isDecimalOfRow } from "../../field-groups/decimals-by-value";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
 import { documentSystemKeys } from "../snapshot-system-keys";
@@ -96,6 +98,14 @@ export interface ComputeDiffOptions {
    * kind's columns is a removed field. Defaults to `collection`.
    */
   entity?: SystemColumnEntity;
+  /**
+   * Compare only what the content type declares now, beside the framework's
+   * columns: a top-level key no declared field consumes is left out rather
+   * than reported as a removed field. A comparison of a subset of the fields
+   * (the shared part's) uses it, since a removed field may have been one the
+   * subset excludes.
+   */
+  declaredOnly?: boolean;
 }
 
 // The only framework key on a NESTED ROW (a component instance or repeater
@@ -153,6 +163,8 @@ interface WalkContext {
   withheld: { from: WithheldSide; to: WithheldSide };
   /** Whether component read rules were applied before the walk. */
   componentRulesApplied: boolean;
+  /** Whether a top-level key no declared field consumes is left out. */
+  declaredOnly?: boolean;
   /** A component-instance or repeater ROW object (its `id` is framework). */
   inRow: boolean;
   /**
@@ -523,6 +535,34 @@ function valueNode(
     after: maskSecret(after),
     ...(display ? { display } : {}),
   };
+}
+
+/**
+ * An exact decimal, compared by its digits: the same number written two ways
+ * has not changed, and two that differ past what a JavaScript number holds
+ * have. Such a number is shown as it is stored, or both would look the same.
+ */
+function decimalNode(
+  meta: NodeMeta,
+  field: FieldConfig,
+  rawBefore: unknown,
+  rawAfter: unknown,
+  before: unknown,
+  after: unknown
+): FieldDiff {
+  const shown = (raw: unknown, read: unknown) =>
+    isDecimalText(raw) && !sameDecimal(raw, read) ? raw : read;
+  return valueNode(
+    meta,
+    shown(rawBefore, before),
+    shown(rawAfter, after),
+    pickFieldDisplay(field),
+    statusFromPresence(
+      before,
+      after,
+      !sameDecimal(rawBefore, rawAfter) && !dequal(rawBefore, rawAfter)
+    )
+  );
 }
 
 /**
@@ -967,6 +1007,9 @@ function diffField(
   if (isSourceField(field)) {
     return sourceFieldNode(meta, field, rawBefore, rawAfter, before, after);
   }
+  if (isDecimalOfRow(field)) {
+    return decimalNode(meta, field, rawBefore, rawAfter, before, after);
+  }
   return valueNode(meta, before, after, pickFieldDisplay(field));
 }
 
@@ -1056,6 +1099,9 @@ function undeclaredNodes(
   for (const key of keys) {
     if (consumed.has(key) || ignored.has(key) || key.startsWith("_")) continue;
     const isSystem = ctx.top && ctx.systemColumns.has(key);
+    // A removed field at the top is left out of a comparison of declared
+    // fields only.
+    if (!isSystem && ctx.top && ctx.declaredOnly === true) continue;
     const node = unknownNode(
       key,
       beforeObj[key],
@@ -1158,6 +1204,7 @@ export function computeVersionDiff(
       to: { paths: withheldIn(opts, opts.withheldTo), at: [] },
     },
     componentRulesApplied: opts.componentRulesApplied === true,
+    declaredOnly: opts.declaredOnly === true,
   });
   const hasChanges = nodes.some(n => n.status !== "unchanged");
   // Read before pruning: a field withheld inside a group, a repeater row or a

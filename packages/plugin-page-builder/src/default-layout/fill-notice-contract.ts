@@ -22,8 +22,6 @@ export interface FillNotice {
 export interface FillNoticesResult {
   /** The fills told now; each is answered once, to its publisher only. */
   readonly fills: readonly FillNotice[];
-  /** Where "Change in Header & footer" opens: the admin's list of sets. */
-  readonly setsAddress: string;
 }
 
 /** The notice's headline. */
@@ -36,5 +34,8 @@ export function fillDetail(notice: FillNotice): string {
   return `Pages that chose a different ${notice.area} keep theirs.`;
 }
 
-/** The notice's link. */
-export const CHANGE_IN_HEADER_FOOTER = "Change in Header & footer";
+/**
+ * The notice's link, to the site's Settings, where the default header and
+ * footer are chosen.
+ */
+export const CHANGE_IN_SETTINGS = "Change in Settings";

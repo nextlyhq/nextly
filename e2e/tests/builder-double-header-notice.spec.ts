@@ -1,12 +1,12 @@
 /**
  * The notice that visitors may see two headers: the site's canvas route
- * draws a header of its own around the page, and the page's header & footer
- * set draws one too.
+ * draws a header of its own around the page, and the page's header draws
+ * one too.
  *
- * Seeded through the admin API: a published header component, a published
- * header & footer set made the site's default, and two pages naming nothing,
- * so both are drawn inside that set. The site's previous default is put back
- * afterwards. The playground's canvas route draws no header of its own, so
+ * Seeded through the admin API: a published header component made the
+ * site's default header, with no footer, and two pages naming nothing, so
+ * both are drawn with that header. The site's previous default header and
+ * footer are put back afterwards. The playground's canvas route draws no header of its own, so
  * one is added inside the frame, as a site's layout drawing part of itself
  * late would.
  *
@@ -20,14 +20,21 @@ import { canvasRoot } from "./canvas/editor-driver";
 import { gotoAdmin } from "./support/admin";
 import { canvasFrame } from "./support/canvas-frame";
 import { LOCK } from "./support/locks";
+import {
+  component,
+  NONE,
+  partComponent,
+  readSiteParts,
+  setSiteParts,
+  type SiteParts,
+} from "./support/site-parts";
 import { test } from "./support/test";
 
 test.describe.configure({ mode: "serial", lock: [LOCK.siteDefaultLayout] });
 
 const API = "/admin/api";
-const PLUGIN = `${API}/plugins/@nextlyhq/plugin-page-builder`;
 const STAMP = `${Date.now().toString(36)}${Math.round(Math.random() * 1e4)}`;
-const SET_HEADER = `Set header ${STAMP}`;
+const DEFAULT_HEADER = `Default header ${STAMP}`;
 /** The playground's canvas route, its `canvasPath`. */
 const CANVAS_ROUTE = "/page-builder-canvas";
 const WORDS =
@@ -38,7 +45,7 @@ const DOCS =
 interface Seeded {
   first: string;
   second: string;
-  previousDefault: string | null;
+  previousDefault: SiteParts;
 }
 
 let seeded: Seeded | undefined;
@@ -80,79 +87,43 @@ async function pageEntry(api: APIRequestContext, name: string) {
   );
 }
 
-/** Make a header & footer set the site's default, through the one route that may. */
-async function makeDefault(page: Page, id: string): Promise<void> {
-  const csrf = (await (await page.request.get(`${API}/auth/csrf`)).json()) as {
-    token: string;
-  };
-  const made = await page.request.post(`${PLUGIN}/layouts/${id}/make-default`, {
-    headers: { "x-csrf-token": csrf.token, origin: new URL(page.url()).origin },
-    data: {},
-  });
-  expect(made.ok(), `make-default: ${made.status()} ${await made.text()}`).toBe(
-    true
-  );
-}
-
 async function seed(page: Page): Promise<Seeded> {
   if (seeded !== undefined) return seeded;
   await gotoAdmin(page, "/");
   const api = page.request;
-  const choices = (await (
-    await api.get(`${PLUGIN}/layouts/choices`)
-  ).json()) as { meta: { defaultLayout: string | null } };
-  const header = await idOf(
-    await api.post(`${API}/collections/components/entries`, {
-      data: {
-        title: "set-header",
-        slug: `set-header-${STAMP}`,
-        content: {
-          formatVersion: 1,
-          kind: "component",
-          nodes: [heading("h", SET_HEADER)],
-        },
-        status: "published",
-      },
-    }),
-    "creating the header component"
-  );
-  const set = await idOf(
-    await api.post(`${API}/collections/layouts/entries`, {
-      data: {
-        title: `Two headers ${STAMP}`,
-        slug: `two-headers-${STAMP}`,
-        areas: [{ area: "header", component: header }],
-        status: "published",
-      },
-    }),
-    "creating the header & footer set"
-  );
-  await makeDefault(page, set);
+  const previousDefault = await readSiteParts(api);
+  const header = await partComponent(api, {
+    title: "default-header",
+    slug: `default-header-${STAMP}`,
+    area: "header",
+    nodes: [heading("h", DEFAULT_HEADER)],
+  });
+  await setSiteParts(page, { header: component(header), footer: NONE });
   seeded = {
     first: await pageEntry(api, "First page"),
     second: await pageEntry(api, "Second page"),
-    previousDefault: choices.meta.defaultLayout,
+    previousDefault,
   };
   return seeded;
 }
 
 test.afterAll(async ({ browser }) => {
-  if (seeded?.previousDefault == null) return;
+  if (seeded === undefined) return;
   const page = await browser.newPage();
   try {
     await gotoAdmin(page, "/");
-    await makeDefault(page, seeded.previousDefault);
+    await setSiteParts(page, seeded.previousDefault);
   } finally {
     await page.close();
   }
 });
 
-/** Open the builder on a page, with the set's header drawn on its canvas. */
+/** Open the builder on a page, with the site's default header drawn on its canvas. */
 async function openBuilder(page: Page, pageId: string): Promise<void> {
   await gotoAdmin(page, `/collections/pages/${pageId}/builder?field=content`);
   await expect(
     (await canvasRoot(page)).locator('[data-nx-region="header"]')
-  ).toContainText(SET_HEADER, { timeout: 30_000 });
+  ).toContainText(DEFAULT_HEADER, { timeout: 30_000 });
 }
 
 /** Draw a header of the site's own in the canvas route, around the page. */
@@ -175,7 +146,7 @@ function notice(page: Page) {
   return page.locator('[data-canvas-state="double-header"]');
 }
 
-test("says nothing while only the header & footer set draws a header", async ({
+test("says nothing while only the site's default header is drawn", async ({
   page,
 }) => {
   const { first } = await seed(page);

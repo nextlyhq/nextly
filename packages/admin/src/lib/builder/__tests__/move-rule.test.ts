@@ -238,36 +238,185 @@ describe("moves the rule refuses", () => {
             ...ctx,
             surface: host,
             describeFieldGroup: () => ({
-              label: "SEO",
-              usedBy: ["Posts", "Pages", "Card"],
+              uses: [
+                { entityType: "collection", entitySlug: "posts" },
+                { entityType: "collection", entitySlug: "pages" },
+                { entityType: "fieldGroup", entitySlug: "card" },
+              ],
+              complete: true,
             }),
           }
         )
       );
       expect(reason).toBe("into-field-group");
-      expect(message).toContain("the field group SEO");
-      expect(message).toContain("changed only in its own editor");
-      expect(message).toContain("Posts, Pages, Card");
+      expect(message).toBe(
+        "Summary cannot be moved into or out of the field group seo: a field group is changed only in its own editor. It is used by the collection posts, the collection pages, the field group card."
+      );
     }
   });
 
-  it("out of a field group, by the same refusal", () => {
-    const seo = nestedFixtureFields().find(each => each.id === "f-seo")!;
+  it("out of a field group, by the same refusal, naming the field moved", () => {
+    const fields = nestedFixtureFields();
+    const seo = fields.find(each => each.id === "f-seo")!;
+    const metaTitle = plain("f-seo/meta_title", "meta_title", {
+      label: "Meta title",
+    });
     const { reason, message } = refusal(
       judgeMove(
-        nestedFixtureFields(),
+        fields,
         "f-seo/meta_title",
         {},
         {
           ...ctx,
           fieldGroupFieldHolding: id =>
             id.startsWith("f-seo/") ? seo : undefined,
-          describeFieldGroup: () => ({ label: "SEO", usedBy: ["Posts"] }),
+          fieldOfRow: id => (id === metaTitle.id ? metaTitle : undefined),
+          describeFieldGroup: () => ({
+            uses: [{ entityType: "collection", entitySlug: "posts" }],
+            complete: true,
+          }),
         }
       )
     );
     expect(reason).toBe("into-field-group");
-    expect(message).toContain("the field group SEO");
+    expect(message).toBe(
+      "Meta title cannot be moved into or out of the field group seo: a field group is changed only in its own editor. It is used by the collection posts."
+    );
+  });
+
+  // The server refuses the same move in the same words (`checkMove` in packages/nextly, its case
+  // "refuses a move into or out of a field group held by reference, naming its users" in
+  // check-move.test.ts, over this fixture), so the refusal a gesture gives and the one a save gives
+  // read alike. The sentence is written twice and held to one string; only the clause naming the
+  // users is shared code.
+  it("says the server's words for a move into or out of a field group", () => {
+    const placed = plain("f-card", "card", {
+      label: "Card",
+      type: "component",
+      component: "card_box",
+      fields: [],
+    } as Partial<BuilderField>);
+    const summary = plain("f-summary", "summary");
+    const { message } = refusal(
+      judgeMove(
+        [summary, placed],
+        "f-summary",
+        { parentFieldId: "f-card" },
+        {
+          ...ctx,
+          describeFieldGroup: () => ({
+            uses: [{ entityType: "collection", entitySlug: "posts" }],
+            complete: false,
+          }),
+        }
+      )
+    );
+    expect(message).toBe(
+      "summary cannot be moved into or out of the field group card_box: a field group is changed only in its own editor. It is used by the collection posts, and others you may not read."
+    );
+  });
+
+  // A field group used by c1, c2 and the field group b, and b by the Single s: s reaches it through
+  // b, as the server's used-by list gives it (`via`).
+  it("names a user reaching the field group through another one, both ways", () => {
+    const fields = nestedFixtureFields();
+    const seo = fields.find(each => each.id === "f-seo")!;
+    const through = {
+      ...ctx,
+      fieldGroupFieldHolding: (id: string) =>
+        id.startsWith("f-seo/") ? seo : undefined,
+      describeFieldGroup: () => ({
+        uses: [
+          { entityType: "collection" as const, entitySlug: "c1" },
+          { entityType: "collection" as const, entitySlug: "c2" },
+          { entityType: "fieldGroup" as const, entitySlug: "b" },
+          { entityType: "single" as const, entitySlug: "s", via: ["b"] },
+        ],
+        complete: true,
+      }),
+    };
+    const users =
+      "It is used by the collection c1, the collection c2, the field group b, the Single s (through b).";
+    const into = refusal(
+      judgeMove(fields, "f-summary-a", { parentFieldId: "f-seo" }, through)
+    );
+    const out = refusal(judgeMove(fields, "f-seo/meta_title", {}, through));
+    expect(into.message.endsWith(users)).toBe(true);
+    expect(out.message.endsWith(users)).toBe(true);
+  });
+
+  // A row is defined by its nearest field group: a field of a field group placed inside another is
+  // changed in the inner one's editor, and a field of one entry of a field accepting several in
+  // that entry's. Broken, the refusal names the field using them, and its users.
+  it("names the field group defining a row, not the field using it", () => {
+    const fields = nestedFixtureFields();
+    const seo = fields.find(each => each.id === "f-seo")!;
+    const users = (slug: string) =>
+      slug === "social"
+        ? {
+            uses: [{ entityType: "fieldGroup" as const, entitySlug: "seo" }],
+            complete: true,
+          }
+        : {
+            uses: [{ entityType: "collection" as const, entitySlug: "posts" }],
+            complete: true,
+          };
+    const { message } = refusal(
+      judgeMove(
+        fields,
+        "f-seo/social/handle",
+        {},
+        {
+          ...ctx,
+          fieldGroupFieldHolding: id =>
+            id.startsWith("f-seo/") ? seo : undefined,
+          fieldOfRow: () => plain("f-seo/social/handle", "handle"),
+          fieldGroupOfRow: () => "social",
+          describeFieldGroup: users,
+        }
+      )
+    );
+    expect(message).toBe(
+      "handle cannot be moved into or out of the field group social: a field group is changed only in its own editor. It is used by the field group seo."
+    );
+
+    const cards = plain("f-cards", "cards", {
+      type: "component",
+      components: ["seo", "social"],
+    } as Partial<BuilderField>);
+    const entry = refusal(
+      judgeMove(
+        [cards],
+        "f-cards/@seo/meta_title",
+        {},
+        {
+          ...ctx,
+          fieldGroupFieldHolding: () => cards,
+          fieldOfRow: () => plain("f-cards/@seo/meta_title", "meta_title"),
+          fieldGroupOfRow: () => "seo",
+          describeFieldGroup: users,
+        }
+      )
+    );
+    expect(entry.message).toBe(
+      "meta_title cannot be moved into or out of the field group seo: a field group is changed only in its own editor. It is used by the collection posts."
+    );
+  });
+
+  // A list not yet read, or one whose read failed, is no list of users: naming none would read as
+  // a field group nothing else uses.
+  it("says the users could not be read while their list is not there", () => {
+    const { message } = refusal(
+      judgeMove(
+        nestedFixtureFields(),
+        "f-summary-a",
+        { parentFieldId: "f-seo" },
+        { ...ctx, describeFieldGroup: () => ({ uses: null, complete: false }) }
+      )
+    );
+    expect(message).toBe(
+      "Summary cannot be moved into or out of the field group seo: a field group is changed only in its own editor. Where else it is used could not be read."
+    );
   });
 
   it("a read-only row: built in, owned by code, owned by a plugin, or in a read-only entity", () => {
@@ -599,18 +748,30 @@ describe("names that clash where a field arrives", () => {
   });
 });
 
-describe("while a save cannot keep values across containers", () => {
+describe("while a save keeps values across named groups but not repeating rows", () => {
   // What the Builder asks today: the switch as it ships.
   const today: MoveContext = {
     entityReadOnly: false,
     surface: "collection",
   };
   const NOT_YET =
-    "Moving a field into or out of a group or repeating rows is not available yet.";
+    "Moving a saved field into or out of repeating rows is not available yet. It can move into and out of named groups.";
 
   it.each([
-    ["into a group", "f-summary-a", { parentFieldId: "f-meta" }],
-    ["out of a group", "f-meta-title", {}],
+    ["into a group", "f-top", { parentFieldId: "f-group" }],
+    ["out of a group", "f-inner", {}],
+  ])("allows a saved field's move %s, the save sending it", (_, id, target) => {
+    const tree = [
+      plain("f-top", "top"),
+      plain("f-group", "group", {
+        type: "group",
+        fields: [plain("f-inner", "inner")],
+      }),
+    ];
+    expect(judgeMove(tree, id, target, today).allowed).toBe(true);
+  });
+
+  it.each([
     ["into repeating rows", "f-summary-a", { parentFieldId: "f-sections" }],
     [
       "into a group inside repeating rows",
@@ -659,7 +820,7 @@ describe("while a save cannot keep values across containers", () => {
     ).toBe("out-of-repeating-rows");
   });
 
-  it("offers only the field's own container in Move to…", () => {
+  it("offers groups but not repeating rows in Move to…", () => {
     const answers = moveDestinations(
       nestedFixtureFields(),
       "f-summary-a",
@@ -670,7 +831,7 @@ describe("while a save cannot keep values across containers", () => {
     ]);
     expect(Object.fromEntries(answers)).toMatchObject({
       top: "ok",
-      "f-meta": "not-available-yet",
+      "f-meta": "ok",
       "f-sections": "not-available-yet",
       "f-items-cta": "not-available-yet",
     });
@@ -874,10 +1035,10 @@ describe("leaving repeating rows before the save", () => {
 });
 
 describe("which moves wait for a save that keeps values", () => {
-  // As the Builder asks today: container changes not yet allowed, with the
-  // saved placements the editor knows.
+  // As the Builder asks today: a saved field's change of level into repeating
+  // rows not yet allowed, with the saved placements the editor knows.
   const NOT_YET =
-    "Moving a field into or out of a group or repeating rows is not available yet.";
+    "Moving a saved field into or out of repeating rows is not available yet. It can move into and out of named groups.";
   const fields = () => [
     plain("f-top", "top"),
     plain("f-layout", "", {
@@ -917,7 +1078,7 @@ describe("which moves wait for a save that keeps values", () => {
     expect(namesIn(into, "f-rows")).toEqual(["kept", "fresh", "draft"]);
   });
 
-  it("refuses a saved field's move to another level, saying it is not available yet", () => {
+  it("refuses a saved field's move into repeating rows, saying it is not available yet", () => {
     expect(
       refusal(
         judgeMove(fields(), "f-top", { parentFieldId: "f-rows" }, today(saved))
@@ -1012,7 +1173,7 @@ describe("savedFieldsOffTheirLevel", () => {
     plain("f-g", "group", { type: "group", fields: [plain("f-in", "inner")] }),
   ];
 
-  it("finds a saved field a renamed layout group took to another level", () => {
+  it("finds no saved field a renamed layout group took into a named group: that is a move", () => {
     const current = [
       plain("f-layout", "box", {
         type: "group",
@@ -1023,19 +1184,39 @@ describe("savedFieldsOffTheirLevel", () => {
         fields: [plain("f-in", "inner")],
       }),
     ];
-    expect(savedFieldsOffTheirLevel(saved, current).map(f => f.id)).toEqual([
-      "f-body",
-    ]);
+    expect(savedFieldsOffTheirLevel(saved, current)).toEqual([]);
   });
 
-  it("finds the fields of a group whose name was taken away", () => {
+  it("finds no field of a group whose name was taken away: that is a move out of it", () => {
     const current = [
       plain("f-body", "body"),
       plain("f-layout", "", { type: "group", fields: [] }),
       plain("f-g", "", { type: "group", fields: [plain("f-in", "inner")] }),
     ];
-    expect(savedFieldsOffTheirLevel(saved, current).map(f => f.id)).toEqual([
-      "f-in",
+    expect(savedFieldsOffTheirLevel(saved, current)).toEqual([]);
+  });
+
+  it("finds a saved field a renamed layout group took into repeating rows", () => {
+    const rows = [
+      plain("f-rows", "rows", {
+        type: "repeater",
+        fields: [plain("f-layout", "", { type: "group", fields: [] })],
+      }),
+      plain("f-body", "body"),
+    ];
+    const current = [
+      plain("f-rows", "rows", {
+        type: "repeater",
+        fields: [
+          plain("f-layout", "", {
+            type: "group",
+            fields: [plain("f-body", "body")],
+          }),
+        ],
+      }),
+    ];
+    expect(savedFieldsOffTheirLevel(rows, current).map(f => f.id)).toEqual([
+      "f-body",
     ]);
   });
 

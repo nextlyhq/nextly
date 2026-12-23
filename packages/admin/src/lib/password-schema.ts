@@ -11,8 +11,7 @@
  * @module lib/password-schema
  */
 
-import { z } from "zod";
-
+import { z } from "./forms/form-zod";
 import { currentPasswordRule } from "./password-rule";
 import { retryableModule } from "./retryable-module";
 
@@ -67,11 +66,10 @@ function isCommonPassword(lowerCased: string): boolean {
  * 4. Within the published byte limit of the hasher (72 for bcrypt; UTF-8)
  * No character class is required — a class-less passphrase passes.
  */
-export const passwordSchema: z.ZodString = z
-  .string()
-  .superRefine((value, ctx) => {
+export const passwordSchema: z.ZodMiniString<string> = z.string().check(
+  z.superRefine((value, ctx) => {
     const addIssue = (message: string) =>
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message });
+      ctx.addIssue({ code: "custom", message });
 
     if (value.length === 0) {
       addIssue("Password is required");
@@ -108,4 +106,5 @@ export const passwordSchema: z.ZodString = z
         `Password exceeds the ${maxBytes}-byte limit of the password digester.`
       );
     }
-  });
+  })
+);

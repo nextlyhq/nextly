@@ -1,0 +1,317 @@
+{
+  "format": 1,
+  "plugins": [
+    {
+      "package": "@nextlyhq/plugin-seo",
+      "shortName": "seo",
+      "description": "First-party SEO plugin for Nextly: adds an SEO meta field group to content collections",
+      "nextly": {
+        "format": 1,
+        "core": ">=0.0.2-alpha.105",
+        "databases": ["postgresql", "mysql", "sqlite"],
+        "plugin": { "export": "seoPlugin", "call": true },
+        "plugins": {
+          "worksWith": { "@nextlyhq/plugin-page-builder": ">=0.0.2-alpha.105" }
+        },
+        "access": {
+          "outbound": [
+            "api.indexnow.org",
+            "oauth2.googleapis.com",
+            "www.googleapis.com",
+            "searchconsole.googleapis.com"
+          ],
+          "secrets": [
+            "indexNowKey",
+            "searchConsole.refreshToken",
+            "searchConsolePending.state",
+            "searchConsolePending.verifier"
+          ]
+        },
+        "tables": [
+          "not_found",
+          "addresses",
+          "notes",
+          "content_dates",
+          "code_addresses"
+        ],
+        "collections": [
+          "nx_seo_addresses",
+          "nx_seo_redirects",
+          "nx_seo_not_found",
+          "nx_seo_problems",
+          "nx_seo_code_pages",
+          "nx_seo_route_values"
+        ],
+        "singles": ["seo-settings"],
+        "extends": [{ "every": ["collection", "single"] }],
+        "files": [
+          { "from": "project-files/proxy.ts", "to": "src/proxy.ts" },
+          {
+            "edit": "wrap",
+            "to": "next.config.ts",
+            "wrapper": { "import": "nextly/next", "export": "withNextly" }
+          }
+        ],
+        "conflictingFiles": [
+          {
+            "path": "src/middleware.ts",
+            "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+          },
+          {
+            "path": "middleware.ts",
+            "reason": "Next.js refuses to build with both a middleware file and the proxy.ts the SEO plugin adds; move what it does into src/proxy.ts, as composeProxy shows"
+          }
+        ],
+        "steps": { "install": true, "uninstall": true },
+        "admin": {
+          "pages": [
+            { "path": "overview", "place": "standalone" },
+            { "path": "pages", "place": "standalone" },
+            { "path": "pages/import", "place": "standalone" },
+            { "path": "pages/inspect", "place": "standalone" },
+            { "path": "problems", "place": "standalone" },
+            { "path": "redirects", "place": "standalone" },
+            { "path": "settings", "place": "standalone" },
+            { "path": "bulk", "place": "standalone" },
+            { "path": "received", "place": "standalone" }
+          ],
+          "main": "overview",
+          "settings": "settings",
+          "setup": "overview",
+          "icon": "Globe",
+          "tint": "blue"
+        }
+      }
+    },
+    {
+      "package": "@nextlyhq/plugin-form-builder",
+      "shortName": "forms",
+      "description": "Visual form builder plugin for Nextly with Code-First and Schema Builder support",
+      "nextly": {
+        "format": 1,
+        "core": ">=0.0.2-alpha.21",
+        "databases": ["postgresql", "mysql", "sqlite"],
+        "plugin": { "export": "formBuilderPlugin" },
+        "access": {
+          "outbound": ["www.google.com", "challenges.cloudflare.com"]
+        },
+        "collections": [
+          "forms",
+          "form-submissions",
+          "form-submission-sends",
+          "form-uploads",
+          "form-files",
+          "form-submission-resends"
+        ],
+        "singles": ["form-visitor-words"],
+        "sendsEmail": { "reason": "your forms send email" },
+        "admin": {
+          "pages": [{ "path": "visitor-words", "place": "standalone" }],
+          "icon": "FileText",
+          "tint": "green"
+        }
+      }
+    },
+    {
+      "package": "@nextlyhq/plugin-page-builder",
+      "shortName": "page-builder",
+      "description": "Visual page builder plugin for Nextly (blocks, drag-and-drop, server-first rendering)",
+      "nextly": {
+        "format": 1,
+        "core": ">=0.0.2-alpha.105",
+        "databases": ["postgresql", "mysql", "sqlite"],
+        "plugin": { "export": "pageBuilder", "call": true },
+        "companions": { "@nextlyhq/blocks-react": "0.0.2-alpha.105" },
+        "access": { "outbound": ["api.fontsource.org", "cdn.jsdelivr.net"] },
+        "tables": [
+          "usage_runs",
+          "usage_progress",
+          "layout_removals",
+          "component_deletions",
+          "component_deletion_hosts",
+          "site_options",
+          "breakpoint_removals",
+          "breakpoint_removal_fragments",
+          "class_usage",
+          "component_usage",
+          "token_usage",
+          "binding_issues",
+          "binding_report_runs",
+          "binding_uses",
+          "form_usage"
+        ],
+        "collections": [
+          "pages",
+          "patterns",
+          "components",
+          "layouts",
+          "nx_pb_class_usage",
+          "nx_pb_component_usage",
+          "nx_pb_address_claims",
+          "nx_pb_component_retired",
+          "templates",
+          "template-picks",
+          "nx_pb_usage_backfill"
+        ],
+        "singles": [
+          "site-style",
+          "page-builder-settings",
+          "page-builder-site-code"
+        ],
+        "files": [
+          {
+            "from": "project-files/pages-route.tsx",
+            "to": "src/app/(frontend)/[[...slug]]/page.tsx"
+          }
+        ],
+        "conflictingFiles": [
+          {
+            "path": "src/app/page.tsx",
+            "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+          },
+          {
+            "path": "src/app/(frontend)/page.tsx",
+            "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+          },
+          {
+            "path": "src/app/[...slug]/page.tsx",
+            "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+          },
+          {
+            "path": "src/app/[[...slug]]/page.tsx",
+            "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+          },
+          {
+            "path": "src/app/(frontend)/[...slug]/page.tsx",
+            "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+          }
+        ],
+        "steps": { "install": true, "uninstall": false },
+        "admin": {
+          "pages": [
+            { "path": "overview", "place": "standalone" },
+            { "path": "bindings-to-fix", "place": "standalone" },
+            { "path": "fonts", "place": "standalone" },
+            { "path": "settings", "place": "standalone" }
+          ],
+          "main": "overview",
+          "settings": "settings",
+          "icon": "Layout",
+          "tint": "violet"
+        }
+      }
+    },
+    {
+      "package": "@nextlyhq/plugin-mcp",
+      "shortName": "mcp",
+      "description": "Serves a Model Context Protocol endpoint for AI agents, off by default and authenticated like every other Nextly route. Agents read what their credential may read and where documents stand in review, and may submit for review; no tool approves or publishes",
+      "nextly": {
+        "format": 1,
+        "core": ">=0.0.2-alpha.65",
+        "databases": ["postgresql", "mysql", "sqlite"],
+        "plugin": { "export": "mcpPlugin", "call": true },
+        "admin": { "icon": "Bot", "tint": "teal" }
+      }
+    },
+    {
+      "package": "@nextlyhq/plugin-ai",
+      "shortName": "ai",
+      "description": "AI for Nextly: the site's AI providers, model roles and AI permissions, added as one plugin",
+      "nextly": {
+        "format": 1,
+        "displayName": "AI",
+        "core": ">=0.0.2-alpha.105",
+        "databases": ["postgresql", "mysql", "sqlite"],
+        "plugin": { "export": "ai", "call": true },
+        "provides": ["ai"],
+        "access": {
+          "outbound": [
+            "api.openai.com",
+            "api.anthropic.com",
+            "generativelanguage.googleapis.com",
+            "api.mistral.ai",
+            "ai-gateway.vercel.sh"
+          ],
+          "timeoutSeconds": 75
+        },
+        "tables": [
+          "settings",
+          "usage",
+          "usage_monthly",
+          "suggestions",
+          "cache",
+          "keys",
+          "spend"
+        ],
+        "env": [
+          {
+            "name": "OPENAI_API_KEY",
+            "description": "The OpenAI key, read when the site lists an OpenAI provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "ANTHROPIC_API_KEY",
+            "description": "The Anthropic key, read when the site lists an Anthropic provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "GOOGLE_GENERATIVE_AI_API_KEY",
+            "description": "The Google key, read when the site lists a Google provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "MISTRAL_API_KEY",
+            "description": "The Mistral key, read when the site lists a Mistral provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AZURE_API_KEY",
+            "description": "The Azure OpenAI key, read when the site lists an Azure OpenAI provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AI_GATEWAY_API_KEY",
+            "description": "The Vercel AI Gateway key, read when the site lists a Vercel AI Gateway provider without an apiKeyEnv of its own.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AWS_BEARER_TOKEN_BEDROCK",
+            "description": "A Bedrock API key, read by an Amazon Bedrock provider in place of the AWS credentials.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AWS_ACCESS_KEY_ID",
+            "description": "The AWS access key an Amazon Bedrock provider signs its requests with.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AWS_SECRET_ACCESS_KEY",
+            "description": "The AWS secret key an Amazon Bedrock provider signs its requests with.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AWS_SESSION_TOKEN",
+            "description": "The AWS session token, for temporary credentials an Amazon Bedrock provider signs with.",
+            "required": false,
+            "secret": true
+          },
+          {
+            "name": "AWS_REGION",
+            "description": "The AWS region an Amazon Bedrock provider signs for, when the site gives it a baseURL and no region.",
+            "required": false,
+            "secret": false
+          }
+        ]
+      }
+    }
+  ]
+}

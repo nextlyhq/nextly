@@ -11,6 +11,7 @@
  * @module transport/endpoint
  */
 import {
+  DEFAULT_NEGOTIATED_PROTOCOL_VERSION,
   McpServer,
   createMcpHandler,
   type McpHttpHandler,
@@ -22,9 +23,16 @@ import type {
 } from "@nextlyhq/plugin-sdk";
 
 import { registerInitialContext } from "../tools/initial-context";
+import { registerWorkflowTools } from "../tools/workflows";
 
 import { callerNow, whileServing } from "./caller";
 import { refuseUnlessAddressedHere } from "./guard";
+import {
+  MAX_REQUEST_BYTES,
+  MAX_TOOL_INPUT_ELEMENTS,
+  PRIVATE_ANSWER,
+  SERVED_REVISIONS,
+} from "./limits";
 
 /**
  * What the endpoint needs to know about itself.
@@ -51,17 +59,15 @@ const SERVER_NAME = "nextly";
 /**
  * Build the protocol server for one request.
  *
- * It carries one tool and no resources or prompts, so a client sees a server
- * advertising `tools` alone. Built per request rather than once, because the
- * tool answers for the caller and a server shared between them would answer for
- * whichever one built it.
+ * It carries five tools and no resources or prompts, so a client sees a server
+ * advertising `tools` alone: `get_initial_context` and the review tools, of
+ * which only `submit_for_review` writes. Built per request rather than once,
+ * because every tool answers for the caller and a server shared between them
+ * would answer for whichever one built it.
  *
  * The caller is resolved HERE, before anything is constructed, so a request
  * whose caller cannot be established is refused rather than served a server
- * built for nobody. Nothing reads the value yet, which is exactly why the
- * refusal is worth having now: the first tool to read it will find the
- * guarantee already in place rather than have to establish it while also
- * being the first thing to depend on it.
+ * built for nobody: every tool is closed over the caller resolved here.
  *
  * Exported for its own test rather than only through a request, because a
  * precondition whose rejection branch nothing reaches is a guard nobody has
@@ -70,11 +76,28 @@ const SERVER_NAME = "nextly";
  */
 export function buildServer(options: EndpointOptions): McpServer {
   const ctx = callerNow();
-  const server = new McpServer({ name: SERVER_NAME, version: options.version });
+  const server = new McpServer(
+    { name: SERVER_NAME, version: options.version },
+    {
+      // Each stated here rather than left to the library's defaults, which a
+      // library release could change under an unchanged door: the revisions
+      // served, the most a call's arguments may hold, and that discovery and
+      // the tool list are private to this caller and never reused.
+      supportedProtocolVersions: [...SERVED_REVISIONS],
+      maxToolInputElements: MAX_TOOL_INPUT_ELEMENTS,
+      cacheHints: {
+        "server/discover": PRIVATE_ANSWER,
+        "tools/list": PRIVATE_ANSWER,
+      },
+    }
+  );
   // Registered per request, with THIS caller closed over. A tool reading the
   // ambient scope instead would run when the callback fires rather than when
   // the server was built, and the two are not the same request.
   registerInitialContext(server, ctx);
+  // The review tools, closed over the same caller: each calls
+  // `ctx.services.workflows` as this request's user and key.
+  registerWorkflowTools(server, ctx);
   return server;
 }
 
@@ -91,6 +114,34 @@ export function buildServer(options: EndpointOptions): McpServer {
 const ENDPOINT_METHODS: readonly RouteMethod[] = ["POST", "GET", "DELETE"];
 
 /**
+ * `request`, carrying the revision a client that names none is taken to speak.
+ *
+ * Clients from `2025-06-18` on send `MCP-Protocol-Version` on every request
+ * after `initialize`; older ones never do, and the transport specification
+ * says to take a request without it as `2025-03-26`. That is a revision this
+ * door does not serve, and a server that does not serve such clients must
+ * refuse their requests. The library instead serves a request without the
+ * header, since it keeps no record of what `initialize` agreed. So the header
+ * is supplied here, and the library's own check answers it: `initialize` is
+ * exempt from that check and still opens, and every other request is refused
+ * `400` with the revisions the door serves.
+ *
+ * Only an absent header is filled in; one the client sent is never replaced,
+ * and the body is neither read nor copied.
+ */
+function withRevisionHeader(request: Request): Request {
+  if (
+    request.method !== "POST" ||
+    request.headers.has("mcp-protocol-version")
+  ) {
+    return request;
+  }
+  const headers = new Headers(request.headers);
+  headers.set("mcp-protocol-version", DEFAULT_NEGOTIATED_PROTOCOL_VERSION);
+  return new Request(request, { headers });
+}
+
+/**
  * The endpoint, as routes a plugin contributes.
  *
  * One handler backs all three methods and it is built once, not per request.
@@ -103,8 +154,8 @@ const ENDPOINT_METHODS: readonly RouteMethod[] = ["POST", "GET", "DELETE"];
  * No `requiredPermission` is named beyond that, deliberately: a route-level
  * permission would be a second gate in front of tools that already authorize
  * their own reads, and the coarser of two gates is the one that goes stale.
- * `get_initial_context` decides per entity, and the read tools will do the same
- * per document.
+ * `get_initial_context` decides per entity, and the review tools per document,
+ * through the same service checks the REST routes make.
  *
  * ## What that costs, stated rather than left to be found
  *
@@ -136,11 +187,15 @@ export function mcpEndpointRoutes(options: EndpointOptions): PluginRoute[] {
     const refused = refuseUnlessAddressedHere(request, options.allowedHosts);
     if (refused) return refused;
 
-    const serving = (handler ??= createMcpHandler(() => buildServer(options)));
+    // The body bound is the library's to apply, since it reads the body; it is
+    // stated here so a larger request is refused at a size this door chose.
+    const serving = (handler ??= createMcpHandler(() => buildServer(options), {
+      maxRequestBodySize: MAX_REQUEST_BYTES,
+    }));
     // The context reaches the protocol layer as itself. Declaring only
     // `request` was enough while the endpoint exposed nothing, and it discards
     // the services facade and the user that every tool will read.
-    return whileServing(ctx, () => serving.fetch(request));
+    return whileServing(ctx, () => serving.fetch(withRevisionHeader(request)));
   };
 
   return ENDPOINT_METHODS.map(method => ({
@@ -149,8 +204,9 @@ export function mcpEndpointRoutes(options: EndpointOptions): PluginRoute[] {
     // The address an operator publishes to an agent, not one buried under this
     // plugin's own name.
     mount: "root" as const,
-    // Read-only, and each tool answers what this caller may read: the handler
-    // judges every caller, so signing in is required and nothing more is.
+    // Each tool answers for this caller, and the one that writes is held to the
+    // same step rules as a REST request: the handler judges every caller, so
+    // signing in is required and nothing more is.
     checksAccess: true as const,
     handler: serve,
   }));

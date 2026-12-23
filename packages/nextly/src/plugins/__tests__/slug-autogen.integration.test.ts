@@ -105,12 +105,12 @@ describe("slug auto-generation on create", () => {
     });
     current = await createTestNextly({ collections: [posts] });
 
-    // generateSlug strips everything outside [\w-], so a CJK/emoji/punctuation
-    // -only title sanitizes to an empty base. The required, unique slug must
+    // An emoji- or punctuation-only title leaves nothing to make an address
+    // from (a CJK title keeps its letters). The required, unique slug must
     // still be populated via the `entry-<ts>-<rand>` fallback instead of "".
     const created = await current.nextly.create({
       collection: "posts",
-      data: { title: "你好世界" },
+      data: { title: "🚀 🎉 !!!" },
     });
 
     const slug = (created.item as { slug?: string }).slug;
@@ -150,9 +150,9 @@ describe("slug auto-generation on create", () => {
         text({
           name: "slug",
           unique: true,
-          // A hook returning a CJK/emoji-only value sanitizes to "". It must be
-          // replaced with a derived slug, never stored verbatim.
-          hooks: { beforeValidate: [() => "你好世界"] },
+          // A hook returning an emoji/punctuation-only value sanitizes to "".
+          // It must be replaced with a derived slug, never stored verbatim.
+          hooks: { beforeValidate: [() => "🚀 🎉 !!!"] },
         }),
       ],
     });

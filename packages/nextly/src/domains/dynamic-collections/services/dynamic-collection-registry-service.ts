@@ -1,8 +1,13 @@
 import { createHash } from "node:crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
-import { eq, and, sql } from "drizzle-orm";
+import type {
+  SqlParam,
+  StatementSession,
+  TransactionContext,
+} from "@nextlyhq/adapter-drizzle/types";
+import { eq, and, sql, type SQL } from "drizzle-orm";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
 
 import { resolveRelations } from "../../../database/resolve-relations";
 import { NextlyError } from "../../../errors";
@@ -17,6 +22,7 @@ import type {
   MigrationStatus,
   StoredWebhookRecording,
 } from "../../../schemas/dynamic-collections/types";
+import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import type { ResolvedVersionsConfig } from "../../../schemas/versions/types";
 import { assertGlobalResourceSlugAvailable } from "../../../services/lib/resource-slug-guard";
 import { listStoredRegistry } from "../../../shared/base-registry-service";
@@ -51,6 +57,11 @@ import {
   registryReadTransaction,
   registryRowOnTransaction,
 } from "./collection-row-cache";
+import {
+  ENTITY_NOUN,
+  type EntityRef,
+  holdEntityInPostgresTransaction,
+} from "./entity-hold";
 
 export interface CollectionMetadata {
   id: string;
@@ -90,6 +101,13 @@ export interface CollectionMetadata {
    * reads it back so a Builder-authored opt-out survives a restart.
    */
   webhooks?: StoredWebhookRecording | null;
+
+  /**
+   * The slug of the review workflow this collection's Schema Builder definition names,
+   * or null where it names none. Persisted on the `workflow` column; start-up
+   * judges it by the workflows registry.
+   */
+  workflow?: string | null;
   admin?: {
     group?: string;
     icon?: string;
@@ -311,6 +329,12 @@ export class DynamicCollectionRegistryService extends BaseService {
           revalidate: metadata.revalidate ?? null,
           // Webhook recording policy (or null). Stored as JSON like `revalidate`.
           webhooks: metadata.webhooks ?? null,
+          // The workflow a Builder collection names, only where it names one: a
+          // row without one leaves the column out, as a database not yet migrated
+          // to it has none.
+          ...(typeof metadata.workflow === "string"
+            ? { workflow: metadata.workflow }
+            : {}),
           configPath: metadata.configPath,
           schemaHash: metadata.schemaHash,
           schemaVersion: metadata.schemaVersion ?? 1,
@@ -479,7 +503,10 @@ export class DynamicCollectionRegistryService extends BaseService {
         updates.webhooks !== undefined
           ? updates.webhooks
           : existing[0].webhooks;
-      moveWebhookRecording(move, stored?.record !== false);
+      // Once the row's write commits: joined to a transaction that rolls back, it never happened.
+      await this.adapter.afterCommit(() =>
+        moveWebhookRecording(move, stored?.record !== false)
+      );
     }
 
     // Mirror the stored change into the live policy so turning the switch off
@@ -490,11 +517,14 @@ export class DynamicCollectionRegistryService extends BaseService {
       updates.webhooks !== undefined &&
       !isConfigOwnedSource(existing[0].source)
     ) {
-      setWebhookRecording(
-        "collection",
-        targetSlug,
-        updates.webhooks?.record !== false,
-        "db"
+      // Once the row's write commits, as the move above.
+      await this.adapter.afterCommit(() =>
+        setWebhookRecording(
+          "collection",
+          targetSlug,
+          updates.webhooks?.record !== false,
+          "db"
+        )
       );
     }
 
@@ -718,8 +748,10 @@ export class DynamicCollectionRegistryService extends BaseService {
    * a write holding a row for `"share"` (one that must not outlive the
    * collection, such as a plugin's row naming it) and the delete take turns.
    * The write either commits before the delete reads what it removes, or
-   * waits and finds the row gone. SQLite has one writer at a time, so there
-   * the rows are only read.
+   * waits and finds the row gone. On PostgreSQL an entry write holds the
+   * collection's advisory lock for share instead of its row, so there the
+   * delete takes that lock exclusive too, before the row. SQLite has one
+   * writer at a time, so there the rows are only read.
    *
    * MySQL ends a transaction at its first table drop, which releases row
    * locks while the delete still has the registry rows to remove. So there
@@ -730,35 +762,74 @@ export class DynamicCollectionRegistryService extends BaseService {
    * waited for a delete therefore reads the row after the delete removed it.
    * The lock belongs to the connection, so `release` must run before the
    * transaction hands the connection back, and a hold for `"share"` releases
-   * its own before it returns.
+   * its own before it returns. `waitMs` is how long it waits there for all its
+   * named locks together; left out, each is waited for as long as the hold's
+   * own wait.
    */
   async holdCollectionsIn(
     tx: TransactionContext,
     slugs: readonly string[],
-    strength: "share" | "update"
+    strength: "share" | "update",
+    options: { waitMs?: number } = {}
   ): Promise<{
     existing: string[];
     ids: ReadonlyMap<string, string>;
+    /** Each held row's `schema_version`, which every save of the collection moves. */
+    versions: ReadonlyMap<string, number>;
+    /** Each held row's `schema_hash`, which a save's file moves with the fields it writes. */
+    hashes: ReadonlyMap<string, string>;
     release: () => Promise<void>;
   }> {
     const none = (): Promise<void> => Promise.resolve();
     if (slugs.length === 0) {
-      return { existing: [], ids: new Map(), release: none };
+      return {
+        existing: [],
+        ids: new Map(),
+        versions: new Map(),
+        hashes: new Map(),
+        release: none,
+      };
     }
     const named =
       this.dialect === "mysql"
-        ? await takeNamedCollectionLocks(tx, slugs)
+        ? await takeNamedCollectionLocks(
+            this.adapter,
+            query => tx.queryStatement(query),
+            slugs,
+            options.waitMs
+          )
         : { release: none };
-    let rows: { slug: string; id: unknown }[];
+    // On PostgreSQL an entry write's share is the collection's advisory lock with a plain read of
+    // its row (`holdEntityForWrite`), which no row lock waits for. So a delete takes the advisory
+    // lock exclusive first, before the row, as a write takes them: it waits for every write holding
+    // its share to commit, and a write after it waits for its transaction and finds the row gone.
+    if (strength === "update" && this.dialect === "postgresql") {
+      for (const slug of [...slugs].sort()) {
+        await holdEntityInPostgresTransaction(
+          query => tx.queryStatement(query),
+          { kind: "collection", slug },
+          options.waitMs
+        );
+      }
+    }
+    // Keyed by the table's property names, as a row read through the adapter is.
+    let rows: {
+      slug: string;
+      id: unknown;
+      schemaVersion: unknown;
+      schemaHash: unknown;
+    }[];
     try {
-      rows = await tx.select<{ slug: string; id: unknown }>(
-        "dynamic_collections",
-        {
-          columns: ["slug", "id"],
-          where: { and: [{ column: "slug", op: "IN", value: [...slugs] }] },
-          ...(strength === "update" ? { forUpdate: true } : { forShare: true }),
-        }
-      );
+      rows = await tx.select<{
+        slug: string;
+        id: unknown;
+        schemaVersion: unknown;
+        schemaHash: unknown;
+      }>("dynamic_collections", {
+        columns: ["slug", "id", "schema_version", "schema_hash"],
+        where: { and: [{ column: "slug", op: "IN", value: [...slugs] }] },
+        ...(strength === "update" ? { forUpdate: true } : { forShare: true }),
+      });
     } catch (error) {
       await named.release();
       throw error;
@@ -768,11 +839,15 @@ export class DynamicCollectionRegistryService extends BaseService {
     forgetRegistryRowsOnTransaction(this.adapter);
     const existing = rows.map(row => row.slug);
     const ids = new Map(rows.map(row => [row.slug, String(row.id)]));
+    const versions = new Map(
+      rows.map(row => [row.slug, Number(row.schemaVersion)])
+    );
+    const hashes = new Map(rows.map(row => [row.slug, String(row.schemaHash)]));
     if (strength === "share") {
       await named.release();
-      return { existing, ids, release: none };
+      return { existing, ids, versions, hashes, release: none };
     }
-    return { existing, ids, release: named.release };
+    return { existing, ids, versions, hashes, release: named.release };
   }
 
   /**
@@ -908,42 +983,318 @@ export function namedCollectionLockNames(
 }
 
 /**
- * The named locks of `slugs` on MySQL ({@link namedCollectionLockNames}),
- * taken on `tx`'s connection, for the database the connection is in.
+ * The named locks a hold of `entity` takes on MySQL, in the order it takes them, in the database
+ * named `database`: a collection's ({@link namedCollectionLockNames}), or a Single's or a field
+ * group's one name, a hash of the database, its kind and its slug, kept apart by a NUL as a
+ * collection's are. Those two kinds had no hold under an earlier name, so none is taken beside it.
  */
-async function takeNamedCollectionLocks(
-  tx: TransactionContext,
-  slugs: readonly string[]
-): Promise<{ release: () => Promise<void> }> {
-  const [selected] = await tx.queryStatement<{ name: unknown }>(
+function namedEntityLockNames(
+  database: string | null,
+  entity: EntityRef
+): string[] {
+  if (entity.kind === "collection") {
+    return namedCollectionLockNames(database, [entity.slug]);
+  }
+  const hash = createHash("sha256")
+    .update(`${database ?? ""}\u0000${entity.kind}\u0000${entity.slug}`)
+    .digest("hex");
+  return [`nextly:${entity.kind}:${hash.slice(0, 40)}`];
+}
+
+/** The registry table that holds one row per entity of each kind. */
+const REGISTRY_TABLE: Readonly<Record<EntityRef["kind"], string>> = {
+  collection: "dynamic_collections",
+  single: "dynamic_singles",
+  fieldGroup: STORAGE_FORMAT.registryTable,
+};
+
+/** The registry table `entity`'s row is in: the one it names, or its kind's. */
+function registryTableOf(entity: EntityRef): string {
+  return entity.registryTable ?? REGISTRY_TABLE[entity.kind];
+}
+
+/**
+ * The database each adapter's connections are in (`DATABASE()`), read once: every connection of
+ * one adapter's pool is opened on the database its configuration names, so one read answers for
+ * all of them, and a hold costs no statement for it after the first. A read that fails is not
+ * kept, and the next hold reads again.
+ */
+const databaseOfAdapter = new WeakMap<object, Promise<string | null>>();
+
+/**
+ * The rows a query answers on the connection a hold runs on: a transaction's
+ * (`TransactionContext.queryStatement`), or a migration try's (`rowsOnConnection`).
+ */
+type RowsOn = <T>(query: SQL) => Promise<T[]>;
+
+function databaseNameOf(
+  adapter: object,
+  rowsOn: RowsOn
+): Promise<string | null> {
+  const known = databaseOfAdapter.get(adapter);
+  if (known !== undefined) return known;
+  const reading = rowsOn<{ name: unknown }>(
     sql`SELECT DATABASE() AS ${sql.identifier("name")}`
+  ).then(([row]) => (typeof row?.name === "string" ? row.name : null));
+  databaseOfAdapter.set(adapter, reading);
+  reading.catch(() => databaseOfAdapter.delete(adapter));
+  return reading;
+}
+
+/**
+ * One statement that takes `names` in order and stops at the first it does not get: it answers how
+ * many it holds, the first that many of `names`. MySQL's `IF` evaluates only the branch it returns,
+ * so no name after a refused one is asked for.
+ *
+ * Each name is waited for up to `waitSeconds`; `together`, all of them are, each for what the ones
+ * before it left: `NOW` is when the statement began and `SYSDATE` the time it is read at. A server
+ * started with `--sysdate-is-now` reads both alike, and there each name is waited for on its own.
+ */
+function takeInOrder(
+  names: readonly string[],
+  waitSeconds: number,
+  together: boolean
+): SQL {
+  const left = sql`GREATEST(0, ${waitSeconds} - TIMESTAMPDIFF(SECOND, NOW(6), SYSDATE(6)))`;
+  let taken: SQL = sql`${names.length}`;
+  for (let index = names.length - 1; index >= 0; index--) {
+    const wait = together && index > 0 ? left : sql`${waitSeconds}`;
+    taken = sql`IF(GET_LOCK(${names[index]}, ${wait}) = 1, ${taken}, ${index})`;
+  }
+  return taken;
+}
+
+/**
+ * The named locks of `slugs` on MySQL ({@link namedCollectionLockNames}), taken on the connection
+ * `rowsOn` runs on, for the database the connection is in, in one statement, and released in one, in
+ * the reverse of the order taken.
+ *
+ * Every way the take can end leaves none of them held on the connection: a name not got in time
+ * is refused as `COLLECTION_BEING_CHANGED`, with the names already got released first; a take
+ * that fails part way, whatever it got, releases every name, since `RELEASE_LOCK` of a name the
+ * connection does not hold changes nothing.
+ */
+function takeNamedCollectionLocks(
+  adapter: object,
+  rowsOn: RowsOn,
+  slugs: readonly string[],
+  /**
+   * How long the names are waited for together, in whole seconds of the server's. Left out, each is
+   * waited for on its own, as long as the hold's wait.
+   */
+  waitMs?: number
+): Promise<{ release: () => Promise<void>; kept: () => Promise<boolean> }> {
+  return takeNamedLocks(
+    adapter,
+    rowsOn,
+    database => namedCollectionLockNames(database, slugs),
+    ENTITY_NOUN.collection,
+    waitMs
   );
-  const database = typeof selected?.name === "string" ? selected.name : null;
-  const names = namedCollectionLockNames(database, slugs);
-  const taken: string[] = [];
-  // In the reverse of the order taken, each once.
+}
+
+/**
+ * The named locks `namesIn` gives for the connection's database, taken as
+ * {@link takeNamedCollectionLocks} takes a collection's: in one statement, in order, every one
+ * released however the take ends short. A refusal names the entity as `noun`.
+ */
+async function takeNamedLocks(
+  adapter: object,
+  rowsOn: RowsOn,
+  namesIn: (database: string | null) => string[],
+  noun: string,
+  /** As `takeNamedCollectionLocks`'s: one wait over every name; left out, each waits on its own. */
+  waitMs?: number
+): Promise<{ release: () => Promise<void>; kept: () => Promise<boolean> }> {
+  const names = namesIn(await databaseNameOf(adapter, rowsOn));
+  // The names held: the first `held` of `names`.
+  let held = 0;
   const release = async (): Promise<void> => {
-    for (const name of taken.splice(0).reverse()) {
-      await tx.queryStatement(sql`SELECT RELEASE_LOCK(${name})`);
-    }
+    const releasing = names.slice(0, held).reverse();
+    held = 0;
+    if (releasing.length === 0) return;
+    await rowsOn(
+      sql`SELECT ${sql.join(
+        releasing.map(name => sql`RELEASE_LOCK(${name})`),
+        sql`, `
+      )}`
+    );
   };
+  const kept = async (): Promise<boolean> => {
+    const [row] = await rowsOn<{ kept: unknown }>(
+      sql`SELECT ${sql.join(
+        names.map(name => sql`IS_USED_LOCK(${name}) = CONNECTION_ID()`),
+        sql` AND `
+      )} AS ${sql.identifier("kept")}`
+    );
+    return Number(row?.kept) === 1;
+  };
+  let got: number;
   try {
-    for (const name of names) {
-      const [row] = await tx.queryStatement<{ locked: unknown }>(
-        sql`SELECT GET_LOCK(${name}, ${NAMED_LOCK_WAIT_SECONDS}) AS ${sql.identifier("locked")}`
-      );
-      if (Number(row?.locked) !== 1) {
-        throw NextlyError.conflict({
-          message:
-            "This collection is being changed elsewhere. Try again in a moment.",
-          logContext: { reason: "collection-named-lock-timeout", lock: name },
-        });
-      }
-      taken.push(name);
-    }
+    const [row] = await rowsOn<{ taken: unknown }>(
+      sql`SELECT ${
+        waitMs === undefined
+          ? takeInOrder(names, NAMED_LOCK_WAIT_SECONDS, false)
+          : takeInOrder(names, Math.ceil(waitMs / 1000), true)
+      } AS ${sql.identifier("taken")}`
+    );
+    got = Number(row?.taken);
   } catch (error) {
+    held = names.length;
     await release();
     throw error;
   }
-  return { release };
+  if (got === names.length) {
+    held = got;
+    return { release, kept };
+  }
+  // Refused part way: the names it got are released. A count that cannot be read says nothing of
+  // which it got, so every name is.
+  const counted = Number.isInteger(got) && got >= 0 && got < names.length;
+  held = counted ? got : names.length;
+  await release();
+  throw new NextlyError({
+    code: "COLLECTION_BEING_CHANGED",
+    publicMessage: `This ${noun} is being changed elsewhere. Try again in a moment.`,
+    logContext: {
+      reason: "collection-named-lock-timeout",
+      ...(counted ? { lock: names[got] } : { taken: String(got) }),
+    },
+  });
+}
+
+/**
+ * The rows a query answers on `db`, the handle a migration try's `before` and `settled` are given
+ * on MySQL (a transaction's Drizzle handle, or the try's session), each answering `[rows, fields]`.
+ */
+function rowsOnConnection(db: unknown): RowsOn {
+  return async <T>(query: SQL): Promise<T[]> => {
+    const [rows] = (await (
+      db as { execute(query: SQL): Promise<unknown> }
+    ).execute(query)) as [T[]];
+    return rows;
+  };
+}
+
+/**
+ * The rows a query answers on `session`, a connection held for one caller (`withSession`), its
+ * Drizzle query compiled for MySQL as the migration runner compiles one for its session.
+ */
+function rowsOnSession(session: StatementSession): RowsOn {
+  const compiler = new MySqlDialect();
+  return <T>(query: SQL): Promise<T[]> => {
+    const compiled = compiler.sqlToQuery(query);
+    return session.execute<T>(compiled.sql, compiled.params as SqlParam[]);
+  };
+}
+
+/**
+ * `entity` held as a collection delete holds a collection (`holdCollectionsIn` for `"update"`), on
+ * the connection `rowsOn` runs on: its named locks first (`namedEntityLockNames`), then its
+ * registry row `FOR UPDATE`, which waits for every entry write that already read the row for share
+ * to commit. An entry write that
+ * starts after waits at the named locks until `release`, which must run on the same connection. A
+ * take that fails releases what it got before it throws.
+ *
+ * MySQL documents a locking read's row locks for a read inside a transaction. So on a connection
+ * outside any transaction (`rowRead: "own-transaction"`) the read runs in a transaction of its
+ * own, committed once it has the lock, which makes that guarantee explicit rather than resting on
+ * how a read under autocommit takes its locks; the row's lock then ends and the named locks stay.
+ * Inside the caller's transaction (`"in-transaction"`) the read runs there.
+ */
+async function holdEntityWith(
+  adapter: object,
+  rowsOn: RowsOn,
+  entity: EntityRef,
+  rowRead: "in-transaction" | "own-transaction"
+): Promise<{ release: () => Promise<void>; kept: () => Promise<boolean> }> {
+  const named = await takeNamedLocks(
+    adapter,
+    rowsOn,
+    database => namedEntityLockNames(database, entity),
+    ENTITY_NOUN[entity.kind]
+  );
+  const own = rowRead === "own-transaction";
+  try {
+    if (own) await rowsOn(sql`START TRANSACTION`);
+    await rowsOn(
+      sql`SELECT ${sql.identifier("id")} FROM ${sql.identifier(registryTableOf(entity))} WHERE ${sql.identifier("slug")} = ${entity.slug} FOR UPDATE`
+    );
+    if (own) await rowsOn(sql`COMMIT`);
+  } catch (error) {
+    if (own) await rowsOn(sql`ROLLBACK`).catch(() => undefined);
+    await named.release();
+    throw error;
+  }
+  return named;
+}
+
+/**
+ * A deleting save's hold of `entity` on MySQL, on a connection held for it alone (`session`, from
+ * `withSession`, outside any transaction), for a save whose change runs on other connections (a
+ * push): the named locks belong to the server by name, so an entry write waits for them wherever it
+ * runs, and the registry row's lock ends with its statement, so the change may write the row.
+ * Released on `session` by `release` ({@link holdEntityWith}).
+ */
+export function holdEntityOnSession(
+  adapter: object,
+  session: StatementSession,
+  entity: EntityRef
+): Promise<{ release: () => Promise<void>; kept: () => Promise<boolean> }> {
+  return holdEntityWith(
+    adapter,
+    rowsOnSession(session),
+    entity,
+    "own-transaction"
+  );
+}
+
+/**
+ * A deleting save's hold of `entity` on MySQL, taken on the migration try's own connection
+ * (`db`, the handle the runner gives the try's `before`), as a collection delete holds it
+ * (`holdCollectionsIn` for `"update"`): its named locks first, then its registry row `FOR UPDATE`,
+ * which waits for every entry write that already read the row for share to commit. An entry write
+ * that starts after waits at the named locks until `release`, which runs on the same connection in
+ * the try's `settled`. A take that fails releases what it got before it throws.
+ */
+export async function holdEntityOnConnection(
+  adapter: object,
+  db: unknown,
+  entity: EntityRef
+): Promise<{ release: () => Promise<void>; connection: string }> {
+  const rowsOn = rowsOnConnection(db);
+  // The migration try's transaction, which the runner opens before `before` runs.
+  const hold = await holdEntityWith(adapter, rowsOn, entity, "in-transaction");
+  try {
+    // The connection the hold belongs to, for `closeHoldingConnection` where its release fails.
+    const [row] = await rowsOn<{ id: unknown }>(
+      sql`SELECT CONNECTION_ID() AS ${sql.identifier("id")}`
+    );
+    return { release: hold.release, connection: String(row?.id) };
+  } catch (error) {
+    await hold.release();
+    throw error;
+  }
+}
+
+/**
+ * Closes MySQL connection `connection` (its `CONNECTION_ID()`) from a pooled connection of
+ * `adapter`: where a hold's release failed on it, so its named locks end with it, rather than
+ * going back to the pool held. Run once the transaction on that connection has ended, never inside
+ * it, which closing would roll back. A connection already gone is passed over.
+ */
+export async function closeHoldingConnection(
+  adapter: {
+    executeQuery(statement: string, params?: SqlParam[]): Promise<unknown>;
+  },
+  connection: string
+): Promise<void> {
+  // A connection id is a whole number read from the server, never caller input.
+  if (!/^\d+$/.test(connection)) return;
+  const compiled = new MySqlDialect().sqlToQuery(
+    sql`KILL ${sql.raw(connection)}`
+  );
+  await adapter
+    .executeQuery(compiled.sql, compiled.params as SqlParam[])
+    .catch(() => undefined);
 }

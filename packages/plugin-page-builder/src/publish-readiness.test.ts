@@ -17,6 +17,7 @@ import {
   documentsWithin,
   planPublishReadiness,
   publishDependenciesRoute,
+  storedDocuments,
   systemReads,
   titlesAsCaller,
   type ReadinessReads,
@@ -639,5 +640,168 @@ describe("publishing what a page needs", () => {
       ["c1", { status: "published", _overwrite: true }],
       ["l1", { status: "published", _overwrite: true }],
     ]);
+  });
+});
+
+describe("the documents a publish of stored parts puts live", () => {
+  // Passed through to the read, which decides as whom it reads.
+  const caller = { overrideAccess: true } as const;
+  const page = (title: string) => ({ kind: "page", nodes: [], title });
+
+  /** A stored read answering `byLocale`, keyed by language ("" for none). */
+  function storedAs(byLocale: Record<string, Record<string, unknown> | null>) {
+    return vi.fn(async (_identity: unknown, request: { locale?: string }) => {
+      const found = byLocale[request.locale ?? ""];
+      if (found === null || found === undefined) {
+        return { kind: "absent" } as const;
+      }
+      return {
+        kind: "found",
+        values: Object.fromEntries(
+          Object.entries(found).map(([field, value]) => [
+            field,
+            value === undefined
+              ? ({ kind: "absent" } as const)
+              : ({ kind: "value", value } as const),
+          ])
+        ),
+      } as const;
+    });
+  }
+
+  it("reads each field named, in each language chosen, from the stored draft", async () => {
+    const read = storedAs({
+      en: { content: page("en body"), "hero.body": page("en hero") },
+      es: { content: page("es body"), "hero.body": page("es hero") },
+    });
+
+    const documents = await storedDocuments(
+      caller,
+      {
+        stored: { collection: "pages", id: "p1" },
+        fields: ["content", "hero.body"],
+        locales: ["en", "es"],
+      },
+      read
+    );
+
+    expect(read.mock.calls.map(([, request]) => request)).toEqual([
+      {
+        collection: "pages",
+        id: "p1",
+        fields: ["content", "hero.body"],
+        form: "draft",
+        locale: "en",
+      },
+      {
+        collection: "pages",
+        id: "p1",
+        fields: ["content", "hero.body"],
+        form: "draft",
+        locale: "es",
+      },
+    ]);
+    expect(read.mock.calls.every(([identity]) => identity === caller)).toBe(
+      true
+    );
+    expect(documents).toEqual([
+      page("en body"),
+      page("en hero"),
+      page("es body"),
+      page("es hero"),
+    ]);
+  });
+
+  it("reads once, in no language, when only the shared fields go live", async () => {
+    const read = storedAs({ "": { content: page("shared") } });
+
+    const documents = await storedDocuments(
+      caller,
+      { stored: { single: "home" }, fields: ["content"], locales: [] },
+      read
+    );
+
+    expect(read.mock.calls.map(([, request]) => request)).toEqual([
+      { single: "home", fields: ["content"], form: "draft" },
+    ]);
+    expect(documents).toEqual([page("shared")]);
+  });
+
+  it("reads the fields kept for every language once, in no language, beside those kept per language", async () => {
+    const read = storedAs({
+      en: { content: page("en body") },
+      es: { content: page("es body") },
+      "": { aside: page("shared aside") },
+    });
+
+    const documents = await storedDocuments(
+      caller,
+      {
+        stored: { collection: "pages", id: "p1" },
+        fields: ["content"],
+        sharedFields: ["aside"],
+        locales: ["en", "es"],
+      },
+      read
+    );
+
+    expect(read.mock.calls.map(([, request]) => request)).toEqual([
+      {
+        collection: "pages",
+        id: "p1",
+        fields: ["content"],
+        form: "draft",
+        locale: "en",
+      },
+      {
+        collection: "pages",
+        id: "p1",
+        fields: ["content"],
+        form: "draft",
+        locale: "es",
+      },
+      { collection: "pages", id: "p1", fields: ["aside"], form: "draft" },
+    ]);
+    expect(documents).toEqual([
+      page("en body"),
+      page("es body"),
+      page("shared aside"),
+    ]);
+  });
+
+  it("judges a field kept once for every language once", async () => {
+    const read = storedAs({
+      en: { content: page("same") },
+      es: { content: page("same") },
+    });
+
+    const documents = await storedDocuments(
+      caller,
+      {
+        stored: { collection: "pages", id: "p1" },
+        fields: ["content"],
+        locales: ["en", "es", "en"],
+      },
+      read
+    );
+
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(documents).toEqual([page("same")]);
+  });
+
+  it("answers nothing for a document it may not read, or a field with no value", async () => {
+    const read = storedAs({ en: null, es: { content: undefined } });
+
+    await expect(
+      storedDocuments(
+        caller,
+        {
+          stored: { collection: "pages", id: "p1" },
+          fields: ["content"],
+          locales: ["en", "es"],
+        },
+        read
+      )
+    ).resolves.toEqual([]);
   });
 });

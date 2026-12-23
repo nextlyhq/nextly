@@ -79,6 +79,12 @@ function oneLanguage(
  * place only, by the query that applies it. A read that carries every
  * language's values beside its own (`translations: "all"`) is told every
  * language too: each one's content is in its answer.
+ *
+ * Except a read of one document that asks each other language alone itself
+ * (`otherLanguagesAskedAlone`, with `translations: "all"`): it is told the
+ * language it reads, and each language its rule refuses is withheld from its
+ * answer, values and translation state alike. The translation page reads so,
+ * for a translator a rule limits to the language they translate into.
  */
 export function readLanguagesFor(
   cfg: SanitizedLocalizationConfig | undefined,
@@ -88,6 +94,7 @@ export function readLanguagesFor(
     translationStatus?: boolean;
     where?: unknown;
     translations?: "all";
+    otherLanguagesAskedAlone?: boolean;
   } = {}
 ): RuleLanguage {
   if (!cfg) return NO_LANGUAGE;
@@ -97,11 +104,19 @@ export function readLanguagesFor(
     !chain || chain.length === 0
       ? oneLanguage(cfg, requested)
       : { locale: chain[0], locales: chain };
+  const filtersByState =
+    isPlainObject(asked.where) && TRANSLATED_KEY in asked.where;
   const readsStates =
     asked.translationStatus === true ||
     asked.translations === "all" ||
-    (isPlainObject(asked.where) && TRANSLATED_KEY in asked.where);
-  return readsStates
+    filtersByState;
+  // Only where every language is asked alone after: a read of states alone
+  // asks no other language, and a filter by state is read by the query.
+  const asksEachAlone =
+    asked.otherLanguagesAskedAlone === true &&
+    asked.translations === "all" &&
+    !filtersByState;
+  return readsStates && !asksEachAlone
     ? { locale: read.locale, locales: everyLanguageOf(cfg).locales }
     : read;
 }

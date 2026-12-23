@@ -66,6 +66,7 @@ import type { Logger } from "../../../shared/types";
 import type { TeardownAdapter } from "../../collections/services/teardown-adapter-in-transaction";
 import { collectionTablesBySlug } from "../../dynamic-collections/services/collection-tables";
 import type { DynamicCollectionSchemaService } from "../../dynamic-collections/services/dynamic-collection-schema-service";
+import { judgeFieldGroupCopies } from "../../field-groups/field-group-fields-read-only";
 import { fieldGroupSlugList } from "../../field-groups/storage/field-group-field-type";
 import {
   appLanguageOrder,
@@ -94,8 +95,13 @@ import type {
   CollectionSaveDeps,
 } from "../../schema/builder-save/collection-save";
 import { entitySaveDeps } from "../../schema/builder-save/entity-save-deps";
+import type { PendingCreateJournal } from "../../schema/builder-save/file-road-journal";
 import { entityRelations } from "../../schema/builder-save/single-relations";
 import { singleEntity } from "../../schema/builder-save/stored-entity";
+import {
+  declinedRename,
+  refuseUnansweredRename,
+} from "../../schema/field-rename-answers";
 import { refuseRenamedFieldOntoTakenColumn } from "../../schema/rename-target";
 import { writeRegistryRowsWith } from "../../schema/schema-version";
 import {
@@ -106,8 +112,10 @@ import {
 } from "../../schema/services/apply-migration-statements";
 import { withSchemaChangeExcluded } from "../../schema/services/schema-change-exclusion";
 import { calculateSchemaHash } from "../../schema/services/schema-hash";
+import type { SqliteTypeChange } from "../../schema/services/sqlite-nullability-rebuild";
 import { assertNoNewSiblingClashes } from "../../schema/sibling-fields";
 
+import type { ReconcileSingleCompanionArgs } from "./reconcile-single-companion";
 import { singleTableFamiliesCollide } from "./resolve-single-table-name";
 import type {
   SingleRegistryService,
@@ -122,6 +130,14 @@ import type {
 const loadEntitySave = () => import("../../schema/builder-save/entity-save");
 const loadCollectionSave = () =>
   import("../../schema/builder-save/collection-save");
+const loadFileRoadJournal = () =>
+  import("../../schema/builder-save/file-road-journal");
+
+/** How a create's statements ended: its status, and the reason it failed where it did. */
+interface CreateApplied {
+  status: SingleMigrationStatus;
+  problem?: string;
+}
 
 /**
  * 🔴 The schema generators, the runtime-schema builder and the companion reconcile are loaded on
@@ -209,6 +225,14 @@ export interface UpdateSingleSchemaInput {
   updateData: Record<string, unknown>;
   /** The new field list, or undefined when the save changes only flags. */
   fields?: FieldDefinition[];
+  /**
+   * The registry columns that are settled from the Single as stored: called with the row re-read
+   * under the schema lock, before anything is planned or written, and answering the columns to
+   * write over `updateData`. A Builder save's version history and workflow judgement
+   * (`settleBuilderSave`) run here, so they start from the row the write replaces, never from one
+   * read before the lock that another save has since changed. It may refuse the save by throwing.
+   */
+  settle?: (current: DynamicSingleRecord) => Promise<Record<string, unknown>>;
   isLocalized: boolean;
   wasLocalized: boolean;
   /**
@@ -248,6 +272,19 @@ export interface UpdateSingleSchemaResult {
    * the fields were recorded without them; empty when they were applied or none was asked for.
    */
   refusedSettings: { field: string; setting: "required" | "unique" }[];
+  /**
+   * Where this save's migration failed past its main change (`migrationStatus` "failed", its row
+   * kept so a retry has one describing the table): why, as the admin is told it, and the migration
+   * files the writer kept, recorded applied nowhere, in run order; empty where none was kept. `next`
+   * says what to do where none was kept and saving again would not help.
+   */
+  failure?: {
+    reason: string;
+    keptFiles: string[];
+    /** Of `keptFiles`, the one a resolve checks against the database (the writer's `checked`). */
+    checked?: string | null;
+    next?: string;
+  };
 }
 
 /** One Required or Unique setting of a field leaving translation, and the SQL that undoes it. */
@@ -279,6 +316,41 @@ function withoutRefusedSettings<F extends { name: string }>(
 }
 
 /**
+ * The registry columns an update writes, as the row recorded them before it: what puts the row
+ * back when the update's change landed but its files could not be recorded applied. A column the
+ * row held no value in is written empty, so no requested value stays behind.
+ */
+function recordedRowOf(
+  input: UpdateSingleSchemaInput
+): Partial<DynamicSingleInsert> {
+  const existing = input.existing as unknown as Record<string, unknown>;
+  return Object.fromEntries(
+    [...Object.keys(input.updateData), "migrationStatus"].map(key => [
+      key,
+      existing[key] ?? null,
+    ])
+  );
+}
+
+/**
+ * A migration that failed past its main change: the writer kept its files, recorded applied
+ * nowhere, in development as outside it, and `result` names them, so the admin is told which.
+ */
+function noteKeptFiles(
+  result: UpdateSingleSchemaResult | undefined,
+  written:
+    | { files: readonly string[]; applied: boolean; checked?: string | null }
+    | undefined
+): void {
+  if (result?.failure && written?.applied === false) {
+    result.failure.keptFiles = [...written.files];
+    if (written.checked !== undefined) {
+      result.failure.checked = written.checked;
+    }
+  }
+}
+
+/**
  * The schema work an update has to do, decided before any statement runs.
  *
  * One plan covers both shapes of update. A field change renders statements; a save that only flips
@@ -294,6 +366,13 @@ interface UpdateDdlPlan {
    * applied by rebuilding the table once its statements have run, in the same transaction.
    */
   sqliteNullability?: ReadonlyMap<string, boolean>;
+  /**
+   * On SQLite, the type changes `migrationSQL` can't express (column → the type it becomes),
+   * applied by the same rebuild. The values were judged against the new type while planning.
+   */
+  sqliteTypes?: ReadonlyMap<string, SqliteTypeChange>;
+  /** The values judged again on the rebuild's own transaction, where it changes a type. */
+  sqliteTypeJudge?: (db: unknown) => Promise<void>;
   /** The field list the table holds once this plan has run. */
   fields: FieldDefinition[];
   /** The field list the table holds now. The companion reconcile diffs against it. */
@@ -448,7 +527,7 @@ export class SingleMetadataService {
     // 🔴 The exclusion wraps ALL THREE phases, not just the apply. A storage migration renaming
     // tables between the plan and the row write would leave this create describing storage that
     // moved underneath it, and the row is as much a part of the schema as the table is.
-    return withSchemaChangeExcluded(
+    const created = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -456,12 +535,29 @@ export class SingleMetadataService {
         migrationsDir: this.builderSave?.migrationsDir,
         issuesDdl: true,
       },
-      () => this.createSingleExcluded(input)
+      // The create's journal row, once its file has run, is recorded on every way out of it.
+      // The workflow it names takes effect in this process, for every caller of this service, in
+      // the same critical section as the write: refreshes serialize with saves, so an older one
+      // never publishes over a newer save's.
+      async () => {
+        const { withCreateJournal } = await loadFileRoadJournal();
+        const made = await withCreateJournal(journal =>
+          this.createSingleExcluded(input, journal)
+        );
+        await workflowsFollowSave(
+          { workflow: input.workflow },
+          input.slug,
+          made.record
+        );
+        return made;
+      }
     );
+    return created;
   }
 
   private async createSingleExcluded(
-    input: CreateSingleInput
+    input: CreateSingleInput,
+    journal: PendingCreateJournal
   ): Promise<CreateSingleResult> {
     // 0. RE-ASSERT ownership, now that the exclusion is held.
     //
@@ -472,12 +568,27 @@ export class SingleMetadataService {
     // the process restarts, even though the registry insert afterwards correctly rejects the
     // duplicate. The insert is what makes the row safe; it is not what makes the process safe.
     await this.assertCreateStillPossible(input);
+    // The workflow it names, and what it brings to every other entity, judged as a start judges
+    // them (`judgeBuilderSave`), under this lock and before anything is planned or written.
+    await (
+      await import(
+        "../../dynamic-collections/services/builder-workflow-refresh"
+      )
+    ).judgeBuilderSave("single", input.slug, null, {
+      status: input.status === true,
+      versions: input.versions ?? null,
+      localized: input.localized === true,
+      fields: input.fields ?? [],
+      workflow: input.workflow,
+    });
     // A new Single holds no pair of sibling fields yet, so every pair it is created with is new.
     assertNoNewSiblingClashes(
       { kind: "single", slug: input.slug },
       input.fields ?? [],
       null
     );
+    // A field group's fields are changed only in its own editor, for a request's save.
+    await judgeFieldGroupCopies(input.fields);
 
     // 1. PLAN, before anything is persisted or executed. The generator is a validator as well as a
     // renderer, so a request it refuses leaves nothing behind at all — no row, no table — and the
@@ -509,10 +620,11 @@ export class SingleMetadataService {
     // The direct apply never throws (a failure is a status the row records); the writer refuses
     // a save it could not write, leaving neither file nor table.
     const deps = this.saveDeps();
-    const migrationStatus =
+    const applied =
       deps === undefined
         ? await this.applyCreateDdl(input, plan)
-        : await this.writeCreate(deps, input, plan);
+        : await this.writeCreate(deps, input, plan, journal);
+    const migrationStatus = applied.status;
 
     // 4. RECORD, with the outcome already known.
     //
@@ -538,6 +650,10 @@ export class SingleMetadataService {
           { ...input, migrationStatus },
           { writeRow: write => writeRegistryRowsWith(this.adapter, write) }
         );
+
+    // 5. The journal's row of a create whose file ran here, now that its status is recorded: one
+    // row, done or failed with the reason, never "done" for a create the row above records failed.
+    await journal.record(migrationStatus, applied.problem);
 
     return { record, migrationStatus };
   }
@@ -937,7 +1053,7 @@ export class SingleMetadataService {
     // Only named fields at the top level, as a collection's API takes them: a field cannot be
     // created in, or moved into, a group with no name there (`assertTopLevelFieldsNamed`).
     if (input.fields !== undefined) assertTopLevelFieldsNamed(input.fields);
-    return withSchemaChangeExcluded(
+    const saved = await withSchemaChangeExcluded(
       {
         adapter: this.adapter,
         logger: this.logger,
@@ -954,8 +1070,20 @@ export class SingleMetadataService {
         // whose DDL would then run with no claim held.
         issuesDdl: mayIssueSchemaDdl(input),
       },
-      () => this.updateSingleSchemaExcluded(input)
+      // A change to its workflow, or to what the workflow needs, takes effect in this process, for
+      // every caller of this service, in the same critical section as the write: refreshes
+      // serialize with saves, so an older one never publishes over a newer save's.
+      async () => {
+        const updated = await this.updateSingleSchemaExcluded(input);
+        await workflowsFollowSave(
+          { workflow: input.updateData.workflow },
+          input.slug,
+          updated.record
+        );
+        return updated;
+      }
     );
+    return saved;
   }
 
   private async updateSingleSchemaExcluded(
@@ -995,6 +1123,8 @@ export class SingleMetadataService {
         args.fields,
         current.fields ?? []
       );
+      // A field group's fields are changed only in its own editor, for a request's save.
+      await judgeFieldGroupCopies(args.fields, () => current.fields);
     }
 
     // The `was*` flags describe the state being transitioned FROM, so they follow the refreshed
@@ -1017,8 +1147,11 @@ export class SingleMetadataService {
       wasStatus,
       hasStatus,
     });
+    // The columns settled from the row as this lock holds it (`settle`), before anything changes.
+    const settled = args.settle === undefined ? {} : await args.settle(current);
     const input: UpdateSingleSchemaInput = {
       ...args,
+      updateData: { ...args.updateData, ...settled },
       existing: current,
       wasLocalized: layout.wasStored,
       wasStatus,
@@ -1043,6 +1176,7 @@ export class SingleMetadataService {
     // A field renamed onto a column that is already there is refused here, before anything
     // changes: the archive write of a field leaving translation, just below, is the first write a
     // save makes.
+    await this.refuseUnansweredRename(input);
     await this.refuseRenameOntoTakenColumn(input);
 
     // The history checks a Builder save makes, before that first write, where a writer is set up.
@@ -1056,6 +1190,7 @@ export class SingleMetadataService {
 
     // 1. PLAN. May reject; nothing is persisted and no statement has run.
     const plan = await this.planUpdate(input);
+    if (plan) await this.refuseCompanionTakingOthersElements(input, plan);
 
     // 2. APPLY, then 3. RECORD. The apply returns a status rather than throwing, except for a
     // refusal (see below). Where a writer is set up, the update is written first as the Single's
@@ -1086,7 +1221,15 @@ export class SingleMetadataService {
     let migrationStatus = input.existing.migrationStatus;
     const updateData = { ...input.updateData };
     let refusedSettings: UpdateSingleSchemaResult["refusedSettings"] = [];
+    let failure: UpdateSingleSchemaResult["failure"];
     if (outcome) {
+      if (outcome.status === "failed" && outcome.reason !== undefined) {
+        failure = {
+          reason: outcome.reason,
+          keptFiles: [],
+          ...(outcome.next === undefined ? {} : { next: outcome.next }),
+        };
+      }
       const { status: applied, refused } = outcome;
       if (applied !== undefined) {
         updateData.migrationStatus = applied;
@@ -1118,7 +1261,12 @@ export class SingleMetadataService {
       this.registry.updateSingle(input.slug, updateData, { source: "ui" })
     );
 
-    return { record, migrationStatus, refusedSettings };
+    return {
+      record,
+      migrationStatus,
+      refusedSettings,
+      ...(failure === undefined ? {} : { failure }),
+    };
   }
 
   /**
@@ -1140,10 +1288,11 @@ export class SingleMetadataService {
    * the schema writes its settings-only migration, as a collection's does.
    *
    * A failure before the apply, or in its main migration, is thrown as before, with nothing
-   * written. Past the main migration the apply reports rather than throws, and so does this: where
+   * written. Past the main migration the apply reports rather than throws, and so does this. Where
    * the writer then refuses to record the files applied (the database does not stand as their
-   * snapshot says), the files are kept and the outcome is recorded as a failed migration, so the
-   * registry row is still written.
+   * snapshot says), the change has landed and its files are kept: the row is put back as it was
+   * recorded and the writer's refusal is thrown, naming the files and the steps that finish the
+   * change, the last of them a `nextly migrate` that brings the row in step with the files.
    */
   private async writeUpdate(
     deps: CollectionSaveDeps,
@@ -1192,8 +1341,13 @@ export class SingleMetadataService {
       // recorded applied nowhere, never taken as applied.
       return ran.outcome?.status === "failed" ? "partly-applied" : undefined;
     };
+    let written: Awaited<ReturnType<typeof writeEntitySave>>;
     try {
-      await writeEntitySave(deps, save, applyAndRecord);
+      // A plan that builds the whole table again (its table missing) builds what the database
+      // lacks, so the check before the push does not take the missing table for drift.
+      written = await writeEntitySave(deps, save, applyAndRecord, {
+        buildsWholeTable: plan?.describesWholeTable === true,
+      });
     } catch (error) {
       if (ran.result === undefined) throw error;
       this.logger.error(
@@ -1201,13 +1355,22 @@ export class SingleMetadataService {
           error instanceof Error ? error.message : String(error)
         }`
       );
-      return this.recordUpdate(
-        input,
-        { refused: [], ...ran.outcome, status: "failed" },
-        leaving
+      // The row the step wrote describes the requested shape, which no applied file records: it
+      // goes back to what was recorded, and the steps the refusal names bring it forward.
+      await writeRegistryRowsWith(this.adapter, () =>
+        this.registry.updateSingle(input.slug, recordedRowOf(input), {
+          source: "ui",
+        })
       );
+      // The apply registered the requested shape with the running server, which the table does
+      // not stand as: forgotten, so the next use rebuilds it from the table as it is.
+      if (this.adapter) {
+        this.retractRuntimeSchema(this.adapter, input.existing.tableName);
+      }
+      throw error;
     }
     if ("rowError" in ran) throw ran.rowError;
+    noteKeptFiles(ran.result, written);
     if (plan && leaving.length > 0 && ran.outcome?.status !== "failed") {
       const outcome = ran.outcome;
       const refused = await this.applyLeavingStep(
@@ -1336,7 +1499,15 @@ export class SingleMetadataService {
       wasStored: input.wasLocalized,
       isStored: input.isLocalized,
       statusChanges: input.wasStatus !== input.hasStatus,
-      renamed: companion?.rename,
+      // A companion rename the request declined moves no value: it is dropped and added.
+      renamed:
+        companion !== undefined &&
+        !declinedRename({
+          from: { name: companion.rename.from },
+          to: { name: companion.rename.to },
+        })
+          ? companion.rename
+          : undefined,
       liveTable: async () =>
         (
           await introspectLiveSnapshot(adapter.getDrizzle(), dialect, [
@@ -1381,10 +1552,45 @@ export class SingleMetadataService {
     plan: UpdateDdlPlan | null,
     save: CollectionSave
   ): Promise<UpdateSingleSchemaResult> {
-    const { writeEntitySave } = await loadEntitySave();
+    const [{ writeEntitySave }, { appliedFieldsOf }] = await Promise.all([
+      loadEntitySave(),
+      import("../../schema/builder-save/stopped-save"),
+    ]);
     // `apply` does not run where the writer runs the file itself.
     await writeEntitySave(deps, save, () => Promise.resolve(undefined), {
       runsFile: true,
+      // A file that stops part way is settled to what of it applied: the row then records the
+      // fields as far as the database holds them, and the save is thrown as the report of it.
+      onSettled: async report => {
+        const fields = appliedFieldsOf(
+          (input.existing.fields ?? []) as unknown as FieldDefinition[],
+          input.fields ?? [],
+          report
+        );
+        await this.recordUpdate(
+          {
+            ...input,
+            fields,
+            updateData: {
+              ...input.updateData,
+              fields,
+              schemaHash: calculateSchemaHash(
+                fields as unknown as FieldConfig[]
+              ),
+            },
+          },
+          { status: "applied", refused: [] }
+        );
+        // The running server's table follows the fields the row records, as after an apply.
+        if (plan) {
+          await this.registerUpdatedRuntimeSchema(
+            input,
+            { ...plan, fields },
+            deps.adapter,
+            input.isLocalized
+          );
+        }
+      },
     });
     const outcome = plan
       ? await this.applyUpdateDdl(input, plan, false, "file")
@@ -1517,6 +1723,75 @@ export class SingleMetadataService {
   }
 
   /**
+   * Refuse a schema change, on a road that takes the request's answers, that removes a field and
+   * adds another of the same type with no answer for the pair (`refuseUnansweredRename`): it is
+   * never taken for a rename by guesswork. Asked before anything changes.
+   */
+  private async refuseUnansweredRename(
+    input: UpdateSingleSchemaInput
+  ): Promise<void> {
+    if (input.fields === undefined) return;
+    const { schema, candidates } = await this.renameCandidatesOf(
+      input,
+      input.fields
+    );
+    refuseUnansweredRename(
+      `The Single "${input.slug}"`,
+      candidates,
+      field => schema.storageNameOf(input.existing.tableName, field),
+      {
+        // A stored field without a name names nothing an answer could refer to.
+        before: (input.existing.fields ?? []).flatMap(f =>
+          typeof f.name === "string" ? [f.name] : []
+        ),
+        after: input.fields.map(f => f.name),
+      }
+    );
+    schema.refuseRenameJoiningTranslation(
+      `The Single "${input.slug}"`,
+      candidates,
+      { was: input.wasLocalized, is: input.isLocalized }
+    );
+  }
+
+  /**
+   * The translated field the request answered as a drop and an add, from the same candidates the
+   * refusal asks about (`translatedFieldDroppedByAnswer`), or none.
+   */
+  private async translatedFieldDroppedByAnswer(
+    input: UpdateSingleSchemaInput
+  ): Promise<string | undefined> {
+    if (input.fields === undefined) return undefined;
+    const { schema, candidates } = await this.renameCandidatesOf(
+      input,
+      input.fields
+    );
+    return schema.translatedFieldDroppedByAnswer(
+      candidates,
+      input.wasLocalized
+    );
+  }
+
+  /** The pairs this change could be renaming (`renameCandidatesOf`), with the service that read them. */
+  private async renameCandidatesOf(
+    input: UpdateSingleSchemaInput,
+    fields: FieldDefinition[]
+  ) {
+    const { DynamicCollectionSchemaService } = await import(
+      "../../dynamic-collections/services/dynamic-collection-schema-service"
+    );
+    const schema = new DynamicCollectionSchemaService(undefined, this.dialect);
+    return {
+      schema,
+      candidates: schema.renameCandidatesOf(
+        (input.existing.fields ?? []) as unknown as FieldDefinition[],
+        fields,
+        { was: input.wasLocalized, is: input.isLocalized }
+      ),
+    };
+  }
+
+  /**
    * The first step of a field leaving translation (`archiveFieldsLeavingTranslation`), for a
    * save whose flags were derived inside the exclusion. Nothing is asked when the save sends no
    * fields or the Single is translated neither before nor after it; a save that turns translation
@@ -1577,7 +1852,20 @@ export class SingleMetadataService {
       newFields: input.fields,
       wasLocalized: input.wasLocalized,
       isLocalized: input.isLocalized,
+      // The translated field the request answered as a drop and an add: that removal, and only
+      // that one, is the request's.
+      ...(await this.droppedByAnswerArgs(input)),
     });
+  }
+
+  /** What the translated-field preflight is told of a drop the request answered for, if any. */
+  private async droppedByAnswerArgs(
+    input: UpdateSingleSchemaInput
+  ): Promise<{ renamed?: null; droppedByAnswer?: string }> {
+    const droppedByAnswer = await this.translatedFieldDroppedByAnswer(input);
+    return droppedByAnswer === undefined
+      ? {}
+      : { renamed: null, droppedByAnswer };
   }
 
   private async refreshForUpdate(
@@ -1798,6 +2086,7 @@ export class SingleMetadataService {
 
     // What SQLite can't alter in place, which the apply rebuilds the table for.
     const sqliteNullability = new Map<string, boolean>();
+    const sqliteTypes = new Map<string, SqliteTypeChange>();
     return {
       leavingSettings: deferred.leavingSettings,
       migrationSQL: schemaService.generateAlterTableMigration(
@@ -1828,13 +2117,136 @@ export class SingleMetadataService {
           ...groupMigration,
           onSqliteNullability: (column, required) =>
             sqliteNullability.set(column, required),
+          onSqliteTypeChange: (column, change) =>
+            sqliteTypes.set(column, change),
         }
       ),
       sqliteNullability,
+      sqliteTypes,
+      sqliteTypeJudge: this.typeChangeJudgeInRebuild(
+        input.slug,
+        tableName,
+        {
+          previousFields: startingFields,
+          fields,
+          wasLocalized,
+          isLocalized,
+          migrationStatus: existing.migrationStatus,
+        },
+        schemaService
+      ),
       fields,
       previousFields,
       describesWholeTable: false,
       ownsMigrationStatus: true,
+    };
+  }
+
+  /**
+   * Each field whose type the save changes, judged over the value it holds (in each language, for
+   * a translated one), as every road that changes a field's type judges it, read through `db`: the
+   * app's database while the save is planned, the rebuild's own transaction where SQLite rebuilds
+   * the table (`typeChangeJudgeInRebuild`). Loaded here, as the save preconditions are, so the
+   * schema machinery stays out of the service's boot.
+   */
+  private async typeChangeRefusals(
+    db: unknown,
+    slug: string,
+    tableName: string,
+    change: {
+      previousFields: FieldDefinition[];
+      fields: FieldDefinition[];
+      wasLocalized: boolean;
+      isLocalized: boolean;
+      migrationStatus: string | null | undefined;
+    },
+    schemaService: Pick<DynamicCollectionSchemaService, "detectFieldRename">
+  ) {
+    const adapter = this.adapter;
+    if (!adapter) return [];
+    const [
+      {
+        entityLabel,
+        fieldTypeChangeRefusals,
+        perLanguageAfter,
+        perLanguageBefore,
+      },
+      { builtByFor },
+    ] = await Promise.all([
+      import("../../schema/value-conversion/type-change/field-type-changes"),
+      import("../../schema/pipeline/registered-collections"),
+    ]);
+    const rename = schemaService.detectFieldRename(
+      change.previousFields,
+      change.fields
+    );
+    return fieldTypeChangeRefusals(db, adapter.getCapabilities().dialect, {
+      label: entityLabel("single", slug),
+      table: tableName,
+      ...perLanguageBefore(
+        { localized: change.wasLocalized },
+        tableName,
+        change.previousFields
+      ),
+      ...perLanguageAfter({ localized: change.isLocalized }, change.fields),
+      previous: change.previousFields,
+      next: change.fields,
+      ...(rename !== null
+        ? { renamed: new Map([[rename.from.name, rename.to.name]]) }
+        : {}),
+      migrationStatus: change.migrationStatus ?? null,
+      builtBy: builtByFor("single", true),
+    });
+  }
+
+  /**
+   * The same judgement, for the SQLite rebuild that makes a type change: run on the rebuild's own
+   * transaction, before its copy, so a value written after the save was planned is judged too, and
+   * no write can come between it and the copy (SQLite's one connection runs the transaction alone).
+   * The save's statements have run by then, a rename among them, so the fields before are read
+   * under the names they now have.
+   */
+  private typeChangeJudgeInRebuild(
+    slug: string,
+    tableName: string,
+    change: {
+      previousFields: FieldDefinition[];
+      fields: FieldDefinition[];
+      wasLocalized: boolean;
+      isLocalized: boolean;
+      migrationStatus: string | null | undefined;
+    },
+    schemaService: Pick<DynamicCollectionSchemaService, "detectFieldRename">
+  ): (db: unknown) => Promise<void> {
+    const rename = schemaService.detectFieldRename(
+      change.previousFields,
+      change.fields
+    );
+    const previousFields =
+      rename === null
+        ? change.previousFields
+        : change.previousFields.map(field =>
+            field.name === rename.from.name
+              ? { ...field, name: rename.to.name }
+              : field
+          );
+    return async db => {
+      const refusals = await this.typeChangeRefusals(
+        db,
+        slug,
+        tableName,
+        { ...change, previousFields },
+        schemaService
+      );
+      if (refusals.length === 0) return;
+      const { typeChangeError } = await import(
+        "../../schema/value-conversion/type-change/field-type-changes"
+      );
+      const errors = refusals.map(typeChangeError);
+      throw NextlyError.validation({
+        errors,
+        logContext: { single: slug, fields: errors.map(e => e.path) },
+      });
     };
   }
 
@@ -1873,44 +2285,15 @@ export class SingleMetadataService {
       "../../dynamic-collections/services/save-preconditions"
     );
     const dialect = adapter.getCapabilities().dialect;
-    // Each field whose type the save changes, judged over the value it holds (in each language,
-    // for a translated one), as every road that changes a field's type judges it. Loaded here, as
-    // the save preconditions are, so the schema machinery stays out of the service's boot.
-    const [
-      {
-        entityLabel,
-        fieldTypeChangeRefusals,
-        perLanguageBefore,
-        typeChangeError,
-      },
-      { builtByFor },
-    ] = await Promise.all([
-      import("../../schema/value-conversion/type-change/field-type-changes"),
-      import("../../schema/pipeline/registered-collections"),
-    ]);
-    const rename = schemaService.detectFieldRename(
-      change.previousFields,
-      change.fields
+    const { typeChangeError } = await import(
+      "../../schema/value-conversion/type-change/field-type-changes"
     );
-    const typeChanges = await fieldTypeChangeRefusals(
+    const typeChanges = await this.typeChangeRefusals(
       adapter.getDrizzle(),
-      dialect,
-      {
-        label: entityLabel("single", slug),
-        table: tableName,
-        ...perLanguageBefore(
-          { localized: change.wasLocalized },
-          tableName,
-          change.previousFields
-        ),
-        previous: change.previousFields,
-        next: change.fields,
-        ...(rename !== null
-          ? { renamed: new Map([[rename.from.name, rename.to.name]]) }
-          : {}),
-        migrationStatus: change.migrationStatus ?? null,
-        builtBy: builtByFor("single", true),
-      }
+      slug,
+      tableName,
+      change,
+      schemaService
     );
     const where = await this.whereTheValuesAre(change);
     const onMain = await refusalsForCollectionSave({
@@ -2563,7 +2946,13 @@ export class SingleMetadataService {
     plan: UpdateDdlPlan,
     undoRename: readonly string[]
   ): Promise<void> {
-    if (!plan.migrationSQL && !plan.sqliteNullability?.size) return;
+    if (
+      !plan.migrationSQL &&
+      !plan.sqliteNullability?.size &&
+      !plan.sqliteTypes?.size
+    ) {
+      return;
+    }
     try {
       await applyMigrationWhole({
         db: adapter.getDrizzle(),
@@ -2572,10 +2961,16 @@ export class SingleMetadataService {
         entity: "single",
         tolerateApplied: true,
         busyTable: this.busyTableWait(adapter),
-        sqliteNullability: plan.sqliteNullability && {
+        sqliteNullability: {
           adapter,
           tableName,
-          required: plan.sqliteNullability,
+          required: plan.sqliteNullability ?? new Map(),
+          ...(plan.sqliteTypes === undefined
+            ? {}
+            : { types: plan.sqliteTypes }),
+          ...(plan.sqliteTypeJudge === undefined
+            ? {}
+            : { judge: plan.sqliteTypeJudge }),
         },
       });
     } catch (refusal) {
@@ -2624,6 +3019,50 @@ export class SingleMetadataService {
   }
 
   /**
+   * Refuse, before anything of the save is written or run, what the companion reconcile after the
+   * main table's change would drop of another owner's (`removed-elements.ts`). Asked once the plan
+   * is made rather than in the apply: a save that runs its own migration file runs it first, so a
+   * refusal in the apply would come after the file had changed the main table.
+   */
+  private async refuseCompanionTakingOthersElements(
+    input: UpdateSingleSchemaInput,
+    plan: UpdateDdlPlan
+  ): Promise<void> {
+    const adapter = this.adapter;
+    if (!adapter) return;
+    const { refuseSingleCompanionTakingOthersElements } = await import(
+      "./reconcile-single-companion"
+    );
+    await refuseSingleCompanionTakingOthersElements(
+      await this.companionChange(input, plan, adapter)
+    );
+  }
+
+  /** The companion's change in this save: what the reconcile applies, and what its drops are judged by. */
+  private async companionChange(
+    input: UpdateSingleSchemaInput,
+    plan: UpdateDdlPlan,
+    adapter: DrizzleAdapter
+  ): Promise<ReconcileSingleCompanionArgs> {
+    return {
+      slug: input.slug,
+      tableName: input.existing.tableName,
+      oldFields: plan.previousFields,
+      newFields: plan.fields,
+      localized: input.isLocalized,
+      wasLocalized: input.wasLocalized,
+      // The companion's own `_status`, before and after this save.
+      status: input.layout?.isPublishedPerLanguage ?? input.hasStatus,
+      wasStatus: input.layout?.wasPublishedPerLanguage ?? input.wasStatus,
+      statusFromEntryInEveryLanguage:
+        input.layout?.statusFromEntryInEveryLanguage,
+      adapter,
+      // One rename rule for every column: the main table's decides a translated field's too.
+      renamed: await this.detectedFieldRename(plan.previousFields, plan.fields),
+    };
+  }
+
+  /**
    * Run the plan, reporting how far it got.
    *
    * Returns undefined when the plan owns no status — a flag-only save with no adapter registered
@@ -2657,6 +3096,10 @@ export class SingleMetadataService {
     status: SingleMigrationStatus | undefined;
     /** The leaving settings refused, so the fields are recorded without them; else empty. */
     refused: LeavingSettingStep[];
+    /** Why a "failed" status was reached, as the admin is told it; the database's words go to the log. */
+    reason?: string;
+    /** What to do, where saving again would not clear the failure. */
+    next?: string;
   }> {
     const adapter = this.adapter;
     const tableName = input.existing.tableName;
@@ -2670,6 +3113,11 @@ export class SingleMetadataService {
         refused: [],
       };
     }
+
+    const companion = await this.companionChange(input, plan, adapter);
+    const { reconcileSingleCompanion } = await import(
+      "./reconcile-single-companion"
+    );
 
     // Before the try below, as the migration is: a failure here stops the save before the main
     // table changes.
@@ -2699,7 +3147,11 @@ export class SingleMetadataService {
         this.logger.error(
           `[Singles] Table "${tableName}" not found after migration update`
         );
-        return { status: "failed", refused: [] };
+        return {
+          status: "failed",
+          refused: [],
+          reason: "its table was not found after the change",
+        };
       }
 
       // 🔴 Past this point the MAIN table holds `plan.fields`. The companion may or may not follow,
@@ -2710,30 +3162,11 @@ export class SingleMetadataService {
       // default locale from main on enable, restore and archive on disable, ADD/DROP columns as
       // translatable fields change. Reported as a failed migration rather than thrown: the main
       // table is already in its new shape, and the row describing it is what makes a retry possible.
-      const { reconcileSingleCompanion } = await import(
-        "./reconcile-single-companion"
-      );
       try {
         await reconcileSingleCompanion({
+          ...companion,
           busyTable: this.busyTableWait(adapter),
-          slug: input.slug,
-          tableName,
-          oldFields: plan.previousFields,
-          newFields: plan.fields,
-          localized: input.isLocalized,
-          wasLocalized: input.wasLocalized,
-          // The companion's own `_status`, before and after this save.
-          status: input.layout?.isPublishedPerLanguage ?? input.hasStatus,
-          wasStatus: input.layout?.wasPublishedPerLanguage ?? input.wasStatus,
-          statusFromEntryInEveryLanguage:
-            input.layout?.statusFromEntryInEveryLanguage,
-          adapter,
           joinedBefore,
-          // One rename rule for every column: the main table's decides a translated field's too.
-          renamed: await this.detectedFieldRename(
-            plan.previousFields,
-            plan.fields
-          ),
         });
       } catch (companionError) {
         // 🔴 The shape is RETRACTED here, never rebound, because nothing at this level knows what
@@ -2759,7 +3192,11 @@ export class SingleMetadataService {
               : String(companionError)
           }`
         );
-        return { status: "failed", refused: [] };
+        return {
+          status: "failed",
+          refused: [],
+          reason: "its translations table did not follow the change",
+        };
       }
 
       // The Required and Unique settings of fields leaving translation, now that their shared
@@ -2826,7 +3263,13 @@ export class SingleMetadataService {
           `[Singles] "${tableName}" is recorded as a failed migration and this save only ` +
             `describes a change to it, so its status is left as failed`
         );
-        return { status: "failed", refused: [] };
+        return {
+          status: "failed",
+          refused: [],
+          reason:
+            "an earlier change to it did not finish, and a change to some of its fields does not clear that",
+          next: "The server log holds the earlier failure: check the table against the Single's fields.",
+        };
       }
 
       return { status: "applied", refused: [] };
@@ -2856,7 +3299,11 @@ export class SingleMetadataService {
       if (plan.migrationSQL) {
         this.logger.error(`[Singles] Migration SQL was: ${plan.migrationSQL}`);
       }
-      return { status: "failed", refused: [] };
+      return {
+        status: "failed",
+        refused: [],
+        reason: "the database refused a step after the change to its table",
+      };
     }
   }
 
@@ -3121,10 +3568,11 @@ export class SingleMetadataService {
   private async writeCreate(
     deps: CollectionSaveDeps,
     input: CreateSingleInput,
-    plan: CreateDdlPlan
-  ): Promise<SingleMigrationStatus> {
+    plan: CreateDdlPlan,
+    journal: PendingCreateJournal
+  ): Promise<CreateApplied> {
     const { writeCollectionSave } = await loadCollectionSave();
-    await writeCollectionSave(deps, {
+    const save: CollectionSave = {
       kind: "single",
       slug: input.slug,
       previous: null,
@@ -3139,22 +3587,33 @@ export class SingleMetadataService {
         [],
         plan.fields
       )),
+    };
+    // The create's journal row is this service's to write, once the check below has decided how
+    // the create went.
+    const written = await writeCollectionSave(deps, save, {
+      journal: "caller",
     });
-    if (!deps.applies) return "pending";
+    // Held from here: the file has run and committed, so every way out records the row.
+    journal.hold(
+      written.journalEvent === undefined
+        ? undefined
+        : { adapter: deps.adapter, save, event: written.journalEvent }
+    );
+    if (!deps.applies) return { status: "pending" };
     return this.finishCreate(input, plan, deps.adapter);
   }
 
   private async applyCreateDdl(
     input: CreateSingleInput,
     plan: CreateDdlPlan
-  ): Promise<SingleMigrationStatus> {
+  ): Promise<CreateApplied> {
     const { migrationSQL } = plan;
     const adapter = this.adapter;
     if (!adapter) {
       this.logger.warn(
         "[Singles] No adapter registered, migration not executed"
       );
-      return "pending";
+      return { status: "pending" };
     }
 
     try {
@@ -3166,12 +3625,11 @@ export class SingleMetadataService {
         this.busyTableWait(adapter)
       );
     } catch (error) {
-      this.logger.error(
-        `[Singles] Migration execution failed for "${input.tableName}": ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Migration execution failed for "${input.tableName}": ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
 
     return this.finishCreate(input, plan, adapter);
@@ -3186,7 +3644,7 @@ export class SingleMetadataService {
     input: CreateSingleInput,
     plan: CreateDdlPlan,
     adapter: DrizzleAdapter
-  ): Promise<SingleMigrationStatus> {
+  ): Promise<CreateApplied> {
     const { fields, isLocalized, hasStatus } = plan;
     // Observed, not assumed. "Applied" has to mean the table is there, holding every requested
     // column as the type asked for: the desired table a push compares the live one with, built as
@@ -3212,18 +3670,16 @@ export class SingleMetadataService {
         })
       );
     } catch (error) {
-      this.logger.error(
-        `[Singles] Could not read the columns of "${input.tableName}" after migration: ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Could not read the columns of "${input.tableName}" after migration: ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
     if (leftOut.length > 0) {
-      this.logger.error(
-        `[Singles] Table "${input.tableName}" was not created as requested: ${describeColumnsLeftOut(leftOut)}`
-      );
-      return "failed";
+      const problem = `Table "${input.tableName}" was not created as requested: ${describeColumnsLeftOut(leftOut)}`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
 
     await this.registerRuntimeSchema(
@@ -3259,15 +3715,14 @@ export class SingleMetadataService {
         adapter,
       });
     } catch (error) {
-      this.logger.error(
-        `[Singles] Companion provisioning failed for "${input.tableName}": ${
-          error instanceof Error ? error.message : String(error)
-        }`
-      );
-      return "failed";
+      const problem = `Companion provisioning failed for "${input.tableName}": ${
+        error instanceof Error ? error.message : String(error)
+      }`;
+      this.logger.error(`[Singles] ${problem}`);
+      return { status: "failed", problem };
     }
 
-    return "applied";
+    return { status: "applied" };
   }
 
   /**
@@ -3337,7 +3792,7 @@ async function refuseFillsTheirFieldsRefuse(
   // A renamed field keeps its column and its value; only a field new to the table is filled.
   const renamedTo = schemaService.detectFieldRename(oldFields, newFields)?.to
     .name;
-  const { validateEntryData } = await import(
+  const { validateEntryData, NOT_AN_ENTRY_WRITE } = await import(
     "../../../shared/lib/entry-validation"
   );
   const errors: { path: string; code: string; message: string }[] = [];
@@ -3353,6 +3808,9 @@ async function refuseFillsTheirFieldsRefuse(
     if (fill === undefined) continue;
     const issues = await validateEntryData({ [field.name]: fill }, [field], {
       mode: "create",
+      // The value a new field's column is filled with as the schema changes:
+      // the schema's own default, which no one writes.
+      write: NOT_AN_ENTRY_WRITE,
     });
     for (const issue of issues) {
       errors.push({
@@ -3366,4 +3824,24 @@ async function refuseFillsTheirFieldsRefuse(
     }
   }
   if (errors.length > 0) throw NextlyError.validation({ errors });
+}
+
+/**
+ * After a Single save this service made, its workflow takes effect in this process
+ * (`refreshAfterBuilderSave`): the one place every Single create and schema update reaches, the
+ * Builder's and the exported services' alike, so none has to ask for it and none asks twice.
+ * Called holding the save's schema lock.
+ */
+async function workflowsFollowSave(
+  sent: { workflow?: unknown },
+  slug: string,
+  record: { workflow?: unknown }
+): Promise<void> {
+  await (
+    await import("../../dynamic-collections/services/builder-workflow-refresh")
+  ).refreshAfterBuilderSave(sent, {
+    kind: "single",
+    slug,
+    workflow: record.workflow,
+  });
 }

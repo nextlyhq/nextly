@@ -457,7 +457,17 @@ export function isComponentInstance(node: BlockNode): boolean {
 // Component definitions — the envelope a `kind: "component"` document carries
 // ---------------------------------------------------------------------------
 
-/** The value shapes an exposed property may be edited as. */
+/**
+ * The value shapes an exposed property may be edited as.
+ *
+ * `style` is a block's block style: it holds the id of one of the site's
+ * block styles for the target's block type, or `""` for the block's own
+ * look, and is worn in the node's classes rather than in a prop. A
+ * component varies a block's look through it alone; there is no color
+ * property. Code switching over these types must handle it.
+ *
+ * `style` is @experimental: it settles with the component style property.
+ */
 export const EXPOSED_PROPERTY_TYPES = [
   "text",
   "richText",
@@ -465,6 +475,7 @@ export const EXPOSED_PROPERTY_TYPES = [
   "link",
   "visibility",
   "select",
+  "style",
 ] as const;
 
 /**
@@ -575,7 +586,12 @@ export interface ExposedProperty {
   label: string;
   /** The node in THIS document's tree carrying the value. Validated to exist. */
   nodeId: string;
-  /** Dot path into that node's props, in the binding-path grammar. */
+  /**
+   * Dot path into that node's props, in the binding-path grammar. A
+   * `visibility` or `style` property drives the node itself, not a prop, and
+   * stores its type's fixed path (`"visibility"`, `"blockStyle"`), which the
+   * resolver never follows.
+   */
   propPath: string;
   /** How the inspector edits it. */
   type: ExposedPropertyType;
@@ -587,6 +603,14 @@ export interface ExposedProperty {
    * system to the instance author.
    */
   options?: readonly { value: string; label: string }[];
+  /**
+   * For a `visibility` property only: whether its block is shown where a
+   * placement and its variant choose nothing. Left out, the block is shown,
+   * as it was before this field existed; `false` hides it until a variant or
+   * a placement shows it. The component's own view still draws the block, so
+   * it can be edited.
+   */
+  shown?: boolean;
 }
 
 /**

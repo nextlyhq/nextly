@@ -1,0 +1,24 @@
+---
+title: NOT_A_LOCAL_DATABASE
+description: "The command line was asked to run without asking against a database that is not on this machine, so the run was refused before anything was changed."
+---
+
+## Cause
+
+The command line was asked to run without asking against a database that is not on this machine, so the run was refused before anything was changed.
+
+On the machine the database is on, the command line runs every operation without asking, as that machine's owner. It does so only for a database on this machine; a staging or live site is reached through its command door, where its AI access level and approval page apply. The command line refuses a database elsewhere before it gets this far, so this code is the approval rules' own second line.
+
+## Fix
+
+- Run the command with `--site <name>` to reach the site through its command door.
+- Or point `DATABASE_URL` at a database on this machine.
+
+## Example
+
+```text
+✗ The command line runs without asking only against a database on this machine; this target isn't one, so nothing was changed.
+  Why:  Only a database on this machine runs every operation without asking; a staging or live site is reached through its command door, where its own rules apply.
+  Next: Run it with `--site <name>` to reach the site through its command door.
+  Docs: https://nextlyhq.com/docs/cli/errors/not-a-local-database  (NOT_A_LOCAL_DATABASE)
+```

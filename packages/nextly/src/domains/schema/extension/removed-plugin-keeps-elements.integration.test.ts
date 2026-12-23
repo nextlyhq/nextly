@@ -12,7 +12,7 @@
  */
 import { randomBytes } from "node:crypto";
 
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 
 import { defineCollection, text } from "../../../config";
 import { createAdapter } from "../../../database/factory";
@@ -33,6 +33,10 @@ import { _resetEnvCache } from "../../../shared/lib/env";
 import { SchemaOwnersRepository } from "../ownership/schema-owners-repository";
 import { applyDesiredSchema } from "../pipeline/index";
 
+import {
+  configuredPluginNames,
+  setActiveConfiguredPlugins,
+} from "./active-schema";
 import { col } from "./dsl";
 
 const POSTS = "dc_ke_posts";
@@ -58,10 +62,11 @@ const removed = definePlugin({
 });
 
 /**
- * Stays configured. Its first version adds a column and an index on it; its
- * second keeps the column and stops declaring the index.
+ * Stays configured. Its first version adds a column and an index on it; a
+ * later one keeps the column and stops declaring the index, or stops declaring
+ * both and indexes the app's column instead, so it still declares schema.
  */
-const staying = (withIndex: boolean) =>
+const staying = (withIndex: boolean, withColumn = true) =>
   definePlugin({
     name: "kept-elements-staying",
     version: "0.0.0",
@@ -70,6 +75,14 @@ const staying = (withIndex: boolean) =>
       schema: {
         extend: [
           ({ schema }) => {
+            if (!withColumn) {
+              // An index on the app's own column, so it still declares schema and adds no column
+              // the push could read as `mark` renamed.
+              schema.extendTable(POSTS, {
+                indexes: [{ columns: ["headline"] }],
+              });
+              return;
+            }
             schema.extendTable(POSTS, {
               columns: { mark: col.shortText({ nullable: true }) },
               ...(withIndex ? { indexes: [{ columns: ["mark"] }] } : {}),
@@ -79,6 +92,13 @@ const staying = (withIndex: boolean) =>
       },
     },
   });
+
+/** The staying plugin's next version: still configured, with no schema declaration at all. */
+const stayingWithoutSchema = definePlugin({
+  name: "kept-elements-staying",
+  version: "0.0.1",
+  nextly: "*",
+});
 
 /**
  * The app's two collections, each field required at the first boot and
@@ -170,6 +190,11 @@ async function restartAndPush(
     plugins,
     collections: [posts(true), notes(true)],
   });
+  return pushAgain(postsRequired, notesRequired);
+}
+
+/** The app's collections pushed again in the running process, as a reload pushes them. */
+function pushAgain(postsRequired: boolean, notesRequired: boolean) {
   return applyDesiredSchema(
     {
       collections: {
@@ -325,6 +350,88 @@ describeEachDialect("a plugin removed from the configuration", dialect => {
 });
 
 describeEachDialect("a plugin still configured", dialect => {
+  it("has the column it stops declaring removed with its index, and nothing else", async () => {
+    const adapter = await firstBoot(dialect);
+    // The consent a deploy gives to drop the column's values.
+    vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", `${POSTS}.mark`);
+    try {
+      const pushed = await restartAndPush(
+        adapter,
+        [removed, staying(false, false)],
+        true,
+        true
+      );
+      expect(pushed.success, JSON.stringify(pushed)).toBe(true);
+      expect(await columnsOf(adapter, dialect, POSTS)).not.toContain("mark");
+      const indexes = await indexesOf(adapter, dialect, POSTS);
+      expect(indexes.some(name => name.includes("mark"))).toBe(false);
+      expect(indexes.some(name => name.includes("stamp"))).toBe(true);
+      expect(await columnsOf(adapter, dialect, POSTS)).toContain("stamp");
+      expect(indexes.some(name => name.includes("headline"))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // Its next version declares no schema at all: beside another plugin that still declares one, and
+  // with nothing left declaring a schema, so none is compiled. Still configured, it removes its own
+  // parts as it would by declaring them no more; the removed plugin's are kept.
+  it.each([
+    { form: "another plugin still declaring a schema", others: [removed] },
+    { form: "nothing declaring a schema", others: [] },
+  ])(
+    "has the column and index it added removed once its next version declares no schema, with the data-loss consent ($form)",
+    async ({ others }) => {
+      const adapter = await firstBoot(dialect);
+      // The control: the first boot's push made the column and its index.
+      expect(await columnsOf(adapter, dialect, POSTS)).toContain("mark");
+      expect(
+        (await indexesOf(adapter, dialect, POSTS)).some(name =>
+          name.includes("mark")
+        )
+      ).toBe(true);
+      vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", `${POSTS}.mark`);
+      try {
+        const pushed = await restartAndPush(
+          adapter,
+          [...others, stayingWithoutSchema],
+          true,
+          true
+        );
+        expect(pushed.success, JSON.stringify(pushed)).toBe(true);
+        expect(await columnsOf(adapter, dialect, POSTS)).not.toContain("mark");
+        const indexes = await indexesOf(adapter, dialect, POSTS);
+        expect(indexes.some(name => name.includes("mark"))).toBe(false);
+        expect(await columnsOf(adapter, dialect, POSTS)).toContain("stamp");
+        expect(indexes.some(name => name.includes("stamp"))).toBe(true);
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    }
+  );
+
+  it("has the column and index it added removed when it comes back declaring no schema, though nothing else changed since the last push", async () => {
+    const adapter = await firstBoot(dialect);
+    // Taken out: what it added is kept, and the push's result is remembered for the next one.
+    const out = await restartAndPush(adapter, [removed], true, true);
+    expect(out.success, JSON.stringify(out)).toBe(true);
+    expect(await columnsOf(adapter, dialect, POSTS)).toContain("mark");
+    // Back in the configuration, as a reload publishes it, in a version that declares no schema:
+    // the compiled schema and the collections are as the last push had them.
+    setActiveConfiguredPlugins(
+      configuredPluginNames([removed, stayingWithoutSchema])
+    );
+    vi.stubEnv("NEXTLY_ACCEPT_DATA_LOSS", `${POSTS}.mark`);
+    try {
+      const pushed = await pushAgain(true, true);
+      expect(pushed.success, JSON.stringify(pushed)).toBe(true);
+      expect(await columnsOf(adapter, dialect, POSTS)).not.toContain("mark");
+      expect(await columnsOf(adapter, dialect, POSTS)).toContain("stamp");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("has the index it stops declaring removed, and nothing else", async () => {
     const adapter = await firstBoot(dialect);
     expect(

@@ -1,42 +1,43 @@
 /**
- * Which of the Content panel's headings the person folded, remembered for
- * them across visits.
+ * Which of the Content panel's headings the person folded, kept for them on
+ * the server so every device draws the panel as they left it.
  *
- * Kept with the admin's other interface preferences in the device memory, so
- * it follows the same rules: signing out forgets it with everything else
- * about the person, and where the site turns remembering off it holds for the
- * page alone. Read when the panel first draws rather than after, so a folded
- * heading never paints open first: the sidebar draws only in the browser.
+ * The folds are the person's preferences (`useMyPreferences`), which a fresh
+ * tab has from the startup request, with the menu, before the panel draws.
+ * Until they answer, the panel's frame (the menu the device remembers) draws
+ * the folds the server last answered on this device. A fold is drawn at once
+ * and kept behind it.
+ *
+ * The device's own folds of before the server kept them are forgotten once
+ * and never read: the next fold keeps them on the server.
  *
  * @module components/layout/sidebar/lib/content-folds
  */
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useMemo } from "react";
 
 import {
-  keepHeldPreference,
-  recallHeldPreference,
-} from "@admin/lib/device-memory/device-memory";
+  preferencesAnsweredOnDevice,
+  useChangeMyPreferences,
+  useDrawnPreferences,
+  useMyPreferences,
+} from "@admin/hooks/queries/useMyPreferences";
+import { forgetHeldPreference } from "@admin/lib/device-memory/device-memory";
 
-const FOLDS_KEY = "nextly:admin:content-panel-folds";
+/** Where the device alone kept the folds, before the server kept them. */
+const DEVICE_FOLDS_KEY = "nextly:admin:content-panel-folds";
 
 /** The fold key of a heading: `collections`, `singles` or `group:<slug>`. */
 export function groupFoldKey(slug: string): string {
   return `group:${slug}`;
 }
 
-/** The folded headings as kept, or none when nothing (or nothing valid) is. */
-function readFolds(): Set<string> {
-  try {
-    const parsed: unknown = JSON.parse(recallHeldPreference(FOLDS_KEY) ?? "[]");
-    return new Set(
-      Array.isArray(parsed)
-        ? parsed.filter((key): key is string => typeof key === "string")
-        : []
-    );
-  } catch {
-    // A value written by something else, or corrupted: start unfolded.
-    return new Set();
-  }
+let deviceFoldsForgotten = false;
+
+/** Forget the folds the device alone kept, once per page. */
+function forgetDeviceFolds(): void {
+  if (deviceFoldsForgotten) return;
+  deviceFoldsForgotten = true;
+  forgetHeldPreference(DEVICE_FOLDS_KEY);
 }
 
 export interface ContentFolds {
@@ -44,18 +45,39 @@ export interface ContentFolds {
   toggle: (key: string) => void;
 }
 
-/** The panel's folds, read once on mount and kept on every toggle. */
+/**
+ * The panel's folds: what this page draws of the person's preferences, or
+ * until they answer the last the server answered on this device. Reads
+ * nothing itself, so the frame drawn before the session is known can draw
+ * them; the panel's own read brings the answer. A toggle is drawn at once and
+ * kept on the server.
+ */
 export function useContentFolds(): ContentFolds {
-  const [folded, setFolded] = useState(readFolds);
-  const toggle = useCallback((key: string) => {
-    // From what is kept, not this render's set, so two quick toggles both
-    // apply; the write stays in the handler, out of React's render.
-    const next = readFolds();
-    if (next.has(key)) next.delete(key);
-    else next.add(key);
-    keepHeldPreference(FOLDS_KEY, JSON.stringify([...next]));
-    setFolded(next);
+  const preferences = useMyPreferences({ read: false });
+  const change = useChangeMyPreferences();
+  const drawn = useDrawnPreferences();
+  const answered = preferences.data?.contentFolds;
+
+  useEffect(() => {
+    forgetDeviceFolds();
   }, []);
+
+  const folded = useMemo(
+    () => new Set(answered ?? preferencesAnsweredOnDevice()?.contentFolds),
+    [answered]
+  );
+  const toggle = useCallback(
+    (key: string) => {
+      // From what this page draws now, not this render's set, so two quick
+      // toggles both apply.
+      const now =
+        drawn()?.contentFolds ??
+        preferencesAnsweredOnDevice()?.contentFolds ??
+        [];
+      change({ contentFolds: { [key]: !now.includes(key) } });
+    },
+    [change, drawn]
+  );
   const isFolded = useCallback((key: string) => folded.has(key), [folded]);
   return { isFolded, toggle };
 }

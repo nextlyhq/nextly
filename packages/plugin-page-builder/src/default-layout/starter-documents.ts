@@ -3,14 +3,24 @@
  * only from core blocks, so a fresh site's first page already looks like a
  * website.
  *
- * - The header: the site's name linking home, the first five pages (oldest
- *   first) as links, and a "Contact us" button to `/contact`.
+ * - The header: the site's name linking home, a Menu of up to five pages
+ *   (oldest first), and a "Contact us" button to `/contact`.
  * - The footer: the site's name, a "Pages" column with the first four pages,
- *   and "© <current year> <site name>".
+ *   and "© <current year> <site name>". On a site whose visitors may not
+ *   read the pages collection, which refuses a list of it they could not
+ *   see, the footer is made without its Pages column.
  *
  * The name and the year come from the site binding source, so they follow
- * site settings without anyone editing the starter. The page links are a
+ * site settings without anyone editing the starter. The header's page links
+ * are one Menu holding the pages it was given, picked by reference, so phones
+ * get "☰"; with none it holds no links and asks the builder for grey sample
+ * links, which never reach the published page. The footer's page links are a
  * Collection list of the pages collection, so they follow the pages.
+ *
+ * {@link starterDocument} is the one design every starter header is made
+ * from: a new site's seed and "Create a header" alike. A starter header
+ * stored before the header held a Menu keeps its list of pages; nothing
+ * stored is rewritten.
  *
  * Every colour, padding and gap is a design variable (`$token`), never a
  * value, so the starter follows the site's light and dark values and its
@@ -41,8 +51,8 @@ const CONTACT_LABEL = "Contact us";
 /** Where the call to action leads: a plain address, edited like any link. */
 const CONTACT_ADDRESS = "/contact";
 
-/** How many pages the header links to. */
-const HEADER_PAGE_LINKS = 5;
+/** How many pages the header's Menu links to. */
+export const HEADER_PAGE_LINKS = 5;
 
 /** How many pages the footer's Pages column links to. */
 const FOOTER_PAGE_LINKS = 4;
@@ -145,8 +155,37 @@ function pageLinks(
   );
 }
 
-/** The starter header's tree. */
-function headerNodes(pagesCollection: string): Node[] {
+/**
+ * The site's published pages when the header is made, as one Menu: each a
+ * picked page link by reference, so its title and address are read when the page
+ * is drawn, at most `HEADER_PAGE_LINKS`, in the order given (oldest first).
+ * With none, it holds no links and asks the builder for sample links while
+ * its links are never written. No style of its own: the Menu's defaults,
+ * which follow the site's values, and "☰" at its default screen size.
+ */
+function starterMenu(
+  id: string,
+  pagesCollection: string,
+  pageIds: readonly string[]
+): Node {
+  const picked = pageIds.slice(0, HEADER_PAGE_LINKS);
+  return node(
+    id,
+    "core/menu",
+    picked.length === 0
+      ? { samplesWhenEmpty: true }
+      : {
+          links: picked.map((entryId, index) => ({
+            id: `${id}-${String(index + 1)}`,
+            entryCollection: pagesCollection,
+            entryId,
+          })),
+        }
+  );
+}
+
+/** The starter header's tree, around the Menu that draws its page links. */
+function headerNodes(pages: Node): Node[] {
   const name = node(
     "starter-header-name",
     "core/button",
@@ -155,12 +194,6 @@ function headerNodes(pagesCollection: string): Node[] {
       bindings: { label: siteNameBinding },
       styles: styled({ ...textLink("color.text"), fontWeight: 700 }),
     }
-  );
-  const pages = pageLinks(
-    "starter-header-pages",
-    pagesCollection,
-    HEADER_PAGE_LINKS,
-    row("space.stack")
   );
   const contact = node("starter-header-contact", "core/button", {
     label: CONTACT_LABEL,
@@ -206,8 +239,14 @@ function headerNodes(pagesCollection: string): Node[] {
   ];
 }
 
-/** The starter footer's tree. */
-function footerNodes(pagesCollection: string): Node[] {
+/**
+ * The starter footer's tree; without its Pages column where
+ * `withPagesColumn` is false, the rest as it is.
+ */
+function footerNodes(
+  pagesCollection: string,
+  withPagesColumn: boolean
+): Node[] {
   const name = node(
     "starter-footer-name",
     "core/text",
@@ -284,7 +323,7 @@ function footerNodes(pagesCollection: string): Node[] {
             box(
               "starter-footer-columns",
               { ...row("space.section-y"), alignItems: "flex-start" },
-              [name, pagesColumn]
+              withPagesColumn ? [name, pagesColumn] : [name]
             ),
             copyright,
           ],
@@ -295,17 +334,32 @@ function footerNodes(pagesCollection: string): Node[] {
 }
 
 /**
- * The starter component's document for `area`, its links drawn from the
- * pages collection as the site RESOLVED it (a host may rename it).
+ * The starter component's document for `area`: the header's page links one
+ * Menu holding `pageIds` (the published pages the site has, oldest first),
+ * the footer's a list of the pages collection as the site RESOLVED it (a
+ * host may rename it). The one design both a new site's seed and "Create a
+ * header" make.
  */
 export function starterDocument(
   area: StarterArea,
-  pagesCollection: string
+  pagesCollection: string,
+  pageIds: readonly string[],
+  /**
+   * The footer's: whether it holds its Pages column. True unless the site
+   * refused the column's list (`starter-seed`).
+   */
+  options: { readonly withPagesColumn?: boolean } = {}
 ): BlockDocument {
-  const nodes =
+  return componentOf(
     area === "header"
-      ? headerNodes(pagesCollection)
-      : footerNodes(pagesCollection);
+      ? headerNodes(
+          starterMenu("starter-header-menu", pagesCollection, pageIds)
+        )
+      : footerNodes(pagesCollection, options.withPagesColumn !== false)
+  );
+}
+
+function componentOf(nodes: Node[]): BlockDocument {
   return {
     formatVersion: DOCUMENT_FORMAT_VERSION,
     kind: "component",

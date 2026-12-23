@@ -6,9 +6,16 @@
  * size whatever the zoom.
  *
  * It holds a heading ("Start building About us" on a page, "Add the first
- * block" elsewhere), a primary "＋ Add a block", a secondary "Insert a saved
- * section" where the host offers one, the line "or drag a block here", and a
- * row of starter pages under "or start from a page" when the host passes any.
+ * block" elsewhere), a primary "＋ Add a block", a secondary "Add a saved
+ * section" where the host offers one, and the line "or drag a block here".
+ * Where the host offers typing (an empty page), "Start typing" comes first,
+ * as the primary, and "＋ Add a block" steps back to a secondary: a page
+ * of words, a privacy policy, starts by typing, and a designed page still
+ * has its block and its saved section one press away.
+ * Starter pages the host passes are whole ready-made pages, not sections, so
+ * they fold behind one line, "Or start from a ready-made page (N)", which
+ * opens them in place and reads "Hide ready-made pages" while they are open.
+ * The area opens folded each time it is drawn: nothing remembers the fold.
  *
  * ## In the body, holding it open
  *
@@ -28,7 +35,7 @@
  */
 
 import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import { Plus } from "lucide-react";
+import { ChevronDown, ChevronUp, Plus, TextCursor } from "lucide-react";
 import * as React from "react";
 
 import type { Point } from "../geometry";
@@ -49,6 +56,12 @@ export interface StarterPage {
   readonly title: string;
   /** A small picture of the page, drawn by the host. */
   readonly picture?: React.ReactNode;
+  /**
+   * Why the site can't use this starter, in the host's words; absent for one
+   * it can. Such a starter is still listed, dimmed, so an author sees it and
+   * why rather than wondering where it went, but pressing it starts nothing.
+   */
+  readonly unavailable?: string | undefined;
 }
 
 /**
@@ -147,7 +160,12 @@ interface StartAreaProps {
   readonly dragging: boolean;
   /** "＋ Add a block" was pressed; `control` is the button. */
   readonly onStart: (control: HTMLElement) => void;
-  /** "Insert a saved section" was pressed; absent, the button is too. */
+  /**
+   * "Start typing" was pressed. Absent, the button is too, and "＋ Add a
+   * block" is the primary.
+   */
+  readonly onStartTyping?: (() => void) | undefined;
+  /** "Add a section" was pressed; absent, the button is too. */
   readonly onSavedSection?: (() => void) | undefined;
   /** Starter pages to begin from; absent or empty, no row is drawn. */
   readonly starters?: readonly StarterPage[] | undefined;
@@ -155,33 +173,143 @@ interface StartAreaProps {
   readonly onStarter?: ((id: string) => void) | undefined;
 }
 
-/** The row of starter pages, under its heading. */
+/**
+ * The starter pages, folded behind one line that says how many there are.
+ * Pressed, the line opens the tiles in place under it and reads "Hide
+ * ready-made pages", which folds them again. It is a disclosure button: its
+ * state is `aria-expanded`, and it names the tiles it controls.
+ */
 function StarterRow({
-  heading,
+  open,
+  onToggle,
+  show,
+  hide,
+  notAvailable,
   starters,
   onStarter,
 }: {
-  readonly heading: string;
+  /** Whether the tiles are drawn: held by the area, which grows with them. */
+  readonly open: boolean;
+  readonly onToggle: () => void;
+  readonly show: string;
+  readonly hide: string;
+  /** What a starter the site can't use says above its reason. */
+  readonly notAvailable: string;
   readonly starters: readonly StarterPage[];
   readonly onStarter: ((id: string) => void) | undefined;
 }): React.JSX.Element {
+  const id = React.useId();
+  const Chevron = open ? ChevronUp : ChevronDown;
   return (
     <div className="nx-page-start__starters">
-      <p className="nx-page-start__line">{heading}</p>
-      <ul className="nx-page-start__tiles">
-        {starters.map(starter => (
-          <li key={starter.id}>
-            <button
-              type="button"
-              className="nx-page-start__tile"
-              onClick={() => onStarter?.(starter.id)}
-            >
-              {starter.picture}
-              <span>{starter.title}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <button
+        type="button"
+        className="nx-page-start__more"
+        aria-expanded={open}
+        // Names the tiles only while they are drawn: folded, they are not in
+        // the page for it to name.
+        aria-controls={open ? `${id}-tiles` : undefined}
+        onClick={onToggle}
+      >
+        {open ? hide : show}
+        <Chevron size={14} aria-hidden="true" />
+      </button>
+      {open ? (
+        <ul id={`${id}-tiles`} className="nx-page-start__tiles">
+          {starters.map((starter, index) => (
+            <li key={starter.id}>
+              <StarterTile
+                id={`${id}-${String(index)}`}
+                starter={starter}
+                notAvailable={notAvailable}
+                onStarter={onStarter}
+              />
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * One starter's tile: its picture and title, pressed to start the page from
+ * it. A starter the site can't use is dimmed and says so, with the host's
+ * reason, on a panel over its picture, so its tile is as tall as the others
+ * and the reason is still there to read; pressing it does nothing. It stays
+ * a focusable button (`aria-disabled`, not `disabled`) so a keyboard user can
+ * reach it and hear why; its name is its title alone, and the note and
+ * reason describe it.
+ *
+ * The picture is drawn BESIDE the button, never in it, hidden from assistive
+ * technology and inert: it draws the page's own blocks, and a page with a
+ * form draws a submit button and links, which inside the tile's button would
+ * nest a button in a button (invalid HTML, which React reports as a hydration
+ * fault). The button holds the title alone, so its name is all it shows, and
+ * it covers the whole tile (`::after` in the sheet), so the tile is pressed
+ * anywhere as before.
+ */
+function StarterTile({
+  id,
+  starter,
+  notAvailable,
+  onStarter,
+}: {
+  /** A prefix unique on the page, for the ids its words are read by. */
+  readonly id: string;
+  readonly starter: StarterPage;
+  readonly notAvailable: string;
+  readonly onStarter: ((id: string) => void) | undefined;
+}): React.JSX.Element {
+  const reason = starter.unavailable;
+  const picture = (
+    <span className="nx-page-start__tile-thumb" aria-hidden="true" inert>
+      {starter.picture}
+    </span>
+  );
+  if (reason === undefined) {
+    return (
+      <div className="nx-page-start__tile">
+        {picture}
+        <button
+          type="button"
+          className="nx-page-start__tile-button"
+          onClick={() => onStarter?.(starter.id)}
+        >
+          {starter.title}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="nx-page-start__tile" data-unavailable="">
+      {/* The picture's box holds the dimmed picture and, over it, the words
+        that say why: the tile stays a picture and a title, as tall as the
+        others, and the words keep their contrast on their own panel. They
+        are outside the button, so its name stays the title it shows, and
+        describe it. */}
+      <span className="nx-page-start__tile-picture">
+        {picture}
+        <span className="nx-page-start__tile-why">
+          <span id={`${id}-note`} className="nx-page-start__tile-note">
+            {notAvailable}
+          </span>
+          <span id={`${id}-reason`} className="nx-page-start__tile-reason">
+            {reason}
+          </span>
+        </span>
+      </span>
+      <button
+        type="button"
+        className="nx-page-start__tile-button"
+        aria-disabled="true"
+        aria-describedby={`${id}-note ${id}-reason`}
+        // Reported to nobody: the site can't hold this starter, so there is
+        // nothing for the host to start.
+        onClick={event => event.preventDefault()}
+      >
+        {starter.title}
+      </button>
     </div>
   );
 }
@@ -197,11 +325,16 @@ export function StartArea({
   place,
   dragging,
   onStart,
+  onStartTyping,
   onSavedSection,
   starters = [],
   onStarter,
 }: StartAreaProps): React.JSX.Element {
   const area = React.useRef<HTMLDivElement | null>(null);
+  // Whether the starter pages are open, held here rather than in their row:
+  // opening them makes the area taller, and the body is held open by the
+  // area's height, measured as this component draws.
+  const [startersOpen, setStartersOpen] = React.useState(false);
   useBodyRoom(area, place !== null);
   const words = startWords(document.kind, title);
   return (
@@ -223,9 +356,22 @@ export function StartArea({
         {words.title}
       </p>
       <div className="nx-page-start__actions">
+        {onStartTyping === undefined ? null : (
+          <button
+            type="button"
+            className="nx-page-start__add"
+            onClick={onStartTyping}
+          >
+            <TextCursor size={16} aria-hidden="true" />
+            {words.typing}
+          </button>
+        )}
         <button
           type="button"
           className="nx-page-start__add"
+          // Second to "Start typing" where it is offered: drawn as the
+          // secondary buttons beside it, so the area has one primary.
+          data-secondary={onStartTyping === undefined ? undefined : ""}
           onClick={event => onStart(event.currentTarget)}
         >
           <Plus size={16} aria-hidden="true" />
@@ -244,7 +390,11 @@ export function StartArea({
       <p className="nx-page-start__line">{words.drag}</p>
       {starters.length === 0 ? null : (
         <StarterRow
-          heading={words.starters}
+          open={startersOpen}
+          onToggle={() => setStartersOpen(was => !was)}
+          show={words.showStarters(starters.length)}
+          hide={words.hideStarters}
+          notAvailable={words.notAvailable}
           starters={starters}
           onStarter={onStarter}
         />

@@ -1,6 +1,7 @@
 /**
  * The plugin-owned `templates` collection: the designs a collection's entries
- * are drawn with, and the own designs single entries are drawn with instead.
+ * are drawn with (its default template and any named alternates an entry may
+ * pick), and the own designs single entries are drawn with instead.
  *
  * A template is a builder document of kind `template`, stored as an entry like
  * a page, so it has drafts, publishing, history, the soft lock and recovery
@@ -19,6 +20,14 @@ import { defineCollection, text, type CollectionConfig } from "nextly/config";
 
 import { blocks } from "../fields/blocksHelper";
 import {
+  PICK_ENTRY_COLLECTION_FIELD,
+  PICK_ENTRY_FIELD,
+  PICK_ENTRY_ID_FIELD,
+  PICK_TEMPLATE_FIELD,
+  TEMPLATE_PICKS_SLUG,
+} from "../templates/template-picks-contract";
+import {
+  TEMPLATE_ALTERNATE_OF_FIELD,
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_ENTRY_COLLECTION_FIELD,
   TEMPLATE_ENTRY_FIELD,
@@ -39,6 +48,15 @@ export const TEMPLATES_SLUG = "templates";
  * module's runtime imports, and re-exported here beside the collection.
  */
 export { TEMPLATE_COLLECTION_FIELD };
+
+/**
+ * The field an alternate template names its collection in, declared in the
+ * preview contract beside `collection` and re-exported here.
+ */
+export { TEMPLATE_ALTERNATE_OF_FIELD };
+
+/** Where an entry's pick of an alternate is kept; see `template-picks-contract`. */
+export { TEMPLATE_PICKS_SLUG };
 
 /** The blocks field holding the template's design. */
 export const TEMPLATE_CONTENT_FIELD = "content";
@@ -93,6 +111,9 @@ export function templatesCollection(): CollectionConfig {
       text({ name: "title", required: true, maxLength: 255 }),
       text({
         name: TEMPLATE_COLLECTION_FIELD,
+        // Kept once for every language, as each names one collection,
+        // entry or address whatever the language read in.
+        localized: false,
         label: "Collection",
         // Not required of the field, since an entry's own design leaves it
         // empty (stored as no value, which the unique index lets many rows
@@ -108,8 +129,24 @@ export function templatesCollection(): CollectionConfig {
           // collection, and its panel says whose entry it serves.
           condition: { field: TEMPLATE_ENTRY_FIELD, equals: "" },
           description:
-            "The collection whose entries this template draws. A collection has one template, and it cannot be changed once the template exists.",
+            "The collection whose entries this template draws. A collection has one default template, and it cannot be changed once the template exists.",
         },
+      }),
+      // An alternate template's collection: one of the collection's further
+      // named templates, which an entry picks in its form instead of the
+      // default. Not unique, since a collection may have many; indexed, so a
+      // collection's templates are one query. An alternate leaves
+      // `collection` empty, so that field's unique index holds exactly one
+      // default per collection, and an existing template is its
+      // collection's default with nothing rewritten. Set when the alternate
+      // is made, and never changed: the form shows it through the collection
+      // control, so it is not drawn on its own.
+      text({
+        name: TEMPLATE_ALTERNATE_OF_FIELD,
+        localized: false,
+        label: "Alternate of",
+        index: true,
+        admin: { hidden: true },
       }),
       // The four fields below are the plugin's own bookkeeping, written as the
       // system when an own design is made and when its template is deleted,
@@ -119,6 +156,7 @@ export function templatesCollection(): CollectionConfig {
       // "Own design".
       text({
         name: TEMPLATE_ENTRY_FIELD,
+        localized: false,
         label: "Entry",
         // One own design per entry, held by the database on every dialect,
         // whichever path the write takes.
@@ -131,24 +169,28 @@ export function templatesCollection(): CollectionConfig {
       }),
       text({
         name: TEMPLATE_ENTRY_COLLECTION_FIELD,
+        localized: false,
         label: "Entry's collection",
         index: true,
         admin: { hidden: true },
       }),
       text({
         name: TEMPLATE_ENTRY_ID_FIELD,
+        localized: false,
         label: "Entry id",
         admin: { hidden: true },
       }),
       // Indexed: deleting a template finds the designs copied from it by it.
       text({
         name: TEMPLATE_FORKED_FROM_FIELD,
+        localized: false,
         label: "Copied from",
         index: true,
         admin: { hidden: true },
       }),
       text({
         name: TEMPLATE_ADDRESS_FIELD,
+        localized: false,
         label: "Address",
         // One collection per address on every dialect and under concurrent
         // writes; the guard names the collection holding one before the
@@ -169,6 +211,9 @@ export function templatesCollection(): CollectionConfig {
           // A collection's template only: an entry's own design is drawn at
           // its entry's address and has none of its own.
           condition: { field: TEMPLATE_ENTRY_FIELD, equals: "" },
+          // An alternate is drawn at its collection's address, stored on the
+          // default; the guard refuses one of its own, and the control says
+          // where its entries are served instead.
           placeholder: "/blog",
           description:
             "Where this collection's entries are served: with /blog, the entry hello is served at /blog/hello once the template is published. Changing it moves every entry to the new address and frees the old ones.",
@@ -203,6 +248,79 @@ export function templatesCollection(): CollectionConfig {
         TEMPLATE_ADDRESS_FIELD,
         "status",
       ],
+    },
+  });
+}
+
+/**
+ * The plugin-owned `template-picks` collection: which alternate template an
+ * entry picked, one row per entry, none meaning the default (see
+ * `templates/template-picks-contract`).
+ *
+ * Written only by the template actions, as the system, after asking whether
+ * the person may update the entry, and by the cascades that keep it in step
+ * with deletes; never through the wire API. Read as the system too: a pick
+ * names entries by id, a draft's among them, so no visitor reads it.
+ */
+export function templatePicksCollection(): CollectionConfig {
+  return defineCollection({
+    slug: TEMPLATE_PICKS_SLUG,
+    labels: {
+      singular: "Collection template pick",
+      plural: "Collection template picks",
+    },
+    fields: [
+      // The key of the picking entry (`entryDesignKey`), unique, so an entry
+      // has one pick whatever writes race for it, on every dialect.
+      text({
+        name: PICK_ENTRY_FIELD,
+        localized: false,
+        label: "Entry",
+        required: true,
+        unique: true,
+      }),
+      // Indexed: a collection's picks are one query, for its entry list and
+      // for a collection's delete.
+      text({
+        name: PICK_ENTRY_COLLECTION_FIELD,
+        localized: false,
+        label: "Entry's collection",
+        required: true,
+        index: true,
+      }),
+      text({
+        name: PICK_ENTRY_ID_FIELD,
+        localized: false,
+        label: "Entry id",
+        required: true,
+      }),
+      // Indexed: deleting an alternate finds and counts the entries using
+      // it by this field.
+      text({
+        name: PICK_TEMPLATE_FIELD,
+        localized: false,
+        label: "Collection template",
+        required: true,
+        index: true,
+      }),
+    ],
+    access: {
+      // Constants rather than bare `false`, as access rules are validated as
+      // callables. The plugin's own writes and reads run as the system, which
+      // these do not apply to, so they close the wire API and nothing else.
+      create: () => false,
+      update: () => false,
+      delete: () => false,
+      read: () => false,
+    },
+    // No `entry.*` webhook per pick: a pick is bookkeeping of the entry's
+    // look, and access rules do not filter webhooks.
+    webhooks: false,
+    admin: {
+      useAsTitle: PICK_ENTRY_FIELD,
+      hidden: true,
+      description:
+        "Which template each entry uses, where it picked one other than its collection's default. Maintained automatically.",
     },
   });
 }

@@ -15,12 +15,15 @@
 
 import { getNextlyLogger } from "../../observability/logger";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
-import { isSuperAdminOrRefuse } from "../../services/lib/permissions";
-import type { DashboardPreferences } from "../dashboard/dashboard-preferences";
+import type {
+  DashboardPreferenceKey,
+  DashboardPreferences,
+} from "../dashboard/dashboard-preferences";
 
 import { conditionProbe } from "./condition-probe";
 import { provideSetupCard } from "./core-widgets/setup";
 import { boundCaller } from "./declaration/read-services";
+import { withSkips } from "./setup";
 import {
   NO,
   preferences,
@@ -38,15 +41,8 @@ import {
   type SkippableSetupStepKind,
 } from "./setup-steps";
 
-/**
- * Whether this caller is a person who holds super-admin. An API key is not:
- * the card is a person's own, as their preferences are. A role read that
- * fails refuses, so the card is left out rather than offered on a guess.
- */
-export async function isSetupReader(caller: ReadCaller): Promise<boolean> {
-  if (caller.authenticatedScope?.actorType === "apiKey") return false;
-  return isSuperAdminOrRefuse(caller.user.id);
-}
+// Who may finish the site's setup is decided once, beside the steps it offers.
+export { isSetupReader } from "./setup";
 
 /**
  * Whether the card shows for this reader: a person, as the card is a person's
@@ -69,6 +65,14 @@ export async function setupShownTo(caller: ReadCaller): Promise<boolean> {
   if (caller.authenticatedScope?.actorType === "apiKey") return false;
   const state = await readSetupState(caller.user.id);
   return state.retiredAt === undefined;
+}
+
+/** Logs that the "You're all set" record could not be written or checked; the card says it again. */
+function unrecorded(error: unknown): void {
+  getNextlyLogger().warn({
+    kind: "setup-retirement-unrecorded",
+    reason: error instanceof Error ? error.message : String(error),
+  });
 }
 
 /**
@@ -94,20 +98,41 @@ export async function setupCardData(
   route: SampleRoute = { sampleRefused: false }
 ): Promise<SetupCardData> {
   const repository = preferences();
-  const { state, setup } = await readerSetup(
+  const { state, setup, answer } = await readerSetup(
     conditionProbe(caller),
     repository
   );
   const allSet = setupAllSet(drawnSetup(setup, route));
-  if (allSet && state.retiredAt === undefined) {
+  if (!allSet || state.retiredAt !== undefined) {
+    return { setup, collapsed: state.collapsed, allSet };
+  }
+  try {
+    await repository.set(caller.user.id, "setup-retired", now.toISOString());
+  } catch (error) {
+    unrecorded(error);
+    return { setup, collapsed: state.collapsed, allSet };
+  }
+  // A restore may have landed between the read and this record: judged again over the
+  // reader's skips as they are now, and undone when a step is open again, so the card is
+  // never left retired over a step its reader brought back.
+  let after: SetupState;
+  try {
+    after = await readSetupState(caller.user.id, repository);
+  } catch (error) {
+    // Not known whether a step was brought back: the record is undone rather than left over
+    // one, and the next load that finds every step done or skipped records it again.
+    unrecorded(error);
+    await repository.set(caller.user.id, "setup-retired", "").catch(unrecorded);
+    return { setup, collapsed: state.collapsed, allSet };
+  }
+  const current = withSkips(answer, after.skipped);
+  if (!setupAllSet(drawnSetup(current, route))) {
     try {
-      await repository.set(caller.user.id, "setup-retired", now.toISOString());
+      await repository.set(caller.user.id, "setup-retired", "");
     } catch (error) {
-      getNextlyLogger().warn({
-        kind: "setup-retirement-unrecorded",
-        reason: error instanceof Error ? error.message : String(error),
-      });
+      unrecorded(error);
     }
+    return { setup: current, collapsed: after.collapsed, allSet: false };
   }
   return { setup, collapsed: state.collapsed, allSet };
 }
@@ -144,10 +169,28 @@ export async function changeSetupState(
     );
   }
   if (change.skip !== undefined) {
-    // Its own key, written alone: no read of the other step's skip, so a skip
-    // of the other step written at the same moment is never overwritten.
+    // Its own key: no read of the other step's skip, so a skip of the other
+    // step written at the same moment is never overwritten.
     const { kind, skipped } = change.skip;
-    writes.push(repository.set(userId, skipKey(kind), skipped ? YES : NO));
+    // A step restored, "You're all set" among others, is open again: the
+    // retirement is undone with it, so the card is shown with the step. The
+    // next load that finds every step done or skipped records it again. The
+    // two are written together or not at all: a restore without the clear
+    // would leave an open step on a card nobody is shown. A load that records
+    // the retirement before they land reads the skip still there, and the
+    // clear comes after its record; one that records it after reads the step
+    // open and undoes its own record.
+    writes.push(
+      skipped
+        ? repository.set(userId, skipKey(kind), YES)
+        : repository.setMany(
+            userId,
+            new Map<DashboardPreferenceKey, string>([
+              [skipKey(kind), NO],
+              ["setup-retired", ""],
+            ])
+          )
+    );
   }
   await Promise.all(writes);
   return readSetupState(userId, repository);

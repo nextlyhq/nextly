@@ -30,8 +30,9 @@ export type ImageCopyRequest = { upTo: number } & (
  */
 export interface ImageCopySite {
   readonly media: {
+    // Takes the trust the lookup asks for (see `pageBuilderImageCopies`).
     copiesOf(
-      args: ImageCopyRequest
+      args: ImageCopyRequest & { readonly overrideAccess?: boolean }
     ): Promise<readonly { url: string; width: number }[]>;
   };
 }
@@ -59,9 +60,13 @@ export function pageBuilderImageCopies(site: ImageCopySite): ImageCopies {
     if (reads?.take({ kind: "image" }) === false) {
       throw new Error(READS_SPENT);
     }
-    const copies = await site.media.copiesOf(
-      "id" in source ? { id: source.id, upTo } : { url: source.url, upTo }
-    );
+    // Read as the server, as the renderer reads a page's images, whatever
+    // the Public role holds: otherwise a site that took `read-media` off it
+    // would draw every image from its full-size original.
+    const copies = await site.media.copiesOf({
+      ...("id" in source ? { id: source.id, upTo } : { url: source.url, upTo }),
+      overrideAccess: true,
+    });
     return copies.map(copy => ({ url: copy.url, width: copy.width }));
   };
 }

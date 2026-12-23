@@ -47,7 +47,9 @@ import {
 import { entityPermissionSpelling } from "../../auth/services/entity-permission-spelling";
 import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
 import { recordContentEvent } from "../../content-events/record";
+import { holdWrite } from "../../data/held-effects/held-writes";
 import { documentLockKey } from "../../document-lock/lock-key";
+import { fieldUnit, unitKey } from "../../i18n/pipeline/unit-address";
 import {
   documentEventPayload,
   documentOfReleaseEvent,
@@ -281,7 +283,8 @@ async function writeMasthead(): Promise<string> {
  * a working draft, a pin, a marker, an event with parts, a release member, a
  * schema event, a kept permission answer, an
  * activity row (and, for a collection, one from before kinds were recorded),
- * an archived translation, a lock and a preview link.
+ * an archived translation, a translated value's provenance, a suggested translation, a lock and a
+ * preview link.
  */
 async function seedHistory(
   kind: RenamedEntityKind,
@@ -307,6 +310,15 @@ async function seedHistory(
       parts: { locales: ["es"], shared: true },
       kind: "saved",
       actor: { kind: "person", id: ANA.id, name: ANA.name },
+    });
+    // A data run's held write of the document, recorded as the restore write
+    // records one, so the rename has a held row to carry to the new slug.
+    await holdWrite(tx, randomUUID(), {
+      scopeKind: kind,
+      scopeSlug: slug,
+      entryId,
+      action: "updated",
+      expires: undefined,
     });
   });
   const releases = new ReleasesRepository(adapter);
@@ -354,6 +366,49 @@ async function seedHistory(
     value: "hola",
     archivedAt: now,
   });
+  // Where a translated value came from. Written as a row: the entities here have no languages,
+  // so no save of theirs records one.
+  await adapter.insert("nextly_translation_provenance", {
+    id: randomUUID(),
+    scopeKind: kind,
+    scopeSlug: slug,
+    entryId,
+    locale: "es",
+    partState: "live",
+    fieldPath: "title",
+    valueFingerprint: "f1",
+    origin: "person",
+    actorKind: "person",
+    actorId: ANA.id,
+    writtenAt: now,
+  });
+  // The source text that value was made from.
+  await adapter.insert("nextly_translation_sources", {
+    id: randomUUID(),
+    scopeKind: kind,
+    scopeSlug: slug,
+    entryId,
+    sourceLocale: "en",
+    fieldPath: "title",
+    fingerprint: "s1",
+    content: { value: "hello" },
+    recordedAt: now,
+  });
+  await adapter.insert("nextly_translation_suggestions", {
+    id: randomUUID(),
+    scopeKind: kind,
+    scopeSlug: slug,
+    entryId,
+    targetLocale: "es",
+    sourceLocale: "en",
+    fieldPath: "title",
+    unitKey: unitKey(fieldUnit("title")),
+    unitAddress: fieldUnit("title"),
+    value: { value: "hola" },
+    origin: "machine",
+    sourceFingerprint: "f1",
+    createdAt: now,
+  });
   await adapter.insert("nextly_document_lock", {
     id: documentLockKey(kind, slug, entryId),
     scopeKind: kind,
@@ -384,7 +439,8 @@ async function seedHistory(
       enteredBy: ANA.id,
       definitionHash: "h1",
       approval: { versionNo: 3, digest: "d1", by: ANA.id, at: now },
-    }
+    },
+    "review"
   );
   // A reader's pin of the document: a Single's names its slug alone.
   await adapter.insert("nextly_dashboard_pins", {
@@ -394,6 +450,16 @@ async function seedHistory(
     targetSlug: slug,
     entryId: kind === "collection" ? entryId : "",
     pinnedAt: now,
+  });
+  // A person's record of having opened the document: an entry's is kind
+  // "entry", a Single's names its slug alone.
+  await adapter.insert("nextly_recent_items", {
+    id: randomUUID(),
+    userId: ANA.id,
+    targetType: kind === "collection" ? "entry" : "single",
+    targetSlug: slug,
+    entryId: kind === "collection" ? entryId : "",
+    openedAt: now,
   });
   // A use of a media item by the document, recorded against its slug: a
   // Single's names its slug alone.
@@ -416,6 +482,23 @@ async function seedHistory(
     documentId: kind === "collection" ? entryId : "",
     fieldPath: "image",
     locale: "",
+  });
+  // A deleted entry of the entity, waiting in the trash under its slug.
+  await adapter.insert("nextly_trash", {
+    id: randomUUID(),
+    kind: "entry",
+    scopeSlug: slug,
+    itemId: randomUUID(),
+    label: "Deleted",
+    stored: { tables: [], links: [], document: {} },
+    storageKey: null,
+    madePrivate: false,
+    trashedByKind: "system",
+    trashedById: null,
+    trashedByName: null,
+    deletedEventId: null,
+    trashedAt: now,
+    purgeAt: new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000),
   });
   return { releaseId: release.id };
 }
@@ -573,6 +656,14 @@ async function expectMoved(
     events.some(event => event.id === row.eventId)
   );
   expect(parts.length).toBeGreaterThan(0);
+
+  // The suggestion is found under the new name by the key of its text, which no slug is part of.
+  const suggestions = (await rowsOf("nextly_translation_suggestions")).filter(
+    row => row.entryId === entryId && row.scopeKind === kind
+  );
+  expect(suggestions.map(row => [row.scopeSlug, row.unitKey])).toEqual([
+    [names.to, unitKey(fieldUnit("title"))],
+  ]);
 
   // The release still holds the document, by the key its writer computes.
   const members = await new ReleasesRepository(adapter).listMembers(releaseId);

@@ -21,7 +21,7 @@ import { busyTableBounds } from "../../domains/schema/busy-table/bounds";
 import type { BusyTableRun } from "../../domains/schema/busy-table/run-unit";
 import { pluginOfLedgerRow } from "../../domains/schema/events/ledger-scope";
 import {
-  appliedFilenames,
+  appliedPluginModules,
   newestEventsByFilename,
 } from "../../domains/schema/events/newest-event";
 import { SchemaEventsRepository } from "../../domains/schema/events/schema-events-repository";
@@ -47,9 +47,9 @@ import { getCoreVersion } from "../../plugins/core-version";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { SCHEMA_OWNERS_TABLE } from "../../schemas/schema-owners";
 import { busyTableNotices } from "../busy-table-options";
+import type { CommandContext } from "../context";
 import { reportDryRun, type DryRunPlan } from "../dry-run";
 import { plannedOrRefused } from "../dry-run-refusal";
-import type { CommandContext } from "../program";
 import { createCliAdapter, openCommandAdapter } from "../utils/adapter";
 import { loadConfig } from "../utils/config-loader";
 import { askToDeleteInTerminal } from "../utils/data-loss-consent";
@@ -101,6 +101,27 @@ interface RunnerOptions {
 
 /** How the command's schema changes wait for a busy table: its bounds, and where notices go. */
 type BusyTableWait = Omit<BusyTableRun, "appliedBefore">;
+
+/**
+ * Each field group's stored table and type column, as an extension compile takes them, so a
+ * contribution to a group is read against the table it is in: `fg_<slug>` on a site on the current
+ * names.
+ */
+async function storedFieldGroups(
+  adapter: DrizzleAdapter,
+  config: { fieldGroups?: readonly unknown[] }
+) {
+  const { declaredFieldGroupStorage } = await import(
+    "../../domains/field-groups/services/field-group-stored-tables"
+  );
+  const stored = await declaredFieldGroupStorage(adapter, config.fieldGroups);
+  return stored === undefined
+    ? {}
+    : {
+        fieldGroupTables: stored.tables,
+        fieldGroupTypeColumns: stored.typeColumns,
+      };
+}
 
 /**
  * The busy-table wait from the command's flags over the environment over the defaults. Throws
@@ -288,6 +309,8 @@ async function connect(
     projectRoot,
     fieldsAddedByPlugins,
   } = await loadConfig({
+    // Reads the app's entities: with no configuration file it refuses rather than act on none.
+    missing: "refuse",
     configPath: options.config,
     cwd: options.cwd,
   });
@@ -316,14 +339,14 @@ async function connect(
   //
   // Newest row per filename decides it, not the first: `migrate:down` records
   // a rollback by INSERTING a `rolled_back` event after the `applied` one, so
-  // the latest state is what "is this applied?" asks. `appliedFilenames` is
+  // the latest state is what "is this applied?" asks. `appliedPluginModules` is
   // that rule, shared with `migrate:down`, so the two cannot drift.
   const readAppliedModules = async (): Promise<Set<string>> => {
     const events = new SchemaEventsRepository(
       (adapter as unknown as DrizzleAdapter).getDrizzle(),
       dialect
     );
-    return appliedFilenames(
+    return appliedPluginModules(
       (await events.listFileApplies()).filter(row =>
         row.filename?.startsWith("plugin:")
       )
@@ -669,6 +692,7 @@ async function connect(
       "../../domains/schema/extension/publish"
     );
     const extensionSchema = await compileExtensionSchema({
+      ...(await storedFieldGroups(drizzleAdapter, config)),
       dialect,
       plugins: definitions,
       config,
@@ -863,8 +887,13 @@ async function connect(
             { config: installing, configPath },
             context.logger,
             // The plugin being installed, whatever its record says until this
-            // transaction writes it: a reinstall declares it again.
-            { pluginsAsGiven: true }
+            // transaction writes it: a reinstall declares it again. The preset
+            // grants are set over every stored permission, so they read every
+            // opening the whole configuration declares, not only this plugin's.
+            {
+              pluginsAsGiven: true,
+              presetsDeclaredBy: { ...config, plugins: definitions },
+            }
           )
         );
       };
@@ -982,6 +1011,7 @@ async function connect(
         "../../domains/schema/extension/publish"
       );
       const extensionSchema = await compileExtensionSchema({
+        ...(await storedFieldGroups(drizzleAdapter, config)),
         dialect,
         plugins: definitions,
         config,
@@ -1023,9 +1053,10 @@ async function connect(
         },
       });
     },
-    // A fully uninstalled plugin leaves its lifecycle record and nothing
-    // else: its settings, ledger module rows and owner rows go, so a later
-    // install starts from nothing. Each delete is a no-op when run again.
+    // A fully uninstalled plugin leaves its lifecycle record, and the rows of
+    // what the app's migrations carry for it: its settings, ledger module rows
+    // and the owner rows of what its modules made go, so a later install
+    // starts from nothing. Each delete is a no-op when run again.
     forgetPlugin: async (plugin: LifecyclePlugin) => {
       // Loaded here: the settings tables module carries every dialect's.
       const [{ pluginSettingsTables }, { eq }] = await Promise.all([
@@ -1041,11 +1072,13 @@ async function connect(
         drizzleAdapter.getDrizzle(),
         dialect
       ).deletePluginModuleRows(plugin.name);
-      // Its rows only: another owner may share its name.
+      // Its rows only: another owner may share its name. What it added to an entity's or a core
+      // table stays in place, so the row that says it is the plugin's stays with it: without it,
+      // the next change would read the element as the app's and could drop it.
       await new SchemaOwnersRepository(
         drizzleAdapter.getDrizzle(),
         dialect
-      ).deletePluginOwner(plugin.name);
+      ).deletePluginOwnStream(plugin.name);
     },
     // Every element the schema pipeline's own introspection reads, so an
     // element is judged present exactly as a push would see it.

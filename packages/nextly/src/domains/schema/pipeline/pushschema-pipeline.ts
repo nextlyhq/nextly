@@ -17,15 +17,16 @@
 // the live DB but is missing from the desired schema. We filter to strip
 // DROP TABLE statements for non-managed tables before executing.
 //
-// On PG/SQLite: db.transaction() provides atomicity. On MySQL: DDL is
-// auto-committed; F15 will add pre-flight validation. SQLite uses PRAGMA
-// foreign_keys = OFF/ON wrapping per F3 PR-4.
+// On PostgreSQL db.transaction() provides atomicity; on SQLite one transaction on
+// the connection does, with foreign keys switched off before it opens. On MySQL
+// DDL is auto-committed.
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 import { dequal } from "dequal";
 import { sql, type SQL } from "drizzle-orm";
 
+import { isUnreachedDatabaseCode, safeCode } from "../../../database/errors";
 import { getDialectTablesForPush } from "../../../database/index";
 import { NextlyError } from "../../../errors";
 import {
@@ -36,6 +37,7 @@ import {
 import { buildNotificationEvent } from "../../../runtime/notifications/build-event";
 import type { MigrationScope } from "../../../runtime/notifications/types";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+import { assertNoOpenTransaction } from "../../../shared/lib/open-transaction";
 import { consoleLogger } from "../../../shared/types";
 import { FieldGroupSchemaService } from "../../field-groups/services/field-group-schema-service";
 import { resolveRegistryNameFromCatalog } from "../../field-groups/storage/resolve-storage-names";
@@ -57,10 +59,14 @@ import {
 } from "../busy-table/tries";
 import type { HolderReport } from "../busy-table/types";
 import { prepareTryWatchdog } from "../busy-table/watchdog";
+import { getActiveConfiguredPlugins } from "../extension/active-schema";
 import { getActiveExtensionSchema } from "../extension/build-extension-schema";
 import {
   refusingNewDanglingReferences,
+  restoreFailedAfterCommit,
   type SqliteForeignKeySession,
+  sqliteSchemaTransaction,
+  withinSqliteTransaction,
   withSqliteForeignKeysOff,
 } from "../migrate/sqlite-foreign-keys";
 import {
@@ -75,6 +81,11 @@ import {
   refuseRebuildsLosingKeptElements,
   withKeptElements,
 } from "../ownership/kept-elements";
+import {
+  deletionsOfOperations,
+  removedElementsSourcesOn,
+  refuseRemovingOthersElements,
+} from "../ownership/removed-elements";
 import { generateRuntimeSchema } from "../services/runtime-schema-generator";
 
 import { withoutKeysOnKeylessRenames } from "./builder-foreign-keys";
@@ -167,7 +178,10 @@ import {
 } from "./pre-cleanup/executor";
 import { applyMakeOptionalToOperations } from "./pre-cleanup/snapshot-patch";
 import { applyResolutionsToOperations } from "./pre-resolution/apply-resolutions";
-import { executePreResolutionOps } from "./pre-resolution/executor";
+import {
+  executePreResolutionOps,
+  type RanStatements,
+} from "./pre-resolution/executor";
 import {
   PromptCancelledError,
   TTYRequiredError,
@@ -186,6 +200,7 @@ import type {
   PromptDispatcher,
   RenameCandidate,
   RenameDetector,
+  StatementRecord,
 } from "./pushschema-pipeline-interfaces";
 import { withRecordedShapes } from "./recorded-shapes";
 import { builtByFor } from "./registered-collections";
@@ -196,6 +211,7 @@ import type {
   Resolution,
 } from "./resolution/types";
 import { withRetainedSizesColumn } from "./retained-core-columns";
+import { assertSaveHoldKept, isSaveHoldLost } from "./save-hold-check";
 import { assertSchemaLockHeld, schemaLockConfirmedUntil } from "./schema-lock";
 import {
   refuseSeveralReferencesForOne,
@@ -213,7 +229,7 @@ import { withCapturedStdout } from "./stdout-capture";
 import type { DesiredSchema } from "./types";
 import {
   refuseRenamedUiTypeChanges,
-  refuseUiTypeChanges,
+  refuseTypeChangesBeforeApply,
 } from "./ui-type-changes";
 import { uniqueColumnLookup } from "./unique-columns";
 import { currentWithheldScopeFields } from "./withheld-scope-fields";
@@ -305,6 +321,15 @@ export interface PipelineResult {
   renamesApplied: number;
   error?: { code: string; message: string; details?: unknown };
   partiallyApplied?: boolean;
+  /**
+   * On a failure, how many of the statements the apply ran stay applied: on MySQL and SQLite, which
+   * hand their statements over one at a time, read from the record of finished statements
+   * (`committedOf`), pre-cleanup's each as it runs; 0 for a failure before anything ran, on every
+   * dialect. Otherwise absent on PostgreSQL, whose failure rolls back whole, so a reader keeps its
+   * own rule there; and absent where a statement failed without the database refusing it (a lost
+   * connection, a timeout), whose outcome is unknown (`refusedByDatabase`).
+   */
+  statementsKept?: number;
   /**
    * The main-table columns whose values this apply moved to a companion before dropping them
    * (`planJoiningMovesForApply`), by table, column and field. Absent when nothing moved.
@@ -425,6 +450,64 @@ function withoutSqliteDropsLeftToRebuild(
 }
 
 /**
+ * What a whole SQLite try leaves applied, with `finishedEarlier` from the tries before it: none of
+ * its own statements, which its transaction took back, unless it committed and only the restore of
+ * the foreign-key setting after it failed (`restoreFailedAfterCommit`). Then all `finishedThisTry`
+ * of them stand, and the save keeps its files.
+ */
+function keptBySqliteTry(
+  failure: unknown,
+  finishedEarlier: number,
+  finishedThisTry: number
+): number {
+  return restoreFailedAfterCommit(failure)
+    ? finishedEarlier + finishedThisTry
+    : finishedEarlier;
+}
+
+/**
+ * Refuses a SQLite apply called inside a transaction this flow already has open on `adapter`: the
+ * apply runs in the adapter's own transaction, which would join that one. Nothing to ask of another
+ * dialect, or of a bare database handle with no adapter.
+ */
+function refuseSqliteApplyInTransaction(
+  dialect: SupportedDialect,
+  adapter: DrizzleAdapter | undefined
+): void {
+  if (dialect === "sqlite" && adapter !== undefined) {
+    assertNoOpenTransaction(adapter, "A SQLite schema push");
+  }
+}
+
+/** The apply's own failures, each with the code the apply reports it under. */
+const APPLY_FAILURE_CODES: ReadonlyArray<
+  readonly [new (...args: never[]) => Error, string]
+> = [
+  [PushSchemaError, "PUSHSCHEMA_FAILED"],
+  [DdlExecutionError, "DDL_EXECUTION_FAILED"],
+  // The prompt dispatcher's signals: "no TTY available" and "the user said no" apart, so callers
+  // (the HMR loop, the UI handler) can tell each its own way rather than as an internal error.
+  [TTYRequiredError, "CONFIRMATION_REQUIRED_NO_TTY"],
+  [PromptCancelledError, "CONFIRMATION_DECLINED"],
+];
+
+/**
+ * The code of the apply's own failure in `err`'s cause chain, `err` itself first: the first of
+ * `APPLY_FAILURE_CODES` found, or undefined. Read through the chain because a SQLite apply runs in
+ * the adapter's transaction, which wraps what its work threw (unless branded as the
+ * application's) in an error of its own. Bounded, so a chain that loops back ends the search.
+ */
+function applyFailureCode(err: unknown): string | undefined {
+  let current: unknown = err;
+  for (let depth = 0; depth < 10 && current !== undefined; depth++) {
+    const found = APPLY_FAILURE_CODES.find(([kind]) => current instanceof kind);
+    if (found !== undefined) return found[1];
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return undefined;
+}
+
+/**
  * A pre-cleanup refusal or failure, as the apply reports it. An abort is not a
  * DDL failure: it keeps its own type so the outer mapper classifies it as
  * CONFIRMATION_DECLINED.
@@ -482,6 +565,15 @@ export interface PushSchemaPipelineDeps {
   // paths. Defaults to `noopNotifier` in tests; production wires
   // `createNotifier({channels: [TerminalChannel, NDJSONChannel]})`.
   notifier: Notifier;
+  /**
+   * The adapter the apply's `db` belongs to. On SQLite an apply that changes a table runs in the
+   * adapter's own transaction (`sqliteSchemaTransaction`), queued behind every other flow's on the
+   * one connection rather than begun beside them, so another flow's transaction waits its turn
+   * instead of failing as begun inside this one. Stated by every caller: `undefined` only for a
+   * bare database handle with no adapter and no other flow on it (a test, a standalone tool), whose
+   * apply runs its transaction on the handle itself (`withinSqliteTransaction`).
+   */
+  adapter: DrizzleAdapter | undefined;
 }
 
 // @internal
@@ -504,7 +596,7 @@ export interface PushSchemaPipelineTestHooks {
     ops: Operation[],
     dialect: SupportedDialect,
     leadingStatements?: readonly string[],
-    onFinished?: () => void
+    record?: RanStatements
   ) => Promise<number>;
   // Test seam: inject a pre-built resolvedOps array to bypass the diff +
   // resolution pipeline. Lets unit tests exercise the scope-reduction and
@@ -593,6 +685,7 @@ export function computeJournalSummaryFromOperations(
       case "change_column_type":
       case "change_column_nullable":
       case "change_column_default":
+      case "change_column_collation":
       case "change_foreign_key_action":
         changed++;
         break;
@@ -663,6 +756,7 @@ export function operationTargetTable(op: Operation): string | null {
     case "change_column_type":
     case "change_column_nullable":
     case "change_column_default":
+    case "change_column_collation":
     case "change_foreign_key_action":
     case "add_index":
     case "drop_index":
@@ -774,6 +868,15 @@ export class PushSchemaPipeline {
      */
     defaultLocale?: string;
     /**
+     * The values the caller's own steps beside this apply drop outside the tables it diffs (a
+     * translated field's column in the entity's translations table), as the names of the fields no
+     * answer confirms. Asked at the prompt stage, after every refusal of the plan and before
+     * anything runs: a name refuses the apply as its own unanswered question does
+     * (`PromptCancelledError`), with nothing dropped. Absent, the apply asks only of the tables it
+     * diffs.
+     */
+    unconfirmedDropsBeside?: () => Promise<readonly string[]>;
+    /**
      * How the apply waits for a table another database session is using (`PipelineBusyTable`).
      * Absent, the bounds come from the environment (`NEXTLY_LOCK_TIMEOUT`,
      * `NEXTLY_LOCK_TIMEOUT_TOTAL`, else the defaults) and each notice goes to the logger, so every
@@ -795,6 +898,9 @@ export class PushSchemaPipeline {
     // index on that table, because the desired state it built knew nothing
     // about it.
     const extensions = getActiveExtensionSchema(dialect);
+    // Every plugin the configuration lists, published with the schema: which owners still have
+    // their parts, read once for the whole push (`kept-elements.ts`, `removed-elements.ts`).
+    const configuredPlugins = getActiveConfiguredPlugins();
     const scope = computeJournalScope(
       source,
       args.uiTargetSlug,
@@ -835,10 +941,14 @@ export class PushSchemaPipeline {
     // And on what plugins' scopes hold back from switched-off types: a type
     // switched on again, or its plugin removed, leaves `desired` as it was
     // while its kept column is no longer kept (`kept-scope-fields.ts`).
+    // And on the plugins the configuration lists: a plugin put back in a version that declares no
+    // schema leaves both of the above as they were, while what it added is no longer kept for it
+    // (`kept-elements.ts`).
     const cacheKey = {
       desired: args.desired,
       extensions: extensions?.fingerprint ?? null,
       withheld: currentWithheldScopeFields(),
+      configuredPlugins: [...configuredPlugins].sort(),
     };
     const cachedSnapshot = getCachedSnapshot();
     if (cachedSnapshot !== undefined && dequal(cacheKey, cachedSnapshot)) {
@@ -862,9 +972,13 @@ export class PushSchemaPipeline {
     }
 
     // How this apply waits for a busy table, read before anything is recorded or changed: a bound
-    // outside its range refuses the apply here, with nothing changed.
+    // outside its range refuses the apply here, with nothing changed. Before it, a precondition: a
+    // SQLite apply runs in the adapter's own transaction, so one called inside a transaction this
+    // flow already has open, which the apply's would join, is refused before the journal or the
+    // element owners are written.
     let busyTable: PipelineBusyTable | undefined;
     try {
+      refuseSqliteApplyInTransaction(dialect, this.deps.adapter);
       busyTable = this.busyTableFor(args);
     } catch (err) {
       if (!(err instanceof NextlyError)) throw err;
@@ -872,6 +986,8 @@ export class PushSchemaPipeline {
         success: false,
         statementsExecuted: 0,
         renamesApplied: 0,
+        // Refused before anything is recorded or run.
+        statementsKept: 0,
         error: { code: err.code, message: err.message },
       };
     }
@@ -892,24 +1008,69 @@ export class PushSchemaPipeline {
     // cleared under consent): a statement the database refuses over a value written after they
     // were judged is reported naming them, not as its own error (`lateValueFailure`).
     let converting: ConvertingColumn[] = [];
+    // How many of the statements this apply ran stay applied, for a failure to report
+    // (`PipelineResult.statementsKept`): read from the record of finished statements once they run
+    // one at a time, and undefined while nothing records them. Undefined too, outcome unknown, where
+    // the failure came while a statement ran and the database did not answer that it refused it (a
+    // lost connection, a timeout): the statement may have run, and on MySQL a schema statement
+    // committed, so a reader keeps its own rule (`refusedByDatabase`).
+    let keptSoFar: (failure: unknown) => number | undefined = () => undefined;
     try {
       // Each question Phase B asks is asked once for the whole apply: a try that re-plans after one
       // that waited out its bound reads the answers given to the first.
       const promptDispatcher = askingOnce(this.deps.promptDispatcher);
       // The statements a try sent and saw finish, each with whether it is a schema statement,
       // recorded where the apply hands its statements to the executor and as the pre-resolution
-      // phase reports them. On SQLite each has committed as it ran; on MySQL a schema statement
-      // commits what ran before it, and itself, while a row change after the last one rolls back
-      // with the try's transaction (`committedOf`). MySQL's and SQLite's are handed over one at a
-      // time while the tries are on, SQLite's split as its executor splits them, since a batch that
-      // waits part-way would not say how many before it did; on PostgreSQL a batch is handed over
-      // whole, as always, its try's transaction rolling back whole.
+      // phase reports them. On SQLite a try that changes the table runs in one transaction, which
+      // a try that ended waiting, or an apply that failed, rolled back whole (`sqliteTryWhole`),
+      // and one with nothing to change ran each statement committing as it ran; on MySQL a schema
+      // statement commits what ran before it, and itself, while a row change after the last one
+      // rolls back with the try's transaction (`committedOf`). MySQL's and SQLite's are handed over
+      // one at a time, SQLite's split as its executor splits them, since a batch that waits or
+      // fails part-way would not say how many before it did: a busy table's stop names what
+      // stayed, and so does a failed apply (`statementsKept`). Each executor runs a batch one
+      // statement at a time anyway. On PostgreSQL a batch is handed over whole, as always, its
+      // transaction rolling back whole.
       let finishedThisTry: boolean[] = [];
       // Whether the statement the try is about to send, or is waiting in, is a schema statement:
       // on MySQL one that waits has already committed everything before it.
       let nextIsSchema = false;
+      // Whether a statement has started and not finished: one that fails then may have run, on
+      // MySQL a schema statement committed, unless the database answered that it refused it.
+      let inFlight = false;
       let finishedEarlier = 0;
-      const oneByOne = busyTable !== undefined && dialect !== "postgresql";
+      // Whether this SQLite try opened its one transaction: one that then ended waiting, or
+      // failed, left nothing of this try applied, as PostgreSQL's try does.
+      let sqliteTryWhole = false;
+      const oneByOne = dialect !== "postgresql";
+      // What runs its statements itself (pre-cleanup, a consented clearing) tells the record the
+      // same way, as each starts and once it has run (`StatementRecord`).
+      const ranHere: StatementRecord = {
+        starting: schema => {
+          nextIsSchema = schema;
+          inFlight = true;
+        },
+        finished: schema => {
+          finishedThisTry.push(schema);
+          nextIsSchema = false;
+          inFlight = false;
+        },
+      };
+      // On MySQL and SQLite with every statement handed over one at a time, the record says what
+      // stays: the tries that ended waiting, and what this try finished that has committed, none
+      // of it where this try ran in one SQLite transaction that rolled back.
+      if (oneByOne) {
+        keptSoFar = failure => {
+          // A save stopped before a statement for its lost hold never sent it.
+          const sent = inFlight && !isSaveHoldLost(failure);
+          return sqliteTryWhole
+            ? keptBySqliteTry(failure, finishedEarlier, finishedThisTry.length)
+            : sent && !refusedByDatabase(failure)
+              ? undefined
+              : finishedEarlier +
+                committedOf(finishedThisTry, dialect, sent && nextIsSchema);
+        };
+      }
       // What each MySQL or SQLite try planned, and what the tries that ended waiting planned in
       // all: a later try plans from the live database, where what an earlier one committed is no
       // longer a change, so the apply reports that from the earlier plans (`withEarlierTries`).
@@ -928,8 +1089,13 @@ export class PushSchemaPipeline {
             return;
           }
           for (const statement of statementsOneByOne(statements, dialect)) {
+            // A save that lost its hold starts no further statement; a key put back after a stop
+            // (`restoreLiftedKeys`) is not asked.
+            await assertSaveHoldKept();
             nextIsSchema = isSchemaStatement(statement);
+            inFlight = true;
             await this.deps.executor.executeStatements(tx, [statement]);
+            inFlight = false;
             finishedThisTry.push(nextIsSchema);
             // What runs next is not known here; a wait outside these statements is judged by
             // the last schema statement that ran.
@@ -955,6 +1121,8 @@ export class PushSchemaPipeline {
       ): Promise<PlannedApply> => {
         finishedThisTry = [];
         nextIsSchema = false;
+        sqliteTryWhole = false;
+        inFlight = false;
         // Resolved once per plan, before anything reads it. A desired schema is consumed by TWO
         // builders — the snapshot the diff compares and the Drizzle tables drizzle-kit turns into
         // DDL — and resolving inside either leaves the other on the raw fields, so a table would
@@ -1041,6 +1209,7 @@ export class PushSchemaPipeline {
           db,
           dialect,
           schema: extensions,
+          configuredPlugins,
           managedTables: managedTableNames,
           live: liveSnapshot,
           record: true,
@@ -1112,7 +1281,6 @@ export class PushSchemaPipeline {
             live: liveSnapshot,
           });
         }
-
         // A field this apply makes translated still has its value on the main table, which the diff
         // drops: the value moves to the default language's companion row first. Planned here, from
         // the live tables, so every caller of the apply moves it the same way; only a column whose
@@ -1157,20 +1325,12 @@ export class PushSchemaPipeline {
           }),
         });
 
-        // Drops that have a rename candidate are resolved by the
-        // dispatcher's shrinking-pool prompt — its "drop_and_add" option
-        // already implies user consent to data loss. Filter their
-        // destructive_drop events here so the user isn't asked the same
-        // question twice (once for the rename pair, once for the drop).
-        const dropsCoveredByCandidates = new Set<string>();
-        for (const c of candidates) {
-          dropsCoveredByCandidates.add(`${c.tableName}::${c.fromColumn}`);
-        }
-        const dispatchEvents = classificationResult.events.filter(
-          e =>
-            e.kind !== "destructive_drop" ||
-            !dropsCoveredByCandidates.has(`${e.tableName}::${e.columnName}`)
-        );
+        // The questions this change asks: its rename candidates, and the classifier's events less
+        // each drop a candidate covers (`pushQuestionSet`).
+        const { events: dispatchEvents } = pushQuestionSet({
+          candidates,
+          events: classificationResult.events,
+        });
 
         const needsPrompt = candidates.length > 0 || dispatchEvents.length > 0;
         const dispatchResult = needsPrompt
@@ -1256,6 +1416,27 @@ export class PushSchemaPipeline {
           );
         plannedThisTry = { resolvedOps, moved: moves.moved };
 
+        // A column or table the push drops takes with it no element another owner built there (an
+        // index, key or check on the column, anything on the table) and no key pointing at it.
+        // Judged on the answered plan, so a table or column the answers renamed keeps what it
+        // carries rather than reading as dropped; refused here, before anything runs
+        // (`removed-elements.ts`).
+        await refuseRemovingOthersElements({
+          deletions: deletionsOfOperations(resolvedOps),
+          exactNames: true,
+          dialect,
+          entity: "The schema change",
+          sources: removedElementsSourcesOn({
+            db,
+            dialect,
+            extensions,
+            configuredPlugins,
+            rows: elementOwners?.rows,
+          }),
+          // A push has the fields' columns, not their definitions: each column names its field.
+          fieldOf: (_table, column) => column,
+        });
+
         // A column made NOT NULL over rows no answer fills is refused here, before anything runs:
         // every column the answered plan makes NOT NULL, not only those the classifier raised.
         await refuseNotNullOverNulls(
@@ -1319,6 +1500,9 @@ export class PushSchemaPipeline {
           desired: args.desired,
           operations: resolvedOps,
         });
+        // What the caller's steps beside the apply would drop with no answer naming it, asked last
+        // of the prompt stage, so the plan's own refusals come first.
+        await refuseUnconfirmedDropsBeside(args.unconfirmedDropsBeside);
 
         // Phase C+D: execute pre-resolution ops, then pushSchema for the rest.
         //
@@ -1398,6 +1582,7 @@ export class PushSchemaPipeline {
             case "change_column_type":
             case "change_column_nullable":
             case "change_column_default":
+            case "change_column_collation":
             case "change_foreign_key_action":
             case "add_index":
             case "drop_index":
@@ -1558,6 +1743,24 @@ export class PushSchemaPipeline {
             throw preCleanupFailure(err);
           }
 
+          // The owner rows this push planned (`pushElementOwners`), written once every refusal
+          // above has passed, before the first statement: on the apply's own transaction where its
+          // statements are transactional, so a refusal still to come (the executor's own) rolls
+          // them back with it. MySQL commits each statement as it runs, so there they are written
+          // once the executor's own refusals have passed too (`refusalsPassed`), or before the first
+          // schema statement where it runs none, so a push refused before then records no row and
+          // rows that cannot be written build nothing. Written after the statements, a failure there
+          // would leave what they built unrecorded, which a later field change could then remove. A
+          // statement that fails after the rows are written leaves a row for an element not yet
+          // built, which claims nothing the database does not have.
+          let ownersRecorded = false;
+          const recordOwners = async (): Promise<void> => {
+            if (ownersRecorded) return;
+            ownersRecorded = true;
+            await elementOwners?.write(tx);
+          };
+          if (dialect !== "mysql") await recordOwners();
+
           // Phase C: pre-resolution executor runs renames + drops, led by the
           // kit route's check and foreign-key drops: a constraint still in
           // place blocks dropping, or on MySQL retyping, a column it names. The
@@ -1579,15 +1782,17 @@ export class PushSchemaPipeline {
           liftedKeysOwed = constraints.liftRestores;
           try {
             const leading = [...constraints.before, ...moves.statements];
-            // Counted as each statement finishes: on MySQL and SQLite each commits as it runs, so a
-            // try that ends waiting part-way names the ones that stay applied.
+            // Counted as each statement finishes, every statement the phase runs (an op may run
+            // several, as a MySQL reference-list conversion does): on MySQL each commits as it
+            // runs, so a try that ends waiting, or an apply that fails, part-way names exactly the
+            // ones that stay applied (on SQLite, where the try ran in one transaction, none stays).
             let told = 0;
-            // The leading statements run first, then each rename or drop, a schema statement.
+            // For an executor that tells nothing (a stand-in): the leading statements, then each
+            // rename or drop, a schema statement.
             const schemaAt = (index: number): boolean =>
               index < leading.length
                 ? isSchemaStatement(leading[index] ?? "")
                 : true;
-            nextIsSchema = schemaAt(0);
             const preResolved = await preResExecutor(
               tx,
               withoutSqliteDropsLeftToRebuild(
@@ -1598,20 +1803,32 @@ export class PushSchemaPipeline {
               ),
               dialect,
               leading,
-              () => {
-                finishedThisTry.push(schemaAt(told));
-                told += 1;
-                nextIsSchema = schemaAt(told);
+              {
+                starting: statement => {
+                  nextIsSchema = isSchemaStatement(statement);
+                  inFlight = true;
+                },
+                finished: statement => {
+                  finishedThisTry.push(isSchemaStatement(statement));
+                  told += 1;
+                  nextIsSchema = false;
+                  inFlight = false;
+                },
+                ...(dialect === "mysql"
+                  ? { refusalsPassed: recordOwners }
+                  : {}),
               }
             );
-            // An executor that does not tell each one (a stand-in) is counted once it returns, as
-            // it reports itself: each rename or drop once.
-            for (
-              let index = told;
-              index < leading.length + preResolved;
-              index += 1
-            ) {
-              finishedThisTry.push(schemaAt(index));
+            // An executor that tells nothing (a stand-in) is counted once it returns, as it reports
+            // itself: each leading statement, and each rename or drop once.
+            if (told === 0) {
+              for (
+                let index = 0;
+                index < leading.length + preResolved;
+                index += 1
+              ) {
+                finishedThisTry.push(schemaAt(index));
+              }
             }
           } catch (err) {
             // A refusal is not a failed statement. The pre-resolution phase can decline to start —
@@ -1638,6 +1855,9 @@ export class PushSchemaPipeline {
               fields: aggregatedFields,
               dialect,
               clearing: dispatchResult.clearing,
+              // Each of its statements recorded as it runs, as the executor's are: a failure counts
+              // only the ones that ran (`statementsKept`).
+              statements: ranHere,
             });
           } catch (err) {
             // PromptCancelledError from abort is not a DDL failure — let it
@@ -1698,15 +1918,11 @@ export class PushSchemaPipeline {
             // and the kit then handles only the column-level remainder (it
             // re-introspects and sees these tables live AND declared).
             //
-            // On SQLite these CREATEs are not rolled back when the kit pass
-            // then fails: the pipeline runs SQLite outside `db.transaction()`
-            // by design, so `tx === db` here. That is the intended outcome
-            // rather than a gap — the retry's diff re-introspects, no longer
-            // plans `add_table` for them, and the table it finds is the one
-            // this emitter built, which carries the tracked indexes the kit's
-            // own CREATE would have omitted. The journal records the failed
-            // apply without these statements in `statements_executed`, which
-            // counts only a successful pass.
+            // On SQLite these CREATEs run in the apply's transaction on the
+            // connection (`tx === db` here), so a kit pass that then fails takes
+            // them back with it, as on PostgreSQL. The journal records the
+            // failed apply without these statements in `statements_executed`,
+            // which counts only a successful pass.
             if (dialect !== "postgresql") {
               // A SQLite table rebuilt for a constraint change keeps its dropped
               // columns for the kit to remove, so its added columns are created
@@ -1737,6 +1953,8 @@ export class PushSchemaPipeline {
                   ),
                   dialect
                 );
+                // The first statement where Phase C ran none.
+                if (dialect === "mysql") await recordOwners();
                 try {
                   await executor.executeStatements(tx, createStatements);
                 } catch (err) {
@@ -1966,8 +2184,8 @@ export class PushSchemaPipeline {
           // Read through `tx`, the handle this apply runs on. On PostgreSQL and
           // MySQL that is the apply's own transaction, so the registry read
           // stays on its connection instead of taking a second one from the
-          // pool while the transaction is open. On SQLite, which applies with
-          // no transaction, `tx` is the database handle itself.
+          // pool while the transaction is open. On SQLite `tx` is the database
+          // handle itself, whose one connection holds the apply's transaction.
           const pluginMigrated = await pluginMigratedTableSet(tx, dialect);
           const unlocked = useFastPath
             ? pluginMigrated
@@ -2027,9 +2245,8 @@ export class PushSchemaPipeline {
           }
 
           // Appended to the same batch so they run after the table changes they
-          // index. On PG and MySQL that batch is transactional; SQLite runs
-          // without a transaction by design, so a failing restore there is
-          // reported but the rebuild it followed has already landed.
+          // index. On PostgreSQL and SQLite that batch is transactional, so a
+          // failing restore takes the rebuild it followed back with it.
           //
           // The ops are handed over ONLY on the kit route: the restore's
           // ops-replay exists because drizzle-kit never creates dynamic-table
@@ -2042,6 +2259,8 @@ export class PushSchemaPipeline {
             safe,
             useFastPath ? [] : resolvedOps
           );
+          // The first schema statement where neither Phase C nor the creates above ran one.
+          if (dialect === "mysql") await recordOwners();
           try {
             // On MySQL a unique index replacing a key's plain index is created before that index
             // is dropped: the kit's drop comes ahead of the restored create, and MySQL refuses to
@@ -2076,20 +2295,27 @@ export class PushSchemaPipeline {
           // On PostgreSQL the commit is what lands the apply: refused, and the
           // transaction undone, as a statement is, so a run that lost the schema
           // lock while its last statement ran changes nothing. MySQL's DDL has
-          // committed as it ran, and SQLite runs without a transaction, so there
-          // a refusal here would report an apply that already landed.
-          // SQLite applies without a transaction, so a lossy type change's consented clearing waits
-          // for its rebuild to succeed (`clearConsentedValues`): the values are only cleared in a
-          // column that was converted.
+          // committed as it ran, so there a refusal here would report an apply
+          // that already landed.
+          // On SQLite a lossy type change's consented clearing waits for its rebuild to succeed
+          // (`clearConsentedValues`): the values are only cleared in a column that was converted.
           if (dialect === "sqlite") {
             await clearConsentedValues({
               tx,
               dialect,
               events: classificationResult.events,
               clearing: dispatchResult.clearing,
+              statements: ranHere,
             });
           }
-          if (dialect === "postgresql") await assertSchemaLockHeld();
+          // Inside the apply's one transaction, before it commits: a run that can no longer show it
+          // holds the schema lock commits nothing. On SQLite, where the lock's renewals wait behind
+          // this transaction on the one connection, a confirmation gone stale is renewed here, on
+          // that connection (`assertHeld`), so the lease extended commits with the change and
+          // outlasts a push however long it ran.
+          if (dialect !== "mysql") await assertSchemaLockHeld();
+          // MySQL: an apply with no statement of its own still records what it found.
+          if (dialect === "mysql") await recordOwners();
           return (
             safe.length +
             preCreatedStatements +
@@ -2101,39 +2327,14 @@ export class PushSchemaPipeline {
         let statementsExecuted: number;
 
         if (isSqlite) {
-          // SQLite: skip db.transaction() per F3 PR-4 (PRAGMA-vs-tx
-          // compatibility), and apply under SQLite's schema-change contract —
-          // the same one a migration runs under: foreign keys off for the
-          // whole apply, so a table rebuild cannot cascade into the rows of
-          // tables that reference it, then `PRAGMA foreign_key_check` once
-          // every statement has run, and the previous setting restored.
-          //
-          // With no transaction there is nothing to roll back: a refusal here
-          // reports an apply that has already landed, so the operator learns
-          // which references are dangling instead of the push reading as clean.
-          const session = sqliteSessionOf(db);
-          statementsExecuted = await withSqliteForeignKeysOff(
-            session,
-            async () => {
-              try {
-                return await refusingNewDanglingReferences(
-                  session,
-                  () => runApply(db),
-                  (count, pairs) =>
-                    `This schema change left ${String(count)} row(s) referencing rows that do not exist (${pairs}). SQLite applies a dev push without a transaction, so the change is in place: remove or repair those rows.`
-                );
-              } catch (err) {
-                // Only the reference check's own refusal is re-classified;
-                // anything `runApply` threw keeps the type it was thrown with.
-                if (
-                  err instanceof NextlyError &&
-                  err.code === "NEXTLY_MIGRATION_FOREIGN_KEY_VIOLATION"
-                ) {
-                  throw new DdlExecutionError(err.message, err);
-                }
-                throw err;
-              }
-            }
+          // A SQLite apply with anything to change runs whole, in one transaction: a try that
+          // ended waiting, or failed, took back everything it ran (`keptSoFar`).
+          sqliteTryWhole = resolvedOps.length > 0;
+          statementsExecuted = await applySqlite(
+            this.deps.adapter,
+            db,
+            sqliteTryWhole,
+            runApply
           );
         } else {
           // PG / MySQL: db.transaction() for atomicity (PG only; MySQL DDL
@@ -2183,13 +2384,14 @@ export class PushSchemaPipeline {
       // before anything is planned or run: a blocked or lossy change refuses the save here, naming
       // each field (`refuseUiTypeChanges`). Asked once, before the first try; a value written
       // between this read and the statement that converts its column is not judged again here.
-      if (source === "ui") {
-        await refuseUiTypeChanges(args.desired, db, dialect);
-      }
+      // A code-first apply's changes that plan no statement (a field inside JSON, a column that keeps
+      // its type) are judged so too; a change of a column's type is the classifier's rule.
+      await refuseTypeChangesBeforeApply(source, args.desired, db, dialect);
 
-      // MySQL and SQLite keep what a try committed, so each try plans the apply again from the
-      // live database, which shows it; Phase B's answers are read from the first try's
-      // (`askingOnce`). On SQLite a try's every wait is bounded by the connection's busy timeout,
+      // MySQL keeps what a try committed, so each try plans the apply again from the live
+      // database, which shows it; SQLite's tries plan again too, where a try that changed the table
+      // rolled back whole and one with nothing to change kept what it ran. Phase B's answers are
+      // read from the first try's (`askingOnce`). On SQLite a try's every wait is bounded by the connection's busy timeout,
       // set for the try and put back after it.
       const { statementsExecuted, resolvedOps, renamesApplied, moved } =
         busyTable === undefined || dialect === "postgresql"
@@ -2214,6 +2416,15 @@ export class PushSchemaPipeline {
                       }
                     },
                     () => {
+                      // A SQLite try that ran in one transaction rolled back whole: nothing of it
+                      // stays, and the next try plans it all again, as PostgreSQL's does.
+                      if (sqliteTryWhole) {
+                        return {
+                          table: waitedTable,
+                          undone: true,
+                          committed: [],
+                        };
+                      }
                       // Numbered across the apply's tries, so a statement a later try finished is
                       // not named by the number of one an earlier try did.
                       const kept = committedOf(
@@ -2226,6 +2437,10 @@ export class PushSchemaPipeline {
                         (_, index) => finishedEarlier + index + 1
                       );
                       finishedEarlier += kept;
+                      // Counted once: a failure after this try reads only what a later one ran.
+                      finishedThisTry = [];
+                      nextIsSchema = false;
+                      inFlight = false;
                       plannedEarlier.push(plannedThisTry);
                       return { table: waitedTable, undone: false, committed };
                     }
@@ -2310,10 +2525,12 @@ export class PushSchemaPipeline {
           error: { code, message },
         })
       );
+      const statementsKept = keptSoFar(caught);
       return {
         success: false,
         statementsExecuted: 0,
         renamesApplied: 0,
+        ...(statementsKept === undefined ? {} : { statementsKept }),
         error: {
           code,
           message,
@@ -2605,15 +2822,51 @@ export class PushSchemaPipeline {
     if (NextlyError.isCode(err, "NEXTLY_TABLE_BUSY")) return err.code;
     // Before the DDL branch: nothing ran, and saying so is the whole value of the distinction.
     if (NextlyError.isValidation(err)) return "PRECONDITION_FAILED";
-    if (err instanceof PushSchemaError) return "PUSHSCHEMA_FAILED";
-    if (err instanceof DdlExecutionError) return "DDL_EXECUTION_FAILED";
-    // PromptDispatcher signals - distinguish "user said no" from "no TTY
-    // available" so callers (HMR loop, UI handler) can render the right
-    // user-facing message instead of a generic INTERNAL_ERROR.
-    if (err instanceof TTYRequiredError) return "CONFIRMATION_REQUIRED_NO_TTY";
-    if (err instanceof PromptCancelledError) return "CONFIRMATION_DECLINED";
-    return "INTERNAL_ERROR";
+    // The apply's own failure, read through the cause chain (`applyFailureCode`). The thrown error
+    // itself is left as it is: busy-table detection reads it.
+    return applyFailureCode(err) ?? "INTERNAL_ERROR";
   }
+}
+
+/**
+ * Refuse an apply whose caller's steps beside it would drop values no answer confirms
+ * (`unconfirmedDropsBeside`), as an unanswered question refuses it (`PromptCancelledError`), with
+ * nothing run; nothing to ask where the caller gives none.
+ */
+async function refuseUnconfirmedDropsBeside(
+  unconfirmedDropsBeside: (() => Promise<readonly string[]>) | undefined
+): Promise<void> {
+  if (unconfirmedDropsBeside === undefined) return;
+  const unconfirmed = await unconfirmedDropsBeside();
+  if (unconfirmed.length === 0) return;
+  consoleLogger.warn(
+    `[Nextly schema] Not applied: the change drops the translated values of ` +
+      `${unconfirmed.join(", ")}, which no answer confirms by field name.`
+  );
+  throw new PromptCancelledError();
+}
+
+/**
+ * The questions the push asks of a change: its rename candidates, and the classifier's events less
+ * each column drop a candidate covers. A covered drop is asked as that pair, where answering
+ * `drop_and_add` is the consent to lose its values, so nobody is asked the same question twice. The
+ * schema dialog's own questions are drawn from this same set (`refuseUnansweredDialogQuestions`).
+ */
+export function pushQuestionSet(args: {
+  candidates: readonly RenameCandidate[];
+  events: readonly ClassifierEvent[];
+}): { candidates: RenameCandidate[]; events: ClassifierEvent[] } {
+  const covered = new Set(
+    args.candidates.map(c => `${c.tableName}::${c.fromColumn}`)
+  );
+  return {
+    candidates: [...args.candidates],
+    events: args.events.filter(
+      e =>
+        e.kind !== "destructive_drop" ||
+        !covered.has(`${e.tableName}::${e.columnName}`)
+    ),
+  };
 }
 
 // Convert RenameCandidate[] from PromptDispatcher into RenameResolution[]
@@ -2643,6 +2896,62 @@ function toRenameResolutions(
 }
 
 export { MANAGED_TABLE_PREFIXES_REGEX, isManagedTable };
+
+/**
+ * A SQLite push's apply, and the number of statements it ran. `whole` (anything resolved to change)
+ * runs it in one transaction; `adapter`, where the builder states one, is whose transaction that
+ * is. `undefined` is a bare database handle, whose transaction is begun on the handle itself.
+ */
+async function applySqlite(
+  adapter: DrizzleAdapter | undefined,
+  db: unknown,
+  whole: boolean,
+  runApply: (tx: unknown) => Promise<number>
+): Promise<number> {
+  // SQLite: the apply under SQLite's schema-change contract, the same
+  // one a migration runs under (`sqliteSchemaTransaction`): foreign
+  // keys off for the whole apply, switched before its transaction
+  // opens (SQLite ignores the pragma inside one), so a table rebuild
+  // cannot cascade into the rows of tables that reference it; then
+  // `PRAGMA foreign_key_check` once every statement has run, inside
+  // the transaction, and the previous setting restored after it. The
+  // transaction is the adapter's own, queued behind every other flow's
+  // on the one connection and begun IMMEDIATE: a failure, or a refusal
+  // of the references it would leave dangling, rolls it back whole.
+  //
+  // An apply with nothing resolved to change opens no transaction, so a
+  // start that finds the tables as declared runs the statements it did.
+  const dangling = (count: number, pairs: string) =>
+    `This schema change would leave ${String(count)} row(s) referencing rows that do not exist (${pairs}). It was rolled back, and nothing was applied.`;
+  const session = sqliteSessionOf(db);
+  const checked = (run: () => Promise<number>) =>
+    refusingNewDanglingReferences(session, run, dangling);
+  try {
+    return !whole
+      ? await withSqliteForeignKeysOff(session, () =>
+          checked(() => runApply(db))
+        )
+      : adapter !== undefined
+        ? await sqliteSchemaTransaction(
+            adapter,
+            ctx => runApply(ctx.getDrizzle()),
+            { subject: "this schema change", dangling }
+          )
+        : await withSqliteForeignKeysOff(session, () =>
+            withinSqliteTransaction(session, () => checked(() => runApply(db)))
+          );
+  } catch (err) {
+    // Only the reference check's own refusal is re-classified;
+    // anything `runApply` threw keeps the type it was thrown with.
+    if (
+      err instanceof NextlyError &&
+      err.code === "NEXTLY_MIGRATION_FOREIGN_KEY_VIOLATION"
+    ) {
+      throw new DdlExecutionError(err.message, err);
+    }
+    throw err;
+  }
+}
 
 /**
  * The dev-push SQLite handle as the schema-change contract reads it. The
@@ -2995,8 +3304,9 @@ export function isSchemaStatement(statement: string): boolean {
 }
 
 /**
- * How many of the statements a try finished stay applied once it ended waiting. On SQLite every
- * one, as each committed as it ran. On MySQL a schema statement commits what ran before it, and
+ * How many of the statements a try finished stay applied once it ended waiting, where the try did
+ * not run in one transaction that rolled back whole. On SQLite every one, as each committed as it
+ * ran outside a transaction. On MySQL a schema statement commits what ran before it, and
  * itself once it has run: where the statement that waited is a schema statement, everything
  * before it; otherwise everything up to the last schema statement that ran, the row changes after
  * it rolled back with the try's transaction. Exported for its tests.
@@ -3008,6 +3318,34 @@ export function committedOf(
 ): number {
   if (dialect !== "mysql" || waitingIsSchema) return finished.length;
   return finished.lastIndexOf(true) + 1;
+}
+
+/**
+ * Whether a failure is the database's answer that it refused a statement: a database code on the
+ * error or one it wraps (`cause`), other than one for a database not reached or not answering in
+ * time (`isUnreachedDatabaseCode`), or a socket's own code. A refused statement did not run; one
+ * that failed any other way (a lost connection, a timeout, no code at all) may have, so its outcome
+ * is unknown. Exported for its tests.
+ */
+export function refusedByDatabase(failure: unknown): boolean {
+  let error: unknown = failure;
+  // The wrappers between the driver and the apply keep what they wrap (`cause`); a few levels
+  // reach the driver's error under any of them.
+  for (let depth = 0; depth < 5 && error instanceof Object; depth += 1) {
+    // Our own errors carry our codes, not the database's: what they wrap is read instead.
+    const code = error instanceof NextlyError ? undefined : safeCode(error);
+    if (code !== undefined) {
+      return (
+        !isUnreachedDatabaseCode(code) &&
+        // A socket's code (EPIPE, EHOSTUNREACH) or the MySQL driver's protocol codes name the
+        // connection, not an answer from the database.
+        !/^E[A-Z]+$/.test(code) &&
+        !code.toUpperCase().startsWith("PROTOCOL_")
+      );
+    }
+    error = (error as { cause?: unknown }).cause;
+  }
+  return false;
 }
 
 /**

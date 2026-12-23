@@ -50,6 +50,7 @@ export const nextlyReviewStatesMysql = mysqlTable(
     approvedAt: datetime("approved_at", { fsp: 3 }),
 
     definitionHash: varchar("definition_hash", { length: 64 }).notNull(),
+    workflow: varchar("workflow", { length: 100 }),
     revision: int("revision").notNull(),
 
     createdAt: datetime("created_at", { fsp: 3 })
@@ -70,6 +71,15 @@ export const nextlyReviewStatesMysql = mysqlTable(
       table.scopeKind,
       table.scopeSlug,
       table.stage
+    ),
+    // What waits for a caller in a stage, oldest first: the waiting list reads a stage's parts in
+    // this order, a bounded number at a time, so the order is served and the limit stops the read.
+    index("nextly_review_states_waiting_idx").on(
+      table.scopeKind,
+      table.scopeSlug,
+      table.stage,
+      table.enteredAt,
+      table.partKey
     ),
     index("nextly_review_states_assignee_idx").on(
       table.assigneeKind,

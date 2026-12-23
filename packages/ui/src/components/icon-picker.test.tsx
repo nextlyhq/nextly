@@ -24,7 +24,8 @@ import { IconField } from "./icon-picker";
 
 beforeAll(() => {
   // The grid renders only the rows in view, sized from a ResizeObserver and
-  // the scroll box's offset size, neither of which jsdom provides. Without
+  // the scroll box's client size (what @tanstack/virtual-core 3.20 measures),
+  // neither of which jsdom provides. Without
   // them the window is empty and every assertion on a cell passes against
   // nothing, so the observer reports once on observe, as a real one does.
   globalThis.ResizeObserver = class {
@@ -43,13 +44,13 @@ beforeAll(() => {
     unobserve() {}
     disconnect() {}
   } as unknown as typeof ResizeObserver;
-  Object.defineProperty(HTMLElement.prototype, "offsetHeight", {
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", {
     configurable: true,
     get() {
       return 320;
     },
   });
-  Object.defineProperty(HTMLElement.prototype, "offsetWidth", {
+  Object.defineProperty(HTMLElement.prototype, "clientWidth", {
     configurable: true,
     get() {
       return 360;
@@ -238,9 +239,19 @@ describe("IconField", () => {
   it("says when nothing is chosen, and offers no clear", () => {
     renderField();
     expect(
-      screen.getByRole("button", { name: "Badge: none chosen" })
+      screen.getByRole("button", { name: "Badge: Choose an icon" })
     ).not.toBeNull();
     expect(screen.queryByRole("button", { name: "Clear icon" })).toBeNull();
+  });
+
+  it("names the empty field with the words it shows, so what is heard holds what is seen", () => {
+    renderField();
+    const button = screen.getByRole("button", { name: /^Badge/ });
+    // A speech-input user says the words on the button; the accessible name
+    // must contain them (WCAG 2.5.3, axe's label-content-name-mismatch).
+    const shown = (button.textContent ?? "").replace(/\s+/g, " ").trim();
+    expect(shown).toBe("Choose an icon");
+    expect(button.getAttribute("aria-label")).toContain(shown);
   });
 
   it("opens a dialog with the search box focused and the count announced", async () => {
@@ -546,7 +557,7 @@ describe("IconField", () => {
     fireEvent.keyDown(box, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(document.activeElement).toBe(
-      screen.getByRole("button", { name: "Badge: none chosen" })
+      screen.getByRole("button", { name: "Badge: Choose an icon" })
     );
   });
 
@@ -670,7 +681,7 @@ describe("IconField", () => {
 
     it("when focus leaves its closed button for outside the field", () => {
       const onBlur = renderBetween();
-      screen.getByRole("button", { name: "Badge: none chosen" }).focus();
+      screen.getByRole("button", { name: "Badge: Choose an icon" }).focus();
       expect(onBlur).not.toHaveBeenCalled();
       screen.getByRole("button", { name: "After" }).focus();
       expect(onBlur).toHaveBeenCalledTimes(1);
@@ -688,7 +699,9 @@ describe("IconField", () => {
 
     it("once when the picker closes on Escape, not for focus going into it or back", async () => {
       const onBlur = renderBetween();
-      const button = screen.getByRole("button", { name: "Badge: none chosen" });
+      const button = screen.getByRole("button", {
+        name: "Badge: Choose an icon",
+      });
       button.focus();
       const box = await openPicker(/^Badge/);
       await waitFor(() => expect(document.activeElement).toBe(box));

@@ -18,7 +18,15 @@ import {
   ROLE_PRESETS,
   resolvePreset,
   type PresetPermission,
+  type PresetReach,
 } from "./role-presets";
+
+/**
+ * A reach that lets every permission reach every preset, so each preset's
+ * own rule is what these cases judge. Which collections a preset reaches at
+ * all is `auth/preset-reach`'s, tested beside it.
+ */
+const EVERY_PRESET: PresetReach = { presetsFor: () => undefined };
 
 const preset = (slug: string) => {
   const found = ROLE_PRESETS.find(p => p.slug === slug);
@@ -81,24 +89,45 @@ describe("every preset", () => {
 
   it("resolves to something on a real permission list", () => {
     for (const p of ROLE_PRESETS) {
-      expect(resolvePreset(p, PERMISSIONS).length).toBeGreaterThan(0);
+      expect(
+        resolvePreset(p, PERMISSIONS, EVERY_PRESET).length
+      ).toBeGreaterThan(0);
     }
   });
 
   // The point of a predicate. A preset written today has to cover a
-  // collection added a year from now without anyone editing this file.
-  it("covers a collection it has never heard of", () => {
+  // collection added a year from now without anyone editing this file, once
+  // that collection is opened to it.
+  it("covers a collection it has never heard of, where the reach lets it", () => {
     const later = [...PERMISSIONS, perm("read", "invented-later")];
 
     for (const slug of ["admin", "editor", "author", "viewer"]) {
-      const granted = slugs(resolvePreset(preset(slug), later));
+      const granted = slugs(resolvePreset(preset(slug), later, EVERY_PRESET));
       expect(granted).toContain("read-invented-later");
     }
+  });
+
+  it("holds nothing the reach keeps from it, whatever its own rule says", () => {
+    const closed: PresetReach = {
+      presetsFor: p =>
+        p.resource === "posts" ? new Set(["viewer"]) : undefined,
+    };
+    for (const slug of ["admin", "editor", "author"]) {
+      const granted = slugs(resolvePreset(preset(slug), PERMISSIONS, closed));
+      expect(granted.filter(g => g.endsWith("-posts"))).toEqual([]);
+    }
+    expect(
+      slugs(resolvePreset(preset("viewer"), PERMISSIONS, closed)).filter(g =>
+        g.endsWith("-posts")
+      )
+    ).toEqual(["read-posts"]);
   });
 });
 
 describe("admin", () => {
-  const granted = slugs(resolvePreset(preset("admin"), PERMISSIONS));
+  const granted = slugs(
+    resolvePreset(preset("admin"), PERMISSIONS, EVERY_PRESET)
+  );
 
   it("does not grant the power to hand out access", () => {
     expect(granted).not.toContain("update-roles");
@@ -121,7 +150,9 @@ describe("admin", () => {
 });
 
 describe("editor", () => {
-  const granted = slugs(resolvePreset(preset("editor"), PERMISSIONS));
+  const granted = slugs(
+    resolvePreset(preset("editor"), PERMISSIONS, EVERY_PRESET)
+  );
 
   it("gets full control of content", () => {
     expect(granted).toEqual(
@@ -147,7 +178,9 @@ describe("editor", () => {
 });
 
 describe("author", () => {
-  const granted = slugs(resolvePreset(preset("author"), PERMISSIONS));
+  const granted = slugs(
+    resolvePreset(preset("author"), PERMISSIONS, EVERY_PRESET)
+  );
 
   it("can write content", () => {
     expect(granted).toEqual(
@@ -173,12 +206,23 @@ describe("author", () => {
 });
 
 describe("viewer", () => {
-  const granted = slugs(resolvePreset(preset("viewer"), PERMISSIONS));
+  const granted = slugs(
+    resolvePreset(preset("viewer"), PERMISSIONS, EVERY_PRESET)
+  );
 
-  it("reads everything that can be read", () => {
+  it("reads everything that can be read but the staff accounts and API keys", () => {
     expect(granted).toEqual(
       expect.arrayContaining(["read-posts", "read-pages", "read-settings"])
     );
+  });
+
+  // Who can sign in, and what each key may do, is not content: a person
+  // given Viewer to read the site's content is not given that.
+  it("reads neither the users nor the API keys", () => {
+    const withKeys = [...PERMISSIONS, perm("read", "api-keys")];
+    const of = slugs(resolvePreset(preset("viewer"), withKeys, EVERY_PRESET));
+    expect(of).not.toContain("read-users");
+    expect(of).not.toContain("read-api-keys");
   });
 
   it("changes nothing", () => {
@@ -188,9 +232,66 @@ describe("viewer", () => {
   });
 });
 
+// "View activity log" opens the whole log: security rows, settings changes and
+// who signed in, beyond the content a role already reads. Admin takes it by
+// its read rule; Viewer, whose rule takes every other read, is kept from it.
+describe("the View activity log permission", () => {
+  const viewActivityLog = perm("read", "activity-log");
+  const holders = ROLE_PRESETS.filter(
+    p => resolvePreset(p, [viewActivityLog], EVERY_PRESET).length === 1
+  ).map(p => p.slug);
+
+  it("is held by the admin preset and by no other", () => {
+    expect(holders).toEqual(["admin"]);
+  });
+
+  it("is withheld from a viewer that still reads the rest", () => {
+    // The control: the same list with the permission in it still gives a
+    // viewer its other reads, so the refusal is of this one read.
+    const granted = slugs(
+      resolvePreset(
+        preset("viewer"),
+        [...PERMISSIONS, viewActivityLog],
+        EVERY_PRESET
+      )
+    );
+    expect(granted).not.toContain("read-activity-log");
+    expect(granted).toContain("read-settings");
+  });
+});
+
+// Manage AI access decides how far AI agents reach into the site, which is
+// an owner's decision: owners hold it by the super-admin bypass, and no
+// preset takes it, Admin included, so a role reaches it only when given it.
+describe("the Manage AI access permission", () => {
+  const manageAIAccess = perm("manage", "ai-access");
+
+  it("is held by no preset, Admin included", () => {
+    const holders = ROLE_PRESETS.filter(
+      p => resolvePreset(p, [manageAIAccess], EVERY_PRESET).length > 0
+    ).map(p => p.slug);
+    expect(holders).toEqual([]);
+  });
+
+  it("is withheld from an admin that still takes every other system permission", () => {
+    // The control: the same list with the permission in it still gives an
+    // admin its settings and the activity log, so the refusal is of this one.
+    const granted = slugs(
+      resolvePreset(
+        preset("admin"),
+        [...PERMISSIONS, manageAIAccess, perm("read", "activity-log")],
+        EVERY_PRESET
+      )
+    );
+    expect(granted).not.toContain("manage-ai-access");
+    expect(granted).toContain("manage-settings");
+    expect(granted).toContain("read-activity-log");
+  });
+});
+
 describe("the presets against each other", () => {
   const of = (slug: string) =>
-    new Set(slugs(resolvePreset(preset(slug), PERMISSIONS)));
+    new Set(slugs(resolvePreset(preset(slug), PERMISSIONS, EVERY_PRESET)));
 
   // Not a rule the code enforces, but the names promise it, and a viewer who
   // could do something an author could not would make the ladder a lie.
@@ -271,7 +372,7 @@ describe("the permissions a workflow seeds", () => {
     "are held by no %s preset, while it keeps the collection's own",
     slug => {
       const granted = slugs(
-        resolvePreset(preset(slug), withWorkflows, isWorkflow)
+        resolvePreset(preset(slug), withWorkflows, EVERY_PRESET, isWorkflow)
       );
       for (const seeded of slugs(SEEDED)) {
         expect(granted).not.toContain(seeded);
@@ -286,5 +387,56 @@ describe("the permissions a workflow seeds", () => {
     expect(isWorkflow(perm("Legal-Sign-Off", "Terms"))).toBe(true);
     expect(isWorkflow(perm("approve", "pages"))).toBe(false);
     expect(isWorkflow(perm("publish", "posts"))).toBe(false);
+  });
+});
+
+describe("a plugin's permission that names the presets it is for", () => {
+  const AI = "@nextlyhq/plugin-ai";
+  const useAI = perm("use", "ai", AI);
+  const manageAI = perm("manage", "ai-settings", AI);
+  const named: Record<string, string[]> = {
+    "use-ai": ["admin", "editor", "author"],
+    "manage-ai-settings": ["admin", "author", "viewer"],
+  };
+  // The reach the seeder works out from those declarations.
+  const reach: PresetReach = {
+    presetsFor: p => {
+      const presets = named[`${p.action}-${p.resource}`];
+      return presets === undefined ? undefined : new Set(presets);
+    },
+  };
+  const holders = (permission: PresetPermission, by: PresetReach) =>
+    ROLE_PRESETS.filter(
+      p => resolvePreset(p, [permission], by).length === 1
+    ).map(p => p.slug);
+
+  it("reaches each preset it names, Editor and Author included", () => {
+    expect(holders(useAI, reach)).toEqual(["admin", "editor", "author"]);
+  });
+
+  it("still means what each preset means: an author never manages, a viewer only reads", () => {
+    expect(holders(manageAI, reach)).toEqual(["admin"]);
+  });
+
+  it("means it whatever case the plugin writes its action in", () => {
+    // Named for Author, a plugin's "Manage" or "Delete" is still not Author's.
+    const named: PresetReach = {
+      presetsFor: () => new Set(["admin", "author"]),
+    };
+    expect(holders(perm("Manage", "ai-settings", AI), named)).toEqual([
+      "admin",
+    ]);
+    expect(holders(perm("Delete", "ai-cache", AI), named)).toEqual(["admin"]);
+  });
+
+  it("is a plugin's: a permission the app's config declares keeps presets that only narrow", () => {
+    const appUse = perm("use", "ai", "app");
+    expect(holders(appUse, reach)).toEqual(["admin"]);
+  });
+
+  it("reaches no Editor or Author when it names no presets", () => {
+    // The control: the same permission undeclared reaches only Admin, as a
+    // plugin's permission always has.
+    expect(holders(useAI, EVERY_PRESET)).toEqual(["admin"]);
   });
 });

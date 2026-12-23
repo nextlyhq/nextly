@@ -33,17 +33,29 @@
   //     base holds the tsconfig that defines `@/*`, so a specifier like
   //     `@/components/PostGrid` resolves only once the CLI has merged the
   //     two. Read in place, every one of them is unresolvable.
+  //   packages/*/project-files/ = files a plugin's declaration copies into a
+  //     site when it is added (`nextly.files` in its package.json). They
+  //     import the site's own `nextly.config`, two folders above the app, so
+  //     read in place they are unresolvable and nothing imports them.
   //   docs/ = MDX for nextlyhq.com/docs, rendered by the site, not imported.
   //   worktrees/ = AGENTS.md mandates a worktree per branch. Placed inside the
   //     repository rather than beside it, each is a full second copy that
   //     fallow walks as ordinary source, so every file, export and cycle is
   //     counted twice and the report is dominated by another branch's tree.
-  "ignorePatterns": ["templates/**", "docs/**", "**/worktrees/**"],
+  "ignorePatterns": [
+    "templates/**",
+    "packages/*/project-files/**",
+    "docs/**",
+    "**/worktrees/**"
+  ],
 
   // Reachable only through a string, so the graph has no edge leading to
   // them. Left out, each reports as unused, and an unused file takes whatever
   // it imports down with it.
   "entry": [
+    // The MCP engine's entry: the only part of it the plugin's doors import,
+    // held to that by its entry test, before the first door imports it.
+    "packages/plugin-mcp/src/engine/index.ts",
     // admin-css ships no vitest config, so its suite runs on the default
     // include, which covers .mjs. These execute on every `pnpm test`.
     "**/*.test.mjs",
@@ -68,6 +80,9 @@
     // apps/playground/next.config.ts sets when that setting is off.
     "apps/playground/src/nextly/cached-read.ts",
     "apps/playground/src/nextly/cached-read.cache-components-off.ts",
+    // Loaded by its path by `nextly migrate:create --plugin`, which reads its
+    // default export to write the AI plugin's migrations; nothing imports it.
+    "packages/plugin-ai/src/schema/definition.ts",
   ],
 
   // A lazy import, an `import()` inside a function, loads nothing when the
@@ -177,7 +192,7 @@
   //
   // Why those findings exist, so the next reader does not go looking for a bug:
   //
-  //   packages/admin — the Radix, lexical, cmdk, tailwind-variants and
+  //   packages/admin — the Radix, lexical, cmdk and
   //     tailwindcss-animate entries are never imported by admin/src. They
   //     arrive through @nextlyhq/ui and are inlined by the NO_EXTERNAL_DEPS
   //     list in packages/admin/tsdown.config.ts, so a consumer installs
@@ -233,6 +248,15 @@
     "healthBaseline": "fallow-health-baseline.json",
   },
 
+  // Complexity is the live module's to answer for. The frozen chained-zod
+  // schemas in `packages/admin/src/test-utils/classic-zod/` (see
+  // `duplicates.ignore`) carry the complexity of the code they were copied
+  // from, which `lib/field-validation.ts` and the user field form still
+  // report; refactoring the copies would defeat their purpose.
+  "health": {
+    "ignore": ["packages/admin/src/test-utils/classic-zod/**"],
+  },
+
   "duplicates": {
     // Generated plugin migration modules. `nextly migrate:create --plugin`
     // writes each with the whole schema snapshotted per dialect, so every
@@ -242,7 +266,17 @@
     // shared code to extract, and a clone key would change with every module
     // generated. A glob is the honest form here, scoped to exactly these
     // generated directories.
-    "ignore": ["packages/*/src/schema/migrations/*.ts"],
+    //
+    // The admin's chained-zod schemas, kept as they were written before the
+    // move to `zod/mini` so its equivalence tests run old and new on the same
+    // inputs (`packages/admin/src/test-utils/same-outcome.ts`). A frozen copy
+    // repeats the live module by definition, and is never edited to follow it:
+    // an edit would make the test compare the replacement with itself. Same
+    // reasoning, same scope: exactly that directory.
+    "ignore": [
+      "packages/*/src/schema/migrations/*.ts",
+      "packages/admin/src/test-utils/classic-zod/**",
+    ],
     "ignoredClones": [
       // collections/services/collection-mutation-service.ts — 17 lines shared
       // by `createEntryWrite` and `updateEntryWrite`: the closing lines of the
@@ -265,16 +299,18 @@
       "dup:c77b3abb6f87acd9-2:2",
 
       // packages/{adapter-mysql,adapter-postgres,adapter-sqlite,storage-s3,
-      // storage-uploadthing,storage-vercel-blob}/tsdown.config.ts — the same
-      // 17-line build config: one ESM and CommonJS entry, the published file
-      // names, declarations without a type check.
+      // storage-vercel-blob}/tsdown.config.ts — the same 17-line build config:
+      // one ESM and CommonJS entry, the published file names, declarations
+      // without a type check.
       //
       // tsdown reads a config from each package's own directory, and turbo
       // hashes a package's build by that directory's files. A shared module
-      // outside it would change all six builds without changing their hashes,
-      // so a cached build would survive an edit to how it is built. Six small
-      // copies that turbo can see are the safer repetition.
-      "dup:aecdfbd0:6",
+      // outside it would change all five builds without changing their hashes,
+      // so a cached build would survive an edit to how it is built. Five small
+      // copies that turbo can see are the safer repetition. Two keys, since the
+      // detector reports the block both from its first line and from its second.
+      "dup:283d79c1:5",
+      "dup:35f3968b:5",
 
       // apps/playground/src/nextly/cached-read.ts and
       // e2e/multi-instance/fixture/nextly/cached-read.cache-components.ts —

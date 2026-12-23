@@ -2,18 +2,18 @@
  * Delete component, end to end against a real database per dialect, through
  * its routes as a signed-in person.
  *
- * What only a server shows: that each copy is turned into plain blocks and the
- * component then deleted, through the steps the person's own requests carry;
- * that anything which would stop it part way stops it before any document
- * changes, and takes the fence down; that a page with unpublished changes
- * keeps the component; that nobody else can carry a delete on, and nobody
- * without the right can start one; that the component's own delete and an
- * unpublish of a used one are refused, the index's "none" confirmed by
- * reading every document; that a person a rule lets delete some components
- * but not this one converts nothing; and that a save already in flight when
- * the delete runs never leaves a copy of the deleted component, in either
- * commit order and however long it was held (the fence inside the write's
- * own transaction, and the deleted component's tombstone).
+ * What only a server shows: that a used component is refused from every
+ * route (the plugin's, core's REST and core's Direct API), naming where it is
+ * used, with no page changed; that a page holding it only in unpublished
+ * changes, or that chose it as its own header, uses it; that a Layout or the
+ * site's default header stops it; that a component nothing uses is checked
+ * under the fence and deleted; that nobody else can carry a delete on, and
+ * nobody without the right can start one; that an unpublish of a used one is
+ * refused, the index's "none" confirmed by reading every document; and that a
+ * save already in flight when the delete runs never leaves a copy of the
+ * deleted component, in either commit order and however long it was held (the
+ * fence inside the write's own transaction, and the deleted component's
+ * tombstone).
  *
  * @module __tests__/component-delete-job.integration.test
  */
@@ -27,11 +27,7 @@ import {
   COMPONENT_INSTANCE_TYPE,
   DOCUMENT_FORMAT_VERSION,
 } from "@nextlyhq/blocks-engine";
-import {
-  definePlugin,
-  mayWriteEntry,
-  type PluginDefinition,
-} from "@nextlyhq/plugin-sdk";
+import { definePlugin, type PluginDefinition } from "@nextlyhq/plugin-sdk";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -53,35 +49,31 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { asDocument } from "../component-store-source";
+import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
+import {
+  readLayoutSettings,
+  writeSitePartDefault,
+} from "../default-layout/store";
 import {
   DELETE_BUSY_REASON,
   type ComponentDeleteResult,
 } from "../component-delete/contract";
 import { BLOCKS_TYPE } from "../fields/blocksField";
-import { COMPONENT_DELETED_REASON } from "../host-rewrite/service";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import { COMPONENT_DELETE_JOB } from "../component-delete/sweep";
 import { USAGE_BACKFILL_JOB } from "../usage-backfill-job";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const ORIGIN = "http://localhost";
 const CSRF = "c".repeat(64);
 const HARNESS = "@t/delete-harness";
 const NOTES = "notes";
-/** A collection with a lifecycle of its own, beside the pages. */
-const BRIEFS = "briefs";
-/** The same, translated, with its status kept per language. */
-const LOCAL_BRIEFS = "local-briefs";
-/** A collection whose blocks field has an update rule reading the body. */
-const RULED_BRIEFS = "ruled-briefs";
-/** A translated Single with drafts, whose blocks are translated. */
-const LOCAL_BAND = "local-band";
 /** The plugin's run table, as its adapter names it. */
 const RUNS = "page_builder__component_deletions";
 /** The slug of a field group made in the admin, after start. */
 const ADMIN_GROUP = "promo";
-/** A collection whose blocks values sit in a repeater: no fixed path reaches them. */
-const BOARDS = "boards";
 
 type Node = Record<string, unknown>;
 
@@ -145,11 +137,6 @@ interface Switches {
     reached: () => void;
     release: Promise<void>;
   };
-  /**
-   * What each localized brief save's `beforeChange` hook was told it moves
-   * from: the main row's status and core's `storedStatus`.
-   */
-  briefMovesFrom?: { main: unknown; stored: unknown }[];
 }
 
 /** A plugin whose hooks time an author's save against the delete. */
@@ -168,16 +155,6 @@ function harness(switches: Switches): PluginDefinition {
         switches.holdAfterValidation = undefined;
         hold.reached();
         await hold.release;
-      });
-      ctx.hooks.on("beforeChange", LOCAL_BRIEFS, context => {
-        const hook = context as {
-          originalData?: { status?: unknown };
-          storedStatus?: unknown;
-        };
-        switches.briefMovesFrom?.push({
-          main: hook.originalData?.status,
-          stored: "storedStatus" in hook ? hook.storedStatus : "(none)",
-        });
       });
       ctx.hooks.on("beforeDelete", COMPONENTS_SLUG, context => {
         const id = (context as { data?: { id?: unknown } }).data?.id;
@@ -256,7 +233,6 @@ function siteShapes(site: {
   settings?: boolean;
   blocksInGroup?: boolean;
   adminGroup?: "plain" | "blocks";
-  localBand?: boolean;
 }) {
   const groups = [
     ...(site.settings === true
@@ -308,19 +284,6 @@ function siteShapes(site: {
           }),
         ]
       : []),
-    ...(site.localBand === true
-      ? [
-          defineSingle({
-            slug: LOCAL_BAND,
-            status: true,
-            versions: { drafts: true },
-            localized: true,
-            fields: [
-              { name: "content", type: BLOCKS_TYPE, localized: true } as never,
-            ],
-          }),
-        ]
-      : []),
     ...(site.adminGroup === undefined
       ? []
       : [
@@ -336,7 +299,7 @@ function siteShapes(site: {
   return {
     ...(groups.length === 0 ? {} : { fieldGroups: groups }),
     ...(singles.length === 0 ? {} : { singles }),
-    ...(site.settings === true || site.localBand === true
+    ...(site.settings === true
       ? { localization: { locales: ["en", "de"], defaultLocale: "en" } }
       : {}),
   };
@@ -424,20 +387,11 @@ describe.each(getConfiguredTestDialects())(
     async function boot(
       switches: Switches = {},
       site: {
-        boards?: boolean;
         rowRule?: boolean;
         /** A Single shaped like a site's settings: no blocks field at all. */
         settings?: boolean;
         /** A Single embedding a field group whose definition holds blocks. */
         blocksInGroup?: boolean;
-        /** A collection with a lifecycle of its own, beside the pages. */
-        briefs?: boolean;
-        /** The same, translated, with a lifecycle per language. */
-        localBriefs?: boolean;
-        /** A translated Single with drafts, whose blocks are translated. */
-        localBand?: boolean;
-        /** A collection whose blocks field has a rule reading the body. */
-        ruledBriefs?: boolean;
         /** Components may be created under an id the caller names. */
         reuseIds?: boolean;
         /**
@@ -465,76 +419,8 @@ describe.each(getConfiguredTestDialects())(
               { name: "content", type: BLOCKS_TYPE },
             ],
           } as never,
-          ...(site.localBriefs === true
-            ? [
-                {
-                  slug: LOCAL_BRIEFS,
-                  status: true,
-                  localized: true,
-                  fields: [
-                    { name: "title", type: "text", localized: true },
-                    { name: "content", type: BLOCKS_TYPE, localized: true },
-                  ],
-                } as never,
-              ]
-            : []),
-          ...(site.ruledBriefs === true
-            ? [
-                {
-                  slug: RULED_BRIEFS,
-                  status: true,
-                  fields: [
-                    { name: "title", type: "text" },
-                    {
-                      name: "content",
-                      type: BLOCKS_TYPE,
-                      // Set only with a value, and never in a write that
-                      // names the row published: a rule judging the body.
-                      access: {
-                        update: ({
-                          data,
-                        }: {
-                          data?: { status?: unknown; content?: unknown };
-                        }) =>
-                          data?.status !== "published" && data?.content != null,
-                      },
-                    },
-                  ],
-                } as never,
-              ]
-            : []),
-          ...(site.briefs === true
-            ? [
-                {
-                  slug: BRIEFS,
-                  status: true,
-                  fields: [
-                    { name: "title", type: "text" },
-                    { name: "content", type: BLOCKS_TYPE },
-                  ],
-                } as never,
-              ]
-            : []),
-          ...(site.boards === true
-            ? [
-                {
-                  slug: BOARDS,
-                  fields: [
-                    { name: "title", type: "text" },
-                    {
-                      name: "rows",
-                      type: "repeater",
-                      fields: [{ name: "body", type: BLOCKS_TYPE }],
-                    },
-                  ],
-                } as never,
-              ]
-            : []),
         ],
         ...siteShapes(site),
-        ...(site.localBriefs === true
-          ? { localization: { locales: ["en", "de"], defaultLocale: "en" } }
-          : {}),
       });
       const t = current;
       // The first user is the super admin: the person deleting, here.
@@ -548,25 +434,6 @@ describe.each(getConfiguredTestDialects())(
           const id = await person(t, name);
           await grant(t, id, grants);
           return sessionOf(t, id);
-        },
-      };
-    }
-
-    /** A site, and a read of a component's run row as the adapter stores it. */
-    async function bootWithRuns() {
-      const booted = await boot();
-      return {
-        ...booted,
-        adapterRun: async (componentId: string) => {
-          const rows = await booted.t.adapter.select<{ cursor: string | null }>(
-            RUNS,
-            {
-              where: {
-                and: [{ column: "componentId", op: "=", value: componentId }],
-              },
-            }
-          );
-          return rows[0];
         },
       };
     }
@@ -802,119 +669,41 @@ describe.each(getConfiguredTestDialects())(
     const addsACopy = (t: TestNextly, id: string) =>
       note(t, `New ${String(Math.random()).slice(2, 8)}`, [copyOf("n1", id)]);
 
-    it("answers what a delete would do, changing nothing", async () => {
-      const { t, cookie } = await boot();
-      const used = await card(t);
-      const spare = await card(t, "Spare");
-      await note(t, "Holding", [copyOf("i1", used)]);
+    /** Notes enough that the check takes more than one step. */
+    async function manyNotes(t: TestNextly): Promise<void> {
+      for (let n = 0; n < 30; n += 1) {
+        await note(t, `Plain ${String(n)}`, [heading(`h${String(n)}`, "x")]);
+      }
+    }
 
-      const plan = await dryRun(cookie, used);
-
-      expect(plan.status, JSON.stringify(plan.body)).toBe(200);
-      expect(plan.item).toMatchObject({
-        status: "used",
-        mayDelete: true,
-        run: null,
-        plan: {
-          convert: {
-            named: [expect.objectContaining({ slug: NOTES, title: "Holding" })],
-            unreadable: 0,
-            more: 0,
+    /** A core REST delete of a component, as the session's owner. */
+    async function restDelete(
+      cookie: string,
+      id: string
+    ): Promise<{ status: number; message: string }> {
+      const path = ["collections", COMPONENTS_SLUG, "entries", id];
+      const response = await createDynamicHandlers().DELETE(
+        new Request(`${ORIGIN}/api/${path.join("/")}`, {
+          method: "DELETE",
+          headers: {
+            cookie: `${cookie}; nextly_csrf=${CSRF}`,
+            "x-csrf-token": CSRF,
+            origin: ORIGIN,
           },
-        },
-      });
-      // Nothing was fenced: a new copy may still be added.
-      await expect(addsACopy(t, used)).resolves.toEqual(expect.any(String));
-      expect((await call(cookie, used, "GET")).item.status).toBe("idle");
-      // CONTROL: a component nothing uses reads as such.
-      expect((await dryRun(cookie, spare)).item.status).toBe("none");
-    });
-
-    it("turns every copy into plain blocks, then deletes the component", async () => {
-      const { t, cookie } = await boot();
-      const cardId = await card(t);
-      const id = await note(t, "Holding", [
-        heading("own", "Own"),
-        copyOf("i1", cardId),
-      ]);
-
-      const done = await deleteToTheEnd(cookie, cardId);
-
-      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
-      const nodes = await nodesOf(t, NOTES, id);
-      expect(copies(nodes, cardId)).toBe(0);
-      expect(texts(nodes)).toEqual(["Own", "Card title"]);
-      expect(await exists(t, cardId)).toBe(false);
-      // The tombstone answers for the gone component, and a save from a
-      // stale copy holding it is refused.
-      expect((await call(cookie, cardId, "GET")).item.status).toBe("done");
-      await expect(addsACopy(t, cardId)).rejects.toMatchObject({
-        code: "VALIDATION_ERROR",
-      });
-    });
-
-    it("refuses before converting anything while a Layout uses it", async () => {
-      const { t, cookie } = await boot();
-      const cardId = await card(t);
-      const id = await note(t, "Holding", [copyOf("i1", cardId)]);
-      await t.nextly.create({
-        collection: LAYOUTS_SLUG,
-        data: {
-          title: "Marketing",
-          slug: "marketing",
-          areas: [{ area: "header", component: cardId }],
-          status: "published",
-        },
-        overrideAccess: true,
-      });
-
-      const plan = await dryRun(cookie, cardId);
-      const started = await call(cookie, cardId, "POST", {});
-
-      expect(plan.item.status).toBe("refused");
-      expect(plan.item.layouts?.named).toEqual([
-        expect.objectContaining({ title: "Marketing" }),
-      ]);
-      expect(started.item.status, JSON.stringify(started.body)).toBe("refused");
-      expect(copies(await nodesOf(t, NOTES, id), cardId)).toBe(1);
-      expect(await exists(t, cardId)).toBe(true);
-      // The fence came down again.
-      await expect(addsACopy(t, cardId)).resolves.toEqual(expect.any(String));
-    });
-
-    it("refuses before converting anything when one copy can't be converted", async () => {
-      const { t, cookie } = await boot({}, { boards: true });
-      const cardId = await card(t);
-      const id = await note(t, "Holding", [copyOf("i1", cardId)]);
-      // A copy inside a repeater row: no fixed path reaches it to write.
-      await t.nextly.create({
-        collection: BOARDS,
-        data: {
-          title: "Board",
-          rows: [{ body: pageDoc([copyOf("b1", cardId)]) }],
-        },
-        overrideAccess: true,
-      });
-
-      const started = await call(cookie, cardId, "POST", {});
-
-      expect(started.item.status, JSON.stringify(started.body)).toBe("refused");
-      expect(started.item.left).toContainEqual(
-        expect.objectContaining({
-          document: expect.objectContaining({ slug: BOARDS, title: "Board" }),
-          reason: "unaddressable",
-        })
+        }),
+        { params: Promise.resolve({ params: path }) }
       );
-      // No host changed, not even the one that could have been.
-      expect(copies(await nodesOf(t, NOTES, id), cardId)).toBe(1);
-      expect(await exists(t, cardId)).toBe(true);
-      expect((await call(cookie, cardId, "GET")).item.status).toBe("idle");
-    });
+      const text = await response.text();
+      const parsed = (text === "" ? {} : JSON.parse(text)) as {
+        error?: { message?: string };
+      };
+      return { status: response.status, message: parsed.error?.message ?? "" };
+    }
 
     /** A published page placing `cardId`, with an edit saved as a pending draft. */
     async function pageWithDraft(
       t: TestNextly,
-      cardId: string,
+      live: Node[],
       draft: Node[]
     ): Promise<string> {
       const created = await t.nextly.create({
@@ -923,7 +712,7 @@ describe.each(getConfiguredTestDialects())(
           title: "Live",
           slug: `live-${String(Math.random()).slice(2, 10)}`,
           status: "published",
-          content: pageDoc([copyOf("i1", cardId)]),
+          content: pageDoc(live),
         },
         overrideAccess: true,
       });
@@ -938,443 +727,6 @@ describe.each(getConfiguredTestDialects())(
       return pageId;
     }
 
-    /** A page as its editor reads it: its working draft, when it has one. */
-    async function draftRow(
-      t: TestNextly,
-      pageId: string
-    ): Promise<Record<string, unknown>> {
-      return (await t.nextly.findByID({
-        collection: "pages",
-        id: pageId,
-        overrideAccess: true,
-        status: "all",
-        depth: 0,
-        draft: true,
-      })) as unknown as Record<string, unknown>;
-    }
-
-    /** The field rewrites a page's history records. */
-    async function rewritesOf(
-      t: TestNextly,
-      pageId: string
-    ): Promise<Record<string, unknown>[]> {
-      const { items } = await t.nextly.contentEvents.list({
-        subject: { kind: "collection", slug: "pages", id: pageId },
-      } as never);
-      return (items as unknown as Record<string, unknown>[]).filter(
-        event => event.kind === "field-rewritten"
-      );
-    }
-
-    it("converts a published page's live copy and its pending draft together, the draft still a draft, then deletes the component", async () => {
-      const { t, cookie } = await boot();
-      const cardId = await card(t);
-      const pageId = await pageWithDraft(t, cardId, [
-        copyOf("i1", cardId),
-        heading("d", "Draft edit"),
-      ]);
-      // POPULATION CONTROL: the edit is held as a draft, not live.
-      expect((await draftRow(t, pageId))._isWorkingDraft).toBe(true);
-      expect(texts(await nodesOf(t, "pages", pageId))).toHaveLength(1);
-
-      const ended = await deleteToTheEnd(cookie, cardId);
-
-      expect(ended.item.status, JSON.stringify(ended.body)).toBe("done");
-      // The live copy holds plain blocks now, and so does the draft, which is
-      // still the author's draft with their edit in it.
-      const live = await nodesOf(t, "pages", pageId);
-      expect(copies(live, cardId)).toBe(0);
-      expect(texts(live)).toEqual(["Card title"]);
-      const draft = await nodesOf(t, "pages", pageId, true);
-      expect(copies(draft, cardId)).toBe(0);
-      expect(texts(draft)).toEqual(["Card title", "Draft edit"]);
-      expect(await draftRow(t, pageId)).toMatchObject({
-        _isWorkingDraft: true,
-        status: "published",
-      });
-      // One rewrite in the history, naming the Page Builder and why.
-      expect(await rewritesOf(t, pageId)).toEqual([
-        expect.objectContaining({
-          actorKind: "person",
-          note: COMPONENT_DELETED_REASON,
-          payload: expect.objectContaining({
-            field: "content",
-            copies: ["live", "draft"],
-            plugin: PAGE_BUILDER_PLUGIN_NAME,
-          }),
-        }),
-      ]);
-      expect(await exists(t, cardId)).toBe(false);
-    });
-
-    it("converts the live copy of a page whose pending draft already removed it, leaving the draft as it is", async () => {
-      const { t, cookie } = await boot();
-      const cardId = await card(t);
-      const pageId = await pageWithDraft(t, cardId, [
-        heading("d", "Draft edit"),
-      ]);
-
-      const ended = await deleteToTheEnd(cookie, cardId);
-
-      expect(ended.item.status, JSON.stringify(ended.body)).toBe("done");
-      expect(copies(await nodesOf(t, "pages", pageId), cardId)).toBe(0);
-      expect(texts(await nodesOf(t, "pages", pageId, true))).toEqual([
-        "Draft edit",
-      ]);
-      expect(await draftRow(t, pageId)).toMatchObject({
-        _isWorkingDraft: true,
-      });
-      expect(await rewritesOf(t, pageId)).toEqual([
-        expect.objectContaining({
-          payload: expect.objectContaining({ copies: ["live"] }),
-        }),
-      ]);
-      expect(await exists(t, cardId)).toBe(false);
-    });
-
-    it("converts only the draft for a person who may not publish the page, and keeps the component until it is published", async () => {
-      const { t, anAuthor } = await boot();
-      const cardId = await card(t);
-      const pageId = await pageWithDraft(t, cardId, [
-        copyOf("i1", cardId),
-        heading("d", "Draft edit"),
-      ]);
-      const editor = await anAuthor("editor", [
-        "read-components",
-        "delete-components",
-        "read-pages",
-        "update-pages",
-      ]);
-
-      const ended = await deleteToTheEnd(editor, cardId);
-
-      expect(ended.item.status, JSON.stringify(ended.body)).toBe("partly-done");
-      expect(ended.item.left).toEqual([
-        expect.objectContaining({
-          document: expect.objectContaining({ slug: "pages", id: pageId }),
-          reason: "pending-draft",
-        }),
-      ]);
-      // The draft was converted, as a save of it; the live row keeps its
-      // copy, and so the component is kept, with the fence down.
-      expect(copies(await nodesOf(t, "pages", pageId, true), cardId)).toBe(0);
-      expect(copies(await nodesOf(t, "pages", pageId), cardId)).toBe(1);
-      expect(await rewritesOf(t, pageId)).toEqual([]);
-      expect(await exists(t, cardId)).toBe(true);
-    });
-
-    it("lets only the person who started a delete carry it on", async () => {
-      const { t, cookie, anAuthor } = await boot();
-      const cardId = await card(t);
-      await note(t, "Holding", [copyOf("i1", cardId)]);
-      const other = await anAuthor("other", [
-        "read-components",
-        "delete-components",
-        "read-notes",
-        "update-notes",
-      ]);
-
-      const started = await call(cookie, cardId, "POST", {});
-      const refused = await call(other, cardId, "POST", {});
-      const seen = await call(other, cardId, "GET");
-
-      expect(started.item.status, JSON.stringify(started.body)).toBe("running");
-      expect(refused.status).toBe(409);
-      // Told apart from any other conflict by its code, not its words.
-      expect(refused.body).toMatchObject({
-        error: { data: { errors: [{ code: DELETE_BUSY_REASON }] } },
-      });
-      expect(seen.item).toMatchObject({
-        status: "running",
-        run: { yours: false },
-      });
-      // CONTROL: the person who started it carries it to the end.
-      expect((await deleteToTheEnd(cookie, cardId)).item.status).toBe("done");
-    });
-
-    it("tells a person without the right to delete components so, and refuses them", async () => {
-      const { t, anAuthor } = await boot();
-      const cardId = await card(t);
-      const reader = await anAuthor("reader", ["read-components"]);
-
-      const plan = await dryRun(reader, cardId);
-      const started = await call(reader, cardId, "POST", {});
-
-      expect(plan.status, JSON.stringify(plan.body)).toBe(200);
-      expect(plan.item.mayDelete).toBe(false);
-      expect(started.status).toBe(403);
-      expect(await exists(t, cardId)).toBe(true);
-    });
-
-    it("refuses a component's own delete made any other way", async () => {
-      const { t } = await boot();
-      const cardId = await card(t);
-
-      await expect(
-        t.nextly.delete({
-          collection: COMPONENTS_SLUG,
-          id: cardId,
-          overrideAccess: true,
-        })
-      ).rejects.toThrow("Delete component");
-      expect(await exists(t, cardId)).toBe(true);
-    });
-
-    it("refuses unpublishing a component a document places, naming it", async () => {
-      const { t, backfill } = await boot();
-      const used = await card(t);
-      const spare = await card(t, "Spare");
-      await note(t, "Holding", [copyOf("i1", used)]);
-      await backfill();
-      const unpublish = (id: string) =>
-        t.nextly.update({
-          collection: COMPONENTS_SLUG,
-          id,
-          data: { status: "draft", _overwrite: true },
-          overrideAccess: true,
-        });
-
-      await expect(unpublish(used)).rejects.toThrow(
-        "can't be unpublished because 1 document uses it"
-      );
-      // CONTROL: one nothing places unpublishes.
-      await expect(unpublish(spare)).resolves.toBeDefined();
-    });
-
-    it("refuses a save held past validation that lands after the delete", async () => {
-      const switches: Switches = {};
-      const { t, cookie } = await boot(switches);
-      const cardId = await card(t);
-      const id = await note(t, "Holding", [copyOf("i1", cardId)]);
-      let reached!: () => void;
-      const atHold = new Promise<void>(resolve => {
-        reached = resolve;
-      });
-      let release!: () => void;
-      switches.holdAfterValidation = {
-        title: "Edited",
-        reached,
-        release: new Promise<void>(resolve => {
-          release = resolve;
-        }),
-      };
-      // Opened first, so the save is judged under the fence: it keeps the
-      // copy the note stores now, which the fence lets through.
-      expect((await call(cookie, cardId, "POST", {})).item.status).toBe(
-        "running"
-      );
-      const save = t.nextly
-        .update({
-          collection: NOTES,
-          id,
-          data: {
-            title: "Edited",
-            content: pageDoc([copyOf("i1", cardId), heading("e", "Edit")]),
-            _overwrite: true,
-          },
-          overrideAccess: true,
-        })
-        .then(
-          () => undefined,
-          (error: unknown) => error
-        );
-      await atHold;
-
-      const done = await deleteToTheEnd(cookie, cardId);
-      release();
-      const refused = await save;
-
-      expect(done.item.status).toBe("done");
-      expect(refused).toMatchObject({ code: "VALIDATION_ERROR" });
-      expect(copies(await nodesOf(t, NOTES, id), cardId)).toBe(0);
-      expect(await exists(t, cardId)).toBe(false);
-    });
-
-    it("keeps a save held past validation that lands after the final walk read it, before the delete", async () => {
-      const switches: Switches = {};
-      const { t, cookie } = await boot(switches);
-      const cardId = await card(t);
-      const id = await note(t, "Holding", [copyOf("i1", cardId)]);
-      // A Layout not using the card, so the final walk's scan reads a row.
-      await t.nextly.create({
-        collection: LAYOUTS_SLUG,
-        data: { title: "Plain", slug: "plain", areas: [], status: "published" },
-        overrideAccess: true,
-      });
-      let reached!: () => void;
-      const atHold = new Promise<void>(resolve => {
-        reached = resolve;
-      });
-      let release!: () => void;
-      switches.holdAfterValidation = {
-        title: "Edited",
-        reached,
-        release: new Promise<void>(resolve => {
-          release = resolve;
-        }),
-      };
-      expect((await call(cookie, cardId, "POST", {})).item.status).toBe(
-        "running"
-      );
-      const save = t.nextly.update({
-        collection: NOTES,
-        id,
-        data: {
-          title: "Edited",
-          content: pageDoc([copyOf("i1", cardId), heading("e", "Edit")]),
-          _overwrite: true,
-        },
-        overrideAccess: true,
-      });
-      await atHold;
-      // Once the final walk has read the converted note, the held save
-      // lands, putting the copy back with the author's edit. Only the fence
-      // in the save's own transaction can tell the run.
-      switches.onLayoutRead = async () => {
-        release();
-        await save;
-      };
-
-      const done = await deleteToTheEnd(cookie, cardId);
-
-      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
-      const nodes = await nodesOf(t, NOTES, id);
-      expect(copies(nodes, cardId)).toBe(0);
-      expect(texts(nodes)).toEqual(["Card title", "Edit"]);
-      expect(await exists(t, cardId)).toBe(false);
-    });
-    it("converts nothing for a person a rule lets delete other components but not this one", async () => {
-      const switches: Switches = { deleteHookRanFor: [] };
-      const { t, anAuthor } = await boot(switches, { rowRule: true });
-      const kept = await card(t, "Kept");
-      const deletable = await card(t, "Deletable", "deletable");
-      const id = await note(t, "Holding", [copyOf("i1", kept)]);
-      const designer = await anAuthor("designer", [
-        "read-components",
-        "delete-components",
-        "read-notes",
-        "update-notes",
-      ]);
-
-      const plan = await dryRun(designer, kept);
-      const started = await call(designer, kept, "POST", {});
-
-      expect(plan.item.mayDelete).toBe(false);
-      expect(started.status, JSON.stringify(started.body)).toBe(403);
-      expect(copies(await nodesOf(t, NOTES, id), kept)).toBe(1);
-      expect(await exists(t, kept)).toBe(true);
-      expect((await call(designer, kept, "GET")).item.status).toBe("idle");
-      // Asking ran no delete hook: the check is the gate alone.
-      expect(switches.deleteHookRanFor).toEqual([]);
-      // CONTROL: the component the rule allows is deleted, asked before
-      // every step and then deleted for real, its hook run by that delete
-      // alone.
-      expect((await dryRun(designer, deletable)).item.mayDelete).toBe(true);
-      expect((await deleteToTheEnd(designer, deletable)).item.status).toBe(
-        "done"
-      );
-      expect(await exists(t, deletable)).toBe(false);
-      expect(switches.deleteHookRanFor).toEqual([deletable]);
-    });
-
-    it("refuses unpublishing a component a page holds that the index does not name", async () => {
-      const { t, backfill } = await boot();
-      const cardId = await card(t);
-      await note(t, "Holding", [copyOf("i1", cardId)]);
-      await backfill();
-      // The index rows gone, as a failed maintenance write leaves them: the
-      // index names nobody, and only reading the pages finds the copy.
-      await t.adapter.delete("page_builder__component_usage", {
-        and: [{ column: "entity", op: "=", value: NOTES }],
-      });
-
-      await expect(
-        t.nextly.update({
-          collection: COMPONENTS_SLUG,
-          id: cardId,
-          data: { status: "draft", _overwrite: true },
-          overrideAccess: true,
-        })
-      ).rejects.toThrow("can't be unpublished because 1 document uses it");
-    });
-
-    it("refuses a save held past validation released long after the delete", async () => {
-      const switches: Switches = {};
-      const { t, cookie, sweep } = await boot(switches);
-      const cardId = await card(t);
-      const id = await note(t, "Holding", [copyOf("i1", cardId)]);
-      let reached!: () => void;
-      const atHold = new Promise<void>(resolve => {
-        reached = resolve;
-      });
-      let release!: () => void;
-      switches.holdAfterValidation = {
-        title: "Edited",
-        reached,
-        release: new Promise<void>(resolve => {
-          release = resolve;
-        }),
-      };
-      expect((await call(cookie, cardId, "POST", {})).item.status).toBe(
-        "running"
-      );
-      const save = t.nextly
-        .update({
-          collection: NOTES,
-          id,
-          data: {
-            title: "Edited",
-            content: pageDoc([copyOf("i1", cardId), heading("e", "Edit")]),
-            _overwrite: true,
-          },
-          overrideAccess: true,
-        })
-        .then(
-          () => undefined,
-          (error: unknown) => error
-        );
-      await atHold;
-      expect((await deleteToTheEnd(cookie, cardId)).item.status).toBe("done");
-      // The delete made an hour ago, as far as the row says, and the sweep
-      // run since: nothing about the fence is kept by a clock.
-      await t.adapter.update(
-        "page_builder__component_deletions",
-        { cursor: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
-        { and: [{ column: "componentId", op: "=", value: cardId }] }
-      );
-      await sweep();
-
-      release();
-      const refused = await save;
-
-      expect(refused).toMatchObject({ code: "VALIDATION_ERROR" });
-      expect(copies(await nodesOf(t, NOTES, id), cardId)).toBe(0);
-    });
-
-    it("answers a dry run over a slice at a time, never 'none' before the last", async () => {
-      const { t, cookie } = await boot();
-      const spare = await card(t, "Spare");
-      // More documents than one slice judges, none using the component.
-      for (let n = 0; n < 30; n += 1) {
-        await note(t, `Plain ${String(n)}`, [heading(`h${String(n)}`, "x")]);
-      }
-
-      const first = await dryRun(cookie, spare);
-      const second = await call(cookie, spare, "POST", {
-        dryRun: true,
-        after: first.item.plan?.next,
-      });
-
-      expect(first.item).toMatchObject({
-        status: "counting",
-        plan: { complete: false },
-      });
-      expect(typeof first.item.plan?.next).toBe("string");
-      expect(second.item).toMatchObject({
-        status: "none",
-        plan: { complete: true, next: null },
-      });
-    });
     /** A Layout naming the component in its header, as the system saves it. */
     const headerLayout = (t: TestNextly, title: string, componentId: string) =>
       t.nextly.create({
@@ -1407,22 +759,488 @@ describe.each(getConfiguredTestDialects())(
         .map(row => row.title);
     }
 
-    /** The phase of the component's delete run, or null when none is open. */
-    async function runPhase(t: TestNextly, componentId: string) {
-      const rows = await t.adapter.select<{ phase: string }>(RUNS, {
-        where: {
-          and: [{ column: "componentId", op: "=", value: componentId }],
+    /** A save of a note held after its validation, released by hand. */
+    function holdNoteSave(switches: Switches, title: string) {
+      let reached!: () => void;
+      const atHold = new Promise<void>(resolve => {
+        reached = resolve;
+      });
+      let release!: () => void;
+      switches.holdAfterValidation = {
+        title,
+        reached,
+        release: new Promise<void>(resolve => {
+          release = resolve;
+        }),
+      };
+      return { atHold, release: () => release() };
+    }
+
+    it("answers where it is used, changing nothing", async () => {
+      const { t, cookie } = await boot();
+      const used = await card(t);
+      const spare = await card(t, "Spare");
+      await note(t, "Holding", [copyOf("i1", used)]);
+
+      const plan = await dryRun(cookie, used);
+
+      expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+      expect(plan.item).toMatchObject({
+        status: "used",
+        mayDelete: true,
+        run: null,
+        plan: {
+          using: {
+            named: [expect.objectContaining({ slug: NOTES, title: "Holding" })],
+            unreadable: 0,
+            more: 0,
+          },
         },
       });
-      return rows[0]?.phase ?? null;
-    }
+      // Nothing was fenced: a new copy may still be added.
+      await expect(addsACopy(t, used)).resolves.toEqual(expect.any(String));
+      expect((await call(cookie, used, "GET")).item.status).toBe("idle");
+      // CONTROL: a component nothing uses reads as such.
+      expect((await dryRun(cookie, spare)).item.status).toBe("none");
+    });
+
+    it("refuses deleting a used component from every route, naming where it is used, and changes no page", async () => {
+      const { t, cookie, backfill } = await boot();
+      const cardId = await card(t);
+      const id = await note(t, "Holding", [
+        heading("own", "Own"),
+        copyOf("i1", cardId),
+      ]);
+      await backfill();
+
+      // The plugin's route, which the admin's document Delete and list row
+      // action call.
+      const stepped = await call(cookie, cardId, "POST", {});
+      // Core's REST delete.
+      const rest = await restDelete(cookie, cardId);
+      // Core's Direct API delete.
+      const direct = await t.nextly
+        .delete({
+          collection: COMPONENTS_SLUG,
+          id: cardId,
+          overrideAccess: true,
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+
+      expect(stepped.status, JSON.stringify(stepped.body)).toBe(200);
+      expect(stepped.item).toMatchObject({
+        status: "used",
+        run: null,
+        plan: {
+          using: {
+            named: [expect.objectContaining({ title: "Holding" })],
+          },
+        },
+      });
+      // On how many pages, by the count the Components list says.
+      expect(stepped.item.pages).toEqual({ count: 1, complete: true });
+      expect(rest.status).toBe(409);
+      expect(rest.message).toContain('1 document uses it: "Holding"');
+      // Made as the system, with nobody to name the documents to: counted.
+      expect(direct).toMatchObject({ code: "CONFLICT" });
+      expect(String((direct as Error).message)).toContain("1 document uses it");
+      // The page still holds its copy, untouched, and the component stays.
+      const nodes = await nodesOf(t, NOTES, id);
+      expect(copies(nodes, cardId)).toBe(1);
+      expect(texts(nodes)).toEqual(["Own", undefined]);
+      expect(await exists(t, cardId)).toBe(true);
+      // The fence came down again.
+      await expect(addsACopy(t, cardId)).resolves.toEqual(expect.any(String));
+    });
+
+    it("refuses a component only a page's unpublished changes hold", async () => {
+      const { t, cookie } = await boot();
+      const cardId = await card(t);
+      const pageId = await pageWithDraft(
+        t,
+        [heading("l", "Live")],
+        [copyOf("i1", cardId)]
+      );
+
+      const answered = await deleteToTheEnd(cookie, cardId);
+
+      expect(answered.item.status, JSON.stringify(answered.body)).toBe("used");
+      expect(copies(await nodesOf(t, "pages", pageId, true), cardId)).toBe(1);
+      expect(await exists(t, cardId)).toBe(true);
+    });
+
+    it("refuses a component a page chose as its own header, naming the page", async () => {
+      const { t, cookie } = await boot();
+      const cardId = await card(t, "Promo header");
+      const spare = await card(t, "Spare");
+      await t.nextly.create({
+        collection: "pages",
+        data: {
+          title: "Pricing",
+          slug: "pricing",
+          status: "published",
+          header: cardId,
+          content: pageDoc([heading("h", "Pricing")]),
+        },
+        overrideAccess: true,
+      });
+      // A page that switched its footer off, though its field still names
+      // the spare: it draws no component there.
+      await t.nextly.create({
+        collection: "pages",
+        data: {
+          title: "Plain",
+          slug: "plain",
+          status: "published",
+          footer: spare,
+          noFooter: true,
+          content: pageDoc([heading("h", "Plain")]),
+        },
+        overrideAccess: true,
+      });
+
+      const plan = await dryRunToTheEnd(cookie, cardId);
+      const started = await deleteToTheEnd(cookie, cardId);
+
+      expect(plan.item.status, JSON.stringify(plan.body)).toBe("used");
+      expect(plan.item.plan?.using.named).toEqual([
+        expect.objectContaining({ slug: "pages", title: "Pricing" }),
+      ]);
+      expect(started.item.status, JSON.stringify(started.body)).toBe("used");
+      // Core's REST delete names the page too.
+      const rest = await restDelete(cookie, cardId);
+      expect(rest.status).toBe(409);
+      expect(rest.message).toContain('"Pricing"');
+      expect(await exists(t, cardId)).toBe(true);
+      // CONTROL: a footer switched off is no use.
+      const done = await deleteToTheEnd(cookie, spare);
+      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
+    });
+
+    it("refuses while a Layout uses it, changing nothing", async () => {
+      const { t, cookie } = await boot();
+      const cardId = await card(t);
+      await headerLayout(t, "Marketing", cardId);
+
+      const plan = await dryRun(cookie, cardId);
+      const started = await call(cookie, cardId, "POST", {});
+
+      expect(plan.item.status).toBe("refused");
+      expect(plan.item.layouts?.named).toEqual([
+        expect.objectContaining({ title: "Marketing" }),
+      ]);
+      expect(started.item.status, JSON.stringify(started.body)).toBe("refused");
+      expect(await exists(t, cardId)).toBe(true);
+      // The fence came down again.
+      await expect(addsACopy(t, cardId)).resolves.toEqual(expect.any(String));
+    });
+
+    it("refuses while the site uses it as its default header", async () => {
+      const { t, cookie } = await boot();
+      const cardId = await card(t);
+      const spare = await card(t, "Spare");
+      const slugs = {
+        layouts: LAYOUTS_SLUG,
+        settings: PAGE_BUILDER_SETTINGS_SLUG,
+      };
+      await writeSitePartDefault(
+        t.nextly,
+        slugs,
+        await readLayoutSettings(t.nextly, slugs),
+        "header",
+        { kind: "component", id: cardId }
+      );
+
+      const plan = await dryRunToTheEnd(cookie, cardId);
+      const started = await call(cookie, cardId, "POST", {});
+      const rest = await restDelete(cookie, cardId);
+
+      expect(plan.item.status, JSON.stringify(plan.body)).toBe("refused");
+      expect(plan.item.left?.map(left => left.reason)).toContain(
+        "site-default"
+      );
+      expect(started.item.status, JSON.stringify(started.body)).toBe("refused");
+      expect(rest.status).toBe(409);
+      expect(await exists(t, cardId)).toBe(true);
+      // CONTROL: a component the site does not use as a default still goes.
+      const done = await deleteToTheEnd(cookie, spare);
+      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
+    });
+
+    it("deletes a component nothing uses, and its tombstone refuses a stale save holding it", async () => {
+      const { t, cookie } = await boot();
+      const cardId = await card(t);
+      const other = await card(t, "Other");
+      const id = await note(t, "Holding", [copyOf("i1", other)]);
+
+      const done = await deleteToTheEnd(cookie, cardId);
+
+      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
+      expect(await exists(t, cardId)).toBe(false);
+      // Nothing else changed.
+      expect(copies(await nodesOf(t, NOTES, id), other)).toBe(1);
+      expect(await exists(t, other)).toBe(true);
+      // The tombstone answers for the gone component, and a save from a
+      // stale copy holding it is refused.
+      expect((await call(cookie, cardId, "GET")).item.status).toBe("done");
+      await expect(addsACopy(t, cardId)).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+      });
+    });
+
+    it("lets only the person who started a delete carry it on", async () => {
+      const { t, cookie, anAuthor } = await boot();
+      const cardId = await card(t);
+      await manyNotes(t);
+      const other = await anAuthor("other", [
+        "read-components",
+        "delete-components",
+        "read-notes",
+      ]);
+
+      const started = await call(cookie, cardId, "POST", {});
+      const refused = await call(other, cardId, "POST", {});
+      const seen = await call(other, cardId, "GET");
+
+      expect(started.item.status, JSON.stringify(started.body)).toBe(
+        "preflight"
+      );
+      expect(refused.status).toBe(409);
+      // Told apart from any other conflict by its code, not its words.
+      expect(refused.body).toMatchObject({
+        error: { data: { errors: [{ code: DELETE_BUSY_REASON }] } },
+      });
+      expect(seen.item).toMatchObject({
+        status: "preflight",
+        run: { yours: false },
+      });
+      // CONTROL: the person who started it carries it to the end.
+      expect((await deleteToTheEnd(cookie, cardId)).item.status).toBe("done");
+    });
+
+    it("tells a person without the right to delete components so, and refuses them", async () => {
+      const { t, anAuthor } = await boot();
+      const cardId = await card(t);
+      const reader = await anAuthor("reader", ["read-components"]);
+      // May update components but not publish them: a rename changes what
+      // visitors see, so it needs both, as core's field rewrite judges it.
+      const editor = await anAuthor("editor", [
+        "read-components",
+        "update-components",
+        ...PAGE_EDITOR_PERMISSIONS,
+      ]);
+
+      const plan = await dryRun(reader, cardId);
+      const started = await call(reader, cardId, "POST", {});
+
+      expect(plan.status, JSON.stringify(plan.body)).toBe(200);
+      expect(plan.item.mayDelete).toBe(false);
+      expect(started.status).toBe(403);
+      expect(await exists(t, cardId)).toBe(true);
+    });
+
+    it("refuses an unused component's own delete made any other way, pointing at Delete component", async () => {
+      const { t, cookie } = await boot();
+      const cardId = await card(t);
+
+      await expect(
+        t.nextly.delete({
+          collection: COMPONENTS_SLUG,
+          id: cardId,
+          overrideAccess: true,
+        })
+      ).rejects.toThrow("Delete component");
+      expect((await restDelete(cookie, cardId)).status).toBe(409);
+      expect(await exists(t, cardId)).toBe(true);
+    });
+
+    it("refuses unpublishing a component a document places, naming it", async () => {
+      const { t, backfill } = await boot();
+      const used = await card(t);
+      const spare = await card(t, "Spare");
+      await note(t, "Holding", [copyOf("i1", used)]);
+      await backfill();
+      const unpublish = (id: string) =>
+        t.nextly.update({
+          collection: COMPONENTS_SLUG,
+          id,
+          data: { status: "draft", _overwrite: true },
+          overrideAccess: true,
+        });
+
+      await expect(unpublish(used)).rejects.toThrow(
+        "can't be unpublished because 1 document uses it"
+      );
+      // CONTROL: one nothing places unpublishes.
+      await expect(unpublish(spare)).resolves.toBeDefined();
+    });
+
+    it("refuses unpublishing a component a page holds that the index does not name", async () => {
+      const { t, backfill } = await boot();
+      const cardId = await card(t);
+      await note(t, "Holding", [copyOf("i1", cardId)]);
+      await backfill();
+      // The index rows gone, as a failed maintenance write leaves them: the
+      // index names nobody, and only reading the pages finds the copy.
+      await t.adapter.delete("page_builder__component_usage", {
+        and: [{ column: "entity", op: "=", value: NOTES }],
+      });
+
+      await expect(
+        t.nextly.update({
+          collection: COMPONENTS_SLUG,
+          id: cardId,
+          data: { status: "draft", _overwrite: true },
+          overrideAccess: true,
+        })
+      ).rejects.toThrow("can't be unpublished because 1 document uses it");
+    });
+
+    it("refuses a save adding a copy, validated before the delete, that lands after it", async () => {
+      const switches: Switches = {};
+      const { t, cookie, sweep } = await boot(switches);
+      const cardId = await card(t);
+      const id = await note(t, "Plain", [heading("p", "Plain")]);
+      const held = holdNoteSave(switches, "Edited");
+      // Validated before any run opened, so the fence never saw it.
+      const save = t.nextly
+        .update({
+          collection: NOTES,
+          id,
+          data: {
+            title: "Edited",
+            content: pageDoc([copyOf("i1", cardId)]),
+            _overwrite: true,
+          },
+          overrideAccess: true,
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+      await held.atHold;
+
+      const done = await deleteToTheEnd(cookie, cardId);
+      // The delete made an hour ago, as far as the row says, and the sweep
+      // run since: nothing about the tombstone is kept by a clock.
+      await t.adapter.update(
+        RUNS,
+        { cursor: new Date(Date.now() - 60 * 60 * 1000).toISOString() },
+        { and: [{ column: "componentId", op: "=", value: cardId }] }
+      );
+      await sweep();
+      held.release();
+      const refused = await save;
+
+      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
+      expect(refused).toMatchObject({ code: "VALIDATION_ERROR" });
+      expect(copies(await nodesOf(t, NOTES, id), cardId)).toBe(0);
+      expect(await exists(t, cardId)).toBe(false);
+    });
+
+    it("stops the delete when a save adding a copy lands during its last check", async () => {
+      const switches: Switches = {};
+      const { t, cookie } = await boot(switches);
+      const cardId = await card(t);
+      const id = await note(t, "Plain", [heading("p", "Plain")]);
+      // A Layout not using the card, so the check's read of the Layouts reads
+      // a row and the read hook runs.
+      await t.nextly.create({
+        collection: LAYOUTS_SLUG,
+        data: { title: "Plain", slug: "plain", areas: [], status: "published" },
+        overrideAccess: true,
+      });
+      const held = holdNoteSave(switches, "Edited");
+      // Validated before the run opened: it adds a copy the fence never saw.
+      const save = t.nextly.update({
+        collection: NOTES,
+        id,
+        data: {
+          title: "Edited",
+          content: pageDoc([copyOf("i1", cardId)]),
+          _overwrite: true,
+        },
+        overrideAccess: true,
+      });
+      await held.atHold;
+      // Once the check has read every document, the save lands: only the
+      // fence in its own transaction can tell the run.
+      switches.onLayoutRead = async () => {
+        held.release();
+        await save;
+      };
+
+      const answered = await deleteToTheEnd(cookie, cardId);
+
+      expect(answered.item.status, JSON.stringify(answered.body)).toBe("used");
+      expect(answered.item.plan?.using.named).toEqual([
+        expect.objectContaining({ title: "Edited" }),
+      ]);
+      expect(copies(await nodesOf(t, NOTES, id), cardId)).toBe(1);
+      expect(await exists(t, cardId)).toBe(true);
+    });
+
+    it("deletes nothing for a person a rule lets delete other components but not this one", async () => {
+      const switches: Switches = { deleteHookRanFor: [] };
+      const { t, anAuthor } = await boot(switches, { rowRule: true });
+      const kept = await card(t, "Kept");
+      const deletable = await card(t, "Deletable", "deletable");
+      const designer = await anAuthor("designer", [
+        "read-components",
+        "delete-components",
+        "read-notes",
+      ]);
+
+      const plan = await dryRun(designer, kept);
+      const started = await call(designer, kept, "POST", {});
+
+      expect(plan.item.mayDelete).toBe(false);
+      expect(started.status, JSON.stringify(started.body)).toBe(403);
+      expect(await exists(t, kept)).toBe(true);
+      expect((await call(designer, kept, "GET")).item.status).toBe("idle");
+      // Asking ran no delete hook: the check is the gate alone.
+      expect(switches.deleteHookRanFor).toEqual([]);
+      // CONTROL: the component the rule allows is deleted, its hook run by
+      // that delete alone.
+      expect((await dryRun(designer, deletable)).item.mayDelete).toBe(true);
+      expect((await deleteToTheEnd(designer, deletable)).item.status).toBe(
+        "done"
+      );
+      expect(await exists(t, deletable)).toBe(false);
+      expect(switches.deleteHookRanFor).toEqual([deletable]);
+    });
+
+    it("answers a dry run over a slice at a time, never 'none' before the last", async () => {
+      const { t, cookie } = await boot();
+      const spare = await card(t, "Spare");
+      await manyNotes(t);
+
+      const first = await dryRun(cookie, spare);
+      const second = await call(cookie, spare, "POST", {
+        dryRun: true,
+        after: first.item.plan?.next,
+      });
+
+      expect(first.item).toMatchObject({
+        status: "counting",
+        plan: { complete: false },
+      });
+      expect(typeof first.item.plan?.next).toBe("string");
+      expect(second.item).toMatchObject({
+        status: "none",
+        plan: { complete: true, next: null },
+      });
+    });
 
     it("refuses a Layout save adding the component while its delete runs, and the delete still finishes", async () => {
       const { t, cookie } = await boot();
       const cardId = await card(t);
-      await note(t, "Holding", [copyOf("i1", cardId)]);
+      await manyNotes(t);
       expect((await call(cookie, cardId, "POST", {})).item.status).toBe(
-        "running"
+        "preflight"
       );
 
       const refused = await headerLayout(t, "Late", cardId).then(
@@ -1471,10 +1289,229 @@ describe.each(getConfiguredTestDialects())(
       expect(await layoutsNaming(t, cardId)).toEqual([]);
     });
 
+    it("keeps the tombstone when a stale step of the same person is refused after the delete", async () => {
+      const switches: Switches = {};
+      const { t, cookie } = await boot(switches);
+      const cardId = await card(t);
+      await manyNotes(t);
+      expect((await call(cookie, cardId, "POST", {})).item.status).toBe(
+        "preflight"
+      );
+      // The stale step has read the run, still checking, and pauses on its
+      // first read of the component while a second step of the same person
+      // carries the delete to the end. Then the stale one goes on: the
+      // component is gone, so it may not delete it, and the run answers.
+      let finished: Answer | undefined;
+      switches.onComponentRead = async () => {
+        finished = await deleteToTheEnd(cookie, cardId);
+      };
+
+      const stale = await call(cookie, cardId, "POST", {});
+
+      expect(finished?.item.status).toBe("done");
+      expect(stale.status, JSON.stringify(stale.body)).toBe(200);
+      expect(stale.item.status).toBe("done");
+      expect(await exists(t, cardId)).toBe(false);
+      expect((await call(cookie, cardId, "GET")).item.status).toBe("done");
+      await expect(addsACopy(t, cardId)).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+      });
+    });
+
+    it("is stopped by no document whose field groups hold no blocks, a settings Single like a seeded site's", async () => {
+      const { t, cookie } = await boot({}, { settings: true });
+      // The settings saved, in both languages, its SEO group filled.
+      await t.nextly.updateSingle({
+        slug: "site-settings",
+        data: {
+          _overwrite: true,
+          siteName: "Site",
+          tagline: "Hello",
+          seo: { metaTitle: "Site", metaDescription: "A site" },
+        },
+        locale: "en",
+        overrideAccess: true,
+      });
+      await t.nextly.updateSingle({
+        slug: "site-settings",
+        data: { _overwrite: true, tagline: "Hallo" },
+        locale: "de",
+        overrideAccess: true,
+      });
+      const spare = await card(t, "Spare");
+
+      const answered = await dryRunToTheEnd(cookie, spare);
+      const done = await deleteToTheEnd(cookie, spare);
+
+      expect(answered.item.status, JSON.stringify(answered.body)).toBe("none");
+      expect(answered.item.left).toBeUndefined();
+      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
+      expect(await exists(t, spare)).toBe(false);
+    });
+
+    it("still refuses for a document whose field group holds a blocks field it can't read", async () => {
+      const { t, cookie } = await boot({}, { blocksInGroup: true });
+      await t.nextly.updateSingle({
+        slug: "homeband",
+        data: { _overwrite: true, title: "Home" },
+        overrideAccess: true,
+      });
+      const spare = await card(t, "Spare");
+
+      const answered = await dryRunToTheEnd(cookie, spare);
+
+      // Doubt counts as use: a blocks value stored apart from the row, which
+      // no read of the row reaches, is a host that can't be judged.
+      expect(answered.item.status, JSON.stringify(answered.body)).toBe(
+        "refused"
+      );
+      expect(answered.item.left).toEqual([
+        expect.objectContaining({ reason: "unreadable" }),
+      ]);
+    });
+
+    it("is stopped by no document whose field group, made in the admin, holds no blocks", async () => {
+      const { t, cookie } = await boot({}, { adminGroup: "plain" });
+      await adminGroup(cookie, [{ name: "headline", type: "text" }]);
+      await t.nextly.updateSingle({
+        slug: "promoband",
+        data: { _overwrite: true, title: "Promo", promo: { headline: "Sale" } },
+        overrideAccess: true,
+      });
+      const spare = await card(t, "Spare");
+
+      const answered = await dryRunToTheEnd(cookie, spare);
+
+      expect(answered.item.status, JSON.stringify(answered.body)).toBe("none");
+      expect(answered.item.left).toBeUndefined();
+    });
+
+    it("still refuses for a document whose field group, made in the admin, holds a blocks field", async () => {
+      const { t, cookie } = await boot({}, { adminGroup: "blocks" });
+      // The same group as above, judged by its real definition: this one
+      // holds a blocks field, whose values no read of the row reaches.
+      await adminGroup(cookie, [
+        { name: "headline", type: "text" },
+        { name: "body", type: BLOCKS_TYPE },
+      ]);
+      await t.nextly.updateSingle({
+        slug: "promoband",
+        data: { _overwrite: true, title: "Promo" },
+        overrideAccess: true,
+      });
+      const spare = await card(t, "Spare");
+
+      const answered = await dryRunToTheEnd(cookie, spare);
+
+      expect(answered.item.status, JSON.stringify(answered.body)).toBe(
+        "refused"
+      );
+      expect(answered.item.left).toEqual([
+        expect.objectContaining({ reason: "unreadable" }),
+      ]);
+    });
+
+    it("refuses a save adding a copy while its check runs, and the delete still finishes", async () => {
+      const { t, cookie } = await boot();
+      const cardId = await card(t);
+      await manyNotes(t);
+      const late = await note(t, "Late", [heading("l", "Late")]);
+
+      const first = await call(cookie, cardId, "POST", {});
+      // A save placing the component in the last document, after the first
+      // slice was judged and before the check reaches it. Validated while the
+      // fence is up, it is refused there: the fence stops a new copy.
+      const added = await t.nextly
+        .update({
+          collection: NOTES,
+          id: late,
+          data: {
+            title: "Late, edited",
+            content: pageDoc([copyOf("l1", cardId)]),
+            _overwrite: true,
+          },
+          overrideAccess: true,
+        })
+        .then(
+          () => undefined,
+          (error: unknown) => error
+        );
+
+      expect(first.item.status, JSON.stringify(first.body)).toBe("preflight");
+      expect(added).toMatchObject({ code: "VALIDATION_ERROR" });
+      // CONTROL: carried on, the check reaches the end and the delete does.
+      expect((await deleteToTheEnd(cookie, cardId)).item.status).toBe("done");
+    });
+
+    it("reports a delete stopped at its delete as checking, and carries it on", async () => {
+      const { t, cookie } = await boot();
+      const cardId = await card(t);
+      await manyNotes(t);
+      expect((await call(cookie, cardId, "POST", {})).item.status).toBe(
+        "preflight"
+      );
+      // As a request that stopped after moving the run to its delete, and
+      // before the delete committed, leaves it.
+      await t.adapter.update(
+        RUNS,
+        { phase: "deleting", cursor: null },
+        { and: [{ column: "componentId", op: "=", value: cardId }] }
+      );
+
+      const seen = await call(cookie, cardId, "GET");
+      const resumed = await call(cookie, cardId, "POST", {});
+
+      expect(seen.item.status, JSON.stringify(seen.body)).toBe("preflight");
+      expect(resumed.item.status, JSON.stringify(resumed.body)).toBe("done");
+      expect(await exists(t, cardId)).toBe(false);
+    });
+
+    it("checks again, converting nothing, a run an earlier version left converting", async () => {
+      const { t, cookie } = await boot();
+      const cardId = await card(t);
+      const spare = await card(t, "Spare");
+      const id = await note(t, "Holding", [copyOf("i1", cardId)]);
+      await manyNotes(t);
+      // A run of the owner's, to learn how the table records them.
+      expect((await call(cookie, spare, "POST", {})).item.status).toBe(
+        "preflight"
+      );
+      const [mine] = await t.adapter.select<{ startedBy: string }>(RUNS, {
+        where: { and: [{ column: "componentId", op: "=", value: spare }] },
+      });
+      // As an earlier version's run, mid-way through turning copies into
+      // plain blocks, left it.
+      await t.adapter.insert(RUNS, {
+        id: globalThis.crypto.randomUUID(),
+        componentId: cardId,
+        purpose: "delete",
+        startedBy: mine?.startedBy ?? "",
+        phase: "converting",
+        cursor: null,
+      });
+
+      const answered = await deleteToTheEnd(cookie, cardId);
+
+      expect(answered.item.status, JSON.stringify(answered.body)).toBe("used");
+      expect(copies(await nodesOf(t, NOTES, id), cardId)).toBe(1);
+      expect(await exists(t, cardId)).toBe(true);
+      expect((await call(cookie, cardId, "GET")).item.status).toBe("idle");
+    });
+
+    /** The phase of the component's delete run, or null when none is open. */
+    async function runPhase(t: TestNextly, componentId: string) {
+      const rows = await t.adapter.select<{ phase: string }>(RUNS, {
+        where: {
+          and: [{ column: "componentId", op: "=", value: componentId }],
+        },
+      });
+      return rows[0]?.phase ?? null;
+    }
+
     // SQLite admits one writer at a time, so a Layout write open in its
     // transaction holds every other write back and this order cannot arise.
     it.skipIf(dialect === "sqlite")(
-      "waits for a Layout save open in its transaction before its last check, then keeps the component that Layout names",
+      "waits for a Layout save open in its transaction before deleting, then keeps the component that Layout names",
       async () => {
         const switches: Switches = {};
         const { t, cookie } = await boot(switches);
@@ -1507,11 +1544,11 @@ describe.each(getConfiguredTestDialects())(
         // delete opens its run, and stays open.
         const save = headerLayout(t, "Racing", cardId);
         await atHold;
-        // Released at the delete's last check of the Layouts, once its run is
-        // at `deleting`: a delete not ordered after the save would have read
-        // the Layouts already and go on to delete the card. Released after a
-        // while otherwise, which is where a delete that waits for the save
-        // stands.
+        // Released at the component delete's own check of the Layouts, once
+        // its run is at `deleting`: a delete not ordered after the save would
+        // have read the Layouts already and go on to delete the card.
+        // Released after a while otherwise, which is where a delete that
+        // waits for the save stands.
         const atLastCheck = async (): Promise<void> => {
           if ((await runPhase(t, cardId)) !== "deleting") {
             switches.onLayoutRead = atLastCheck;
@@ -1531,7 +1568,7 @@ describe.each(getConfiguredTestDialects())(
             answered = await call(cookie, cardId, "POST", {});
             if (
               answered.status !== 200 ||
-              !["preflight", "running"].includes(answered.item.status)
+              answered.item.status !== "preflight"
             ) {
               break;
             }
@@ -1546,412 +1583,129 @@ describe.each(getConfiguredTestDialects())(
           | { error?: { message?: string } }
           | undefined;
         expect(refusal?.error?.message).toContain(
-          'the header & footer set "Racing" uses it'
+          'the header & footer "Racing" uses it'
         );
         expect(await exists(t, cardId)).toBe(true);
         expect(await layoutsNaming(t, cardId)).toEqual(["Racing"]);
       }
     );
 
-    it("keeps the tombstone when a stale step of the same person is refused after the delete", async () => {
-      const switches: Switches = {};
-      const { t, cookie } = await boot(switches);
-      const cardId = await card(t);
-      await note(t, "Holding", [copyOf("i1", cardId)]);
-      expect((await call(cookie, cardId, "POST", {})).item.status).toBe(
-        "running"
+    /** One POST to another of the plugin's component routes. */
+    async function postTo(
+      cookie: string,
+      sub: string[],
+      body: unknown
+    ): Promise<{ status: number; body: unknown }> {
+      const url = `${ORIGIN}/api/plugins/${PAGE_BUILDER_PLUGIN_NAME}/${sub.join("/")}`;
+      const response = await createDynamicHandlers().POST(
+        new Request(url, {
+          method: "POST",
+          headers: {
+            cookie: `${cookie}; nextly_csrf=${CSRF}`,
+            "x-csrf-token": CSRF,
+            origin: ORIGIN,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        }),
+        {
+          params: Promise.resolve({
+            params: ["plugins", ...PAGE_BUILDER_PLUGIN_NAME.split("/"), ...sub],
+          }),
+        }
       );
-      // The stale step has read the run, still converting, and pauses on its
-      // first read of the component while a second step of the same person
-      // carries the delete to the end. Then the stale one goes on: the
-      // component is gone, so it may not delete it, and its refusal path
-      // runs against the run it read.
-      let finished: Answer | undefined;
-      switches.onComponentRead = async () => {
-        finished = await deleteToTheEnd(cookie, cardId);
+      const text = await response.text();
+      return {
+        status: response.status,
+        body: text === "" ? {} : JSON.parse(text),
       };
+    }
 
-      const stale = await call(cookie, cardId, "POST", {});
-
-      expect(finished?.item.status).toBe("done");
-      expect(stale.status, JSON.stringify(stale.body)).toBe(200);
-      expect(stale.item.status).toBe("done");
-      expect(await exists(t, cardId)).toBe(false);
-      // The tombstone is still there: it answers for the gone component, and
-      // a save from a stale copy holding it is refused.
-      expect((await call(cookie, cardId, "GET")).item.status).toBe("done");
-      await expect(addsACopy(t, cardId)).rejects.toMatchObject({
-        code: "VALIDATION_ERROR",
-      });
-    });
-    it("is stopped by no document whose field groups hold no blocks, a settings Single like a seeded site's", async () => {
-      const { t, cookie } = await boot({}, { settings: true });
-      // The settings saved, in both languages, its SEO group filled.
-      await t.nextly.updateSingle({
-        slug: "site-settings",
-        data: {
-          _overwrite: true,
-          siteName: "Site",
-          tagline: "Hello",
-          seo: { metaTitle: "Site", metaDescription: "A site" },
-        },
-        locale: "en",
-        overrideAccess: true,
-      });
-      await t.nextly.updateSingle({
-        slug: "site-settings",
-        data: {
-          _overwrite: true,
-          tagline: "Hallo",
-        },
-        locale: "de",
-        overrideAccess: true,
-      });
-      const used = await card(t);
-      const spare = await card(t, "Spare");
-      const id = await note(t, "Holding", [copyOf("i1", used)]);
-
-      // Every slice of a dry run for a component nothing uses, to the last.
-      let answered = await dryRun(cookie, spare);
-      for (let n = 0; n < 10 && answered.item.status === "counting"; n += 1) {
-        answered = await call(cookie, spare, "POST", {
-          dryRun: true,
-          after: answered.item.plan?.next,
-        });
-      }
-      const done = await deleteToTheEnd(cookie, used);
-
-      expect(answered.item.status, JSON.stringify(answered.body)).toBe("none");
-      expect(answered.item.left).toBeUndefined();
-      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
-      expect(copies(await nodesOf(t, NOTES, id), used)).toBe(0);
-      expect(await exists(t, used)).toBe(false);
-    });
-
-    it("still refuses for a document whose field group holds a blocks field it can't read", async () => {
-      const { t, cookie } = await boot({}, { blocksInGroup: true });
-      await t.nextly.updateSingle({
-        slug: "homeband",
-        data: {
-          _overwrite: true,
-          title: "Home",
-        },
-        overrideAccess: true,
-      });
-      const spare = await card(t, "Spare");
-
-      let answered = await dryRun(cookie, spare);
-      for (let n = 0; n < 10 && answered.item.status === "counting"; n += 1) {
-        answered = await call(cookie, spare, "POST", {
-          dryRun: true,
-          after: answered.item.plan?.next,
-        });
-      }
-
-      // Doubt counts as use: a blocks value stored apart from the row, which
-      // no read of the row reaches, is a host that can't be judged.
-      expect(answered.item.status, JSON.stringify(answered.body)).toBe(
-        "refused"
-      );
-      expect(answered.item.left).toEqual([
-        expect.objectContaining({ reason: "unreadable" }),
-      ]);
-    });
-    it("is stopped by no document whose field group, made in the admin, holds no blocks", async () => {
-      const { t, cookie } = await boot({}, { adminGroup: "plain" });
-      await adminGroup(cookie, [{ name: "headline", type: "text" }]);
-      await t.nextly.updateSingle({
-        slug: "promoband",
-        data: {
-          _overwrite: true,
-          title: "Promo",
-          promo: { headline: "Sale" },
-        },
-        overrideAccess: true,
-      });
-      const spare = await card(t, "Spare");
-
-      const answered = await dryRunToTheEnd(cookie, spare);
-
-      expect(answered.item.status, JSON.stringify(answered.body)).toBe("none");
-      expect(answered.item.left).toBeUndefined();
-    });
-
-    it("still refuses for a document whose field group, made in the admin, holds a blocks field", async () => {
-      const { t, cookie } = await boot({}, { adminGroup: "blocks" });
-      // The same group as above, judged by its real definition: this one
-      // holds a blocks field, whose values no read of the row reaches.
-      await adminGroup(cookie, [
-        { name: "headline", type: "text" },
-        { name: "body", type: BLOCKS_TYPE },
-      ]);
-      await t.nextly.updateSingle({
-        slug: "promoband",
-        data: {
-          _overwrite: true,
-          title: "Promo",
-        },
-        overrideAccess: true,
-      });
-      const spare = await card(t, "Spare");
-
-      const answered = await dryRunToTheEnd(cookie, spare);
-
-      expect(answered.item.status, JSON.stringify(answered.body)).toBe(
-        "refused"
-      );
-      expect(answered.item.left).toEqual([
-        expect.objectContaining({ reason: "unreadable" }),
-      ]);
-    });
-    it("starts its check again when a save holding the component lands after its slice was judged", async () => {
-      const { t, cookie, adapterRun } = await bootWithRuns();
-      const cardId = await card(t);
-      // The early document, judged in the first slice, and enough after it
-      // that the check takes two.
-      const early = await note(t, "Early", [copyOf("e1", cardId)]);
-      for (let n = 0; n < 30; n += 1) {
-        await note(t, `Plain ${String(n)}`, [heading(`h${String(n)}`, "x")]);
-      }
-      const late = await note(t, "Late", [copyOf("l1", cardId)]);
-
-      const first = await call(cookie, cardId, "POST", {});
-      // A save keeping the copy, after the first slice judged it.
+    it("renames a component on its live copy and its pending draft, publishing nothing", async () => {
+      const { t, cookie, anAuthor } = await boot();
+      const cardId = await card(t, "Promo");
+      // A pending edit of the component, saved without publishing.
       await t.nextly.update({
-        collection: NOTES,
-        id: early,
-        data: {
-          title: "Early, edited",
-          content: pageDoc([copyOf("e1", cardId), heading("x", "More")]),
-          _overwrite: true,
-        },
+        collection: COMPONENTS_SLUG,
+        id: cardId,
+        data: { description: "A newer description", _overwrite: true },
         overrideAccess: true,
       });
-      const restarted = await adapterRun(cardId);
-      const second = await call(cookie, cardId, "POST", {});
-
-      expect(first.item.status, JSON.stringify(first.body)).toBe("preflight");
-      expect(restarted?.cursor).toMatch(/^restart:/);
-      // The first slice judged again, rather than the second one and on to
-      // converting.
-      expect(second.item.status, JSON.stringify(second.body)).toBe("preflight");
-      expect(copies(await nodesOf(t, NOTES, early), cardId)).toBe(1);
-      expect(copies(await nodesOf(t, NOTES, late), cardId)).toBe(1);
-      // CONTROL: carried on, the check reaches the end and the delete does.
-      expect((await deleteToTheEnd(cookie, cardId)).item.status).toBe("done");
-    });
-
-    it("refuses changing the component itself while its copies are converted", async () => {
-      const { t, cookie } = await boot();
-      const cardId = await card(t);
-      await note(t, "Holding", [copyOf("i1", cardId)]);
-      // The check passes in one step on a site this small: converting next.
-      expect((await call(cookie, cardId, "POST", {})).item.status).toBe(
-        "running"
-      );
-
-      await expect(
-        t.nextly.update({
-          collection: COMPONENTS_SLUG,
-          id: cardId,
-          data: { title: "Renamed", _overwrite: true },
-          overrideAccess: true,
-        })
-      ).rejects.toThrow("This component is being deleted");
-      expect((await deleteToTheEnd(cookie, cardId)).item.status).toBe("done");
-    });
-
-    it("lets a person who may update but not publish a collection convert its published documents, as the writes do", async () => {
-      const { t, anAuthor } = await boot({}, { briefs: true });
-      const cardId = await card(t);
-      const page = await t.nextly.create({
-        collection: "pages",
-        data: {
-          title: "Live",
-          slug: `live-${String(Math.random()).slice(2, 10)}`,
-          status: "published",
-          content: pageDoc([copyOf("p1", cardId)]),
-        },
-        overrideAccess: true,
-      });
-      const brief = await t.nextly.create({
-        collection: BRIEFS,
-        data: {
-          title: "Brief",
-          status: "published",
-          content: pageDoc([copyOf("b1", cardId)]),
-        },
-        overrideAccess: true,
-      });
-      // Update on both, publish on pages only: a write that keeps a published
-      // row published asks no publish gate, so the check asks none either.
+      const reader = await anAuthor("reader", ["read-components"]);
+      // May update components but not publish them: a rename changes what
+      // visitors see, so it needs both, as core's field rewrite judges it.
       const editor = await anAuthor("editor", [
         "read-components",
-        "delete-components",
-        "read-pages",
-        "update-pages",
-        "publish-pages",
-        `read-${BRIEFS}`,
-        `update-${BRIEFS}`,
+        "update-components",
+        ...PAGE_EDITOR_PERMISSIONS,
       ]);
 
-      const done = await deleteToTheEnd(editor, cardId);
-
-      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
-      const pageId = String(page.item.id);
-      const briefId = String(brief.item.id);
-      expect(copies(await nodesOf(t, "pages", pageId), cardId)).toBe(0);
-      expect(copies(await nodesOf(t, BRIEFS, briefId), cardId)).toBe(0);
-      expect(await exists(t, cardId)).toBe(false);
-    });
-
-    it("judges a field rule on the body the conversion sends: a draft's write is let through", async () => {
-      const { t, anAuthor } = await boot({}, { ruledBriefs: true });
-      const cardId = await card(t);
-      const brief = await t.nextly.create({
-        collection: RULED_BRIEFS,
-        data: {
-          title: "Brief",
-          status: "draft",
-          content: pageDoc([copyOf("r1", cardId)]),
-        },
-        overrideAccess: true,
+      const renamed = await postTo(cookie, ["components", cardId, "rename"], {
+        title: "Site header",
       });
-      const editor = await anAuthor("ruled-editor", [
-        "read-components",
-        "delete-components",
-        `read-${RULED_BRIEFS}`,
-        `update-${RULED_BRIEFS}`,
-        `publish-${RULED_BRIEFS}`,
-      ]);
-
-      // The write sends the converted blocks and names no status, which the
-      // rule allows; a check judging an empty body would refuse it.
-      const done = await deleteToTheEnd(editor, cardId);
-
-      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
-      const briefId = String(brief.item.id);
-      expect(copies(await nodesOf(t, RULED_BRIEFS, briefId), cardId)).toBe(0);
-      expect(await exists(t, cardId)).toBe(false);
-    });
-
-    it("judges a field rule on the body the conversion sends: a published row's write stops it before anything changes", async () => {
-      const { t, anAuthor } = await boot({}, { ruledBriefs: true });
-      const cardId = await card(t);
-      const page = await t.nextly.create({
-        collection: "pages",
-        data: {
-          title: "Live",
-          slug: `live-${String(Math.random()).slice(2, 10)}`,
-          status: "published",
-          content: pageDoc([copyOf("p1", cardId)]),
-        },
-        overrideAccess: true,
+      const refused = await postTo(reader, ["components", cardId, "rename"], {
+        title: "Nope",
       });
-      await t.nextly.create({
-        collection: RULED_BRIEFS,
-        data: {
-          title: "Brief",
-          status: "published",
-          content: pageDoc([copyOf("r1", cardId)]),
-        },
-        overrideAccess: true,
-      });
-      const editor = await anAuthor("ruled-editor", [
-        "read-components",
-        "delete-components",
-        "read-pages",
-        "update-pages",
-        "publish-pages",
-        `read-${RULED_BRIEFS}`,
-        `update-${RULED_BRIEFS}`,
-        `publish-${RULED_BRIEFS}`,
-      ]);
-
-      // The brief's write names it published, which the rule refuses; a check
-      // judging a body with no status would let it through, and the page
-      // would be converted before the brief's write was refused.
-      const started = await deleteToTheEnd(editor, cardId);
-
-      expect(started.item.status, JSON.stringify(started.body)).toBe("refused");
-      expect(started.item.left).toEqual([
-        expect.objectContaining({
-          document: expect.objectContaining({ slug: RULED_BRIEFS }),
-          reason: "not-permitted",
-        }),
-      ]);
-      const pageId = String(page.item.id);
-      expect(copies(await nodesOf(t, "pages", pageId), cardId)).toBe(1);
-      expect(await exists(t, cardId)).toBe(true);
-    });
-
-    it("stops before changing anything for a person who may not update one of the documents", async () => {
-      const { t, anAuthor } = await boot({}, { briefs: true });
-      const cardId = await card(t);
-      const page = await t.nextly.create({
-        collection: "pages",
-        data: {
-          title: "Live",
-          slug: `live-${String(Math.random()).slice(2, 10)}`,
-          status: "published",
-          content: pageDoc([copyOf("p1", cardId)]),
-        },
-        overrideAccess: true,
-      });
-      await t.nextly.create({
-        collection: BRIEFS,
-        data: {
-          title: "Brief",
-          status: "published",
-          content: pageDoc([copyOf("b1", cardId)]),
-        },
-        overrideAccess: true,
-      });
-      // May read the briefs, and change none of them.
-      const editor = await anAuthor("editor", [
-        "read-components",
-        "delete-components",
-        "read-pages",
-        "update-pages",
-        "publish-pages",
-        `read-${BRIEFS}`,
-      ]);
-
-      const started = await deleteToTheEnd(editor, cardId);
-
-      expect(started.item.status, JSON.stringify(started.body)).toBe("refused");
-      expect(started.item.left).toEqual([
-        expect.objectContaining({
-          document: expect.objectContaining({ slug: BRIEFS }),
-          reason: "not-permitted",
-        }),
-      ]);
-      // The page they may change kept its copy too: nothing changed.
-      const pageId = String(page.item.id);
-      expect(copies(await nodesOf(t, "pages", pageId), cardId)).toBe(1);
-      expect(await exists(t, cardId)).toBe(true);
-    });
-
-    it("reports a delete stopped at its delete as running, and carries it on", async () => {
-      const { t, cookie } = await boot();
-      const cardId = await card(t);
-      expect((await call(cookie, cardId, "POST", {})).item.status).toBe(
-        "running"
-      );
-      // As a request that stopped after moving the run to its delete, and
-      // before the delete committed, leaves it.
-      await t.adapter.update(
-        RUNS,
-        { phase: "deleting", cursor: null },
-        { and: [{ column: "componentId", op: "=", value: cardId }] }
+      const unpublishable = await postTo(
+        editor,
+        ["components", cardId, "rename"],
+        { title: "Nope either" }
       );
 
-      const seen = await call(cookie, cardId, "GET");
-      const resumed = await call(cookie, cardId, "POST", {});
-
-      expect(seen.item.status, JSON.stringify(seen.body)).toBe("running");
-      expect(resumed.item.status, JSON.stringify(resumed.body)).toBe("done");
-      expect(await exists(t, cardId)).toBe(false);
+      expect(renamed.status, JSON.stringify(renamed.body)).toBe(200);
+      const live = (await t.nextly.findByID({
+        collection: COMPONENTS_SLUG,
+        id: cardId,
+        overrideAccess: true,
+        status: "all",
+        depth: 0,
+      })) as unknown as Record<string, unknown>;
+      const draft = (await t.nextly.findByID({
+        collection: COMPONENTS_SLUG,
+        id: cardId,
+        overrideAccess: true,
+        status: "all",
+        depth: 0,
+        draft: true,
+      })) as unknown as Record<string, unknown>;
+      expect(live).toMatchObject({ title: "Site header", status: "published" });
+      expect(draft).toMatchObject({
+        title: "Site header",
+        description: "A newer description",
+        _isWorkingDraft: true,
+      });
+      // The component's history says who renamed it, from what, to what.
+      const { items } = await t.nextly.contentEvents.list({
+        subject: { kind: "collection", slug: COMPONENTS_SLUG, id: cardId },
+      } as never);
+      expect(
+        (items as unknown as Record<string, unknown>[]).filter(
+          event => event.kind === "field-rewritten"
+        )
+      ).toEqual([
+        expect.objectContaining({
+          actorKind: "person",
+          note: 'Renamed from "Promo" to "Site header".',
+          payload: expect.objectContaining({ field: "title" }),
+        }),
+      ]);
+      // Without the right to change components, nothing is renamed; nor
+      // without the right to publish them.
+      expect(refused.status).toBe(403);
+      expect(unpublishable.status, JSON.stringify(unpublishable.body)).toBe(
+        403
+      );
+      expect(
+        (
+          (await t.nextly.findByID({
+            collection: COMPONENTS_SLUG,
+            id: cardId,
+            overrideAccess: true,
+            status: "all",
+            depth: 0,
+          })) as unknown as Record<string, unknown>
+        ).title
+      ).toBe("Site header");
     });
 
     it("refuses a cursor sent with a step of the delete", async () => {
@@ -1963,13 +1717,11 @@ describe.each(getConfiguredTestDialects())(
       expect(refused.status).toBe(400);
       expect((await call(cookie, cardId, "GET")).item.status).toBe("idle");
     });
+
     it("refuses changing the component itself while its check runs", async () => {
       const { t, cookie } = await boot();
       const cardId = await card(t);
-      // Enough documents that the check takes more than one step.
-      for (let n = 0; n < 30; n += 1) {
-        await note(t, `Plain ${String(n)}`, [heading(`h${String(n)}`, "x")]);
-      }
+      await manyNotes(t);
       expect((await call(cookie, cardId, "POST", {})).item.status).toBe(
         "preflight"
       );
@@ -2009,153 +1761,6 @@ describe.each(getConfiguredTestDialects())(
         "A component with this id was deleted; choose a new id."
       );
       expect(await exists(t, cardId)).toBe(false);
-    });
-
-    it("lets a person who may update but not publish convert a Single translation already published under a draft", async () => {
-      const { t, anAuthor } = await boot({}, { localBand: true });
-      const cardId = await card(t);
-      await t.nextly.updateSingle({
-        slug: LOCAL_BAND,
-        locale: "en",
-        data: { content: pageDoc([]), status: "draft", _overwrite: true },
-        overrideAccess: true,
-      });
-      // The German translation is live, while the default row stays a draft.
-      await t.nextly.updateSingle({
-        slug: LOCAL_BAND,
-        locale: "de",
-        data: {
-          content: pageDoc([copyOf("b1", cardId)]),
-          status: "published",
-          _overwrite: true,
-        },
-        overrideAccess: true,
-      });
-      const editor = await anAuthor("band-editor", [
-        "read-components",
-        "delete-components",
-        `read-${LOCAL_BAND}`,
-        `update-${LOCAL_BAND}`,
-      ]);
-
-      const done = await deleteToTheEnd(editor, cardId);
-
-      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
-      const row = (await t.nextly.findSingle({
-        slug: LOCAL_BAND,
-        locale: "de",
-        fallbackLocale: false,
-        status: "all",
-        depth: 0,
-        overrideAccess: true,
-      })) as unknown as Record<string, unknown>;
-      const nodes = (asDocument(row.content)?.nodes ?? []) as Node[];
-      expect(copies(nodes, cardId)).toBe(0);
-    });
-
-    it("judges a Single's write in a language by that language's status, not the main row's", async () => {
-      const { t } = await boot({}, { localBand: true });
-      await t.nextly.updateSingle({
-        slug: LOCAL_BAND,
-        locale: "en",
-        data: { content: pageDoc([]), status: "published", _overwrite: true },
-        overrideAccess: true,
-      });
-      await t.nextly.updateSingle({
-        slug: LOCAL_BAND,
-        locale: "de",
-        data: { content: pageDoc([]), status: "draft", _overwrite: true },
-        overrideAccess: true,
-      });
-      // May change the Single, and neither publish nor unpublish it.
-      const id = await person(t, "band-writer");
-      await grant(t, id, [`read-${LOCAL_BAND}`, `update-${LOCAL_BAND}`]);
-      const asks = (locale: string) =>
-        mayWriteEntry(
-          { user: { id } },
-          { single: LOCAL_BAND, status: "draft", locale }
-        );
-
-      // German stays a draft: no unpublish, though the main row is published.
-      await expect(asks("de")).resolves.toBe(true);
-      // The control: in the default language the main row moves out of
-      // published, which is an unpublish this person may not make.
-      await expect(asks("en")).resolves.toBe(false);
-    });
-
-    it("tells a save's hooks the status stored in the language it names, not the main row's", async () => {
-      const switches: Switches = {};
-      const { t } = await boot(switches, { localBriefs: true });
-      const created = await t.nextly.create({
-        collection: LOCAL_BRIEFS,
-        data: { title: "Brief", content: pageDoc([]), status: "draft" },
-        locale: "en",
-        overrideAccess: true,
-      });
-      const id = String(created.item.id);
-      const save = (status: string) =>
-        t.nextly.update({
-          collection: LOCAL_BRIEFS,
-          id,
-          locale: "de",
-          data: { title: "Kurz", status, _overwrite: true },
-          overrideAccess: true,
-        });
-      await save("published");
-      switches.briefMovesFrom = [];
-
-      // The German translation is live while the main row stays a draft, so
-      // a guard judging this save must see it leave published.
-      await save("draft");
-
-      expect(switches.briefMovesFrom).toEqual([
-        { main: "draft", stored: "published" },
-      ]);
-    });
-
-    it("lets a person who may update but not publish convert a translation already published under a draft", async () => {
-      const { t, anAuthor } = await boot({}, { localBriefs: true });
-      const cardId = await card(t);
-      const created = await t.nextly.create({
-        collection: LOCAL_BRIEFS,
-        data: { title: "Brief", content: pageDoc([]), status: "draft" },
-        locale: "en",
-        overrideAccess: true,
-      });
-      const id = String(created.item.id);
-      // The German translation is live, while the default row stays a draft.
-      await t.nextly.update({
-        collection: LOCAL_BRIEFS,
-        id,
-        locale: "de",
-        data: {
-          title: "Kurz",
-          content: pageDoc([copyOf("d1", cardId)]),
-          status: "published",
-          _overwrite: true,
-        },
-        overrideAccess: true,
-      });
-      const editor = await anAuthor("editor", [
-        "read-components",
-        "delete-components",
-        `read-${LOCAL_BRIEFS}`,
-        `update-${LOCAL_BRIEFS}`,
-      ]);
-
-      const done = await deleteToTheEnd(editor, cardId);
-
-      expect(done.item.status, JSON.stringify(done.body)).toBe("done");
-      const row = (await t.nextly.findByID({
-        collection: LOCAL_BRIEFS,
-        id,
-        locale: "de",
-        status: "all",
-        depth: 0,
-        overrideAccess: true,
-      })) as unknown as Record<string, unknown>;
-      const nodes = (asDocument(row.content)?.nodes ?? []) as Node[];
-      expect(copies(nodes, cardId)).toBe(0);
     });
   }
 );

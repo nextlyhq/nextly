@@ -57,10 +57,9 @@ vi.mock("@clack/prompts", () => ({
   text: vi.fn(),
   confirm: prompts.confirm,
 }));
-vi.mock("@nextlyhq/telemetry", () => ({
-  capture: vi.fn(),
-  classifyError: () => "unknown",
-}));
+vi.mock("@nextlyhq/telemetry", async () =>
+  (await import("./clack-recorder")).telemetry()
+);
 vi.mock("../utils/template", async importOriginal => ({
   ...(await importOriginal<typeof import("../utils/template")>()),
   copyTemplate,
@@ -171,6 +170,31 @@ describe("createNextly and the skills for coding agents", () => {
     expect(said).toContain("Wrote .claude/skills/nextly-install");
   });
 
+  it.each([
+    [["codex"], [".agents/skills/nextly-install"]],
+    [["cursor"], [".agents/skills/nextly-install"]],
+    [["claude-code"], [".claude/skills/nextly-install"]],
+    [
+      ["claude-code", "codex"],
+      [".agents/skills/nextly-install", ".claude/skills/nextly-install"],
+    ],
+  ] as const)(
+    "with --agents %j, writes only the folder those tools read",
+    async (agents, homes) => {
+      await createNextly({
+        cwd: dir,
+        defaults: true,
+        projectNameFromArg: "my-app",
+        skipInstall: true,
+        planAnswers: { agents: [...agents] },
+      });
+
+      expect(Object.keys(await skillsIn(path.join(dir, "my-app")))).toEqual([
+        ...homes,
+      ]);
+    }
+  );
+
   it("asks, and adds nothing when the answer is no", async () => {
     prompts.confirm.mockResolvedValue(false);
 
@@ -240,7 +264,7 @@ describe("createNextly and the skills for coding agents", () => {
       path.join(app, "package.json"),
       JSON.stringify({
         // A supported Next.js, so the run gets past the framework version check.
-        dependencies: { next: "16.4.2", nextly: SKILLS_VERSION },
+        dependencies: { next: "16.5.1", nextly: SKILLS_VERSION },
       })
     );
 
@@ -287,7 +311,7 @@ describe("createNextly and the skills for coding agents", () => {
     // A supported Next.js, so the run gets past the framework version check.
     await writeFile(
       path.join(app, "package.json"),
-      JSON.stringify({ dependencies: { next: "16.4.2", nextly: "latest" } })
+      JSON.stringify({ dependencies: { next: "16.5.1", nextly: "latest" } })
     );
     await writeFile(
       path.join(app, "node_modules/nextly/package.json"),

@@ -37,7 +37,14 @@ import {
   fieldGroupRenamePairs,
   removedAndAddedFields as renameCandidates,
 } from "../../field-groups/storage/field-group-rename";
-import { resolveLocalizedFieldNames } from "../../i18n/classify-fields";
+import {
+  isFieldLocalized,
+  resolveLocalizedFieldNames,
+} from "../../i18n/classify-fields";
+import {
+  answeredRename,
+  declinedRename,
+} from "../../schema/field-rename-answers";
 import {
   builderColumnIsUnique,
   isListMarkedUnique,
@@ -61,6 +68,7 @@ import {
   junctionTableNameFor,
   junctionTablesOf,
   usesJunctionTable,
+  asDraftRowColumnField,
   asSingleRowColumnField,
   fieldsStoredOnRow,
   getColumnDescriptor,
@@ -83,6 +91,7 @@ import {
   relationshipKeyTarget,
   sameRelationTarget,
 } from "../../schema/services/relationship-key-target";
+import type { SqliteTypeChange } from "../../schema/services/sqlite-nullability-rebuild";
 import {
   backfillDefaultForType,
   backfillValueForType,
@@ -1622,8 +1631,8 @@ ${allColumnDefs.join(",\n")}
    * - ALTER COLUMN (change type, nullability) is NOT supported
    *
    * For complex schema changes in SQLite, a table rebuild is required. A
-   * nullability change is handed to the caller (`onSqliteNullability`), which
-   * rebuilds the table; a type change is not made there.
+   * nullability change is handed to the caller (`onSqliteNullability`), and so is
+   * a type change (`onSqliteTypeChange`); the caller rebuilds the table.
    */
   generateAlterTableMigration(
     tableName: string,
@@ -1754,6 +1763,13 @@ ${allColumnDefs.join(",\n")}
        */
       onSqliteNullability?: (column: string, required: boolean) => void;
       /**
+       * Told, on SQLite, of each kept column whose type this change moves, with the type it
+       * becomes. SQLite can't alter a column, so this renders no statement for it; a caller that
+       * can rebuild the table once these statements have run applies it there. The values are
+       * judged before (a change that loses one is refused), so the rebuild's copy keeps them.
+       */
+      onSqliteTypeChange?: (column: string, change: SqliteTypeChange) => void;
+      /**
        * The registry's table for each collection, which a relationship's key references: a
        * renamed target keeps the table it was created under. Undefined spells each target's table
        * from its slug, as before any collection could be renamed.
@@ -1786,6 +1802,26 @@ ${allColumnDefs.join(",\n")}
         tableName,
         singleOld ?? oldFields,
         singleNew ?? newFields,
+        options
+      );
+    }
+    // A collection's columns before and after, as a table keeping drafts stores them: its required
+    // fields' columns accept NULL (`draftRowFields`), so making one required tightens no column.
+    const draftOld = this.draftRowFields(
+      tableName,
+      oldFields,
+      options?.wasStatus === true
+    );
+    const draftNew = this.draftRowFields(
+      tableName,
+      newFields,
+      (options?.hasStatus ?? options?.wasStatus) === true
+    );
+    if (draftOld || draftNew) {
+      return this.generateAlterTableMigration(
+        tableName,
+        draftOld ?? oldFields,
+        draftNew ?? newFields,
         options
       );
     }
@@ -2094,9 +2130,13 @@ ${allColumnDefs.join(",\n")}
       // it. Reading the toggle for one of those emits a second CREATE INDEX for the same
       // column under the same name.
       if (!oldField || this.storageClassChanged(oldField, field)) continue;
-      if (oldField.index !== field.index) {
+      // Whether the column is indexed by the field's rules, not its `.index` alone: a relationship's
+      // is indexed whatever it says, so a type crossing that line adds or drops the index.
+      const wasIndexed = this.columnIsIndexed(oldField);
+      const isIndexed = this.columnIsIndexed(field);
+      if (wasIndexed !== isIndexed) {
         const idxCol = toSnakeCase(field.name);
-        if (field.index) {
+        if (isIndexed) {
           // Judged by the column as it stands in the database, which the caller reads: a repeater
           // or group is JSON on a table created now and text on one created before, and MySQL can
           // index only the second. Without the live types the legacy rendering stands, as before.
@@ -2286,13 +2326,43 @@ ${allColumnDefs.join(",\n")}
     }
     statements.push(...fkActionsBeforeColumns);
 
-    // SQLite can't alter a column. A nullability change goes to the caller, which rebuilds the
-    // table once these statements have run (`onSqliteNullability`); a type change is skipped there.
+    // SQLite can't alter a column. A nullability change and a type change go to the caller, which
+    // rebuilds the table once these statements have run (`onSqliteNullability`,
+    // `onSqliteTypeChange`), as a migration file's rebuild makes them.
     if (this.dialect === "sqlite") {
       for (const { field, oldField } of this.alterableFields(
         newFields,
         previousDefinitionOf
       )) {
+        // A column whose type moves, judged as the other dialects judge it (`columnChangeOf`): a
+        // change of kind or name on the same type leaves the column as it is.
+        const { before, described, columnChanged } = this.columnChangeOf(
+          oldField,
+          field
+        );
+        if (
+          columnChanged &&
+          before !== null &&
+          described !== null &&
+          before.dialectType !== described.dialectType
+        ) {
+          // With what the fields were: the key Nextly made for the field before, as it makes it
+          // (`relationshipForeignKey`), and whether each field is unique (`columnIsUnique`). The
+          // rebuild drops only that key, known by its whole identity, and an older one-to-one's
+          // inline UNIQUE only where the field after is not unique.
+          const formerKey = this.relationshipForeignKey(
+            tableName,
+            oldField,
+            false,
+            options?.targetTables
+          );
+          options?.onSqliteTypeChange?.(toSnakeCase(field.name), {
+            type: described.dialectType,
+            ...(formerKey === null ? {} : { formerKey }),
+            formerUnique: this.columnIsUnique(oldField),
+            unique: this.columnIsUnique(field),
+          });
+        }
         if (this.nullabilityChanged(oldField, field)) {
           options?.onSqliteNullability?.(
             toSnakeCase(field.name),
@@ -2311,49 +2381,10 @@ ${allColumnDefs.join(",\n")}
         // restates nullability and nothing else.
         if (this.isFieldModified(oldField, field)) {
           const alterCol = toSnakeCase(field.name);
-          // The descriptor decides the target column, the same answer the comparison above used to
-          // decide there was a change at all. Asking a different renderer here is what let a field
-          // be judged modified by one definition and then rewritten by another: this call used to
-          // drop `options` and `validation`, so a number switched to `format: "float"` was detected
-          // and then re-emitted as `integer`.
-          const before = getColumnDescriptor(
+          const { before, type, columnChanged } = this.columnChangeOf(
             oldField,
-            this.dialect,
-            "collection"
+            field
           );
-          const described = getColumnDescriptor(
-            field,
-            this.dialect,
-            "collection"
-          );
-          const type =
-            described?.dialectType ??
-            this.mapFieldTypeToSQL(
-              field.type,
-              field.length,
-              field.options,
-              field.validation,
-              field
-            );
-
-          // 🔴 Whether the COLUMN changed, which is not the same question as whether the FIELD did.
-          //
-          // `isFieldModified` also answers true for an index or a unique constraint, and neither is
-          // a property of the column's shape. Rewriting the type for one of those is not a harmless
-          // no-op: the type written here is the DESCRIPTOR's, and the descriptor does not yet agree
-          // with the generator that created the column. Enabling an index on a Builder `select`
-          // would move it from the unbounded `text` it was created as to `varchar(255)`, truncating
-          // every stored value past 255 characters — for an edit that never touched its storage.
-          // Nullability is deliberately NOT part of this. The descriptor derives `nullable` from
-          // `required`, so including it would make a requiredness toggle claim the column's TYPE
-          // changed and rewrite it — the same truncation the index case caused, reached through a
-          // different edit. It is tracked on its own below, where it belongs.
-          const columnChanged =
-            !before || !described
-              ? before !== described
-              : before.dialectType !== described.dialectType ||
-                before.kind !== described.kind ||
-                before.name !== described.name;
           const nullabilityChanged = this.nullabilityChanged(oldField, field);
 
           if (this.dialect === "mysql") {
@@ -2501,6 +2532,57 @@ ${allColumnDefs.join(",\n")}
    * `unique` and `index` are compared separately because they are not properties of the column's
    * shape. Two columns can be identical and differ in whether an index covers them.
    */
+  /**
+   * What a kept field's column becomes: the descriptor before and after, the type to write, and
+   * whether the COLUMN changed, which is not the same question as whether the field did.
+   */
+  private columnChangeOf(
+    oldField: FieldDefinition,
+    field: FieldDefinition
+  ): {
+    before: ReturnType<typeof getColumnDescriptor>;
+    described: ReturnType<typeof getColumnDescriptor>;
+    type: string;
+    columnChanged: boolean;
+  } {
+    // The descriptor decides the target column, the same answer the comparison above used to
+    // decide there was a change at all. Asking a different renderer here is what let a field
+    // be judged modified by one definition and then rewritten by another: this call used to
+    // drop `options` and `validation`, so a number switched to `format: "float"` was detected
+    // and then re-emitted as `integer`.
+    const before = getColumnDescriptor(oldField, this.dialect, "collection");
+    const described = getColumnDescriptor(field, this.dialect, "collection");
+    const type =
+      described?.dialectType ??
+      this.mapFieldTypeToSQL(
+        field.type,
+        field.length,
+        field.options,
+        field.validation,
+        field
+      );
+
+    // 🔴 Whether the COLUMN changed, which is not the same question as whether the FIELD did.
+    //
+    // `isFieldModified` also answers true for an index or a unique constraint, and neither is
+    // a property of the column's shape. Rewriting the type for one of those is not a harmless
+    // no-op: the type written here is the DESCRIPTOR's, and the descriptor does not yet agree
+    // with the generator that created the column. Enabling an index on a Builder `select`
+    // would move it from the unbounded `text` it was created as to `varchar(255)`, truncating
+    // every stored value past 255 characters — for an edit that never touched its storage.
+    // Nullability is deliberately NOT part of this. The descriptor derives `nullable` from
+    // `required`, so including it would make a requiredness toggle claim the column's TYPE
+    // changed and rewrite it — the same truncation the index case caused, reached through a
+    // different edit. It is tracked on its own below, where it belongs.
+    const columnChanged =
+      !before || !described
+        ? before !== described
+        : before.dialectType !== described.dialectType ||
+          before.kind !== described.kind ||
+          before.name !== described.name;
+    return { before, described, type, columnChanged };
+  }
+
   /**
    * Whether the column moves between NOT NULL and nullable: the descriptor's answer, the one the
    * CREATE and a migration plan from. A relationship's column follows `required` like any other,
@@ -2827,6 +2909,144 @@ ${allColumnDefs.join(",\n")}
     oldFields: FieldDefinition[],
     newFields: FieldDefinition[]
   ): { from: FieldDefinition; to: FieldDefinition } | null {
+    const pair = this.fieldRenameCandidate(oldFields, newFields);
+    // A change sent with answers that called this pair a drop and an add renames nothing: every
+    // step of it asks here, so none of them takes the pair for a rename.
+    return pair !== null && declinedRename(pair) ? null : pair;
+  }
+
+  /** The column a field is stored in on its entity's row, or none for one that has no column. */
+  columnNameOf(field: FieldDefinition): string | undefined {
+    return fieldProducesColumn(field) ? toSnakeCase(field.name) : undefined;
+  }
+
+  /**
+   * Where a field of the entity on `tableName` is stored, as a key two fields share only when one
+   * place holds both: its column, or the junction table a many-to-many's links live in (two
+   * fields naming one `junctionTable` share it). None for a field with neither. What a
+   * `drop_and_add` answer is refused for when both fields of its pair share one
+   * (`refuseUnansweredRename`): the change would keep the place, and what is in it, as it was.
+   */
+  storageNameOf(tableName: string, field: FieldDefinition): string | undefined {
+    if (usesJunctionTable(field)) {
+      return `junction:${this.junctionShape(tableName, field).table}`;
+    }
+    const column = this.columnNameOf(field);
+    return column === undefined ? undefined : `column:${column}`;
+  }
+
+  /**
+   * Refuse, before anything is written, a `rename` answer for a shared field renamed into a
+   * translated one, while the entity stays translated or as this change turns translation on.
+   * The main table drops the shared column and the companion adds the translated one empty: only a
+   * field translated before the change carries its values onto the companion, and turning
+   * translation on seeds a translated column only from a main column of the same name. So the
+   * rename would lose the values it asked to keep. Renamed first and made translated in a second
+   * change, or answered `drop_and_add`, it passes.
+   */
+  refuseRenameJoiningTranslation(
+    entity: string,
+    candidates: readonly { from: FieldDefinition; to: FieldDefinition }[],
+    localized: { was: boolean; is: boolean }
+  ): void {
+    if (!localized.is) return;
+    const joining = candidates.find(
+      pair =>
+        this.columnNameOf(pair.from) !== undefined &&
+        !isFieldLocalized(pair.from, true) &&
+        isFieldLocalized(pair.to, true) &&
+        answeredRename(pair)
+    );
+    if (!joining) return;
+    const from = joining.from.name;
+    const to = joining.to.name;
+    throw NextlyError.validation({
+      errors: [
+        {
+          path: "renames",
+          code: "FIELD_RENAME_JOINS_TRANSLATION",
+          message: `${entity}: "${from}" is shared and "${to}" is translated, and a field can't be renamed and made translated in one change without leaving its values behind. Rename "${from}" to "${to}" first and make it translated in a second change, or answer "drop_and_add".`,
+        },
+      ],
+      logContext: { reason: "field-rename-joins-translation", from, to },
+    });
+  }
+
+  /**
+   * Every pair a change could be renaming, whatever it answered about each: a column's, over all
+   * the fields and over the shared and the translated fields apart (a localized entity plans each
+   * on its own table, where one may pair though the whole list does not), a many-to-many's and a
+   * field group's. What a road that takes answers asks an answer for (`refuseUnansweredRename`).
+   */
+  renameCandidatesOf(
+    oldFields: FieldDefinition[],
+    newFields: FieldDefinition[],
+    /** Whether the entity stores per language before and after the change. */
+    localized: { was: boolean; is: boolean } = { was: false, is: false }
+  ): { from: FieldDefinition; to: FieldDefinition }[] {
+    // Classified as storage plans each field (`isFieldLocalized`): an explicit flag, else the
+    // type's default on an entity that stores per language.
+    const translated = (
+      fields: FieldDefinition[],
+      entityLocalized: boolean,
+      yes: boolean
+    ) =>
+      fields.filter(field => isFieldLocalized(field, entityLocalized) === yes);
+    const found = [
+      this.fieldRenameCandidate(oldFields, newFields),
+      this.fieldRenameCandidate(
+        translated(oldFields, localized.was, false),
+        translated(newFields, localized.is, false)
+      ),
+      this.fieldRenameCandidate(
+        translated(oldFields, localized.was, true),
+        translated(newFields, localized.is, true)
+      ),
+      this.junctionRenameCandidate(oldFields, newFields),
+      this.fieldGroupRenameCandidate(oldFields, newFields),
+    ].filter(
+      (pair): pair is { from: FieldDefinition; to: FieldDefinition } =>
+        pair !== null
+    );
+    // Once each: the populations agree on a pair they both see.
+    return found.filter(
+      (pair, i) =>
+        found.findIndex(
+          other =>
+            other.from.name === pair.from.name && other.to.name === pair.to.name
+        ) === i
+    );
+  }
+
+  /**
+   * The translated field among `candidates` (`renameCandidatesOf`) that the running change
+   * answered `drop_and_add` for, by name, or none: what the translated-field preflight is told
+   * the request chose to drop (`archiveFieldsLeavingTranslation`'s `droppedByAnswer`). A shared
+   * field's pair is none of its business, so a change answering one still has every translated
+   * field it removes asked about. Translated as storage planned it before the change.
+   */
+  translatedFieldDroppedByAnswer(
+    candidates: readonly { from: FieldDefinition; to: FieldDefinition }[],
+    wasLocalized: boolean
+  ): string | undefined {
+    return candidates.find(
+      pair =>
+        this.columnNameOf(pair.from) !== undefined &&
+        isFieldLocalized(pair.from, wasLocalized) &&
+        declinedRename(pair)
+    )?.from.name;
+  }
+
+  /**
+   * The one leaving and one arriving field of a compatible type a change could be renaming, or
+   * none, whatever the change answered about it: what a road that takes answers asks for an
+   * answer to (`refuseUnansweredRename`). `detectFieldRename` is this less a pair answered
+   * `drop_and_add`.
+   */
+  fieldRenameCandidate(
+    oldFields: FieldDefinition[],
+    newFields: FieldDefinition[]
+  ): { from: FieldDefinition; to: FieldDefinition } | null {
     // Paired over the fields whose columns sit on the row (`fieldsStoredOnRow`), as the alter
     // reads them: a field renamed inside a group with no name renames a column of this row, and
     // every caller (the alter, the save's preconditions, the retry after a part-made rename) asks
@@ -2901,6 +3121,16 @@ ${allColumnDefs.join(",\n")}
     oldFields: FieldDefinition[],
     newFields: FieldDefinition[]
   ): { from: FieldDefinition; to: FieldDefinition } | null {
+    const pair = this.junctionRenameCandidate(oldFields, newFields);
+    // A pair a change answered as a drop and an add moves no links (`declinedRename`).
+    return pair !== null && declinedRename(pair) ? null : pair;
+  }
+
+  /** The many-to-many pair a change could be renaming, whatever it answered about it. */
+  junctionRenameCandidate(
+    oldFields: FieldDefinition[],
+    newFields: FieldDefinition[]
+  ): { from: FieldDefinition; to: FieldDefinition } | null {
     const { oldOnly, newOnly } = renameCandidates(
       oldFields,
       newFields,
@@ -2946,6 +3176,16 @@ ${allColumnDefs.join(",\n")}
    * one field group at a time.
    */
   detectFieldGroupAssociationRename(
+    oldFields: FieldDefinition[],
+    newFields: FieldDefinition[]
+  ): { from: FieldDefinition; to: FieldDefinition } | null {
+    const pair = this.fieldGroupRenameCandidate(oldFields, newFields);
+    // A pair a change answered as a drop and an add moves no rows (`declinedRename`).
+    return pair !== null && declinedRename(pair) ? null : pair;
+  }
+
+  /** The field-group pair a change could be renaming, whatever it answered about it. */
+  fieldGroupRenameCandidate(
     oldFields: FieldDefinition[],
     newFields: FieldDefinition[]
   ): { from: FieldDefinition; to: FieldDefinition } | null {
@@ -3984,13 +4224,55 @@ CREATE INDEX IF NOT EXISTS ${q(j.idxTarget)} ON ${q(j.table)}(${q(j.targetColumn
   private rowColumnFields(
     tableName: string,
     fields: FieldDefinition[],
-    options?: { isSingle?: boolean }
+    options?: { isSingle?: boolean; hasStatus?: boolean }
   ): FieldDefinition[] {
     // Those inside a group with no name are stored where it sits, as the runtime table and the
     // desired schema read them (`fieldsStoredOnRow`): handed the group itself, column naming read
-    // its missing name and stopped. A Single's, those included, in its table's shape.
+    // its missing name and stopped. A Single's, those included, in its table's shape, and a
+    // collection's keeping drafts in its (`draftRowFields`).
     const stored = fieldsStoredOnRow(fields);
-    return this.singleRowFields(tableName, stored, options?.isSingle) ?? stored;
+    return (
+      this.singleRowFields(tableName, stored, options?.isSingle) ??
+      (options?.isSingle === true
+        ? null
+        : this.draftRowFields(
+            tableName,
+            stored,
+            options?.hasStatus === true
+          )) ??
+      stored
+    );
+  }
+
+  /**
+   * A collection's fields as its table stores them while it keeps drafts (`asDraftRowColumnField`):
+   * a required field's column accepts NULL, since a draft may leave it empty and publishing holds
+   * the entry to `required`. A required relationship keeps the delete action its `required`
+   * resolves to (`relationOnDelete`: restrict), stated on the copy, so only the column's nullability moves.
+   * Null when the table is a Single's, the collection keeps no drafts, or no field changes, so the
+   * caller goes on with the list it has.
+   */
+  private draftRowFields(
+    tableName: string,
+    fields: FieldDefinition[],
+    keepsDrafts: boolean
+  ): FieldDefinition[] | null {
+    if (!keepsDrafts || tableName.startsWith("single_")) return null;
+    const shaped = fields.map(field => {
+      const relaxed = asDraftRowColumnField(field, true);
+      if (relaxed === field || field.options?.onDelete !== undefined) {
+        return relaxed;
+      }
+      return field.type === "relationship"
+        ? {
+            ...relaxed,
+            // What `relationOnDelete` resolves a required relationship with no
+            // declared action to.
+            options: { ...field.options, onDelete: "restrict" as const },
+          }
+        : relaxed;
+    });
+    return shaped.some((field, i) => field !== fields[i]) ? shaped : null;
   }
 
   /**

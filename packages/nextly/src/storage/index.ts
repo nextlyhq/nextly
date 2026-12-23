@@ -2,7 +2,7 @@
  * Media Storage Module
  *
  * Unified media storage system with plugin-based architecture:
- * - AWS S3 / Cloudflare R2 / MinIO (via @nextlyhq/storage-s3)
+ * - AWS S3 and S3-compatible services (via @nextlyhq/storage-s3)
  * - Vercel Blob (via @nextlyhq/storage-vercel-blob)
  * - Collection-specific storage routing
  * - Client-side uploads for serverless platforms
@@ -74,7 +74,29 @@ export type {
   IStorageAdapter,
   BulkDeleteResult,
   StoredFileEntry,
+  // Private files (experimental)
+  StoredObjectHead,
+  StorageStreamOptions,
+  PrivateDownloadUrlOptions,
+  PrivateUploadUrlOptions,
 } from "./types";
+
+// ============================================================
+// Private files (experimental)
+// ============================================================
+
+export {
+  keepsFilesPrivate,
+  attachmentDisposition,
+  PRIVATE_UPLOAD_URL_MAX_SECONDS,
+  PRIVATE_DOWNLOAD_URL_MAX_SECONDS,
+} from "./private-files";
+
+export type {
+  PrivateFileStore,
+  PrivateFileStorage,
+  RecordWrite,
+} from "./private-files";
 
 // ============================================================
 // MediaStorage Manager

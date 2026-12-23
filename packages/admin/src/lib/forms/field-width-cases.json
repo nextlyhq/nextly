@@ -1,0 +1,143 @@
+{
+  "$comment": "One rule for laying out a form's fields at their widths, as cases: fields in (type and admin.width), rows out (each row a list of field indexes). Fields flow in order; each takes its width of the row; a field that would not fit starts a new row; a group, repeating rows, blocks, a component and rich text always take a whole row; a field with no width, or one that cannot be read, is full width. Every surface that draws a form at its widths runs these cases in its layout test, reading this file by path, so no surface imports another's code. Separately, every surface stacks all fields full width while the form is drawn narrower than 640 CSS px.",
+  "wholeRowTypes": [
+    "group",
+    "repeater",
+    "array",
+    "blocks",
+    "component",
+    "richText"
+  ],
+  "stackBelowPx": 640,
+  "cases": [
+    {
+      "name": "two halves share a row",
+      "fields": [
+        { "type": "text", "width": "50%" },
+        { "type": "text", "width": "50%" }
+      ],
+      "rows": [[0, 1]]
+    },
+    {
+      "name": "three thirds share a row",
+      "fields": [
+        { "type": "text", "width": "33%" },
+        { "type": "text", "width": "33%" },
+        { "type": "text", "width": "33%" }
+      ],
+      "rows": [[0, 1, 2]]
+    },
+    {
+      "name": "four quarters share a row",
+      "fields": [
+        { "type": "text", "width": "25%" },
+        { "type": "number", "width": "25%" },
+        { "type": "date", "width": "25%" },
+        { "type": "select", "width": "25%" }
+      ],
+      "rows": [[0, 1, 2, 3]]
+    },
+    {
+      "name": "two thirds and a third share a row",
+      "fields": [
+        { "type": "text", "width": "66%" },
+        { "type": "text", "width": "33%" }
+      ],
+      "rows": [[0, 1]]
+    },
+    {
+      "name": "a row less than full stays one row",
+      "fields": [
+        { "type": "text", "width": "50%" },
+        { "type": "text", "width": "25%" }
+      ],
+      "rows": [[0, 1]]
+    },
+    {
+      "name": "a field that would not fit starts a new row",
+      "fields": [
+        { "type": "text", "width": "75%" },
+        { "type": "text", "width": "50%" }
+      ],
+      "rows": [[0], [1]]
+    },
+    {
+      "name": "a full-width field takes its own row",
+      "fields": [
+        { "type": "text", "width": "50%" },
+        { "type": "text", "width": "50%" },
+        { "type": "text", "width": "100%" }
+      ],
+      "rows": [[0, 1], [2]]
+    },
+    {
+      "name": "a field with no width is full width",
+      "fields": [
+        { "type": "text", "width": "50%" },
+        { "type": "text" },
+        { "type": "text", "width": "50%" }
+      ],
+      "rows": [[0], [1], [2]]
+    },
+    {
+      "name": "an unreadable width is full width",
+      "fields": [
+        { "type": "text", "width": "half" },
+        { "type": "text", "width": "50%" }
+      ],
+      "rows": [[0], [1]]
+    },
+    {
+      "name": "a group takes a whole row whatever its width",
+      "fields": [
+        { "type": "text", "width": "50%" },
+        { "type": "group", "width": "50%" },
+        { "type": "text", "width": "50%" }
+      ],
+      "rows": [[0], [1], [2]]
+    },
+    {
+      "name": "repeating rows take a whole row whatever their width",
+      "fields": [
+        { "type": "text", "width": "50%" },
+        { "type": "repeater", "width": "50%" },
+        { "type": "text", "width": "50%" }
+      ],
+      "rows": [[0], [1], [2]]
+    },
+    {
+      "name": "blocks take a whole row",
+      "fields": [
+        { "type": "text", "width": "50%" },
+        { "type": "blocks", "width": "50%" }
+      ],
+      "rows": [[0], [1]]
+    },
+    {
+      "name": "a component takes a whole row",
+      "fields": [
+        { "type": "component", "width": "50%" },
+        { "type": "text", "width": "50%" }
+      ],
+      "rows": [[0], [1]]
+    },
+    {
+      "name": "rich text takes a whole row",
+      "fields": [
+        { "type": "text", "width": "50%" },
+        { "type": "richText", "width": "50%" },
+        { "type": "text", "width": "50%" }
+      ],
+      "rows": [[0], [1], [2]]
+    },
+    {
+      "name": "fields flow on after a whole-row field",
+      "fields": [
+        { "type": "group" },
+        { "type": "text", "width": "50%" },
+        { "type": "text", "width": "50%" }
+      ],
+      "rows": [[0], [1, 2]]
+    }
+  ]
+}

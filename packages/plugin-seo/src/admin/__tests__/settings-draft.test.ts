@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import type { SeoContentType } from "../../settings/contract";
+import { personDraftOf, storedPeople } from "../people-draft";
 import {
   attentionItems,
   changesOf,
+  foundField,
+  offeredFields,
   isHidden,
   faqSectionOf,
   mappingOf,
@@ -39,6 +42,16 @@ const stored = {
   logo: "m2",
   socialProfiles: [
     { network: "LinkedIn", url: "https://www.linkedin.com/company/rext-ai" },
+  ],
+  people: [
+    {
+      name: "Sara Khan",
+      otherNames: ["S. Khan"],
+      url: "/about",
+      sameAs: ["https://github.com/sara", "https://x.com/sara"],
+      worksFor: { name: "Revnix", url: "https://revnix.com" },
+      founder: true,
+    },
   ],
   patterns: { posts: { title: "{Title} | {Site name}" } },
   setupStep: 1,
@@ -88,6 +101,23 @@ describe("the form's values, from the stored settings", () => {
         parentDescription: "",
         parentFoundingDate: "",
       },
+      people: [
+        {
+          name: "Sara Khan",
+          otherNames: "S. Khan",
+          type: "person",
+          url: "/about",
+          id: "",
+          image: "",
+          jobTitle: "",
+          description: "",
+          sameAs: "https://github.com/sara\nhttps://x.com/sara",
+          knowsAbout: "",
+          worksForName: "Revnix",
+          worksForUrl: "https://revnix.com",
+          founder: true,
+        },
+      ],
       patterns: { posts: { title: "{Title} | {Site name}" } },
       setupStep: 1,
       setupDismissed: false,
@@ -98,6 +128,7 @@ describe("the form's values, from the stored settings", () => {
       llmsTxt: false,
       llmsFullTxt: false,
       llmsIntro: "",
+      aiFiles: {},
       plainTextCopies: true,
       robotsRules: { text: "" },
       verificationCodes: {
@@ -136,6 +167,7 @@ describe("the form's values, from the stored settings", () => {
         parentDescription: "",
         parentFoundingDate: "",
       },
+      people: [],
       patterns: {},
       setupStep: 0,
       setupDismissed: false,
@@ -146,6 +178,7 @@ describe("the form's values, from the stored settings", () => {
       llmsTxt: false,
       llmsFullTxt: false,
       llmsIntro: "",
+      aiFiles: {},
       plainTextCopies: false,
       robotsRules: { text: "" },
       verificationCodes: {
@@ -750,6 +783,138 @@ describe("a draft moved onto newer settings", () => {
   });
 });
 
+describe("rebasedDraft and the People", () => {
+  const listed = draftOf({
+    id: "s1",
+    people: [
+      { name: "Sara Khan", jobTitle: "Founder", description: "Writes." },
+      { name: "Ali Raza" },
+    ],
+  });
+
+  it("merges two edits to one person fact by fact, keeping one entry", () => {
+    // Here: Sara's bio edited.
+    const draft: SettingsDraft = {
+      ...listed,
+      people: listed.people.map(person =>
+        person.name === "Sara Khan"
+          ? { ...person, description: "Writes about search." }
+          : person
+      ),
+    };
+    // Elsewhere meanwhile: her job title changed, and a person added.
+    const after = draftOf({
+      id: "s1",
+      people: [
+        { name: "Sara Khan", jobTitle: "CEO", description: "Writes." },
+        { name: "Ali Raza" },
+        { name: "Hina Ali" },
+      ],
+    });
+
+    const rebased = rebasedDraft(draft, listed, after).people;
+    expect(rebased.map(person => person.name)).toEqual([
+      "Sara Khan",
+      "Ali Raza",
+      "Hina Ali",
+    ]);
+    expect(rebased[0]).toMatchObject({
+      jobTitle: "CEO",
+      description: "Writes about search.",
+    });
+  });
+
+  it("keeps a person removed here removed, and one added here added", () => {
+    const draft: SettingsDraft = {
+      ...listed,
+      people: [listed.people[0], { ...listed.people[1], name: "Omar Shah" }],
+    };
+    const after = draftOf({
+      id: "s1",
+      people: [
+        { name: "Sara Khan", jobTitle: "CEO", description: "Writes." },
+        { name: "Ali Raza", jobTitle: "Editor" },
+      ],
+    });
+
+    const rebased = rebasedDraft(draft, listed, after).people;
+    // Ali was renamed here: the new name stands, and his old entry does not
+    // come back beside it.
+    expect(rebased.map(person => person.name)).toEqual([
+      "Sara Khan",
+      "Omar Shah",
+    ]);
+    expect(rebased[0]?.jobTitle).toBe("CEO");
+  });
+});
+
+describe("a person's other names", () => {
+  it("keeps a name with a comma in it whole when another fact is edited", () => {
+    const listed = draftOf({
+      id: "s1",
+      _rev: "2",
+      people: [{ name: "John Smith", otherNames: ["Smith, John", "J. Smith"] }],
+    });
+    const draft: SettingsDraft = {
+      ...listed,
+      people: [{ ...listed.people[0], jobTitle: "Editor" }],
+    };
+
+    expect(
+      changesOf(
+        {
+          id: "s1",
+          _rev: "2",
+          people: [
+            { name: "John Smith", otherNames: ["Smith, John", "J. Smith"] },
+          ],
+        },
+        draft
+      )
+    ).toEqual({
+      people: [
+        {
+          name: "John Smith",
+          otherNames: ["Smith, John", "J. Smith"],
+          jobTitle: "Editor",
+        },
+      ],
+      _rev: "2",
+    });
+  });
+});
+
+describe("a person's facts the People tab has no field for", () => {
+  const SAM = {
+    name: "Sam Rivera",
+    nationality: "Canada",
+    awards: ["Open Source Award"],
+    credentials: [
+      {
+        name: "BSc Computer Science",
+        recognizedBy: { name: "Example University" },
+      },
+    ],
+  };
+
+  it("keeps a stored person's nationality, awards and credentials when another fact is edited", () => {
+    const listed = draftOf({ id: "s1", _rev: "2", people: [SAM] });
+    const draft: SettingsDraft = {
+      ...listed,
+      people: [{ ...listed.people[0], jobTitle: "Founder" }],
+    };
+
+    expect(changesOf({ id: "s1", _rev: "2", people: [SAM] }, draft)).toEqual({
+      people: [{ ...SAM, jobTitle: "Founder" }],
+      _rev: "2",
+    });
+  });
+
+  it("keeps them when the code's People are copied into the settings", () => {
+    expect(storedPeople([personDraftOf({ ...SAM })])).toEqual([SAM]);
+  });
+});
+
 describe("rebasedDraft and the verification codes", () => {
   it("keeps a code another person saved for one service while this draft edits another's", () => {
     const before = draftOf({
@@ -782,5 +947,84 @@ describe("rebasedDraft and the verification codes", () => {
       { name: "x-verify", code: "x1" },
       { name: "y-verify", code: "y1" },
     ]);
+  });
+});
+
+describe("a detail read from one of the entry's own dates", () => {
+  // As the route lists a type with no date of its own, the lifecycle on.
+  const cases: SeoContentType = {
+    ...posts,
+    key: "cases",
+    mappableFields: [
+      { name: "title", label: "Title" },
+      { name: "seo.ogImage", label: "SEO › Share image", kind: "seo" },
+      { name: "createdAt", label: "Created", kind: "built-in" },
+      { name: "updatedAt", label: "Updated", kind: "built-in" },
+      { name: "firstPublishedAt", label: "First published", kind: "built-in" },
+    ],
+  };
+  const mapped = (source: string) =>
+    draftOf(
+      { id: "s1" },
+      {
+        structuredData: {
+          cases: {
+            type: "blogPosting",
+            details: {
+              blogPosting: { datePublished: source, author: "title" },
+            },
+          },
+        },
+      }
+    );
+
+  it("holds the date published mapped to the created date, as the page reads it", () => {
+    expect(missingDetails(mapped("createdAt"), cases, "blogPosting")).toEqual(
+      []
+    );
+  });
+
+  it("still names the date missing where the mapped field does not exist", () => {
+    expect(missingDetails(mapped("publishedOn"), cases, "blogPosting")).toEqual(
+      ["datePublished"]
+    );
+  });
+
+  it("holds a field of the plugin's own SEO group, which the page reads too", () => {
+    const image = draftOf(
+      { id: "s1" },
+      {
+        structuredData: {
+          cases: {
+            type: "blogPosting",
+            details: {
+              blogPosting: {
+                datePublished: "createdAt",
+                author: "title",
+                image: "seo.ogImage",
+              },
+            },
+          },
+        },
+      }
+    );
+    expect(missingDetails(image, cases, "blogPosting")).toEqual([]);
+  });
+
+  it("offers the created and first published dates for the date published, never the last save", () => {
+    const names = (detail: Parameters<typeof offeredFields>[1]) =>
+      offeredFields(cases, detail).map(field => field.name);
+    expect(names("datePublished")).toEqual([
+      "title",
+      "createdAt",
+      "firstPublishedAt",
+    ]);
+    // Only a date can be one; the last save never says when a page changed.
+    expect(names("author")).toEqual(["title"]);
+    expect(names("dateModified")).toEqual(["title"]);
+  });
+
+  it("finds no field by name for the date modified in the last save, which the page passes over", () => {
+    expect(foundField(cases, "dateModified")).toBeUndefined();
   });
 });

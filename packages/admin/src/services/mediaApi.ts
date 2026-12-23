@@ -28,7 +28,13 @@
  * @see nextly/api/media-handlers - Backend API handlers
  */
 
-import { parseApiError } from "../lib/api/parseApiError";
+import { tooLargeText } from "../components/features/media-library/MediaUploadDropzone/upload-limits";
+import {
+  apiErrorMessage,
+  isApiError,
+  parseApiError,
+  type ApiError,
+} from "../lib/api/parseApiError";
 import {
   authFetch,
   readAuthErrorCodeFromText,
@@ -96,17 +102,68 @@ async function mediaFetchVoid(
 // ============================================================
 
 /**
- * Upload a single media file with progress tracking
+ * A refused file's error, saying why in its `message`.
  *
- * Uses XMLHttpRequest instead of fetch to support upload progress events.
- * FormData is automatically handled by the browser with proper Content-Type header.
+ * The server refuses a file with its validation shape: the top-level message
+ * is "Validation failed." and the reason is the file's issue in `data.errors`
+ * ("This file type is not allowed.", "This SVG file could not be processed.").
+ * Every place that shows an upload's failure reads `message`: the upload tray,
+ * the media picker, the page builder's image controls, and any plugin using the
+ * shared upload hook. So the reason is put there once, where the error is made,
+ * rather than each of them learning where validation reasons live. The code,
+ * status and issues are kept as they came. Any other error is answered as is.
  *
- * @param file - File to upload
- * @param onProgress - Progress callback (0-100)
- * @returns Promise resolving to uploaded Media object
- *
- * @throws Error if upload fails or file is invalid
+ * A file too large to take says so in the dropzone's own words, whoever
+ * refused it: the host before the server ran (a 413 read as the server's
+ * `PAYLOAD_TOO_LARGE`), the server's own body limit, or a per-file cap
+ * (`SIZE_EXCEEDED`). It names `limit` (the largest file the server works out an
+ * upload can send) where that is the cap that refused it: not for an SVG the
+ * server found too large, which may be over its own, smaller SVG cap.
  */
+export function withFileReason(
+  error: unknown,
+  limit?: number,
+  file?: File
+): unknown {
+  if (!isApiError(error)) return error;
+  const refusal = tooLarge(error);
+  error.message =
+    refusal === undefined
+      ? apiErrorMessage(error, error.message)
+      : tooLargeText(
+          refusal === "file" && (file === undefined || isSvg(file))
+            ? undefined
+            : limit
+        );
+  return error;
+}
+
+/**
+ * Whether a refusal is one for a file too large, by the server's own codes: of
+ * the request's body, or of the file against a per-file cap.
+ */
+function tooLarge(error: ApiError): "body" | "file" | undefined {
+  if (error.code === "PAYLOAD_TOO_LARGE") return "body";
+  const issues = error.data?.errors;
+  return Array.isArray(issues) &&
+    issues.some(
+      issue =>
+        typeof issue === "object" &&
+        issue !== null &&
+        (issue as { code?: unknown }).code === "SIZE_EXCEEDED"
+    )
+    ? "file"
+    : undefined;
+}
+
+/** Whether a file is an SVG, by its type or, where the browser gives none, its name. */
+function isSvg(file: File): boolean {
+  return (
+    file.type === "image/svg+xml" ||
+    (file.type === "" && /\.svgz?$/i.test(file.name))
+  );
+}
+
 interface XhrUploadResult {
   status: number;
   responseText: string;
@@ -145,10 +202,26 @@ function uploadMediaOnce(
   });
 }
 
+/**
+ * Upload a single media file with progress tracking
+ *
+ * Uses XMLHttpRequest instead of fetch to support upload progress events.
+ * FormData is automatically handled by the browser with proper Content-Type header.
+ *
+ * @param file - File to upload
+ * @param onProgress - Progress callback (0-100)
+ * @param limit - The largest file the server says an upload can send, for a
+ *   too-large refusal to name
+ * @returns Promise resolving to uploaded Media object
+ *
+ * @throws Error if upload fails or file is invalid; a refused file's error
+ *   says the server's reason in its message (`withFileReason`)
+ */
 export async function uploadMedia(
   file: File,
   onProgress?: (progress: number) => void,
-  folderId?: string | null
+  folderId?: string | null,
+  limit?: number
 ): Promise<Media> {
   const formData = new FormData();
   formData.append("file", file);
@@ -203,19 +276,15 @@ export async function uploadMedia(
   } catch {
     // ignore parse failure — fall through to the generic message
   }
-  throw parseApiError(parsed, result.status);
+  throw withFileReason(parseApiError(parsed, result.status), limit, file);
 }
 
 // ============================================================
 // Media CRUD
 // ============================================================
 
-/**
- * Fetch paginated list of media items
- */
-export async function fetchMedia(
-  params: MediaParams = {}
-): Promise<MediaListResponse> {
+/** The address a list read of `params` asks. */
+function mediaListAddress(params: MediaParams): string {
   const queryParams = new URLSearchParams();
 
   if (params.page) queryParams.set("page", String(params.page));
@@ -228,10 +297,54 @@ export async function fetchMedia(
     queryParams.set("folderId", params.folderId);
   }
   if (params.view) queryParams.set("view", params.view);
+  return `${MEDIA_BASE}?${queryParams.toString()}`;
+}
 
+/**
+ * Fetch paginated list of media items
+ */
+export async function fetchMedia(
+  params: MediaParams = {}
+): Promise<MediaListResponse> {
+  return readMediaList(mediaListAddress(params), params, mediaFetchJson);
+}
+
+/**
+ * The same list read, sent once as is, never through `authFetch`: for a read
+ * started before the admin knows whether the browser is signed in (a route's
+ * first read, as the route is preloaded). A refusal, a 401 included, is the
+ * caller's failure, with no token refresh and no move to the sign-in page,
+ * which would otherwise happen ahead of the route's guard, which may draw the
+ * sign-in form in place and keep the address.
+ */
+export async function fetchMediaOnce(
+  params: MediaParams = {}
+): Promise<MediaListResponse> {
+  return readMediaList(mediaListAddress(params), params, fetchJsonOnce);
+}
+
+/**
+ * A JSON read sent once, as is: any refusal, a 401 included, is the caller's
+ * failure, with no token refresh and no move to the sign-in page.
+ */
+async function fetchJsonOnce<T>(url: string): Promise<T> {
+  const response = await fetch(url);
+  if (!response.ok) {
+    const json = await response.json().catch(() => null);
+    throw parseApiError(json, response.status);
+  }
+  return (await response.json()) as T;
+}
+
+/** Read the list at `address` (`params`'s), through `fetchJson`. */
+async function readMediaList(
+  address: string,
+  params: MediaParams,
+  fetchJson: <T>(url: string) => Promise<T>
+): Promise<MediaListResponse> {
   // Canonical respondList wire shape (spec §5.1):
   // { items, meta: { total, page, limit, totalPages, hasNext, hasPrev } }.
-  const result = await mediaFetchJson<{
+  const result = await fetchJson<{
     items?: Media[];
     meta?: {
       total: number;
@@ -241,7 +354,7 @@ export async function fetchMedia(
       hasNext: boolean;
       hasPrev: boolean;
     };
-  }>(`${MEDIA_BASE}?${queryParams.toString()}`);
+  }>(address);
 
   return {
     data: result.items || [],

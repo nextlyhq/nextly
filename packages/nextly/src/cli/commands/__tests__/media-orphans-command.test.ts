@@ -41,15 +41,10 @@ vi.mock("../../utils/config-loader", () => ({
   },
 }));
 
-vi.mock("../../utils/adapter", () => ({
-  validateDatabaseEnv: () => ({
-    valid: true,
-    errors: [],
-    dialect: "sqlite",
-    databaseUrl: "file:unused.db",
-  }),
-  createCliAdapter: async () => {
-    seen.calls.push("connect");
+vi.mock("../../utils/adapter", () => {
+  /** A connection, recorded as `how` it was opened. */
+  const opened = async (how: string) => {
+    seen.calls.push(how);
     return {
       getCapabilities: () => ({ dialect: "sqlite" }),
       // The media table these tests read holds no rows, so the retired sizes
@@ -70,8 +65,20 @@ vi.mock("../../utils/adapter", () => ({
       },
       disconnect: async () => {},
     };
-  },
-}));
+  };
+  return {
+    validateDatabaseEnv: () => ({
+      valid: true,
+      errors: [],
+      dialect: "sqlite",
+      databaseUrl: "file:unused.db",
+    }),
+    createCliAdapter: () => opened("connect"),
+    // As the real one does: a dry run opens read-only, a real run connects.
+    openCommandAdapter: (options: { dryRun?: boolean }) =>
+      opened(options.dryRun === true ? "open read-only" : "connect"),
+  };
+});
 
 // The rebuild itself is tested in media-usage-record.integration.test.ts;
 // here it only has to say it ran, on the connection the command opened.
@@ -294,7 +301,10 @@ describe("nextly media orphans, as the CLI runs it", () => {
     ]);
 
     expect(seen.loadedIn).toEqual([dir]);
-    expect(seen.loadConfig).toEqual([{ configPath: undefined, cwd: dir }]);
+    // `orphans` reads the media, not the app's entities: with no configuration file it goes on.
+    expect(seen.loadConfig).toEqual([
+      { configPath: undefined, cwd: dir, missing: "defaults" },
+    ]);
   });
 
   // The CLI reads its environment files from the directory it was run in,
@@ -585,7 +595,10 @@ describe("nextly media orphans, as the CLI runs it", () => {
     );
     // The loader discovers the config from the project; a path is passed
     // only when one was given.
-    expect(seen.loadConfig).toEqual([{ configPath: undefined, cwd: dir }]);
+    // `orphans` reads the media, not the app's entities: with no configuration file it goes on.
+    expect(seen.loadConfig).toEqual([
+      { configPath: undefined, cwd: dir, missing: "defaults" },
+    ]);
   });
 
   it("passes the config path when one is given", async () => {
@@ -601,7 +614,7 @@ describe("nextly media orphans, as the CLI runs it", () => {
     ]);
 
     expect(seen.loadConfig).toEqual([
-      { configPath: "src/nextly.config.ts", cwd: dir },
+      { configPath: "src/nextly.config.ts", cwd: dir, missing: "defaults" },
     ]);
   });
 });
@@ -700,5 +713,25 @@ describe("nextly media reindex-usage, as the CLI runs it", () => {
 
     expect(exits).toEqual([1]);
     expect(seen.calls).toEqual([]);
+  });
+});
+
+describe("nextly media make-thumbnails --dry-run, as the CLI runs it", () => {
+  it("opens the database read-only, and counts without writing", async () => {
+    process.chdir(dir);
+    await createProgram().parseAsync([
+      "node",
+      "nextly",
+      "--cwd",
+      dir,
+      "media",
+      "make-thumbnails",
+      "--dry-run",
+    ]);
+
+    expect(exits).toEqual([0]);
+    expect(seen.calls).toContain("open read-only");
+    expect(seen.calls).not.toContain("connect");
+    expect(seen.calls).toContain("select media");
   });
 });

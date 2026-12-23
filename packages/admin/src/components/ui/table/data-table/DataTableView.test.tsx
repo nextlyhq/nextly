@@ -181,7 +181,7 @@ describe("DataTableView", () => {
       />
     );
     // One trigger per row per view; open the first within the table.
-    const triggers = table().getAllByRole("button", { name: "Row actions" });
+    const triggers = table().getAllByRole("button", { name: /^Actions for / });
     await user.click(triggers[0]);
     await user.click(await screen.findByText("Edit"));
     expect(onEdit).toHaveBeenCalledWith("1");
@@ -264,7 +264,7 @@ describe("DataTableView", () => {
     expect(table().getAllByText("PLUGIN_CELL").length).toBe(rows.length);
     // Plugin row action appears in the (otherwise absent) actions menu.
     await user.click(
-      table().getAllByRole("button", { name: "Row actions" })[0]
+      table().getAllByRole("button", { name: /^Actions for / })[0]
     );
     await user.click(await screen.findByText("Plugin Action"));
     expect(onSelect).toHaveBeenCalled();

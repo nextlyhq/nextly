@@ -1229,7 +1229,37 @@ describe("@nextly/adapter-mysql", () => {
       });
     });
 
-    it("should not have savepoint methods", async () => {
+    it("sets, rolls back to and releases a savepoint on the transaction's connection", async () => {
+      const adapter = createMySqlAdapter({
+        url: "mysql://localhost:3306/test",
+      });
+      await adapter.connect();
+
+      await adapter.transaction(async tx => {
+        await tx.savepoint!("nextly_item`1");
+        await tx.rollbackToSavepoint!("nextly_item`1");
+        await tx.releaseSavepoint!("nextly_item`1");
+      });
+
+      expect(mockConnection.query).toHaveBeenCalledWith(
+        "SAVEPOINT `nextly_item``1`"
+      );
+      expect(mockConnection.query).toHaveBeenCalledWith(
+        "ROLLBACK TO SAVEPOINT `nextly_item``1`"
+      );
+      expect(mockConnection.query).toHaveBeenCalledWith(
+        "RELEASE SAVEPOINT `nextly_item``1`"
+      );
+    });
+
+    it("offers no savepoint methods on a TiDB transaction, which may refuse them", async () => {
+      mockConnection.query.mockImplementation((sql: string) =>
+        Promise.resolve(
+          sql.toLowerCase().includes("version()")
+            ? [[{ version: "8.0.11-TiDB-v8.5.1" }], []]
+            : [[], []]
+        )
+      );
       const adapter = createMySqlAdapter({
         url: "mysql://localhost:3306/test",
       });
@@ -1271,6 +1301,21 @@ describe("@nextly/adapter-mysql", () => {
       expect(capabilities.sharedRowLock).toBeUndefined();
     });
 
+    // `supportsSavepoints` means a nested transaction is isolated by a
+    // savepoint, which MySQL's flat join is not, whatever savepoints the
+    // transaction context itself takes.
+    it("reports no savepoints for nested transactions once connected, though its context takes them", async () => {
+      const adapter = createMySqlAdapter({
+        url: "mysql://localhost:3306/test",
+      });
+      await adapter.connect();
+
+      expect(adapter.getCapabilities().supportsSavepoints).toBe(false);
+      await adapter.transaction(async tx => {
+        expect(typeof tx.savepoint).toBe("function");
+      });
+    });
+
     it.each([
       ["8.0.33", true],
       ["8.0.32-PlanetScale-Vitess-v18.0.0", true],
@@ -1295,6 +1340,52 @@ describe("@nextly/adapter-mysql", () => {
         expect(adapter.getCapabilities().sharedRowLock).toBe(accepted);
       }
     );
+
+    // The collation is the one the server answered for, asked at connect:
+    // unknown before it, and never a reason the connect fails.
+    it("reports the collation the server compares text exactly by once connected", async () => {
+      mockConnection.query.mockImplementation((sql: string) => {
+        if (sql.toLowerCase().includes("version()")) {
+          return Promise.resolve([[{ version: "8.0.33" }], []]);
+        }
+        if (sql.includes("COLLATE utf8mb4_0900_bin")) {
+          return Promise.resolve([
+            [{ name: "utf8mb4_0900_bin", padded: 0 }],
+            [],
+          ]);
+        }
+        return Promise.resolve([[], []]);
+      });
+      const adapter = createMySqlAdapter({
+        url: "mysql://localhost:3306/test",
+      });
+      expect(adapter.getCapabilities().exactCollation).toBeUndefined();
+
+      await adapter.connect();
+
+      expect(adapter.getCapabilities().exactCollation).toEqual({
+        name: "utf8mb4_0900_bin",
+        padsTrailingSpaces: false,
+      });
+    });
+
+    it("connects though the server refuses every collation it is asked", async () => {
+      mockConnection.query.mockImplementation((sql: string) =>
+        sql.toLowerCase().includes("version()")
+          ? Promise.resolve([[{ version: "8.0.33" }], []])
+          : sql.includes("COLLATE")
+            ? Promise.reject(new Error("Unknown collation"))
+            : Promise.resolve([[], []])
+      );
+      const adapter = createMySqlAdapter({
+        url: "mysql://localhost:3306/test",
+      });
+
+      await adapter.connect();
+
+      expect(adapter.isConnected()).toBe(true);
+      expect(adapter.getCapabilities().exactCollation).toBeUndefined();
+    });
   });
 
   // ============================================================

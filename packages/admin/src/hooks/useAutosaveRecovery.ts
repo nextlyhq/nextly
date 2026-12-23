@@ -11,12 +11,18 @@
  */
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { FieldConfig } from "nextly/config";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 
+import { unansweredFieldsOf } from "@admin/components/features/entries/unanswered-fields";
 import { useCurrentUserId } from "@admin/hooks/useCurrentUserId";
-import { emptyThePoint } from "@admin/hooks/useDocumentAutosave";
+import {
+  documentRecordingKey,
+  emptyThePoint,
+} from "@admin/hooks/useDocumentAutosave";
 import { useLocalization } from "@admin/hooks/useLocalization";
+import { holdRecordingsUntilAnswered } from "@admin/hooks/useSnapshotAutosave";
 import { canonicalJson } from "@admin/lib/canonical-json";
 import {
   forgetTabPreference,
@@ -28,6 +34,7 @@ import {
   versionOf,
   type StaleVersion,
 } from "@admin/lib/document-version";
+import { takenInto } from "@admin/lib/form/emptied-fields";
 import {
   versionApi,
   type AutosaveDetail,
@@ -152,11 +159,18 @@ function holdsStored(
   point: AutosaveDetail,
   stored: unknown,
   locale: string | null,
-  defaultLocale: string | null
+  defaultLocale: string | null,
+  whole: WholeValues
 ): boolean {
   if (!recordedIn(point, locale, defaultLocale)) return false;
-  return canonicalJson(pointValues(point.snapshot)) === canonicalJson(stored);
+  // A recording leaves out the fields the document's answer didn't name and
+  // nobody changed: those alone are no difference.
+  const values = whole(pointValues(point.snapshot) as Record<string, unknown>);
+  return canonicalJson(values) === canonicalJson(stored);
 }
+
+/** A point's values with the unanswered fields it leaves out (`UnansweredFields.whole`). */
+type WholeValues = ReturnType<typeof unansweredFieldsOf>["whole"];
 
 /**
  * A point's values: its snapshot without the version its edits began from,
@@ -182,6 +196,48 @@ function holdsNoValues(point: AutosaveDetail): boolean {
     values !== null &&
     Object.keys(values).length === 0
   );
+}
+
+/**
+ * Whether a stored point holds work from an earlier visit that a recording
+ * would destroy: values, other than what the document already stores. A point
+ * in another language counts, since the author has one point per document
+ * whatever the language, and a recording in this one replaces it.
+ */
+function holdsEarlierWork(
+  point: AutosaveDetail | null | undefined,
+  stored: Parameters<typeof holdsStored>[1],
+  locale: string | null,
+  defaultLocale: string | null,
+  whole: WholeValues
+): boolean {
+  if (!point || holdsNoValues(point)) return false;
+  return !holdsStored(point, stored, locale, defaultLocale, whole);
+}
+
+/**
+ * Hold this tab's recordings of the document while an earlier visit's point
+ * waits for its author's answer: see `holdRecordingsUntilAnswered`.
+ *
+ * Held from the moment the editor opens, before the read answers: an edit
+ * made in that moment would otherwise be recorded over the point it brings.
+ * Not where the read failed, which would hold every recording for good.
+ */
+function useHoldWhileUnanswered(
+  scope: VersionScope | null,
+  read: { answered: boolean; isError: boolean; isPending: boolean },
+  earlierWork: () => boolean
+): void {
+  const held =
+    scope !== null &&
+    !read.answered &&
+    !read.isError &&
+    (read.isPending || earlierWork());
+  const document = documentRecordingKey(scope);
+  useEffect(() => {
+    if (document === null || !held) return;
+    return holdRecordingsUntilAnswered(document);
+  }, [document, held]);
 }
 
 /**
@@ -250,6 +306,8 @@ function rememberPutOff(documentKey: string, at: string): void {
   rememberTabPreference(putOffKey(documentKey), at);
 }
 
+const NO_FIELDS: readonly FieldConfig[] = [];
+
 export interface UseAutosaveRecoveryOptions {
   /** The document to read a recovery point for, or `null` when there is none. */
   scope: VersionScope | null;
@@ -266,6 +324,11 @@ export interface UseAutosaveRecoveryOptions {
    * recovery point recorded in another language is never judged equal to it.
    */
   locale?: string | null;
+  /**
+   * The document's declared fields, by which an offer says how many of them
+   * it would empty.
+   */
+  fields?: readonly FieldConfig[];
   /**
    * How many saves this editor has made. A save deletes the author's recovery
    * point on the server, so after one, an offer still on screen is for work the
@@ -303,10 +366,17 @@ export interface AutosaveRecoveryOffer {
   changedSince?: StaleVersion;
   /** The point was saved without its starting version. */
   startingVersionUnknown: boolean;
+  /**
+   * How many fields that hold something now the point holds empty; absent
+   * where there are none. With any, only the author's own Restore takes the
+   * point in: Save leaves it on offer, since a cleared field and a text an
+   * editor lost look the same here.
+   */
+  emptiedFields?: number;
 }
 
 /** What came of a checked restore; see `restoreChecked`. */
-export type RestoreOutcome = "restored" | "changed" | "unchecked";
+export type RestoreOutcome = "restored" | "changed" | "gone" | "unchecked";
 
 export interface UseAutosaveRecoveryResult {
   /** The offer to present, or `null` when there is nothing worth offering. */
@@ -331,7 +401,9 @@ export interface UseAutosaveRecoveryResult {
    * window opened on its own (a tab duplicated from this one, or opened from
    * it, shares its session storage and keeps it put off), so an author never
    * discovers work gone because they closed an offer. What it ends is the same
-   * offer returning on every load of the editor.
+   * offer returning on every load of the editor. Nor do this editor's
+   * recordings replace the point afterwards: they wait until it is restored,
+   * discarded or saved over (see `holdRecordingsUntilAnswered`).
    */
   dismiss: () => void;
   /**
@@ -360,8 +432,10 @@ export interface UseAutosaveRecoveryResult {
    * `restore`, answering what came of it, for a caller that acts once the
    * restore is settled (a Save that keeps the offered changes): `restored`
    * when the point was written (by `apply` where given), `changed` when it was
-   * not because the point is no longer what was offered (written since, or
-   * gone; the offer is drawn again from the answer, as `restore` does), and
+   * not because the point is no longer what was offered (written since; the
+   * offer is drawn again from the answer, as `restore` does, and still
+   * stands), `gone` when the answer offers nothing any more (saved, emptied
+   * or deleted since), and
    * `unchecked` when it could not be asked about again or the editor moved to
    * another language meanwhile (nothing written, the offer kept). `restore` is this with the answer
    * ignored, so the two cannot come to differ.
@@ -444,6 +518,7 @@ function useRestoreOffer({
   locale,
   defaultLocale,
   onRestored,
+  offers,
 }: {
   offer: AutosaveRecoveryOffer | null;
   /** The stored point the offer was drawn from. */
@@ -456,6 +531,8 @@ function useRestoreOffer({
   locale: string | null;
   defaultLocale: string | null;
   onRestored?: (startedFrom: string | undefined) => void;
+  /** Whether a point read again makes an offer: see `offerOf`. */
+  offers: (point: AutosaveDetail | null) => boolean;
 }): Pick<UseAutosaveRecoveryResult, "restore" | "restoreChecked" | "take"> {
   const queryClient = useQueryClient();
   // The language the editor shows when the re-read below answers, which may
@@ -478,7 +555,8 @@ function useRestoreOffer({
      */
     // Without the version it began from, which is not a value of the form:
     // the editor judges the next save by it instead.
-    form.reset(pointValues(offer.snapshot) as Record<string, unknown>, {
+    const values = pointValues(offer.snapshot) as Record<string, unknown>;
+    form.reset(unansweredFieldsOf(form).whole(values), {
       keepDefaultValues: true,
     });
     onRestored?.(offer.startedFrom);
@@ -493,7 +571,7 @@ function useRestoreOffer({
   const restoreChecked = useCallback(
     async (apply?: () => void): Promise<RestoreOutcome> => {
       // Nothing on offer: the offer no longer stands, so nothing is written.
-      if (!offer || !point) return "changed";
+      if (!offer || !point) return "gone";
       const answer = await askedAgain(offer, point, scope);
       // Switched language meanwhile: the point is another language's work
       // now, and written it would fill this language's fields with it. The
@@ -507,9 +585,12 @@ function useRestoreOffer({
         return "restored";
       }
       redraw(answer.fresh);
-      return answer.unchecked === true ? "unchecked" : "changed";
+      if (answer.unchecked === true) return "unchecked";
+      // Drawn again, the offer still stands (newer work, or the same work
+      // from an older version), or there is nothing left to offer.
+      return offers(answer.fresh) ? "changed" : "gone";
     },
-    [offer, point, scope, take, redraw, defaultLocale]
+    [offer, point, scope, take, redraw, defaultLocale, offers]
   );
   // The same restore with its answer ignored, for a control that only asks.
   const restore = useCallback(
@@ -531,7 +612,9 @@ function offerOf(
   isPutOff: (identity: string) => boolean,
   stored: Parameters<typeof holdsStored>[1],
   locale: string | null,
-  defaultLocale: string | null
+  defaultLocale: string | null,
+  fields: readonly FieldConfig[],
+  whole: WholeValues
 ): AutosaveRecoveryOffer | null {
   if (dismissed || !data) return null;
   // Discarded, or edits undone back to the stored document: nothing to offer.
@@ -545,11 +628,13 @@ function offerOf(
   // A recovery point holding what the document already stores is no unsaved
   // work: an author who undid back to the saved document left one behind,
   // and offering it back on every load restores nothing.
-  if (holdsStored(data, stored, locale, defaultLocale)) return null;
+  if (holdsStored(data, stored, locale, defaultLocale, whole)) return null;
   const startedFrom = versionOf(data.snapshot);
+  // Restored as counted: what the point leaves out of a group or a row stays.
+  const taken = takenInto(stored, data.snapshot, fields);
   return {
     savedAt,
-    snapshot: data.snapshot,
+    snapshot: taken.values,
     // Written since the point began, by anyone, the author included, or by
     // a write the server cannot name: offered, and said to be from an older
     // version. Not withheld when the later writes were all the author's
@@ -560,6 +645,7 @@ function offerOf(
     ...(startedFrom === undefined ? {} : { startedFrom }),
     ...(data.changedSince ? { changedSince: data.changedSince } : {}),
     startingVersionUnknown: data.startingVersionUnknown === true,
+    ...(taken.emptied === 0 ? {} : { emptiedFields: taken.emptied }),
   };
 }
 
@@ -604,12 +690,87 @@ export function useStartRecoveryPointRead(scope: VersionScope | null): void {
   );
   // In render, as `usePrefetchQuery` starts its read; an answer kept, or a
   // read on its way, is left alone, as the offer keeps its answer for good.
-  if (queryClient.getQueryState(queryKey) !== undefined) return;
+  // Not one an editor that closed marked old (see `useForgetAnswerOnClose`):
+  // the next editor asks again, so it is read again here too. A read that
+  // failed is marked old as well, but is left alone, as before: asked again
+  // on every render of the page, an answer could arrive mid-edit.
+  const state = queryClient.getQueryState(queryKey);
+  if (
+    state !== undefined &&
+    !(state.isInvalidated && state.status === "success")
+  ) {
+    return;
+  }
   void queryClient.prefetchQuery({
     queryKey,
     queryFn: () => versionApi.getAutosave(scope),
     staleTime: Infinity,
   });
+}
+
+/**
+ * Marks the editor's answer old when it closes, or moves to another document,
+ * so the next editor to open on that document asks the server again. Not
+ * while another editor of the same document still reads it (an entry's
+ * quick edit of itself, say): that editor keeps the answer it opened with.
+ *
+ * The answer is read once per open and kept with no expiry, which is right
+ * while the editor stays open (see the read in `useAutosaveRecovery`); but the
+ * admin's query cache outlives the editor. An editor opened again a few
+ * minutes later (a remount, or leaving the page and coming back) would offer
+ * the point as it was then: a save since emptied it, or this author recorded
+ * newer work into it. Offering that old copy shows minutes-old work as the
+ * last visit's, and a Save that keeps it finds the point changed and stores
+ * nothing; and an old "nothing" lets the next recordings replace newer work
+ * without asking.
+ *
+ * Marked rather than removed: an editor of the same document opening in the
+ * same commit has already found this answer in the cache, and a removed one
+ * would leave it reading a copy the cache no longer holds.
+ */
+function useForgetAnswerOnClose(queryKey: readonly unknown[]): void {
+  const queryClient = useQueryClient();
+  useEffect(
+    () => () => {
+      // Run after this editor's own read has let go of the answer: this
+      // hook is called after the read, and an unmount's cleanups run in that
+      // order. An editor opening in the same commit has not taken it yet.
+      const query = queryClient.getQueryCache().find({ queryKey, exact: true });
+      if (query === undefined || query.getObserversCount() > 0) return;
+      void queryClient.invalidateQueries({
+        queryKey,
+        exact: true,
+        refetchType: "none",
+      });
+    },
+    [queryClient, queryKey]
+  );
+}
+
+/**
+ * The read as this open of the editor may act on it: an answer marked old by
+ * an editor that closed is no answer while the new read is on its way, so
+ * nothing is offered from it and recordings wait (as for the first read); and
+ * none at all where that read failed, since offering it would be guessing.
+ */
+function currentAnswer(read: {
+  data: AutosaveDetail | null | undefined;
+  isPending: boolean;
+  isError: boolean;
+  isFetching: boolean;
+  isStale: boolean;
+}): {
+  data: AutosaveDetail | null | undefined;
+  isPending: boolean;
+  isError: boolean;
+} {
+  // With no expiry, an answer is stale only once marked old (or never read).
+  if (!read.isStale) return read;
+  return {
+    data: undefined,
+    isPending: read.isPending || read.isFetching,
+    isError: read.isError,
+  };
 }
 
 /**
@@ -620,6 +781,7 @@ export function useAutosaveRecovery({
   scope,
   form,
   locale = null,
+  fields = NO_FIELDS,
   savedCount = 0,
   onRestored,
 }: UseAutosaveRecoveryOptions): UseAutosaveRecoveryResult {
@@ -631,6 +793,10 @@ export function useAutosaveRecovery({
   // language name one language.
   const { defaultLocale } = useLocalization();
   const [dismissed, setDismissed] = useState(false);
+  // Whether the author has answered the point the editor opened with: taken
+  // it, discarded it, or saved over it. "Not now" is no answer: the point is
+  // kept, so this editor's recordings must not replace it.
+  const [answered, setAnswered] = useState(false);
   // Withdrawn once a save lands: see `savedCount`. Both answers belong to the
   // document they were given for: an editor that moves to another document
   // offers that one's recovery point, whatever was dismissed or saved before.
@@ -641,12 +807,15 @@ export function useAutosaveRecovery({
     setDocumentSeen(documentKey);
     setSavesSeen(savedCount);
     setDismissed(false);
+    setAnswered(false);
   } else if (savesSeen !== savedCount) {
     setSavesSeen(savedCount);
     setDismissed(true);
+    // A save deletes the point on the server: nothing is left to keep.
+    setAnswered(true);
   }
 
-  const { data, isPending, isError } = useQuery({
+  const read = useQuery({
     queryKey,
     queryFn: () => (scope ? versionApi.getAutosave(scope) : null),
     enabled: scope !== null,
@@ -656,6 +825,9 @@ export function useAutosaveRecovery({
     refetchOnWindowFocus: false,
     staleTime: Infinity,
   });
+  useForgetAnswerOnClose(queryKey);
+  // An answer marked old is not this open's: see `currentAnswer`.
+  const { data, isPending, isError } = currentAnswer(read);
 
   const { putOff, isPutOff } = usePutOff(author, documentKey);
   const dismiss = useCallback(() => {
@@ -665,6 +837,7 @@ export function useAutosaveRecovery({
 
   const holdsEdits = useFormHoldsEdits(form);
   const discard = useCallback(() => {
+    setAnswered(true);
     // Put off at once, as Not now is, so the offer goes in this tab whatever
     // the write below answers.
     dismiss();
@@ -684,6 +857,7 @@ export function useAutosaveRecovery({
 
   // The document as stored, which the form was loaded with.
   const stored = form.formState.defaultValues;
+  const { whole } = unansweredFieldsOf(form);
 
   // A document with no address is answered without asking: there is nothing to
   // read, and that is a final answer rather than a pending one.
@@ -705,21 +879,52 @@ export function useAutosaveRecovery({
   // after a `return`.
   const offer = useMemo(
     () =>
-      offerOf(data, dismissed, isPutOff, stored, locale, defaultLocale ?? null),
-    [dismissed, data, stored, locale, defaultLocale, isPutOff]
+      offerOf(
+        data,
+        dismissed,
+        isPutOff,
+        stored,
+        locale,
+        defaultLocale ?? null,
+        fields,
+        whole
+      ),
+    [dismissed, data, stored, locale, defaultLocale, isPutOff, fields, whole]
   );
 
+  // Taken, not put off: the form holds the work now, so nothing is offered,
+  // and the editor's recordings keep it from here.
+  const taken = useCallback((taking: boolean) => {
+    setDismissed(taking);
+    if (taking) setAnswered(true);
+  }, []);
+  // Whether a point read again still makes an offer, by the rule the offer
+  // above is drawn by.
+  const offers = useCallback(
+    (point: AutosaveDetail | null) =>
+      offerOf(
+        point,
+        false,
+        isPutOff,
+        stored,
+        locale,
+        defaultLocale ?? null,
+        fields,
+        whole
+      ) !== null,
+    [isPutOff, stored, locale, defaultLocale, fields, whole]
+  );
   const { restore, restoreChecked, take } = useRestoreOffer({
     offer,
     point: data,
     scope,
     form,
     queryKey,
-    // Taken, not put off: the form holds the work now, so nothing is offered.
-    setDismissed,
+    setDismissed: taken,
     locale,
     defaultLocale: defaultLocale ?? null,
     onRestored,
+    offers,
   });
 
   // Read again, offered again: once edits were just kept as a point, the
@@ -727,8 +932,15 @@ export function useAutosaveRecovery({
   const queryClient = useQueryClient();
   const recheck = useCallback(() => {
     setDismissed(false);
+    // The point read again is this editor's own edits, just kept: its
+    // recordings go on keeping them.
+    setAnswered(true);
     void queryClient.invalidateQueries({ queryKey });
   }, [queryClient, queryKey]);
+
+  useHoldWhileUnanswered(scope, { answered, isError, isPending }, () =>
+    holdsEarlierWork(data, stored, locale, defaultLocale ?? null, whole)
+  );
 
   return {
     offer,

@@ -240,9 +240,9 @@ While `NODE_ENV` is `production` and nobody holds `Super Admin`, `/admin/setup` 
 - **Generated.** At the first production start with no administrator, Nextly generates a token and prints it once to the server's output, on a line that starts with `[nextly] SETUP TOKEN`, beside the setup address: `https://<VERCEL_PROJECT_PRODUCTION_URL>/admin/setup` on Vercel, otherwise `/admin/setup` on the site. Search the deployment's logs for that prefix. A generated token is valid for 24 hours and for one setup; a start after it expires prints a new one. Only a digest of it is stored.
 - **Set by you.** `NEXTLY_SETUP_TOKEN` in the environment is the token, and nothing is generated. It must be at least 43 characters long with at least 16 distinct characters; a weaker value keeps setup closed, and the server's start-up output says so on a `[nextly] SETUP TOKEN` line. Setting it discards any generated token for good.
 
-`nextly setup-token --generate` prints a value suitable for `NEXTLY_SETUP_TOKEN` and changes nothing.
+`nextly setup token --generate --reveal` prints a value suitable for `NEXTLY_SETUP_TOKEN` and changes nothing.
 
-Lost a generated token? Run `nextly setup-token` with the install's own environment, so it reaches the production database. It replaces the token and prints the new one, and the old one stops working. It refuses while `NEXTLY_SETUP_TOKEN` is set, since that variable is the token and is changed where it is set.
+Lost a generated token? Run `nextly setup token --reveal` with the install's own environment, so it reaches the production database. It replaces the token and prints the new one, and the old one stops working. Without `--reveal` it still replaces the token but prints none, in text or in its `--json` document, so terminal logs and coding agents' transcripts don't keep it; it says where the token was written and how to print one. `nextly setup-token`, the command's earlier name, keeps working for now and names the new one. It refuses while `NEXTLY_SETUP_TOKEN` is set, since that variable is the token and is changed where it is set.
 
 A valid token completes setup whatever the auth rate limit holds. A missing, wrong or expired one gets one answer, "A valid setup token is required. Find it in the server's output, or set NEXTLY_SETUP_TOKEN.", and counts against the [auth rate limit](#auth-rate-limit), which answers `429` once it is spent. One setup runs at a time: of simultaneous attempts, exactly one creates the administrator, and the others are told setup is complete and create no account. The token is spent when the administrator is created, so afterwards no token opens setup again. `nextly setup-token` refuses once an administrator exists; `nextly setup-token --generate` reads no database and always prints a value.
 
@@ -371,6 +371,14 @@ A key created by a Super Admin copies the whole permission catalogue rather than
 Keys can be time-bound (set an expiry date) and revoked at any time. The full key value is shown to the operator **once** at creation; the database only stores the SHA-256 hash.
 
 A key acts with its creator's authority, so it is refused while its creator is deactivated and works again once they are reactivated. The instance that deactivates the account refuses its keys at once, and every other instance within ten seconds, the same bound as the account's sessions. A key is a credential of its own: an administrator setting the creator's password ends their sessions but not their keys.
+
+### A key for an agent
+
+Mark a key made for an AI agent as an **Agent's key**, on the create or edit form (or `"forAgent": true` in the key routes' body). The keys list shows the mark, and the Activity log records when a key is marked or the mark is taken off.
+
+A marked key's calls count as an agent's. The Activity log records each as an agent acting for the key. While AI access is Off, or `NEXTLY_AI=off` or the config's `ai: "off"` holds it there, the key is refused on every call with `AGENT_KEY_AI_ACCESS_OFF`, naming the switch, and `nextly.access.checkApiKey` calls it not valid. An AI run the key started stops at its next step once AI access is turned Off. `checkApiKey` answers `forAgent` for a valid key. Above Off, through the command line's site door, it follows the AI access level as an agent does. It is still an API key: it never approves or requests changes in a workflow, publishes without review, makes preview links, accepts a suggested translation or marks history. A key left unmarked behaves as before, so a key an agent uses should be marked.
+
+The mark is a label, not a lock. Anyone who may create or update API keys (`create-api-keys`, `update-api-keys`) can set it or take it off, even while AI access is Off, and the Activity log records each change. Give those permissions only to people you trust to decide which keys are an agent's.
 
 ### How verification works
 
@@ -548,7 +556,7 @@ Built-in defaults you can rely on (not configurable yet):
 | ------------------------ | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `NEXTLY_SECRET`          | yes (prod)  | JWT signing secret. **Min 32 characters in production.**                                                                                                                               |
 | `NEXTLY_ALLOWED_ORIGINS` | self-hosted | Comma-separated additional CSRF origins; include the origin browsers use whenever it differs from the address the server listens on.                                                   |
-| `NEXT_PUBLIC_APP_URL`    | yes (prod)  | Public URL of the deployment, used in email links.                                                                                                                                     |
+| `NEXT_PUBLIC_APP_URL`    | no          | Public URL of the deployment, used in email links. Unset, a link uses the request's address when your site has said it is its own, else the send is refused with the value to set.     |
 | `NEXTLY_SETUP_TOKEN`     | no          | The production [setup token](#in-production-the-setup-token), at least 43 characters with at least 16 distinct ones. Unset, Nextly generates one and prints it to the server's output. |
 | `NEXTLY_ADMIN_PASSWORD`  | no          | The password `nextly users:create-admin` gives the [first administrator](#from-the-command-line), read instead of prompting. Set it only for that command.                             |
 

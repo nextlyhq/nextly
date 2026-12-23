@@ -34,6 +34,72 @@ const CASES = "seoc_cases";
 const NOTES = "seoc_notes";
 const TESTIMONIALS = "seoc_testimonials";
 
+/**
+ * The fields of the SEO group the plugin adds to a type, by their path and
+ * marked as its: a structured data detail may be read from one, so each is
+ * offered for mapping, after the type's own fields.
+ */
+const SEO_GROUP_FIELDS = [
+  { name: "seo.metaTitle", label: "SEO › Meta Title", kind: "seo" },
+  {
+    name: "seo.metaDescription",
+    label: "SEO › Meta Description",
+    kind: "seo",
+  },
+  { name: "seo.socialTitle", label: "SEO › Title when shared", kind: "seo" },
+  {
+    name: "seo.socialDescription",
+    label: "SEO › Description when shared",
+    kind: "seo",
+  },
+  { name: "seo.ogImage", label: "SEO › Social Share Image", kind: "seo" },
+  { name: "seo.canonical", label: "SEO › Canonical URL", kind: "seo" },
+  {
+    name: "seo.canonicalElsewhere",
+    label: "SEO › This page first appeared on another site",
+    kind: "seo",
+  },
+  { name: "seo.noindex", label: "SEO › Hide from search engines", kind: "seo" },
+  {
+    name: "seo.structuredDataType",
+    label: "SEO › Structured data type",
+    kind: "seo",
+  },
+  {
+    name: "seo.maxImagePreview",
+    label: "SEO › Image preview size",
+    kind: "seo",
+  },
+  {
+    name: "seo.maxSnippet",
+    label: "SEO › Text under the link, characters at most",
+    kind: "seo",
+  },
+  { name: "seo.nosnippet", label: "SEO › No text under the link", kind: "seo" },
+  {
+    name: "seo.noimageindex",
+    label: "SEO › Keep this page's images out of image search",
+    kind: "seo",
+  },
+  {
+    name: "seo.unavailableAfter",
+    label: "SEO › Drop from search after",
+    kind: "seo",
+  },
+  { name: "seo.noarchive", label: "SEO › noarchive", kind: "seo" },
+  { name: "seo.nocache", label: "SEO › nocache", kind: "seo" },
+];
+
+/**
+ * The dates every entry holds by itself, which a detail may be read from
+ * too, last. Neither type has the Draft/Published lifecycle, so the first
+ * publication is not among them.
+ */
+const ENTRY_DATES = [
+  { name: "createdAt", label: "Created", kind: "built-in" },
+  { name: "updatedAt", label: "Updated", kind: "built-in" },
+];
+
 let current: TestNextly | undefined;
 
 afterEach(async () => {
@@ -44,7 +110,10 @@ afterEach(async () => {
 describe.each(getConfiguredTestDialects())(
   "the content types the SEO settings list (%s)",
   (dialect: TestDialect) => {
-    async function boot(withNotes = false) {
+    async function boot(
+      withNotes = false,
+      titleFields?: Record<string, string>
+    ) {
       const notes = defineCollection({
         slug: NOTES,
         labels: { singular: "Note", plural: "Notes" },
@@ -82,6 +151,7 @@ describe.each(getConfiguredTestDialects())(
         plugins: [
           seoPlugin({
             collections: withNotes ? [NOTES] : [POSTS, CASES],
+            ...(titleFields === undefined ? {} : { titleFields }),
           }),
         ],
         // The boot's seeding, so the plugin's own `manage-seo` exists to grant.
@@ -185,10 +255,20 @@ describe.each(getConfiguredTestDialects())(
             { name: "category", token: "Category" },
             { name: "excerpt", token: "Excerpt" },
           ],
-          // Every field a structured data detail may be read from.
+          // Every field a structured data detail may be read from: the
+          // type's own, its SEO group's, and the entry's own dates.
           mappableFields: [
             { name: "title", label: "Title" },
             { name: "slug", label: "Slug" },
+            { name: "category", label: "Category" },
+            { name: "excerpt", label: "Excerpt" },
+            ...SEO_GROUP_FIELDS,
+            ...ENTRY_DATES,
+          ],
+          // The fields its plain-text copies write, in order: never its
+          // address or its SEO.
+          copyFields: [
+            { name: "title", label: "Title" },
             { name: "category", label: "Category" },
             { name: "excerpt", label: "Excerpt" },
           ],
@@ -216,6 +296,12 @@ describe.each(getConfiguredTestDialects())(
           mappableFields: [
             { name: "title", label: "Title" },
             { name: "slug", label: "Slug" },
+            { name: "name", label: "Name" },
+            ...SEO_GROUP_FIELDS,
+            ...ENTRY_DATES,
+          ],
+          copyFields: [
+            { name: "title", label: "Title" },
             { name: "name", label: "Name" },
           ],
           count: 0,
@@ -265,6 +351,26 @@ describe.each(getConfiguredTestDialects())(
       ]);
 
       expect((await listFor(t, nobody)).status).toBe(403);
+    });
+
+    it("previews a type's pattern with the title its pages are published with, from the field the site chooses", async () => {
+      const t = await boot(false, { [POSTS]: "category" });
+      const owner = await personWith(t, "owner", []);
+      await t.nextly.create({
+        collection: POSTS,
+        data: {
+          title: "Surfer SEO vs Rext AI",
+          slug: "surfer-seo-vs-rext-ai",
+          category: "Comparisons",
+        },
+      });
+
+      const { items } = await listFor(t, owner);
+
+      const posts = items?.find(item => item.key === POSTS) as
+        | SeoContentType
+        | undefined;
+      expect(posts?.example?.title).toBe("Comparisons");
     });
 
     it("shows a reader only a page their own read rules let them see", async () => {

@@ -49,23 +49,31 @@ const IMAGES = [
 ] as const;
 
 /** The slice of the Nextly client this seeder uses. */
+// Seeding is trusted server work, and asks for it on each call.
 export interface SpeedFixtureStore {
   find(args: {
     collection: string;
     where: { slug: { equals: string } };
     limit: number;
+    overrideAccess?: boolean;
   }): Promise<{ items: Array<{ id?: unknown; _rev?: unknown }> }>;
   create(args: {
     collection: string;
     data: Record<string, unknown>;
+    overrideAccess?: boolean;
   }): Promise<{ item: { id?: unknown } }>;
   update(args: {
     collection: string;
     id: string;
     data: Record<string, unknown>;
+    overrideAccess?: boolean;
   }): Promise<unknown>;
   media: {
-    find(args: { search: string; limit: number }): Promise<{
+    find(args: {
+      search: string;
+      limit: number;
+      overrideAccess?: boolean;
+    }): Promise<{
       items: Array<{
         id?: unknown;
         filename?: string;
@@ -75,6 +83,7 @@ export interface SpeedFixtureStore {
     upload(args: {
       file: { data: Buffer; name: string; mimetype: string; size: number };
       altText: string;
+      overrideAccess?: boolean;
     }): Promise<{ id: unknown }>;
   };
 }
@@ -84,7 +93,11 @@ async function picture(
   source: string,
   name: string
 ): Promise<string> {
-  const found = await nextly.media.find({ search: name, limit: 5 });
+  const found = await nextly.media.find({
+    overrideAccess: true,
+    search: name,
+    limit: 5,
+  });
   // Storage files the upload under a dated, unique key that ends in the name.
   const stored = found.items.find(
     item =>
@@ -95,6 +108,7 @@ async function picture(
   if (typeof stored?.id === "string") return stored.id;
   const data = await fs.readFile(path.join(MEDIA_DIR, source));
   const made = await nextly.media.upload({
+    overrideAccess: true,
     file: { data, name, mimetype: "image/webp", size: data.length },
     altText: "Speed fixture picture",
   });
@@ -113,6 +127,7 @@ async function put(
   data: Record<string, unknown>
 ): Promise<{ id: string; created: boolean }> {
   const found = await nextly.find({
+    overrideAccess: true,
     collection,
     where: { slug: { equals: slug } },
     limit: 1,
@@ -120,6 +135,7 @@ async function put(
   const row = found.items[0];
   if (typeof row?.id === "string") {
     await nextly.update({
+      overrideAccess: true,
       collection,
       id: row.id,
       data: { ...data, status: "published", _rev: row._rev },
@@ -127,6 +143,7 @@ async function put(
     return { id: row.id, created: false };
   }
   const made = await nextly.create({
+    overrideAccess: true,
     collection,
     data: { ...data, slug, status: "published" },
   });
@@ -168,20 +185,13 @@ export async function seedSpeedFixture(
     description: "A card with a picture, a title, a text and a link.",
     content: speedCardDocument(media),
   });
-  const layout = await put(nextly, "layouts", SPEED_FIXTURE_SLUGS.layout, {
-    title: "Speed fixture site",
-    description: "The header and footer the speed fixture pages are drawn in.",
-    areas: [
-      { area: "header", component: header.id },
-      { area: "footer", component: footer.id },
-    ],
-  });
   const ids = {} as Record<SpeedFixturePage, string>;
   for (const which of Object.keys(SPEED_FIXTURE_BLOCKS) as SpeedFixturePage[]) {
     const page = await put(nextly, "pages", SPEED_FIXTURE_SLUGS.pages[which], {
       title: PAGE_TITLES[which],
-      layout: layout.id,
-      noHeaderFooter: false,
+      // Drawn with the fixture's own header and footer, chosen per page.
+      header: header.id,
+      footer: footer.id,
       content: speedPageDocument(which, media, card.id),
     });
     ids[which] = page.id;

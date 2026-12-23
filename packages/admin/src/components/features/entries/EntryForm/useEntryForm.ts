@@ -11,7 +11,6 @@
  * @since 1.0.0
  */
 
-import { zodResolver } from "@hookform/resolvers/zod";
 import type { FieldConfig } from "nextly/config";
 import {
   type RefObject,
@@ -22,9 +21,12 @@ import {
   useState,
 } from "react";
 import { useForm, type UseFormReturn } from "react-hook-form";
-import { z } from "zod";
 
 import { copiedValuesFor } from "@admin/components/features/entries/copied-values";
+import {
+  unansweredFieldsOf,
+  useUnansweredFields,
+} from "@admin/components/features/entries/unanswered-fields";
 import type { EditorRestore } from "@admin/components/features/versions/editor-restore";
 import { useFormRestore } from "@admin/components/features/versions/useEditorRestoreSurface";
 import { useCreateEntry } from "@admin/hooks/queries/useCreateEntry";
@@ -41,7 +43,6 @@ import {
 } from "@admin/hooks/useDocumentAutosave";
 import { collectionSingularLabel } from "@admin/lib/collection-label";
 import { versionOf } from "@admin/lib/document-version";
-import { generateClientSchema } from "@admin/lib/field-validation";
 import { getDefaultValues } from "@admin/lib/form/default-values";
 import {
   holdsPlaceholders,
@@ -51,6 +52,17 @@ import { readsHeldDraft } from "@admin/lib/held-draft";
 import type { Entry, EntryValue } from "@admin/types/collection";
 import type { RemovedFromCodeMark } from "@admin/types/removed-from-code";
 
+import { useEntryFormRules } from "./entry-form-rules";
+import {
+  entryIdentity,
+  isVersionMade,
+  ownChangeEnds,
+  resetDecision,
+  type EntryIdentity,
+  type OwnWrites,
+  type ResetDecision,
+} from "./entry-reset";
+import { unsavedFields } from "./open-view-copy";
 import { submitDocument } from "./submit-document";
 import {
   deleteFailed,
@@ -63,6 +75,7 @@ import type { DocumentActionOutcome } from "./useDocumentActionBindings";
 import { useRefusedForm } from "./useRefusedForm";
 import {
   useVersionConflict,
+  type ConflictSettled,
   type VersionConflict,
   type VersionConflictState,
 } from "./useVersionConflict";
@@ -108,6 +121,12 @@ export interface EntryFormCollection extends RemovedFromCodeMark {
     plural?: string;
   };
   /**
+   * Which letters the collection's new addresses keep (`db.slugLetters`):
+   * every script's, or `a` to `z` for a collection set to Latin-only
+   * addresses. Absent reads as every script's.
+   */
+  slugLetters?: "any" | "latin";
+  /**
    * Schema definition containing field configurations (legacy format).
    * New API returns fields directly at root level.
    */
@@ -149,6 +168,12 @@ export interface EntryFormCollection extends RemovedFromCodeMark {
    * server-side — only code-first collections enable it.
    */
   draftsEnabled?: boolean;
+  /**
+   * The workflow that holds the collection's publishing, from the schema
+   * read; `null` (or absent) where none is attached. A new entry in a
+   * collection that has one leads with Save draft.
+   */
+  workflow?: { slug: string; label: string } | null;
   /**
    * Why drafts are off, when the configuration asked for them. With
    * `localized-component`, a draft saved before may still be held, and the
@@ -398,6 +423,13 @@ export interface UseEntryFormReturn {
    * started, while the author has not chosen what to do; null otherwise.
    */
   versionConflict: VersionConflict | null;
+  /** How the last refused save was settled; see `useVersionConflict`. */
+  conflictSettled: ConflictSettled | null;
+  /** The version's hold on an open document view; see `open-view-copy`. */
+  viewVersion: Pick<
+    VersionConflictState,
+    "viewOpened" | "awaitingRead" | "documents"
+  >;
   /**
    * Save the refused edits over the newer version, on purpose. Rejects, with
    * the conflict left open and saying why, when the save does not go through.
@@ -433,8 +465,12 @@ export interface UseEntryFormReturn {
    * unsaved edits over it, as after the form's own save. A read of the same
    * or an older version (one that started before the change) leaves it
    * expected; the expectation ends with that newer copy, or with the entry.
+   *
+   * `made` is the version the change made, where its maker knows it (a
+   * restore does): then only the copy at that version is the author's,
+   * whatever any copy's `updatedAt` says.
    */
-  expectOwnChange: () => void;
+  expectOwnChange: (made?: string) => void;
 }
 
 // ============================================================================
@@ -491,89 +527,6 @@ function getSingularLabel(collection: EntryFormCollection): string {
  * });
  * ```
  */
-/** What makes an entry a different one for the form: see `useEntryForm`. */
-interface EntryIdentity {
-  id: unknown;
-  version: string | null;
-  /** The language and read it was loaded for, and a working draft's overlay. */
-  place: string;
-  /** The entry and language, which a refused save's conflict is about. */
-  scope: string;
-}
-
-function entryIdentity(
-  entry: EntryData,
-  locale: string | undefined,
-  readDraft: boolean | undefined
-): EntryIdentity {
-  return {
-    id: entry.id,
-    version: typeof entry.updatedAt === "string" ? entry.updatedAt : null,
-    place: JSON.stringify([
-      locale ?? null,
-      readDraft ?? null,
-      entry._isWorkingDraft === true,
-    ]),
-    scope: JSON.stringify([entry.id, locale ?? null]),
-  };
-}
-
-/**
- * How far an arriving entry resets the form. A different entry, language, read
- * or working-draft overlay starts it again; so does a new version, unless it is
- * this author's own save coming back (while the save is in flight, or matching
- * the version it stored). The same identity again — a save's own optimistic
- * copy or rollback, or newer content a working-draft save left the version of
- * unchanged — and this author's own echo both keep what is unsaved.
- */
-function resetDecision(
-  last: EntryIdentity | undefined,
-  next: EntryIdentity,
-  ownSave: OwnWrites
-): "keep-unsaved" | "own-change" | "full" {
-  if (last === undefined) return "full";
-  if (last.id !== next.id || last.place !== next.place) return "full";
-  if (last.version === next.version) return "keep-unsaved";
-  const ownEcho =
-    ownSave.inFlight ||
-    (next.version !== null && next.version === ownSave.storedVersion);
-  if (ownEcho) return "keep-unsaved";
-  // A version newer than the one on screen when the author's own plugin
-  // surface changed the entry: unsaved edits stay over it, as over their own
-  // save, and the copy starts from it. A read that started before the change
-  // brings no newer version and is judged as it always was.
-  return newerThan(next.version, ownSave.ownChange) ? "own-change" : "full";
-}
-
-/**
- * Whether `version` is newer than the one an expected own change was made
- * over. Versions are the entry's `updatedAt`, so newer is later in time; a
- * change made over a copy with no version is passed by any version.
- */
-function newerThan(
-  version: string | null,
-  ownChange: OwnWrites["ownChange"]
-): boolean {
-  if (ownChange === undefined || version === null) return false;
-  if (ownChange.over === null) return true;
-  return Date.parse(version) > Date.parse(ownChange.over);
-}
-
-/**
- * What the form knows of its own writes, which decides how a newer copy of
- * the entry is taken in: a save in flight, the version the last save stored,
- * and whether the author's own plugin surface has just changed the entry.
- */
-interface OwnWrites {
-  inFlight: boolean;
-  storedVersion?: string;
-  /**
-   * A change the author's own plugin surface made, being read back: the
-   * entry it was made on and the version on screen when it was made.
-   */
-  ownChange?: { id: EntryIdentity["id"]; over: string | null };
-}
-
 /**
  * A reset that keeps what is unsaved: the fields the author changed keep their
  * values and every other field takes the arriving one, and the form keeps the
@@ -597,14 +550,19 @@ const KEEP_UNSAVED = {
  * Taking that row in would drop the link from the form and the next save would
  * remove it, so when the save sent a placeholder the form keeps what it sent,
  * placeholders and all, until the page hands over the document merged with
- * its stored links again.
+ * its stored links again. `held` is what the form held for the save, `sent`
+ * what the request carried of it.
  */
 function storedAfterSave(
+  form: UseFormReturn<Record<string, unknown>>,
   fields: FieldConfig[],
+  held: Record<string, unknown>,
   sent: Record<string, unknown>,
   row: EntryData
 ): Record<string, unknown> {
-  return holdsPlaceholders(fields, sent) ? sent : getDefaultValues(fields, row);
+  if (holdsPlaceholders(fields, held)) return held;
+  unansweredFieldsOf(form).startsFrom(row, sent);
+  return getDefaultValues(fields, row);
 }
 
 /** A host that holds nothing: writes are never held. */
@@ -646,7 +604,7 @@ function useEntryWriteGate(gate: {
   const submissionLatch = useRef(false);
   // The version the copy on screen started from, sent with every write, and
   // the conflict a write refused because the entry changed since opens.
-  const version = useVersionConflict();
+  const version = useVersionConflict(() => gate.form.getValues());
   const hold = useConflictHold(version, gate.resetKey);
   const scope = JSON.stringify([
     gate.collection,
@@ -691,10 +649,19 @@ function useConflictHold(
   /** The form was reset from `read`, as far as `decision` says. */
   resetBy: (
     read: EntryData,
-    decision: ReturnType<typeof resetDecision>
+    decision: ResetDecision,
+    taken: {
+      values: Record<string, unknown>;
+      /** The fields whose unsaved edits the form keeps over the read. */
+      unsaved: readonly string[];
+      /** See `Read.ownChange`. */
+      ownChange: boolean;
+      /** See `Read.another`. */
+      another: boolean;
+    }
   ) => void;
 } {
-  const { pinned, refusedFrom, release, adoptRead } = version;
+  const { pinned, refusedFrom, release, adoptRead, setAwaitingRead } = version;
   // Set when the author chose to load the current version before the read
   // that brings it arrived: the next entry newer than the refused edits
   // replaces the form.
@@ -707,6 +674,7 @@ function useConflictHold(
         // and saving that document's values. It goes, and the read resets
         // the form as any other document's does.
         awaitingCurrent.current = false;
+        setAwaitingRead(false);
         release();
         return false;
       }
@@ -715,6 +683,7 @@ function useConflictHold(
         // edits began from, which are kept as a recovery point.
         if (versionOf(read) === refusedFrom()) return true;
         awaitingCurrent.current = false;
+        setAwaitingRead(false);
         release();
         return false;
       }
@@ -725,21 +694,37 @@ function useConflictHold(
       resetKey.current = next;
       return true;
     },
-    [pinned, refusedFrom, release, resetKey]
+    [pinned, refusedFrom, release, resetKey, setAwaitingRead]
   );
   const awaitCurrent = useCallback(() => {
     awaitingCurrent.current = true;
-  }, []);
+    setAwaitingRead(true);
+  }, [setAwaitingRead]);
   const stopAwaiting = useCallback(() => {
     awaitingCurrent.current = false;
-  }, []);
+    setAwaitingRead(false);
+  }, [setAwaitingRead]);
   // A read replaces the copy: its version is what the copy starts from. An
   // echo of this author's own save keeps the version that save answered.
   const resetBy = useCallback(
-    (read: EntryData, decision: ReturnType<typeof resetDecision>) => {
+    (
+      read: EntryData,
+      decision: ResetDecision,
+      taken: {
+        values: Record<string, unknown>;
+        unsaved: readonly string[];
+        ownChange: boolean;
+        another: boolean;
+      }
+    ) => {
       // A plugin's own change is a read too: its version is what the copy
-      // starts from, though the unsaved edits stay over it.
-      if (decision !== "keep-unsaved") adoptRead(read);
+      // starts from, where the edits kept over it are not older than it.
+      if (decision === "keep-unsaved") return;
+      const { values, unsaved: keeps, ownChange, another } = taken;
+      adoptRead(
+        read,
+        decision === "full" ? { values, another } : { values, keeps, ownChange }
+      );
     },
     [adoptRead]
   );
@@ -835,10 +820,10 @@ function useConflictChoices(choices: {
     try {
       const result = await updateMutation.mutateAsync(payload as never);
       ownSave.current.storedVersion = storedVersionOf(result.item);
-      write.answered(result.item);
+      write.answered(result.item, sent);
       write.released();
       if (sent !== undefined) {
-        form.reset(storedAfterSave(fields, sent, result.item));
+        form.reset(storedAfterSave(form, fields, sent, payload, result.item));
       }
       onSuccess?.(result.item);
     } catch (error) {
@@ -867,7 +852,7 @@ function useConflictChoices(choices: {
         await keepRefusedEdits(
           version,
           autosaveScopeFor("collection", collection, entry?.id),
-          form.getValues(),
+          unansweredFieldsOf(form).without(form.getValues()),
           locale
         );
       }
@@ -882,7 +867,7 @@ function useConflictChoices(choices: {
       }
       resetKey.current = entryIdentity(current.entry, locale, readDraft);
       version.release();
-      version.adoptRead(current.entry);
+      version.adoptRead(current.entry, { values: current.defaultValues });
       form.reset(current.defaultValues);
       copiedValuesFor(form.control).clear();
     },
@@ -945,18 +930,7 @@ export function useEntryForm({
   // Get fields from collection (supports both old and new API formats)
   const fields = getCollectionFields(collection);
 
-  // Generate Zod schema from collection fields. Mode matters: password
-  // fields are write-only server-side, so edit forms treat blank as "keep
-  // the current password" instead of a required-field failure.
-  const schema = useMemo(() => {
-    try {
-      return generateClientSchema(fields, { mode });
-    } catch (error) {
-      console.error("Failed to generate schema:", error);
-      // Fallback to permissive schema
-      return z.record(z.string(), z.unknown());
-    }
-  }, [fields, mode]);
+  const { resolver, judges, savesDraft } = useEntryFormRules(fields, mode);
 
   // Generate default values
   const defaultValues = useMemo(() => {
@@ -976,10 +950,16 @@ export function useEntryForm({
   // `reValidateMode: "onChange"` keeps the errors in sync as the user
   // fixes them.
   const form = useForm<Record<string, unknown>>({
-    resolver: zodResolver(schema),
+    resolver,
     defaultValues,
     mode: "onSubmit",
   });
+  const unanswered = useUnansweredFields(
+    form,
+    fields,
+    mode === "edit" ? entry : null
+  );
+  judges(form, collection);
   const formRestore = useFormRestore(form);
 
   // Reset the form to the entry when the entry changes. defaultValues is
@@ -1010,6 +990,18 @@ export function useEntryForm({
   const ownSave = useRef<OwnWrites>({
     inFlight: false,
   });
+  // A submission runs from validation through its write, and a copy of the
+  // same entry and language arriving meanwhile is not read until it settles:
+  // React Hook Form abandons a submit whose form is reset while it validates,
+  // and leaves it unsubmitted when reset during its callback. Read whole once
+  // the submission settles, as if it arrived then, the copy neither resets the
+  // values being written nor moves the version they are written over, so a
+  // newer version from elsewhere still meets the write's conflict check. The
+  // write's own optimistic copy, a failed one's rollback and its stored echo
+  // are read that way too.
+  const submitting = useRef(false);
+  const arrivedWhileSubmitting = useRef(false);
+  const [settledSubmissions, setSettledSubmissions] = useState(0);
   // The submit guard's synchronous half, the form as a refused publish's way
   // out reaches it, which takes the same latch, and the version every write
   // carries.
@@ -1032,25 +1024,53 @@ export function useEntryForm({
   useEffect(() => {
     if (!entry || mode !== "edit") return;
     const next = entryIdentity(entry, locale, readDraft);
+    // Another entry or language is shown at once, abandoning a submission
+    // for the one left.
+    if (submitting.current && resetKey.current?.scope === next.scope) {
+      arrivedWhileSubmitting.current = true;
+      return;
+    }
     if (holdsRead(entry, next)) return;
     const decision = resetDecision(resetKey.current, next, ownSave.current);
+    const ownChange = isVersionMade(ownSave.current.ownChange?.made, next.rev);
     // Taken in once: a later newer version is someone else's again.
-    // Taken in once: a later newer version is someone else's again. And
-    // another entry ends it, since it was about the one it was made on.
-    if (
-      decision === "own-change" ||
-      ownSave.current.ownChange?.id !== next.id
-    ) {
+    if (ownChangeEnds(ownSave.current.ownChange, next, decision)) {
       ownSave.current.ownChange = undefined;
     }
+    const another =
+      resetKey.current !== undefined && resetKey.current.scope !== next.scope;
     resetKey.current = next;
-    resetBy(entry, decision);
-    form.reset(defaultValues, decision === "full" ? undefined : KEEP_UNSAVED);
+    resetBy(entry, decision, {
+      values: defaultValues,
+      unsaved: unsavedFields(form),
+      ownChange,
+      another,
+    });
+    unanswered.keepingChanges(
+      () =>
+        form.reset(
+          defaultValues,
+          decision === "full" ? undefined : KEEP_UNSAVED
+        ),
+      decision !== "full"
+    );
     // A form started afresh, on another entry or language or a version not this author's, holds
     // nothing a copy put into it; one keeping unsaved work keeps its copies with it.
     if (decision === "full") copiedValuesFor(form.control).clear();
     setAwaitingEntry(false);
-  }, [entry, mode, defaultValues, form, locale, readDraft, holdsRead, resetBy]);
+    // `settledSubmissions` reads a copy that arrived while a submission ran.
+  }, [
+    entry,
+    mode,
+    defaultValues,
+    form,
+    locale,
+    readDraft,
+    holdsRead,
+    resetBy,
+    settledSubmissions,
+    unanswered,
+  ]);
 
   // Mutations - pass setError to enable server error mapping to form fields
   const createMutation = useCreateEntry({
@@ -1158,11 +1178,14 @@ export function useEntryForm({
       e?.preventDefault();
       if (isSubmitting || submissionLatch.current) return submitBusy;
       submissionLatch.current = true;
+      // Save Draft judges by the draft's rules (`savesDraft`).
+      savesDraft.current = intent === "save-draft";
       // The saved row, for `onSuccess` once the form has taken it in.
       let savedRow: EntryData | undefined;
       // The entry and language this submission is for.
       const startedIn = scopeNow.current;
       try {
+        submitting.current = true;
         const outcome = await submitDocument({
           form,
           event: e,
@@ -1182,10 +1205,10 @@ export function useEntryForm({
           // unit-testable without renderHook plumbing.
           toPayload: values =>
             mapIntentToPayload(values, intent, blankPasswordFields),
-          write: async data => {
+          write: async (data, sends) => {
             // What is sent: a link the editor cannot see is held in the form
             // as a placeholder and written as the reference it stands for.
-            const payload = withoutPlaceholders(fields, data) as Record<
+            const payload = withoutPlaceholders(fields, sends(data)) as Record<
               string,
               EntryValue
             >;
@@ -1194,7 +1217,13 @@ export function useEntryForm({
               savedRow = result.item;
               return {
                 item: result.item,
-                stored: storedAfterSave(fields, data, result.item),
+                stored: storedAfterSave(
+                  form,
+                  fields,
+                  data,
+                  payload,
+                  result.item
+                ),
               };
             }
             if (!entry?.id) {
@@ -1216,14 +1245,18 @@ export function useEntryForm({
               typeof result.item.updatedAt === "string"
                 ? result.item.updatedAt
                 : undefined;
-            write.answered(result.item);
+            // An unpublish sends its status alone, whatever the form holds.
+            write.answered(
+              result.item,
+              intent === "unpublish" ? undefined : data
+            );
             // Saved, so the copy is the current version: nothing a change
             // told before still holds it.
             write.released();
             savedRow = result.item;
             return {
               item: result.item,
-              stored: storedAfterSave(fields, data, result.item),
+              stored: storedAfterSave(form, fields, data, payload, result.item),
             };
           },
           // Server errors are mapped to form fields through the setError the
@@ -1236,7 +1269,14 @@ export function useEntryForm({
         if (outcome.ok && savedRow !== undefined) onSuccess?.(savedRow);
         return outcome;
       } finally {
+        submitting.current = false;
         submissionLatch.current = false;
+        // A copy of this entry that arrived while the submission ran is read
+        // now, the latest one the page holds.
+        if (arrivedWhileSubmitting.current) {
+          arrivedWhileSubmitting.current = false;
+          setSettledSubmissions(count => count + 1);
+        }
       }
     },
     [
@@ -1257,6 +1297,7 @@ export function useEntryForm({
       submissionLatch,
       scopeNow,
       version,
+      savesDraft,
     ]
   );
 
@@ -1354,8 +1395,9 @@ export function useEntryForm({
       // With the version the copy started from: a discard moves the entry's
       // version, so the copy then starts from the one it answered.
       const result = await discardMutation.mutateAsync(version.startedFrom());
-      version.adoptRead(result.item);
-      form.reset(getDefaultValues(fields, result.item));
+      const live = getDefaultValues(fields, result.item);
+      version.adoptRead(result.item, { values: live });
+      form.reset(live);
       // The working draft is discarded, copies into it with it.
       copiedValuesFor(form.control).clear();
       // The discard answers with the live row as the API populates it, which
@@ -1387,11 +1429,11 @@ export function useEntryForm({
 
   // The author's own plugin surface changed the entry: the copy read back is
   // theirs, so it keeps their unsaved edits over it. Until released.
-  const expectOwnChange = useCallback((): void => {
+  const expectOwnChange = useCallback((made?: string): void => {
     const shown = resetKey.current;
     if (shown === undefined) return;
     // Made over the version on screen now; only a newer one is its copy.
-    ownSave.current.ownChange = { id: shown.id, over: shown.version };
+    ownSave.current.ownChange = { id: shown.id, over: shown.version, made };
   }, []);
 
   // Cancel handler
@@ -1419,6 +1461,8 @@ export function useEntryForm({
     entry,
     singularLabel,
     versionConflict: version.conflict,
+    conflictSettled: version.settled,
+    viewVersion: version,
     saveAnyway,
     loadCurrentVersion,
     versionStartedFrom: version.startedFrom,

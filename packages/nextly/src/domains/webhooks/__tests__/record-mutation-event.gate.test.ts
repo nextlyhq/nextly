@@ -2,6 +2,7 @@ import { afterEach, describe, it, expect, vi } from "vitest";
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { holdingFor } from "../../data/held-effects/held-run";
 import { recordMutationEvent } from "../record-mutation-event";
 import {
   refreshEndpointPresence,
@@ -63,6 +64,40 @@ describe("recordMutationEvent recording gate", () => {
       fields: [],
     });
     expect(insert).not.toHaveBeenCalled();
+  });
+});
+
+describe("recordMutationEvent while a data run holds the write", () => {
+  it("records no outbox event inside the run, and records the same call outside it", async () => {
+    const { tx, insert } = makeTx();
+    const held = await holdingFor({ runId: "run-1" }, () =>
+      recordMutationEvent(tx, entryArgs("posts"))
+    );
+    expect(held).toBe(false);
+    expect(insert).not.toHaveBeenCalled();
+    // The control: outside the run the same event is recorded.
+    expect(await recordMutationEvent(tx, entryArgs("posts"))).toBe(true);
+    expect(insert).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds only the run's own call chain, not a write made beside it", async () => {
+    const { tx, insert } = makeTx();
+    let release!: () => void;
+    const paused = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    // The run's write waits inside the run while another write is made.
+    const inRun = holdingFor({ runId: "run-1" }, async () => {
+      await paused;
+      return recordMutationEvent(tx, entryArgs("posts"));
+    });
+    const beside = await recordMutationEvent(tx, entryArgs("pages"));
+    release();
+    expect({ inRun: await inRun, beside }).toEqual({
+      inRun: false,
+      beside: true,
+    });
+    expect(insert).toHaveBeenCalledTimes(1);
   });
 });
 

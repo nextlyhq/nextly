@@ -51,7 +51,6 @@ import {
   asNotMigrated,
   collectionNotMigrated,
 } from "../../../database/with-db-errors";
-import { container } from "../../../di/container";
 import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
 import { NextlyError } from "../../../errors/nextly-error";
 import type { ValidationPublicData } from "../../../errors/public-data";
@@ -147,8 +146,9 @@ import {
   clampLimit,
   calculateOffset,
   PAGINATION_DEFAULTS,
+  rowsReadOf,
 } from "../../../types/pagination";
-import type { PaginatedResponse } from "../../../types/pagination";
+import type { PaginatedResponse, RowsRead } from "../../../types/pagination";
 import type { DynamicCollectionService } from "../../dynamic-collections";
 import {
   liveFieldGroupReadPass,
@@ -160,17 +160,23 @@ import { extractFieldGroupReferences } from "../../field-groups/storage/field-gr
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
 import { COMPANION_UPDATED_AT_COLUMN } from "../../i18n/companion-columns";
 import {
+  buildFieldMissingCondition,
   buildLocalizedOrderExpr,
   buildTranslationStatusCondition,
-  TRANSLATION_FILTER_STATES,
-  TRANSLATION_OVERVIEW_KEY,
   fillCompanionFields,
+  placedComponentTranslations,
   populateCompanionFields,
   populateCompanionFieldsAllLocales,
+  populateComponentOnlyTranslationStatus,
   populateTranslationStatus,
+  readComponentLanguages,
   selectEntryWithCompanion,
-  type TranslationStatusFilter,
+  structuresIn,
+  type ComponentLanguage,
+  TRANSLATION_FILTER_STATES,
+  TRANSLATION_OVERVIEW_KEY,
   type TranslationFilterState,
+  type TranslationStatusFilter,
 } from "../../i18n/companion-join";
 import type { SanitizedLocalizationConfig } from "../../i18n/config/types";
 import { EVERY_TRANSLATION } from "../../i18n/locale-selector";
@@ -179,6 +185,10 @@ import {
   localizationNow,
 } from "../../i18n/localization-source";
 import { storesPerLanguage } from "../../i18n/per-language-storage";
+import {
+  draftOutOfDateSql,
+  provenanceFieldsOf,
+} from "../../i18n/provenance/field-status";
 import { translationProvenancePresent } from "../../i18n/provenance/record-provenance";
 import {
   ALL_LOCALES_KEY,
@@ -197,6 +207,9 @@ import {
   resolveCompanionColumn,
   resolveCompanionSchemaReadiness,
 } from "../../i18n/runtime/companion-readiness";
+import { withComponentShapes } from "../../i18n/runtime/component-shapes";
+import type { TranslationQueueWorkFilter } from "../../i18n/translation-queue-states";
+import { callerMayReadReleases } from "../../releases/caller-may-read-releases";
 import { inReleaseCondition } from "../../releases/in-release-condition";
 import {
   NO_DECISIONS,
@@ -206,7 +219,6 @@ import {
   NO_RELEASE_VISIBILITY,
   type ReleaseVisibility,
 } from "../../releases/release-visibility";
-import type { ReleasesService } from "../../releases/services/releases-service";
 import {
   DEFAULT_DECIMAL_SCALE,
   getColumnDescriptor,
@@ -234,6 +246,7 @@ import {
   draftsKeptByPart,
   findPartDrafts,
   holdsPendingChange,
+  partKeysOf,
   SHARED_DRAFT_SLOT,
 } from "../../versions/part-drafts";
 import { pendingChangeCondition } from "../../versions/pending-change-condition";
@@ -245,6 +258,9 @@ import { resolveComponentSchemas } from "../../versions/restore-version";
 import { rehydrateSnapshotDates } from "../../versions/tag-component-types";
 import { VersionsRepository } from "../../versions/versions-repository";
 import { workingDraftLocale } from "../../versions/working-draft-locale";
+import { assignedToCondition } from "../../workflows/assigned-to-condition";
+import { changedSinceApprovedCondition } from "../../workflows/changed-since-approved-condition";
+import type { ReviewAssignee } from "../../workflows/review-state-repository";
 import { strandedStageCondition } from "../../workflows/stranded-stage-condition";
 import {
   componentTableNamesFor,
@@ -279,10 +295,14 @@ import {
   windowRowsEnd,
 } from "../query/timeseries-interval";
 import {
+  ASSIGNED_TO_ME_KEY,
+  CHANGED_SINCE_APPROVED_KEY,
   extractWorkflowFilter,
   IN_RELEASE_KEY,
   PENDING_CHANGE_KEY,
+  STAGE_KEY,
   STRANDED_STAGE_KEY,
+  WAITING_FOR_ME_KEY,
   type WorkflowFilter,
 } from "../query/workflow-filter";
 
@@ -357,6 +377,26 @@ function collectionFieldsFor(collection: unknown): FieldDefinition[] {
 function namesHiddenColumn(tableName: string, path: string): boolean {
   const isHidden = hiddenColumnMatcher(tableName);
   return isHidden(path) || isHidden(path.split(".")[0]);
+}
+
+/**
+ * The companion table a translation condition reads: its name, the main table's id
+ * column it joins on, every localized column, and the ones among them that are not text.
+ */
+function translationConditionColumns(
+  companion: CompanionSchema,
+  mainIdColumn: unknown
+) {
+  return {
+    companionTableName: companion.companionTableName,
+    mainIdColumn,
+    localizedColumns: companion.localizedFields.map(f => f.column),
+    // A number, date or JSON column is non-blank when not null: compared
+    // with an empty string, PostgreSQL refuses the filter.
+    nonTextColumns: companion.localizedFields
+      .filter(f => f.nonText)
+      .map(f => f.column),
+  };
 }
 
 /**
@@ -657,6 +697,39 @@ type SettledRead = { readonly denied: null; readonly filter?: RuleFilter };
  */
 const SETTLED_ACCESS = Symbol("settled read access");
 
+/**
+ * How many waiting parts `_waitingForMe` reads at most for one list. More
+ * than this and the list keeps the documents of those it read, its total
+ * marked a floor (`totalCapped`), as the waiting list's own is.
+ */
+const WAITING_FILTER_CAP = 1000;
+
+/**
+ * Ids bound per `IN` list: SQLite allows 999 bound values in a statement, the
+ * lowest of the supported dialects, so a longer list is split.
+ */
+const IDS_PER_IN = 500;
+
+/**
+ * The scope of an API key's request, or undefined for anyone else's: a person's session carries a
+ * scope too (`actorType: "user"`), and stands for the person, never for a key.
+ */
+function keyScopeOf(
+  scope: AuthenticatedScope | undefined
+): AuthenticatedScope | undefined {
+  return scope?.actorType === "apiKey" ? scope : undefined;
+}
+
+/** The condition keeping the rows whose id is one of `ids`; none for no ids. */
+function idsCondition(idColumn: SQLWrapper, ids: readonly string[]): SQL {
+  if (ids.length === 0) return sql`1 = 0`;
+  const chunks: string[][] = [];
+  for (let at = 0; at < ids.length; at += IDS_PER_IN) {
+    chunks.push(ids.slice(at, at + IDS_PER_IN));
+  }
+  return or(...chunks.map(chunk => inArray(idColumn, chunk))) ?? sql`1 = 0`;
+}
+
 /** A list's settled access, as only this module can hand it to a count. */
 interface SettledAccessToken {
   readonly [SETTLED_ACCESS]: SettledRead;
@@ -774,6 +847,12 @@ interface FilteredReadParams {
    */
   authenticatedScope?: AuthenticatedScope;
   /**
+   * The API key behind `authenticatedScope`, by id: what the waiting list
+   * names a key's caller by. Passed through only to build that caller for
+   * `_waitingForMe`; a scope with no key id keeps nothing there.
+   */
+  apiKeyId?: string;
+  /**
    * Draft/Published filter override (only effective when collection.status === true).
    * See listEntries for full semantics.
    */
@@ -807,6 +886,12 @@ interface FilteredReadParams {
    * would over-count.
    */
   translationFilter?: TranslationStatusFilter;
+  /**
+   * The translation queue's condition, forwarded by `listEntries` from its own
+   * option of that name so the total counts the same documents the page lists.
+   * Never read from `where`, where the shape check refuses its key.
+   */
+  translationQueueFilter?: TranslationQueueWorkFilter;
   /**
    * Workflow conditions (`_pendingChange`, `_inRelease`), already extracted by
    * the caller (listEntries), which strips them from the `where` it forwards
@@ -1171,6 +1256,11 @@ function readCallerOf(params: {
 }
 
 export class CollectionQueryService extends BaseService {
+  /** Each `_waitingForMe` filter's waiting read, so a list and its count read it once. */
+  private readonly waitingReads = new WeakMap<
+    WorkflowFilter,
+    Promise<{ ids: string[]; capped: boolean }>
+  >();
   /** The site's languages as they are now: the source may be the language registry. */
   private get localization(): SanitizedLocalizationConfig | undefined {
     return localizationNow(this.localizationSource);
@@ -1342,7 +1432,17 @@ export class CollectionQueryService extends BaseService {
     if (!companion) return;
     // Read into copies keyed by id, then attached beside each row's own values:
     // the row keeps every field in its own language and type.
-    const everyLanguage = rows.map(row => ({ id: row.id }));
+    // Each row's repeaters and groups keeping one structure carry it, for each language's text to
+    // be laid on (`structuresIn`), by shapes whose components are read once for every row.
+    const shaped = companion.localizedFields.some(
+      field => field.sharedStructure
+    )
+      ? await withComponentShapes(companion.localizedFields, this.db)
+      : [];
+    const everyLanguage = rows.map(row => ({
+      id: row.id,
+      ...structuresIn(row, shaped),
+    }));
     await populateCompanionFieldsAllLocales({
       db: this.db as never,
       companionTable: companion.table,
@@ -1384,24 +1484,26 @@ export class CollectionQueryService extends BaseService {
     if (!this.localization || rows.length === 0) return;
     const companion =
       preloaded ?? (await this.fileManager.loadCompanionSchema(collectionName));
-    if (!companion) return;
     // A public read is told which languages are published and nothing of the
     // work in progress: no pending change and no staleness, which describe
     // drafts it may not see.
     const publicRead = statusFilter?.isPublicRead === true;
-    // Which languages hold a pending change, for this whole page in one query.
-    // Read here rather than inside the join because the versions repository
-    // takes the adapter this service already has, and because a per-row lookup
-    // would turn a list render into one round trip per document.
-    const pendingChangeLocales = publicRead
-      ? undefined
-      : await new VersionsRepository(this.adapter).findPendingChangeLocales(
-          "collection",
-          collectionName,
-          rows
-            .map(r => r.id)
-            .filter((id): id is string => typeof id === "string")
-        );
+    if (!companion) {
+      // No translation table of its own: a collection whose only translatable text is in its
+      // top-level components still has an overview, read from those components alone.
+      await this.populateComponentOnlyTranslationMeta(
+        collectionName,
+        rows,
+        publicRead,
+        revealed
+      );
+      return;
+    }
+    const pendingChangeLocales = await this.pendingChangeLocalesOf(
+      collectionName,
+      rows,
+      publicRead
+    );
     // 🔴 Resolved ONCE and read twice. `populateTranslationStatus` returns immediately for any
     // verdict but `ready`, so probing the column for a companion that is not there introspects a
     // table that does not exist to answer a question nobody will ask — and since a negative column
@@ -1421,11 +1523,20 @@ export class CollectionQueryService extends BaseService {
           scopeKind: "collection" as const,
           scopeSlug: collectionName,
           dialect: this.adapter.dialect,
+          ...provenanceFieldsOf(companion.localizedFields),
         }
       : undefined;
+    // A language whose only text is in a top-level component keeps it on that component's own
+    // translation table: read for the whole page at once, so such a language is reported as
+    // translated, and judged stale with the components' stamps beside its own row's.
+    const componentLanguages =
+      readiness === "ready"
+        ? await this.componentLanguagesOf(collectionName, rows, publicRead)
+        : undefined;
     await populateTranslationStatus({
       db: this.db as never,
       companionTable: companion.table,
+      componentLanguages,
       pendingChangeLocales,
       provenance,
       readiness,
@@ -1472,6 +1583,98 @@ export class CollectionQueryService extends BaseService {
       statusValues:
         companion.hasStatus && statusFilter ? statusFilter.values : undefined,
       revealed,
+    });
+  }
+
+  /**
+   * Which languages of the page's documents hold a pending change, for the whole page in one
+   * query; nothing for a public read. Read here rather than inside the join because the versions
+   * repository takes the adapter this service already has, and because a per-row lookup would
+   * turn a list render into one round trip per document.
+   */
+  private async pendingChangeLocalesOf(
+    collectionName: string,
+    rows: Record<string, unknown>[],
+    publicRead: boolean
+  ): Promise<Map<string, Set<string | null>> | undefined> {
+    if (publicRead) return undefined;
+    return new VersionsRepository(this.adapter).findPendingChangeLocales(
+      "collection",
+      collectionName,
+      rows.map(r => r.id).filter((id): id is string => typeof id === "string")
+    );
+  }
+
+  /**
+   * The overview of a page of a collection with no translation table of its own
+   * (`populateComponentOnlyTranslationStatus`): read from its top-level components alone, with
+   * each language's provenance and pending change as `populateTranslationMeta` reads them.
+   * Nothing for a collection whose values are not kept per language, or with no such component.
+   */
+  private async populateComponentOnlyTranslationMeta(
+    collectionName: string,
+    rows: Record<string, unknown>[],
+    publicRead: boolean,
+    revealed: ReadonlySet<unknown> | undefined
+  ): Promise<void> {
+    if (!this.localization) return;
+    const collection =
+      await this.collectionService.getCollection(collectionName);
+    if (!storesPerLanguage(collection as { localized?: unknown })) return;
+    const provenance = (await translationProvenancePresent(
+      this.adapter,
+      this.logger
+    ))
+      ? {
+          scopeKind: "collection" as const,
+          scopeSlug: collectionName,
+          dialect: this.adapter.dialect,
+          ...provenanceFieldsOf([]),
+        }
+      : undefined;
+    await populateComponentOnlyTranslationStatus({
+      adapter: this.adapter,
+      parentTable: collectionTableName(collection, collectionName),
+      fields: collectionFieldsFor(collection),
+      rows,
+      locales: this.localization.locales.map(l => l.code),
+      defaultLocale: this.localization.defaultLocale,
+      staleness: !publicRead,
+      provenance,
+      pendingChangeLocales: await this.pendingChangeLocalesOf(
+        collectionName,
+        rows,
+        publicRead
+      ),
+      revealed,
+    });
+  }
+
+  /**
+   * The page's documents' languages' text in the collection's top-level components
+   * (`readComponentLanguages`), batched over the page; empty for a collection with none. The
+   * stamps are read only where staleness is reported, which a public read is not told.
+   */
+  private async componentLanguagesOf(
+    collectionName: string,
+    rows: Record<string, unknown>[],
+    publicRead: boolean
+  ): Promise<Map<string, ComponentLanguage> | undefined> {
+    if (!this.localization) return undefined;
+    const collection =
+      await this.collectionService.getCollection(collectionName);
+    return readComponentLanguages({
+      adapter: this.adapter,
+      parentTable: collectionTableName(collection, collectionName),
+      fields: collectionFieldsFor(collection),
+      ids: rows
+        .map(r => r.id)
+        .filter(
+          (id): id is string | number =>
+            typeof id === "string" || typeof id === "number"
+        ),
+      locales: this.localization.locales.map(l => l.code),
+      stamps: !publicRead,
     });
   }
 
@@ -1796,8 +1999,10 @@ export class CollectionQueryService extends BaseService {
 
   /**
    * Build the SQL condition for a `_translated` filter. Loads the companion (reusing a
-   * preloaded one) and delegates to {@link buildTranslationStatusCondition}. Returns `undefined`
-   * for non-localized collections or no-op filters.
+   * preloaded one) and delegates to {@link buildTranslationStatusCondition}; a collection with no
+   * translation table of its own is asked of its top-level components alone
+   * ({@link componentOnlyTranslationFilter}). Returns `undefined` for non-localized collections,
+   * for one with neither a translation table nor such a component, and for no-op filters.
    */
   private async buildTranslationStatusFilterCondition(
     collectionName: string,
@@ -1811,7 +2016,14 @@ export class CollectionQueryService extends BaseService {
     if (!this.localization) return undefined;
     const companion =
       preloaded ?? (await this.fileManager.loadCompanionSchema(collectionName));
-    if (!companion) return undefined;
+    if (!companion) {
+      return this.componentOnlyTranslationFilter(
+        collectionName,
+        filter,
+        mainIdColumn,
+        statusFilter
+      );
+    }
     // A public read sees a language's publication, never its drafts. There
     // `translated` and `published` both ask whether the language is published,
     // by the read's own rule (its status alone, a due release counting as
@@ -1846,9 +2058,44 @@ export class CollectionQueryService extends BaseService {
     });
   }
 
-  /** {@link buildTranslationStatusCondition} for `companion`, as this service reads it. */
+  /**
+   * The `_translated` filter of a collection with no translation table of its own, asked of its
+   * top-level components alone: what its overview reads for the same collection
+   * (`populateComponentOnlyTranslationMeta`). `undefined` where the collection keeps no text per
+   * language, or has no such component.
+   *
+   * A public read is answered as its overview answers it, which is told which languages have text
+   * and nothing of the work in progress: `draft` and `stale` find nothing. A component's
+   * translation rows carry no `_status`, and the overview shows a language no status: `published`
+   * then asks what it does show, whether the language has text, as `translated` does.
+   */
+  private async componentOnlyTranslationFilter(
+    collectionName: string,
+    filter: TranslationStatusFilter,
+    mainIdColumn: unknown,
+    statusFilter?: StatusFilter | null
+  ): Promise<ReturnType<typeof buildTranslationStatusCondition>> {
+    if (statusFilter?.isPublicRead === true) {
+      if (filter.state === "draft" || filter.state === "stale") {
+        return sql`1=0`;
+      }
+      if (filter.state === "published") {
+        filter = { locale: filter.locale, state: "translated" };
+      }
+    }
+    return this.translationStatusCondition(null, mainIdColumn, {
+      collectionName,
+      filter,
+    });
+  }
+
+  /**
+   * {@link buildTranslationStatusCondition} for a collection as this service reads it: from its
+   * translation table (`companion`) with its top-level components beside it, or, where it has
+   * none, from the components alone.
+   */
   private async translationStatusCondition(
-    companion: CompanionSchema,
+    companion: CompanionSchema | null,
     mainIdColumn: unknown,
     args: {
       collectionName: string;
@@ -1857,16 +2104,77 @@ export class CollectionQueryService extends BaseService {
   ): Promise<ReturnType<typeof buildTranslationStatusCondition>> {
     const { filter } = args;
     if (!this.localization) return undefined;
+    // A language whose only text is in a top-level component has content, as the overview
+    // reports it (`readComponentLanguages`, resolved from the same tables), so every state reads
+    // those components too, and `stale` their stamps beside the entity's own. Resolved only where
+    // the answer can turn on them: not for `translated` / `missing` / `stale` in the default
+    // language, which are fixed. The collection is still read where it has no translation table
+    // of its own, fixed or not: the guards below ask it, and one with neither a table nor a
+    // component whose text a language keeps its own of has no filter to add, in the default
+    // language as in any other.
+    const fixed =
+      (filter.state === "translated" ||
+        filter.state === "missing" ||
+        filter.state === "stale") &&
+      filter.locale === this.localization.defaultLocale;
+    const collection =
+      fixed && companion !== null
+        ? undefined
+        : await this.collectionService.getCollection(args.collectionName);
+    // A collection whose values are not kept per language translates none of its components'
+    // text, and has nothing to filter by without a translation table.
+    if (
+      collection !== undefined &&
+      companion === null &&
+      !storesPerLanguage(collection as { localized?: unknown })
+    ) {
+      return undefined;
+    }
+    const placed =
+      collection === undefined
+        ? undefined
+        : await placedComponentTranslations(
+            this.adapter,
+            collectionFieldsFor(collection)
+          );
+    // With neither a translation table nor a component whose text a language keeps its own of,
+    // there is nothing to filter by.
+    if (companion === null && placed !== undefined && placed.length === 0) {
+      return undefined;
+    }
+    // Which of their translation tables PHYSICALLY carry `_updated_at`, as the overview asks
+    // before reading their stamps (`readComponentLanguages`): one that predates the column has
+    // none to weigh, and naming it would fail the query. Asked only for `stale`, as the entity's
+    // own column is below.
+    const components =
+      placed === undefined || filter.state !== "stale"
+        ? placed
+        : await Promise.all(
+            placed.map(async component => ({
+              ...component,
+              stamped: await resolveCompanionColumn(
+                this.adapter,
+                component.companionTable,
+                COMPANION_UPDATED_AT_COLUMN
+              ),
+            }))
+          );
     return buildTranslationStatusCondition({
-      companionTableName: companion.companionTableName,
-      mainIdColumn,
-      localizedColumns: companion.localizedFields.map(f => f.column),
-      // A number, date or JSON column is non-blank when not null: compared
-      // with an empty string, PostgreSQL refuses the filter.
-      nonTextColumns: companion.localizedFields
-        .filter(f => f.nonText)
-        .map(f => f.column),
-      hasStatus: companion.hasStatus,
+      ...(collection !== undefined && components !== undefined
+        ? {
+            parentTableName: collectionTableName(
+              collection,
+              args.collectionName
+            ),
+            components,
+          }
+        : {}),
+      ...(companion === null
+        ? // No translation table of its own: the document's id column alone, no column of its own,
+          // and no status a language is in.
+          { mainIdColumn, localizedColumns: [] }
+        : translationConditionColumns(companion, mainIdColumn)),
+      hasStatus: companion?.hasStatus ?? false,
       // 🔴 The PHYSICAL answer, not the declared one, and it is the same probe the per-row badge
       // resolves — so the tab and the badge cannot disagree about whether the question is even
       // askable for this collection.
@@ -1884,8 +2192,10 @@ export class CollectionQueryService extends BaseService {
       // is deliberately not cached — so on a companion that predates the column, asking here
       // unconditionally would put a catalogue query on every filtered list, twice per page, for a
       // capability the other four states never consult. The one state that needs it pays for it.
+      // Asked only of a translation table: with none, the arm reads the components' stamps alone,
+      // each asked of its own table (`stamped`).
       hasUpdatedAt:
-        filter.state === "stale"
+        filter.state === "stale" && companion !== null
           ? await resolveCompanionColumn(
               this.adapter,
               companion.companionTableName,
@@ -1903,10 +2213,72 @@ export class CollectionQueryService extends BaseService {
             provenance: {
               scopeKind: "collection" as const,
               scopeSlug: args.collectionName,
+              ...provenanceFieldsOf(companion?.localizedFields ?? []),
             },
           }
         : {}),
     });
+  }
+
+  /**
+   * Build the SQL condition for the queue's filter, per {@link buildFieldMissingCondition}
+   * for `missing` and the provenance-aware staleness answer for `outOfDate` — the SAME
+   * condition the worklist's review tab and the per-row badge answer "out of date" with, so
+   * the queue and they cannot disagree about one document. `all` is the union: a field the
+   * queue can offer work on is either missing or out of date, and both arms are conditions
+   * on the companion rows, so one `OR` asks them together.
+   *
+   * Where provenance is recorded, `outOfDate` also takes a document whose held draft in the
+   * language is out of date by its own records ({@link draftOutOfDateSql}): the per-field
+   * answer judges a drafted field by its draft, so a stale draft beside a live value that is
+   * current or absent is still out-of-date work.
+   */
+  private async translationQueueCondition(
+    companion: CompanionSchema,
+    mainIdColumn: unknown,
+    args: {
+      collectionName: string;
+      filter: TranslationQueueWorkFilter;
+    }
+  ): Promise<SQLWrapper | undefined> {
+    if (!this.localization) return undefined;
+    const { filter } = args;
+    const missing =
+      filter.work === "missing" || filter.work === "all"
+        ? buildFieldMissingCondition({
+            ...translationConditionColumns(companion, mainIdColumn),
+            defaultLocale: this.localization.defaultLocale,
+            locale: filter.locale,
+          })
+        : undefined;
+    const liveOutOfDate =
+      filter.work === "outOfDate" || filter.work === "all"
+        ? await this.translationStatusCondition(companion, mainIdColumn, {
+            collectionName: args.collectionName,
+            filter: { locale: filter.locale, state: "stale" },
+          })
+        : undefined;
+    const draftOutOfDate =
+      liveOutOfDate !== undefined &&
+      (await translationProvenancePresent(this.adapter, this.logger))
+        ? draftOutOfDateSql({
+            scope: {
+              scopeKind: "collection",
+              scopeSlug: args.collectionName,
+              ...provenanceFieldsOf(companion.localizedFields),
+            },
+            entryId: sql`${mainIdColumn}`,
+            locale: sql`${filter.locale}`,
+          })
+        : undefined;
+    const outOfDate =
+      liveOutOfDate !== undefined && draftOutOfDate !== undefined
+        ? sql`(${liveOutOfDate} OR ${draftOutOfDate})`
+        : liveOutOfDate;
+    if (missing !== undefined && outOfDate !== undefined) {
+      return sql`(${missing} OR ${outOfDate})`;
+    }
+    return missing ?? outOfDate;
   }
 
   /**
@@ -2559,6 +2931,8 @@ export class CollectionQueryService extends BaseService {
      */
     user?: UserContext;
     authenticatedScope?: AuthenticatedScope;
+    /** The key behind `authenticatedScope`, for `_waitingForMe` alone. */
+    apiKeyId?: string;
     schema: DynamicSchema;
     companion: CompanionSchema | null;
     localeChain: string[] | null;
@@ -2584,6 +2958,11 @@ export class CollectionQueryService extends BaseService {
      * the filter it forwarded. Otherwise it is taken from `where` here.
      */
     translationFilter?: TranslationStatusFilter;
+    /**
+     * The translation queue's condition. Only ever given here: no filter
+     * carries it, so unlike `translationFilter` it is never taken from `where`.
+     */
+    translationQueueFilter?: TranslationQueueWorkFilter;
     /**
      * The workflow conditions, when the caller already stripped
      * `_pendingChange` and `_inRelease` from the filter it forwarded, as
@@ -2613,6 +2992,11 @@ export class CollectionQueryService extends BaseService {
     componentTables: Map<string, string>;
     componentTypeColumns: Map<string, string>;
     translationFilter: TranslationStatusFilter | null;
+    /**
+     * The translation queue's filter in effect, for a caller that forwards it
+     * to the count, as `translationFilter` is.
+     */
+    translationQueueFilter: TranslationQueueWorkFilter | null;
     /** The workflow conditions in effect, for a caller that forwards them. */
     workflowFilter: WorkflowFilter | null;
   }> {
@@ -2707,6 +3091,27 @@ export class CollectionQueryService extends BaseService {
       if (translationCondition) conditions.push(translationCondition);
     }
 
+    // The translation queue's condition, a condition on the companion table
+    // like the language filter. It arrives only as its own parameter, never in
+    // `where`: the queue's per-field predicate is not a filter a caller may
+    // write. A localized collection without a companion contributes no
+    // condition — a collection marked localized but holding no translatable
+    // field has no companion to ask — and a filter that narrows nothing would
+    // answer EVERYTHING as queue work, so absent means absent rather than
+    // skipped.
+    const translationQueueFilter = params.translationQueueFilter;
+    if (translationQueueFilter && companion) {
+      const queueCondition = await this.translationQueueCondition(
+        companion,
+        schema.id,
+        {
+          collectionName: params.collectionName,
+          filter: translationQueueFilter,
+        }
+      );
+      if (queueCondition) conditions.push(queueCondition);
+    }
+
     // The workflow keys (`_pendingChange`, `_inRelease`) come out next, for the
     // language filter's reason: each is a condition on another table, and the
     // extractors below would drop or refuse a key they do not recognize. A
@@ -2724,10 +3129,12 @@ export class CollectionQueryService extends BaseService {
           collectionName: params.collectionName,
           filter: workflowFilter,
           idColumn: schema.id,
+          statusColumn: schema.status,
           now: params.releaseNow,
           overrideAccess: params.overrideAccess,
           accessUser: params.accessUser,
           authenticatedScope: params.authenticatedScope,
+          apiKeyId: params.apiKeyId,
         }))
       );
     }
@@ -2771,6 +3178,7 @@ export class CollectionQueryService extends BaseService {
       componentTables,
       componentTypeColumns,
       translationFilter: translationFilter ?? null,
+      translationQueueFilter: translationQueueFilter ?? null,
       workflowFilter: workflowFilter ?? null,
     };
   }
@@ -2789,10 +3197,13 @@ export class CollectionQueryService extends BaseService {
     collectionName: string;
     filter: WorkflowFilter;
     idColumn: SQLWrapper | undefined;
+    /** The lifecycle column, which a part's stage reads its liveness from. */
+    statusColumn?: SQLWrapper;
     now: Date;
     overrideAccess?: boolean;
     accessUser?: UserContext;
     authenticatedScope?: AuthenticatedScope;
+    apiKeyId?: string;
   }): Promise<SQL[]> {
     const { filter, idColumn } = params;
     if (filter.inRelease !== null) {
@@ -2815,11 +3226,7 @@ export class CollectionQueryService extends BaseService {
     // read, so it must not keep a row either. A trusted read judged nobody, and
     // a site with no languages has only unlocalized rows, so both consider
     // every language.
-    const ruleLocales = currentRuleLanguage().locales;
-    const locales =
-      params.overrideAccess === true || ruleLocales.length === 0
-        ? null
-        : ruleLocales;
+    const locales = this.judgedLocales(params.overrideAccess);
     const conditions: SQL[] = [];
     if (filter.pendingChange) {
       conditions.push(
@@ -2841,6 +3248,49 @@ export class CollectionQueryService extends BaseService {
         })
       );
     }
+    if (filter.assignedToMe === true) {
+      conditions.push(
+        assignedToCondition({
+          dialect,
+          collectionName: params.collectionName,
+          entryId: idColumn,
+          locales,
+          holders: await this.readerHolders(params),
+        })
+      );
+    }
+    if (filter.waitingForMe === true) {
+      const waiting = await this.waitingFor(filter, {
+        collectionName: params.collectionName,
+        overrideAccess: params.overrideAccess,
+        accessUser: params.accessUser,
+        authenticatedScope: params.authenticatedScope,
+        apiKeyId: params.apiKeyId,
+      });
+      conditions.push(idsCondition(idColumn, waiting.ids));
+    }
+    if (filter.stage !== undefined) {
+      conditions.push(
+        await this.stageFilterCondition({
+          collectionName: params.collectionName,
+          stage: filter.stage,
+          idColumn,
+          statusColumn: params.statusColumn,
+          now: params.now,
+          locales,
+        })
+      );
+    }
+    if (filter.changedSinceApproved === true) {
+      conditions.push(
+        changedSinceApprovedCondition({
+          dialect,
+          collectionName: params.collectionName,
+          entryId: idColumn,
+          locales,
+        })
+      );
+    }
     if (filter.inRelease !== null) {
       conditions.push(
         inReleaseCondition({
@@ -2854,6 +3304,191 @@ export class CollectionQueryService extends BaseService {
       );
     }
     return conditions;
+  }
+
+  /**
+   * The languages this read's access rules were judged for: the language it
+   * reads and its fallback chain, or every language where it reads them all.
+   * A part in any other language is withheld from this read. A trusted read
+   * judged nobody, and a site with no languages has only unlocalized rows, so
+   * both consider every language (`null`).
+   */
+  private judgedLocales(
+    overrideAccess: boolean | undefined
+  ): readonly string[] | null {
+    const ruleLocales = currentRuleLanguage().locales;
+    return overrideAccess === true || ruleLocales.length === 0
+      ? null
+      : ruleLocales;
+  }
+
+  /**
+   * Each row's review state under `_review`, for a read that asks for it
+   * (`reviewState`), as the document's own review read places each part:
+   * read for the page at once (`rowReviewStatesOf`), among the parts the read
+   * may see. Only for a trusted read or a reader the read names: a visitor's
+   * rows carry no review key at all, nor do the rows of a collection no
+   * workflow holds.
+   */
+  private async attachReviewStates(
+    rows: Record<string, unknown>[],
+    params: {
+      collectionName: string;
+      overrideAccess?: boolean;
+      accessUser?: UserContext;
+    }
+  ): Promise<void> {
+    if (params.overrideAccess !== true && !params.accessUser) return;
+    // Loaded when asked: the workflows domain reaches the services this module is read by.
+    const { rowReviewStatesOf } = await import(
+      "../../workflows/row-review-states"
+    );
+    const ids = rows
+      .map(row => row.id)
+      .filter((id): id is string | number => id !== undefined && id !== null)
+      .map(String);
+    const reviews = await rowReviewStatesOf(
+      this.adapter,
+      params.collectionName,
+      ids,
+      this.judgedLocales(params.overrideAccess)
+    );
+    for (const row of rows) {
+      const parts = reviews.get(String(row.id));
+      if (parts) row._review = { parts };
+    }
+  }
+
+  /**
+   * The documents of a collection with a part waiting for this read's caller,
+   * by the waiting list's own read (`waitingEntryIds`), read once per filter:
+   * a list's rows and the count beside them carry the same filter object, so
+   * both keep the same documents. A trusted read stands for no one, and a
+   * key's scope that names no key builds no caller: both keep nothing.
+   */
+  private waitingFor(
+    filter: WorkflowFilter,
+    params: {
+      collectionName: string;
+      overrideAccess?: boolean;
+      accessUser?: UserContext;
+      authenticatedScope?: AuthenticatedScope;
+      apiKeyId?: string;
+    }
+  ): Promise<{ ids: string[]; capped: boolean }> {
+    const known = this.waitingReads.get(filter);
+    if (known) return known;
+    const read = (async () => {
+      const user = params.accessUser;
+      const userId = user?.id;
+      if (
+        params.overrideAccess === true ||
+        !user ||
+        typeof userId !== "string" ||
+        userId === ""
+      ) {
+        return { ids: [], capped: false };
+      }
+      const scope = keyScopeOf(params.authenticatedScope);
+      const keyId = params.apiKeyId;
+      if (scope !== undefined && !keyId) {
+        return { ids: [], capped: false };
+      }
+      // Loaded when asked: the workflows API reaches the services this module is read by.
+      const { waitingEntryIds } = await import("../../../api/workflows");
+      return waitingEntryIds(
+        scope === undefined || !keyId
+          ? // A person, a session's request included: judged as the person, as the waiting
+            // list's own route judges them.
+            { user, scope: undefined, caller: { kind: "user", userId } }
+          : { user, scope, caller: { kind: "key", keyId, userId, scope } },
+        params.collectionName,
+        WAITING_FILTER_CAP
+      );
+    })();
+    this.waitingReads.set(filter, read);
+    return read;
+  }
+
+  /**
+   * Whether the waiting read behind `filter`, if it carries `_waitingForMe`,
+   * stopped before reading everything, so a list's total is a floor.
+   */
+  private async waitingCapped(filter: WorkflowFilter | null): Promise<boolean> {
+    if (filter?.waitingForMe !== true) return false;
+    return (await this.waitingReads.get(filter))?.capped === true;
+  }
+
+  /**
+   * `_stage`'s condition: each part's stage as a step reads it, its liveness
+   * decided by the versions domain's one condition over the inputs read here
+   * once for the whole list (the due releases of the scope and its translation
+   * rows). A collection gone from the registry keeps nothing.
+   */
+  private async stageFilterCondition(params: {
+    collectionName: string;
+    stage: string;
+    idColumn: SQLWrapper;
+    statusColumn: SQLWrapper | undefined;
+    now: Date;
+    locales: readonly string[] | null;
+  }): Promise<SQL> {
+    const { entityOf } = await import("../../workflows/implicit-stage");
+    const { partLivenessInputs } = await import("../../versions/part-liveness");
+    const { stageCondition } = await import("../../workflows/stage-condition");
+    const entity = await entityOf({
+      scopeKind: "collection",
+      scopeSlug: params.collectionName,
+    });
+    if (entity === null) return sql`1 = 0`;
+    const localization = this.localization;
+    return stageCondition({
+      dialect: this.groupDialect(),
+      collectionName: params.collectionName,
+      entryId: params.idColumn,
+      status: params.statusColumn,
+      stage: params.stage,
+      locales: params.locales,
+      localized: entity.localized === true,
+      configuredLocales: (localization?.locales ?? []).map(l => l.code),
+      defaultLocale: localization?.defaultLocale ?? null,
+      liveness: await partLivenessInputs({
+        adapter: this.adapter,
+        scopeKind: "collection",
+        entity,
+        withLanguages: entity.localized === true,
+        now: params.now,
+      }),
+    });
+  }
+
+  /**
+   * The people and roles the reader stands for when work is assigned (`holdersOf`): a person as
+   * themselves and their roles, a key as its roles alone. A trusted read stands for no one, so
+   * "assigned to me" keeps nothing on it.
+   */
+  private async readerHolders(params: {
+    overrideAccess?: boolean;
+    accessUser?: UserContext;
+    authenticatedScope?: AuthenticatedScope;
+  }): Promise<ReviewAssignee[]> {
+    const userId = params.accessUser?.id;
+    if (
+      params.overrideAccess === true ||
+      typeof userId !== "string" ||
+      userId === ""
+    ) {
+      return [];
+    }
+    // Loaded when asked: the workflow holders read the role services, which reach this module.
+    const { holdersOf } = await import("../../workflows/holders");
+    const keyScope = keyScopeOf(params.authenticatedScope);
+    return holdersOf(
+      this.adapter,
+      keyScope === undefined
+        ? { kind: "user", userId }
+        : { kind: "key", userId, scope: keyScope }
+    );
   }
 
   /**
@@ -2908,9 +3543,15 @@ export class CollectionQueryService extends BaseService {
   }): Promise<void> {
     if (!isPlainObject(params.where)) return;
     const where = params.where;
-    const used = [PENDING_CHANGE_KEY, IN_RELEASE_KEY, STRANDED_STAGE_KEY].find(
-      key => Object.prototype.hasOwnProperty.call(where, key)
-    );
+    const used = [
+      PENDING_CHANGE_KEY,
+      IN_RELEASE_KEY,
+      STRANDED_STAGE_KEY,
+      ASSIGNED_TO_ME_KEY,
+      CHANGED_SINCE_APPROVED_KEY,
+      STAGE_KEY,
+      WAITING_FOR_ME_KEY,
+    ].find(key => Object.prototype.hasOwnProperty.call(where, key));
     if (used === undefined) return;
     const denied = await this.denyCollectionRead({
       collectionName: params.collectionName,
@@ -2941,28 +3582,18 @@ export class CollectionQueryService extends BaseService {
 
   /**
    * Whether this read's caller may read releases, asked of the releases
-   * service, which owns that decision.
-   *
-   * A trusted read has already decided who is asking. Without the releases
-   * service there is no one to ask, and the answer is no: a filter on release
-   * contents is refused rather than run unjudged.
+   * service, which owns that decision (`callerMayReadReleases`): without it,
+   * a filter on release contents is refused rather than run unjudged.
    */
-  private async mayReadReleases(params: {
+  private mayReadReleases(params: {
     overrideAccess?: boolean;
     accessUser?: UserContext;
     authenticatedScope?: AuthenticatedScope;
   }): Promise<boolean> {
-    if (params.overrideAccess === true) return true;
-    if (!container.has("releasesService")) return false;
-    const user = params.accessUser;
-    return container.get<ReleasesService>("releasesService").mayRead({
-      userId: user?.id ?? null,
-      // Forwarded so a code-defined rule judges the real person, as every
-      // other constructor of a release actor does.
-      ...(user?.roles !== undefined && { userRoles: user.roles }),
-      ...(params.authenticatedScope !== undefined && {
-        authenticatedScope: params.authenticatedScope,
-      }),
+    return callerMayReadReleases({
+      overrideAccess: params.overrideAccess,
+      user: params.accessUser,
+      authenticatedScope: params.authenticatedScope,
     });
   }
 
@@ -3112,6 +3743,8 @@ export class CollectionQueryService extends BaseService {
      * sees the grant, so the waiver does not travel.
      */
     hooksWaived?: boolean;
+    /** The language the version is spelled for, where it is not the read's own. */
+    revisionLocale?: string;
     /** Translation counters the read already took (`attachDocumentVersions`). */
     knownLanguages?: {
       revisions: ReadonlyMap<string, ReadonlyMap<string, number>>;
@@ -3429,7 +4062,7 @@ export class CollectionQueryService extends BaseService {
     attachDocumentVersions(finalData, {
       stored: storedRevisions,
       localization: this.localization,
-      locale: params.locale,
+      locale: params.revisionLocale ?? params.locale,
       known: params.knownLanguages,
     });
 
@@ -3852,6 +4485,17 @@ export class CollectionQueryService extends BaseService {
      */
     authenticatedScope?: AuthenticatedScope;
     /**
+     * The API key behind `authenticatedScope`, by id: what the waiting list
+     * names a key's caller by. Passed through only to build that caller for
+     * `_waitingForMe`; a scope with no key id keeps nothing there.
+     */
+    apiKeyId?: string;
+    /**
+     * Give each row its review state under `_review`, each part where it
+     * stands, for a collection a workflow holds; a visitor's rows get none.
+     */
+    reviewState?: boolean;
+    /**
      * Draft/Published filter override. Only takes effect when the collection
      * has Draft/Published enabled (collection.status === true).
      * - 'published' (default for public callers): only published rows
@@ -3876,6 +4520,8 @@ export class CollectionQueryService extends BaseService {
     sourceLocales?: boolean;
     /** `"all"`: attach every language's values beside the read's own (`_allLocales`). */
     translations?: "all";
+    /** The language the version is spelled for, where it is not the read's own (`readOfEveryLanguage`). */
+    revisionLocale?: string;
     /** Arbitrary data passed to hooks via context */
     context?: Record<string, unknown>;
     /** The HTTP request behind this operation, when one produced it. */
@@ -3886,6 +4532,13 @@ export class CollectionQueryService extends BaseService {
      * {@link readHooksWaived}.
      */
     hookExemptRead?: HookExemptRead;
+    /**
+     * Keep only the entries with translation work in one language: fields
+     * missing there, out of date there, or both. The translation queue's own
+     * condition, set by the queue's read and by no request: no filter can
+     * carry it, so a caller's `where` cannot ask it.
+     */
+    translationQueueFilter?: TranslationQueueWorkFilter;
   }): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     try {
       // An offset that names no row, or one beside a page, is refused before
@@ -3983,11 +4636,16 @@ export class CollectionQueryService extends BaseService {
         | { kind: "unknown" } => {
         const sortFieldSnake = toSnakeCase(sortField);
         // A localized sort field lives in the companion table (absent
-        // from the main schema), ordered by a correlated subquery below.
+        // from the main schema), ordered by a correlated subquery below. A
+        // repeater or group keeping one structure is not one: it sorts on its
+        // structure, the main table's column every language reads, as a
+        // filter judges it (`localizedFilterContext`).
         const localizedSortField =
           companion && localeChain
             ? companion.localizedFields.find(
-                f => f.name === sortField || f.column === sortFieldSnake
+                f =>
+                  f.sharedStructure === undefined &&
+                  (f.name === sortField || f.column === sortFieldSnake)
               )
             : undefined;
         if (localizedSortField) {
@@ -4098,6 +4756,7 @@ export class CollectionQueryService extends BaseService {
         componentTables,
         componentTypeColumns,
         translationFilter,
+        translationQueueFilter,
         workflowFilter,
       } = await this.resolveReadConditions({
         collectionName: params.collectionName,
@@ -4110,6 +4769,7 @@ export class CollectionQueryService extends BaseService {
         accessUser,
         user: params.fieldAccessUser ?? params.user,
         authenticatedScope: params.authenticatedScope,
+        apiKeyId: params.apiKeyId,
         schema,
         companion,
         localeChain,
@@ -4117,6 +4777,7 @@ export class CollectionQueryService extends BaseService {
         extractGeo: true,
         // A trusted list asks no read rule; a bulk write's narrows it instead.
         ruleFilter: access.filter ?? params.writeRuleFilter,
+        translationQueueFilter: params.translationQueueFilter,
       });
       const hasGeoFilters = geoFilters.length > 0;
 
@@ -4157,6 +4818,9 @@ export class CollectionQueryService extends BaseService {
                 nonText: companion.localizedFields.some(
                   field => field.column === named.column && field.nonText
                 ),
+                // An untranslated collection's empty string is its value,
+                // as it was on the collection's own row.
+                blankIsValue: collection.localized !== true,
               }),
               // A missing translation reads as NULL.
               nullable: true,
@@ -4251,6 +4915,9 @@ export class CollectionQueryService extends BaseService {
           // Without it the count ignores the filter and over-counts
           // totalDocs/totalPages when a language filter is active.
           translationFilter: translationFilter ?? undefined,
+          // The queue's condition, for the same reason: the total has to count
+          // the same documents the page lists.
+          translationQueueFilter: translationQueueFilter ?? undefined,
           // The workflow keys were stripped with it, and for the same reason
           // are passed explicitly: without them the total would count every
           // entry beside a page of the few the filter keeps.
@@ -4290,6 +4957,10 @@ export class CollectionQueryService extends BaseService {
           // and reports the unscoped total beside correctly filtered rows —
           // disclosing how many rows exist outside the grant.
           authenticatedScope: params.authenticatedScope,
+          // And the key behind that scope, by id: `_waitingForMe` names a key's caller by it. The
+          // count shares the page's waiting read today (memoized per filter), but it carries its
+          // own caller so it never depends on that cache to judge a key as the page did.
+          apiKeyId: params.apiKeyId,
         };
         // The page's own access: the total counts the entries the page's
         // filter matched, not those of a second answer of the rule.
@@ -4331,7 +5002,7 @@ export class CollectionQueryService extends BaseService {
         localeChain !== null &&
         chainCoversVersion(localeChain, {
           localization: this.localization,
-          locale: params.locale,
+          locale: params.revisionLocale ?? params.locale,
         });
       const knownFirst = countersWithContent
         ? undefined
@@ -4585,12 +5256,23 @@ export class CollectionQueryService extends BaseService {
       // Use geo-filtered entries for the rest of the pipeline
       expandedEntries = geoFilteredEntries;
 
+      // The rows the query returned, as it returned them, taken before the
+      // read's hooks: a hook may turn the page around or hand back fewer rows,
+      // and neither may move where a caller pages from. Carried beside the
+      // rows the hooks hand back for the reads that page from where the last
+      // row read stands, which are the translation queue's.
+      const rowsRead: RowsRead | undefined =
+        params.translationQueueFilter === undefined
+          ? undefined
+          : rowsReadOf(expandedEntries);
+
       // The read-response pipeline. `getEntry` runs the same one over its
       // single document.
       const finalData = await this.finalizeReadRows({
         rows: expandedEntries,
         hooksWaived,
         knownLanguages,
+        revisionLocale: params.revisionLocale,
         collectionName: params.collectionName,
         // The collection record this read was planned from, so a `dbName`
         // collection's contributed columns are found under its real table.
@@ -4605,6 +5287,14 @@ export class CollectionQueryService extends BaseService {
         ...readCallerOf(params),
       });
 
+      if (params.reviewState === true) {
+        await this.attachReviewStates(finalData, {
+          collectionName: params.collectionName,
+          overrideAccess: params.overrideAccess,
+          accessUser,
+        });
+      }
+
       // Build paginated response with all metadata
       const paginatedResponse = buildPaginatedResponse(finalData, {
         total: totalDocs,
@@ -4613,10 +5303,16 @@ export class CollectionQueryService extends BaseService {
         // An offset read reports its paging from where it started.
         ...(params.offset === undefined ? {} : { offset: params.offset }),
       });
+      if (rowsRead !== undefined) paginatedResponse.rowsRead = rowsRead;
       // Paged from the rows counted, but reported as the cap: the list says
       // "more than this many", and its pages beyond the cap stay reachable.
       if (totalCapped && cappedAt !== undefined) {
         paginatedResponse.totalDocs = cappedAt;
+        paginatedResponse.totalCapped = true;
+      }
+      // A `_waitingForMe` read that stopped before reading everything keeps
+      // the documents it read: more may wait, so the total is a floor.
+      if (await this.waitingCapped(workflowFilter)) {
         paginatedResponse.totalCapped = true;
       }
 
@@ -4627,6 +5323,8 @@ export class CollectionQueryService extends BaseService {
         data: paginatedResponse,
       };
     } catch (caught: unknown) {
+      const again = await this.afterMove(params, caught);
+      if (again) return this.listEntries(again);
       // A read the database is not migrated for answers as such, not as a 500.
       const error = await asNotMigrated(
         caught,
@@ -4659,6 +5357,32 @@ export class CollectionQueryService extends BaseService {
         ...errorEnvelopeFields(error),
       };
     }
+  }
+
+  /** The requests being made again after a move, so none is made a third time. */
+  private readonly madeAgain = new WeakSet<object>();
+
+  /**
+   * The request to make again, when a read filtered on a field group failed because the storage
+   * migration moved the group's table under this server (`followedMove`); undefined otherwise, and
+   * for a request already made again. What the failed read had resolved about the group's tables is
+   * left out of it.
+   */
+  private async afterMove<P extends object>(
+    params: P,
+    error: unknown
+  ): Promise<P | undefined> {
+    if (this.madeAgain.has(params)) return undefined;
+    if (!(await this.fieldGroupDataService?.followedMove(error))) {
+      return undefined;
+    }
+    const again: P = {
+      ...params,
+      resolvedComponentTables: undefined,
+      resolvedComponentTypeColumns: undefined,
+    };
+    this.madeAgain.add(again);
+    return again;
   }
 
   /**
@@ -4993,6 +5717,7 @@ export class CollectionQueryService extends BaseService {
       accessUser,
       user: params.fieldAccessUser ?? params.user,
       authenticatedScope: params.authenticatedScope,
+      apiKeyId: params.apiKeyId,
       schema,
       companion,
       localeChain,
@@ -5003,7 +5728,8 @@ export class CollectionQueryService extends BaseService {
       // Stripped from the `where` `listEntries` forwards, so it is passed
       // separately or the aggregate would find nothing and over-count.
       translationFilter: params.translationFilter,
-      // Stripped with it, and passed separately for the same reason.
+      // Never in `where`, so only ever passed separately.
+      translationQueueFilter: params.translationQueueFilter,
       workflowFilter: params.workflowFilter,
       // Resolved once for this request by the caller; see the parameters.
       resolvedComponentTables: params.resolvedComponentTables,
@@ -5053,6 +5779,8 @@ export class CollectionQueryService extends BaseService {
         data: { totalDocs },
       };
     } catch (error: unknown) {
+      const again = await this.afterMove(params, error);
+      if (again) return this.countEntries(again, settled);
       return this.countFailed(params.collectionName, error, params);
     }
   }
@@ -5144,6 +5872,8 @@ export class CollectionQueryService extends BaseService {
         },
       };
     } catch (error: unknown) {
+      const again = await this.afterMove(params, error);
+      if (again) return this.countEntriesUpTo(again, settled);
       // Reported as `countEntries` reports it, so a refusal stays a typed 403.
       return this.countFailed(params.collectionName, error, params);
     }
@@ -5236,6 +5966,8 @@ export class CollectionQueryService extends BaseService {
         },
       };
     } catch (caught: unknown) {
+      const again = await this.afterMove(params, caught);
+      if (again) return this.groupEntries(again);
       // A read the database is not migrated for answers as such, not as a 500.
       const error = await asNotMigrated(
         caught,
@@ -5406,6 +6138,8 @@ export class CollectionQueryService extends BaseService {
 
       return this.timeseriesAnswer(window, interval, counted);
     } catch (caught: unknown) {
+      const again = await this.afterMove(params, caught);
+      if (again) return this.timeseriesEntries(again);
       // A read the database is not migrated for answers as such, not as a 500.
       const error = await asNotMigrated(
         caught,
@@ -5561,6 +6295,8 @@ export class CollectionQueryService extends BaseService {
     sourceLocales?: boolean;
     /** `"all"`: attach every language's values beside the read's own (`_allLocales`). */
     translations?: "all";
+    /** The language the version is spelled for, where it is not the read's own (`readOfEveryLanguage`). */
+    revisionLocale?: string;
     /**
      * Attach `_details`: where the site serves the entry, and who made and
      * changed it (`entryDetails`). Who is personal data, so the route asks
@@ -5789,7 +6525,7 @@ export class CollectionQueryService extends BaseService {
         companion &&
         chainCoversVersion(localeChain, {
           localization: this.localization,
-          locale: params.locale,
+          locale: params.revisionLocale ?? params.locale,
         }) &&
         companionReady
           ? localeChain
@@ -5830,7 +6566,11 @@ export class CollectionQueryService extends BaseService {
           fillCompanionFields({
             rows: [entry],
             companionRows: joined.companionRows,
-            localizedFields: companion.localizedFields,
+            // A container placing a component is put back by its component's fields.
+            localizedFields: await withComponentShapes(
+              companion.localizedFields,
+              this.db
+            ),
             localeChain: joinedLocaleChain,
             // A read scoped to published content takes only the languages published.
             statusValues:
@@ -6136,9 +6876,16 @@ export class CollectionQueryService extends BaseService {
             ? await findPartDrafts(draftRepo, draftRef, draftLocale)
             : undefined;
         if (parts) sharedChangesPending = parts.shared !== undefined;
+        // A structured field's held share is laid over the entry as this
+        // read assembled it, in the language it reads.
         const workingDraft = parts
           ? holdsPendingChange(parts)
-            ? { snapshot: combinedDraft({}, parts) }
+            ? {
+                snapshot: combinedDraft({}, parts, {
+                  keys: await partKeysOf(fields),
+                  live: expandedEntry,
+                }),
+              }
             : undefined
           : await draftRepo.findWorkingDraft(draftRef, draftLocale);
         // Mirror the write gate's eligibility check before overlaying: a
@@ -6368,6 +7115,7 @@ export class CollectionQueryService extends BaseService {
         rows: [expandedEntry],
         hooksWaived,
         knownLanguages,
+        revisionLocale: params.revisionLocale,
         // afterRead handlers on a read by id receive the document itself.
         single: true,
         collectionName: params.collectionName,
@@ -6414,6 +7162,8 @@ export class CollectionQueryService extends BaseService {
         resolvedEntryId,
       };
     } catch (caught: unknown) {
+      const again = await this.afterMove(params, caught);
+      if (again) return this.getEntry(again);
       // A read the database is not migrated for answers as such, not as a 500.
       const error = await asNotMigrated(
         caught,

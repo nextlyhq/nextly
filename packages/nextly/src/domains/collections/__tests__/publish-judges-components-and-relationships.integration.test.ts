@@ -18,6 +18,8 @@ process.env.NEXTLY_SECRET =
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
+import { NOT_AN_ENTRY_WRITE } from "../../../shared/lib/entry-validation";
+
 import { grantTo } from "../../../__tests__/fixtures/permission-holders";
 import {
   defineCollection,
@@ -164,8 +166,8 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         localized: true,
         fields: [text({ name: "body" })],
       }),
-      // Translated, its translated group holding a password: both are kept on
-      // the translations row.
+      // Translated: its heading and its group's text kept on the translations
+      // row (the group's overlay), the group's password in its one structure.
       defineFieldGroup({
         slug: "vault",
         localized: true,
@@ -173,7 +175,6 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
           text({ name: "heading" }),
           group({
             name: "box",
-            localized: true,
             fields: [text({ name: "b" }), password({ name: "pin" })],
           }),
         ],
@@ -1025,6 +1026,7 @@ describe.each(getConfiguredTestDialects())(
           parentId: ids.sweeping,
           parentTable: "dc_sweeping",
           access: { overrideAccess: true },
+          write: NOT_AN_ENTRY_WRITE,
           fields: [remark] as never,
           data: { remark: { body } },
           locale,
@@ -1036,6 +1038,7 @@ describe.each(getConfiguredTestDialects())(
         parentId: ids.growing,
         parentTable: "dc_growing",
         access: { overrideAccess: true },
+        write: NOT_AN_ENTRY_WRITE,
         fields: [fieldGroup({ name: "extra", component: "card" })] as never,
         data: { extra: card("stored") },
       });
@@ -1045,6 +1048,7 @@ describe.each(getConfiguredTestDialects())(
         parentId: ids.growingAll,
         parentTable: "dc_growing",
         access: { overrideAccess: true },
+        write: NOT_AN_ENTRY_WRITE,
         fields: [fieldGroup({ name: "extra", component: "card" })] as never,
         data: { extra: card("stored") },
       });

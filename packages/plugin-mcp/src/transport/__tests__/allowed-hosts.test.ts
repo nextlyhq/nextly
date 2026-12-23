@@ -81,3 +81,74 @@ describe("the hostnames the endpoint answers on", () => {
     expect(resolveAllowedHosts()).toEqual(["localhost", "127.0.0.1", "[::1]"]);
   });
 });
+
+/**
+ * A site with no fixed app address still says which addresses are its own: the
+ * origins it lists in `NEXTLY_ALLOWED_ORIGINS`, and on Vercel the deployment's
+ * own addresses. Those are the names the endpoint answers on then, before it
+ * falls back to localhost, and never every host.
+ */
+describe("the hostnames with no fixed app address", () => {
+  function nothingFixed(): void {
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "");
+    vi.stubEnv("NEXTLY_ALLOWED_ORIGINS", "");
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "");
+    vi.stubEnv("VERCEL_URL", "");
+    vi.stubEnv("VERCEL_BRANCH_URL", "");
+  }
+
+  it("answers on the hostnames the site lists as its own origins", () => {
+    nothingFixed();
+    vi.stubEnv(
+      "NEXTLY_ALLOWED_ORIGINS",
+      "https://cms.example.com, http://localhost:3005"
+    );
+
+    expect(resolveAllowedHosts()).toEqual(["cms.example.com", "localhost"]);
+  });
+
+  it("answers on Vercel's own addresses for the deployment", () => {
+    nothingFixed();
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "my-site.com");
+    vi.stubEnv("VERCEL_URL", "my-site-abc123.vercel.app");
+    vi.stubEnv("VERCEL_BRANCH_URL", "my-site-git-main.vercel.app");
+
+    expect(resolveAllowedHosts()).toEqual([
+      "my-site.com",
+      "my-site-abc123.vercel.app",
+      "my-site-git-main.vercel.app",
+    ]);
+  });
+
+  it("joins the listed origins and Vercel's addresses into one list", () => {
+    nothingFixed();
+    vi.stubEnv("NEXTLY_ALLOWED_ORIGINS", "https://cms.example.com");
+    vi.stubEnv("VERCEL_URL", "my-site-abc123.vercel.app");
+
+    expect(resolveAllowedHosts()).toEqual([
+      "cms.example.com",
+      "my-site-abc123.vercel.app",
+    ]);
+  });
+
+  it("still prefers the fixed app address when one is set", () => {
+    nothingFixed();
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://app.example.com");
+    vi.stubEnv("NEXTLY_ALLOWED_ORIGINS", "https://cms.example.com");
+
+    expect(resolveAllowedHosts()).toEqual(["app.example.com"]);
+  });
+
+  it("never answers on every host, whatever it is given", () => {
+    // A wildcard or a blank entry in a list must widen nothing: the endpoint
+    // checks Host against these names, and "*" would be taken literally by
+    // nothing and generously by nobody, so it is dropped rather than kept.
+    nothingFixed();
+    vi.stubEnv("NEXTLY_ALLOWED_ORIGINS", "*, ,https://*");
+    vi.stubEnv("VERCEL_URL", "*");
+
+    const hosts = resolveAllowedHosts();
+    expect(hosts).toEqual(["localhost", "127.0.0.1", "[::1]"]);
+    expect(hosts.some(host => host.includes("*"))).toBe(false);
+  });
+});

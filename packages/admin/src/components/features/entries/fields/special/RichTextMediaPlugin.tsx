@@ -167,7 +167,7 @@ export function RichTextMediaPlugin({
       onOpenChange={handleOpenChange}
       onSelect={handleMediaSelect}
       accept="image/*"
-      title="Insert Image"
+      title="Add image"
     />
   );
 }

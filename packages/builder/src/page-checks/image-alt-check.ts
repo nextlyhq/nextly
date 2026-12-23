@@ -20,7 +20,11 @@
  */
 import { walkNodes, type BlockNode } from "@nextlyhq/blocks-engine";
 
-import { altModeOf, imageGroupOf, type ImageGroup } from "../image-group";
+import {
+  altModeOf,
+  imageGroupOf,
+  type ImageGroup,
+} from "../inspector/content/image-group";
 
 import type { PageCheck, PageCheckResult, ResolvedPage } from "./page-checks";
 import { bound, holds } from "./stored-values";
@@ -77,7 +81,7 @@ function missingAlt(
       part: "may-be-missing",
       what: "Image may be missing alt text",
       why: "Its picture comes from a field, and a picture there may have no alt text, so screen readers can’t describe it.",
-      todo: "Write alt text here, bind Alt text to a field, or tick “Decorative, no alt text” if it only decorates.",
+      todo: "Write alt text here, connect Alt text to a field, or tick “Decorative, no alt text” if it only decorates.",
       fix,
     };
   }

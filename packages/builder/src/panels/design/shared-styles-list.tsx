@@ -1,0 +1,327 @@
+/**
+ * The Shared styles tab's list and what is said around it: the filter bar,
+ * the note above the list, the notes while pages are counted, the styles
+ * withheld from removal, the list of rows, and the rows not yet read.
+ *
+ * @module shared-styles-list
+ */
+
+import * as React from "react";
+
+import { PANEL_EMPTY_WORDS } from "../../glossary/panel-help-words";
+import {
+  SHARED_STYLE_COUNTING_NOTE,
+  SHARED_STYLE_UNCOUNTABLE_NOTE,
+  SHARED_STYLE_UNUSED_UNCERTAIN,
+  SHARED_STYLES_WORD,
+  type SharedStyleRow,
+} from "../../styles/shared-style-library";
+import { firstStepOf, PanelEmpty, type FirstStepHost } from "../panel-help";
+
+import type { Issue } from "./shared-styles-usage";
+import { FilterCount, UsageFilterPills } from "./usage-filter";
+import {
+  inSharedStyleFilter,
+  sharedStyleFilterEmpty,
+  type SharedStyleFilter,
+  type SharedStyleStanding,
+} from "./usage-filter-rule";
+import { CountedByJobs } from "./usage-reads";
+
+/**
+ * The filters over the list: All, Unused and Used on this page, and Locked
+ * beside them, each with how many styles it leaves of those the other one
+ * lists. Unused is counted only once every count is exact, and Used on this
+ * page only once the open page is read in full: until then a number there
+ * would be a guess.
+ */
+export function FilterBar({
+  rows,
+  filter,
+  onFilter,
+  standingOf,
+  exact,
+  pageRead,
+}: {
+  rows: readonly SharedStyleRow[];
+  filter: SharedStyleFilter;
+  onFilter: (filter: SharedStyleFilter) => void;
+  standingOf: (row: SharedStyleRow) => SharedStyleStanding;
+  /** Whether every style's count is exact. */
+  exact: boolean;
+  /** Whether the open page was read in full. */
+  pageRead: boolean;
+}): React.JSX.Element {
+  const countOf = (candidate: SharedStyleFilter): number | undefined => {
+    if (candidate.usage === "unused" && !exact) return undefined;
+    if (candidate.usage === "page" && !pageRead) return undefined;
+    return rows.filter(row =>
+      inSharedStyleFilter(row, candidate, standingOf(row))
+    ).length;
+  };
+  return (
+    <div className="nx-shared-styles__filters">
+      <UsageFilterPills
+        label={`Show ${SHARED_STYLES_WORD}`}
+        value={filter.usage}
+        onChange={usage => onFilter({ ...filter, usage })}
+        countOf={usage => countOf({ ...filter, usage })}
+      />
+      <button
+        type="button"
+        className="nx-usage-filter__choice"
+        aria-pressed={filter.locked}
+        onClick={() => onFilter({ ...filter, locked: !filter.locked })}
+      >
+        Locked
+        <FilterCount count={countOf({ ...filter, locked: true })} />
+      </button>
+    </div>
+  );
+}
+
+/** A rename refused for this style, shown in its details. */
+export function issueOf(issue: Issue | null, id: string): string | null {
+  return issue?.id === id ? issue.reason : null;
+}
+
+/** A refused rename whose details are closed, shown above the list instead. */
+export function issueBesideList(
+  issue: Issue | null,
+  openId: string | null
+): string | null {
+  return issue === null || issue.id === openId ? null : issue.reason;
+}
+
+/**
+ * The one note while counts are floors, at the top of the list, and while
+ * pages are still being counted, what counts them. Carries the id Remove unused points at when it says why that waits.
+ */
+export function TopNote({
+  note,
+  says,
+  jobs,
+}: {
+  note: string | undefined;
+  /** Whether it says why Remove unused waits. */
+  says: boolean;
+  jobs: boolean;
+}): React.JSX.Element | null {
+  if (note === undefined) return null;
+  return (
+    <div className="nx-shared-styles__counting">
+      <p
+        className="nx-vars__note"
+        id={says ? "nx-shared-styles-withheld" : undefined}
+      >
+        {note}
+      </p>
+      {jobs ? <CountedByJobs /> : null}
+    </div>
+  );
+}
+
+/** The read-only line, a usage read that failed, and a refused rename. */
+export function PanelNotes({
+  readOnly,
+  usageFailed,
+  issue,
+}: {
+  readOnly: boolean;
+  usageFailed: boolean;
+  issue: string | null;
+}): React.JSX.Element {
+  return (
+    <>
+      {readOnly ? (
+        <p className="nx-vars__note">
+          {`You can view the site’s ${SHARED_STYLES_WORD} but not change them.`}
+        </p>
+      ) : null}
+      {usageFailed ? (
+        <p className="nx-vars__alert" role="alert">
+          {`Where these ${SHARED_STYLES_WORD} are used could not be read.`}
+        </p>
+      ) : null}
+      {issue === null ? null : (
+        <p className="nx-vars__alert" role="alert">
+          {issue}
+        </p>
+      )}
+    </>
+  );
+}
+
+/**
+ * Why the tab's counts are floors: the site is still being counted (or may
+ * be), or it cannot be counted in full, so they stay floors. Undefined while
+ * every page is counted, whatever one style's own count says.
+ */
+export type FloorReason = "counting" | "permanent" | undefined;
+
+export function floorReason(
+  whole: boolean | undefined,
+  counting: "yes" | "unknown" | "no"
+): FloorReason {
+  if (whole !== false) return undefined;
+  return counting === "no" ? "permanent" : "counting";
+}
+
+/**
+ * Which notes the tab says about floors. While counts are floors, ONE note
+ * says why, at the top of the list, where the counts first read as
+ * minimums. It covers the minimums, the rows Unused holds back and Remove
+ * unused waiting, so neither the head nor the list says it again. Rows held back while every page is counted (one
+ * style's count cut short) get their own line in the list: nothing is
+ * waiting, and the proven rows are listed.
+ */
+export function countingNotes(
+  withheld: boolean,
+  reason: FloorReason
+): {
+  withheld: boolean;
+  /** Whether the top note says why Remove unused waits. */
+  one: boolean;
+  /** The top note's words, while counts are floors. */
+  top: string | undefined;
+  /** Whether that note says pages are still being checked, so who counts them. */
+  jobs: boolean;
+} {
+  return {
+    withheld,
+    one: reason !== undefined,
+    top:
+      reason === "counting"
+        ? SHARED_STYLE_COUNTING_NOTE
+        : reason === "permanent"
+          ? SHARED_STYLE_UNCOUNTABLE_NOTE
+          : undefined,
+    jobs: reason === "counting",
+  };
+}
+
+/**
+ * Whether Unused is holding back a row the search found: one whose zero is
+ * not counted in full yet, so it is neither used nor certainly unused.
+ */
+export function unusedWithheld(
+  filter: SharedStyleFilter,
+  found: readonly SharedStyleRow[],
+  standingOf: (row: SharedStyleRow) => SharedStyleStanding
+): boolean {
+  return (
+    filter.usage === "unused" &&
+    found.some(
+      row => (!filter.locked || row.locked) && standingOf(row).use === undefined
+    )
+  );
+}
+
+/**
+ * Unused while it holds rows back: the rows proven unused, and, when the top
+ * note does not already say why (every page counted, but one style's count
+ * cut short), a line that says so.
+ */
+function WithheldList({
+  covered,
+  listed,
+  children,
+}: {
+  covered: boolean;
+  listed: boolean;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <>
+      {covered ? null : (
+        <p className="nx-vars__empty">{SHARED_STYLE_UNUSED_UNCERTAIN}</p>
+      )}
+      {listed ? <ul className="nx-vars__list">{children}</ul> : null}
+    </>
+  );
+}
+
+/** The rows, or what to say when there are none or none match. */
+export function StyleList({
+  rows,
+  found,
+  filter,
+  query,
+  withheld,
+  covered,
+  teach,
+  children,
+}: {
+  rows: readonly SharedStyleRow[];
+  /** The rows the search and the filter leave. */
+  found: readonly SharedStyleRow[];
+  filter: SharedStyleFilter;
+  query: string;
+  /**
+   * Unused is holding back rows whose zero is not counted in full yet. The
+   * rows proven unused are still listed, each judged on its own.
+   */
+  withheld: boolean;
+  /** Whether the top note already says why rows are held back. */
+  covered: boolean;
+  /**
+   * How the empty list teaches its first use: to someone who may make a
+   * shared style, how one is made and the button that starts it; absent, it
+   * says only that there are none.
+   */
+  teach: FirstStepHost | undefined;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  // Whenever Unused holds a row back it says so, beside the rows it lists.
+  if (withheld && rows.length > 0) {
+    return (
+      <WithheldList covered={covered} listed={found.length > 0}>
+        {children}
+      </WithheldList>
+    );
+  }
+  if (rows.length === 0) {
+    const words = PANEL_EMPTY_WORDS.sharedStyles;
+    return (
+      <PanelEmpty
+        kind="shared-styles"
+        title={words.title}
+        {...(teach === undefined
+          ? {}
+          : {
+              line: words.line,
+              action: firstStepOf(teach, "save-as-shared-style"),
+            })}
+      />
+    );
+  }
+  if (found.length === 0) {
+    return (
+      <p className="nx-vars__empty">{sharedStyleFilterEmpty(filter, query)}</p>
+    );
+  }
+  return <ul className="nx-vars__list">{children}</ul>;
+}
+
+/** What shows while the library is being read, or after a read failed. */
+export function Unread({
+  absence,
+}: {
+  absence: "pending" | "failed";
+}): React.JSX.Element {
+  const failed = absence === "failed";
+  return (
+    <div className="nx-vars nx-shared-styles">
+      <div className="nx-vars__body">
+        <p
+          className={failed ? "nx-vars__alert" : "nx-vars__note"}
+          role={failed ? "alert" : "status"}
+        >
+          {failed
+            ? `This site’s ${SHARED_STYLES_WORD} could not be read, so none can be shown or changed. Reload to try again.`
+            : `Reading this site’s ${SHARED_STYLES_WORD}…`}
+        </p>
+      </div>
+    </div>
+  );
+}

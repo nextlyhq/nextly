@@ -9,13 +9,23 @@
  * FREE OF SERVER IMPORTS, for the reason `pages-search-contract.ts` gives: the
  * routes reach the Direct API through `nextly/runtime`, which is server-only.
  * Its imports are another contract module's types, the engine's document
- * type, and core's slug rule from `nextly/slugify`, a client-safe leaf, so
+ * type, and core's slug rule through the SDK's routing entry, which
+ * re-exports core's client-safe `nextly/slugify` leaf, so
  * the dialog and the route make an address by one implementation.
  *
  * @module pages-write-contract
  */
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
-import { slugify } from "nextly/slugify";
+import {
+  countCharacters,
+  isInvisibleText,
+  LIMIT_WARNING_RATIO,
+  type BlockDocument,
+} from "@nextlyhq/blocks-engine";
+import {
+  SLUG_SEGMENT_MAX_BYTES,
+  slugify,
+  slugWithin,
+} from "@nextlyhq/plugin-sdk/routing";
 
 import type { PageItem, PageReference } from "./pages-search-contract";
 
@@ -29,10 +39,59 @@ export const PAGE_ROUTE_PATH = "/pages/:collection/:id";
 export const PAGE_DUPLICATE_ROUTE_PATH = "/pages/:collection/:id/duplicate";
 
 /**
- * The longest title a page may be given, in characters after trimming.
- * Refused rather than cut above it, because a cut title is not the one typed.
+ * The longest title a page may be given, in characters as people see them
+ * (an emoji, or an Urdu letter with its marks, is one). Refused rather than
+ * cut above it, because a cut title is not the one typed.
  */
 export const PAGE_TITLE_MAX = 200;
+
+/**
+ * Where a title field starts showing how many characters are left: at 80%
+ * of the limit, the share every text limit in the builder warns from.
+ */
+export const PAGE_TITLE_COUNT_FROM: number = Math.ceil(
+  PAGE_TITLE_MAX * LIMIT_WARNING_RATIO
+);
+
+/**
+ * The most UTF-16 units of a title read before it is counted: a bound on the
+ * work of counting, far past any title of 200 characters (an emoji family,
+ * eleven units, times 200 is 2,200). Longer is refused as too long.
+ */
+export const PAGE_TITLE_READ_MAX = 4_000;
+
+/** What a page title is refused with, on the Title field. */
+export const PAGE_TITLE_WORDS = {
+  needed: "Give the page a title.",
+  // The limit written out, as a literal: a published constant's type.
+  tooLong: "Title must be 200 characters or less.",
+  /** Where the site's database column holds fewer characters than the title has. */
+  tooLongToStore: "This title is too long to save. Shorten it.",
+} as const;
+
+/**
+ * Why `title` can't be a page's title, or undefined where it can. Any text
+ * is a title, markup-looking or symbols alone, and is kept as typed and
+ * shown as text; only a blank one (empty, or holding only characters that
+ * draw nothing) and one over {@link PAGE_TITLE_MAX} characters are refused.
+ * One rule for New page, Rename, Page settings and the API.
+ */
+export function pageTitleProblem(title: string): string | undefined {
+  if (isInvisibleText(title)) return PAGE_TITLE_WORDS.needed;
+  if (title.length > PAGE_TITLE_READ_MAX) return PAGE_TITLE_WORDS.tooLong;
+  // Counted as it reads: spaces around a title are no part of it, which is
+  // how New page and Rename store it.
+  return countCharacters(title.trim()) > PAGE_TITLE_MAX
+    ? PAGE_TITLE_WORDS.tooLong
+    : undefined;
+}
+
+/**
+ * The most code points a title column holds wherever one is bounded: a
+ * code-first text column is `varchar(255)` on MySQL. A title the server
+ * makes (a copy's) is kept within it, so it is stored on every database.
+ */
+export const PAGE_TITLE_STORED_MAX = 255;
 
 /**
  * What creates a page: the collection it goes in and its title, and what the
@@ -97,6 +156,14 @@ export interface NewPageStarter {
   readonly label: string;
   readonly description: string;
   readonly document: BlockDocument;
+  /**
+   * Set when this site can't hold the starter: a block, variable or shared
+   * style it uses that the site doesn't have, or more depth, blocks or bytes
+   * than the site's page limits allow. Listed rather than left out, so an
+   * author sees it and why, and a page made from it is refused with the same
+   * words. Absent for a starter the site can use.
+   */
+  readonly unavailable?: { readonly reason: string };
 }
 
 /** @experimental A collection a new page can be made in. */
@@ -173,41 +240,59 @@ export function newPagePath(ask: {
   return `${NEW_PAGE_ROUTE_PATH}?${query.toString()}`;
 }
 
-/** The longest address made from a title, before any `-2` suffix. */
+/** The most characters, as people see them, in an address made from a title, before any `-2` suffix. */
 const PAGE_SLUG_BASE_MAX = 80;
 
 /** The longest address a page may be stored at (`db.slugPaths`). */
 export const PAGE_SLUG_MAX = 255;
+
+/** Room kept in a title-made address for the suffix that frees it (`-20`). */
+const PAGE_SLUG_SUFFIX_ROOM = 4;
 
 /** The address a title that holds no letter or digit is given. */
 const UNTITLED_PAGE_SLUG = "page";
 
 /**
  * The address a title makes: core's `slugify`, the rule its auto-slug hook
- * makes slugs by, cut so a `-2` still fits, or a neutral word for a title
- * with no letter or digit. The dialog shows it while the title is typed; the
- * route writes it, deciding whether it is free.
+ * and the server make addresses by, keeping the title's own letters in any
+ * script (`ہمارے بارے میں` is `ہمارے-بارے-میں`), cut at a whole character to
+ * 80 characters so a `-2` still fits the column, or a neutral word for a
+ * title with no letter or digit. The dialog shows it while the title is
+ * typed; the route writes it, deciding whether it is free.
  */
-export function pageSlugOfTitle(title: string): string {
-  const base = slugify(title).slice(0, PAGE_SLUG_BASE_MAX).replace(/-+$/, "");
+export function pageSlugOfTitle(
+  title: string,
+  /** The letters the collection's addresses keep (`db.slugLetters`). */
+  letters: "any" | "latin" = "any"
+): string {
+  const base = slugWithin(slugify(title, { letters }), {
+    graphemes: PAGE_SLUG_BASE_MAX,
+    bytes: SLUG_SEGMENT_MAX_BYTES - PAGE_SLUG_SUFFIX_ROOM,
+    length: PAGE_SLUG_MAX - PAGE_SLUG_SUFFIX_ROOM,
+  });
   return base === "" ? UNTITLED_PAGE_SLUG : base;
 }
 
 /**
  * A typed address as the route sends it: each `/`-separated part by core's
  * `slugify`, empty parts dropped, so `Docs / Install` is `docs/install`, a
- * page beneath another, bounded by the address column. "" where nothing
- * usable was typed. The route then stores it by its collection's own rule,
- * which may drop the `/`.
+ * page beneath another, bounded by the address column at a whole character.
+ * "" where nothing usable was typed. The route then stores it by its
+ * collection's own rule, which may drop the `/`.
  */
 export function pageSlugOfTyped(typed: string): string {
-  return typed
+  // Each part bounded only by the address column, never by a title's cut.
+  const column = {
+    graphemes: PAGE_SLUG_MAX,
+    bytes: Number.POSITIVE_INFINITY,
+    length: PAGE_SLUG_MAX,
+  };
+  const path = typed
     .split("/")
-    .map(part => slugify(part))
+    .map(part => slugify(part, { limits: column }))
     .filter(part => part !== "")
-    .join("/")
-    .slice(0, PAGE_SLUG_MAX)
-    .replace(/[-/]+$/, "");
+    .join("/");
+  return slugWithin(path, column).replace(/[-/]+$/, "");
 }
 
 /**
@@ -245,4 +330,19 @@ export function pagePath(page: PageReference): string {
 /** The path that duplicates `page`. */
 export function pageDuplicatePath(page: PageReference): string {
   return pageAddress(PAGE_DUPLICATE_ROUTE_PATH, page);
+}
+
+/**
+ * Whether the address made from `title` is the neutral fallback rather than
+ * words of the title: the rule ({@link pageSlugOfTitle}) gave the fallback,
+ * and core's slug rule left nothing it could be made from. Read from the
+ * rule's own answer, never guessed from the title's letters, so it follows
+ * whatever the rule keeps. A title spelled "Page" makes `page` of its own
+ * words and is not a fallback.
+ */
+export function pageTitleFallsBack(title: string): boolean {
+  return (
+    pageSlugOfTitle(title) === UNTITLED_PAGE_SLUG &&
+    slugify(title) !== UNTITLED_PAGE_SLUG
+  );
 }

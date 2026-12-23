@@ -22,6 +22,7 @@ process.env.NEXTLY_SECRET =
 
 import {
   COMPONENT_INSTANCE_TYPE,
+  type BlockDocument,
   type BlockNode,
   type BreakpointSet,
 } from "@nextlyhq/blocks-engine";
@@ -32,7 +33,7 @@ import {
   type TestDialect,
   type TestNextly,
 } from "@nextlyhq/plugin-sdk/testing";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   BLOCK_SERVICE,
@@ -41,7 +42,10 @@ import {
 import { COMPONENTS_SLUG } from "../collections/components";
 import { LAYOUTS_SLUG } from "../collections/layouts";
 import { PATTERNS_SLUG } from "../collections/patterns";
-import { readLayoutSettings } from "../default-layout/store";
+import {
+  readLayoutSettings,
+  writeLayoutSettings,
+} from "../default-layout/store";
 import { PAGE_BUILDER_SETTINGS_SLUG } from "../default-layout/settings-single";
 import { blocksOf } from "../index";
 import { pageBuilder } from "../plugin";
@@ -66,6 +70,15 @@ import {
   unique,
   type SourceSite,
 } from "./transfer-harness";
+import { withoutStarterValues } from "./site-without-starter";
+
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
+// Every case starts one or two sites and imports into them. On MySQL under
+// a loaded runner a case takes 7 to 30 s, against about 5 s on SQLite, so
+// the config's 30 s budget failed the first MySQL case twice running while
+// nothing in it was wrong.
+vi.setConfig({ testTimeout: 90_000 });
 
 /** Everything an import of the source site's items writes. */
 const WRITES_EVERYTHING = [
@@ -77,6 +90,7 @@ const WRITES_EVERYTHING = [
   "publish-patterns",
   "publish-layouts",
   "update-site-style",
+  ...PAGE_EDITOR_PERMISSIONS,
   "create-media",
   "update-media",
 ];
@@ -188,8 +202,11 @@ function fileOf(
 /** Whether each component create a hook saw was an import's judging write. */
 const judged: boolean[] = [];
 
-/** Set to refuse every site-style write that changes breakpoints. */
-const refuse = { breakpoints: false };
+/**
+ * Set to refuse every site-style write that changes breakpoints, or every
+ * component an import creates.
+ */
+const refuse = { breakpoints: false, components: false };
 
 /** Set to have "another save" empty the shared styles right after one is written. */
 const overwrite: { classes: boolean; site?: TestNextly } = { classes: false };
@@ -207,6 +224,15 @@ const recorder = definePlugin({
   version: "1.0.0",
   nextly: ">=0.0.0",
   init(ctx) {
+    ctx.hooks.on("beforeCreate", "components", hook => {
+      // The import's own write, not the judging one its preview makes first,
+      // so the refusal lands after the site-style writes.
+      const context = (hook as { context?: Record<string, unknown> }).context;
+      if (refuse.components && context?.[TRANSFER_JUDGEMENT_CONTEXT] !== true) {
+        throw new Error("This site refuses new components.");
+      }
+      return (hook as { data?: Record<string, unknown> }).data;
+    });
     ctx.hooks.on("afterCreate", "components", hook => {
       const context = (hook as { context?: Record<string, unknown> }).context;
       judged.push(context?.[TRANSFER_JUDGEMENT_CONTEXT] === true);
@@ -243,6 +269,16 @@ describe.each(getConfiguredTestDialects())(
   (dialect: TestDialect) => {
     let current: TestNextly | undefined;
 
+    // The first start in a file loads Nextly's module graph and builds the
+    // dialect's system tables, and the first case starts two sites. Paying
+    // that here, under a budget of its own, leaves each case timing only the
+    // starts and requests it makes: on a loaded runner the cold first case
+    // took past the 30 s test budget where it takes about 5 s locally.
+    beforeAll(async () => {
+      await (await boot()).destroy();
+      current = undefined;
+    }, 120_000);
+
     afterEach(async () => {
       await current?.destroy();
       current = undefined;
@@ -258,12 +294,15 @@ describe.each(getConfiguredTestDialects())(
       });
       judged.length = 0;
       refuse.breakpoints = false;
+      refuse.components = false;
       overwrite.classes = false;
       interleave.beforeStyleWrite = false;
       overwrite.site = current;
       // The instance's first user is its super admin, so it is made here and
       // never acts: every author below holds only what it is granted.
       await person(current, "owner");
+      // Judged against a record holding no variables.
+      await withoutStarterValues(current);
       return current;
     }
 
@@ -424,6 +463,136 @@ describe.each(getConfiguredTestDialects())(
       expect(style.tokens?.tokens.map(token => token.name)).toContain(
         "color.brand"
       );
+    });
+
+    it("carries the block style a copy and a variant choose, remapped to the style as the site holds it", async () => {
+      // The source: a chip whose Button's style each page may change, an
+      // Active variant wearing Yellow, and a pattern of two copies, one
+      // choosing Yellow itself and one through Active.
+      const source = await boot();
+      const site = await sourceSite(source);
+      const look = (id: string, colour: string) => ({
+        id,
+        slug: id,
+        orderIndex: 5,
+        blockType: "core/button",
+        styles: { base: { base: { backgroundColor: colour } } },
+      });
+      const sourceStyle = (await source.nextly.findSingle({
+        slug: SITE_STYLE_SLUG,
+        overrideAccess: true,
+      })) as unknown as { classes: unknown[] };
+      await source.nextly.updateSingle({
+        slug: SITE_STYLE_SLUG,
+        data: {
+          classes: [
+            ...sourceStyle.classes,
+            look("chip-dark", "#1f2933"),
+            look("chip-yellow", "#f5c518"),
+          ],
+          _overwrite: true,
+        },
+      });
+      const chip = await created(source, COMPONENTS_SLUG, {
+        title: "Category chip",
+        slug: unique("chip"),
+        status: "published",
+        content: {
+          formatVersion: 1,
+          kind: "component",
+          nodes: [
+            {
+              id: "b",
+              type: "core/button",
+              version: 1,
+              props: { label: "News" },
+              classes: ["chip-dark"],
+            },
+          ],
+          exposed: [
+            {
+              id: "look",
+              label: "Style",
+              nodeId: "b",
+              propPath: "blockStyle",
+              type: "style",
+            },
+          ],
+          variants: {
+            active: { label: "Active", overrides: { look: "chip-yellow" } },
+          },
+        },
+      });
+      const chips = await created(source, PATTERNS_SLUG, {
+        title: "Chips",
+        slug: unique("chips"),
+        granularity: "section",
+        status: "published",
+        content: {
+          formatVersion: 1,
+          kind: "pattern",
+          nodes: [
+            {
+              id: "own",
+              type: COMPONENT_INSTANCE_TYPE,
+              version: 1,
+              props: { componentId: chip, overrides: { look: "chip-yellow" } },
+            },
+            {
+              id: "active",
+              type: COMPONENT_INSTANCE_TYPE,
+              version: 1,
+              props: { componentId: chip, variant: "active" },
+            },
+          ],
+        },
+      });
+      const reader = await holding(source, READS_EVERYTHING);
+      const exportedFile = await post(reader.cookie, [
+        "transfer",
+        "patterns",
+        chips,
+        "export",
+      ]);
+      expect(exportedFile.status).toBe(200);
+      const file = exportedFile.body as unknown as TransferFile;
+      expect(file.classes.map(entry => entry.id)).toEqual(
+        expect.arrayContaining(["chip-dark", "chip-yellow"])
+      );
+      void site;
+
+      // The destination already holds another style under the Yellow's id,
+      // so the file's comes in under a new one.
+      const t = await boot();
+      await t.nextly.updateSingle({
+        slug: SITE_STYLE_SLUG,
+        data: {
+          breakpoints: SOURCE_BREAKPOINTS,
+          classes: [look("chip-yellow", "#000000")],
+          _overwrite: true,
+        },
+      });
+      const { cookie } = await holding(t, WRITES_EVERYTHING);
+      const answer = await apply(cookie, file);
+      expect(answer.status).toBe(201);
+      const style = await siteStyle(t);
+      const yellow = style.classes?.find(
+        entry =>
+          entry.id !== "chip-yellow" &&
+          JSON.stringify(entry.styles).includes("#f5c518")
+      );
+      expect(yellow).toBeDefined();
+      const chipId = answer.result.created?.components[chip] ?? "";
+      const definition = (await row(t, COMPONENTS_SLUG, chipId)).content as {
+        variants: Record<string, { overrides: Record<string, unknown> }>;
+      };
+      expect(definition.variants.active?.overrides).toEqual({
+        look: yellow?.id,
+      });
+      const pattern = (await row(t, PATTERNS_SLUG, answer.result.rootId ?? ""))
+        .content as { nodes: BlockNode[] };
+      expect(pattern.nodes[0]?.props.overrides).toEqual({ look: yellow?.id });
+      expect(pattern.nodes[1]?.props.variant).toBe("active");
     });
 
     describe("a file that clashes with what the site holds", () => {
@@ -704,6 +873,9 @@ describe.each(getConfiguredTestDialects())(
       const file = fileOf([
         { id: "w", nodes: [{ id: "x", type: WIDGET, version: 1, props: {} }] },
       ]);
+      // A new site starts with its starter header and footer, so what the
+      // import adds is counted from what is already there.
+      const componentsBefore = (await rows(t, COMPONENTS_SLUG)).length;
 
       const missing = blocksOf(builder).has(WIDGET) ? [] : [WIDGET];
       const seen = await preview(cookie, file);
@@ -715,14 +887,16 @@ describe.each(getConfiguredTestDialects())(
           expect: seen.fingerprint,
         });
         expect(refused.status).toBe(422);
-        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(0);
+        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(componentsBefore);
       }
 
       // The plugin providing it is installed.
       registerWidget(t);
       const answer = await apply(cookie, file);
       expect(answer.status).toBe(201);
-      expect((await rows(t, COMPONENTS_SLUG)).length).toBe(1);
+      expect((await rows(t, COMPONENTS_SLUG)).length).toBe(
+        componentsBefore + 1
+      );
     });
 
     describe("breakpoints", () => {
@@ -841,6 +1015,95 @@ describe.each(getConfiguredTestDialects())(
         ]);
       });
 
+      it("maps to the built-in sizes on a site that states none, and adding keeps them", async () => {
+        // No sizes stored or configured: the site draws at the built-in
+        // Tablet (1024) and Mobile (640), so a file's 1024 is the Tablet and
+        // an added size joins both rather than replacing them.
+        const t = await boot();
+        const { cookie } = await holding(t, [
+          ...WRITES_EVERYTHING,
+          "manage-page-builder-site",
+        ]);
+        const node: BlockNode = {
+          id: "h",
+          type: "core/heading",
+          version: 1,
+          props: { text: "x", level: "h2" },
+          styles: {
+            base: {
+              base: { color: "#111111" },
+              wide: { color: "#222222" },
+              phone: { color: "#333333" },
+            },
+          },
+        };
+        const file = fileOf([{ id: "bp", nodes: [node] }], {
+          breakpoints: [
+            { id: "wide", label: "Wide", axis: "viewport", maxWidth: 1024 },
+            { id: "phone", label: "Phone", axis: "viewport", maxWidth: 479 },
+          ],
+        });
+
+        const seen = await preview(cookie, file);
+        expect(
+          seen.breakpoints.matched.map(entry => [entry.fileId, entry.to.id])
+        ).toEqual([["wide", "tablet"]]);
+        expect(seen.breakpoints.unmatched.map(entry => entry.fileId)).toEqual([
+          "phone",
+        ]);
+
+        const answer = await apply(cookie, file, {
+          breakpoints: { phone: "add" },
+        });
+        expect(answer.status).toBe(201);
+        const style = await siteStyle(t);
+        expect(
+          style.breakpoints?.viewport.map(def => [def.id, def.maxWidth])
+        ).toEqual([
+          ["tablet", 1024],
+          ["mobile", 640],
+          ["phone", 479],
+        ]);
+      });
+
+      it("leaves no sizes stored on a site that states none when the import fails after adding one", async () => {
+        // The append wrote the built-in Tablet and Mobile beside the added
+        // size; taking it back must return the site to storing none, or a
+        // set the host configures later would be masked by them.
+        const t = await boot();
+        const { cookie } = await holding(t, [
+          ...WRITES_EVERYTHING,
+          "manage-page-builder-site",
+        ]);
+        const node: BlockNode = {
+          id: "h",
+          type: "core/heading",
+          version: 1,
+          props: { text: "x", level: "h2" },
+          styles: { base: { phone: { color: "#333333" } } },
+        };
+        const file = fileOf([{ id: "bp", nodes: [node] }], {
+          breakpoints: [
+            { id: "phone", label: "Phone", axis: "viewport", maxWidth: 479 },
+          ],
+        });
+        const choices: ImportChoices = { breakpoints: { phone: "add" } };
+        const seen = await preview(cookie, file, choices);
+        expect(seen.ready).toBe(true);
+
+        refuse.components = true;
+        const answer = await post(cookie, ["transfer", "import"], {
+          file,
+          choices,
+          expect: seen.fingerprint,
+        });
+
+        expect(answer.status).toBeGreaterThanOrEqual(400);
+        const style = await siteStyle(t);
+        expect(style.breakpoints?.viewport ?? []).toEqual([]);
+        expect(style.breakpoints?.container ?? []).toEqual([]);
+      });
+
       it("does not offer add to an author who may not manage site settings, and drops on request", async () => {
         const { t, cookie } = await destination(WRITES_EVERYTHING);
         const file = breakpointFile();
@@ -908,6 +1171,8 @@ describe.each(getConfiguredTestDialects())(
         const choices: ImportChoices = {
           breakpoints: { phone: "drop", tiny: "drop", watch: "drop" },
         };
+        // Counted from the starter header and footer a new site starts with.
+        const componentsBefore = (await rows(t, COMPONENTS_SLUG)).length;
         const seen = await preview(cookie, file, choices);
         expect(seen.ready).toBe(true);
 
@@ -936,7 +1201,7 @@ describe.each(getConfiguredTestDialects())(
         const fresh = await preview(cookie, file, choices);
         expect(fresh.breakpoints.matched).toEqual([]);
         expect(fresh.fingerprint).not.toBe(seen.fingerprint);
-        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(0);
+        expect((await rows(t, COMPONENTS_SLUG)).length).toBe(componentsBefore);
       });
     });
 
@@ -1270,6 +1535,122 @@ describe.each(getConfiguredTestDialects())(
       });
     });
 
+    it("points every var() a component reads at the importing site's prefix, round trip between two prefixes", async () => {
+      const colour = (name: string, light: string) => ({
+        name,
+        kind: "color",
+        values: { light },
+      });
+      // The source writes its variables under `--acme-`.
+      const source = await boot();
+      await source.nextly.updateSingle({
+        slug: SITE_STYLE_SLUG,
+        data: {
+          tokens: {
+            prefix: "--acme-",
+            tokens: [
+              colour("color.ink", "#111111"),
+              colour("color.edge", "#222222"),
+              colour("color.glow", "#333333"),
+              {
+                name: "shadow.lift",
+                kind: "shadow",
+                values: { light: "0 2px 4px var(--acme-color-glow)" },
+              },
+            ],
+          },
+          classes: [
+            {
+              id: "c-raised",
+              slug: "raised",
+              orderIndex: 0,
+              styles: {
+                base: {
+                  base: { boxShadow: "0 1px 2px var(--acme-color-edge)" },
+                },
+              },
+            },
+          ],
+          _overwrite: true,
+        },
+      });
+      const card = await created(source, COMPONENTS_SLUG, {
+        title: "Lifted card",
+        slug: unique("lifted"),
+        status: "published",
+        content: {
+          formatVersion: 1,
+          kind: "component",
+          settings: { customCss: ".mark { color: var(--acme-color-ink); }" },
+          nodes: [
+            {
+              ...heading("h"),
+              classes: ["c-raised"],
+              styles: {
+                base: { base: { boxShadow: "var(--acme-shadow-lift)" } },
+              },
+              customCss: "selector { border-color: var(--acme-color-ink); }",
+            },
+          ],
+        },
+      });
+      const reader = await holding(source, READS_EVERYTHING);
+      const exportedFile = await post(reader.cookie, [
+        "transfer",
+        "components",
+        card,
+        "export",
+      ]);
+      expect(exportedFile.status).toBe(200);
+      const file = exportedFile.body as unknown as TransferFile;
+
+      // The destination writes under the default, and holds another ink, so
+      // the file's is added as `color.ink-2`.
+      const t = await boot();
+      await t.nextly.updateSingle({
+        slug: SITE_STYLE_SLUG,
+        data: {
+          tokens: { tokens: [colour("color.ink", "#999999")] },
+          _overwrite: true,
+        },
+      });
+      // Custom CSS is written only by someone who may change site settings.
+      const { cookie } = await holding(t, [
+        ...WRITES_EVERYTHING,
+        "manage-page-builder-site",
+      ]);
+
+      const answer = await apply(cookie, file);
+
+      expect(answer.status).toBe(201);
+      const stored = (await row(t, COMPONENTS_SLUG, answer.result.rootId ?? ""))
+        .content as BlockDocument;
+      expect(stored.settings?.customCss).toBe(
+        ".mark { color: var(--site-color-ink-2); }"
+      );
+      expect(stored.nodes[0]?.styles).toEqual({
+        base: { base: { boxShadow: "var(--site-shadow-lift)" } },
+      });
+      expect(stored.nodes[0]?.customCss).toBe(
+        "selector { border-color: var(--site-color-ink-2); }"
+      );
+      const style = await siteStyle(t);
+      expect(
+        style.classes?.find(entry => entry.slug === "raised")?.styles
+      ).toEqual({
+        base: { base: { boxShadow: "0 1px 2px var(--site-color-edge)" } },
+      });
+      expect(
+        style.tokens?.tokens.map(token => [token.name, token.values.light])
+      ).toEqual([
+        ["color.ink", "#999999"],
+        ["color.ink-2", "#111111"],
+        ["color.edge", "#222222"],
+        ["color.glow", "#333333"],
+        ["shadow.lift", "0 2px 4px var(--site-color-glow)"],
+      ]);
+    });
+
     it("sets an imported image's caption only for a caller who may update media", async () => {
       const { file, site } = await exported("components", s => s.inner);
       const t = await boot();
@@ -1333,26 +1714,21 @@ describe.each(getConfiguredTestDialects())(
       ]);
     });
 
-    it("never makes an imported Layout the default, even the source's own default", async () => {
+    it("imports a file made from a header & footer set as its header and footer components, adding no set and changing no default", async () => {
       const source = await boot();
       const site = await sourceSite(source);
       const slugs = {
         layouts: LAYOUTS_SLUG,
         settings: PAGE_BUILDER_SETTINGS_SLUG,
       };
-      // The source's default becomes the Layout exported.
-      const manager = await holding(source, [
-        "read-layouts",
-        "update-layouts",
-        "publish-layouts",
-        "manage-page-builder-site",
-      ]);
-      const made = await post(manager.cookie, [
-        "layouts",
-        site.layout,
-        "make-default",
-      ]);
-      expect(made.status).toBe(200);
+      // The source's default becomes the Layout exported, written as the
+      // settings' own writer writes it.
+      await writeLayoutSettings(
+        source.nextly,
+        slugs,
+        await readLayoutSettings(source.nextly, slugs),
+        { defaultLayout: site.layout }
+      );
       expect(
         (await readLayoutSettings(source.nextly, slugs)).defaultLayout
       ).toBe(site.layout);
@@ -1372,6 +1748,7 @@ describe.each(getConfiguredTestDialects())(
         content: { formatVersion: 1, kind: "page", nodes: [heading("x")] },
       });
       const before = await readLayoutSettings(t.nextly, slugs);
+      const layoutsBefore = await rows(t, LAYOUTS_SLUG);
       const { cookie } = await holding(t, [
         ...WRITES_EVERYTHING,
         "manage-page-builder-site",
@@ -1386,7 +1763,17 @@ describe.each(getConfiguredTestDialects())(
       expect(answer.status).toBe(201);
       const after = await readLayoutSettings(t.nextly, slugs);
       expect(after.defaultLayout).toBe(before.defaultLayout);
-      expect(after.defaultLayout).not.toBe(answer.result.rootId);
+      expect(after.parts).toEqual(before.parts);
+      // The set's header arrived as a component, and the file reads as made
+      // from it; no set was added.
+      const header = answer.result.created?.components[site.outer];
+      expect(header).toBeDefined();
+      expect(answer.result.rootId).toBe(header);
+      expect(await row(t, COMPONENTS_SLUG, header ?? "")).toMatchObject({
+        status: "published",
+      });
+      expect(answer.result.created?.layouts ?? {}).toEqual({});
+      expect(layoutsBefore).toEqual(await rows(t, LAYOUTS_SLUG));
     });
   }
 );

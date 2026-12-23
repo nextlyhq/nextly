@@ -20,13 +20,19 @@ import {
 } from "./address-claims/content-addresses";
 import {
   entryDesignKey,
+  TEMPLATE_ALTERNATE_OF_FIELD,
   TEMPLATE_COLLECTION_FIELD,
   TEMPLATE_CONTENT_FIELD,
   TEMPLATE_ENTRY_FIELD,
+  TEMPLATE_PICKS_SLUG,
   TEMPLATES_SLUG,
 } from "./collections/templates";
 import { PAGE_BUILDER_PLUGIN_NAME } from "./library-contract";
 import { drawingDesign } from "./templates/entry-designs";
+import {
+  PICK_ENTRY_FIELD,
+  PICK_TEMPLATE_FIELD,
+} from "./templates/template-picks-contract";
 
 export type { ContentAddressHolder } from "./address-claims/content-addresses";
 
@@ -53,6 +59,13 @@ export interface PageBuilderContentOptions {
   /** The templates collection's slug, where the host renamed it. */
   readonly templatesCollection?: string;
   /**
+   * The slug entries' picks of an alternate template are kept under, where
+   * the host renamed it.
+   *
+   * @experimental Settles when collection templates ship.
+   */
+  readonly templatePicksCollection?: string;
+  /**
    * The site's per-request nonce, where its policy uses one: read once per
    * page and handed to the page's own code in both places, as a site hands
    * it to `<SiteCode>`. Reading it makes the page dynamic, which a
@@ -76,6 +89,16 @@ export interface PageBuilderContentTemplate {
 }
 
 /**
+ * The paths many documents of `collection` are served at in `locale`, in one
+ * read of the address store.
+ */
+type StoreEntryPaths = (
+  collection: string,
+  ids: readonly string[],
+  locale: string | undefined
+) => Promise<ReadonlyMap<string, string | null>>;
+
+/**
  * What the content route takes from the page builder.
  *
  * Structurally the route's own config, stated here rather than imported so
@@ -97,6 +120,11 @@ export interface PageBuilderContentProvider {
    */
   readonly around: (args: {
     readonly document: unknown;
+    /**
+     * The entry the page was read as, where the route gives it: page code is
+     * drawn for a published read only (`isDraftRead`).
+     */
+    readonly entry?: unknown;
   }) => Promise<{ readonly before?: ReactNode; readonly after?: ReactNode }>;
   readonly resolveAddress: (
     locale: string | undefined,
@@ -113,6 +141,17 @@ export interface PageBuilderContentProvider {
     id: string,
     locale: string | undefined
   ) => Promise<string | null>;
+  /**
+   * The paths many documents of `collection` are served at, in one read of
+   * the store, as `entryPath` answers each. It names that `entryPath`
+   * (`batchOf`), so a site that spreads this and passes its own `entryPath`
+   * has its links asked of its own rather than of the store.
+   *
+   * @experimental
+   */
+  readonly entryPaths: StoreEntryPaths & {
+    readonly batchOf: PageBuilderContentProvider["entryPath"];
+  };
   readonly templates: {
     readonly collection: string;
     readonly read: (
@@ -120,8 +159,9 @@ export interface PageBuilderContentProvider {
       locale: string | undefined
     ) => Promise<PageBuilderContentTemplate | null>;
     /**
-     * The entry's own published design, else its collection's published
-     * template, else null, as the public reads them.
+     * The entry's own published design, else the published alternate
+     * template it picked, else its collection's published default template,
+     * else null, as the public reads them.
      *
      * @experimental Settles with entries' own designs.
      */
@@ -130,6 +170,14 @@ export interface PageBuilderContentProvider {
       id: string,
       locale: string | undefined
     ) => Promise<PageBuilderContentTemplate | null>;
+    /**
+     * The collections besides the templates whose writes change what
+     * `readFor` answers: where entries' picks are kept, so a pick refreshes
+     * the entry's cached page.
+     *
+     * @experimental Settles when collection templates ship.
+     */
+    readonly readForCollections: readonly string[];
   };
 }
 
@@ -145,6 +193,7 @@ const DESIGN_SELECT = {
   id: true,
   [TEMPLATE_COLLECTION_FIELD]: true,
   [TEMPLATE_ENTRY_FIELD]: true,
+  [TEMPLATE_ALTERNATE_OF_FIELD]: true,
   [TEMPLATE_CONTENT_FIELD]: true,
 };
 
@@ -158,6 +207,17 @@ function drawnWith(row: Record<string, unknown>): PageBuilderContentTemplate {
   return typeof entry === "string" && entry !== ""
     ? { ...drawn, own: true }
     : drawn;
+}
+
+/**
+ * Whether `entry` was read as a draft rather than as published: a working
+ * draft laid over a published page (the read's `_isWorkingDraft`), or a page
+ * never published (`status: "draft"`).
+ */
+function isDraftRead(entry: unknown): boolean {
+  if (typeof entry !== "object" || entry === null) return false;
+  const read = entry as { _isWorkingDraft?: unknown; status?: unknown };
+  return read._isWorkingDraft === true || read.status === "draft";
 }
 
 /**
@@ -186,6 +246,7 @@ export function pageBuilderContent(
   options: PageBuilderContentOptions = {}
 ): PageBuilderContentProvider {
   const templates = options.templatesCollection ?? TEMPLATES_SLUG;
+  const picks = options.templatePicksCollection ?? TEMPLATE_PICKS_SLUG;
   // Resolved per read rather than captured, for the reason
   // `pageBuilderLayouts` gives: a route module is loaded before Nextly has
   // booted, and `getCachedNextly` waits for the boot.
@@ -196,8 +257,18 @@ export function pageBuilderContent(
     ).getCachedNextly()) as unknown as PageBuilderContentDirectApi);
   const service = async (): Promise<ContentAddressService> =>
     addressServiceOf(await nextly());
+  const entryPath: PageBuilderContentProvider["entryPath"] = async (
+    collection,
+    id,
+    locale
+  ) => (await service()).pathHeldBy(locale, collection, id);
   return {
-    around: async ({ document }) => {
+    around: async ({ document, entry }) => {
+      // Never on a draft read: a signed-in preview route can serve a working
+      // draft, or a page never published, through its draft gate without
+      // Next's draft-mode cookie, so `<PageCode>`'s own draft-mode check
+      // would let unpublished code run there.
+      if (isDraftRead(entry)) return {};
       // Imported at call time: this module is reached from the package
       // root, which a browser bundle imports, and `<PageCode>` reads the
       // request's draft mode.
@@ -232,10 +303,19 @@ export function pageBuilderContent(
       return paths;
     },
     addressCollections: async () => (await service()).collections(),
-    entryPath: async (collection, id, locale) =>
-      (await service()).pathHeldBy(locale, collection, id),
+    entryPath,
+    entryPaths: Object.assign(
+      (async (collection, ids, locale) =>
+        (await service()).pathsHeldBy(
+          locale,
+          collection,
+          ids
+        )) satisfies StoreEntryPaths,
+      { batchOf: entryPath }
+    ),
     templates: {
       collection: templates,
+      readForCollections: [picks],
       read: async (collection, locale) => {
         const { items } = await (
           await nextly()
@@ -254,39 +334,97 @@ export function pageBuilderContent(
         if (row[TEMPLATE_COLLECTION_FIELD] !== collection) return null;
         return drawnWith(row);
       },
-      readFor: async (collection, id, locale) => {
-        const key = entryDesignKey(collection, id);
-        // The own design and the collection's template in one read: each
-        // field is unique, so at most one row answers each, even where the
-        // database compares text loosely, and two rows are all there are.
-        const { items } = await (
-          await nextly()
-        ).find({
-          collection: templates,
-          where: {
-            or: [
-              { [TEMPLATE_ENTRY_FIELD]: { equals: key } },
-              { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
-            ],
-          },
-          status: "published",
-          overrideAccess: false,
-          select: DESIGN_SELECT,
-          limit: 2,
-          depth: 0,
-          ...(locale === undefined ? {} : { locale }),
-        });
-        const rows = items as readonly Record<string, unknown>[];
-        // Compared again exactly, as `read` compares, the own design first.
-        const row = await drawingDesign(
-          rows.find(found => found[TEMPLATE_ENTRY_FIELD] === key),
-          () =>
-            rows.find(found => found[TEMPLATE_COLLECTION_FIELD] === collection)
-        );
-        return row === null ? null : drawnWith(row);
-      },
+      readFor: async (collection, id, locale) =>
+        readEntryDesign(
+          await nextly(),
+          { templates, picks },
+          { collection, id },
+          locale
+        ),
     },
   };
+}
+
+/**
+ * The design an entry is drawn with: its own published design, else the
+ * published alternate template it picked, else its collection's published
+ * default, each read as the public reads it, or null. The content route and
+ * the form receiver both draw an entry through this one read, so a form is
+ * found in the design its page shows.
+ */
+export async function readEntryDesign(
+  api: PageBuilderContentDirectApi,
+  stores: { readonly templates: string; readonly picks: string },
+  entry: { readonly collection: string; readonly id: string },
+  locale: string | undefined
+): Promise<PageBuilderContentTemplate | null> {
+  const { collection, id } = entry;
+  const key = entryDesignKey(collection, id);
+  const picked = await pickedBy(api, stores.picks, key);
+  // The own design, the picked alternate and the collection's default
+  // in one read: the first two are found by unique fields and the
+  // alternate by its id, so at most one row answers each, even where
+  // the database compares text loosely, and three rows are all there
+  // are.
+  const { items } = await api.find({
+    collection: stores.templates,
+    where: {
+      or: [
+        { [TEMPLATE_ENTRY_FIELD]: { equals: key } },
+        { [TEMPLATE_COLLECTION_FIELD]: { equals: collection } },
+        ...(picked === null ? [] : [{ id: { equals: picked } }]),
+      ],
+    },
+    status: "published",
+    overrideAccess: false,
+    select: DESIGN_SELECT,
+    limit: 3,
+    depth: 0,
+    ...(locale === undefined ? {} : { locale }),
+  });
+  const rows = items as readonly Record<string, unknown>[];
+  // Compared again exactly, as `read` compares: the own design, then
+  // the pick where it names an alternate of this collection, then the
+  // default.
+  const row = await drawingDesign(
+    rows.find(found => found[TEMPLATE_ENTRY_FIELD] === key),
+    () =>
+      rows.find(
+        found =>
+          picked !== null &&
+          String(found.id) === picked &&
+          found[TEMPLATE_ALTERNATE_OF_FIELD] === collection
+      ),
+    () => rows.find(found => found[TEMPLATE_COLLECTION_FIELD] === collection)
+  );
+  return row === null ? null : drawnWith(row);
+}
+
+/**
+ * The alternate the entry keyed `key` picked, by id, or null where it picked
+ * none. Read as the system: a pick names entries by id, a draft's among them,
+ * so no visitor may list picks, and this read answers one template id for an
+ * entry the route is already serving. The template itself is then read as
+ * the public reads it, published only.
+ */
+async function pickedBy(
+  nextly: PageBuilderContentDirectApi,
+  picks: string,
+  key: string
+): Promise<string | null> {
+  const { items } = await nextly.find({
+    collection: picks,
+    where: { [PICK_ENTRY_FIELD]: { equals: key } },
+    overrideAccess: true,
+    select: { [PICK_ENTRY_FIELD]: true, [PICK_TEMPLATE_FIELD]: true },
+    limit: 1,
+    depth: 0,
+  });
+  const row = items[0] as Record<string, unknown> | undefined;
+  // Compared again exactly: a database may compare the key loosely.
+  if (row === undefined || row[PICK_ENTRY_FIELD] !== key) return null;
+  const template = row[PICK_TEMPLATE_FIELD];
+  return typeof template === "string" && template !== "" ? template : null;
 }
 
 /**

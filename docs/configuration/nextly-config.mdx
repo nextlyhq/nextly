@@ -43,7 +43,7 @@ export default defineConfig({
     migrationsDir: "./src/db/migrations",
   },
 
-  // Cloud storage (optional — defaults to local disk under ./public/uploads/)
+  // Cloud storage (optional — defaults to local disk under ./.nextly/uploads/)
   storage: [
     s3Storage({
       bucket: process.env.S3_BUCKET!,
@@ -110,22 +110,26 @@ export default defineConfig({
 
 ## Top-level options
 
-| Option | Type | Default | Description |
-|---|---|---|---|
-| `collections` | `CollectionConfig[]` | `[]` | Content types with multiple entries. See [Collections](/docs/configuration/collections). |
-| `singles` | `SingleConfig[]` | `[]` | Single-document content (site settings, header, etc.). See [Singles](/docs/configuration/singles). |
-| `fieldGroups` | `FieldGroupConfig[]` | `[]` | Reusable field groups. See [Field Groups](/docs/configuration/field-groups). |
-| `users` | `UserConfig` | `undefined` | Extend the built-in user model with custom fields. |
-| `typescript` | `TypeScriptConfig` | See below | Generated types path and module augmentation. |
-| `db` | `DatabaseConfig` | See below | Where Drizzle schema and migration files are written. |
-| `rateLimit` | `RateLimitingConfig` | Enabled (100 read / 30 write per minute) | Global API rate limiting. |
-| `apiKeys` | `ApiKeysConfig` | 1000 req/hour, 1-hour window | Per-API-key rate limit (applies when `Authorization: Bearer nx_live_...` is used). |
-| `auth` | `AuthConfig` | `{ revealRegistrationConflict: false, allowRegistration: false }` | Auth-related opt-in flags. |
-| `storage` | `StoragePlugin[]` | `[]` (local disk used) | Cloud storage plugins. Default storage is local disk under `./public/uploads/`. |
-| `plugins` | `PluginDefinition[]` | `[]` | Plugins extending Nextly with collections, hooks, sidebar items, etc. |
-| `email` | `EmailConfig` | `undefined` | Email provider for password resets and notifications. |
-| `security` | `SecurityConfig` | Secure defaults | CORS, security headers, upload restrictions, sanitization, auth-rate-limit, body-size limits. |
-| `admin` | `AdminConfig` | `undefined` | Admin panel branding and plugin sidebar overrides. |
+| Option        | Type                 | Default                                                           | Description                                                                                                                                                                                                      |
+| ------------- | -------------------- | ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `collections` | `CollectionConfig[]` | `[]`                                                              | Content types with multiple entries. See [Collections](/docs/configuration/collections).                                                                                                                         |
+| `singles`     | `SingleConfig[]`     | `[]`                                                              | Single-document content (site settings, header, etc.). See [Singles](/docs/configuration/singles).                                                                                                               |
+| `fieldGroups` | `FieldGroupConfig[]` | `[]`                                                              | Reusable field groups. See [Field Groups](/docs/configuration/field-groups).                                                                                                                                     |
+| `workflows`   | `Workflow[]`         | `[]`                                                              | Review workflows a collection or Single made in the Schema Builder may choose, beside the built-in "Review" and those attached in code. See [Workflows](/docs/workflows#collections-made-in-the-schema-builder). |
+| `users`       | `UserConfig`         | `undefined`                                                       | Extend the built-in user model with custom fields.                                                                                                                                                               |
+| `typescript`  | `TypeScriptConfig`   | See below                                                         | Generated types path and module augmentation.                                                                                                                                                                    |
+| `db`          | `DatabaseConfig`     | See below                                                         | Where Drizzle schema and migration files are written.                                                                                                                                                            |
+| `rateLimit`   | `RateLimitingConfig` | Enabled (100 read / 30 write per minute)                          | Global API rate limiting.                                                                                                                                                                                        |
+| `apiKeys`     | `ApiKeysConfig`      | 1000 req/hour, 1-hour window                                      | Per-API-key rate limit (applies when `Authorization: Bearer nx_live_...` is used).                                                                                                                               |
+| `auth`        | `AuthConfig`         | `{ revealRegistrationConflict: false, allowRegistration: false }` | Auth-related opt-in flags.                                                                                                                                                                                       |
+| `storage`     | `StoragePlugin[]`    | `[]` (local disk used)                                            | Cloud storage plugins. Default storage is local disk under `./.nextly/uploads/`.                                                                                                                                 |
+| `plugins`     | `PluginDefinition[]` | `[]`                                                              | Plugins extending Nextly with collections, hooks, sidebar items, etc.                                                                                                                                            |
+| `email`       | `EmailConfig`        | `undefined`                                                       | Email provider for password resets and notifications.                                                                                                                                                            |
+| `security`    | `SecurityConfig`     | Secure defaults                                                   | CORS, security headers, upload restrictions, sanitization, auth-rate-limit, body-size limits.                                                                                                                    |
+| `admin`       | `AdminConfig`        | `undefined`                                                       | Admin panel branding and plugin sidebar overrides.                                                                                                                                                               |
+| `ai`          | `"off"`              | `undefined`                                                       | `@experimental` `"off"` turns AI off for the site: nothing runs it, nothing in the admin turns it back on, and AI's settings are kept. `NEXTLY_AI=off` in the environment turns it off whatever this says.       |
+
+With AI turned off, by `ai: "off"` or by `NEXTLY_AI=off`, a site whose `plugins` include one that provides AI still starts, and that plugin stays quiet: none of its start-up or request code runs, so its pages, tasks, routes and requests are off, its permissions are kept but not enforced, and its settings and data are kept. A plugin that needs AI (`requires: { ai: ... }`) stays quiet too, turned off as `enabled: false` turns a plugin off, with its `setup` still run. One line in the start's log names the setting and each plugin that stays quiet.
 
 The next sections walk through each option.
 
@@ -192,6 +196,44 @@ See [Field Groups](/docs/configuration/field-groups).
 
 ---
 
+### `workflows`
+
+```ts
+workflows?: Workflow[];
+```
+
+Review workflows, from `defineWorkflow()` or `reviewWorkflow()`, that a collection or Single made in the Schema Builder may choose. A workflow attached to a collection or Single in code is offered already, so list one here only when no code entity attaches it. The same workflow listed and attached counts once; two different workflows may not share a slug. One named `review` takes the built-in "Review"'s place.
+
+```typescript
+import { defineConfig, defineWorkflow } from "nextly/config";
+
+const legal = defineWorkflow({
+  slug: "legal",
+  label: "Legal check",
+  stages: [
+    { name: "draft", label: "Draft" },
+    { name: "cleared", label: "Cleared", allowsPublish: true },
+  ],
+  steps: [
+    {
+      name: "clear",
+      label: "Clear",
+      kind: "approve",
+      from: "draft",
+      to: "cleared",
+    },
+  ],
+});
+
+export default defineConfig({
+  workflows: [legal],
+});
+```
+
+See [Collections made in the Schema Builder](/docs/workflows#collections-made-in-the-schema-builder).
+
+---
+
 ### `users`
 
 ```ts
@@ -227,15 +269,20 @@ export default defineConfig({
 ### `typescript`
 
 ```ts
-typescript?: { outputFile?: string; declare?: boolean };
+typescript?: { outputFile?: string; declare?: boolean; zod?: boolean };
 ```
 
-Controls TypeScript type generation.
+Controls TypeScript type generation, for `nextly generate:types` and `nextly build` alike.
 
-| Property | Type | Default | Description |
-|---|---|---|---|
-| `outputFile` | `string` | `"./src/types/generated/nextly-types.ts"` | Path the generator writes types to. |
-| `declare` | `boolean` | `true` | Whether to add `declare module` blocks for runtime type inference. |
+| Property     | Type      | Default                                   | Description                                                                                                         |
+| ------------ | --------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `outputFile` | `string`  | `"./src/types/generated/nextly-types.ts"` | Path the generator writes types to.                                                                                 |
+| `declare`    | `boolean` | `true`                                    | Whether to add the `declare module "nextly"` block, which narrows Direct API slugs and return types to your schema. |
+| `zod`        | `boolean` | `false`                                   | Whether to also write a Zod schema for each collection, in `zod/` under `db.schemasDir`.                            |
+
+Both commands follow `declare` and `zod` on every run. For one run, `--declare` / `--no-declare` and `--zod` / `--no-zod` win over them.
+
+The generated types cover every collection, Single and field group the site serves: those in your config, those plugins add, and those made in the [Schema Builder](/docs/schema-builder), read from `db.uiSchemaFile`. A code-first entity wins over a Schema Builder one of the same kind and slug.
 
 Earlier versions wrote the default file as `payload-types.ts`. If your config doesn't set `outputFile` and that file is still there, the generator writes `nextly-types.ts` and leaves `payload-types.ts` as it is, telling you what to do with it:
 
@@ -254,12 +301,35 @@ db?: { schemasDir?: string; migrationsDir?: string };
 
 Where Drizzle schema files and migration files are written.
 
-| Property | Type | Default | Description |
-|---|---|---|---|
-| `schemasDir` | `string` | `"./src/db/schemas/collections"` | Per-collection Drizzle schema files. |
-| `migrationsDir` | `string` | `"./src/db/migrations"` | Generated migration files. |
+| Property        | Type     | Default                          | Description                          |
+| --------------- | -------- | -------------------------------- | ------------------------------------ |
+| `schemasDir`    | `string` | `"./src/db/schemas/collections"` | Per-collection Drizzle schema files. |
+| `migrationsDir` | `string` | `"./src/db/migrations"`          | Generated migration files.           |
 
 See [Environment variables](/docs/configuration/environment) for the runtime database connection settings.
+
+#### `db.transactionBounds`
+
+```ts
+db: { transactionBounds?: { idleMs?: number; lockWaitMs?: number } }
+```
+
+What every transaction opened through REST, the admin, plugin routes and the Direct API is held to, in whole milliseconds from `0` to `2147483647`. `0` turns a bound off, and on PostgreSQL also lifts a timeout set on the database role. A value outside that range fails Nextly's start with a configuration error naming it. These settings are experimental.
+
+| Property     | Default | What happens past it                                                                                                                                                                                                                                                                  |
+| ------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `idleMs`     | `30000` | The database ends a transaction that no statement has run on for this long, and rolls it back. The save answers `503` "This save took too long and was cancelled. Nothing was saved. Try again." Only time between statements counts, so a slow save that keeps working is never cut. |
+| `lockWaitMs` | `40000` | A statement waiting for another save's lock gives up after this long. The save answers `DATABASE_BUSY` with a retry hint.                                                                                                                                                             |
+
+They exist for a save whose process stops part way, for example a serverless instance paused after its response. Its transaction would otherwise keep its locks, and every later save of the same content would wait behind it. Keep `lockWaitMs` longer than `idleMs`: then a save queued behind a stopped one goes through once the database ends that one, instead of failing first.
+
+- **PostgreSQL** enforces both, per transaction (`SET LOCAL`), through a connection pooler too.
+- **MySQL** bounds the lock wait (`innodb_lock_wait_timeout`, rounded up to whole seconds) and puts the connection's own value back when the transaction ends. MySQL has no idle bound for an open transaction. To end a stopped one, set the server's or the role's `wait_timeout`.
+- **SQLite** runs as without them.
+
+The CLI's `nextly migrate` and `nextly db:sync` keep their own paths and are not held to these bounds.
+
+Work that keeps a transaction open on purpose, such as an in-transaction hook that waits on another service, lifts or changes them around itself with `withTransactionBounds` from `nextly`, per call or around a whole job or script. See [Transactions and their time limits](/docs/database/transactions).
 
 ---
 
@@ -271,19 +341,19 @@ rateLimit?: RateLimitingConfig;
 
 Global API rate limiting. **Enabled by default** with 100 read / 30 write requests per minute. Opt out with `rateLimit: { enabled: false }`.
 
-| Property | Type | Default | Description |
-|---|---|---|---|
-| `enabled` | `boolean` | `true` | Toggle rate limiting. |
-| `readLimit` | `number` | `100` | Max GET requests per window. |
-| `writeLimit` | `number` | `30` | Max POST/PATCH/PUT/DELETE per window. |
-| `windowMs` | `number` | `60_000` | Window in milliseconds. |
-| `store` | `"memory" \| "database" \| LimitStore \| RateLimitStore` | `"memory"` | Where every limit counts, core's own included. `"database"` shares the counts between instances. See [Limit store](/docs/configuration/limit-store). |
-| `singleInstance` | `boolean` | `false` | Says the site runs one instance, which silences the production warning about limits counted in memory. |
-| `keyGenerator` | `(request: Request) => string` | Client IP | Custom rate-limit key. |
-| `skip` | `(request: Request) => boolean \| Promise<boolean>` | None | Skip rate limiting for matching requests. |
-| `sessions` | `{ readLimit?: number; writeLimit?: number }` | 5 × `readLimit` / `writeLimit` | A signed-in session's own budget, per user. |
-| `unresolvedCeiling` | `{ readLimit?: number; writeLimit?: number }` | 10 × `readLimit` / `writeLimit` | The ceiling shared by requests with no session or key from no resolvable address. |
-| `collections` | `Record<string, { readLimit?: number; writeLimit?: number }>` | None | Per-collection overrides. |
+| Property            | Type                                                          | Default                         | Description                                                                                                                                          |
+| ------------------- | ------------------------------------------------------------- | ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `enabled`           | `boolean`                                                     | `true`                          | Toggle rate limiting.                                                                                                                                |
+| `readLimit`         | `number`                                                      | `100`                           | Max GET requests per window.                                                                                                                         |
+| `writeLimit`        | `number`                                                      | `30`                            | Max POST/PATCH/PUT/DELETE per window.                                                                                                                |
+| `windowMs`          | `number`                                                      | `60_000`                        | Window in milliseconds.                                                                                                                              |
+| `store`             | `"memory" \| "database" \| LimitStore \| RateLimitStore`      | `"memory"`                      | Where every limit counts, core's own included. `"database"` shares the counts between instances. See [Limit store](/docs/configuration/limit-store). |
+| `singleInstance`    | `boolean`                                                     | `false`                         | Says the site runs one instance, which silences the production warning about limits counted in memory.                                               |
+| `keyGenerator`      | `(request: Request) => string`                                | Client IP                       | Custom rate-limit key.                                                                                                                               |
+| `skip`              | `(request: Request) => boolean \| Promise<boolean>`           | None                            | Skip rate limiting for matching requests.                                                                                                            |
+| `sessions`          | `{ readLimit?: number; writeLimit?: number }`                 | 5 × `readLimit` / `writeLimit`  | A signed-in session's own budget, per user.                                                                                                          |
+| `unresolvedCeiling` | `{ readLimit?: number; writeLimit?: number }`                 | 10 × `readLimit` / `writeLimit` | The ceiling shared by requests with no session or key from no resolvable address.                                                                    |
+| `collections`       | `Record<string, { readLimit?: number; writeLimit?: number }>` | None                            | Per-collection overrides.                                                                                                                            |
 
 ```typescript
 rateLimit: {
@@ -316,10 +386,10 @@ apiKeys?: { rateLimit?: { requestsPerHour?: number; windowMs?: number } };
 
 Per-key rate limit applied when a request authenticates with an API key (`Authorization: Bearer nx_live_...`). The global [`rateLimit`](#ratelimit) counts a request whose key resolves against this budget, once, rather than against its address. Session-cookie requests spend the global limit's session budget instead. Omitting this block falls back to built-in defaults. A key whose budget is spent is still looked up on each request before it is refused with `429`, so a client holding one costs a key lookup per request until its window resets.
 
-| Property | Type | Default | Description |
-|---|---|---|---|
-| `rateLimit.requestsPerHour` | `number` | `1000` | Maximum requests per sliding window. Must be a positive integer. |
-| `rateLimit.windowMs` | `number` | `3_600_000` | Sliding window duration in milliseconds. |
+| Property                    | Type     | Default     | Description                                                      |
+| --------------------------- | -------- | ----------- | ---------------------------------------------------------------- |
+| `rateLimit.requestsPerHour` | `number` | `1000`      | Maximum requests per sliding window. Must be a positive integer. |
+| `rateLimit.windowMs`        | `number` | `3_600_000` | Sliding window duration in milliseconds.                         |
 
 `defineConfig()` throws at startup if either value is non-positive.
 
@@ -333,9 +403,9 @@ auth?: { revealRegistrationConflict?: boolean; allowRegistration?: boolean };
 
 Auth-related opt-in flags.
 
-| Property | Type | Default | Description |
-|---|---|---|---|
-| `allowRegistration` | `boolean` | `false` | Whether anyone may create an account through `/auth/register`. While `false`, registration answers `403` "Registration is not open." and creates no account. A registered account gets no role and never becomes the first administrator. Needs the release after 0.0.2-alpha.68. |
+| Property                     | Type      | Default | Description                                                                                                                                                                                                                                                                                                                                                      |
+| ---------------------------- | --------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `allowRegistration`          | `boolean` | `false` | Whether anyone may create an account through `/auth/register`. While `false`, registration answers `403` "Registration is not open." and creates no account. A registered account gets no role and never becomes the first administrator. Needs the release after 0.0.2-alpha.68.                                                                                |
 | `revealRegistrationConflict` | `boolean` | `false` | When `false` (default), `/auth/register` returns the same "we've sent a confirmation link" response whether or not the email exists, to prevent account enumeration. Set to `true` only if your threat model genuinely doesn't care about email enumeration (e.g. closed admin tool with controlled signup). Has effect only when `allowRegistration` is `true`. |
 
 Authentication is custom: email + password, JWT access/refresh tokens, sessions, API keys, RBAC. There is no OAuth.
@@ -348,17 +418,16 @@ Authentication is custom: email + password, JWT access/refresh tokens, sessions,
 storage?: StoragePlugin[];
 ```
 
-Cloud storage plugins. **The default is local disk** — Nextly writes uploads to `./public/uploads/` if `storage` is empty or omitted.
+Cloud storage plugins. **The default is local disk** — Nextly writes uploads to `./.nextly/uploads/` if `storage` is empty or omitted.
 
 Available adapters:
 
-- `@nextlyhq/storage-s3` — AWS S3, Cloudflare R2, MinIO, DigitalOcean Spaces
+- `@nextlyhq/storage-s3` — Amazon S3 and S3-compatible services (Cloudflare R2, DigitalOcean Spaces, Supabase Storage, self-hosted servers)
 - `@nextlyhq/storage-vercel-blob` — Vercel Blob Storage
-- `@nextlyhq/storage-uploadthing` — UploadThing
 
 Install whichever adapter you need:
 
-import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
+import { Tab, Tabs } from "fumadocs-ui/components/tabs";
 
 <Tabs items={["pnpm", "npm", "yarn", "bun"]}>
 <Tab value="pnpm">
@@ -447,14 +516,14 @@ email?: EmailConfig;
 
 Email provider for password resets, email verification, and other transactional emails. The provider configured here is the **code-first fallback**; database-managed providers configured via the admin Settings UI take precedence at runtime.
 
-| Property | Type | Required | Description |
-|---|---|---|---|
-| `providerConfig` | `SmtpConfig \| ResendConfig \| SendLayerConfig` | Yes | Provider details. |
-| `from` | `string` | Yes | Default From address (e.g., `"App <noreply@example.com>"`). |
-| `baseUrl` | `string` | No | Used for password reset and verify links; falls back to `NEXT_PUBLIC_APP_URL`. |
-| `resetPasswordPath` | `string` | No (default `"/admin/reset-password"`) | Reset-password page path appended to `baseUrl`. |
-| `verifyEmailPath` | `string` | No (default `"/admin/verify-email"`) | Email verification page path appended to `baseUrl`. |
-| `templates` | `{ welcome?, passwordReset?, emailVerification? }` | No | Override the default HTML templates. |
+| Property            | Type                                               | Required                               | Description                                                                    |
+| ------------------- | -------------------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------ |
+| `providerConfig`    | `SmtpConfig \| ResendConfig \| SendLayerConfig`    | Yes                                    | Provider details.                                                              |
+| `from`              | `string`                                           | Yes                                    | Default From address (e.g., `"App <noreply@example.com>"`).                    |
+| `baseUrl`           | `string`                                           | No                                     | Used for password reset and verify links; falls back to `NEXT_PUBLIC_APP_URL`. |
+| `resetPasswordPath` | `string`                                           | No (default `"/admin/reset-password"`) | Reset-password page path appended to `baseUrl`.                                |
+| `verifyEmailPath`   | `string`                                           | No (default `"/admin/verify-email"`)   | Email verification page path appended to `baseUrl`.                            |
+| `templates`         | `{ welcome?, passwordReset?, emailVerification? }` | No                                     | Override the default HTML templates.                                           |
 
 ```typescript
 email: {
@@ -477,16 +546,19 @@ security?: SecurityConfig;
 
 Security configuration. All sub-sections are optional — secure defaults are applied by middleware.
 
-| Property | Type | Description |
-|---|---|---|
-| `headers` | `SecurityHeadersConfig` | CSP, X-Content-Type-Options, X-Frame-Options, HSTS, Referrer-Policy, Permissions-Policy. |
-| `cors` | `CorsConfig` | Cross-Origin Resource Sharing. Default: same-origin only. |
-| `uploads` | `UploadSecurityConfigInput` | MIME-type allowlist and SVG serving behavior. |
-| `sanitization` | `SanitizationConfigInput` | HTML stripping for plain-text fields, CSS validation in rich text, URL protocol validation. |
-| `limits` | `{ json?, multipart?, fileSize?, fileCount?, fieldCount?, fieldSize? }` | Body and multipart size caps. Defaults: `json` 1mb / `multipart` 50mb / `fileSize` 10mb / `fileCount` 10 / `fieldCount` 50 / `fieldSize` 100kb. Numeric values accept `"1mb"`-style suffixes. |
-| `authRateLimit` | `{ requestsPerHour?: number; windowMs?: number }` | Rate limit on the auth routes (sign-in, registration, password reset, email verification, invites, second-factor answers). Default: 30 req/hour. A request whose client address can be read counts per address; one whose address cannot counts against the account it names, under a shared ceiling of 100× the budget. See [Auth rate limit](/docs/guides/authentication#auth-rate-limit). Set `requestsPerHour: 0` to disable (test/dev only). |
-| `trustProxy` | `boolean` | Trust `X-Forwarded-For` (filtered through the `TRUSTED_PROXY_IPS` env-var CIDR list) for client-IP resolution. Default: `false`. While unset, no client address is read, so the auth rate limit counts per named account rather than per client; on Vercel this is logged at startup. Set `true` on Vercel or behind a proxy every request passes through: see [Client addresses and the auth rate limit](/docs/guides/deployment#client-addresses-and-the-auth-rate-limit). |
+| Property            | Type                                                                                        | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `headers`           | `SecurityHeadersConfig`                                                                     | CSP, X-Content-Type-Options, X-Frame-Options, HSTS, Referrer-Policy, Permissions-Policy.                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `cors`              | `CorsConfig`                                                                                | Cross-Origin Resource Sharing. Default: same-origin only.                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `uploads`           | `UploadSecurityConfigInput`                                                                 | MIME-type allowlist and SVG serving behavior.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `sanitization`      | `SanitizationConfigInput`                                                                   | HTML stripping for plain-text fields, CSS validation in rich text, URL protocol validation.                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `limits`            | `{ json?, multipart?, fileSize?, requestBody?, fileCount?, fieldCount?, fieldSize? }`       | Body and multipart size caps. Defaults: `json` 1mb / `multipart` 50mb / `fileSize` 10mb / `fileCount` 10 / `fieldCount` 50 / `fieldSize` 100kb. `requestBody` is the largest request body the host lets through, which the admin's upload limit is lowered to (on Vercel 4.5 MB without it). Numeric values accept `"1mb"`-style suffixes.                                                                                                                                                                                              |
+| `authRateLimit`     | `{ requestsPerHour?: number; windowMs?: number }`                                           | Rate limit on the auth routes (sign-in, registration, password reset, email verification, invites, second-factor answers). Default: 30 req/hour. A request whose client address can be read counts per address; one whose address cannot counts against the account it names, under a shared ceiling of 100× the budget. See [Auth rate limit](/docs/guides/authentication#auth-rate-limit). Set `requestsPerHour: 0` to disable (test/dev only).                                                                                       |
+| `trustProxy`        | `boolean`                                                                                   | Trust `X-Forwarded-For` (filtered through the `TRUSTED_PROXY_IPS` env-var CIDR list) for client-IP resolution. Default: `false`. While unset, no client address is read, so the auth rate limit counts per named account rather than per client; on Vercel this is logged at startup. Set `true` on Vercel or behind a proxy every request passes through: see [Client addresses and the auth rate limit](/docs/guides/deployment#client-addresses-and-the-auth-rate-limit).                                                            |
+| `behindCloudflare`  | `boolean`                                                                                   | `@experimental` Set `true` when every request reaches the site through Cloudflare. The approximate place shown on a [command line sign-in](/docs/cli/login) page is then read from Cloudflare's location headers (`cf-ipcountry`, and `cf-ipcity` with Cloudflare's visitor location headers on). Unset, those headers are whatever the client sent and are never read. On Vercel, Vercel's own location headers are read without this. Default: `false`.                                                                               |
 | `breachedPasswords` | `{ source: "pwned-passwords" \| { url: string } \| { range(prefix) }; timeoutMs?: number }` | `@experimental` Where a plugin's password check asks whether a password appeared in a breach, when the plugin asks for that check. Only a 20-bit prefix of the password's SHA-1 leaves the process. A `url` must be `https`: any other address is sent nothing, the check answers "unchecked", and boot warns. Default source: `"pwned-passwords"`; `timeoutMs` is 1 to 60000 ms, default 2000 (another value is named at boot and replaced by the default). See [Security helpers](/docs/plugins/security-helpers#breached-passwords). |
+
+The admin's pages carry `X-Frame-Options: SAMEORIGIN`, so only your own site can show them in a frame. It comes from `nextlyUploadHeaders()` in your `next.config`'s `headers()`, which a new project's config calls and `withNextly()` adds, as the first rule, so a header rule of your own listed after it overrides it. To send a `Content-Security-Policy: frame-ancestors` policy too, for example to let a preview origin frame the admin, pass `adminFrameAncestors` to whichever of the two your config uses: `withNextly(nextConfig, { adminFrameAncestors: "'self' https://preview.example.com" })`. `false` sends neither header.
 
 ```typescript
 security: {
@@ -527,16 +599,16 @@ Admin panel branding and per-plugin sidebar overrides.
 
 #### `admin.branding`
 
-| Property | Type | Default | Description |
-|---|---|---|---|
-| `logoUrl` | `string` | None | Logo image URL (replaces text logo when set). |
-| `logoUrlLight` | `string` | None | Light-mode logo URL (used when `logoUrl` is not set). |
-| `logoUrlDark` | `string` | None | Dark-mode logo URL (used when `logoUrl` is not set). |
-| `logoText` | `string` | `"Nextly"` | Sidebar text label and `alt` text when `logoUrl` is set. |
-| `favicon` | `string` | None | Custom favicon URL. |
-| `colors.primary` | `string` (6-digit hex) | None | Primary brand color (e.g. `"#6366f1"`). Foreground colors auto-calculated for WCAG AA contrast. |
-| `colors.accent` | `string` (6-digit hex) | None | Accent brand color (e.g. `"#f59e0b"`). |
-| `showBuilder` | `boolean` | on outside production | `false` turns the Visual Schema Builder off in development and test: its navigation is hidden and its schema writes are refused. The builder is always off in production, whatever this says; a production start that finds `true` logs that it has no effect there. |
+| Property         | Type                   | Default               | Description                                                                                                                                                                                                                                                   |
+| ---------------- | ---------------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `logoUrl`        | `string`               | None                  | Logo image URL (replaces text logo when set).                                                                                                                                                                                                                 |
+| `logoUrlLight`   | `string`               | None                  | Light-mode logo URL (used when `logoUrl` is not set).                                                                                                                                                                                                         |
+| `logoUrlDark`    | `string`               | None                  | Dark-mode logo URL (used when `logoUrl` is not set).                                                                                                                                                                                                          |
+| `logoText`       | `string`               | `"Nextly"`            | Sidebar text label and `alt` text when `logoUrl` is set.                                                                                                                                                                                                      |
+| `favicon`        | `string`               | None                  | Custom favicon URL.                                                                                                                                                                                                                                           |
+| `colors.primary` | `string` (6-digit hex) | None                  | Primary brand color (e.g. `"#6366f1"`). Foreground colors auto-calculated for WCAG AA contrast.                                                                                                                                                               |
+| `colors.accent`  | `string` (6-digit hex) | None                  | Accent brand color (e.g. `"#f59e0b"`).                                                                                                                                                                                                                        |
+| `showBuilder`    | `boolean`              | on outside production | `false` turns the Schema Builder off in development and test: its navigation is hidden and its schema writes are refused. The builder is always off in production, whatever this says; a production start that finds `true` logs that it has no effect there. |
 
 #### `admin.pluginOverrides`
 
@@ -559,12 +631,12 @@ export default defineConfig({
 });
 ```
 
-| Property | Type | Description |
-|---|---|---|
-| `placement` | `AdminPlacement` | Sidebar section the plugin appears in. Values: `"collections"`, `"singles"`, `"users"`, `"settings"`, `"plugins"`, `"standalone"`. |
-| `order` | `number` | Sort order within the section. |
-| `after` | `"dashboard" \| "collections" \| "singles" \| "media" \| "plugins" \| "users" \| "settings"` | Position anchor for `STANDALONE` plugins (which built-in section to appear after). |
-| `appearance` | `Partial<PluginAdminAppearance>` | Shallow-merged onto the plugin's own appearance (icon, label, etc.). |
+| Property     | Type                                                                                         | Description                                                                                                                        |
+| ------------ | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `placement`  | `AdminPlacement`                                                                             | Sidebar section the plugin appears in. Values: `"collections"`, `"singles"`, `"users"`, `"settings"`, `"plugins"`, `"standalone"`. |
+| `order`      | `number`                                                                                     | Sort order within the section.                                                                                                     |
+| `after`      | `"dashboard" \| "collections" \| "singles" \| "media" \| "plugins" \| "users" \| "settings"` | Position anchor for `STANDALONE` plugins (which built-in section to appear after).                                                 |
+| `appearance` | `Partial<PluginAdminAppearance>`                                                             | Shallow-merged onto the plugin's own appearance (icon, label, etc.).                                                               |
 
 ---
 

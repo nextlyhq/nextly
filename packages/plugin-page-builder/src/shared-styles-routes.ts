@@ -52,18 +52,12 @@ import {
   type PluginRouteContext,
   type PluginRoutePermissionScope,
 } from "@nextlyhq/plugin-sdk";
-import type { WhereFilter } from "nextly";
 import { z } from "nextly/zod";
 
-import { classUsageOf } from "./class-usage";
-import {
-  storedFormsReader,
-  type ClassUsageDirectApi,
-  type StoredDocumentForm,
-} from "./class-usage-runtime";
 import { documentVersionOf, withVersionFrom } from "./document-version";
 import { titleFieldIn } from "./entries-route";
 import { entryOf, findAsCaller, singleReadableByCaller } from "./entry-reads";
+import { withDesignSystemRight } from "./fields/role-rights";
 import { chunked, ID_BATCH_SIZE } from "./id-batches";
 import {
   SHARED_STYLE_COUNT_ROUTE_PATH,
@@ -87,10 +81,7 @@ import {
 } from "./library-contract";
 import {
   REMOVAL_COUNT_MS,
-  RESCAN_PAGE_SIZE,
   refuseStoredUses,
-  storedUsesOf,
-  type StoredDocuments,
   type StoredUse,
 } from "./shared-style-rescan";
 import {
@@ -98,14 +89,12 @@ import {
   usageOf,
   type UsageHereReaders,
 } from "./shared-style-usage-here";
-import type { SiteStyleData } from "./site-style";
 import {
-  collectionsTheBuilderOpens,
-  siteLocales,
-  singlesTheBuilderOpens,
-  type LocalizedConfig,
-  type SiteStyleRouteContext,
-} from "./site-style-route";
+  storedDocumentsOf,
+  storedSharedStyleUses,
+} from "./shared-styles-stored-documents";
+import type { SiteStyleData } from "./site-style";
+import { siteLocales } from "./site-style-route";
 import {
   SHARED_STYLE_LOCK_WRITE_CONTEXT,
   SITE_STYLE_SLUG,
@@ -115,7 +104,6 @@ import {
 import { textStyleReasons } from "./site-text-uses";
 import { retryOnStale } from "./stale-retry";
 import { readStoredJson } from "./stored-json";
-import type { UncoveredPage } from "./uncovered-pages";
 import { USAGE_BACKFILL_JOB } from "./usage-backfill-job";
 import { documentCountOf, type DocumentsUsing } from "./usage-count";
 import { coverageGapWords } from "./usage-count-after-migrate";
@@ -127,6 +115,18 @@ import {
   type UsageCoverageGap,
 } from "./usage-index-health";
 import { TIMED_OUT, within } from "./within-time";
+
+// The stored-document readers live in their own module; they are exported
+// from here too, where every caller has always found them.
+export {
+  isListedForm,
+  rescanSelect,
+  storedDocumentsOf,
+  storedFormsOn,
+  storedIdsAfter,
+  storedPageForms,
+  storedSharedStyleUses,
+} from "./shared-styles-stored-documents";
 
 /** The permission that locks and unlocks shared styles, in its parts. */
 const LOCK_SHARED_STYLES = {
@@ -628,7 +628,7 @@ function notWholeReason(
   }
   if (counted) {
     return {
-      message: `Some pages are still being counted, so no ${noun} can be removed yet. Try again shortly, or count them now with Count now.`,
+      message: `Some pages are still being counted, so no ${noun} can be removed yet. Try again shortly.`,
       used: false,
     };
   }
@@ -651,7 +651,7 @@ export type UncoveredReasons = (
  * An index that is not whole is counted first, for at most
  * {@link REMOVAL_COUNT_MS}, and judged again: on a site no scheduler drains,
  * nothing else counts the pages that existed before the index, and every
- * removal there would otherwise be refused until someone presses Count now.
+ * removal there would otherwise be refused for good.
  * The count is the backfill's own run, which records its progress and stops
  * quietly where a newer run has taken over, so two removals counting at once
  * neither count a page twice nor leave the index wrong.
@@ -964,7 +964,7 @@ export async function removeSharedStyles(
 }
 
 /** The slice of the Direct API the store reads and writes the Single through. */
-interface SharedStyleDirectApi {
+export interface SharedStyleDirectApi {
   findSingle(args: { slug: string; overrideAccess: boolean }): Promise<unknown>;
   updateSingle(args: {
     slug: string;
@@ -1071,174 +1071,6 @@ export function namedSingleReader(
     const label = listed.data[0]?.label;
     return typeof label === "string" && label !== "" ? label : slug;
   };
-}
-
-/**
- * The slice of the Direct API the rescan reads stored documents through: a
- * list read for the rows, and the by-id and by-slug reads every other form is
- * read by.
- */
-export interface RescanDirectApi
-  extends Pick<ClassUsageDirectApi, "findByID" | "findSingle"> {
-  find(args: {
-    collection: string;
-    where?: WhereFilter;
-    select: Record<string, boolean>;
-    sort: string;
-    limit: number;
-    page: number;
-    depth: number;
-    overrideAccess: boolean;
-  }): Promise<{ items: unknown[]; meta: { hasNext: boolean } }>;
-}
-
-/** The top-level fields a row is read with: the id, and each path's first key. */
-export function rescanSelect(
-  paths: readonly string[]
-): Record<string, boolean> {
-  return Object.fromEntries([
-    ["id", true],
-    ...paths.map(path => [path.split(".")[0] ?? path, true]),
-  ]);
-}
-
-/**
- * Every form a document may be stored in on a site with these languages:
- * each language and the working draft in each, or with none configured, the
- * one document and its draft. The draft is read whether or not a collection
- * keeps drafts, since the draft read answers nothing where none is surfaced.
- */
-export function storedFormsOn(
-  locales: readonly string[]
-): StoredDocumentForm[] {
-  return (locales.length > 0 ? locales : [""]).flatMap(locale => [
-    { locale, variant: "published" as const },
-    { locale, variant: "draft" as const },
-  ]);
-}
-
-/** The form a list read answers: the default language, without the draft. */
-const LISTED_FORM: StoredDocumentForm = { locale: "", variant: "published" };
-
-/**
- * Whether `form` is the one a list read already answered, which a row's
- * other forms leave out rather than read again.
- */
-export function isListedForm(form: StoredDocumentForm): boolean {
-  return (
-    form.locale === LISTED_FORM.locale && form.variant === LISTED_FORM.variant
-  );
-}
-
-/**
- * Every stored form of one page, whole, read as the system: each of the
- * site's languages, published and as its working draft. What a check of a
- * page's stored text reads (`uncovered-pages`).
- */
-export function storedPageForms(
-  ctx: { readonly config: SiteStyleRouteContext["config"] & LocalizedConfig },
-  nextly: RescanDirectApi
-): (page: UncoveredPage) => Promise<readonly unknown[]> {
-  const formsOf = storedFormsReader(nextly);
-  return page =>
-    formsOf(
-      { scope: page.scope, entity: page.entity, entityKey: page.entityKey },
-      storedFormsOn(siteLocales(ctx.config))
-    );
-}
-
-/**
- * The ids of a collection's documents after `after`, a page at a time,
- * read as the system: the id alone, so no document is read whole here.
- */
-export function storedIdsAfter(
-  nextly: RescanDirectApi
-): (
-  collection: string,
-  after: string | undefined
-) => Promise<{ ids: readonly string[]; hasNext: boolean }> {
-  return async (collection, after) => {
-    const page = await nextly.find({
-      collection,
-      ...(after === undefined
-        ? {}
-        : { where: { id: { greater_than: after } } }),
-      select: { id: true },
-      sort: "id",
-      limit: RESCAN_PAGE_SIZE,
-      page: 1,
-      depth: 0,
-      overrideAccess: true,
-    });
-    return {
-      ids: page.items.map(item => String((item as { id: unknown }).id)),
-      hasNext: page.meta.hasNext,
-    };
-  };
-}
-
-/**
- * The stored documents the builder opens, read as the system: the removal's
- * rescan must see a document the caller may not, since that document's
- * styling is lost all the same. Every form of each is read, in each of the
- * site's languages and as its working draft.
- */
-export function storedDocumentsOf(
-  ctx: Pick<SiteStyleRouteContext, "self" | "services"> & {
-    readonly config: SiteStyleRouteContext["config"] & LocalizedConfig;
-  },
-  nextly: RescanDirectApi
-): StoredDocuments {
-  const formsOf = storedFormsReader(nextly);
-  // Read per walk, as every reader of the site's languages reads them.
-  const forms = () => storedFormsOn(siteLocales(ctx.config));
-  return {
-    collections: () => collectionsTheBuilderOpens(ctx),
-    singles: () => singlesTheBuilderOpens(ctx),
-    rowsAfter: async (type, after) => {
-      const page = await nextly.find({
-        collection: type.slug,
-        // Always the first page of what is left past the cursor.
-        ...(after === undefined
-          ? {}
-          : { where: { id: { greater_than: after } } }),
-        select: rescanSelect(type.paths),
-        sort: "id",
-        limit: RESCAN_PAGE_SIZE,
-        page: 1,
-        depth: 0,
-        overrideAccess: true,
-      });
-      return { items: page.items, hasNext: page.meta.hasNext };
-    },
-    // The listed form is the row already in hand, so it is not read again.
-    rowForms: (type, id) =>
-      formsOf(
-        { scope: "collection", entity: type.slug, entityKey: id },
-        forms().filter(form => !isListedForm(form))
-      ),
-    singleForms: type =>
-      formsOf({ scope: "single", entity: type.slug, entityKey: "" }, forms()),
-  };
-}
-
-/**
- * Every stored document still referencing any of the shared styles, walked
- * as the class index records, so the two agree. The one walk both the remove
- * route and the site style's own write (`site-style-removal-lock`) ask.
- *
- * `limits` are the site's document limits (`pageBuilder({ limits })`), the
- * bounds the index, the validator and the renderer read a document under:
- * walked under the defaults instead, a site that raised them would miss a
- * use held past the default node count or depth, and remove a style a page
- * still renders. Required, so no caller falls back to the defaults unseen.
- */
-export function storedSharedStyleUses(
-  documents: StoredDocuments,
-  limits: DocumentLimits
-): (ids: readonly string[]) => Promise<StoredUse[]> {
-  return ids =>
-    storedUsesOf(ids, documents, stored => classUsageOf(stored, limits).ids);
 }
 
 /**
@@ -1465,7 +1297,7 @@ export function sharedStyleRoutes(setup: SharedStyleRouteSetup): {
       method: "POST",
       path: SHARED_STYLE_REMOVE_ROUTE_PATH,
       requiredPermission: siteStylePermission("update"),
-      handler: async (req, ctx) => {
+      handler: withDesignSystemRight(async (req, ctx) => {
         const nextly = await getCachedNextly();
         const readNamed = namedDocumentsReader(ctx);
         const usage = setup.usage(ctx);
@@ -1493,7 +1325,7 @@ export function sharedStyleRoutes(setup: SharedStyleRouteSetup): {
           },
           setup.defaults
         );
-      },
+      }),
     },
   ];
 }

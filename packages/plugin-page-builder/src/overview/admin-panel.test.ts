@@ -1,7 +1,7 @@
 /**
  * Where the Page Builder sits in the admin, as the plugin declares it: its
  * own rail item after Forms, opening the overview, which is registered with
- * the permission its route asks; and its panel: the four libraries under
+ * the permission its route asks; and its panel: the three libraries under
  * Library, each counting the collection it opens, then "Bindings to fix"
  * under Checks with the report's attention badge.
  *
@@ -83,16 +83,58 @@ describe("the Page Builder's rail item", () => {
 });
 
 describe("the Page Builder's panel", () => {
-  it("declares Library, then Checks, then Design", () => {
+  it("declares Library, then Site, then Checks", () => {
     const panel = pageBuilder().contributes?.admin?.panel;
     expect(panel?.groups).toEqual([
       { id: "library", label: "Library" },
+      { id: "site", label: "Site" },
       { id: "checks", label: "Checks" },
-      { id: "design", label: "Design" },
     ]);
   });
 
-  it("lists the four libraries under Library, each counting the collection it opens", () => {
+  it("lists Components, Sections, Collection templates and Settings, then the checks", () => {
+    const menu = pageBuilder().contributes?.admin?.menu ?? [];
+    const panel = pageBuilder().contributes?.admin?.panel;
+    // As the panel draws them: by group, in the groups' order, then as listed.
+    const groupOrder = (panel?.groups ?? []).map(group => group.id);
+    const drawn = [...menu]
+      .sort(
+        (a, b) =>
+          groupOrder.indexOf(a.group ?? "") - groupOrder.indexOf(b.group ?? "")
+      )
+      .map(item => item.label);
+    // Fonts is a tab of Settings, with no item of its own.
+    expect(drawn).toEqual([
+      "Components",
+      "Sections",
+      "Collection templates",
+      "Settings",
+      "Missing fields",
+    ]);
+  });
+
+  it("lists Settings for whoever one of its tabs is for, and opens its page to the same people", () => {
+    const plugin = pageBuilder();
+    const menu = plugin.contributes?.admin?.menu ?? [];
+    const pages = plugin.contributes?.admin?.pages ?? [];
+    expect(menu.find(item => item.label === "Settings")).toMatchObject({
+      group: "site",
+      to: `${PAGES_PREFIX}/settings`,
+      requiredPermission: ["manage-page-builder-site", "update-site-style"],
+    });
+    const page = pages.find(candidate => candidate.path === "/settings");
+    expect(page).toMatchObject({
+      component: "@nextlyhq/plugin-page-builder/admin#PageBuilderSettingsPage",
+      // Either one: the page then shows each tab by that tab's own.
+      requiredPermission: ["manage-page-builder-site", "update-site-style"],
+    });
+    // Where the plugins screen's "Settings" goes.
+    expect(plugin.admin).toMatchObject({
+      settingsPage: `${PAGES_PREFIX}/settings`,
+    });
+  });
+
+  it("lists the three libraries under Library, each counting the collection it opens", () => {
     const plugin = pageBuilder();
     const menu = plugin.contributes?.admin?.menu ?? [];
     const contributed = (plugin.contributes?.collections ?? []).map(
@@ -101,15 +143,13 @@ describe("the Page Builder's panel", () => {
     const libraries = menu.filter(item => item.group === "library");
 
     expect(libraries.map(item => item.label)).toEqual([
-      "Saved sections",
       "Components",
-      "Header & footer",
+      "Sections",
       "Collection templates",
     ]);
     expect(libraries.map(item => item.collection)).toEqual([
-      PATTERNS_SLUG,
       COMPONENTS_SLUG,
-      LAYOUTS_SLUG,
+      PATTERNS_SLUG,
       TEMPLATES_SLUG,
     ]);
     for (const item of libraries) {
@@ -124,7 +164,18 @@ describe("the Page Builder's panel", () => {
     }
   });
 
-  it("lists Bindings to fix under Checks, with the report's attention badge", () => {
+  it("keeps no Header & footer item: headers and footers are listed in Components", () => {
+    const menu = pageBuilder().contributes?.admin?.menu ?? [];
+    // Neither by name nor by what it opens: the retired sets' list has no
+    // way in from the menu, and nothing is called "Layouts".
+    for (const item of menu) {
+      expect(item.label).not.toMatch(/header|footer|layout/i);
+      expect(item.collection).not.toBe(LAYOUTS_SLUG);
+      expect(item.to).not.toContain(`/collections/${LAYOUTS_SLUG}`);
+    }
+  });
+
+  it("lists Missing fields under Checks, with the report's attention badge, hidden at 0", () => {
     const plugin = pageBuilder();
     const menu = plugin.contributes?.admin?.menu ?? [];
     const attention = (plugin.contributes?.dashboard?.attention ?? []).map(
@@ -132,39 +183,22 @@ describe("the Page Builder's panel", () => {
     );
     const checks = menu.filter(item => item.group === "checks");
 
-    expect(checks.map(item => item.label)).toEqual(["Bindings to fix"]);
+    expect(checks.map(item => item.label)).toEqual(["Missing fields"]);
     const [bindings] = checks;
     expect(bindings?.badge).toEqual({
       attention: "page-builder/bindings-to-fix",
     });
     expect(bindings?.count).toBeUndefined();
+    // Worth a visit only while a field is missing: left out of the panel
+    // once the badge reads 0.
+    expect(bindings?.hidesAtZero).toBe(true);
     expect(attention).toContain("page-builder/bindings-to-fix");
     expect(bindings?.requiredPermission).toBe("update-pages");
     // Every item is in a group: none is listed above the headings.
     expect(menu.filter(item => item.group === undefined)).toEqual([]);
   });
 
-  it("lists Fonts last, under Design, for those who may change the site's design", () => {
-    const menu = pageBuilder().contributes?.admin?.menu ?? [];
-    // Appended: every item before it keeps its name and its place.
-    expect(menu.map(item => item.label)).toEqual([
-      "Saved sections",
-      "Components",
-      "Header & footer",
-      "Collection templates",
-      "Bindings to fix",
-      "Fonts",
-    ]);
-    const fonts = menu.at(-1);
-    expect(fonts?.group).toBe("design");
-    expect(fonts?.to).toBe(`${PAGES_PREFIX}/fonts`);
-    // What changing Design asks, as every font route does.
-    expect(fonts?.requiredPermission).toBe("update-site-style");
-    expect(fonts?.count).toBeUndefined();
-    expect(fonts?.badge).toBeUndefined();
-  });
-
-  it("opens the Fonts page, registered under the permission its item asks", () => {
+  it("keeps the Fonts address, for those who may change the site's design", () => {
     const plugin = pageBuilder();
     const page = (plugin.contributes?.admin?.pages ?? []).find(
       candidate => candidate.path === "/fonts"

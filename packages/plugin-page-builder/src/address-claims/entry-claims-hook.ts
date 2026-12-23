@@ -82,3 +82,4 @@ export {
   type EntryClaimsPassDeps,
 } from "./entry-claims-at-start";
 export { registerEntryAddressClaims } from "./entry-claims-register";
+export { settlePickedEntries } from "./entry-claims-settle";

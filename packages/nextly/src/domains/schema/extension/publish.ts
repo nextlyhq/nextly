@@ -20,7 +20,7 @@ import { NextlyError } from "../../../errors/nextly-error";
 import type { PluginDefinition } from "../../../plugins/plugin-context";
 import { pluginAdminSlug } from "../../../plugins/plugin-slug";
 import { renamePluginContributes } from "../../../plugins/schema/apply-contributions";
-import { CORE_TABLE_NAMES } from "../../../schemas/core-schema";
+import { CORE_TABLE_NAMES } from "../../../schemas/core-table-names";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import { resolveSingleTableName } from "../../singles/services/resolve-single-table-name";
 import type { DeclaredIndex } from "../pipeline/diff/build-from-fields";
@@ -29,6 +29,10 @@ import {
   resolveComponentTableName,
 } from "../utils/resolve-table-name";
 
+import {
+  configuredPluginNames,
+  setActiveConfiguredPlugins,
+} from "./active-schema";
 import type { DrizzleSchemaHook } from "./after-drizzle";
 import {
   buildExtensionSchema,
@@ -171,11 +175,20 @@ function contributionsOf(
  * Called at boot before the schema syncs, and again on every HMR reload — the
  * compiled result is what the push pipeline merges, so a stale one describes a
  * schema the config no longer asks for.
+ *
+ * `compile` is how, where the caller has more to judge the hooks by than `input` says.
  */
 export async function compileAndPublishExtensionSchema(
-  input: PublishInput
+  input: PublishInput,
+  compile: (
+    input: PublishInput
+  ) => Promise<ExtensionSchema | undefined> = compileExtensionSchema
 ): Promise<ExtensionSchema | undefined> {
-  const schema = await compileExtensionSchema(input);
+  const schema = await compile(input);
+  // Every plugin the configuration lists, published whether or not a schema compiles: a plugin
+  // still configured that declares nothing removes its own parts with a change, as one declaring
+  // them no more does (`removed-elements.ts`, `kept-elements.ts`).
+  setActiveConfiguredPlugins(configuredPluginNames(input.plugins));
   if (schema === undefined) {
     // Nothing declares a schema. Cleared rather than left alone, so a reload
     // that REMOVES the last plugin does not leave its tables in the desired
@@ -244,6 +257,8 @@ interface SeedFields {
   localized?: boolean;
   /** A collection's compound indexes, by field. */
   indexes?: DeclaredIndex[];
+  /** Set for a collection handed to the Schema Builder (`configWithRecordedHandOvers`). */
+  builderOwned?: boolean;
 }
 
 /** A seed's columns, and its own indexes where it has any. */
@@ -277,6 +292,42 @@ function seedOf(
   };
 }
 
+/** What declares an extension schema: the plugins' contributions, and the app's own hooks. */
+function declaredSchemaSources(
+  input: Pick<PublishInput, "plugins" | "config">
+): {
+  plugins: SchemaContribution[];
+  appHooks: unknown[];
+  afterDrizzle: DrizzleSchemaHook[];
+} {
+  const schemaConfig = (
+    input.config.db as
+      | { schema?: { extend?: unknown[]; afterDrizzle?: DrizzleSchemaHook[] } }
+      | undefined
+  )?.schema;
+  return {
+    plugins: contributionsOf(input.plugins),
+    appHooks: schemaConfig?.extend ?? [],
+    // Counted with the others: an app that declares ONLY afterDrizzle still has something to
+    // compile, and clearing the schema there would drop the tables its hook was written to
+    // reshape.
+    afterDrizzle: schemaConfig?.afterDrizzle ?? [],
+  };
+}
+
+/**
+ * Whether the plugins and the configuration declare an extension schema to compile: where none
+ * does, `compileExtensionSchema` answers undefined without reading the inputs a compile seeds its
+ * tables with, so a caller can leave those unread (a start reads each field group's stored table
+ * only where it is needed).
+ */
+export function declaresExtensionSchema(
+  input: Pick<PublishInput, "plugins" | "config">
+): boolean {
+  const { plugins, appHooks, afterDrizzle } = declaredSchemaSources(input);
+  return plugins.length > 0 || appHooks.length > 0 || afterDrizzle.length > 0;
+}
+
 /**
  * Compile the extension schema WITHOUT making it the active one.
  *
@@ -288,25 +339,8 @@ function seedOf(
 export async function compileExtensionSchema(
   input: PublishInput
 ): Promise<ExtensionSchema | undefined> {
-  const plugins = contributionsOf(input.plugins);
-  const schemaConfig = (
-    input.config.db as
-      | { schema?: { extend?: unknown[]; afterDrizzle?: DrizzleSchemaHook[] } }
-      | undefined
-  )?.schema;
-  const appHooks = schemaConfig?.extend ?? [];
-  // Counted in the early return below: an app that declares ONLY afterDrizzle
-  // still has something to compile, and clearing the schema there would drop
-  // the tables its hook was written to reshape.
-  const afterDrizzle = schemaConfig?.afterDrizzle ?? [];
-
-  if (
-    plugins.length === 0 &&
-    appHooks.length === 0 &&
-    afterDrizzle.length === 0
-  ) {
-    return undefined;
-  }
+  if (!declaresExtensionSchema(input)) return undefined;
+  const { plugins, appHooks, afterDrizzle } = declaredSchemaSources(input);
 
   // All three entity kinds, not collections alone. A hook may index or extend
   // a single or a field group exactly as it may a collection — the draft
@@ -363,6 +397,7 @@ export async function compileExtensionSchema(
             ? { localized: entity.localized }
             : {}),
           ...(entity.indexes !== undefined ? { indexes: entity.indexes } : {}),
+          ...(entity.builderOwned === true ? { builderOwned: true } : {}),
         },
         input.dialect
       )

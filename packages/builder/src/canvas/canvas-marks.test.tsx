@@ -34,10 +34,10 @@ import { DROP_PARENT_ATTRIBUTE } from "./canvas-block-marks";
 import { CanvasMarks } from "./canvas-marks";
 import { conditionFieldsOfShapes } from "../conditions/condition-model";
 import { EXPOSED_ATTRIBUTE } from "./exposed-outline";
-import { markLookReach } from "../look-reach";
+import { markLookReach } from "../inspector/style-inspector/look-reach";
 import { HoveredBlockProvider, useHoveredBlockSetter } from "./hovered-block";
-import { PreviewedEntryProvider } from "../previewed-entry";
-import { VisitorUnreadableBadges } from "../visitor-unreadable-badges";
+import { PreviewedEntryProvider } from "./previewed-entry";
+import { VisitorUnreadableBadges } from "../shell/visitor-unreadable-badges";
 
 /**
  * The selection ring and its halo are drawn for EVERY selected rendering, by
@@ -1074,13 +1074,14 @@ describe("selection marks", () => {
     await waitFor(() => expect(reachIn()).toHaveLength(0));
   });
 
-  it("keeps the drop and reach outlines on the page where a block meets its edge", async () => {
+  it("draws the drop and reach outlines outside a block at the page's edge, in the well", async () => {
     /*
      * These outlines are drawn outside their block (a drop's 2px past a 2px
-     * gap, the reach's 2px past 3px). The page meets the canvas region's
-     * edges, which cut off anything past them, so at the page's edge each
-     * box is pulled in by as far as its outline reaches, and the whole
-     * outline stays on screen. Clear of the edges it stays on the block.
+     * gap, the reach's 2px past 3px). The page sits in a 4px well, so at the
+     * page's edge a drop's outline is drawn in the well, outside the block,
+     * as it is anywhere else. The reach's runs 1px further than the well, so
+     * its box is pulled in by that 1px, and the whole outline stays on
+     * screen.
      */
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
       function boxOf(this: Element) {
@@ -1118,8 +1119,8 @@ describe("selection marks", () => {
       }));
     await waitFor(() =>
       expect(boxesOf("drop-parent")).toEqual([
-        // In from the top, left and right by the 4px the outline reaches.
-        { left: "4px", top: "4px", width: "992px", height: "46px" },
+        // On the block at the page's edge too: the outline is in the well.
+        { left: "0px", top: "0px", width: "1000px", height: "50px" },
         { left: "100px", top: "100px", width: "200px", height: "50px" },
       ])
     );
@@ -1128,10 +1129,10 @@ describe("selection marks", () => {
       node("b")?.removeAttribute(DROP_PARENT_ATTRIBUTE);
       markLookReach(container, new Set(["a"]));
     });
-    // The reach's outline runs 5px past its box.
+    // The reach's outline runs 5px past its box, 1px past the well.
     await waitFor(() =>
       expect(boxesOf("look-reach")).toEqual([
-        { left: "5px", top: "5px", width: "990px", height: "45px" },
+        { left: "1px", top: "1px", width: "998px", height: "49px" },
       ])
     );
   });
@@ -1359,13 +1360,13 @@ describe("selection marks", () => {
     ).toBe(true);
   });
 
-  it("draws the ring outside the block, and inside the page where the block meets its edge", async () => {
+  it("draws the ring outside the block, in the well where the block meets the page's edge", async () => {
     /*
      * Drawn inside, the ring covered the first glyph of a heading set flush
-     * with its box, so it stands outside a block. The page meets the canvas
-     * region's edges, which cut off anything past them, so on a side where
-     * the block meets the page's edge the ring stays on the page: all four
-     * sides of a full-width block's ring are on screen.
+     * with its box, so it stands outside a block. Kept on the page where a
+     * block met the page's edge, it covered that block's outer 4px: a Form's
+     * label "Email" read ":mail" while selected. The page sits in a 4px
+     * well, so the ring stands outside a block at the page's edge too.
      */
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
       function boxOf(this: Element) {
@@ -1391,14 +1392,14 @@ describe("selection marks", () => {
       return { left, top, width, height };
     });
     expect(boxes).toEqual([
-      // Flush with the page's top and left: in from both, out on the others.
-      { left: "0px", top: "0px", width: "104px", height: "54px" },
+      // Flush with the page's top and left: out on every side, in the well.
+      { left: "-4px", top: "-4px", width: "108px", height: "58px" },
       // Clear of every edge: 4px outside on each side.
       { left: "96px", top: "96px", width: "208px", height: "58px" },
     ]);
   });
 
-  it("keeps a full-width block's ring on the page on every side", async () => {
+  it("draws a full-width block's ring in the well on every side", async () => {
     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
       function boxOf(this: Element) {
         const id = this.getAttribute(NODE_ID_ATTRIBUTE);
@@ -1420,10 +1421,10 @@ describe("selection marks", () => {
     const { left, top, width, height } = (halosIn(container)[0] as HTMLElement)
       .style;
     expect({ left, top, width, height }).toEqual({
-      left: "0px",
-      top: "0px",
-      width: "1000px",
-      height: "1000px",
+      left: "-4px",
+      top: "-4px",
+      width: "1008px",
+      height: "1008px",
     });
   });
 
@@ -2021,10 +2022,10 @@ describe("a selected block shown although the page hides it", () => {
     const mark = halosIn(container)[0] as HTMLElement;
     expect(mark.getAttribute("data-tag")).toBe("below");
     expect(mark.getAttribute("data-tag-edge")).toBe("right");
-    // The block is as wide as the 1500px page, so its ring keeps to the
-    // page's right edge, 500px past the 1000px screen, and the tag moves in
-    // by as much.
-    expect(mark.style.getPropertyValue("--nx-tag-inset-side")).toBe("500px");
+    // The block is as wide as the 1500px page, so its ring stands 4px
+    // outside the page's right edge, in the well, 504px past the 1000px
+    // screen, and the tag moves in by as much.
+    expect(mark.style.getPropertyValue("--nx-tag-inset-side")).toBe("504px");
   });
 
   it("does not put the primary block's tag above it where the block toolbar sits", async () => {

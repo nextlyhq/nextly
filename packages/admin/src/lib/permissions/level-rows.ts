@@ -20,7 +20,7 @@
  * @module lib/permissions/level-rows
  */
 
-import { z } from "zod";
+import * as z from "zod/mini";
 
 import type { Permission } from "../../types/ui/form";
 
@@ -41,14 +41,22 @@ import {
  * no label or kind.
  */
 const screenEntitySchema = z.object({
-  slug: z.string().min(1),
+  slug: z.string().check(z.minLength(1)),
   kind: z.enum(["collection", "single"]),
   labels: z.object({
     singular: z.string(),
-    plural: z.string().optional(),
+    plural: z.optional(z.string()),
   }),
-  plugin: z.string().nullable(),
+  plugin: z.nullable(z.string()),
   declaredRules: z.array(z.string()),
+  // A collection's closed-to-super-admin mark and where it is set; absent
+  // for a Single, and from a server that does not send it.
+  closedToSuperAdmin: z.optional(
+    z.object({
+      closed: z.boolean(),
+      setIn: z.nullable(z.enum(["code", "admin"])),
+    })
+  ),
 });
 
 const screenListSchema = z.object({ items: z.array(screenEntitySchema) });
@@ -235,10 +243,12 @@ export function rowNotes(
       new Set(actionsHeld(row, ownIds)).has("manage")
         ? `This role still holds the retired manage-${row.slug} permission, ` +
             "which gives no access until it is converted. Run nextly " +
-            "upgrade to convert this role; saving this role converts it too."
+            "migrate to convert this role (nextly db:sync in development); " +
+            "saving this role converts it too."
         : `This role inherits the retired manage-${row.slug} permission ` +
             "from a base role, which gives no access until it is converted. " +
-            "Run nextly upgrade, or save the base role, to convert it."
+            "Run nextly migrate (nextly db:sync in development), or save " +
+            "the base role, to convert it."
     );
   }
   if (row.slug === "settings" && !visitors) {

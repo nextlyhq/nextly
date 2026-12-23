@@ -1,7 +1,7 @@
 /**
  * S3 Storage Adapter
  *
- * Stores files on AWS S3 or S3-compatible services (Cloudflare R2, MinIO, DigitalOcean Spaces).
+ * Stores files on AWS S3 or S3-compatible services (Cloudflare R2, DigitalOcean Spaces, self-hosted servers).
  * Uses AWS SDK v3 with automatic multipart upload for large files (>5MB).
  *
  * Features:
@@ -9,7 +9,7 @@
  * - Pre-signed URL generation for client-side uploads
  * - Signed URL generation for private file access
  * - Cloudflare R2 support (S3-compatible API)
- * - Custom endpoint support (MinIO, DigitalOcean Spaces)
+ * - Custom endpoint support (DigitalOcean Spaces, self-hosted servers)
  * - CDN URL override support
  * - File metadata retrieval
  *
@@ -37,15 +37,17 @@
  * });
  * ```
  *
- * @example MinIO (self-hosted)
+ * @example Self-hosted S3-compatible server
  * ```typescript
  * const adapter = new S3StorageAdapter({
  *   bucket: 'my-bucket',
  *   region: 'us-east-1',
- *   accessKeyId: process.env.MINIO_ACCESS_KEY!,
- *   secretAccessKey: process.env.MINIO_SECRET_KEY!,
+ *   accessKeyId: process.env.AWS_ACCESS_KEY_ID!,
+ *   secretAccessKey: process.env.AWS_SECRET_ACCESS_KEY!,
  *   endpoint: 'http://localhost:9000',
  *   forcePathStyle: true,
+ *   // Without publicUrl, file URLs point at Amazon S3, not the endpoint.
+ *   publicUrl: 'http://localhost:9000/my-bucket',
  *   collections: { media: true }
  * });
  * ```
@@ -74,11 +76,60 @@ import type {
   FileMetadata,
   BulkDeleteResult,
   StoredFileEntry,
+  StoredObjectHead,
+  StorageStreamOptions,
+  PrivateDownloadUrlOptions,
+  PrivateUploadUrlOptions,
 } from "nextly/storage";
 import { resolveReadBounds } from "nextly/storage/fetch-stored-bytes";
 import { StorageReadTooLargeError } from "nextly/storage/read-errors";
 
-import type { S3StorageConfig, ResolvedS3Config } from "./types";
+import { generateStorageKey, sanitizeFilename } from "./storage-key";
+import type { S3ObjectACL, S3StorageConfig, ResolvedS3Config } from "./types";
+
+/**
+ * The Cache-Control a private object is stored and answered with: no cache,
+ * shared or the browser's own, may keep a copy, so every later request has to
+ * come back through Nextly's checked route.
+ */
+const PRIVATE_CACHE_CONTROL = "private, no-store";
+
+/**
+ * The directives a setting may hold for its thumbnails to be kept a year in
+ * its place: a scope and a lifetime, and nothing that says anything else.
+ */
+const LIFETIME_AND_SCOPE = new Set(["public", "private", "max-age"]);
+
+/**
+ * The Cache-Control a file whose address never names other bytes is stored
+ * with: a year, `immutable`, in the scope the adapter's own setting gives.
+ * Only a setting made of nothing but a scope and a lifetime is replaced: one
+ * that says `private` stays private, since widening it to `public` would let
+ * a CDN keep a copy the bucket keeps out of shared caches, and a setting with
+ * any other directive (one asking caches to revalidate, `no-transform`, an
+ * extension) or none at all is kept exactly as it is, so nothing an operator
+ * set is dropped.
+ *
+ * @param configured - The adapter's Cache-Control for originals
+ */
+function immutableCacheControl(configured: string): string {
+  // Each directive by its name alone, so `private="Set-Cookie"` reads as
+  // `private` and `max-age=600` as `max-age`.
+  const names = configured
+    .split(",")
+    .map(directive => directive.split("=")[0].trim().toLowerCase());
+  if (!names.every(name => LIFETIME_AND_SCOPE.has(name))) return configured;
+  const scope = names.includes("private") ? "private" : "public";
+  return `${scope}, max-age=31536000, immutable`;
+}
+
+/** What a signed direct upload writes, besides its key and type. */
+interface PresignedPut {
+  cacheControl: string;
+  acl: S3ObjectACL;
+  expiresIn: number | undefined;
+  contentLength: number | undefined;
+}
 
 // ============================================================
 // S3 Storage Adapter
@@ -243,7 +294,8 @@ export class S3StorageAdapter implements IStorageAdapter {
    */
   async upload(buffer: Buffer, options: UploadOptions): Promise<UploadResult> {
     const client = this.ensureClient();
-    const key = this.generateKey(options.filename, options.folder);
+    // The one key layout, shared with direct browser uploads.
+    const key = generateStorageKey(options.filename, options.folder);
 
     // Build upload parameters
     const uploadParams: PutObjectCommandInput = {
@@ -251,7 +303,9 @@ export class S3StorageAdapter implements IStorageAdapter {
       Key: key,
       Body: buffer,
       ContentType: options.contentType || options.mimeType,
-      CacheControl: this.resolvedConfig.cacheControl,
+      CacheControl: options.immutable
+        ? immutableCacheControl(this.resolvedConfig.cacheControl)
+        : this.resolvedConfig.cacheControl,
     };
 
     // Add ACL if not R2 (R2 ignores ACL settings)
@@ -263,7 +317,7 @@ export class S3StorageAdapter implements IStorageAdapter {
     const disposition =
       options.contentDisposition ?? this.resolvedConfig.contentDisposition;
     if (disposition) {
-      const filename = this.sanitizeFilename(options.filename);
+      const filename = sanitizeFilename(options.filename);
       uploadParams.ContentDisposition =
         disposition === "attachment"
           ? `attachment; filename="${filename}"`
@@ -275,6 +329,11 @@ export class S3StorageAdapter implements IStorageAdapter {
       "original-filename": options.filename,
     };
 
+    // The address is formed BEFORE the write: a bucket with no public URL
+    // (an R2 bucket without one) refuses here, rather than after the object is
+    // stored, which left it in the bucket with nothing pointing at it.
+    const url = this.getPublicUrl(key);
+
     // Use Upload for automatic multipart handling
     const upload = new Upload({
       client,
@@ -283,10 +342,7 @@ export class S3StorageAdapter implements IStorageAdapter {
 
     await upload.done();
 
-    return {
-      url: this.getPublicUrl(key),
-      path: key,
-    };
+    return { url, path: key };
   }
 
   /**
@@ -316,8 +372,90 @@ export class S3StorageAdapter implements IStorageAdapter {
     if (!this.isR2) {
       params.ACL = this.resolvedConfig.acl;
     }
+    // Formed before the write, as for an upload, so a refusal stores nothing.
+    const url = this.getPublicUrl(filePath);
     await client.send(new PutObjectCommand(params));
-    return { url: this.getPublicUrl(filePath), path: filePath };
+    return { url, path: filePath };
+  }
+
+  /**
+   * Store a private file at exactly `key`, the key core made for it.
+   *
+   * Unlike {@link upload}: no public address is formed (so an R2 bucket needs
+   * no `publicUrl`), the original file name goes into neither the key nor the
+   * object's metadata, the object is stored never to be cached, and its ACL is
+   * `private` whatever the adapter's own `acl` says (R2 has no ACLs, and keeps
+   * a bucket private unless public access is turned on for it).
+   *
+   * @experimental
+   */
+  async putPrivate(
+    key: string,
+    buffer: Buffer,
+    options: { mimeType: string }
+  ): Promise<void> {
+    const client = this.ensureClient();
+    const params: PutObjectCommandInput = {
+      Bucket: this.resolvedConfig.bucket,
+      Key: key,
+      Body: buffer,
+      ContentType: options.mimeType,
+      CacheControl: PRIVATE_CACHE_CONTROL,
+    };
+    if (!this.isR2) {
+      params.ACL = "private";
+    }
+    await new Upload({ client, params }).done();
+  }
+
+  /**
+   * A pre-signed URL a browser sends one private file to, at exactly `key`.
+   * Binds the type and exact length as {@link getPresignedUploadUrl} does,
+   * and writes the object private and never cached.
+   *
+   * @experimental
+   */
+  async getPrivateUploadUrl(
+    key: string,
+    mimeType: string,
+    options: PrivateUploadUrlOptions
+  ): Promise<ClientUploadData> {
+    return this.presignPut(key, mimeType, {
+      cacheControl: PRIVATE_CACHE_CONTROL,
+      acl: "private",
+      expiresIn: options.expiresIn,
+      contentLength: options.contentLength,
+    });
+  }
+
+  /**
+   * A link to a private file that lasts `options.expiresIn` seconds (at most
+   * the configured `signedUrlExpiresIn`). The bucket answers it with the
+   * given Content-Disposition and type, and with a Cache-Control that lets no
+   * cache keep it, whatever the object itself was stored with.
+   *
+   * @experimental
+   */
+  async getPrivateDownloadUrl(
+    key: string,
+    options: PrivateDownloadUrlOptions
+  ): Promise<string> {
+    const client = this.ensureClient();
+    const command = new GetObjectCommand({
+      Bucket: this.resolvedConfig.bucket,
+      Key: key,
+      ResponseContentDisposition: options.contentDisposition,
+      ResponseCacheControl: PRIVATE_CACHE_CONTROL,
+      ...(options.contentType !== undefined
+        ? { ResponseContentType: options.contentType }
+        : {}),
+    });
+    return getSignedUrl(client, command, {
+      expiresIn: Math.min(
+        options.expiresIn,
+        this.resolvedConfig.signedUrlExpiresIn
+      ),
+    });
   }
 
   /**
@@ -470,7 +608,8 @@ export class S3StorageAdapter implements IStorageAdapter {
           "R2 does not have default public URLs like AWS S3. Configure one of:\n" +
           "1. Public bucket URL: publicUrl: 'https://pub-xxx.r2.dev'\n" +
           "2. Custom domain: publicUrl: 'https://cdn.example.com'\n\n" +
-          "Set up public access in the Cloudflare R2 dashboard."
+          "Set up public access in the Cloudflare R2 dashboard. A collection " +
+          "of private files needs none: its files have no public address."
       );
     }
 
@@ -482,7 +621,7 @@ export class S3StorageAdapter implements IStorageAdapter {
   /**
    * Get storage type identifier.
    *
-   * Returns "s3" for all S3-compatible services (AWS S3, R2, MinIO, etc.)
+   * Returns "s3" for all S3-compatible services (AWS S3, R2, self-hosted servers, etc.)
    * as they all use the S3 API.
    */
   getType(): "s3" {
@@ -504,6 +643,17 @@ export class S3StorageAdapter implements IStorageAdapter {
       name: "S3StorageAdapter",
       supportsSignedUrls: true,
       supportsClientUploads: true,
+      /*
+       * Private files only where nothing public is configured in front of
+       * the bucket. A `publicUrl` (an R2 public bucket URL, a custom domain, a
+       * CDN) serves every key in the bucket, so a private file stored behind
+       * one would have a public address after all. Such a site keeps private
+       * collections in a second `s3Storage` with no `publicUrl`.
+       */
+      supportsPrivateFiles: !this.resolvedConfig.publicUrl,
+      // Said only when refused: the fix is in this adapter's own terms.
+      privateFilesHint:
+        "A bucket with a publicUrl serves every key in it. Keep private files in a second s3Storage with no publicUrl, ideally on its own bucket.",
     };
   }
 
@@ -631,6 +781,89 @@ export class S3StorageAdapter implements IStorageAdapter {
   }
 
   /**
+   * The stored object's size and type, without reading it, or `null` when the
+   * key is not in the bucket. A missing bucket throws rather than reading as a
+   * missing key, as for {@link read}.
+   *
+   * @experimental
+   */
+  async head(filePath: string): Promise<StoredObjectHead | null> {
+    const client = this.ensureClient();
+    try {
+      const response = await client.send(
+        new HeadObjectCommand({
+          Bucket: this.resolvedConfig.bucket,
+          Key: filePath,
+        })
+      );
+      // A size the bucket did not report is not a size of zero: a caller
+      // checks an upload against it, and must not be told it matched.
+      if (response.ContentLength === undefined) {
+        throw new Error(
+          "@nextly/storage-s3: the bucket did not report the object's size"
+        );
+      }
+      return {
+        size: response.ContentLength,
+        ...(response.ContentType !== undefined
+          ? { contentType: response.ContentType }
+          : {}),
+        ...(response.LastModified !== undefined
+          ? { lastModified: response.LastModified }
+          : {}),
+      };
+    } catch (error: unknown) {
+      if (error instanceof Error && error.name === "NoSuchBucket") throw error;
+      if (this.isNotFoundError(error)) return null;
+      throw error;
+    }
+  }
+
+  /**
+   * The stored object as a stream, or `null` when the key is not in the
+   * bucket, for a response that should not buffer a whole file.
+   *
+   * The deadline covers the bucket's answer only, then is cleared: the body
+   * flows as fast as its reader takes it, and a deadline on the whole
+   * transfer would cut off a slow but healthy download.
+   *
+   * @experimental
+   */
+  async readStream(
+    filePath: string,
+    options?: StorageStreamOptions
+  ): Promise<ReadableStream<Uint8Array> | null> {
+    const client = this.ensureClient();
+    const answered = new AbortController();
+    const timer = setTimeout(
+      () => answered.abort(),
+      resolveReadBounds(options).timeoutMs
+    );
+    try {
+      const response = await client.send(
+        new GetObjectCommand({
+          Bucket: this.resolvedConfig.bucket,
+          Key: filePath,
+        }),
+        { abortSignal: answered.signal }
+      );
+      // An empty object is an empty stream, not a missing one.
+      if (response.Body === undefined) {
+        return new ReadableStream<Uint8Array>({
+          start: controller => controller.close(),
+        });
+      }
+      return response.Body.transformToWebStream();
+    } catch (error: unknown) {
+      if (error instanceof Error && error.name === "NoSuchBucket") throw error;
+      if (this.isNotFoundError(error)) return null;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
    * Generate signed URL for temporary private file access.
    *
    * Creates a pre-signed GetObject URL that grants temporary read access
@@ -663,6 +896,12 @@ export class S3StorageAdapter implements IStorageAdapter {
    * itself refuses a body of another type or length. The browser sets the
    * length from the body; it is not a header the client sends.
    *
+   * It covers the configured `Cache-Control` too, which is returned in
+   * `headers`: S3 stores an object's Cache-Control only from the upload
+   * request's own header, so a browser upload is served with the same caching
+   * as a server one only when the client sends it. The client must send every
+   * header in `headers`, as it is; one left out fails the signature.
+   *
    * @param key - Storage path/key for the upload
    * @param mimeType - MIME type of the file being uploaded
    * @param expiresIn - URL validity in seconds, at most the configured
@@ -676,40 +915,72 @@ export class S3StorageAdapter implements IStorageAdapter {
     expiresIn?: number,
     options?: { contentLength?: number }
   ): Promise<ClientUploadData> {
+    return this.presignPut(key, mimeType, {
+      cacheControl: this.resolvedConfig.cacheControl,
+      acl: this.resolvedConfig.acl,
+      expiresIn,
+      contentLength: options?.contentLength,
+    });
+  }
+
+  /**
+   * Sign one direct upload at exactly `key`: the type, the length when given,
+   * and the Cache-Control are signed, so S3 refuses a body that differs. The
+   * one signer for public and private uploads alike, which differ only in the
+   * caching and access they write.
+   */
+  private async presignPut(
+    key: string,
+    mimeType: string,
+    put: PresignedPut
+  ): Promise<ClientUploadData> {
     const client = this.ensureClient();
     const longest = this.resolvedConfig.signedUrlExpiresIn;
-    const expiration = Math.min(expiresIn ?? longest, longest);
+    const expiration = Math.min(put.expiresIn ?? longest, longest);
 
     // Build PutObject command parameters
     const commandParams: PutObjectCommandInput = {
       Bucket: this.resolvedConfig.bucket,
       Key: key,
       ContentType: mimeType,
-      CacheControl: this.resolvedConfig.cacheControl,
-      ...(options?.contentLength !== undefined
-        ? { ContentLength: options.contentLength }
+      CacheControl: put.cacheControl,
+      ...(put.contentLength !== undefined
+        ? { ContentLength: put.contentLength }
         : {}),
     };
 
     // Add ACL if not R2
     if (!this.isR2) {
-      commandParams.ACL = this.resolvedConfig.acl;
+      commandParams.ACL = put.acl;
     }
 
     const command = new PutObjectCommand(commandParams);
 
     const uploadUrl = await getSignedUrl(client, command, {
       expiresIn: expiration,
-      // Signed, so S3 refuses an upload whose type or length differs.
-      signableHeaders: new Set(["content-type", "content-length"]),
+      /*
+       * Signed, so S3 refuses an upload whose type or length differs, and
+       * one without the configured caching. The SDK never signs
+       * `cache-control` unless named here, and an unsigned header is not
+       * part of the URL, so without it the browser's request would carry no
+       * Cache-Control and the stored object would have none.
+       */
+      signableHeaders: new Set([
+        "content-type",
+        "content-length",
+        "cache-control",
+      ]),
     });
 
     return {
       uploadUrl,
       path: key,
       method: "PUT",
+      // Every signed header the client sends itself; the browser adds the
+      // length and the host.
       headers: {
         "Content-Type": mimeType,
+        "Cache-Control": put.cacheControl,
       },
       expiresAt: new Date(Date.now() + expiration * 1000),
     };
@@ -718,38 +989,6 @@ export class S3StorageAdapter implements IStorageAdapter {
   // ============================================================
   // Helper Methods
   // ============================================================
-
-  /**
-   * Generate a unique storage key with date-based prefix.
-   *
-   * Creates keys in format: {folder}/{year}/{month}/{uuid}-{sanitized-filename}
-   *
-   * @param filename - Original filename (will be sanitized)
-   * @param folder - Optional folder/prefix for organizing uploads
-   * @returns Generated storage key
-   */
-  private generateKey(filename: string, folder?: string): string {
-    const sanitized = this.sanitizeFilename(filename);
-    const uuid = crypto.randomUUID();
-    const date = new Date();
-    const year = date.getFullYear();
-    const month = String(date.getMonth() + 1).padStart(2, "0");
-
-    const prefix = folder ? `${folder}/${year}/${month}` : `${year}/${month}`;
-
-    return `${prefix}/${uuid}-${sanitized}`;
-  }
-
-  /**
-   * Sanitize filename to prevent directory traversal and S3 key issues.
-   *
-   * @param filename - Original filename
-   * @returns Sanitized filename safe for S3 keys
-   */
-  private sanitizeFilename(filename: string): string {
-    const basename = filename.split(/[/\\]/).pop() || filename;
-    return basename.replace(/[^a-zA-Z0-9._-]/g, "-");
-  }
 
   /**
    * Check if an error is a "not found" error from S3.
@@ -761,7 +1000,7 @@ export class S3StorageAdapter implements IStorageAdapter {
    * The object's bytes, refusing once more than `cap` have actually arrived.
    *
    * `ContentLength` is OPTIONAL in the SDK's response type, and this adapter
-   * explicitly supports MinIO, R2 and other compatible services — any of which
+   * explicitly supports R2 and other S3-compatible services — any of which
    * may omit it or report it wrongly. A preflight check against metadata is
    * therefore a courtesy that fails OPEN: trusting it alone leaves the cap
    * unenforced exactly where an unusual backend is involved, which is where a

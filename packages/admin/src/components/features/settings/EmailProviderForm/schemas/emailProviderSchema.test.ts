@@ -282,6 +282,41 @@ describe("validation derived from the descriptor", () => {
     expect(result.success).toBe(true);
   });
 
+  /** The issues reported for `values`, as `path: message`. */
+  const issuesFor = (values: Record<string, unknown>) => {
+    const result = buildProviderSchema(smtpDescriptor).safeParse({
+      ...base,
+      configuration: {
+        host: "smtp.example.com",
+        port: 587,
+        secure: false,
+        auth: { user: "postmaster", pass: "secret" },
+      },
+      ...values,
+    });
+    return (result.error?.issues ?? []).map(
+      issue => `${issue.path.join(".")}: ${issue.message}`
+    );
+  };
+
+  it("passes a valid sender address", () => {
+    expect(issuesFor({ fromEmail: "mail+news@example.co.uk" })).toEqual([]);
+  });
+
+  it("says a sender address is not valid", () => {
+    expect(issuesFor({ fromEmail: "noreply@example" })).toEqual([
+      "fromEmail: Please enter a valid email address",
+    ]);
+  });
+
+  // The name's bound states no message of its own, so this is zod's English
+  // wording; without the English locale it reads "Invalid input".
+  it("words the name's length limit in English", () => {
+    expect(issuesFor({ name: "n".repeat(256) })).toEqual([
+      "name: Too big: expected string to have <=255 characters",
+    ]);
+  });
+
   it("reports a required nested field at its own path", () => {
     const result = buildProviderSchema(smtpDescriptor).safeParse({
       ...base,

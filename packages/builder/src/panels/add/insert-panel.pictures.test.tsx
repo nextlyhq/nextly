@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 /**
- * The Saved sections tab draws a picture of each saved section, through the
+ * The Sections tab draws a picture of each saved section, through the
  * host's `renderPicture`, with the real picture part behind it.
  *
  * Each case names the broken version it rules out:
@@ -14,7 +14,7 @@
  *   opening up for sections nobody looked at.
  * - A picture on an open tab draws nothing until its tile is on screen, so
  *   the tab opens at once and a long list draws only what is scrolled to.
- * - The tiles sit two to a row while they carry pictures, and three without.
+ * - The tiles sit two to a row, with pictures or without.
  *
  * @module insert-panel.pictures.test
  */
@@ -34,8 +34,8 @@ import {
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import type { EditorState } from "../../editor-state";
-import { EMPTY_SELECTION } from "../../selection";
+import type { EditorState } from "../../store/editor-state";
+import { EMPTY_SELECTION } from "../../canvas/selection";
 import {
   DocumentMiniature,
   type MiniatureRender,
@@ -156,12 +156,17 @@ function pictures() {
   );
 }
 
-function openTab(name: "Blocks" | "Saved sections"): void {
-  fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
+function openTab(name: "Blocks" | "Sections"): void {
+  // By the name it starts with: the Sections tab is named with its count.
+  fireEvent.mouseDown(
+    screen.getByRole("tab", { name: new RegExp(`^${name}`) }),
+    { button: 0 }
+  );
 }
 
-function tile(name: string): HTMLElement {
-  return screen.getByRole("option", { name });
+/** A saved section's tile, named by its title and the Copy mark it draws. */
+function tile(title: string): HTMLElement {
+  return screen.getByRole("option", { name: `${title}, Copy` });
 }
 
 /** The columns the open tab's grid is laid out in. */
@@ -171,7 +176,7 @@ function columns(): string | undefined {
     ?.style.getPropertyValue("--nx-insert-columns");
 }
 
-describe("the Saved sections tab's pictures", () => {
+describe("the Sections tab's pictures", () => {
   it("puts each saved section's picture in its tile, in place of the mark", () => {
     registerBlocks([TEXT], { source: "acme" });
     const { show } = stubObserver();
@@ -183,7 +188,7 @@ describe("the Saved sections tab's pictures", () => {
       />
     );
 
-    openTab("Saved sections");
+    openTab("Sections");
     act(() => show());
 
     for (const title of ["Hero", "Pricing"]) {
@@ -218,10 +223,10 @@ describe("the Saved sections tab's pictures", () => {
       />
     );
 
-    expect(tile("Text")).toBeTruthy();
+    expect(screen.getByRole("option", { name: "Text" })).toBeTruthy();
     expect(document.querySelector(".nx-picture")).toBeNull();
     expect(renderPicture).not.toHaveBeenCalled();
-    expect(columns()).toBe("3");
+    expect(columns()).toBe("2");
   });
 
   it("draws nothing in a picture until its tile is on screen", () => {
@@ -235,7 +240,7 @@ describe("the Saved sections tab's pictures", () => {
       />
     );
 
-    openTab("Saved sections");
+    openTab("Sections");
     // The tab is open with every tile and its picture's frame, and no page
     // drawn in any of them yet.
     expect(tile("Hero").querySelector(".nx-picture")).not.toBeNull();
@@ -245,14 +250,40 @@ describe("the Saved sections tab's pictures", () => {
     expect(screen.queryAllByTestId("drawn")).toHaveLength(2);
   });
 
-  it("keeps the mark, three to a row, for a host with no pictures", () => {
+  it("keeps the mark, two to a row as every tile is, for a host with no pictures", () => {
     registerBlocks([TEXT], { source: "acme" });
     render(<InsertPanel editor={editor()} patterns={SECTIONS} />);
 
-    openTab("Saved sections");
+    openTab("Sections");
     expect(tile("Hero").querySelector(".nx-picture")).toBeNull();
     expect(tile("Hero").querySelector(".nx-block-icon")).not.toBeNull();
-    expect(columns()).toBe("3");
+    expect(columns()).toBe("2");
+  });
+
+  it("marks a tile drawn with a picture as one, which the stylesheet lays out as a card", () => {
+    // The card layout follows the tiles that have a picture, not the tab: a
+    // host that draws none keeps the mark tiles as every tab lays them out.
+    registerBlocks([TEXT], { source: "acme" });
+    const view = render(
+      <InsertPanel
+        editor={editor()}
+        patterns={SECTIONS}
+        renderPicture={pictures()}
+      />
+    );
+    openTab("Sections");
+    expect(tile("Hero").getAttribute("data-insert-tile")).toBe("picture");
+    view.unmount();
+
+    render(
+      <InsertPanel
+        editor={editor()}
+        patterns={SECTIONS}
+        renderPicture={() => false}
+      />
+    );
+    openTab("Sections");
+    expect(tile("Hero").hasAttribute("data-insert-tile")).toBe(false);
   });
 
   it("keeps the mark for a section the host draws no picture for, whatever it returns", () => {
@@ -266,8 +297,59 @@ describe("the Saved sections tab's pictures", () => {
       />
     );
 
-    openTab("Saved sections");
+    openTab("Sections");
     expect(tile("Hero").querySelector(".nx-picture")).toBeNull();
     expect(tile("Hero").querySelector(".nx-block-icon")).not.toBeNull();
+  });
+
+  it("draws one group of saved sections under no heading, and two under theirs", () => {
+    registerBlocks([TEXT], { source: "acme" });
+    const headings = () =>
+      [...document.querySelectorAll("[cmdk-group-heading]")].map(
+        heading => heading.textContent
+      );
+    const view = render(<InsertPanel editor={editor()} patterns={SECTIONS} />);
+    openTab("Sections");
+    // One group: a heading over the only list says nothing.
+    expect(headings()).toEqual([]);
+    expect(tile("Hero")).toBeTruthy();
+    view.unmount();
+
+    render(
+      <InsertPanel
+        editor={editor()}
+        patterns={[
+          ...SECTIONS,
+          { ...section("a3", "Footer band"), category: "Footers" },
+        ]}
+      />
+    );
+    openTab("Sections");
+    expect(headings().length).toBe(2);
+  });
+
+  it("keeps the saved sections' headings while a search leaves one group", () => {
+    // "One group" is the library's, not what a search happens to leave.
+    registerBlocks([TEXT], { source: "acme" });
+    render(
+      <InsertPanel
+        editor={editor()}
+        patterns={[
+          ...SECTIONS,
+          { ...section("a3", "Footer band"), category: "Footers" },
+        ]}
+      />
+    );
+    openTab("Sections");
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "Footer" },
+    });
+    // Each heading's own words, beside the Copy mark every one carries.
+    expect(
+      [...document.querySelectorAll("[cmdk-group-heading]")].map(heading => [
+        heading.querySelector(".nx-insert-panel__heading-text")?.textContent,
+        heading.querySelector(".nx-reuse-mark")?.textContent,
+      ])
+    ).toEqual([["Footers", "Copy"]]);
   });
 });

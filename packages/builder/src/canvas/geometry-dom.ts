@@ -25,7 +25,6 @@
  * @module geometry-dom
  */
 
-import { isHTMLElement, isIFrame } from "../dom-kind";
 import {
   frameContentOrigin,
   pointToCanvas,
@@ -37,9 +36,11 @@ import {
   type Rect,
   type Scale,
 } from "../geometry";
+import { CANVAS_WELL } from "../shell-state";
 
 import type { CornerRadii } from "./border-radii";
 import { SQUARE_CORNERS, usedCornerRadii } from "./border-radii";
+import { isHTMLElement, isIFrame } from "./dom-kind";
 import {
   anyAncestorCuts,
   type AncestorClipContext,
@@ -253,10 +254,11 @@ export const CANVAS_LAYER_ATTRIBUTE = "data-nx-canvas-layer";
 
 /**
  * How far past the frame's viewport the layer draws, on every side, in the
- * chrome's pixels: as far as a selection ring stands outside its block, so the
- * ring of a block flush with the page's edge is drawn rather than cut off.
+ * chrome's pixels: across the well round the page (`CANVAS_WELL`), which is
+ * as wide as a selection ring stands outside its block, so the ring of a block
+ * flush with the page's edge is drawn in the well rather than cut off.
  */
-export const CHROME_BLEED = 4;
+export const CHROME_BLEED: number = CANVAS_WELL;
 
 /** The attribute marking the box holding a canvas frame and its layer. */
 export const CANVAS_FRAME_BOX_ATTRIBUTE = "data-nx-canvas-frame-box";
@@ -890,6 +892,27 @@ export function scrollEventTarget(scroller: Element): EventTarget {
  */
 export function layoutFragments(element: Element): number {
   return element.getClientRects().length;
+}
+
+/**
+ * The nearest ancestor that lays an element out, past boxless wrappers.
+ *
+ * A `display: contents` element generates no box, so it neither sizes what it
+ * holds nor places it: its children are laid out by the first ancestor that
+ * draws one. That box is what a size is measured against and what a child's
+ * self-alignment resolves against. `null` past the document's root.
+ */
+export function layoutParentOf(element: Element | null): Element | null {
+  const view = element?.ownerDocument.defaultView ?? null;
+  if (view === null) return null;
+  for (
+    let node = element?.parentElement ?? null;
+    node !== null;
+    node = node.parentElement
+  ) {
+    if (view.getComputedStyle(node).display !== "contents") return node;
+  }
+  return null;
 }
 
 /**

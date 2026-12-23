@@ -6,6 +6,8 @@
 import type { PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it, vi } from "vitest";
 
+import { siteView } from "../../__tests__/site-view";
+
 vi.mock("@nextlyhq/plugin-sdk", async importOriginal => ({
   ...(await importOriginal<typeof import("@nextlyhq/plugin-sdk")>()),
   typesWithoutAddress: async () => [],
@@ -25,6 +27,8 @@ function context(): PluginRouteContext {
   return {
     user: { id: "u1" },
     caller: { can: async () => true },
+    // The app declares no types in code here.
+    config: {},
     services: {
       collections: {
         getCollection: async () => ({
@@ -71,6 +75,9 @@ describe("the content types route", () => {
       // A named group, and each field in it by its path.
       { name: "event", label: "Event" },
       { name: "event.startsAt", label: "Event › Starts at" },
+      // Then the dates every entry holds by itself, the lifecycle off.
+      { name: "createdAt", label: "Created", kind: "built-in" },
+      { name: "updatedAt", label: "Updated", kind: "built-in" },
     ]);
     expect(body.items[0]?.fields).toEqual([
       { name: "byline", token: "Byline" },
@@ -79,10 +86,14 @@ describe("the content types route", () => {
 });
 
 describe("the settings document route", () => {
-  /** What the route answers, its body as the screen reads it. */
+  /**
+   * What the route answers, its body as the screen reads it, on a site whose
+   * deploy names `productionAddresses` to core.
+   */
   async function answer(
     can: (action: string, resource: string) => Promise<boolean> = async () =>
-      true
+      true,
+    productionAddresses: readonly string[] = []
   ): Promise<{
     single?: string;
     serverAddresses?: unknown;
@@ -92,6 +103,7 @@ describe("the settings document route", () => {
       ...context(),
       caller: { can },
       self: { singles: { "seo-settings": "site-seo" } },
+      site: siteView({ productionAddresses }),
     } as unknown as PluginRouteContext;
     const response = await settingsDocumentRoute().handler(
       new Request("http://x/"),
@@ -107,29 +119,17 @@ describe("the settings document route", () => {
     };
   }
 
-  it("names the production addresses the server sets, which win over saved ones", async () => {
-    vi.stubEnv(
-      "NEXTLY_PRODUCTION_ADDRESSES",
-      "https://example.com, https://de.example.com/"
-    );
-    try {
-      expect(await answer()).toEqual({
-        single: "site-seo",
-        serverAddresses: ["https://example.com", "https://de.example.com"],
-        canChange: true,
-      });
-    } finally {
-      vi.unstubAllEnvs();
-    }
+  it("names the production addresses core reads from the server, which win over saved ones", async () => {
+    const deploy = ["https://example.com", "https://de.example.com"];
+    expect(await answer(undefined, deploy)).toEqual({
+      single: "site-seo",
+      serverAddresses: deploy,
+      canChange: true,
+    });
   });
 
   it("names none where the server sets none", async () => {
-    vi.stubEnv("NEXTLY_PRODUCTION_ADDRESSES", "");
-    try {
-      expect((await answer()).serverAddresses).toEqual([]);
-    } finally {
-      vi.unstubAllEnvs();
-    }
+    expect((await answer()).serverAddresses).toEqual([]);
   });
 
   it("says whether the reader may change the settings, asked of the Single the host registered", async () => {
@@ -163,6 +163,8 @@ function siteContext(
   return {
     user: { id: "u1" },
     caller: { can: async () => true },
+    // The app declares no types in code here.
+    config: {},
     services: {
       collections: {
         getCollection: async (slug: string) => {
@@ -247,6 +249,20 @@ describe("the content types route, for the Content types tab", () => {
     });
   });
 
+  it("says a plugin's Single was made in code, and names no maker for its collection", async () => {
+    const items = await listedBy(
+      { collections: ["events"], singles: ["landing"] },
+      siteContext(
+        [{ slug: "events", source: "plugin:@acme/shop" }],
+        [{ slug: "landing", label: "Landing", source: "plugin:@acme/shop" }]
+      )
+    );
+    expect(items.map(({ kind, source }) => [kind, source])).toEqual([
+      ["collection", undefined],
+      ["single", "code"],
+    ]);
+  });
+
   it("says why a site's own type has no SEO: left out in code, or its own seo field", async () => {
     const items = await listedBy(
       { collections: ["posts"] },
@@ -271,5 +287,79 @@ describe("the content types route, for the Content types tab", () => {
       { key: "landing", reason: "own-seo", source: "code" },
       { key: "docs-old", reason: "left-out", source: "builder" },
     ]);
+  });
+});
+
+describe("the fields a detail may be read from", () => {
+  /** A site with one collection and one Single, each with or without the lifecycle. */
+  function datedContext(status: boolean): PluginRouteContext {
+    const fields = [
+      { name: "title", type: "text", label: "Title" },
+      {
+        name: "seo",
+        type: "group",
+        fields: [{ name: "ogImage", type: "upload", label: "Share image" }],
+      },
+    ];
+    return {
+      user: { id: "u1" },
+      caller: { can: async () => true },
+      // The app declares no types in code here.
+      config: {},
+      services: {
+        collections: {
+          getCollection: async () => ({
+            labels: { plural: "Cases" },
+            status,
+            fields,
+          }),
+          listCollections: async () => ({
+            data: [],
+            pagination: { total: 0, hasMore: false },
+          }),
+          listEntries: async () => ({
+            data: [],
+            pagination: { total: 0, limit: 1, offset: 0, hasMore: false },
+          }),
+        },
+        singles: {
+          list: async () => ({
+            data: [{ slug: "home", label: "Home", status, fields }],
+          }),
+        },
+      },
+    } as unknown as PluginRouteContext;
+  }
+
+  const fieldsOf = (item: Record<string, unknown> | undefined) =>
+    item?.mappableFields as { name: string; label: string; kind?: string }[];
+
+  it("offers the entry's own dates after its declared fields, and the first publication only with the lifecycle", async () => {
+    for (const status of [false, true]) {
+      const [collection, single] = await listedBy(
+        { collections: ["cases"], singles: ["home"] },
+        datedContext(status)
+      );
+      const own = [
+        { name: "createdAt", label: "Created", kind: "built-in" },
+        { name: "updatedAt", label: "Updated", kind: "built-in" },
+        ...(status
+          ? [
+              {
+                name: "firstPublishedAt",
+                label: "First published",
+                kind: "built-in",
+              },
+            ]
+          : []),
+      ];
+      for (const item of [collection, single]) {
+        expect(fieldsOf(item)).toEqual([
+          { name: "title", label: "Title" },
+          { name: "seo.ogImage", label: "SEO › Share image", kind: "seo" },
+          ...own,
+        ]);
+      }
+    }
   });
 });

@@ -1,0 +1,466 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nextlyhq.com/schemas/commands/v1.json",
+  "title": "Nextly commands document",
+  "type": "object",
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "nextly.commands/1"
+    },
+    "nextly": {
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "string"
+        }
+      },
+      "required": ["version"]
+    },
+    "scope": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "project"
+            },
+            "folder": {
+              "type": "string"
+            },
+            "config": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "folder", "config"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "outside-project"
+            },
+            "folder": {
+              "type": "string"
+            }
+          },
+          "required": ["kind", "folder"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "const": "site"
+            }
+          },
+          "required": ["kind"]
+        }
+      ]
+    },
+    "query": {
+      "type": "object",
+      "properties": {
+        "words": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "search": {
+          "type": ["string", "null"]
+        }
+      },
+      "required": ["words", "search"]
+    },
+    "commands": {
+      "type": "array",
+      "items": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "operation"
+              },
+              "id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "schema": {
+                "type": "string"
+              },
+              "command": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "aliases": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "command": {
+                      "minItems": 1,
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "addedIn": {
+                      "type": "string"
+                    },
+                    "removableFrom": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["command", "addedIn", "removableFrom"]
+                }
+              },
+              "summary": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "arguments": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "input": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "output": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "level": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+              },
+              "raises": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "when": {
+                      "type": "string"
+                    },
+                    "level": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                    }
+                  },
+                  "required": ["when", "level"]
+                }
+              },
+              "effects": {
+                "type": "object",
+                "properties": {
+                  "destroys": {
+                    "type": "boolean"
+                  },
+                  "idempotent": {
+                    "type": "boolean"
+                  },
+                  "outside": {
+                    "type": "boolean"
+                  },
+                  "spendsAi": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["destroys", "idempotent", "outside", "spendsAi"]
+              },
+              "doors": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                }
+              },
+              "chatExposed": {
+                "type": "boolean"
+              },
+              "permission": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9-]{0,31}$"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "required": ["kind"]
+              },
+              "dryRun": {
+                "type": "boolean"
+              },
+              "long": {
+                "type": "boolean"
+              },
+              "content": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": ["read", "write"]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "examples": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "summary": {
+                      "type": "string"
+                    },
+                    "input": {}
+                  },
+                  "required": ["summary", "input"]
+                }
+              },
+              "secretInputs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "stdinFlag": {
+                      "type": "string"
+                    },
+                    "env": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["field", "stdinFlag", "env"]
+                }
+              },
+              "exitCodes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "code": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    "meaning": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["code", "meaning"]
+                }
+              },
+              "docs": {
+                "type": ["string", "null"]
+              },
+              "source": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "core"
+                      }
+                    },
+                    "required": ["kind"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "plugin"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": ["kind", "name"]
+                  }
+                ]
+              },
+              "stability": {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9-]{0,31}$"
+              },
+              "toolName": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "version",
+              "schema",
+              "command",
+              "aliases",
+              "summary",
+              "description",
+              "arguments",
+              "input",
+              "output",
+              "level",
+              "raises",
+              "effects",
+              "doors",
+              "chatExposed",
+              "permission",
+              "dryRun",
+              "long",
+              "content",
+              "examples",
+              "exitCodes",
+              "docs",
+              "source",
+              "stability",
+              "toolName"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "const": "command"
+              },
+              "command": {
+                "minItems": 1,
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1
+                }
+              },
+              "aliases": {
+                "type": "array",
+                "items": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              },
+              "summary": {
+                "type": "string"
+              },
+              "usage": {
+                "type": "string"
+              },
+              "flags": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "flags": {
+                      "type": "string"
+                    },
+                    "description": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["flags", "description"]
+                }
+              },
+              "source": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "core"
+                      }
+                    },
+                    "required": ["kind"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "const": "plugin"
+                      },
+                      "name": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": ["kind", "name"]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "command",
+              "aliases",
+              "summary",
+              "usage",
+              "flags",
+              "source"
+            ]
+          }
+        ]
+      }
+    },
+    "notes": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "required": ["schema", "nextly", "scope", "commands", "notes"]
+}

@@ -25,7 +25,11 @@ import { runWithRequestScope } from "../hooks/request-scope";
 import { ServiceContainer } from "../services";
 import type { ServiceResult } from "../types/auth";
 
-import { dispatchAuth, dispatchRbac } from "./handlers/auth-dispatcher";
+import {
+  dispatchAuth,
+  dispatchIdentities,
+  dispatchRbac,
+} from "./handlers/auth-dispatcher";
 import { dispatchCollections } from "./handlers/collection-dispatcher";
 import { dispatchComponents } from "./handlers/component-dispatcher";
 import {
@@ -62,6 +66,24 @@ export function readServiceConfig(): NextlyServiceConfig | undefined {
 }
 
 /**
+ * The services the dispatcher serves from the start: what every dispatcher
+ * begins with, and what a check over every dispatched operation reads.
+ */
+export const DISPATCHED_SERVICES: readonly ServiceType[] = Object.freeze([
+  "users",
+  "pluginSettings",
+  "rbac",
+  "auth",
+  "identities",
+  "collections",
+  "singles",
+  "field-groups",
+  "userFields",
+  "emailProviders",
+  "emailTemplates",
+]);
+
+/**
  * ServiceDispatcher routes API requests to the appropriate service
  * method. It provides a unified dispatch interface for all service
  * operations, handling parameter validation, type coercion, and error
@@ -80,18 +102,7 @@ export function readServiceConfig(): NextlyServiceConfig | undefined {
  */
 export class ServiceDispatcher {
   private container: ServiceContainer;
-  private availableServices: Set<ServiceType> = new Set([
-    "users",
-    "pluginSettings",
-    "rbac",
-    "auth",
-    "collections",
-    "singles",
-    "field-groups",
-    "userFields",
-    "emailProviders",
-    "emailTemplates",
-  ]);
+  private availableServices: Set<ServiceType> = new Set(DISPATCHED_SERVICES);
 
   constructor() {
     const adapter = getAdapterFromDI();
@@ -277,6 +288,8 @@ export class ServiceDispatcher {
         );
       case "auth":
         return dispatchAuth(this.container, method, p, body);
+      case "identities":
+        return dispatchIdentities(this.container, method, p, body);
       case "collections":
         return dispatchCollections(
           this.container,

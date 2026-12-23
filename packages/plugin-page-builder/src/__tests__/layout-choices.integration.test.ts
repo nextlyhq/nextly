@@ -38,6 +38,8 @@ import {
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
 import { pageBuilder } from "../plugin";
 
+import { PAGE_EDITOR_PERMISSIONS } from "./page-editor-permissions";
+
 const SLUGS = {
   layouts: LAYOUTS_SLUG,
   settings: PAGE_BUILDER_SETTINGS_SLUG,
@@ -65,7 +67,8 @@ describe.each(getConfiguredTestDialects())(
         plugins: [pageBuilder()],
         seedPublic: true,
       });
-      // Joins the boot's own seed, so every case starts from it settled.
+      // The boot waited for its own seed, so the default is settled here
+      // and every case starts from it.
       await ensureDefaultLayout({
         nextly: current.nextly,
         slugs: SLUGS,
@@ -257,6 +260,7 @@ describe.each(getConfiguredTestDialects())(
       await grant(t, manager, [
         "read-layouts",
         "update-layouts",
+        ...PAGE_EDITOR_PERMISSIONS,
         "read-components",
       ]);
 
@@ -309,12 +313,76 @@ describe.each(getConfiguredTestDialects())(
       expect(byId.get(landing)?.draftChangesNotLive).toBe(false);
     });
 
-    it("refuses an author who may not read Layouts", async () => {
+    it("gives someone who may only read pages the published Layouts and their regions, to draw the page", async () => {
+      const t = await boot();
+      const { logo, header, main, unfinished, landing } = await site(t);
+      await person(t, "owner");
+      const reader = await person(t, "pagereader");
+      await grant(t, reader, ["read-pages"]);
+
+      const answer = await choices(await sessionOf(t, reader), landing);
+
+      expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+      const byId = new Map(answer.body.items.map(item => [item.id, item]));
+      // The published Layouts, as the site draws them, with their regions.
+      expect(byId.get(main)).toMatchObject({
+        published: true,
+        regions: [{ area: "header", componentId: header }],
+      });
+      // The published version, not the pending edit, and nothing of it.
+      expect(byId.get(landing)).toMatchObject({
+        title: "landing",
+        draftChangesNotLive: false,
+      });
+      // A Layout never published is not theirs to see.
+      expect(byId.has(unfinished)).toBe(false);
+      expect(answer.body.meta.defaultLayout).toBe(main);
+      expect(answer.body.meta.canUpdateLayouts).toBe(false);
+      // The published definitions the canvas draws the header with.
+      expect(Object.keys(answer.body.meta.regionDefinitions).sort()).toEqual(
+        [header, logo].sort()
+      );
+    });
+
+    it("still refuses that reader's write to a Layout", async () => {
+      const t = await boot();
+      const { main } = await site(t);
+      await person(t, "owner");
+      const reader = await person(t, "pagereader");
+      await grant(t, reader, ["read-pages"]);
+      const cookie = await sessionOf(t, reader);
+
+      const handlers = createDynamicHandlers();
+      const segments = ["collections", LAYOUTS_SLUG, "entries", main];
+      const response = await handlers.PATCH(
+        new Request(`${ORIGIN}/api/${segments.join("/")}`, {
+          method: "PATCH",
+          headers: {
+            cookie: `${cookie}; nextly_csrf=${"c".repeat(64)}`,
+            "x-csrf-token": "c".repeat(64),
+            origin: ORIGIN,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ title: "taken over", _overwrite: true }),
+        }),
+        { params: Promise.resolve({ params: segments }) }
+      );
+      expect(response.ok, await response.clone().text()).toBe(false);
+      const stored = (await t.nextly.findByID({
+        collection: LAYOUTS_SLUG,
+        id: main,
+        overrideAccess: true,
+      })) as { title?: unknown };
+      expect(stored.title).toBe("chosen");
+    });
+
+    it("refuses someone who may read neither Layouts nor anything the builder opens", async () => {
       const t = await boot();
       await site(t);
       await person(t, "owner");
       const blind = await person(t, "blind");
-      await grant(t, blind, ["read-components"]);
+      // A read of something the builder never opens: its usage index.
+      await grant(t, blind, ["read-nx_pb_class_usage"]);
 
       const answer = await choices(await sessionOf(t, blind));
 

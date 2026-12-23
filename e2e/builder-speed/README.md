@@ -2,9 +2,10 @@
 
 How long the page builder makes an author wait, measured in a real browser on
 the playground's production build with the processor slowed 4×, and held to
-the budgets in `budgets.mjs`. The `Builder speed` workflow runs it on every
-pull request that touches `builder`, `blocks-react`, `blocks-engine`,
-`plugin-page-builder`, the playground or this check.
+the budgets in `budgets.mjs`. The `Builder speed` workflow runs it on a push to
+`main` and nightly on `dev`, and on a pull request that touches `builder`,
+`blocks-react`, `blocks-engine`, `plugin-page-builder`, the playground or this
+check when it carries the `ci:advisory-checks` label.
 
 ```sh
 pnpm build                                         # the packages, first
@@ -139,7 +140,7 @@ lock was lost). The results, with every long task and every reading, go to
 ## The counters
 
 What a counter can say, a unit test says instead of a timing, so it cannot
-flake on a slow machine: `packages/builder/src/speed-counters.test.tsx` (the
+flake on a slow machine: `packages/builder/src/canvas/speed-counters.test.tsx` (the
 header and footer drawn again per selection, hover and insert; the site's
 stylesheet compiled per selection and hover; the page drawn per selection and
 hover with the canvas's own inputs held steady; whole-document walks per

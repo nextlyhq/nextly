@@ -1,53 +1,28 @@
 # @nextlyhq/adapter-postgres
 
-PostgreSQL database adapter for Nextly. Built on `pg` (node-postgres) with connection pooling, transactions, JSONB, and array support.
-
-<p align="center">
-  <a href="https://www.npmjs.com/package/@nextlyhq/adapter-postgres"><img alt="npm" src="https://img.shields.io/npm/v/@nextlyhq/adapter-postgres?style=flat-square&label=npm&color=cb3837" /></a>
-  <a href="https://github.com/nextlyhq/nextly/blob/main/LICENSE.md"><img alt="License" src="https://img.shields.io/github/license/nextlyhq/nextly?style=flat-square&color=blue" /></a>
-  <a href="https://nextlyhq.com/docs"><img alt="Status" src="https://img.shields.io/badge/status-alpha-orange?style=flat-square" /></a>
-</p>
+The PostgreSQL database adapter for [Nextly](https://nextlyhq.com).
 
 > [!IMPORTANT]
 > Nextly is in alpha. APIs may change before 1.0. Pin exact versions in production.
 
-## What it is
-
-The PostgreSQL adapter for Nextly. Use this if your database is PostgreSQL or any PG-compatible cloud (Neon, Supabase, RDS, Aurora PG, Railway, Cloud SQL).
-
-> [!TIP]
-> **PostgreSQL is the recommended production database for Nextly.** It has the full feature set (JSONB, arrays, native ILIKE, savepoints, `RETURNING`, full-text search via `tsvector`) and the fewest behavioural workarounds. Pick this dialect for any new project unless you have a strong reason to choose MySQL or SQLite.
-
-## Installation
+## Install
 
 ```bash
-pnpm add @nextlyhq/adapter-postgres pg
-pnpm add -D @types/pg
+npm install --save-exact @nextlyhq/adapter-postgres@alpha pg
 ```
 
-## Quick usage
+Add `pg`, the driver, to your app's dependencies as well. Keep the adapter on the same version as your other Nextly packages. `npx create-nextly-app@alpha` installs both when you choose PostgreSQL.
 
-Nextly selects the adapter from your `.env` file. Install the package and set:
+## Usage
+
+Nextly picks the adapter from your environment, so there is no code to write. In `.env`:
 
 ```bash
 DB_DIALECT=postgresql
-DATABASE_URL=postgresql://user:password@localhost:5432/mydb
+DATABASE_URL=postgresql://user:password@localhost:5432/nextly
 ```
 
-That is it. Nextly's runtime instantiates the adapter on boot.
-
-## Required environment variables
-
-| Variable       | Required?   | Default                  | Notes                                   |
-| -------------- | ----------- | ------------------------ | --------------------------------------- |
-| `DATABASE_URL` | yes         | (none)                   | Standard `postgresql://...` URL.        |
-| `DB_DIALECT`   | recommended | (auto-detected from URL) | One of `postgresql`, `mysql`, `sqlite`. |
-
-For SSL on managed providers (Neon, Supabase, RDS), append `?sslmode=require` to the URL or set `PGSSLMODE=require`.
-
-## Programmatic usage (advanced)
-
-For custom bootstrap such as test harnesses or scripts, import the factory:
+Nextly connects on its first request. For a script, a background worker or a test, create an adapter yourself:
 
 ```ts
 import { createPostgresAdapter } from "@nextlyhq/adapter-postgres";
@@ -59,39 +34,26 @@ const adapter = createPostgresAdapter({
 await adapter.connect();
 ```
 
-Most users do not need this. The framework's runtime does it automatically.
+## Before you use it
 
-## Supported PostgreSQL versions
-
-- PostgreSQL 15.0 or newer required
-- Tested against PostgreSQL 15, 16, 17
-- Cloud providers: Neon (also reachable via Vercel Marketplace), Supabase, AWS RDS, Aurora PG, Railway, Google Cloud SQL
-
-## Main exports
-
-- `PostgresAdapter`: the adapter class
-- `createPostgresAdapter`: factory for programmatic use
-- `isPostgresAdapter`: type guard
-- Type exports: `PostgresAdapterConfig`
-
-## Compatibility
-
-| Tool     | Version       |
-| -------- | ------------- |
-| Node.js  | 22.12+ or 24+ |
-| `pg`     | 8.10+         |
-| `nextly` | 0.0.x         |
+- **PostgreSQL 15 or later.** The adapter refuses an older server when it connects.
+- **SSL is off for your own server.** Hosts on Neon and Supabase get SSL by default. Anywhere else, pass `ssl` to the adapter or set it in the URL. Write `sslmode=verify-full` where a provider's string says `sslmode=require`.
+- **On Vercel,** the pool defaults to 3 connections. Use your provider's pooled connection string, and install `@vercel/functions` in the app so idle connections close before an instance is suspended.
 
 ## Documentation
 
-- [**PostgreSQL adapter docs**](https://nextlyhq.com/docs/database/postgres)
-- [**Database support and version policy**](https://nextlyhq.com/docs/database/support)
+- [PostgreSQL setup](https://nextlyhq.com/docs/database/postgres): connection strings, pool, SSL, poolers and options
+- [Database support](https://nextlyhq.com/docs/database/support): versions and cloud providers
+- [Database connections on Vercel](https://nextlyhq.com/docs/guides/deployment#database-connections-on-vercel)
 
 ## Related packages
 
-- [`@nextlyhq/adapter-mysql`](../adapter-mysql)
-- [`@nextlyhq/adapter-sqlite`](../adapter-sqlite)
+- [`nextly`](https://www.npmjs.com/package/nextly): the CMS core
+- [`@nextlyhq/adapter-mysql`](https://www.npmjs.com/package/@nextlyhq/adapter-mysql): the MySQL adapter
+- [`@nextlyhq/adapter-sqlite`](https://www.npmjs.com/package/@nextlyhq/adapter-sqlite): the SQLite adapter
 
 ## License
 
-[MIT](../../LICENSE.md)
+[MIT](https://github.com/nextlyhq/nextly/blob/main/LICENSE.md). Part of
+[Nextly](https://github.com/nextlyhq/nextly): [Discussions](https://github.com/nextlyhq/nextly/discussions) ·
+[Contributing](https://github.com/nextlyhq/nextly/blob/main/CONTRIBUTING.md)

@@ -5,10 +5,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { useForm } from "react-hook-form";
-import { z } from "zod";
 
 import { toast } from "@admin/components/ui";
 import { debugError, debugLog } from "@admin/lib/debug";
+import { z } from "@admin/lib/forms/form-zod";
 import { navigateTo } from "@admin/lib/navigation";
 import {
   roleScreenRows,
@@ -19,6 +19,7 @@ import {
 } from "@admin/lib/permissions/level-rows";
 import { normalizePermissions } from "@admin/lib/permissions/normalize";
 import { assignableRoles } from "@admin/lib/roles/assignable";
+import { shownWhileAIQuiet } from "@admin/lib/roles/quiet-ai-permissions";
 import {
   roleScreenMode,
   screenSaves,
@@ -35,6 +36,7 @@ import type { FetchRolesParams } from "../types/role";
 import type { Permission, RoleWithPermissions } from "../types/ui/form";
 
 import { invalidateCurrentUserAccess } from "./current-user-access";
+import { useAIStatus } from "./queries/useAIStatus";
 
 /**
  * Loading state for async data fetching
@@ -101,44 +103,44 @@ const fetchInheritedPermissions = async (childIds: string[]) => {
 };
 
 /** The grammar a slug the form sets is held to. */
-const newSlugSchema: z.ZodString = z
-  .string()
-  .min(1, { message: "Slug is required." })
-  .min(3, { message: "Slug must be at least 3 characters." })
-  .max(50, { message: "Slug must not exceed 50 characters." })
-  .regex(/^[a-z0-9_-]+$/, {
+const newSlugSchema: z.ZodMiniString<string> = z.string().check(
+  z.minLength(1, { message: "Slug is required." }),
+  z.minLength(3, { message: "Slug must be at least 3 characters." }),
+  z.maxLength(50, { message: "Slug must not exceed 50 characters." }),
+  z.regex(/^[a-z0-9_-]+$/, {
     message:
       "Slug must contain only lowercase letters, numbers, underscores, and hyphens.",
-  });
+  })
+);
 
 /**
  * The grammar a name the form sets is held to, trimmed as it is checked: a
  * name of spaces alone is no name, and an empty one is told it is required
  * rather than that it is too short.
  */
-const roleNameSchema: z.ZodString = z
-  .string()
-  .trim()
-  .min(1, { message: "Role name is required." })
-  .min(3, { message: "Role name must be at least 3 characters." })
-  .max(50, { message: "Role name must not exceed 50 characters." })
-  .refine(val => /^[a-zA-Z0-9\s_-]+$/.test(val), {
+const roleNameSchema: z.ZodMiniString<string> = z.string().check(
+  z.trim(),
+  z.minLength(1, { message: "Role name is required." }),
+  z.minLength(3, { message: "Role name must be at least 3 characters." }),
+  z.maxLength(50, { message: "Role name must not exceed 50 characters." }),
+  z.refine(val => /^[a-zA-Z0-9\s_-]+$/.test(val), {
     message:
       "Role name can only contain letters, numbers, spaces, underscores and hyphens.",
-  });
+  })
+);
 
-const roleFormSchema: z.ZodObject<{
-  name: z.ZodString;
-  slug: z.ZodString;
-  description: z.ZodOptional<z.ZodString>;
-  permissions: z.ZodArray<z.ZodString>;
-  baseRoleId: z.ZodOptional<z.ZodString>;
+const roleFormSchema: z.ZodMiniObject<{
+  name: z.ZodMiniString<string>;
+  slug: z.ZodMiniString<string>;
+  description: z.ZodMiniOptional<z.ZodMiniString<string>>;
+  permissions: z.ZodMiniArray<z.ZodMiniString<string>>;
+  baseRoleId: z.ZodMiniOptional<z.ZodMiniString<string>>;
 }> = z.object({
   name: roleNameSchema,
   slug: newSlugSchema,
-  description: z.string().optional(),
+  description: z.optional(z.string()),
   permissions: z.array(z.string()),
-  baseRoleId: z.string().optional(),
+  baseRoleId: z.optional(z.string()),
 });
 
 /**
@@ -148,31 +150,43 @@ const roleFormSchema: z.ZodObject<{
  * may hold its padding, which a save that never touched the name would
  * otherwise send as a rename. A slug or name changed in the form is held
  * to that grammar, a changed name trimmed as a new role's is.
+ *
+ * Built by spreading the new role's shape, as zod recommends over
+ * `extend`: the same object, without the merge helper.
  */
 function roleEditFormSchema(
   storedSlug: () => string | undefined,
   storedName: () => string | undefined
 ) {
-  return roleFormSchema.extend({
+  return z.object({
+    ...roleFormSchema.shape,
     name: z
-      .string()
-      .transform(name => (name === storedName() ? name : name.trim()))
-      .superRefine((name, ctx) => {
-        if (name === storedName()) return;
-        const checked = roleNameSchema.safeParse(name);
+      .pipe(
+        z.string(),
+        z.transform((name: string) =>
+          name === storedName() ? name : name.trim()
+        )
+      )
+      .check(
+        z.superRefine((name, ctx) => {
+          if (name === storedName()) return;
+          const checked = roleNameSchema.safeParse(name);
+          if (checked.success) return;
+          for (const issue of checked.error.issues) {
+            ctx.addIssue({ code: "custom", message: issue.message });
+          }
+        })
+      ),
+    slug: z.string().check(
+      z.superRefine((slug, ctx) => {
+        if (slug === storedSlug()) return;
+        const checked = newSlugSchema.safeParse(slug);
         if (checked.success) return;
         for (const issue of checked.error.issues) {
           ctx.addIssue({ code: "custom", message: issue.message });
         }
-      }),
-    slug: z.string().superRefine((slug, ctx) => {
-      if (slug === storedSlug()) return;
-      const checked = newSlugSchema.safeParse(slug);
-      if (checked.success) return;
-      for (const issue of checked.error.issues) {
-        ctx.addIssue({ code: "custom", message: issue.message });
-      }
-    }),
+      })
+    ),
   });
 }
 
@@ -224,6 +238,10 @@ interface ListedPermission {
   description: string | null;
   owner: string | null;
   danger?: boolean;
+  /** The heading it sits under in its plugin's section, where one was set. */
+  group?: string | null;
+  /** The permissions, by `<action>-<resource>`, whose giving turns this one on. */
+  turnsOnWith?: string[];
 }
 
 /**
@@ -297,9 +315,19 @@ export function useRoleForm(roleId?: string): UseRoleFormReturn {
   // its row, a plugin's rows and its own permissions to its group, and the
   // rest stay in the grid. Derived together, so each permission is shown in
   // exactly one place.
+  //
+  // While AI is turned off, the permissions of the plugins kept quiet for it
+  // are left out first: kept, and still held by the roles that hold them,
+  // but enforced by nothing until AI is on. Only what is drawn changes; the
+  // form's value keeps every grant, so a save sends them back as they were.
+  const { data: aiStatus } = useAIStatus();
   const { appRows, groups, rest } = useMemo(
-    () => roleScreenRows(screenEntities, allPermissions),
-    [screenEntities, allPermissions]
+    () =>
+      roleScreenRows(
+        screenEntities,
+        shownWhileAIQuiet(allPermissions, aiStatus)
+      ),
+    [screenEntities, allPermissions, aiStatus]
   );
   const [error, setError] = useState<string | null>(null);
   const [ignoreFormChanges, setIgnoreFormChanges] = useState(false);
@@ -496,6 +524,10 @@ export function useRoleForm(roleId?: string): UseRoleFormReturn {
             category,
             owner,
             danger: p.danger === true,
+            ...(p.group ? { group: String(p.group) } : {}),
+            ...(p.turnsOnWith && p.turnsOnWith.length > 0
+              ? { turnsOnWith: p.turnsOnWith.map(String) }
+              : {}),
           };
         });
 

@@ -20,7 +20,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BreakpointEditor } from "./breakpoint-editor";
-import type { BreakpointSet } from "../breakpoints";
+import type { BreakpointSet } from "../styles/breakpoints";
 
 function stored(): BreakpointSet {
   return {
@@ -61,7 +61,7 @@ afterEach(cleanup);
  */
 const saveButton = (): HTMLButtonElement =>
   screen.getByRole("button", {
-    name: /save breakpoints|saving/i,
+    name: /save screen sizes|saving/i,
   }) as HTMLButtonElement;
 
 describe("saving", () => {
@@ -403,13 +403,13 @@ describe("a saved breakpoint's id", () => {
   it("names a new breakpoint's id after it, and says a clash in plain words", () => {
     const onSave = open(stored());
     fireEvent.click(
-      screen.getAllByRole("button", { name: "Add breakpoint" })[0]
+      screen.getAllByRole("button", { name: "Add screen size" })[0]
     );
     const names = screen.getAllByLabelText("Name");
     fireEvent.change(names[names.length - 1] as HTMLElement, {
       target: { value: "Wide Phone" },
     });
-    const widths = screen.getAllByLabelText("Up to");
+    const widths = screen.getAllByLabelText("up to");
     fireEvent.change(widths[widths.length - 1] as HTMLElement, {
       target: { value: "700" },
     });
@@ -422,13 +422,13 @@ describe("a saved breakpoint's id", () => {
     cleanup();
     const again = open(stored());
     fireEvent.click(
-      screen.getAllByRole("button", { name: "Add breakpoint" })[0]
+      screen.getAllByRole("button", { name: "Add screen size" })[0]
     );
     fireEvent.click(
-      screen.getAllByRole("button", { name: "Add breakpoint" })[0]
+      screen.getAllByRole("button", { name: "Add screen size" })[0]
     );
     const moreNames = screen.getAllByLabelText("Name");
-    const moreWidths = screen.getAllByLabelText("Up to");
+    const moreWidths = screen.getAllByLabelText("up to");
     fireEvent.change(moreNames[moreNames.length - 2] as HTMLElement, {
       target: { value: "携帯" },
     });
@@ -452,7 +452,7 @@ describe("a saved breakpoint's id", () => {
     cleanup();
     open(stored());
     fireEvent.click(
-      screen.getAllByRole("button", { name: "Add breakpoint" })[0]
+      screen.getAllByRole("button", { name: "Add screen size" })[0]
     );
     const twice = screen.getAllByLabelText("Name");
     const last = twice[twice.length - 1] as HTMLElement;
@@ -460,7 +460,7 @@ describe("a saved breakpoint's id", () => {
     expect(saveButton().disabled).toBe(true);
     expect(last.getAttribute("aria-invalid")).toBe("true");
     expect(
-      screen.getByText('Another breakpoint is already called "tablet".')
+      screen.getByText('Another screen size is already called "tablet".')
     ).toBeTruthy();
   });
 
@@ -489,7 +489,7 @@ describe("a saved breakpoint's id", () => {
     // name a NEW breakpoint, so the test must distinguish the two.
     open(stored());
     fireEvent.click(
-      screen.getAllByRole("button", { name: "Add breakpoint" })[0]
+      screen.getAllByRole("button", { name: "Add screen size" })[0]
     );
 
     const blank = screen
@@ -515,8 +515,8 @@ describe("the draft", () => {
   });
 });
 
-describe("where each breakpoint applies", () => {
-  it("says it in the device buttons' words, from the next narrower one up", () => {
+describe("where each screen size applies", () => {
+  it("reads each row as every surface describes it: Desktop from just above the widest, the others up to their width", () => {
     open({
       viewport: [
         { id: "tablet", label: "Tablet", maxWidth: 991 },
@@ -524,21 +524,23 @@ describe("where each breakpoint applies", () => {
       ],
       container: [],
     });
-    expect(screen.getByText("576–991px")).toBeTruthy();
-    expect(screen.getByText("up to 575px")).toBeTruthy();
     // The base is the fixed first row, not an editable one.
-    expect(screen.getByText("the base, always applies")).toBeTruthy();
-  });
-
-  it("starts just above a fractional width, not a whole pixel past it", () => {
-    open({
-      viewport: [
-        { id: "tablet", label: "Tablet", maxWidth: 768.5 },
-        { id: "mobile", label: "Mobile", maxWidth: 480.5 },
-      ],
-      container: [],
+    const base = (): string =>
+      document.querySelector("[data-base-row]")?.textContent ?? "";
+    expect(base()).toBe("Desktop · 992px and wider");
+    // Each width is read "up to", so a row reads "Tablet · up to 991px".
+    expect(
+      screen
+        .getAllByLabelText("up to")
+        .map(field => (field as HTMLInputElement).value)
+    ).toEqual(["991", "575"]);
+    // Desktop's range follows the widths being typed.
+    fireEvent.change(screen.getByDisplayValue("991"), {
+      target: { value: "1024" },
     });
-    expect(screen.getByText("above 480.5px, up to 768.5px")).toBeTruthy();
+    expect(base()).toBe("Desktop · 1025px and wider");
+    // No second wording beside the rows.
+    expect(screen.queryByText(/always applies|–\d+px|pixels/)).toBeNull();
   });
 });
 
@@ -572,11 +574,119 @@ describe("container widths", () => {
     open(stored());
     expect(screen.queryByText("Container widths")).toBeNull();
     fireEvent.click(
-      screen.getByRole("button", { name: "Add a container width" })
+      screen.getByRole("button", { name: "Add container width" })
     );
     expect(screen.getByText("Container widths")).toBeTruthy();
+    // One "Add container width" now, the section's own.
     expect(
-      screen.queryByRole("button", { name: "Add a container width" })
-    ).toBeNull();
+      screen.getAllByRole("button", { name: "Add container width" })
+    ).toHaveLength(1);
+  });
+
+  it("says container width in its placeholder, its button and its errors, never screen size", () => {
+    open(stored());
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add container width" })
+    );
+    const name = screen.getByPlaceholderText("Container width name");
+    // The screen size list keeps its own button; the container's says what
+    // it adds.
+    expect(
+      screen.getAllByRole("button", { name: "Add screen size" })
+    ).toHaveLength(1);
+    expect(
+      screen.getByRole("button", { name: "Remove container width" })
+    ).toBeTruthy();
+    // A width with no name: the error names a container width.
+    const widths = screen.getAllByLabelText("up to");
+    fireEvent.change(widths[widths.length - 1] as HTMLElement, {
+      target: { value: "600" },
+    });
+    expect(screen.getByText("Give this container width a name.")).toBeTruthy();
+    fireEvent.change(name, { target: { value: "Card" } });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add container width" })
+    );
+    const names = screen.getAllByPlaceholderText("Container width name");
+    fireEvent.change(names[1] as HTMLElement, { target: { value: "card" } });
+    expect(
+      screen.getByText('Another container width is already called "card".')
+    ).toBeTruthy();
+    // No error on screen speaks of a screen size.
+    const errors = [...document.querySelectorAll('[id$="-error"]')].map(
+      error => error.textContent ?? ""
+    );
+    expect(errors.length).toBeGreaterThan(0);
+    expect(errors.filter(error => /screen size/i.test(error))).toEqual([]);
+  });
+
+  it("shows no error before anything is typed, and saves without the empty rows", () => {
+    const onSave = open(stored());
+    fireEvent.click(screen.getByRole("button", { name: "Add screen size" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Add container width" })
+    );
+    // Two new rows, nothing typed: no field is marked, nothing is said.
+    expect(screen.getByPlaceholderText("Container width name")).toBeTruthy();
+    expect(
+      screen
+        .getAllByRole("textbox")
+        .some(field => field.getAttribute("aria-invalid") === "true")
+    ).toBe(false);
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(saveButton().disabled).toBe(false);
+    fireEvent.click(saveButton());
+    expect(onSave).toHaveBeenCalledWith(stored());
+  });
+
+  it("puts a problem on the row it is about, past a row nothing was typed into", () => {
+    open(stored());
+    // Two new rows: the first left empty, the second given only a width.
+    fireEvent.click(screen.getByRole("button", { name: "Add screen size" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add screen size" }));
+    const names = screen.getAllByLabelText("Name");
+    const widths = screen.getAllByLabelText("up to");
+    fireEvent.change(widths[2] as HTMLElement, { target: { value: "600" } });
+    expect(names[1]?.getAttribute("aria-invalid")).toBe("false");
+    expect(names[2]?.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getAllByText("Give this screen size a name.")).toHaveLength(
+      1
+    );
+    // Desktop's range counts the width typed, before the row is named.
+    expect(document.querySelector("[data-base-row]")?.textContent).toBe(
+      "Desktop · 992px and wider"
+    );
+    fireEvent.change(widths[2] as HTMLElement, { target: { value: "1100" } });
+    expect(document.querySelector("[data-base-row]")?.textContent).toBe(
+      "Desktop · 1101px and wider"
+    );
+  });
+
+  it("states one limit for both lists, and says it on an add button at the limit", () => {
+    const limit =
+      "A site can have up to 7 screen sizes and 7 container widths.";
+    open({
+      viewport: [
+        { id: "a", label: "A", maxWidth: 1200 },
+        { id: "b", label: "B", maxWidth: 1000 },
+        { id: "c", label: "C", maxWidth: 800 },
+        { id: "d", label: "D", maxWidth: 600 },
+        { id: "e", label: "E", maxWidth: 400 },
+        { id: "f", label: "F", maxWidth: 300 },
+      ],
+      container: [{ id: "narrow", label: "Narrow", maxWidth: 400 }],
+    });
+    expect(screen.getAllByText(limit)).toHaveLength(1);
+    expect(screen.queryByText(/more\.$|as many as/)).toBeNull();
+    // Desktop and six others: the seventh screen size, the limit.
+    const full = screen.getByRole("button", {
+      name: "Add screen size",
+    }) as HTMLButtonElement;
+    expect(full.disabled).toBe(true);
+    expect(full.title).toBe(limit);
+    const room = screen.getByRole("button", {
+      name: "Add container width",
+    }) as HTMLButtonElement;
+    expect(room.disabled).toBe(false);
   });
 });

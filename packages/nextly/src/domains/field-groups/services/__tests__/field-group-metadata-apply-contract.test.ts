@@ -63,6 +63,10 @@ vi.mock("../field-group-table-provisioning", () => ({
   // is the state the partial-failure tests below are about; the test that cares about the other
   // answer sets it explicitly rather than letting this double decide.
   reconcileComponentCompanion: vi.fn(async () => true),
+  // The judgement of what the reconcile would drop of another owner's finds nothing to refuse:
+  // these tests are about which changes the update delivers, and the judgement itself is pinned
+  // against real databases in `field-change-keeps-others-elements.per-language.integration.test.ts`.
+  refuseComponentCompanionTakingOthersElements: vi.fn(async () => undefined),
   // The update path probes the existing table before it moves anything: which discriminator column
   // it carries, and the columns it holds. Stubbed to the current spelling and to no column listing:
   // these tests are about which field CHANGES are accepted, and a real probe would make every one
@@ -318,7 +322,7 @@ describe("a field-group create sharing a table with another's family", () => {
 });
 
 /**
- * Every field-group create (the Builder, the Direct API, the REST route) reaches this service, so it
+ * Every field-group create (the Builder, the REST route) reaches this service, so it
  * judges a new address by the one rule every road shares, before the lock's DDL or any of its own.
  */
 describe("a field-group create judges its address by the one rule", () => {
@@ -765,8 +769,8 @@ describe("a field-group update refuses what it cannot deliver", () => {
 
   // 🔴 THE control against over-refusing. SQLite has one string type, so a `maxLength` edit renders
   // to the same TEXT column and needs no DDL at all. Refusing it would send a caller to an apply
-  // flow for a database change that does not exist — and the Direct API has no apply flow to send
-  // them to.
+  // flow for a database change that does not exist — and the REST
+  // route has no apply flow to send them to.
   it("allows a bound change that renders to the same column on this dialect", async () => {
     const registry = registryWithGroup({
       fields: [{ name: "heading", type: "text", maxLength: 100 }] as never,

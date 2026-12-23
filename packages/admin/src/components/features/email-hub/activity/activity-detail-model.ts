@@ -19,7 +19,7 @@ import type {
   TemplateVersion,
 } from "@admin/services/emailActivityApi";
 
-import { RECIPIENT_KIND_LABELS } from "./activity-model";
+import { HELD_DETAIL, RECIPIENT_KIND_LABELS } from "./activity-model";
 
 /** What a detail sheet says first. */
 export interface DetailState {
@@ -139,6 +139,7 @@ const PLAIN_STATES: Partial<Record<string, string>> = {
   sent: "Sent",
   waiting: "Waiting for its first attempt",
   sending: "With the provider now",
+  held: `Held. ${HELD_DETAIL}`,
 };
 
 /**
@@ -279,15 +280,18 @@ export function versionText(
   };
 }
 
-/** One attempt on the timeline: its outcome, then provider, recipient and answer. */
-export function attemptText(attempt: DeliveryAttempt): {
+/**
+ * One attempt on the timeline: its outcome, then provider, recipient and
+ * answer. `provider` is the provider as the hub names it (`providerLabel`).
+ */
+export function attemptText(
+  attempt: DeliveryAttempt,
+  provider: string
+): {
   outcome: string;
   detail: string;
 } {
-  const parts = [
-    attempt.provider.type,
-    RECIPIENT_KIND_LABELS[attempt.recipientKind],
-  ];
+  const parts = [provider, RECIPIENT_KIND_LABELS[attempt.recipientKind]];
   if (attempt.outcome === "failed") {
     if (attempt.failureKind) {
       parts.push(
@@ -317,4 +321,55 @@ export function emptyTimelineText(
     return "No attempt yet.";
   }
   return "No delivery is on record: none was made, or it’s no longer kept.";
+}
+
+/** What the sheet offers to do with a queued email, and why where it offers less. */
+export interface QueuedEmailActions {
+  retry: boolean;
+  cancel: boolean;
+  /** Why an action isn't offered, or what cancelling now does; null when both are plain. */
+  note: string | null;
+}
+
+/**
+ * What a queued email may have done to it now, as the server allows it: cancelled until it is
+ * sent or cancelled, which while an attempt is with the provider is a request that holds only if
+ * that attempt fails; tried again while it is waiting, retrying or failed with its message held,
+ * never while the email is held.
+ * Whether the reader may do either is the caller's.
+ */
+export function queuedEmailActions(email: {
+  state: QueuedEmailState;
+  messageHeld: boolean;
+}): QueuedEmailActions {
+  if (email.state === "sent" || email.state === "cancelled") {
+    return { retry: false, cancel: false, note: null };
+  }
+  if (email.state === "held") {
+    // The server refuses retrying a held email whichever site asks, since a
+    // retry would let a site that is not held send it; it can still be
+    // cancelled.
+    return {
+      retry: false,
+      cancel: true,
+      note: "It’s held, so it can’t be tried again.",
+    };
+  }
+  if (email.state === "sending") {
+    // A second attempt now could send the message twice.
+    return {
+      retry: false,
+      cancel: true,
+      note: "An attempt is with the provider now, so it can’t be tried again until that attempt ends. Cancelling now holds only if this attempt fails; if it succeeds, the email is sent.",
+    };
+  }
+  if (!email.messageHeld) {
+    // Nothing is left to send, but the server still lets it be cancelled.
+    return {
+      retry: false,
+      cancel: true,
+      note: "Its message was cleared, so it can’t be tried again.",
+    };
+  }
+  return { retry: true, cancel: true, note: null };
 }

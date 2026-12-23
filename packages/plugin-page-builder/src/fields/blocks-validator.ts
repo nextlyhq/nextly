@@ -20,11 +20,17 @@
 
 import type {
   BlockDocument,
+  BlockNode,
   BlockRegistryReader,
   BreakpointSet,
+  DocumentLimits,
+  PropSchema,
 } from "@nextlyhq/blocks-engine";
 import {
+  COMPONENT_INSTANCE_TYPE,
+  countCharacters,
   DOCUMENT_VERDICT_CODES,
+  ITEM_SCHEMA_MAX_DEPTH,
   slotAdmits,
   validateDocument,
   walkNodes,
@@ -59,15 +65,15 @@ export interface BlocksValidationOptions {
  * engine never reads storage, so core validates against whatever set it is
  * handed. The plugin factory passes the config-supplied set in per call; a
  * caller with no set falls back to `siteBreakpoints()` with nothing, which is
- * the empty set — and against an empty set the engine treats a document's
- * breakpoint reference as a warning rather than an error, so an unwired
- * caller stays permissive rather than wrong.
+ * the built-in screen sizes the canvas draws a site stating none at. An
+ * unknown breakpoint reference is a warning rather than an error, so an
+ * unwired caller stays permissive rather than wrong.
  *
  * Fallen back to through `site-style` rather than a set declared here,
  * because the editor canvas compiles its stylesheet against the same one
- * answer. Two declarations agree while both are empty and diverge the day one
- * gains a breakpoint, leaving the canvas drawing a layout this validator
- * rejects — each side internally consistent, so neither looks wrong.
+ * answer. Two declarations diverge the day one gains a breakpoint, leaving
+ * the canvas drawing a layout this validator rejects — each side internally
+ * consistent, so neither looks wrong.
  */
 
 /** What a field accepts when it says nothing, from the one statement of it. */
@@ -97,7 +103,15 @@ export function validateBlocksValue(
    * The document's stored forms, whose values a `"contentOnly"` slot lets it
    * keep. Absent for a create and for a value judged on its own.
    */
-  stored?: readonly BlockDocument[]
+  stored?: readonly BlockDocument[],
+  /**
+   * The limits the site's pages are drawn under: its depth, node and byte
+   * caps. A save held to the engine's defaults instead stores a page deeper
+   * than a site that set tighter caps draws, and refuses one a site that set
+   * looser caps draws whole. Absent for a value judged with no site set up,
+   * which is held to the engine's defaults.
+   */
+  limits?: DocumentLimits
 ): Issue[] {
   // An absent document is an empty field. Required-ness is the shared rules'
   // to enforce, exactly as for every other type.
@@ -164,6 +178,7 @@ export function validateBlocksValue(
     // locks, so it refuses nothing, for the reason given for nesting above.
     definitions: blocks.blockSource(),
     ...(stored === undefined ? {} : { stored }),
+    ...(limits === undefined ? {} : { limits }),
   });
   // Errors only, which means the breakpoint set threaded in here decides
   // nothing about a document — and that is the correct behaviour today, not an
@@ -228,6 +243,10 @@ export function validateBlocksValue(
   if (structuralIssues.length === 0 && !unmeasured) {
     precise.push(...disallowedBlockIssues(doc, path, label, options));
     precise.push(...unserializableIssues(doc, path, label));
+    // Each short text against the limit its block declares on the prop:
+    // the one check the editor, the API, an import and a duplicate all
+    // reach, so a limit holds however the text arrives.
+    precise.push(...textLimitIssues(doc, path, label, blocks, stored));
   }
   // The precise walk names the offending KEYS, so the engine's document-level
   // summary of the same defect is redundant once it has run. Both verdicts are
@@ -383,7 +402,251 @@ function disallowedBlockIssues(
     {
       path,
       code: "DISALLOWED_BLOCK_TYPE",
-      message: `${label} does not accept ${[...disallowed].sort().join(", ")}. Accepted: ${accepted}.`,
+      message: disallowedMessage(label, disallowed, accepted),
     },
   ];
+}
+
+/**
+ * The refusal of `disallowed` in a field accepting `accepted`, in words.
+ *
+ * A placed component is named as one, and the message says how to accept
+ * them: `core/*` stays exact and does not admit a placed component, whose
+ * type is the engine's own (`nextly/component-instance`), so a field meant to
+ * hold components lists it, as a block editor's list of allowed blocks names
+ * reusable blocks by their own type.
+ */
+function disallowedMessage(
+  label: string,
+  disallowed: ReadonlySet<string>,
+  accepted: string
+): string {
+  const blocks = [...disallowed]
+    .filter(type => type !== COMPONENT_INSTANCE_TYPE)
+    .sort();
+  if (!disallowed.has(COMPONENT_INSTANCE_TYPE)) {
+    return `${label} does not accept ${blocks.join(", ")}. Accepted: ${accepted}.`;
+  }
+  const named =
+    blocks.length === 0
+      ? "placed components"
+      : `${blocks.join(", ")} or placed components`;
+  const them = blocks.length === 0 ? "them" : "placed components";
+  return `${label} does not accept ${named}. Accepted: ${accepted}. To accept ${them}, add "${COMPONENT_INSTANCE_TYPE}" to the field's blocks.allow.`;
+}
+
+/**
+ * The code a text over its block's declared limit is refused with. A page
+ * may already hold one, stored before the limit was declared, so the field
+ * reads the stored forms on finding one and keeps a text left as it was.
+ */
+export const TEXT_TOO_LONG = "TEXT_TOO_LONG";
+
+/** One text a block declares a limit on, where it sits in the node's props. */
+interface LimitedText {
+  /** Where it sits, positions left out: a moved item is the same text. */
+  readonly at: string;
+  /** Where it sits, in the author's words: "Fields 3, Label". */
+  readonly words: string;
+  readonly text: string;
+  readonly max: number;
+}
+
+/**
+ * The limit a prop declares on its text, or `undefined` for none: a whole
+ * number of at least one, as the editor's field reads it.
+ */
+function declaredLimit(schema: PropSchema | undefined): number | undefined {
+  const max = schema?.maxLength;
+  return typeof max === "number" && Number.isInteger(max) && max >= 1
+    ? max
+    : undefined;
+}
+
+/** What an author calls a prop: its label, or its name. */
+function wordsFor(name: string, schema: PropSchema): string {
+  return typeof schema.label === "string" && schema.label !== ""
+    ? schema.label
+    : name;
+}
+
+/** A record's own fields, or none for a value that is not a plain record. */
+function recordOf(value: unknown): Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+/**
+ * Every text in `values` a declaration in `schemas` puts a limit on: a
+ * `text` or `textarea` prop, each text of a list of texts, and the same
+ * inside a list of records, as deep as the editor draws item schemas. A
+ * value that is not text (a binding, a number) is not a text to count.
+ */
+function limitedTexts(
+  values: Readonly<Record<string, unknown>>,
+  schemas: Readonly<Record<string, PropSchema | undefined>>,
+  at = "",
+  words = "",
+  depth = 0
+): LimitedText[] {
+  const found: LimitedText[] = [];
+  for (const [name, schema] of Object.entries(schemas)) {
+    if (schema === undefined) continue;
+    const value = values[name];
+    const here = `${at}${name}`;
+    const said = `${words}${wordsFor(name, schema)}`;
+    const max = declaredLimit(schema);
+    if (schema.type === "text" || schema.type === "textarea") {
+      if (max !== undefined && typeof value === "string") {
+        found.push({ at: here, words: said, text: value, max });
+      }
+      continue;
+    }
+    if (schema.type !== "array" || !Array.isArray(value)) continue;
+    // A list as deep as the editor draws lists, and no deeper: one this many
+    // lists down is not drawn, so its texts are the document's alone.
+    if (depth >= ITEM_SCHEMA_MAX_DEPTH) continue;
+    value.forEach((item: unknown, index) => {
+      const place = `${said} ${String(index + 1)}`;
+      if (typeof item === "string") {
+        if (max !== undefined) {
+          found.push({ at: `${here}[]`, words: place, text: item, max });
+        }
+        return;
+      }
+      const record = recordOf(item);
+      const itemSchemas = recordOf(schema.item) as Readonly<
+        Record<string, PropSchema | undefined>
+      >;
+      found.push(
+        ...limitedTexts(
+          record,
+          itemSchemas,
+          `${here}[].`,
+          `${place}, `,
+          depth + 1
+        )
+      );
+    });
+  }
+  return found;
+}
+
+/** Whether `text` holds more than `max` characters, as people see them. */
+function overLimit(text: string, max: number): boolean {
+  // A text of no more UTF-16 units than the limit holds no more
+  // characters, so only a longer one is counted.
+  return text.length > max && countCharacters(text) > max;
+}
+
+/** Where an over-long text sits and what it says: the key a write may keep it by. */
+function keptKey(nodeId: string, text: LimitedText): string {
+  return `${nodeId}\u0000${text.at}\u0000${text.text}`;
+}
+
+/**
+ * How many times each stored node already held each text over its limit, at
+ * the same place: what a write may keep, and no more. Counted per stored
+ * form and the most of any form taken, so a text both the draft and the
+ * published form hold is one text, and a copy of it pasted into another of
+ * the block's fields is not kept.
+ */
+function storedOverLimit(
+  stored: readonly BlockDocument[],
+  blocks: BlockRegistryReader
+): Map<string, number> {
+  const held = new Map<string, number>();
+  for (const form of stored) {
+    if (!Array.isArray(form.nodes)) continue;
+    const inForm = new Map<string, number>();
+    walkNodes(form.nodes, node => {
+      for (const each of nodeTexts(node, blocks)) {
+        if (!overLimit(each.text, each.max)) continue;
+        const key = keptKey(node.id, each);
+        inForm.set(key, (inForm.get(key) ?? 0) + 1);
+      }
+    });
+    for (const [key, count] of inForm) {
+      held.set(key, Math.max(held.get(key) ?? 0, count));
+    }
+  }
+  return held;
+}
+
+/** A node's limited texts, by its block's declaration; none for an unknown block. */
+function nodeTexts(
+  node: BlockNode,
+  blocks: BlockRegistryReader
+): LimitedText[] {
+  if (typeof node.type !== "string") return [];
+  const definition = blocks.get(node.type);
+  if (definition === undefined) return [];
+  // A definition declaring no props has no text to limit.
+  return limitedTexts(
+    recordOf(node.props),
+    recordOf(definition.props) as Readonly<
+      Record<string, PropSchema | undefined>
+    >
+  );
+}
+
+/**
+ * Each text over the limit its block declares on the prop, refused naming
+ * the block and the field. Never cut: the author shortens it. A text the
+ * same block already stored, word for word at the same place, is kept, so
+ * a page saved before a limit was declared still saves until that text is
+ * changed; a duplicated block is a new block, and is held to the limit.
+ */
+function textLimitIssues(
+  doc: BlockDocument,
+  path: string,
+  label: string,
+  blocks: BlockRegistryReader,
+  stored: readonly BlockDocument[] | undefined
+): Issue[] {
+  const over = overLimitTexts(doc, blocks);
+  if (over.length === 0) return [];
+  const held =
+    stored === undefined || stored.length === 0
+      ? new Map<string, number>()
+      : storedOverLimit(stored, blocks);
+  return over
+    .filter(({ node, text }) => !keptFrom(held, keptKey(node.id, text)))
+    .map(({ node, text }) => ({
+      path,
+      code: TEXT_TOO_LONG,
+      message: `${label}: the ${blockWords(node, blocks)} block's ${text.words} must be ${text.max.toLocaleString("en-US")} characters or less.`,
+    }));
+}
+
+/** Each text in `doc` over the limit its block declares, with its block. */
+function overLimitTexts(
+  doc: BlockDocument,
+  blocks: BlockRegistryReader
+): { node: BlockNode; text: LimitedText }[] {
+  if (!Array.isArray(doc.nodes)) return [];
+  const over: { node: BlockNode; text: LimitedText }[] = [];
+  walkNodes(doc.nodes, node => {
+    for (const text of nodeTexts(node, blocks)) {
+      if (overLimit(text.text, text.max)) over.push({ node, text });
+    }
+  });
+  return over;
+}
+
+/**
+ * Whether the stored page held one more of `key` than the write has kept
+ * so far, taking it if so: kept while the stored page held as many.
+ */
+function keptFrom(held: Map<string, number>, key: string): boolean {
+  const left = held.get(key) ?? 0;
+  if (left === 0) return false;
+  held.set(key, left - 1);
+  return true;
+}
+
+/** What an author calls a node's block: its label, or its type. */
+function blockWords(node: BlockNode, blocks: BlockRegistryReader): string {
+  return blocks.get(node.type)?.editor?.label ?? node.type;
 }

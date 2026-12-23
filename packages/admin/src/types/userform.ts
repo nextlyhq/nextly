@@ -1,7 +1,12 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import type { FieldError, Resolver } from "react-hook-form";
-import { z } from "zod";
 
+import {
+  emailCheck,
+  optionalOrEmpty,
+  type OptionalOrEmpty,
+  z,
+} from "@admin/lib/forms/form-zod";
 import { passwordSchema } from "@admin/lib/password-schema";
 import { filterStringArray } from "@admin/lib/type-guards";
 
@@ -18,9 +23,9 @@ export interface UserFormProps {
   };
 }
 
-export const rolesSchema: z.ZodDefault<z.ZodArray<z.ZodString>> = z
-  .array(z.string().min(1))
-  .default([]);
+export const rolesSchema: z.ZodMiniDefault<
+  z.ZodMiniArray<z.ZodMiniString<string>>
+> = z._default(z.array(z.string().check(z.minLength(1))), []);
 
 /**
  * How a newly created account first gets a password.
@@ -32,10 +37,13 @@ export const SIGN_IN_METHODS = ["invite", "password"] as const;
 export type SignInMethod = (typeof SIGN_IN_METHODS)[number];
 
 /** Both forms need at least one role, reported at `roles`. */
-function requireRoles(roles: string[] | undefined, ctx: z.RefinementCtx): void {
+function requireRoles(
+  roles: string[] | undefined,
+  ctx: z.core.$RefinementCtx
+): void {
   if (roles && roles.length > 0) return;
   ctx.addIssue({
-    code: z.ZodIssueCode.custom,
+    code: "custom",
     message: "Select at least one role",
     path: ["roles"],
   });
@@ -47,109 +55,101 @@ function requireRoles(roles: string[] | undefined, ctx: z.RefinementCtx): void {
  * form uses, so an admin can set exactly the passwords the server accepts and
  * sees each unmet rule as its own message.
  */
-function addPasswordIssues(password: string, ctx: z.RefinementCtx): void {
+function addPasswordIssues(password: string, ctx: z.core.$RefinementCtx): void {
   const result = passwordSchema.safeParse(password);
   if (result.success) return;
   for (const issue of result.error.issues) {
     ctx.addIssue({
-      code: z.ZodIssueCode.custom,
+      code: "custom",
       message: issue.message,
       path: ["password"],
     });
   }
 }
 
-const avatarUrlSchema = z
-  .string()
-  .trim()
-  // Accept either a fully-qualified URL (https://cdn.example.com/foo.png)
-  // OR a server-relative path (/uploads/foo.png) returned by the local
-  // media adapter. The previous `.url()` validator rejected relative
-  // paths, which silently blocked submission whenever a user picked
-  // an avatar from the local media library.
-  .refine(
-    val => val === "" || /^(https?:\/\/.+|\/.+)$/.test(val),
-    "Enter a valid URL or media path"
+const avatarUrlSchema = optionalOrEmpty(
+  z.string().check(
+    z.trim(),
+    // Accept either a fully-qualified URL (https://cdn.example.com/foo.png)
+    // OR a server-relative path (/uploads/foo.png) returned by the local
+    // media adapter. The previous `.url()` validator rejected relative
+    // paths, which silently blocked submission whenever a user picked
+    // an avatar from the local media library.
+    z.refine(
+      val => val === "" || /^(https?:\/\/.+|\/.+)$/.test(val),
+      "Enter a valid URL or media path"
+    )
   )
-  .optional()
-  .or(z.literal(""));
+);
 
-export function getUserFormSchema(isEdit: boolean): z.ZodObject<
+/**
+ * The user forms' schema, in `zod/mini` so no route ships zod's chained API.
+ * Unknown keys (the custom user fields) pass through to the save.
+ */
+type UserFormSchema = z.ZodMiniObject<
   {
-    password: z.ZodOptional<z.ZodString>;
-    fullName: z.ZodString;
-    email: z.ZodString;
-    avatarUrl: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
-    active: z.ZodOptional<z.ZodBoolean>;
-    roles: z.ZodOptional<z.ZodDefault<z.ZodArray<z.ZodString>>>;
+    password: z.ZodMiniOptional<z.ZodMiniString<string>>;
+    fullName: z.ZodMiniString<string>;
+    email: z.ZodMiniString<string>;
+    avatarUrl: OptionalOrEmpty<z.ZodMiniString<string>>;
+    active: z.ZodMiniOptional<z.ZodMiniBoolean<boolean>>;
+    roles: z.ZodMiniOptional<
+      z.ZodMiniDefault<z.ZodMiniArray<z.ZodMiniString<string>>>
+    >;
   },
   z.core.$loose
-> {
+>;
+
+export function getUserFormSchema(isEdit: boolean): UserFormSchema {
   const base = {
-    fullName: z.string().trim().min(1, "Full name is required"),
-    email: z.string().trim().email("Enter a valid email"),
+    fullName: z
+      .string()
+      .check(z.trim(), z.minLength(1, "Full name is required")),
+    email: z.string().check(z.trim(), emailCheck("Enter a valid email")),
     avatarUrl: avatarUrlSchema,
-    active: z.boolean().optional(),
+    active: z.optional(z.boolean()),
     // Roles optional in schema, but required by the refinement below.
-    roles: rolesSchema.optional(),
+    roles: z.optional(rolesSchema),
   };
 
   if (isEdit) {
     return z
-      .object({
+      .looseObject({
         ...base,
-        password: z.string().optional(),
+        password: z.optional(z.string()),
       })
-      .passthrough()
-      .superRefine((data, ctx) => {
-        requireRoles(data.roles, ctx);
-        // Only validated when a value is supplied — an empty field means
-        // "keep the current password".
-        if (data.password) addPasswordIssues(data.password, ctx);
-      });
+      .check(
+        z.superRefine((data, ctx) => {
+          requireRoles(data.roles, ctx);
+          // Only validated when a value is supplied — an empty field means
+          // "keep the current password".
+          if (data.password) addPasswordIssues(data.password, ctx);
+        })
+      );
   }
 
   // Create: the sign-in method decides whether a password is even collected.
   // In invite mode there is no password field, so password validation only
   // applies when the admin chooses to set one now.
   return z
-    .object({
+    .looseObject({
       ...base,
-      signInMethod: z.enum(SIGN_IN_METHODS).default("invite"),
-      password: z.string().optional(),
+      signInMethod: z._default(z.enum(SIGN_IN_METHODS), "invite"),
+      password: z.optional(z.string()),
     })
-    .passthrough()
-    .superRefine((data, ctx) => {
-      requireRoles(data.roles, ctx);
+    .check(
+      z.superRefine((data, ctx) => {
+        requireRoles(data.roles, ctx);
 
-      if (data.signInMethod === "password") {
-        addPasswordIssues(data.password ?? "", ctx);
-      }
-    });
+        if (data.signInMethod === "password") {
+          addPasswordIssues(data.password ?? "", ctx);
+        }
+      })
+    );
 }
 
-export const createUserFormSchema: z.ZodObject<
-  {
-    password: z.ZodOptional<z.ZodString>;
-    fullName: z.ZodString;
-    email: z.ZodString;
-    avatarUrl: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
-    active: z.ZodOptional<z.ZodBoolean>;
-    roles: z.ZodOptional<z.ZodDefault<z.ZodArray<z.ZodString>>>;
-  },
-  z.core.$loose
-> = getUserFormSchema(false);
-export const editUserFormSchema: z.ZodObject<
-  {
-    password: z.ZodOptional<z.ZodString>;
-    fullName: z.ZodString;
-    email: z.ZodString;
-    avatarUrl: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
-    active: z.ZodOptional<z.ZodBoolean>;
-    roles: z.ZodOptional<z.ZodDefault<z.ZodArray<z.ZodString>>>;
-  },
-  z.core.$loose
-> = getUserFormSchema(true);
+export const createUserFormSchema: UserFormSchema = getUserFormSchema(false);
+export const editUserFormSchema: UserFormSchema = getUserFormSchema(true);
 
 /**
  * The react-hook-form settings the create and edit pages use. `criteriaMode:

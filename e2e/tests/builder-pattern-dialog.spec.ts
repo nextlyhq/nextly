@@ -108,7 +108,7 @@ test.describe("the save-as-pattern dialog", () => {
     await dialog.getByLabel("Name").fill("Heading from the pattern test");
     // Required: without a granularity the browser's own validation stops the
     // submit before any handler runs, and nothing below is reached.
-    await dialog.getByLabel("Element").check();
+    await dialog.getByLabel("One block").check();
 
     // Enter in the name field, which the dialog turns into a form submit: the
     // path a keyboard author takes, and the one that reached the entry form.

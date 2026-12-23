@@ -20,12 +20,16 @@ import {
   DialogTitle,
   PageHeader,
 } from "@nextlyhq/ui";
+import { isFieldLocalized } from "nextly/config";
 import { useState, useCallback, useId, useMemo, useRef } from "react";
 import type { JSX } from "react";
 
 import { Code, Plus } from "@admin/components/icons";
 import { Breadcrumbs } from "@admin/components/shared";
-import { ListOutline } from "@admin/components/shared/loading-frame/outlines";
+import {
+  ENTRY_LIST_HEAD_ACTIONS,
+  ListOutline,
+} from "@admin/components/shared/loading-frame/outlines";
 import { PluginSlot } from "@admin/components/shared/plugin-slot";
 import { TargetSlot } from "@admin/components/shared/target-slot";
 import { usePlaceContributions } from "@admin/components/shared/target-slot/usePlaceContributions";
@@ -45,11 +49,14 @@ import { useCan } from "@admin/hooks/useCan";
 import { useDefaultLanguageAsksTranslationStatus } from "@admin/hooks/useCanRequest";
 import { useDashboardUser } from "@admin/hooks/useDashboardUser";
 import { useEntryListShortcuts } from "@admin/hooks/useKeyboardShortcuts";
+import { useLocalization } from "@admin/hooks/useLocalization";
 import { useSearchParams } from "@admin/hooks/useSearchParams";
 import { apiErrorMessage } from "@admin/lib/api/parseApiError";
 import type { ListResponse } from "@admin/lib/api/response-types";
+import { labelInSentence } from "@admin/lib/collection-label";
 import { revsFor } from "@admin/lib/document-version";
 import { navigateTo } from "@admin/lib/navigation";
+import { useContentTrail } from "@admin/lib/navigation/content-trail";
 import {
   useDocumentAddress,
   useRowWaysIn,
@@ -72,12 +79,9 @@ import {
   getCollectionLabels,
   toCollectionForColumns,
 } from "./collection-for-columns";
-import { declaredColumns } from "./declared-columns";
+import { declaredColumns, declaredTitleMarks } from "./declared-columns";
 import { EntryEmptyState } from "./EntryEmptyState";
-import {
-  buildEntryWhereFilter,
-  type TranslationListFilter,
-} from "./entryFilters";
+import { buildEntryWhereFilter } from "./entryFilters";
 import {
   EntryTable,
   type TablePaginationState,
@@ -86,11 +90,14 @@ import {
 import {
   getAvailableColumns,
   getDefaultVisibleColumns,
+  getEntryTitleField,
+  findTopLevelField,
   choiceInForce,
   linkedSortFor,
   linkedStatusFor,
   type ChosenForCollection,
 } from "./EntryTableColumns";
+import { LANGUAGE_FILTER } from "./language-list-filters";
 import {
   chosenPluginFilters,
   listFiltersFor,
@@ -98,11 +105,18 @@ import {
   pluginFilterWheres,
   writePluginFilterParams,
 } from "./plugin-filters";
+import type { TitleLanguageChoice } from "./TitleLanguageSelect";
 import { useDeclaredBulkActions } from "./useDeclaredBulkActions";
 import { useDeclaredRowActions } from "./useDeclaredRowActions";
 import { useEntryBulkActions } from "./useEntryBulkActions";
 import type { EntryRow, EntryVersions } from "./useEntrySelection";
+import { useLanguageListFilters } from "./useLanguageListFilters";
 import { useListCreateDialog } from "./useListCreateDialog";
+import { useTitlesInLanguage } from "./useTitlesInLanguage";
+import {
+  choosesReviewFilter,
+  workflowListFilters,
+} from "./workflow-list-filters";
 
 // ============================================================================
 // Types
@@ -152,6 +166,13 @@ function toTablePaginationState(
 // ============================================================================
 // Component
 // ============================================================================
+
+/**
+ * The Columns menu's name for the header's API button, which the reader turns
+ * on there and which is remembered with their columns. Not a column name any
+ * field can take: fields are named in letters, digits and underscores.
+ */
+const API_BUTTON_OPTION = "api-button";
 
 /** The list's order until the person or their link chooses one: newest entries first. */
 const DEFAULT_SORT = "-createdAt";
@@ -262,9 +283,11 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
   const [createdTo, setCreatedTo] = useState("");
   const [updatedFrom, setUpdatedFrom] = useState("");
   const [updatedTo, setUpdatedTo] = useState("");
-  // The active language filter (locale + translation state), or null.
-  const [translationFilter, setTranslationFilter] =
-    useState<TranslationListFilter | null>(null);
+  // The language the title column shows, as the reader chose it on this
+  // collection; until then, the default language the list is read in.
+  const [chosenTitleLanguage, setChosenTitleLanguage] = useState<
+    ChosenForCollection | undefined
+  >();
 
   // Read where parameter from URL for filtering (e.g., from SubmissionsFilter)
   const searchParams = useSearchParams();
@@ -277,9 +300,29 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
   // Plugins' declared row actions for this list, and the component one of
   // them opened, drawn below in a dialog with the row it was run on.
   const declaredActions = useDeclaredRowActions<EntryRow>(collectionSlug);
+  // Fetch collection metadata: read before the filters, since a workflow's review filters are
+  // offered from it.
+  const { data: collection, isLoading: collectionLoading } =
+    useCollection(collectionSlug);
+  // Whether the collection's content is per language: the list's languages
+  // column, its language filter and its "Titles in" control all start here.
+  const collectionLocalized =
+    (collection as { localized?: boolean } | undefined)?.localized === true;
+  // The language filter, where the list shows each row's languages: offered
+  // from the collection and the reader's access, so a choice waits for both.
+  const languageFilters = useLanguageListFilters(
+    collectionSlug,
+    collectionLocalized
+  );
+  // The plugins' filters, then the review filters of the workflow holding the collection, then
+  // the language filter: one toolbar, one `pf` in the URL and one way into the request for all.
   const pluginFilters = useMemo(
-    () => listFiltersFor(plugins, collectionSlug),
-    [plugins, collectionSlug]
+    () => [
+      ...listFiltersFor(plugins, collectionSlug),
+      ...workflowListFilters(collection?.workflow),
+      ...languageFilters.filters,
+    ],
+    [plugins, collectionSlug, collection?.workflow, languageFilters.filters]
   );
   const chosenPluginFilterOptions = useMemo(
     () =>
@@ -295,17 +338,35 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
     isPending: pluginFiltersPending,
     isUnavailable: pluginFiltersUnavailable,
   } = useBrandingStatus();
-  const choosesPluginFilter = pluginFilterParamValues(searchParams).length > 0;
-  const awaitsPluginFilters = pluginFiltersPending && choosesPluginFilter;
+  // A review filter is offered from the collection, not the plugins' meta: a choice of one waits
+  // for the collection alone, and is never lost with the meta. The language filter is offered
+  // from the reader's access too, and a plugin's filter from the meta, so those wait for theirs.
+  const chosenParams = pluginFilterParamValues(searchParams);
+  const choosesPluginFilter = chosenParams.some(
+    param => !choosesReviewFilter(param)
+  );
+  const choosesAnyFilter = chosenParams.length > 0;
+  const awaitsPluginFilters =
+    (pluginFiltersPending && choosesPluginFilter) ||
+    ((collectionLoading || languageFilters.pending) && choosesAnyFilter);
   const lostPluginFilters =
     !pluginFiltersPending && pluginFiltersUnavailable && choosesPluginFilter;
+  // A link choosing the language filter whose deciding answer failed: not read, as above, since
+  // the list without the filter is not the one the link asks for.
+  const lostLanguageFilter =
+    languageFilters.unavailable &&
+    pluginFilterParamValues(searchParams).some(value =>
+      value.startsWith(`${LANGUAGE_FILTER}:`)
+    );
   // The page returns to the first whenever the choice changes, however it
-  // changed: a choice in the toolbar, or the back button restoring an older
-  // one. Kept on the page alone, a narrower choice would ask for a page past
-  // its last.
-  const pluginFilterChoice = JSON.stringify(
-    [...chosenPluginFilterOptions].sort(([a], [b]) => a.localeCompare(b))
-  );
+  // changed: a choice in the toolbar, the back button restoring an older one,
+  // or a link (a plugin's tabs above the list) moving the address to another
+  // `where`. Kept on the page alone, a narrower choice would ask for a page
+  // past its last.
+  const pluginFilterChoice = JSON.stringify([
+    [...chosenPluginFilterOptions].sort(([a], [b]) => a.localeCompare(b)),
+    whereParam ?? null,
+  ]);
   const [pagedPluginFilterChoice, setPagedPluginFilterChoice] =
     useState(pluginFilterChoice);
   if (pagedPluginFilterChoice !== pluginFilterChoice) {
@@ -321,10 +382,6 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
   // Queries
   // ---------------------------------------------------------------------------
 
-  // Fetch collection metadata
-  const { data: collection, isLoading: collectionLoading } =
-    useCollection(collectionSlug);
-
   // Request the per-locale translation-status overview only for localized collections
   // on a localization-enabled app — drives the list's translation-completeness column.
   // Asked only of a user the server lets read every language's state: the
@@ -337,6 +394,61 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
     asksTranslationStatus &&
     (collection as { localized?: boolean } | undefined)?.localized === true;
 
+  const collectionForColumns = useMemo(
+    () =>
+      toCollectionForColumns(collection, collectionSlug, asksTranslationStatus),
+    [collection, collectionSlug, asksTranslationStatus]
+  );
+
+  // ---------------------------------------------------------------------------
+  // Title language
+  // ---------------------------------------------------------------------------
+
+  // "Titles in" is offered where a title has languages to choose among: a
+  // site with two languages or more, and a title field translated per
+  // language. A title kept once for every language (a built-in title, or a
+  // field marked shared) reads the same in each, and shown "in Spanish" it
+  // would be marked as Spanish text that it is not. Each title in the chosen
+  // language comes from a read of its own in that language, which the server
+  // judges for that language and each row.
+  const {
+    enabled: multilingual,
+    locales = [],
+    defaultLocale = "",
+    fallback: fallsBack = true,
+  } = useLocalization();
+  // Whether the list's own read, in the default language with fallback, may show another
+  // language's title where the default holds none: the default names a language to fall back to.
+  const defaultMayFallBack =
+    fallsBack &&
+    (locales.find(l => l.code === defaultLocale)?.fallbackLocale ?? []).length >
+      0;
+  const titleField = useMemo(
+    () => getEntryTitleField(collectionForColumns),
+    [collectionForColumns]
+  );
+  const titleTranslated = useMemo(() => {
+    const field = titleField
+      ? findTopLevelField(collectionForColumns.fields, titleField)
+      : undefined;
+    // The field itself, as stored: the rule reads its `virtual` mark (at its root, or in its
+    // options) as well as `localized`, and a virtual title is stored in no language.
+    return field !== undefined && isFieldLocalized(field, collectionLocalized);
+  }, [collectionForColumns.fields, titleField, collectionLocalized]);
+  const offersTitleLanguage =
+    multilingual && locales.length > 1 && titleTranslated;
+  const chosenTitleCode = choiceInForce(
+    chosenTitleLanguage,
+    collectionSlug,
+    undefined,
+    defaultLocale
+  );
+  // A language the site no longer configures is not read in: the titles
+  // return to the default language.
+  const titleLanguage =
+    offersTitleLanguage && locales.some(l => l.code === chosenTitleCode)
+      ? chosenTitleCode
+      : defaultLocale;
   // A sort the link that opened this list carried (`?sort=-updatedAt`, from a dashboard card's
   // "More exist"), honoured only for a column the sort menu itself can order by. Anything else
   // is ignored rather than refused: a stale link still opens the list, newest first. Read once
@@ -356,12 +468,20 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
       ),
     [sortParam, collection, collectionSlug, asksTranslationStatus]
   );
-  const sort = choiceInForce(
+  const sortAsked = choiceInForce(
     chosenSort,
     collectionSlug,
     linkedSort,
     DEFAULT_SORT
   );
+  // While titles are shown in a language other than the default, the list is not ordered by its
+  // title: its read orders by the default language's titles, not the ones shown.
+  const sort =
+    titleLanguage !== defaultLocale &&
+    titleField !== undefined &&
+    sortAsked.replace(/^-/, "") === titleField
+      ? DEFAULT_SORT
+      : sortAsked;
 
   // The lifecycle the link that opened this list carried (`?status=draft`), so a card's "More
   // exist" lands on the drafts or published entries it showed rather than on every entry. Only
@@ -396,7 +516,6 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
       createdTo,
       updatedFrom,
       updatedTo,
-      translated: translationFilter,
       readsTranslationState: asksTranslationStatus,
       pluginWheres: pluginFilterWheres(
         pluginFilters,
@@ -412,7 +531,6 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
     createdTo,
     updatedFrom,
     updatedTo,
-    translationFilter,
     asksTranslationStatus,
   ]);
 
@@ -428,7 +546,11 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
     error: entriesError,
   } = useEntries({
     collectionSlug,
-    enabled: !tableGone && !awaitsPluginFilters && !lostPluginFilters,
+    enabled:
+      !tableGone &&
+      !awaitsPluginFilters &&
+      !lostPluginFilters &&
+      !lostLanguageFilter,
     params: {
       page,
       limit,
@@ -440,6 +562,9 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
       status: "all",
       where: whereFilter,
       translationStatus: wantsTranslationStatus || undefined,
+      // Each row's review state, for the Review column and the bulk moves, where a workflow
+      // holds the collection.
+      reviewState: collection?.workflow ? true : undefined,
       // Counting every row of a very large collection is slow, and the list
       // only needs to say "1000+" past that.
       cappedCount: true,
@@ -475,16 +600,6 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
   });
 
   // ---------------------------------------------------------------------------
-  // Derived Data
-  // ---------------------------------------------------------------------------
-
-  const collectionForColumns = useMemo(
-    () =>
-      toCollectionForColumns(collection, collectionSlug, asksTranslationStatus),
-    [collection, collectionSlug, asksTranslationStatus]
-  );
-
-  // ---------------------------------------------------------------------------
   // Column Visibility
   // ---------------------------------------------------------------------------
 
@@ -505,11 +620,26 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
    * the underlying hook directly, which left the entry list with its own
    * spelling of a question the shared one already answers.
    */
-  const columnsControl = useListColumns<Record<string, unknown>>({
+  //
+  // The API button is offered there too, off until the reader turns it on:
+  // the address of a collection's API is a developer's, not an author's, and
+  // a reader who wants it keeps it, remembered with their columns.
+  const listColumns = useListColumns<Record<string, unknown>>({
     storageKey: collectionSlug,
-    columns: availableColumns.map(name => ({ name, header: name })),
+    columns: [...availableColumns, API_BUTTON_OPTION].map(name => ({
+      name,
+      header: name,
+    })),
     defaultVisible: defaultVisibleColumns,
   });
+  const columnsControl = useMemo(
+    () => ({
+      ...listColumns,
+      options: [{ name: API_BUTTON_OPTION, label: "API button" }],
+    }),
+    [listColumns]
+  );
+  const showsApiButton = listColumns.isColumnVisible(API_BUTTON_OPTION);
 
   // ---------------------------------------------------------------------------
   // Query Presets
@@ -519,9 +649,60 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
     () => getCollectionLabels(collection, collectionSlug),
     [collection, collectionSlug]
   );
+  // Where the list sits, by the one trail model: Content and its group, or
+  // the plugin whose own menu entry holds the collection.
+  const listTrail = useContentTrail({
+    kind: "list",
+    collection: collectionSlug,
+    plural: labels.plural,
+  });
 
-  const entries = entriesResponse?.items ?? [];
+  const entries = useMemo(
+    () => entriesResponse?.items ?? [],
+    [entriesResponse?.items]
+  );
   const pagination = toTablePaginationState(entriesResponse, limit);
+
+  // The titles in the chosen language, for the rows on screen.
+  const entryIds = useMemo(
+    () => entries.map(entry => String(entry.id)),
+    [entries]
+  );
+  const titlesInLanguage = useTitlesInLanguage({
+    collectionSlug,
+    locale: titleLanguage,
+    titleField,
+    ids: entryIds,
+    enabled: offersTitleLanguage && titleLanguage !== defaultLocale,
+  });
+  const handleTitleLanguageChange = useCallback(
+    (code: string) => setChosenTitleLanguage({ collectionSlug, value: code }),
+    [collectionSlug]
+  );
+  const titleLanguageChoice = useMemo(
+    (): TitleLanguageChoice | undefined =>
+      offersTitleLanguage
+        ? {
+            languages: locales,
+            defaultLocale,
+            value: titleLanguage,
+            onChange: handleTitleLanguageChange,
+            titles: titlesInLanguage.titles,
+            failed: titlesInLanguage.failed,
+            defaultMayFallBack,
+          }
+        : undefined,
+    [
+      offersTitleLanguage,
+      locales,
+      defaultLocale,
+      titleLanguage,
+      handleTitleLanguageChange,
+      titlesInLanguage.titles,
+      titlesInLanguage.failed,
+      defaultMayFallBack,
+    ]
+  );
 
   // What a plugin's block, column or bulk action on this list is told: who is
   // looking, at which collection. Held while the viewer is not known yet, so
@@ -543,6 +724,14 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
         ? []
         : declaredColumns(deliveredColumns, collectionForColumns, placeContext),
     [deliveredColumns, collectionForColumns, placeContext]
+  );
+  // The declared cells drawn beside each row's title, in the title column.
+  const titleMarks = useMemo(
+    () =>
+      placeContext === null
+        ? undefined
+        : declaredTitleMarks(deliveredColumns, placeContext),
+    [deliveredColumns, placeContext]
   );
   // Plugins' declared bulk actions, run on the selected rows, and the
   // component one of them opened, drawn in the same dialog a row action's is.
@@ -680,16 +869,6 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
     [chosenPluginFilterOptions, pluginFilters]
   );
 
-  const handleTranslationFilterChange = useCallback(
-    (value: TranslationListFilter | null) => {
-      setTranslationFilter(value);
-      // Reset to the first page: the filtered result set shrinks, so a later
-      // page could otherwise fall beyond it and show an empty table.
-      setPage(1);
-    },
-    []
-  );
-
   const handleCreatedFromChange = useCallback((value: string) => {
     setCreatedFrom(value);
     setPage(1);
@@ -791,7 +970,13 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
   // The list's outline while the collection loads: the same outline the frame
   // drew for this address, so nothing changes until the list itself arrives.
   if (collectionLoading) {
-    return <ListOutline framed={false} list={collectionSlug} />;
+    return (
+      <ListOutline
+        framed={false}
+        list={collectionSlug}
+        actions={ENTRY_LIST_HEAD_ACTIONS}
+      />
+    );
   }
 
   // ---------------------------------------------------------------------------
@@ -833,8 +1018,8 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
       <div className="mb-6 empty:hidden">
         <Breadcrumbs
           items={[
-            { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
-            { label: labels.plural },
+            ...listTrail.steps.map(step => ({ ...step })),
+            { label: listTrail.current },
           ]}
         />
       </div>
@@ -876,26 +1061,37 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
                 }
                 actions={
                   <div className="flex items-center gap-2 w-full sm:w-auto">
-                    <Button
-                      variant="outline"
-                      onClick={handleApiPlaygroundClick}
-                      className="flex-1 sm:flex-initial hover-unified"
-                    >
-                      <Code className="h-4 w-4" />
-                      API
-                    </Button>
-                    {/* Machine-created collections (disableCreate) never offer "New" —
-                        a hand-typed entry there would be fiction, not data — and nor
-                        does a collection the caller may not create in. */}
-                    {createAllowed && (
+                    {showsApiButton && (
                       <Button
-                        onClick={handleCreateClick}
+                        variant="outline"
+                        onClick={handleApiPlaygroundClick}
                         className="flex-1 sm:flex-initial hover-unified"
                       >
-                        <Plus className="h-4 w-4" />
-                        New {labels.singular}
+                        <Code className="h-4 w-4" />
+                        API
                       </Button>
                     )}
+                    {/* The actions beside the title, where a plugin's block may
+                        stand beside the New button or take its place. */}
+                    <TargetSlot
+                      place="collection.list.actions"
+                      context={placeContext}
+                      builtIns={{
+                        // Machine-created collections (disableCreate) never
+                        // offer "New" (a hand-typed entry there would be
+                        // fiction, not data), and nor does a collection the
+                        // caller may not create in.
+                        create: createAllowed ? (
+                          <Button
+                            onClick={handleCreateClick}
+                            className="flex-1 sm:flex-initial hover-unified"
+                          >
+                            <Plus className="h-4 w-4" />
+                            New {labelInSentence(labels.singular)}
+                          </Button>
+                        ) : null,
+                      }}
+                    />
                   </div>
                 }
               />
@@ -920,6 +1116,14 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
                     <AlertDescription>
                       This link chooses a plugin&apos;s filter, and the filters
                       couldn&apos;t be loaded, so the list isn&apos;t shown.
+                      Reload the page to try again.
+                    </AlertDescription>
+                  </Alert>
+                ) : lostLanguageFilter ? (
+                  <Alert variant="destructive">
+                    <AlertDescription>
+                      This link chooses a language filter, and your access to it
+                      couldn&apos;t be checked, so the list isn&apos;t shown.
                       Reload the page to try again.
                     </AlertDescription>
                   </Alert>
@@ -954,6 +1158,7 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
                     declaredRowActions={declaredActions.rowActions}
                     declaredBulkActions={declaredBulk.bulkActions}
                     declaredColumns={declaredTableColumns}
+                    {...(titleMarks === undefined ? {} : { titleMarks })}
                     collection={collectionForColumns}
                     entries={entries}
                     pagination={pagination}
@@ -974,8 +1179,7 @@ export function EntryList({ collectionSlug }: EntryListProps): JSX.Element {
                     onSelectionChange={handleSelectionChange}
                     status={status}
                     onStatusChange={handleStatusChange}
-                    translationFilter={translationFilter}
-                    onTranslationFilterChange={handleTranslationFilterChange}
+                    titleLanguage={titleLanguageChoice}
                     pluginFilters={pluginFilters}
                     chosenPluginFilters={chosenPluginFilterOptions}
                     onPluginFilterChange={handlePluginFilterChange}

@@ -1,7 +1,8 @@
 /**
- * A Rich text is edited on the canvas with the floating bar, and in a full
- * editor when wanted: in a real browser, because the selection the bar is
- * drawn over, the keys Lexical answers and the field's height all need one.
+ * A Rich text is edited on the canvas with the text buttons its own toolbar
+ * holds while it is edited, and in a full editor when wanted: in a real
+ * browser, because the selection the buttons act on, the keys Lexical answers
+ * and the field's height all need one.
  *
  * Driven through the playground's homepage Single, whose `layout` field is a
  * page builder document, and read back through its API, so what is asserted
@@ -29,11 +30,14 @@ const PANEL_LINE =
   "Edit on the canvas. Select text for bold, links, headings and lists.";
 const OPEN_FULL_EDITOR = "Open the full editor";
 
-/** The bar's buttons for a Rich text, by their accessible names. */
+/** The text buttons for a Rich text, by their accessible names. */
 const RICH_TEXT_BUTTONS = [
   "Bold",
   "Italic",
   "Link",
+  "Text color",
+  "Highlight",
+  "Clear formatting",
   "Heading 2",
   "Heading 3",
   "Bullets",
@@ -164,7 +168,7 @@ async function storedPassage(page: Page): Promise<string> {
 test.describe.configure({ mode: "serial", lock: [LOCK.homepage] });
 
 test.describe("a Rich text edited on the canvas", () => {
-  test("offers B, I, Link, H2, H3, bullets, numbers, quote and Turn into over selected words", async ({
+  test("offers B, I, Link, Text color, Highlight, Clear formatting, H2, H3, bullets, numbers, quote and Turn into in its toolbar, then the block's actions", async ({
     page,
   }) => {
     test.slow();
@@ -174,7 +178,12 @@ test.describe("a Rich text edited on the canvas", () => {
     await selectFirst(page, 5);
     const bar = page.getByRole("toolbar", { name: "Text formatting" });
     await expect(bar).toBeVisible();
-    expect(await buttonNames(bar)).toEqual([...RICH_TEXT_BUTTONS, "Turn into"]);
+    // The block's toolbar holds the text buttons, its ⋯ of block actions last.
+    expect(await buttonNames(bar)).toEqual([
+      ...RICH_TEXT_BUTTONS,
+      "Turn into",
+      "Block actions",
+    ]);
   });
 
   test("shows each action on the canvas as it goes, and stores it", async ({
@@ -251,7 +260,8 @@ test.describe("a Rich text edited on the canvas", () => {
     await page.keyboard.press("Alt+F10");
     const bar = page.getByRole("toolbar", { name: "Text formatting" });
     await expect(bar.getByRole("button", { name: "Bold" })).toBeFocused();
-    for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowRight");
+    // Past Italic, Link, Text color, Highlight and Clear formatting.
+    for (let i = 0; i < 6; i++) await page.keyboard.press("ArrowRight");
     const h2 = bar.getByRole("button", { name: "Heading 2" });
     await expect(h2).toBeFocused();
     // A visible focus ring on the bar's ink.

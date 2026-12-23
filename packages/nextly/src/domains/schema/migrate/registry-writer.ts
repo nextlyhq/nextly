@@ -20,6 +20,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { NextlyError } from "../../../errors/nextly-error";
 import { isReservedResourceSlug } from "../../../schemas/_zod/rbac";
 import type { UiSchemaEntity } from "../../../schemas/_zod/ui-schema";
+import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import { adapterForReads } from "../../../shared/lib/read-transaction-scope";
 import type { Logger } from "../../../shared/types";
 import {
@@ -33,19 +34,24 @@ import {
 } from "../../collections/services/collection-sync-service";
 import { dashboardPinsPresent } from "../../dashboard/dashboard-pins";
 import { clearRegistryRowCache } from "../../dynamic-collections/services/collection-row-cache";
+import { MIGRATION_TARGET } from "../../field-groups/migration/target";
 import {
   FieldGroupRegistryService,
   toCodeFirstComponentConfig,
   type CodeFirstComponentConfig,
   type CodeFirstComponentSource,
 } from "../../field-groups/services/field-group-registry-service";
+import type { FieldGroupRegistryName } from "../../field-groups/storage/resolve-storage-names";
 import {
   SingleRegistryService,
   toCodeFirstSingleConfig,
   type CodeFirstSingleConfig,
   type CodeFirstSingleSource,
 } from "../../singles/services/single-registry-service";
-import { mediaUsageTablePresent } from "../../versions/entity-teardown";
+import {
+  mediaUsageTablePresent,
+  recentItemsPresent,
+} from "../../versions/entity-teardown";
 import type {
   RecordedEntitySettings,
   SettingsEntityKind,
@@ -62,6 +68,10 @@ import {
   singleRowValues,
 } from "../ui-schema/metadata-sql";
 
+import type {
+  PluginEntitySources,
+  PluginSource,
+} from "./plugin/plugin-collection-sources";
 import {
   anySlugs,
   clearedSettings,
@@ -72,17 +82,18 @@ import {
 } from "./registry-history";
 import { removeRegistryRow } from "./registry-row-removal";
 import type { RegistrySource } from "./registry-source";
+import { reachStopPoint } from "./stop-points";
 import { topLevelFieldNames } from "./top-level-field-names";
 
 export interface RegistryWriteDeps {
   adapter: DrizzleAdapter;
   logger: Logger;
   /**
-   * The origin of each collection a plugin contributes, `plugin:<name>` by
-   * slug, as the start gives it: a row the writer creates for one of them
-   * is that plugin's, not the app's.
+   * The origin of each collection, Single and field group a plugin
+   * contributes, `plugin:<name>` by slug, as the start gives it: a row the
+   * writer creates for one of them is that plugin's, not the app's.
    */
-  collectionSources?: ReadonlyMap<string, `plugin:${string}`>;
+  entitySources?: PluginEntitySources;
   /**
    * Which rows the registry already holds are brought to the source, by kind
    * and slug; every one when absent. A row the registry lacks is written
@@ -321,6 +332,9 @@ async function removeRows(
         mediaUsagePresent: await inRegistryStep(deps.adapter, () =>
           mediaUsageTablePresent(deps.adapter, undefined, view)
         ),
+        recentItemsPresent: await inRegistryStep(deps.adapter, () =>
+          recentItemsPresent(deps.adapter, undefined, view)
+        ),
       };
       for (const { kind, slug } of doomed) {
         await assertSchemaLockHeld();
@@ -335,12 +349,45 @@ async function removeRows(
         // step has no savepoint to undo them, so a removal that fails fails
         // the registry write it is part of, which then leaves them all.
         await removeRegistryRow({ tx, view, tables }, kind, slug);
+        await reachStopPoint(`${kind} ${slug}: removed registryRow`);
         result.removed.push(`${kind} ${slug}`);
       }
       return result.removed.length;
     },
     { wrote: removed => removed > 0 }
   );
+}
+
+/**
+ * The field-group registry the database holds, read on the transaction the registry write holds
+ * (`adapterForReads`), each probe a step of its own, as `tableStands` asks: a catalog listing
+ * would run on another connection, blind to the transaction. The legacy registry where it is
+ * there, as the catalog's own choice prefers it, else the migrated one, else legacy.
+ */
+async function fieldGroupRegistryOf(
+  adapter: DrizzleAdapter
+): Promise<FieldGroupRegistryName> {
+  const view = adapterForReads(adapter);
+  const exists = (table: string) =>
+    inRegistryStep(adapter, () => view.tableExists(table));
+  if (await exists(STORAGE_FORMAT.registryTable)) {
+    return STORAGE_FORMAT.registryTable;
+  }
+  if (await exists(MIGRATION_TARGET.registryTable)) {
+    return MIGRATION_TARGET.registryTable;
+  }
+  return STORAGE_FORMAT.registryTable;
+}
+
+/** The table a stored registry row names, where it names one. */
+function storedTableOf(row: unknown): string | undefined {
+  const tableName =
+    row !== null && typeof row === "object"
+      ? (row as { tableName?: unknown }).tableName
+      : undefined;
+  return typeof tableName === "string" && tableName !== ""
+    ? tableName
+    : undefined;
 }
 
 /**
@@ -353,11 +400,8 @@ async function tableStands(
   view: DrizzleAdapter,
   row: unknown
 ): Promise<boolean> {
-  const tableName =
-    row !== null && typeof row === "object"
-      ? (row as { tableName?: unknown }).tableName
-      : undefined;
-  if (typeof tableName !== "string" || tableName === "") return true;
+  const tableName = storedTableOf(row);
+  if (tableName === undefined) return true;
   try {
     return await inRegistryStep(adapter, () => view.tableExists(tableName));
   } catch {
@@ -381,6 +425,9 @@ async function recordedRows(
   const collections = new CollectionRegistryService(deps.adapter, deps.logger);
   const singles = new SingleRegistryService(deps.adapter, deps.logger);
   const fieldGroups = new FieldGroupRegistryService(deps.adapter, deps.logger);
+  // The field-group registry under the name the database holds it, which a Builder group's new
+  // row is written into and named by (`fieldGroupRegistryOf`).
+  const fieldGroupRegistry = await fieldGroupRegistryOf(deps.adapter);
   // A slug the system keeps for its own resources is never a registry row,
   // whatever a snapshot says.
   const kept = ([slug]: [string, RecordedEntitySettings]) =>
@@ -461,12 +508,22 @@ async function recordedRows(
         kind: "collection" as const,
         slug,
         ...names(recorded, storedCollections, slug),
-        write: () =>
-          collections.writeRecordedCollection(
-            recordedCollection(slug, recorded),
-            collectionOriginOf(recorded, deps.collectionSources?.get(slug)),
+        write: () => {
+          const origin = originOf(
+            recorded,
+            deps.entitySources?.collections.get(slug)
+          );
+          return collections.writeRecordedCollection(
+            recordedCollection(slug, recorded, origin.source),
+            {
+              ...origin,
+              ...(deps.entitySources?.legacyCollections.has(slug) === true
+                ? { yieldsToBuilder: true }
+                : {}),
+            },
             options("collection", recorded, storedCollections, slug)
-          ),
+          );
+        },
       })),
     ...Object.entries(entities.singles)
       .filter(kept)
@@ -475,12 +532,17 @@ async function recordedRows(
         kind: "single" as const,
         slug,
         ...names(recorded, storedSingles, slug),
-        write: () =>
-          singles.writeRecordedSingle(
-            recordedSingle(slug, recorded),
-            originOf(recorded),
+        write: () => {
+          const origin = originOf(
+            recorded,
+            deps.entitySources?.singles.get(slug)
+          );
+          return singles.writeRecordedSingle(
+            recordedSingle(slug, recorded, origin.source),
+            origin,
             options("single", recorded, storedSingles, slug)
-          ),
+          );
+        },
       })),
     ...Object.entries(entities.fieldGroups)
       .filter(kept)
@@ -492,15 +554,23 @@ async function recordedRows(
         write: () => {
           // Projected inside the row's own write, so a record that cannot be
           // read costs that row alone.
-          const { config, tableName } = recordedFieldGroup(slug, recorded);
-          return fieldGroups.writeRecordedComponent(
-            config,
-            originOf(recorded),
+          const origin = originOf(
+            recorded,
+            deps.entitySources?.fieldGroups.get(slug)
+          );
+          const { config, tableName } = recordedFieldGroup(
+            slug,
+            recorded,
+            origin.source,
             {
-              ...options("fieldGroup", recorded, storedFieldGroups, slug),
-              ...(tableName === undefined ? {} : { tableName }),
+              registry: fieldGroupRegistry,
+              stored: storedTableOf(storedFieldGroups?.get(slug)),
             }
           );
+          return fieldGroups.writeRecordedComponent(config, origin, {
+            ...options("fieldGroup", recorded, storedFieldGroups, slug),
+            ...(tableName === undefined ? {} : { tableName }),
+          });
         },
       })),
   ];
@@ -556,56 +626,52 @@ function recordedOptions<TRecord>(
  * would say it: a code-first entity a plugin contributes is that plugin's
  * (`plugin`), any other code-first one the app's, a Builder one the
  * Builder's. Used only for a row the writer creates.
+ *
+ * A plugin no longer in the configuration supplies no `plugin`, so the
+ * plugin the migration recorded for the entity (`recorded.plugin`) names it
+ * instead: a history applied after the plugin left still creates the row as
+ * the plugin's, never as the app's own, which `db:sync --remove-orphaned`
+ * would take for an entity the app removed.
  */
-function originOf(recorded: RecordedEntitySettings): {
-  source: "code" | "ui";
-  locked: boolean;
-} {
-  return recorded.source === "code"
-    ? { source: "code", locked: true }
-    : { source: "ui", locked: false };
-}
-
-/** `originOf` for a collection, which a plugin can contribute (`plugin`). */
-function collectionOriginOf(
+function originOf(
   recorded: RecordedEntitySettings,
-  plugin: `plugin:${string}` | undefined
-): { source: "code" | "ui" | `plugin:${string}`; locked: boolean } {
-  const origin = originOf(recorded);
-  return origin.source === "code" && plugin !== undefined
-    ? { ...origin, source: plugin }
-    : origin;
+  plugin: PluginSource | undefined
+): { source: "code" | "ui" | PluginSource; locked: boolean } {
+  if (recorded.source !== "code") return { source: "ui", locked: false };
+  const carried: PluginSource | undefined =
+    recorded.plugin === undefined || recorded.plugin.length === 0
+      ? undefined
+      : `plugin:${recorded.plugin}`;
+  return { source: plugin ?? carried ?? "code", locked: true };
 }
 
 /** A recorded Single, as the code-first sync's payload (`recordedCollection`). */
 function recordedSingle(
   slug: string,
-  recorded: RecordedEntitySettings
+  recorded: RecordedEntitySettings,
+  /** The origin the row it creates takes (`originOf`). */
+  source: CodeFirstSingleConfig["source"]
 ): CodeFirstSingleConfig {
   const declared = { ...declaration(recorded), slug };
   if (recorded.source === "code") {
     // `defineSingle` gives every Single an admin object, empty where the
     // config declares no option, and a snapshot drops an object holding only
     // unset options. Restored, so the row stores what a start stores.
-    return toCodeFirstSingleConfig({
-      admin: {},
-      ...declared,
-    } as CodeFirstSingleSource);
+    return toCodeFirstSingleConfig(
+      {
+        admin: {},
+        ...declared,
+      } as CodeFirstSingleSource,
+      source
+    );
   }
   const row = singleRowValues(declared as UiSchemaEntity);
   return {
     slug,
+    source,
     label: row.label,
     fields: row.fields,
-    ...(row.description === undefined || row.description === null
-      ? {}
-      : { description: row.description }),
-    tableName: row.tableName,
-    status: row.status,
-    versions: row.versions,
-    revalidate: row.revalidate,
-    webhooks: row.webhooks,
-    localized: row.localized,
+    ...rowSettings(row),
     ...(row.admin === undefined ? {} : { admin: row.admin }),
   };
 }
@@ -617,18 +683,34 @@ function recordedSingle(
  */
 function recordedFieldGroup(
   slug: string,
-  recorded: RecordedEntitySettings
+  recorded: RecordedEntitySettings,
+  /** The origin the row it creates takes (`originOf`). */
+  source: CodeFirstComponentConfig["source"],
+  /**
+   * Where a Builder group's row is: the field-group registry under the name the database holds
+   * it, and the table its stored row already names. A row the database holds keeps its table; a
+   * new one takes its slug's name under the registry's naming (`componentRowValues`).
+   */
+  at: { registry: FieldGroupRegistryName; stored: string | undefined }
 ): { config: CodeFirstComponentConfig; tableName?: string } {
   const declared = { ...declaration(recorded), slug };
   if (recorded.source === "code") {
     return {
-      config: toCodeFirstComponentConfig(declared as CodeFirstComponentSource),
+      config: toCodeFirstComponentConfig(
+        declared as CodeFirstComponentSource,
+        source
+      ),
     };
   }
-  const row = componentRowValues(declared as UiSchemaEntity);
+  const row = componentRowValues(
+    declared as UiSchemaEntity,
+    at.registry,
+    at.stored
+  );
   return {
     config: {
       slug,
+      source,
       label: row.label,
       fields: row.fields,
       ...(row.description === undefined || row.description === null
@@ -650,14 +732,17 @@ function recordedFieldGroup(
  */
 function recordedCollection(
   slug: string,
-  recorded: RecordedEntitySettings
+  recorded: RecordedEntitySettings,
+  /** The origin the row it creates takes (`originOf`). */
+  source: NonNullable<CodeFirstCollectionConfig["source"]>
 ): CodeFirstCollectionConfig {
   const declared = { ...declaration(recorded), slug };
   if (recorded.source === "code") {
     return toCodeFirstCollectionConfig(
       declared as CodeFirstCollectionSource<
         CodeFirstCollectionConfig["fields"][number]
-      >
+      >,
+      source
     );
   }
   const row = collectionRowValues(declared as UiSchemaEntity);
@@ -665,6 +750,21 @@ function recordedCollection(
     slug,
     labels: row.labels,
     fields: row.fields,
+    ...rowSettings(row),
+    ...(row.admin === undefined ? {} : { admin: row.admin }),
+  };
+}
+
+/**
+ * The settings a Builder Single's and collection's registry row hold alike, as the sync's payload;
+ * each kind's admin options are its own.
+ */
+function rowSettings(
+  row:
+    | ReturnType<typeof singleRowValues>
+    | ReturnType<typeof collectionRowValues>
+) {
+  return {
     ...(row.description === undefined || row.description === null
       ? {}
       : { description: row.description }),
@@ -674,7 +774,6 @@ function recordedCollection(
     revalidate: row.revalidate,
     webhooks: row.webhooks,
     localized: row.localized,
-    ...(row.admin === undefined ? {} : { admin: row.admin }),
   };
 }
 

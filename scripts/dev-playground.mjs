@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 
 import { runAllChecks } from "./dev-doctor.mjs";
 import { pnpmInvocation, treeKillCommand } from "./pnpm-invocation.mjs";
+import { markTestProject } from "./usage-data-test-project.mjs";
 
 // Minimal .env parser. Just enough for `KEY=value` and `KEY="quoted"`
 // shapes; comments and empty lines are skipped. Stays dependency-free
@@ -140,6 +141,10 @@ async function applyDialectOverride() {
 }
 
 async function main() {
+  // Before anything starts: every child (the build, the seed, `next dev`)
+  // inherits the test-project mark, so working on Nextly never counts as a
+  // real install.
+  markTestProject();
   const port = Number(process.env.PORT) || 3000;
   const envPath = path.join(PLAYGROUND_DIR, ".env");
 

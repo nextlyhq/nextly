@@ -93,6 +93,60 @@ describe("a colour's group and a fluid size's sizes", () => {
   });
 });
 
+describe("what a spacing value is for", () => {
+  const card: SiteToken = {
+    name: "space.card",
+    kind: "dimension",
+    purpose: "gap",
+    values: { light: "24px" },
+  };
+  /** The value's own Nextly data, in a file of it alone. */
+  const ownData = (file: DtcgNode): DtcgNode =>
+    (((file.space as DtcgNode).card as DtcgNode).$extensions as DtcgNode)[
+      NEXTLY_EXTENSION
+    ] as DtcgNode;
+
+  it("travels in the value's own Nextly data and reads back onto it", () => {
+    const file = written({ tokens: [card] });
+    expect(ownData(file)).toMatchObject({ purpose: "gap" });
+    const read = dtcgToTokens(file);
+    expect(read.issues).toEqual([]);
+    // The whole token, so nothing is kept a second time as unread data.
+    expect(read.tokens).toEqual([card]);
+  });
+
+  it.each(["padding", "margin", "gap", "any", "width"] as const)(
+    "reads back as %s, with nothing said about it",
+    purpose => {
+      const read = dtcgToTokens(written({ tokens: [{ ...card, purpose }] }));
+      expect(read.issues).toEqual([]);
+      expect(read.tokens[0]?.purpose).toBe(purpose);
+    }
+  );
+
+  it("is not written for a value that doesn't say", () => {
+    const { purpose: _said, ...unset } = card;
+    const read = dtcgToTokens(written({ tokens: [unset] }));
+    expect(read.tokens).toEqual([unset]);
+    expect(read.tokens[0]).not.toHaveProperty("purpose");
+  });
+
+  it.each(["later", "toString", 7, null])(
+    "is ignored when it is %j, saying so, and the value still arrives",
+    bad => {
+      const file = written({ tokens: [card] });
+      ownData(file).purpose = bad;
+      const read = dtcgToTokens(file);
+      expect(read.tokens).toHaveLength(1);
+      expect(read.tokens[0]?.values).toEqual(card.values);
+      expect(read.tokens[0]).not.toHaveProperty("purpose");
+      expect(read.issues.map(entry => entry.message).join(" ")).toContain(
+        '"space.card" says it is for something other than padding, margin, gap, any or width'
+      );
+    }
+  );
+});
+
 describe("the site's own design data at the file's root", () => {
   it("writes site text, the colour order, the fluid range and the built-in colours setting", () => {
     expect(rootData(written()).site).toEqual({

@@ -144,6 +144,13 @@ export const SecurityLimitsConfigSchema = z.object({
   multipart: z.union([z.string(), z.number().int().positive()]).optional(),
   /** Per-file size cap inside multipart uploads. @default "10mb" */
   fileSize: z.union([z.string(), z.number().int().positive()]).optional(),
+  /**
+   * The largest request body the host lets through, for the admin to state
+   * and check before an upload. Vercel's 4.5 MB is used without it where
+   * Vercel's own `VERCEL=1` is set; set it for a plan or a proxy with another
+   * limit.
+   */
+  requestBody: z.union([z.string(), z.number().int().positive()]).optional(),
   /** Max files per multipart request. @default 10 */
   fileCount: z.number().int().positive().optional(),
   /** Max non-file form fields per request. @default 50 */
@@ -233,6 +240,12 @@ export const SecurityConfigSchema = z.object({
    * @default false
    */
   trustProxy: z.boolean().optional(),
+  /**
+   * @experimental Every request reaches the site through Cloudflare, so its
+   * location headers are Cloudflare's own and the command line's sign-in
+   * pages read the approximate place from them.
+   */
+  behindCloudflare: z.boolean().optional(),
   /** Where a plugin's breached-password check asks; see the schema above. */
   breachedPasswords: BreachedPasswordsConfigSchema.optional(),
 });

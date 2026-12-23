@@ -34,12 +34,16 @@
  *
  * @module pages-write-route
  */
+import { charactersOf, firstCharacters } from "@nextlyhq/blocks-engine";
 import {
   NextlyError,
   respondMutation,
+  slugLettersOf,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
+import { slugWithin } from "@nextlyhq/plugin-sdk/routing";
 import { slugAsStored } from "nextly";
+import { textLength } from "nextly/config";
 import { readPublicSiteSettings, requireNextly } from "nextly/runtime";
 import { z } from "nextly/zod";
 
@@ -74,8 +78,11 @@ import {
   PAGE_ROUTE_PATH,
   PAGE_SLUG_MAX,
   PAGE_TITLE_MAX,
+  PAGE_TITLE_READ_MAX,
+  PAGE_TITLE_STORED_MAX,
   PAGES_ROUTE_PATH,
   pageSlugOfTitle,
+  pageTitleProblem,
   pageSlugOfTyped,
   type CreatedPageItem,
   type CreatePageRequest,
@@ -110,8 +117,19 @@ const NAME_MAX = 200;
 /** A collection slug or an id, trimmed and bounded. */
 const name = z.string().trim().min(1).max(NAME_MAX);
 
-/** A title as a page may be given it: trimmed, not empty, bounded. */
-const title = z.string().trim().min(1).max(PAGE_TITLE_MAX);
+/**
+ * A title as a page may be given it: trimmed, then judged by the one title
+ * rule, so a blank one and one over 200 characters as people see them are
+ * refused on `title` with the words every title field shows.
+ */
+const title = z
+  .string()
+  .trim()
+  .superRefine((value, ctx) => {
+    const problem = pageTitleProblem(value);
+    if (problem !== undefined)
+      ctx.addIssue({ code: "custom", message: problem });
+  });
 
 /** The most other fields one create may fill. */
 const FIELDS_MAX = 50;
@@ -190,13 +208,24 @@ export interface PagesWrites {
    */
   storedSlug(collection: string, slug: string): string;
   /**
-   * The document the starter page `id` gives a new page of `source`, or
+   * Which letters `collection`'s new addresses keep (`db.slugLetters`), so
+   * an address made from a title is made as core makes it; every script's
+   * where this is absent.
+   */
+  slugLetters?(collection: string): "any" | "latin";
+  /**
+   * The document the starter page `id` gives a new page of `source`; the
+   * sentence refusing it, where the site can't hold that starter now; or
    * `undefined` where none is offered under that id.
    */
   starter(
     source: PageCollection,
     id: string
-  ): Promise<{ readonly document: unknown } | undefined>;
+  ): Promise<
+    | { readonly document: unknown }
+    | { readonly unavailable: string }
+    | undefined
+  >;
 }
 
 /**
@@ -320,12 +349,17 @@ const SUFFIX_ROOM = 4;
  * the whole address, its freeing suffix included, fits the column; at the
  * top level otherwise.
  */
-function nestedSlugBase(text: string, parent: string | undefined): string {
-  const own = pageSlugOfTitle(text);
+function nestedSlugBase(
+  text: string,
+  parent: string | undefined,
+  letters: "any" | "latin"
+): string {
+  const own = pageSlugOfTitle(text, letters);
   if (parent === undefined || parent === "") return own;
   const room = PAGE_SLUG_MAX - parent.length - 1 - SUFFIX_ROOM;
   if (room < 1) return own;
-  const cut = own.slice(0, room).replace(/-+$/, "");
+  // Cut at a whole character, never apart from its marks.
+  const cut = slugWithin(own, { length: room });
   return cut === "" ? own : `${parent}/${cut}`;
 }
 
@@ -384,7 +418,7 @@ async function duplicateIsAddress(
 export async function writeWithSlug(
   source: SlugTarget,
   text: string,
-  writes: Pick<PagesWrites, "find">,
+  writes: Pick<PagesWrites, "find" | "slugLetters">,
   write: (slug: Record<string, unknown>) => Promise<unknown>,
   /**
    * The address the page sits beneath (`docs` for `docs/install`), so a
@@ -394,7 +428,11 @@ export async function writeWithSlug(
 ): Promise<unknown> {
   const field = source.slugField;
   if (field === undefined) return write({});
-  const base = nestedSlugBase(text, parent);
+  const base = nestedSlugBase(
+    text,
+    parent,
+    writes.slugLetters?.(source.slug) ?? "any"
+  );
   if (!field.unique) return write({ [field.name]: base });
   const free = await freeSlugs(source, field.name, base, writes);
   for (const slug of free.slice(0, WRITE_ATTEMPTS)) {
@@ -539,13 +577,18 @@ async function startingDocument(
 ): Promise<unknown> {
   if (starter === undefined) return emptyBlockDocument(source.kinds);
   const offered = await writes.starter(source, starter);
-  if (offered === undefined) {
+  if (offered === undefined || "unavailable" in offered) {
     throw NextlyError.validation({
       errors: [
         {
           path: "starter",
           code: "INVALID",
-          message: "That starter page isn't offered here any more.",
+          // Why this site can't hold it, in the words the picker showed, or,
+          // for an id no starter has, that it isn't offered.
+          message:
+            offered === undefined
+              ? "That starter page isn't offered here any more."
+              : offered.unavailable,
         },
       ],
     });
@@ -620,7 +663,9 @@ export interface NewPageRequest {
 
 const newPageQuerySchema = z.object({
   [NEW_PAGE_PARAMS.collection]: name,
-  [NEW_PAGE_PARAMS.title]: optionalText(PAGE_TITLE_MAX),
+  // Bounded only as a title is read: the read makes an address from any
+  // title, and the create judges it.
+  [NEW_PAGE_PARAMS.title]: optionalText(PAGE_TITLE_READ_MAX),
   [NEW_PAGE_PARAMS.slug]: optionalText(PAGE_SLUG_MAX),
 });
 
@@ -715,7 +760,10 @@ async function newPageAddress(
     };
   }
   if (request.title === undefined) return { ...around, slug: "" };
-  const wanted = pageSlugOfTitle(request.title);
+  const wanted = pageSlugOfTitle(
+    request.title,
+    reads.slugLetters?.(source.slug) ?? "any"
+  );
   const slug = field.unique
     ? ((await freeSlugs(source, field.name, wanted, reads))[0] ?? wanted)
     : wanted;
@@ -769,6 +817,22 @@ async function siteAddress(): Promise<string | null> {
 }
 
 /**
+ * A copy's title, "Copy of" its source's, shortened where it would pass the
+ * limit (200 characters as people see them) or what a title column holds
+ * (255 code points), always at a whole character, never inside one.
+ */
+function copyTitle(source: string): string {
+  const parts = charactersOf(
+    firstCharacters(`${COPY_PREFIX}${source}`, PAGE_TITLE_MAX)
+  );
+  let codePoints = textLength(parts.join(""));
+  while (codePoints > PAGE_TITLE_STORED_MAX && parts.length > 0) {
+    codePoints -= textLength(parts.pop() ?? "");
+  }
+  return parts.join("");
+}
+
+/**
  * Duplicate a page through core's own duplicate, titled "Copy of" its title,
  * with a slug of its own and as a draft.
  *
@@ -805,7 +869,7 @@ export async function duplicatePage(
       "Pages of this kind hold a value that must be unique, so they can't be copied here."
     );
   }
-  const copy = `${COPY_PREFIX}${original.title}`.slice(0, PAGE_TITLE_MAX);
+  const copy = copyTitle(original.title);
   const row = await writeWithSlug(
     source,
     copy,
@@ -911,12 +975,10 @@ function directPagesWrites(
       const read = slugAsStored(collection, slug);
       return "slug" in read ? read.slug : slug;
     },
-    // A copy of a starter the site offers this page now, with new ids;
-    // one it doesn't offer is refused by the create.
-    starter: async (source, id) => {
-      const document = await starters.copy(id, source.kinds);
-      return document === undefined ? undefined : { document };
-    },
+    slugLetters: collection => slugLettersOf(collection),
+    // A copy of a starter the site offers this page now, with new ids, or
+    // why the site can't hold it; either way the create says what it gets.
+    starter: async (source, id) => starters.copy(id, source.kinds),
   };
 }
 

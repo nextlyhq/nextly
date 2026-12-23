@@ -521,7 +521,10 @@ describe.each(getConfiguredTestDialects())(
 
     it("serves the original from a storage that cannot keep copies", async () => {
       const local = mediaStorage();
-      storeMediaIn(new Bucket("uploadthing"), "uploadthing");
+      // A custom storage that chooses every key itself, so it cannot write a
+      // copy at a key of core's choosing.
+      const ownKeys = new Bucket("own-keys");
+      storeMediaIn(ownKeys, ownKeys.pluginType);
       try {
         const item = await uploadPhoto();
         expect(

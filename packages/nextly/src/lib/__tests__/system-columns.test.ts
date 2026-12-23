@@ -5,7 +5,7 @@
 // column safe.
 
 import { getColumns } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 // The validators and generators below are imported so the projections can be checked against the
 // code that consumes them, not only against themselves: a declared set nobody reads would satisfy
@@ -32,6 +32,7 @@ import {
   IMMUTABLE_SYSTEM_FIELDS_ANY_ENTITY,
 } from "../immutable-system-fields";
 import {
+  entryDateFieldNames,
   isReservedSystemColumn,
   reservedSystemFieldNames,
   SYSTEM_COLUMNS,
@@ -42,8 +43,51 @@ import {
   type SystemColumnDialect,
   type SystemColumnKind,
 } from "../system-columns";
+import { loadDialectTables } from "../../database/dialect-tables";
+
+// Each dialect's builders, which this file reaches; the unit setup loads only
+// the run's own dialect, as an app's adapter would.
+beforeAll(async () => {
+  await Promise.all(
+    ["postgresql", "mysql", "sqlite"].map(d => loadDialectTables(d))
+  );
+});
 
 const sorted = (names: Iterable<string>): string[] => [...names].sort();
+
+describe("entry date projection", () => {
+  // Pinned: the dates a plugin may read from an entry it was handed, as responses spell them.
+  it("names the two timestamps on every entity, and the first publication only with the lifecycle", () => {
+    for (const entity of ["collection", "single"] as const) {
+      expect(entryDateFieldNames(entity, { statusLifecycle: false })).toEqual([
+        "createdAt",
+        "updatedAt",
+      ]);
+      expect(entryDateFieldNames(entity, { statusLifecycle: true })).toEqual([
+        "createdAt",
+        "updatedAt",
+        "firstPublishedAt",
+      ]);
+    }
+  });
+
+  // Property: whatever is added later, a name listed here is a timestamp a response carries
+  // under that very name, so a reader of the entry finds it there.
+  it("lists only timestamps responses publish under the listed name", () => {
+    const listed = new Set(
+      entryDateFieldNames("collection", { statusLifecycle: true })
+    );
+    const published = SYSTEM_COLUMNS.filter(
+      column =>
+        column.publishedUnderCamelName &&
+        !column.strippedFromResponses &&
+        column.shape.postgresql.kind === "timestamp"
+    ).map(column => column.camelName);
+    expect(sorted(listed)).toEqual(sorted(published));
+    // The change stamp is a timestamp too, but responses drop it.
+    expect(listed.has("_changed_at")).toBe(false);
+  });
+});
 
 describe("immutability projections", () => {
   it("closes exactly the provenance columns on a collection", () => {

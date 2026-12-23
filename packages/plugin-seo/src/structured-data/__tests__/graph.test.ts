@@ -22,6 +22,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   DETAIL_GUESSES,
+  isSaveStamp,
   STRUCTURED_DATA_TYPE_KEYS,
   structuredDataTypesFor,
   type StructuredDataDetail,
@@ -594,6 +595,91 @@ const TYPE_CASES: TypeCase[] = [
     },
   },
   {
+    // A place as content models keep one: an address group with its state
+    // and postal code, a map point, a phone and rows of opening hours, of
+    // a kind of business every place of the type shares.
+    type: "localBusiness",
+    needs: ["streetAddress", "openingHours"],
+    mapping: { businessType: { value: "AutoDealer" } },
+    fields: {
+      address: {
+        street: "1 Main St",
+        street2: "Unit 4",
+        city: "Springfield",
+        state: "CO",
+        postalCode: "80525",
+        country: "US",
+      },
+      geo: { latitude: 40.58, longitude: "-105.08" },
+      phone: "+1 555 0100",
+      openingHours: [
+        {
+          days: ["Mon", "Tue", "Wed", "Thu", "Fri"],
+          opens: "7:30",
+          closes: "17:00",
+        },
+        { days: "Saturday", opens: "08:00", closes: "12:00" },
+      ],
+    },
+    expected: {
+      "@type": "AutoDealer",
+      url: PAGE_URL,
+      address: {
+        "@type": "PostalAddress",
+        streetAddress: "1 Main St, Unit 4",
+        addressLocality: "Springfield",
+        addressRegion: "CO",
+        postalCode: "80525",
+        addressCountry: "US",
+      },
+      telephone: "+1 555 0100",
+      geo: { "@type": "GeoCoordinates", latitude: 40.58, longitude: -105.08 },
+      openingHoursSpecification: [
+        {
+          "@type": "OpeningHoursSpecification",
+          dayOfWeek: [
+            "https://schema.org/Monday",
+            "https://schema.org/Tuesday",
+            "https://schema.org/Wednesday",
+            "https://schema.org/Thursday",
+            "https://schema.org/Friday",
+          ],
+          opens: "07:30",
+          closes: "17:00",
+        },
+        {
+          "@type": "OpeningHoursSpecification",
+          dayOfWeek: "https://schema.org/Saturday",
+          opens: "08:00",
+          closes: "12:00",
+        },
+      ],
+    },
+  },
+  {
+    type: "newsArticle",
+    needs: ["author", "datePublished", "image"],
+    mapping: {},
+    fields: { writer: "Sara Khan", publishedAt: "2026-11-01" },
+    expected: {
+      "@type": "NewsArticle",
+      headline: "Surfer SEO vs Rext AI",
+      datePublished: "2026-11-01",
+      author: { "@type": "Person", name: "Sara Khan" },
+    },
+  },
+  {
+    type: "service",
+    needs: [],
+    mapping: {},
+    fields: {},
+    expected: {
+      "@type": "Service",
+      name: "Surfer SEO vs Rext AI",
+      url: PAGE_URL,
+    },
+  },
+  {
     type: "review",
     needs: ["author", "itemReviewed", "itemType", "rating"],
     mapping: { itemType: { value: "software application" } },
@@ -781,9 +867,12 @@ describe("each type a content type can be mapped to", () => {
     );
 
     expect(problems).toEqual([]);
+    // Named as text, the person is the one whose page this is.
     expect(nodeOf(nodes, "ProfilePage")?.mainEntity).toEqual({
       "@type": "Person",
+      "@id": `${PAGE_URL}#person`,
       name: "Sara Khan",
+      url: PAGE_URL,
     });
   });
 
@@ -875,6 +964,7 @@ describe("the type a page is described as", () => {
     expect(STRUCTURED_DATA_TYPE_KEYS).toEqual([
       "article",
       "blogPosting",
+      "newsArticle",
       "techArticle",
       "webPage",
       "aboutPage",
@@ -889,6 +979,254 @@ describe("the type a page is described as", () => {
       "videoObject",
       "review",
       "localBusiness",
+      "service",
     ]);
+  });
+});
+
+describe("a detail read from one of the entry's own dates", () => {
+  // `posts` declares no date: its published date is the day each was created.
+  const fromCreated = rules({
+    posts: {
+      type: "article",
+      details: { article: { datePublished: "createdAt", author: "writer" } },
+    },
+  });
+  const { publishedAt: _declared, ...undated } = POST;
+
+  it("reads the date from the entry, as the row holds it", async () => {
+    const { nodes, problems } = await buildStructuredData(
+      context(),
+      postInput({ ...undated, createdAt: "2026-09-03T09:14:20.705Z" }),
+      ANSWER,
+      fromCreated
+    );
+    expect(problems).toEqual([]);
+    expect(nodeOf(nodes, "Article")?.datePublished).toBe(
+      "2026-09-03T09:14:20.705Z"
+    );
+  });
+
+  it("says when the date is set, not what to type, where the entry has none yet", async () => {
+    // A page never saved has no created date: nothing a person fills in.
+    const { nodes, problems } = await buildStructuredData(
+      context(),
+      postInput(undated),
+      ANSWER,
+      fromCreated
+    );
+    expect(nodeOf(nodes, "Article")).toBeUndefined();
+    expect(problems).toEqual([
+      {
+        type: "article",
+        detail: "datePublished",
+        message: "The date published is set when the page is first saved.",
+        fix: "save",
+        field: "createdAt",
+      },
+    ]);
+  });
+
+  /** The same site, its collections with the Draft/Published lifecycle. */
+  function withLifecycle(): PluginContext {
+    const ctx = context();
+    const read = ctx.services.collections.getCollection.bind(
+      ctx.services.collections
+    );
+    return {
+      ...ctx,
+      services: {
+        ...ctx.services,
+        collections: {
+          ...ctx.services.collections,
+          getCollection: async (...args: Parameters<typeof read>) => ({
+            ...(await read(...args)),
+            status: true,
+          }),
+        },
+      },
+    } as PluginContext;
+  }
+
+  it("says the first publication sets it, for the date a page was first published", async () => {
+    const { problems } = await buildStructuredData(
+      withLifecycle(),
+      postInput(undated),
+      ANSWER,
+      rules({
+        posts: {
+          type: "article",
+          details: {
+            article: { datePublished: "firstPublishedAt", author: "writer" },
+          },
+        },
+      })
+    );
+    expect(problems).toEqual([
+      expect.objectContaining({
+        message: "The date published is set when the page is first published.",
+        fix: "save",
+        field: "firstPublishedAt",
+      }),
+    ]);
+  });
+});
+
+describe("the first publication date, on a type without drafts and publishing", () => {
+  it("is a mapping to change, since no publication ever sets it", async () => {
+    const { publishedAt: _declared, ...undated } = POST;
+    const { problems } = await buildStructuredData(
+      context(),
+      postInput(undated),
+      ANSWER,
+      rules({
+        posts: {
+          type: "article",
+          details: {
+            article: { datePublished: "firstPublishedAt", author: "writer" },
+          },
+        },
+      })
+    );
+    expect(problems).toEqual([
+      expect.objectContaining({
+        detail: "datePublished",
+        message: "Missing: date published.",
+        fix: "mapping",
+        field: "firstPublishedAt",
+      }),
+    ]);
+  });
+});
+
+describe("a detail that is not a date, mapped to one of the entry's own dates", () => {
+  // A price can never come from a date, so neither saving nor publishing fixes it: the mapping is
+  // what is wrong, whether or not the entry has the date yet.
+  const priced = rules({
+    posts: {
+      type: "product",
+      details: {
+        product: { price: "createdAt", availability: { value: "InStock" } },
+      },
+    },
+  });
+
+  it("sends a saved page to its mapping, not to saving it", async () => {
+    const { problems } = await buildStructuredData(
+      context(),
+      postInput({ ...POST, createdAt: "2026-09-03T09:14:20.705Z" }),
+      ANSWER,
+      priced
+    );
+    expect(problems).toEqual([
+      expect.objectContaining({
+        detail: "price",
+        message: "Missing: price.",
+        fix: "mapping",
+        field: "createdAt",
+      }),
+    ]);
+  });
+
+  it("sends a page not saved yet to its mapping too", async () => {
+    const { problems } = await buildStructuredData(
+      context(),
+      postInput(POST),
+      ANSWER,
+      priced
+    );
+    expect(problems).toEqual([
+      expect.objectContaining({
+        detail: "price",
+        message: "Missing: price.",
+        fix: "mapping",
+      }),
+    ]);
+  });
+});
+
+describe("the row's save stamp", () => {
+  it("is the row's own `updatedAt`, in either spelling, and never a field inside a group", () => {
+    expect(isSaveStamp("updatedAt")).toBe(true);
+    expect(isSaveStamp("updated_at")).toBe(true);
+    // A group's field is the page's own value, whatever it is called.
+    expect(isSaveStamp("updated.at")).toBe(false);
+    expect(isSaveStamp("meta.updatedAt")).toBe(false);
+  });
+});
+
+describe("a date kept as a day alone", () => {
+  /** The same site, its posts declaring `fields` beside their own. */
+  function withFields(fields: readonly Record<string, unknown>[]) {
+    const ctx = context();
+    const read = ctx.services.collections.getCollection.bind(
+      ctx.services.collections
+    );
+    return {
+      ...ctx,
+      services: {
+        ...ctx.services,
+        collections: {
+          ...ctx.services.collections,
+          getCollection: async (...args: Parameters<typeof read>) => {
+            const collection = (await read(...args)) as unknown as {
+              schemaDefinition: { fields: unknown[] };
+            };
+            return {
+              ...collection,
+              schemaDefinition: {
+                fields: [...collection.schemaDefinition.fields, ...fields],
+              },
+            };
+          },
+        },
+      },
+    } as PluginContext;
+  }
+
+  /** A day-only date field, as `date()` declares one by default. */
+  const DAY = { name: "publishedAt", type: "date" };
+
+  it("is stated as the date alone, not midnight in UTC", async () => {
+    for (const stored of [
+      "2026-11-26T00:00:00.000Z",
+      new Date("2026-11-26T00:00:00.000Z"),
+    ]) {
+      const { nodes } = await buildStructuredData(
+        withFields([DAY]),
+        postInput({ ...POST, publishedAt: stored }),
+        ANSWER,
+        rules()
+      );
+      expect(nodeOf(nodes, "Article")?.datePublished).toBe("2026-11-26");
+      expect(nodeOf(nodes, "WebPage")?.datePublished).toBe("2026-11-26");
+    }
+  });
+
+  it("keeps its time where the field holds a time too", async () => {
+    const { nodes } = await buildStructuredData(
+      withFields([
+        {
+          ...DAY,
+          admin: { date: { pickerAppearance: "dayAndTime" } },
+        },
+      ]),
+      postInput({ ...POST, publishedAt: "2026-11-26T09:30:00.000Z" }),
+      ANSWER,
+      rules()
+    );
+    expect(nodeOf(nodes, "Article")?.datePublished).toBe(
+      "2026-11-26T09:30:00.000Z"
+    );
+  });
+
+  it("states a day-only correction date as the date alone too", async () => {
+    const { nodes } = await buildStructuredData(
+      withFields([DAY, { name: "correctedAt", type: "date" }]),
+      postInput({ ...POST, correctedAt: "2026-11-28T00:00:00.000Z" }),
+      ANSWER,
+      rules()
+    );
+    expect(nodeOf(nodes, "Article")?.dateModified).toBe("2026-11-28");
   });
 });

@@ -43,6 +43,7 @@ import {
   deleteEntityRegistryRow,
   type DeletedEntity,
   mediaUsageTablePresent,
+  recentItemsPresent,
 } from "../domains/versions/entity-teardown";
 import { NextlyError } from "../errors";
 
@@ -305,7 +306,12 @@ export abstract class BaseRegistryService<
    */
   protected async getRecordBySlug(
     slug: string,
-    executor?: unknown
+    executor?: unknown,
+    /**
+     * Read through the registry row cache outside a transaction whatever `readsRowsFromCache`
+     * says: for a lookup that decides no write (`getRecordBySlugForRead`).
+     */
+    forRead = false
   ): Promise<TRecord | null> {
     try {
       const table = await this.resolveRegistryTableName();
@@ -332,7 +338,7 @@ export abstract class BaseRegistryService<
               slug,
               read
             )
-          : this.readsRowsFromCache &&
+          : (this.readsRowsFromCache || forRead) &&
               executor === undefined &&
               !this.adapter.transactionOpenInFlow()
             ? // Its own key space: `getCollection` caches collection rows of another shape.
@@ -353,6 +359,17 @@ export abstract class BaseRegistryService<
       // this, a real unique-violation collapses to INTERNAL_ERROR.
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
     }
+  }
+
+  /**
+   * A record by slug, or null, from the registry row cache outside a transaction: for a read that
+   * decides no write, such as which languages a document's history is about. Kept while the
+   * registry has not changed (`cachedRegistryRow`), so a screen asking it on every request reads
+   * no registry row once warm. On a transaction it is held by the transaction's memo, as
+   * `getRecordBySlug` is.
+   */
+  protected getRecordBySlugForRead(slug: string): Promise<TRecord | null> {
+    return this.getRecordBySlug(slug, undefined, true);
   }
 
   /**
@@ -535,6 +552,34 @@ export abstract class BaseRegistryService<
   }
 
   /**
+   * Give `slug`'s row of the registry table `table` to `source`, from the owner
+   * `recorded` it was read with: its source and lock alone, in one statement
+   * that finds the row only while it is still that owner's. It touches no
+   * storage and asks nothing else of the entity, so nothing that stops the rest
+   * of an update keeps a row recorded as another owner's.
+   */
+  protected async claimRow(
+    table: string,
+    slug: string,
+    recorded: string,
+    source: string
+  ): Promise<void> {
+    await this.writeRegistry(() =>
+      this.adapter.update(
+        table,
+        { source, locked: 1, updated_at: this.formatDateForDb() },
+        {
+          and: [
+            { column: "slug", op: "=", value: slug },
+            { column: "source", op: "=", value: recorded },
+          ],
+        }
+      )
+    );
+    clearRegistryRowCache();
+  }
+
+  /**
    * Delete `slug`'s registry row and what goes with it
    * (`deleteEntityRegistryRow`) in one transaction, with the stored schema
    * version's count, and clear the cached rows once it has committed. The
@@ -548,6 +593,7 @@ export abstract class BaseRegistryService<
     const tables = {
       dashboardPinsPresent: await dashboardPinsPresent(this.adapter),
       mediaUsagePresent: await mediaUsageTablePresent(this.adapter),
+      recentItemsPresent: await recentItemsPresent(this.adapter),
     };
     // The registry write is counted by the delete itself.
     const deleted = await this.adapter.transaction(tx =>

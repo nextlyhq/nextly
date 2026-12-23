@@ -50,53 +50,55 @@ import {
   type NestingSource,
 } from "@nextlyhq/blocks-engine";
 
-import { compositionRefusalReason } from "../composition-refusal";
-import { blockDeletion } from "../delete-block";
-import { CONVERSION_WORDS } from "../editor-words";
-import {
-  compositionEntryContentRefusal,
-  duplicationRefusal,
-} from "../entry-content-rules";
 import type { Rect } from "../geometry";
-import { placedComponentId } from "../instance-inspector";
-import {
-  keyboardMovePosition,
-  type KeyboardMove,
-  type MoveDirection,
-} from "../keyboard-move";
+import { CONVERSION_WORDS } from "../glossary/editor-words";
+import type { ReuseFamily } from "../glossary/words";
+import { placedComponentId } from "../inspector/instance-inspector";
+import type { BuilderOp, OpPosition } from "../op-vocabulary";
+import { pathTo } from "../panels/layers/layers";
 import {
   lockedBlockWording,
   lockRefusalWording,
   type LockedVerb,
   type LockRefusalFacts,
-} from "../lock-refusal";
+} from "../store/lock-refusal";
 import {
   lockBlockingDelete,
   lockBlockingEdit,
   lockBlockingMove,
-} from "../locking";
-import { refusalAnnouncement } from "../move-refusal";
-import type { BuilderOp, OpPosition } from "../op-vocabulary";
-import { pathTo } from "../panels/layers/layers";
+} from "../store/locking";
+import { refusalAnnouncement } from "../store/move-refusal";
+import {
+  saveAsSharedStyleRefusal,
+  type SharedStyleOffer,
+} from "../styles/shared-style-target";
+
+import { compositionRefusalReason } from "./composition-refusal";
+import { blockDeletion } from "./delete-block";
+import type { RefusalWording } from "./drag-refusal";
+import {
+  compositionEntryContentRefusal,
+  duplicationRefusal,
+} from "./entry-content-rules";
+import {
+  keyboardMovePosition,
+  type KeyboardMove,
+  type MoveDirection,
+} from "./keyboard-move";
 import {
   isRefusal,
+  selectionAtEdge,
   selectionDeletion,
   selectionDuplication,
   selectionMove,
-} from "../selection-ops";
+} from "./selection-ops";
 import {
   isUnwrappable,
   planUnwrap,
   planWrap,
   WRAP_WORDS,
-} from "../selection-wrap";
-import {
-  saveAsSharedStyleRefusal,
-  type SharedStyleOffer,
-} from "../shared-style-target";
-import { turnIntoOffers, type TurnIntoActionId } from "../turn-into-verb";
-
-import type { RefusalWording } from "./drag-refusal";
+} from "./selection-wrap";
+import { turnIntoOffers, type TurnIntoActionId } from "./turn-into-verb";
 
 /** The editor's own lock question, asked of the ops a verb would apply. */
 type LockQuestion = (ops: readonly BuilderOp[]) => LockRefusalFacts | undefined;
@@ -172,6 +174,13 @@ export interface ToolbarAction {
    */
   readonly reason?: string;
   /**
+   * Refused only because the block is at an edge of where it sits: the first
+   * or last block here, nothing above to move into, nothing around to move or
+   * step out to. Such a verb can never apply in this place, so a menu leaves
+   * it out, while the toolbar's fixed row keeps it, dimmed with its reason.
+   */
+  readonly atEdge?: true;
+  /**
    * Offered from a menu rather than as a button of its own: the block
    * toolbar keeps these behind its "More" button, and the context menu groups
    * them, so the bar stays one short row however many verbs the host adds.
@@ -183,6 +192,12 @@ export interface ToolbarAction {
    * reason is.
    */
   readonly note?: string;
+  /**
+   * What the verb makes, for a verb that makes a reusable thing: a saved
+   * section is a copy, a component stays linked. The menus draw its mark
+   * beside the verb, dimmed or not.
+   */
+  readonly family?: ReuseFamily;
 }
 
 /**
@@ -246,7 +261,7 @@ export interface ComponentVerbsOffer {
 
 /** What an author without the grant to update a saved section is told. */
 const UPDATE_PATTERN_GRANT_REFUSAL =
-  "You do not have permission to update and publish saved sections.";
+  "You do not have permission to update and publish sections.";
 
 /** What an author without the grant to make a component is told. */
 const MAKE_COMPONENT_GRANT_REFUSAL =
@@ -329,6 +344,7 @@ function componentActions(
     label: CONVERSION_WORDS.turnIntoComponent,
     enabled: true,
     inMenu: true,
+    family: "linked",
   };
   if (!offer.mayCreate) {
     return [{ ...turn, enabled: false, reason: MAKE_COMPONENT_GRANT_REFUSAL }];
@@ -463,7 +479,7 @@ function updatePatternAction(
   if (offer?.mayUpdatePattern === undefined) return [];
   const action: ToolbarAction = {
     id: "update-pattern",
-    label: "Update a saved section",
+    label: "Update a section",
     enabled: true,
     inMenu: true,
   };
@@ -560,6 +576,13 @@ function singleMove<Id extends string>(
   position: MovePosition = POSITION_WITHOUT_DEFINITIONS,
   judge?: MoveJudge
 ): Omit<ToolbarAction, "id"> & { readonly id: Id } {
+  const to = position(document, selectedId, direction);
+  // A move with nowhere to go can never apply here, locked or not, since
+  // unlocking would not give it anywhere to go: marked `atEdge` either way,
+  // so a menu leaves it out.
+  const edge = to === null ? ({ atEdge: true } as const) : {};
+  // The lock's reason still wins the words: every surface that refuses a
+  // locked block says the lock, which is the one cause the author can act on.
   const moveLock = lockBlockingMove(document, selectedId);
   if (moveLock !== undefined) {
     return {
@@ -567,33 +590,32 @@ function singleMove<Id extends string>(
       label,
       enabled: false,
       reason: lockedBy(moveLock, selectedId, "move"),
+      ...edge,
     };
   }
-  const to = position(document, selectedId, direction);
+  if (to === null) {
+    return {
+      id,
+      label,
+      enabled: false,
+      reason: EDGE_REASONS[direction],
+      atEdge: true,
+    };
+  }
   // The placement rule's refusal, said where the author would press.
   const refused =
-    to === null || judge === undefined
-      ? null
-      : judge(document, selectedId, to.to);
+    judge === undefined ? null : judge(document, selectedId, to.to);
   if (refused !== null) {
     return { id, label, enabled: false, reason: refusalAnnouncement(refused) };
   }
-  return heldByLock(
-    to === null
-      ? { id, label, enabled: false, reason: EDGE_REASONS[direction] }
-      : { id, label, enabled: true },
-    ask,
-    to === null
-      ? undefined
-      : [
-          {
-            kind: "move",
-            id: selectedId,
-            to: to.to,
-            dropSlotIfEmpty: to.dropSlotIfEmpty,
-          },
-        ]
-  );
+  return heldByLock({ id, label, enabled: true }, ask, [
+    {
+      kind: "move",
+      id: selectedId,
+      to: to.to,
+      dropSlotIfEmpty: to.dropSlotIfEmpty,
+    },
+  ]);
 }
 
 /**
@@ -632,9 +654,21 @@ function moveAction(
 ): ToolbarAction {
   const plan = selectionMove(document, ids, direction);
   if (plan === null)
-    return { id, label, enabled: false, reason: EDGE_REASONS[direction] };
-  if (isRefusal(plan))
-    return { id, label, enabled: false, reason: plan.reason };
+    return {
+      id,
+      label,
+      enabled: false,
+      reason: EDGE_REASONS[direction],
+      atEdge: true,
+    };
+  if (isRefusal(plan)) {
+    // A lock refuses before the edge is asked: a locked set at its edge
+    // still says the lock, and is marked so a menu leaves the move out.
+    const edge = selectionAtEdge(document, ids, direction)
+      ? ({ atEdge: true } as const)
+      : {};
+    return { id, label, enabled: false, reason: plan.reason, ...edge };
+  }
   return heldByLock({ id, label, enabled: true }, ask, plan.ops);
 }
 
@@ -679,7 +713,7 @@ function moveAction(
  * and the drift would be invisible — each reads correctly on its own.
  */
 export const SAVE_PATTERN_GRANT_REFUSAL =
-  "You do not have permission to save to Saved sections.";
+  "You do not have permission to save to Sections.";
 
 function saveAction(
   document: BlockDocument,
@@ -696,17 +730,19 @@ function saveAction(
   // is true of the next selection too. Asked first so an author who cannot
   // save is told that, rather than told why these particular blocks are
   // unsuitable for a thing they could not have saved either way.
+  const family = "copy";
   if (!mayCreate)
     return {
       id: "save-as-pattern",
       label,
+      family,
       enabled: false,
       reason: SAVE_PATTERN_GRANT_REFUSAL,
     };
   const reason = patternRefusal(document, ids, nesting, planned);
   if (reason === undefined)
-    return { id: "save-as-pattern", label, enabled: true };
-  return { id: "save-as-pattern", label, enabled: false, reason };
+    return { id: "save-as-pattern", label, family, enabled: true };
+  return { id: "save-as-pattern", label, family, enabled: false, reason };
 }
 
 /**
@@ -758,7 +794,7 @@ function sharedStyleActions(
   if (offer === undefined) return [];
   const action: ToolbarAction = {
     id: "save-as-shared-style",
-    label: "Save as shared style…",
+    label: CONVERSION_WORDS.saveAsSharedStyle,
     enabled: true,
     inMenu: true,
   };
@@ -985,7 +1021,9 @@ export function toolbarActions(
       // a top-level block with no container to step out to: the outdent's
       // reason, since it is the same fact.
       enabled: path.length > 1,
-      ...(path.length > 1 ? {} : { reason: EDGE_REASONS.outdent }),
+      ...(path.length > 1
+        ? {}
+        : { reason: EDGE_REASONS.outdent, atEdge: true as const }),
     },
     singleMove(
       document,
@@ -1056,23 +1094,49 @@ function wrapActions(
   if (wrap !== null) {
     items.push(
       isRefusal(wrap)
-        ? { id: "wrap-in-box", label: WRAP_WORDS.wrap, enabled: false, reason: wrap.reason, inMenu: true }
+        ? {
+            id: "wrap-in-box",
+            label: WRAP_WORDS.wrap,
+            enabled: false,
+            reason: wrap.reason,
+            inMenu: true,
+          }
         : heldByLock(
-            { id: "wrap-in-box", label: WRAP_WORDS.wrap, enabled: true, inMenu: true },
+            {
+              id: "wrap-in-box",
+              label: WRAP_WORDS.wrap,
+              enabled: true,
+              inMenu: true,
+            },
             ask,
             wrap.ops
           )
     );
   }
   const [only] = ids;
-  if (ids.length === 1 && only !== undefined && isUnwrappable(findNode(document.nodes, only))) {
+  if (
+    ids.length === 1 &&
+    only !== undefined &&
+    isUnwrappable(findNode(document.nodes, only))
+  ) {
     const unwrap = planUnwrap(document, only, nesting);
     if (unwrap !== null) {
       items.push(
         isRefusal(unwrap)
-          ? { id: "unwrap", label: WRAP_WORDS.unwrap, enabled: false, reason: unwrap.reason, inMenu: true }
+          ? {
+              id: "unwrap",
+              label: WRAP_WORDS.unwrap,
+              enabled: false,
+              reason: unwrap.reason,
+              inMenu: true,
+            }
           : heldByLock(
-              { id: "unwrap", label: WRAP_WORDS.unwrap, enabled: true, inMenu: true },
+              {
+                id: "unwrap",
+                label: WRAP_WORDS.unwrap,
+                enabled: true,
+                inMenu: true,
+              },
               ask,
               unwrap.ops
             )

@@ -427,6 +427,11 @@ export function keptByInteger(text: string, bits: 32 | 64): boolean {
  * Whether a `decimal(precision, scale)` column holds a number written as `text` exactly, only
  * rounded (more digits after the point than its scale), or not at all (more before the point
  * than its precision leaves).
+ *
+ * The whole digits are counted after the value is rounded to the scale, as the column rounds it
+ * when it is written: rounding can carry into one more whole digit (`99999999.995` is
+ * `100000000.00` at scale 2), and a value the column would refuse then is out of range, not
+ * rounded. Rounded half away from zero, as PostgreSQL's `numeric` and MySQL's `DECIMAL` round.
  */
 export function decimalFit(
   text: string,
@@ -435,10 +440,31 @@ export function decimalFit(
 ): "exactly" | "rounded" | "out of range" {
   const read = digitsAndExponent(text);
   if (read === null) return "out of range";
-  const whole = Math.max(0, read.digits.length + read.exponent);
   const fraction = Math.max(0, -read.exponent);
+  const rounded = fraction > scale;
+  const kept = rounded ? roundedToScale(read, scale) : read;
+  const whole = Math.max(0, kept.digits.length + kept.exponent);
   if (whole > precision - scale) return "out of range";
-  return fraction > scale ? "rounded" : "exactly";
+  return rounded ? "rounded" : "exactly";
+}
+
+/**
+ * The digits and exponent of a number rounded to `scale` places after the point, half away from
+ * zero. Only the magnitude's digits change, so the sign is irrelevant: `-0.5` rounds to `-1` as
+ * `0.5` rounds to `1`. Called where the number has more places than `scale`.
+ */
+function roundedToScale(
+  read: { digits: string; exponent: number },
+  scale: number
+): { digits: string; exponent: number } {
+  // The digits to drop from the right are the places beyond the scale; a number with fewer
+  // significant digits than that rounds from nothing kept.
+  const keep = read.digits.length - (-read.exponent - scale);
+  const kept = keep > 0 ? read.digits.slice(0, keep) : "";
+  const firstDropped = keep >= 0 ? (read.digits[keep] ?? "0") : "0";
+  const value =
+    BigInt(kept === "" ? "0" : kept) + (firstDropped >= "5" ? 1n : 0n);
+  return { digits: value === 0n ? "" : value.toString(), exponent: -scale };
 }
 
 /**

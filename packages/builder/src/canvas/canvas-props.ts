@@ -13,10 +13,10 @@ import type {
 import type { PageRendererProps } from "@nextlyhq/blocks-react";
 
 import type { AppliedConditions } from "../conditions/applied-conditions";
-import type { SelectionMode } from "../selection";
 
 import type { CanvasDragHandlers, CanvasDragState } from "./canvas-drag";
 import type { CanvasRegion, EmptyRegionBandProps } from "./canvas-regions";
+import type { SelectionMode } from "./selection";
 
 export interface CanvasProps {
   /** The document being edited. */
@@ -106,6 +106,15 @@ export interface CanvasProps {
    * sort. Absent, the press selects the list as any click inside it does.
    */
   onListSortField?: (id: string) => void;
+  /**
+   * Raised with an Entry content block's id and the rich-text field its note
+   * names when the note's "Replace with Rich text connected to …" is pressed,
+   * for the host to put that Rich text block in its place
+   * (`replaceWithRichTextBody`). Absent, or while the template's collection
+   * names no rich-text field, the press selects the block as any click on it
+   * does.
+   */
+  onUseRichText?: (id: string, field: string) => void;
   /**
    * Everything else the renderer needs, passed through untouched.
    *

@@ -11,6 +11,8 @@
  * Every Builder path that can make the change: a collection's save and schema dialog, a Single's
  * save and schema dialog, and a field group's schema dialog.
  */
+import { readdirSync } from "node:fs";
+
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 // What runs before a schema change applied whole: nothing unless a test arms it, to model a write
@@ -211,11 +213,11 @@ describeEachDialect(
       for (const [i, value] of english.entries()) {
         const id = `promo-${i + 1}`;
         await query(
-          `INSERT INTO ${q("comp_promo")} (${["id", "_parent_id", "_parent_table", "_parent_field", "views"].map(q).join(", ")}) ` +
+          `INSERT INTO ${q("fg_promo")} (${["id", "_parent_id", "_parent_table", "_parent_field", "views"].map(q).join(", ")}) ` +
             `VALUES ('${id}', 'entry-${i + 1}', 'dc_pages', 'promo', 1)`
         );
         await query(
-          `INSERT INTO ${q("comp_promo_locales")} (${["_parent", "_locale", "code"].map(q).join(", ")}) ` +
+          `INSERT INTO ${q("fg_promo_locales")} (${["_parent", "_locale", "code"].map(q).join(", ")}) ` +
             `VALUES ('${id}', 'en', ${value === undefined ? "NULL" : `'${value}'`})`
         );
       }
@@ -225,7 +227,7 @@ describeEachDialect(
     const SYSTEM_COLUMNS: Record<string, Record<string, string>> = {
       dc_posts: { title: "'Extra'", slug: "'extra'" },
       single_hero: { title: "'Extra'", slug: "'extra'" },
-      comp_promo: {
+      fg_promo: {
         _parent_id: "'entry-extra'",
         _parent_table: "'dc_pages'",
         _parent_field: "'promo'",
@@ -361,7 +363,7 @@ describeEachDialect(
         path: "a field group's change is applied with the schema dialog",
         sqliteSkipsColumnModification: false,
         entity: "fieldGroup",
-        table: "comp_promo",
+        table: "fg_promo",
         seed: seedFieldGroup,
         save: async (fields: unknown[]) => {
           await dispatchComponents(
@@ -372,7 +374,7 @@ describeEachDialect(
               confirmed: true,
               localized: true,
               schemaVersion: await schemaVersionOf(
-                "dynamic_components",
+                "dynamic_field_groups",
                 "promo"
               ),
             }
@@ -387,7 +389,7 @@ describeEachDialect(
               confirmed: true,
               localized: true,
               schemaVersion: await schemaVersionOf(
-                "dynamic_components",
+                "dynamic_field_groups",
                 "promo"
               ),
             }
@@ -596,7 +598,7 @@ describeEachDialect(
     const REGISTRY: Record<string, { table: string; slug: string }> = {
       collection: { table: "dynamic_collections", slug: "posts" },
       single: { table: "dynamic_singles", slug: "hero" },
-      fieldGroup: { table: "dynamic_components", slug: "promo" },
+      fieldGroup: { table: "dynamic_field_groups", slug: "promo" },
     };
 
     /** Whether the registry still describes `code` as translated. */
@@ -672,17 +674,17 @@ describeEachDialect(
         });
         return (read.data as { code?: unknown } | undefined)?.code;
       }
-      const system = SYSTEM_COLUMNS.comp_promo;
+      const system = SYSTEM_COLUMNS.fg_promo;
       await query(
-        `INSERT INTO ${q("comp_promo")} (${["id", ...Object.keys(system), "views"].map(q).join(", ")}) ` +
+        `INSERT INTO ${q("fg_promo")} (${["id", ...Object.keys(system), "views"].map(q).join(", ")}) ` +
           `VALUES ('promo-late', ${Object.values(system).join(", ")}, 1)`
       );
       await query(
-        `INSERT INTO ${q("comp_promo_locales")} (${["_parent", "_locale", "code"].map(q).join(", ")}) ` +
+        `INSERT INTO ${q("fg_promo_locales")} (${["_parent", "_locale", "code"].map(q).join(", ")}) ` +
           `VALUES ('promo-late', 'en', '${value}')`
       );
       const [row] = await query<{ code: unknown }>(
-        `SELECT ${q("code")} AS code FROM ${q("comp_promo_locales")} WHERE ${q("_parent")} = 'promo-late'`
+        `SELECT ${q("code")} AS code FROM ${q("fg_promo_locales")} WHERE ${q("_parent")} = 'promo-late'`
       );
       return row?.code;
     }
@@ -739,6 +741,33 @@ describeEachDialect(
               : [...english, "c3@example.com"]
           )
         );
+        // The refused save's record, and the files it kept, settled by the settle after the save
+        // that finished it: no record stands, and every file in the folder is recorded applied.
+        expect(
+          await query<{ key: string }>(
+            `SELECT ${q("key")} FROM ${q("nextly_meta")} WHERE ${q("key")} LIKE 'builder-save-in-progress:%'`
+          ),
+          "a save's record that it is in progress"
+        ).toEqual([]);
+        const applied = new Set(
+          (
+            await query<{ filename: string; status: string }>(
+              `SELECT ${q("filename")} AS filename, ${q("status")} AS status FROM ${q("nextly_schema_events")} WHERE ${q("event_type")} = 'file_apply'`
+            )
+          )
+            .filter(row => row.status === "applied")
+            .map(row => row.filename)
+        );
+        const { container } = await import("../../../di/container");
+        const { migrationsDir } = container.get<{ migrationsDir: string }>(
+          "builderSaveSetup"
+        );
+        expect(
+          readdirSync(migrationsDir).filter(
+            name => name.endsWith(".sql") && !applied.has(name)
+          ),
+          "the files the refused save kept, recorded applied"
+        ).toEqual([]);
         // The row sharing an entry's value first, then one of the same shape that does not: the
         // second is taken, so the first was refused for its value, not for its shape.
         expect(

@@ -1,7 +1,7 @@
 /**
- * The document panel's sections: Status, Publishing, Language, Details, in
- * that order, each drawn only where it applies. Status says where the document
- * stands in the language being edited, as the bar's pill does; Publishing
+ * The document panel's sections: Status, Publishing, Details, in that order,
+ * each drawn only where it applies, and none for the document's languages.
+ * Status says where the document stands in the language being edited, as the bar's pill does; Publishing
  * reads the releases holding the document.
  */
 import { describe, expect, it, vi, beforeEach } from "vitest";
@@ -43,15 +43,43 @@ vi.mock("@admin/hooks/queries/useReleasesContaining", () => ({
   },
 }));
 
+const SCHEDULED = {
+  id: "r0",
+  title: "Autumn launch",
+  state: "scheduled",
+  scheduledAt: "2026-11-28T09:00:00Z",
+  timezone: "UTC",
+  memberAction: "publish",
+} as Release;
+
 const can = vi.hoisted(() => ({ current: true }));
 vi.mock("@admin/hooks/useCan", () => ({ useCan: () => can.current }));
-
-// The language panel as it is today, stood in for: what matters here is where
-// the section puts it.
-vi.mock("../../../LanguagePanel", async importOriginal => ({
-  ...(await importOriginal<typeof import("../../../LanguagePanel")>()),
-  DocumentLanguagePanel: () => <div data-testid="language-panel" />,
-}));
+// Reading releases as the product decides it: the same grants `useCan`
+// answers here, read through the admin's one releases capability.
+vi.mock("@admin/hooks/useCurrentUserPermissions", async importOriginal => {
+  const real =
+    await importOriginal<
+      typeof import("@admin/hooks/useCurrentUserPermissions")
+    >();
+  return {
+    ...real,
+    useCurrentUserPermissions: () => {
+      const answer = real.useCurrentUserPermissions();
+      const releases = real.buildCapabilities(
+        can.current ? ["read-content-releases"] : [],
+        false,
+        undefined
+      );
+      return {
+        ...answer,
+        capabilities: {
+          ...answer.capabilities,
+          canViewReleases: releases.canViewReleases,
+        },
+      };
+    },
+  };
+});
 
 const releaseDocument = {
   scopeKind: "collection" as const,
@@ -93,8 +121,10 @@ function sectionTitles(): string[] {
 
 beforeEach(() => {
   localization.current = { enabled: false, locales: [], defaultLocale: "en" };
+  // In one scheduled release, so the Publishing section, drawn only while a
+  // document is scheduled, takes its place in the order.
   releases.current = {
-    data: { items: [] },
+    data: { items: [SCHEDULED] },
     isError: false,
     isPending: false,
   };
@@ -103,7 +133,20 @@ beforeEach(() => {
 });
 
 describe("the document panel's sections", () => {
-  it("reads Status, Publishing, Language, Details, in that order", () => {
+  it("reads Status, Publishing, Details, in that order", () => {
+    panel();
+    expect(sectionTitles()).toEqual(["Status", "Publishing", "Details"]);
+    // Each section is named by its heading, for a screen reader moving
+    // between them.
+    expect(
+      within(screen.getByRole("region", { name: "Details" })).getByRole(
+        "button",
+        { name: /copy id to clipboard/i }
+      )
+    ).toBeInTheDocument();
+  });
+
+  it("draws no section for a translated document's languages", () => {
     localization.current = {
       enabled: true,
       locales: [
@@ -113,27 +156,6 @@ describe("the document panel's sections", () => {
       defaultLocale: "en",
     };
     panel({}, true);
-    expect(sectionTitles()).toEqual([
-      "Status",
-      "Publishing",
-      "Language",
-      "Details",
-    ]);
-    // Each section is named by its heading, for a screen reader moving
-    // between them.
-    expect(screen.getByRole("region", { name: "Language" })).toContainElement(
-      screen.getByTestId("language-panel")
-    );
-    expect(
-      within(screen.getByRole("region", { name: "Details" })).getByRole(
-        "button",
-        { name: /copy id to clipboard/i }
-      )
-    ).toBeInTheDocument();
-  });
-
-  it("draws no Language section on a document with no languages", () => {
-    panel();
     expect(sectionTitles()).toEqual(["Status", "Publishing", "Details"]);
   });
 
@@ -166,6 +188,23 @@ describe("the Status section", () => {
     panel({ documentStatus });
     const status = screen.getByRole("region", { name: "Status" });
     expect(status).toHaveTextContent(`This document ${sentence}`);
+  });
+
+  it("speaks of this document, not a language, on a site with one language", () => {
+    localization.current = {
+      enabled: true,
+      locales: [{ code: "en", label: "English" }],
+      defaultLocale: "en",
+    };
+    panel(
+      { documentStatus: { status: "draft", hasWorkingDraft: false } },
+      true
+    );
+    const status = screen.getByRole("region", { name: "Status" });
+    expect(status).toHaveTextContent(
+      "This document is a draft, not published yet."
+    );
+    expect(status).not.toHaveTextContent(/English/);
   });
 
   it("reads the language being edited, not the document's main row", () => {
@@ -204,11 +243,16 @@ describe("the Publishing section", () => {
       ...over,
     }) as Release;
 
-  it("says when nothing is scheduled", () => {
+  it("draws no section while nothing is scheduled", () => {
+    // The panel shows the scheduled time only once one is set; scheduling
+    // itself is a row of the main button's menu.
+    releases.current.data = { items: [] };
     panel();
-    expect(
-      screen.getByRole("region", { name: "Publishing" })
-    ).toHaveTextContent("Not scheduled.");
+    expect(screen.queryByRole("region", { name: "Publishing" })).toBeNull();
+    // The control: a release makes it appear.
+    releases.current.data = { items: [release({})] };
+    panel();
+    expect(screen.getByRole("region", { name: "Publishing" })).toBeTruthy();
   });
 
   it("names the release the document is in, links to it, and says when it goes live", () => {

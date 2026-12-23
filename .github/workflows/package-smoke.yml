@@ -17,6 +17,9 @@ name: Package smoke
 # control on the server-safe claim — the checks beside it read code and model
 # what Next.js would do, and a property with one control should not wait until
 # night to be checked. Path-filtered to the package that can change the answer.
+# The adapters' Vercel trace build runs per PR for the same reason, filtered to
+# the adapters and its script. The filter is the workflow's, so each of the two
+# also runs when only the other's paths changed: a few minutes, on few PRs.
 
 on:
   schedule:
@@ -25,6 +28,12 @@ on:
   pull_request:
     paths:
       - "packages/ui/**"
+      # The adapters whose import of `@vercel/functions` must survive tracing,
+      # the shared adapter they depend on, and the script that checks it.
+      - "packages/adapter-postgres/**"
+      - "packages/adapter-mysql/**"
+      - "packages/adapter-drizzle/**"
+      - "scripts/adapter-vercel-trace-app.mjs"
       # The lockfile decides what the build INLINES and which versions of the
       # allow-listed packages the artifacts reach, so a lockfile-only change —
       # a dependency bump, which arrives without touching a single source file —
@@ -75,10 +84,10 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -131,6 +140,36 @@ jobs:
             console.log('imports resolved:', Object.keys(nextly).length, 'nextly exports,', Object.keys(sdk).length, 'plugin-sdk exports');
           "
 
+      # A project made without the opt-in packages that may hold AI or MCP
+      # libraries (@nextlyhq/plugin-ai, @nextlyhq/plugin-mcp) installs
+      # none of those libraries: nothing else brings one in.
+      # Skipped where the checked-out branch lacks the checker: the nightly
+      # smokes `main`, which receives it only at its next promotion. After the
+      # import smoke and independent of it, so neither step's failure leaves
+      # the other unrun.
+      - name: No AI or MCP library without the opt-in packages
+        if: ${{ !cancelled() && hashFiles('scripts/check-core-ai-libraries.mjs') != '' }}
+        run: |
+          mkdir -p /tmp/without-opt-in
+          cd /tmp/without-opt-in
+          npm init -y > /dev/null
+          shopt -s nullglob
+          tarballs=()
+          for tarball in /tmp/tarballs/*.tgz; do
+            case "$(basename "$tarball")" in
+              nextlyhq-ai-[0-9]*|nextlyhq-plugin-mcp-[0-9]*) continue ;;
+            esac
+            tarballs+=("$tarball")
+          done
+          # No tarball to install would leave nothing to scan, and a scan of
+          # nothing passes.
+          if [ "${#tarballs[@]}" -eq 0 ]; then
+            echo "No packed tarballs in /tmp/tarballs to install." >&2
+            exit 1
+          fi
+          npm install "${tarballs[@]}"
+          node "$GITHUB_WORKSPACE/scripts/check-core-ai-libraries.mjs" --installed /tmp/without-opt-in/node_modules
+
   scaffold-and-build:
     name: Scaffold and build (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
@@ -143,7 +182,7 @@ jobs:
       # Current LTS lines only; the interesting failure here is a
       # better-sqlite3 prebuild/ABI gap on a Node line we claim to support.
       matrix:
-        node: [22, 24]
+        node: [22, 24, 26]
 
     steps:
       - name: Checkout
@@ -156,14 +195,14 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # The packages build under the repository's own Node, which the build
       # tools require (tsdown needs 22.18 or later), not under the floor this
       # job tests. The floor is what a CONSUMER runs, so it is switched to after
       # the pack, for the install and build of the app the claim is about.
       - name: Setup Node.js for the build
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -188,7 +227,7 @@ jobs:
         uses: ./.github/actions/serve-workspace-packages
 
       - name: Setup Node.js ${{ matrix.node }} for the scaffold
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
 
@@ -211,7 +250,7 @@ jobs:
   # review rounds learning ways a simulated environment differs from a real one.
   # This asks the real toolchain instead, and the assertion is the build passing.
   # The version legs are COMPUTED from `engines.node` rather than written beside it, because the
-  # range's last clause is open-ended: `>=24.0.0` promises every major Node has released since, and
+  # range's last clause is open-ended: `>=26.0.0` promises every major Node has released since, and
   # a list naming the floor and the newest leaves the ones between them untested. Node's own release
   # index says which exist, so nothing here needs an edit when a major ships.
   node-matrix:
@@ -232,21 +271,18 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
       - name: Restore pnpm store
         uses: ./.github/actions/pnpm-store
 
-      # The script is TypeScript, so this installs to get `tsx`. Node can strip types natively
-      # from 22.6, which would avoid the install — but only behind a flag until 22.18, and
-      # `engines.node` supports 22.12, where it cannot be relied on. A contributor whose local
-      # build works differently from CI is a worse cost than one install. Scoped to this package
-      # so it stays short.
+      # The script is TypeScript and runs through `tsx`, as the package's other scripts do, so
+      # this installs to get it. Scoped to this package so it stays short.
       - name: Install
         run: pnpm install --frozen-lockfile --filter @nextlyhq/ui...
 
@@ -296,14 +332,14 @@ jobs:
           persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       # The packages build under the repository's own Node, which the build
       # tools require (tsdown needs 22.18 or later), not under the floor this
       # job tests. The floor is what a CONSUMER runs, so it is switched to after
       # the pack, for the install and build of the app the claim is about.
       - name: Setup Node.js for the build
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -325,7 +361,7 @@ jobs:
           (cd packages/ui && pnpm pack --pack-destination /tmp/ui-pack)
 
       - name: Setup Node.js ${{ matrix.node }} for the app
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
 
@@ -432,6 +468,84 @@ jobs:
       - name: Verify the probes completed and the project was isolated
         run: pnpm --filter @nextlyhq/ui exec tsx scripts/write-server-safe-isolation-probe.ts --verify /tmp/ss-probe
 
+  # The PostgreSQL and MySQL adapters attach their pool on Vercel through
+  # `@vercel/functions`, an optional peer they import at connect. They are
+  # server externals, so a deployed function holds only what the build traced
+  # from them, and an import the tracer skips deploys without the package while
+  # `next start` and every unit test still pass. This builds a real app with the
+  # packed adapters and Next's default bundler, copies the deployable output
+  # away from the app, and requires the import to resolve inside that copy.
+  # The peer is optional, so the second leg builds an app WITHOUT it: the build
+  # must pass and each adapter must still load in the deployment.
+  adapter-vercel-trace:
+    name: The adapters' Vercel import survives a Next.js build trace (${{ matrix.peer }})
+    runs-on: ubuntu-latest
+    # Install plus a build of two dynamic pages takes about two minutes.
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        peer: [installed, absent]
+    env:
+      PEER_FLAG: ${{ matrix.peer == 'absent' && '--without-peer' || '' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The nightly smokes `main`, what releases are cut from; a schedule
+          # would otherwise check out the default branch, `dev`. A pull request
+          # or a dispatch checks out its own ref (an empty `ref` is the default).
+          ref: ${{ github.event_name == 'schedule' && 'main' || '' }}
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Restore pnpm store
+        uses: ./.github/actions/pnpm-store
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The set comes from the script, which derives it from the manifests: the
+      # packages declaring the peer and the workspace packages they depend on.
+      # Packed rather than linked, so the app installs what npm would publish.
+      - name: Build and pack the adapters
+        run: |
+          mkdir -p /tmp/adapter-pack
+          PKGS=$(node scripts/adapter-vercel-trace-app.mjs --packages)
+          FILTERS=()
+          for dir in $PKGS; do
+            FILTERS+=("--filter=$(node -p "require('./$dir/package.json').name")...")
+          done
+          pnpm turbo build "${FILTERS[@]}"
+          for dir in $PKGS; do
+            (cd "$dir" && pnpm pack --pack-destination /tmp/adapter-pack)
+          done
+
+      - name: Write the app
+        run: node scripts/adapter-vercel-trace-app.mjs /tmp/adapter-trace-app /tmp/adapter-pack $PEER_FLAG
+
+      # pnpm, as the deployments that showed the defect use: each adapter in its
+      # own store folder, with the peer linked beside it.
+      - name: Install the app
+        run: |
+          cd /tmp/adapter-trace-app
+          pnpm install --no-frozen-lockfile
+
+      - name: Build the app
+        run: |
+          cd /tmp/adapter-trace-app
+          npx next build
+
+      - name: Verify the deployed adapters load, and resolve @vercel/functions when it is installed
+        run: node scripts/adapter-vercel-trace-app.mjs --verify /tmp/adapter-trace-app $PEER_FLAG
+
   # A red nightly must surface without anyone watching the Actions tab. A red
   # pull request does not need an issue filed: it is already red on the PR, in
   # front of the person who caused it.
@@ -443,6 +557,7 @@ jobs:
         scaffold-and-build,
         node-matrix,
         server-safe-rsc-build,
+        adapter-vercel-trace,
       ]
     if: failure() && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -470,7 +585,7 @@ jobs:
           else
             # printf keeps the multi-line body inside this YAML block scalar;
             # a raw multi-line string here would dedent and break the file.
-            body=$(printf 'The nightly package-smoke workflow failed. Run: %s\n\nOne of four things: the packed tarballs no longer install/import in a clean project, `create-nextly-app` no longer scaffolds an app that builds, a subpath declared server-safe no longer survives a real Next.js Server Component build, or the Node legs could not be derived from the engines range. The server-safe build names its Node version in the job title, and a failure on the floor leg alone means the subpath uses something newer than the oldest supported Node. See the run logs for the failing job.' "$RUN_URL")
+            body=$(printf 'The nightly package-smoke workflow failed. Run: %s\n\nOne of five things: the packed tarballs no longer install/import in a clean project, `create-nextly-app` no longer scaffolds an app that builds, a subpath declared server-safe no longer survives a real Next.js Server Component build, a database adapter deploys without the `@vercel/functions` it attaches its pool with, or the Node legs could not be derived from the engines range. The server-safe build names its Node version in the job title, and a failure on the floor leg alone means the subpath uses something newer than the oldest supported Node. See the run logs for the failing job.' "$RUN_URL")
             gh issue create --repo "${{ github.repository }}" \
               --title "Nightly package smoke is failing" \
               --label ci-nightly-failure \

@@ -109,7 +109,8 @@ beforeEach(async () => {
   await writeFile(
     path.join(nextly, "next.mjs"),
     "export const nextlyHtmlLimitedBots = /stand-in-bot/i;\n" +
-      'export const nextlyTracingIncludes = () => ["./stand-in/**/*"];\n'
+      'export const nextlyTracingIncludes = () => ["./stand-in/**/*"];\n' +
+      "export const nextlyUploadHeaders = () => [];\n"
   );
 });
 afterEach(async () => {
@@ -143,7 +144,7 @@ describe("a new project's Next config", () => {
   it("has search engines and AI crawlers read each page's whole head", () => {
     const text = buildNextConfigTemplate(sqlite);
     expect(text).toContain(
-      'import { nextlyHtmlLimitedBots, nextlyTracingIncludes } from "nextly/next";'
+      'import {\n  nextlyHtmlLimitedBots,\n  nextlyTracingIncludes,\n  nextlyUploadHeaders,\n} from "nextly/next";'
     );
     expect(text).toContain("  htmlLimitedBots: nextlyHtmlLimitedBots,");
   });

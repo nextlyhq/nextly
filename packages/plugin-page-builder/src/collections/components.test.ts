@@ -3,15 +3,16 @@
  *
  * The stored values stay `header`, `footer` and empty; only the words an
  * author reads change. Empty means the component suits anywhere on a page,
- * so the field says "Anywhere" while it holds nothing, and can be cleared
- * back to it.
+ * so the form's control offers "Anywhere" as a choice of its own beside
+ * Header and Footer, and writes empty for it (`admin/components-list/
+ * UseAsField`).
  *
  * @module collections/components.test
  */
 import { describe, expect, it } from "vitest";
 
 import { layoutAreaOptions } from "./areas";
-import { componentsCollection } from "./components";
+import { componentsCollection, USE_AS_FIELD_COMPONENT } from "./components";
 
 function areaField(): Record<string, unknown> {
   const field = componentsCollection().fields.find(
@@ -22,16 +23,16 @@ function areaField(): Record<string, unknown> {
 }
 
 describe("a component's area hint", () => {
-  it('is labelled "Use as", offering Header and Footer, and reads "Anywhere" when empty', () => {
+  it('is labelled "Use as", storing Header and Footer, drawn by the control that offers Anywhere too', () => {
     const field = areaField();
     expect(field.label).toBe("Use as");
     expect(
       (field.options as { label: string }[]).map(option => option.label)
     ).toEqual(["Header", "Footer"]);
-    expect(field.admin).toMatchObject({
-      placeholder: "Anywhere",
-      isClearable: true,
-    });
+    expect(field.admin).toEqual({ component: USE_AS_FIELD_COMPONENT });
+    expect(USE_AS_FIELD_COMPONENT).toBe(
+      "@nextlyhq/plugin-page-builder/admin#UseAsField"
+    );
   });
 
   it("keeps the stored values", () => {

@@ -10,6 +10,9 @@
  *    colour back.
  * 3. A slider (a Section's opacity): the canvas follows while the thumb
  *    moves; one Undo puts it back.
+ * 3a. A shadow's Blur slider (a Button's box shadow): the button's shadow
+ *    on the canvas follows while the thumb moves; one Undo puts back the
+ *    shadow from before the drag.
  * 4. Speed: the label drag on a processor slowed 4×. Each pointer move is
  *    timed from the move to the first canvas frame that shows the value that
  *    move asked for (`support/move-latency.ts`), read from the field. On a
@@ -44,6 +47,7 @@ test.describe.configure({ lock: [LOCK.siteStyle] });
 const ENTRIES = "/admin/api/collections/pages/entries";
 const HEADING = "00000000-0000-4000-8000-00000000d201";
 const SECTION = "00000000-0000-4000-8000-00000000d202";
+const BUTTON = "00000000-0000-4000-8000-00000000d203";
 
 const PRODUCTION = process.env.E2E_SERVER === "production";
 
@@ -76,15 +80,32 @@ const NODES = [
   },
 ];
 
-/** A draft page holding the blocks above, opened in the builder. */
-async function openNewPage(page: Page): Promise<void> {
+/** A Button with a shadow of one layer, for the shadow's sliders. */
+const SHADOWED_BUTTON = [
+  {
+    id: BUTTON,
+    type: "core/button",
+    version: 1,
+    props: { label: "A button to shade", href: "/shade" },
+    styles: {
+      base: { base: { boxShadow: "0px 4px 12px rgba(0, 0, 0, 0.2)" } },
+    },
+  },
+];
+
+/** A draft page holding `nodes`, opened in the builder once `first` shows. */
+async function openNewPage(
+  page: Page,
+  nodes: readonly unknown[] = NODES,
+  first: string = HEADING
+): Promise<void> {
   const stamp = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const created = await page.request.post(ENTRIES, {
     data: {
       title: `Live drag ${stamp}`,
       slug: `live-drag-${stamp}`,
       status: "draft",
-      content: { formatVersion: 1, kind: "page", nodes: NODES },
+      content: { formatVersion: 1, kind: "page", nodes },
     },
   });
   expect(created.ok(), await created.text()).toBe(true);
@@ -93,7 +114,7 @@ async function openNewPage(page: Page): Promise<void> {
   if (typeof id !== "string") throw new Error("the new page has no id");
   await page.setViewportSize({ width: 1440, height: 900 });
   await gotoAdmin(page, `/collections/pages/${id}/builder?field=content`);
-  await expect(canvasBlock(page, HEADING).first()).toBeVisible({
+  await expect(canvasBlock(page, first).first()).toBeVisible({
     timeout: 60_000,
   });
 }
@@ -204,8 +225,8 @@ test("the colour picker's colour follows the pointer on the canvas, as one undo 
   await openNewPage(page);
   const inspector = await headingText(page);
   await expect(undoButton(page)).toBeDisabled();
-  await inspector.getByRole("button", { name: /^Colour for Colou?r/ }).click();
-  const custom = page.getByRole("button", { name: "Custom colour" });
+  await inspector.getByRole("button", { name: /^Color for Color/ }).click();
+  const custom = page.getByRole("button", { name: "Custom color…" });
   if ((await custom.getAttribute("aria-expanded")) === "false") {
     await custom.click();
   }
@@ -269,16 +290,27 @@ test("the opacity slider moves the canvas while it moves, as one undo step", asy
   await thumb.scrollIntoViewIfNeeded();
   await expect(thumb).toBeInViewport();
   const start = await centreOf(thumb);
+  // Steps of a quarter of the track: a fixed distance can carry the thumb
+  // the whole way along a narrow track in one step.
+  const track = await thumb.evaluate(element => {
+    // The slider the thumb runs along: its root, or the thumb's wrapper's.
+    const host =
+      element.closest<HTMLElement>('[data-slot="slider"]') ??
+      element.parentElement?.parentElement ??
+      element;
+    return host.getBoundingClientRect().width;
+  });
+  const step = Math.max(Math.floor(track / 4), 4);
 
   await page.mouse.move(start.x, start.y);
   await page.mouse.down();
-  await page.mouse.move(start.x - 40, start.y, { steps: 5 });
+  await page.mouse.move(start.x - step, start.y, { steps: 5 });
   // Still held down: the canvas already draws the section fainter.
   await expect
     .poll(async () => Number(await drawn(page, SECTION, "opacity")))
     .toBeLessThan(1);
   const first = await drawn(page, SECTION, "opacity");
-  await page.mouse.move(start.x - 80, start.y, { steps: 5 });
+  await page.mouse.move(start.x - 2 * step, start.y, { steps: 5 });
   await expect
     .poll(async () => Number(await drawn(page, SECTION, "opacity")))
     .toBeLessThan(Number(first));
@@ -286,6 +318,48 @@ test("the opacity slider moves the canvas while it moves, as one undo step", asy
 
   await undoButton(page).click();
   await expect.poll(() => drawn(page, SECTION, "opacity")).toBe("1");
+  await expect(undoButton(page)).toBeDisabled();
+});
+
+test("a shadow's Blur slider moves the button's shadow while it moves, as one undo step", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await openNewPage(page, SHADOWED_BUTTON, BUTTON);
+  const inspector = await openStyleSection(
+    page,
+    () => canvasBlock(page, BUTTON).first().click(),
+    /^Effects(\s?has changes)?$/
+  );
+  await expect(undoButton(page)).toBeDisabled();
+  const before = await drawn(page, BUTTON, "box-shadow");
+  expect(before).toContain("12px");
+  const thumb = inspector.getByRole("slider", { name: "Blur slider" });
+  await thumb.scrollIntoViewIfNeeded();
+  await expect(thumb).toBeInViewport();
+  const start = await centreOf(thumb);
+  const track = await thumb.evaluate(element => {
+    const host =
+      element.closest<HTMLElement>('[data-slot="slider"]') ??
+      element.parentElement?.parentElement ??
+      element;
+    return host.getBoundingClientRect().width;
+  });
+  const step = Math.max(Math.floor(track / 4), 4);
+
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + step, start.y, { steps: 5 });
+  // Still held down: the canvas already draws the wider blur.
+  await expect.poll(() => drawn(page, BUTTON, "box-shadow")).not.toBe(before);
+  const first = await drawn(page, BUTTON, "box-shadow");
+  await page.mouse.move(start.x + 2 * step, start.y, { steps: 5 });
+  await expect.poll(() => drawn(page, BUTTON, "box-shadow")).not.toBe(first);
+  await page.mouse.up();
+
+  // One Undo takes the whole drag back, and there is nothing before it.
+  await undoButton(page).click();
+  await expect.poll(() => drawn(page, BUTTON, "box-shadow")).toBe(before);
   await expect(undoButton(page)).toBeDisabled();
 });
 

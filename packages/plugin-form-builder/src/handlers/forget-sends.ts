@@ -106,7 +106,8 @@ export async function recordSend(
   await ctx.services.collections.createEntryInTransaction(
     transaction,
     sendsSlugOf(ctx),
-    { submission: submissionId, ...send }
+    { submission: submissionId, ...send },
+    { as: "system" }
   );
 }
 
@@ -184,7 +185,8 @@ async function forgetSubmissionSends(
       await ctx.services.collections.deleteEntryInTransaction(
         write.transaction,
         resendsSlugOf(ctx),
-        String(row.id)
+        String(row.id),
+        { as: "system" }
       );
     }
   });
@@ -235,7 +237,8 @@ async function forgetBatch(
     await ctx.services.collections.deleteEntryInTransaction(
       write.transaction,
       slug,
-      String(send.id)
+      String(send.id),
+      { as: "system" }
     );
   }
   await ctx.services.email.forgetSends(
@@ -274,7 +277,8 @@ async function deleteFormSubmissions(
       await ctx.services.collections.deleteEntryInTransaction(
         write.transaction,
         submissionsSlug,
-        String(row.id)
+        String(row.id),
+        { as: "system" }
       );
     }
     if (data.length < DELETE_PAGE) return;

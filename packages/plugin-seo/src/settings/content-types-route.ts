@@ -7,6 +7,7 @@
  */
 import {
   addressableFields,
+  entryDateFieldNames,
   humanizeFieldName,
   NextlyError,
   publicAddressOf,
@@ -17,11 +18,17 @@ import {
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
 
-import { originsFrom, PRODUCTION_ADDRESSES_ENV } from "../canonical";
+import { copyReads, NOT_CONTENT } from "../outputs/plain-copy";
 import { siteWide } from "../permissions";
 import { isRecord, textOf } from "../plain-values";
 import { singleKey } from "../problems/page-types";
+import {
+  ownTitleIn,
+  titleSourcesOf,
+  type TitleFields,
+} from "../resolver/own-name";
 
+import { leftOutInCode } from "./ai-files";
 import {
   CONTENT_TYPES_ROUTE_PATH,
   SEO_SETTINGS_SLUG,
@@ -31,21 +38,25 @@ import {
   type PatternExample,
   type PatternField,
   type ContentTypeSource,
+  type CopyFieldChoice,
   type ListedContentType,
   type SeoContentType,
   type SwitchedOffType,
 } from "./contract";
 import { patternFields } from "./pattern-fields";
-import { TITLE_FIELDS } from "./patterns";
 
-/** The example a stored page gives for `fields`. */
+/**
+ * The example a stored page gives for `fields`, its title read from
+ * `titleFields`, the fields its type's pages are named from, as the page's
+ * head fills `{Title}` from them, so the preview shows the title the page
+ * is published with.
+ */
 function exampleOf(
   document: Readonly<Record<string, unknown>>,
-  fields: readonly PatternField[]
+  fields: readonly PatternField[],
+  titleFields: readonly string[]
 ): PatternExample {
-  const title = TITLE_FIELDS.map(name => textOf(document[name])).find(
-    value => value !== undefined
-  );
+  const title = ownTitleIn(document, titleFields)?.value;
   const values: Record<string, string | number> = {};
   for (const { name } of fields) {
     const value = document[name];
@@ -61,9 +72,11 @@ const labelOfField = (field: Record<string, unknown>, name: string): string =>
 
 /**
  * The type's own fields a structured data detail may be read from: every
- * field the entry itself holds but its SEO group, labelled as the admin
- * labels it, and each field inside a named group by its path
- * (`event.startsAt`), which a detail reads as it reads any other.
+ * field the entry itself holds, labelled as the admin labels it, and each
+ * field inside a named group by its path (`event.startsAt`), which a detail
+ * reads as it reads any other. The plugin's own SEO group is not one of the
+ * type's fields, so it is not listed itself; its fields are, by their path
+ * and marked as its, since a page reads a detail mapped to one.
  */
 function mappableFieldsOf(
   declared: readonly Record<string, unknown>[],
@@ -71,6 +84,10 @@ function mappableFieldsOf(
 ): MappableField[] {
   const fields: MappableField[] = [];
   for (const field of declared) {
+    if (within === undefined && isSeoGroup(field)) {
+      fields.push(...mappableFieldsOf(entryFields(field.fields), SEO_GROUP));
+      continue;
+    }
     const own = mappableField(field, within);
     if (own === undefined) continue;
     fields.push(own);
@@ -81,22 +98,63 @@ function mappableFieldsOf(
   return fields;
 }
 
-/** One field as a mapping choice, inside `within` where it is in a group. */
+/** The plugin's own SEO group, as the fields inside it are named. */
+const SEO_GROUP: MappableField = { name: "seo", label: "SEO", kind: "seo" };
+
+/** Whether a top-level field is the SEO group the plugin adds. */
+const isSeoGroup = (field: Record<string, unknown>): boolean =>
+  field.name === SEO_GROUP.name;
+
+/**
+ * One field as a mapping choice, inside `within` where it is in a group,
+ * keeping where that group comes from.
+ */
 function mappableField(
   field: Record<string, unknown>,
   within: MappableField | undefined
 ): MappableField | undefined {
   const { name } = field;
   if (typeof name !== "string" || name === "") return undefined;
-  if (within === undefined) {
-    return name === "seo"
-      ? undefined
-      : { name, label: labelOfField(field, name) };
-  }
+  if (within === undefined) return { name, label: labelOfField(field, name) };
   return {
     name: `${within.name}.${name}`,
     label: `${within.label} › ${labelOfField(field, name)}`,
+    ...(within.kind === undefined ? {} : { kind: within.kind }),
   };
+}
+
+/**
+ * The entry's own dates as the admin names them elsewhere (an entry's
+ * details, a list's columns), by the names core publishes them under.
+ */
+const ENTRY_DATE_LABELS: Readonly<Record<string, string>> = {
+  createdAt: "Created",
+  updatedAt: "Updated",
+  firstPublishedAt: "First published",
+};
+
+/**
+ * Every field a structured data detail may be read from: the type's own,
+ * then the dates every entry holds by itself, which core names
+ * (`entryDateFieldNames`), the first publication only where the type has
+ * the Draft/Published lifecycle (`status: true`). A page reads a detail
+ * mapped to one of these dates as it reads a declared field.
+ */
+function readableFieldsOf(
+  declared: readonly Record<string, unknown>[],
+  entity: "collection" | "single",
+  record: Record<string, unknown>
+): MappableField[] {
+  const dates = entryDateFieldNames(entity, {
+    statusLifecycle: record.status === true,
+  }).map(
+    (name): MappableField => ({
+      name,
+      label: ENTRY_DATE_LABELS[name] ?? humanizeFieldName(name),
+      kind: "built-in",
+    })
+  );
+  return [...mappableFieldsOf(declared), ...dates];
 }
 
 /**
@@ -109,6 +167,35 @@ function entryFields(fields: unknown): Record<string, unknown>[] {
     if (isRecord(field)) found.push(field);
   }
   return found;
+}
+
+/**
+ * The top-level fields a type's plain-text copies read or leave out, in
+ * the order the type declares them, as the "In plain-text copies" list
+ * offers them: each but its address, SEO and bookkeeping, which no copy
+ * ever holds, with why one is left out whatever the list says.
+ */
+function copyFieldsOf(
+  declared: readonly Record<string, unknown>[]
+): CopyFieldChoice[] {
+  return declared.flatMap(field => {
+    const { name, type } = field;
+    if (typeof name !== "string" || name === "" || NOT_CONTENT.has(name)) {
+      return [];
+    }
+    const leftOut = leftOutInCode(field)
+      ? "code"
+      : typeof type !== "string" || !copyReads(type)
+        ? "kind"
+        : undefined;
+    return [
+      {
+        name,
+        label: labelOfField(field, name),
+        ...(leftOut === undefined ? {} : { leftOut }),
+      },
+    ];
+  });
 }
 
 /** The label the admin's lists use for a collection. */
@@ -129,6 +216,16 @@ function sourceOf(
   if (record.source === "code") return "code";
   if (record.source === "ui") return "builder";
   return undefined;
+}
+
+/** Where core says a Single was made: one a plugin contributes is made in its code. */
+function singleSourceOf(
+  record: Record<string, unknown>
+): ContentTypeSource | undefined {
+  return typeof record.source === "string" &&
+    record.source.startsWith("plugin:")
+    ? "code"
+    : sourceOf(record);
 }
 
 /** Whether a type declares its own top-level field named `seo`. */
@@ -180,7 +277,8 @@ async function readableEntries(
 async function contentTypeOf(
   ctx: PluginRouteContext,
   slug: string,
-  withoutAddress: ReadonlySet<string>
+  withoutAddress: ReadonlySet<string>,
+  titleFields: TitleFields | undefined
 ): Promise<SeoContentType> {
   const meta: unknown = await ctx.services.collections.getCollection(slug, {});
   const record = isRecord(meta) ? meta : {};
@@ -192,14 +290,19 @@ async function contentTypeOf(
       label: field.label,
     }))
   );
-  const mappableFields = mappableFieldsOf(declared);
+  const mappableFields = readableFieldsOf(declared, "collection", record);
+  const copyFields = copyFieldsOf(declared);
   const isPublic = !withoutAddress.has(slug);
   // An example only from what the reader may read of the type's entries: the
   // settings permission alone must not show them a page's title.
   const { newest: entry, count } = await readableEntries(ctx, slug);
   let example: PatternExample | undefined;
   if (entry !== undefined) {
-    example = exampleOf(entry, fields);
+    example = exampleOf(
+      entry,
+      fields,
+      titleSourcesOf(ctx, slug, titleFields).fields
+    );
     if (isPublic) {
       const address = await publicAddressOf(
         { kind: "collection", slug },
@@ -216,6 +319,7 @@ async function contentTypeOf(
     ...(source === undefined ? {} : { source }),
     fields,
     mappableFields,
+    copyFields,
     ...(example === undefined ? {} : { example }),
     ...(count === undefined ? {} : { count }),
     public: isPublic,
@@ -234,7 +338,7 @@ function singleTypeOf(
 ): SeoContentType {
   const record = listed.find(each => each.slug === slug) ?? {};
   const declared = entryFields(record.fields);
-  const source = sourceOf(record);
+  const source = singleSourceOf(record);
   return {
     key: singleKey(slug),
     label: textOf(record.label) ?? slug,
@@ -247,7 +351,8 @@ function singleTypeOf(
         label: field.label,
       }))
     ),
-    mappableFields: mappableFieldsOf(declared),
+    mappableFields: readableFieldsOf(declared, "single", record),
+    copyFields: copyFieldsOf(declared),
     public: !withoutAddress.has(singleKey(slug)),
   };
 }
@@ -332,10 +437,13 @@ async function switchedOff(
  * The route that lists the collections the plugin adds SEO to, and
  * after them the site's other types, marked as having none.
  */
-export function contentTypesRoute(types: {
-  readonly collections: readonly string[];
-  readonly singles?: readonly string[];
-}): PluginRoute {
+export function contentTypesRoute(
+  types: {
+    readonly collections: readonly string[];
+    readonly singles?: readonly string[];
+  },
+  titleFields?: TitleFields
+): PluginRoute {
   return siteWide({
     method: "GET",
     path: CONTENT_TYPES_ROUTE_PATH,
@@ -359,7 +467,7 @@ export function contentTypesRoute(types: {
       const collections = types.collections;
       const items: ListedContentType[] = [];
       for (const slug of collections) {
-        items.push(await contentTypeOf(ctx, slug, withoutAddress));
+        items.push(await contentTypeOf(ctx, slug, withoutAddress, titleFields));
       }
       const singles = types.singles ?? [];
       if (singles.length > 0) {
@@ -396,9 +504,9 @@ export function settingsDocumentRoute(): PluginRoute {
       const single = ctx.self.singles[SEO_SETTINGS_SLUG] ?? SEO_SETTINGS_SLUG;
       const body: SettingsDocumentBody = {
         single,
-        // Read on every request, as the canonical rule and the staging guard
-        // read it, so the screen says what the server serves.
-        serverAddresses: originsFrom(process.env[PRODUCTION_ADDRESSES_ENV]),
+        // Core's for the deploy, as the canonical rule and the staging guard
+        // read them, so the screen says what the server serves.
+        serverAddresses: [...ctx.site.productionAddresses],
         canChange:
           ctx.caller !== null && (await ctx.caller.can("update", single)),
       };

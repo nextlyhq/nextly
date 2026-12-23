@@ -18,6 +18,7 @@ import {
   type BlockDocument,
   type ConditionDemand,
   type SourceDemand,
+  type StoredPageParts,
 } from "@nextlyhq/blocks-engine";
 import {
   bindingFieldShapes,
@@ -55,7 +56,11 @@ import type {
   ReadKind,
 } from "./context";
 import { listCollections } from "./list-collections";
-import { componentSource, layoutRegions } from "./next-documents";
+import {
+  componentSource,
+  embeddedDraftsFor,
+  layoutRegions,
+} from "./next-documents";
 import type { EntryPathReads } from "./next-entry-paths";
 import type { BlocksLayoutsProvider } from "./next-layouts";
 import {
@@ -160,7 +165,12 @@ async function readMediaById(
 ): Promise<PublicRecord> {
   if (!reads.budget.take({ kind: "related" })) return undefined;
   try {
-    const record = await media.findByID({ id, disableErrors: true });
+    // Trusted, as the renderer's other media reads are.
+    const record = await media.findByID({
+      overrideAccess: true,
+      id,
+      disableErrors: true,
+    });
     if (record === null) return null;
     return Object.fromEntries(
       ["id", ...fields]
@@ -236,11 +246,20 @@ async function readPublicEntry(args: {
   entrySource: EntrySource;
   entryRef: BlocksFieldShapeRef;
   reads: SourceReads;
+  /** The entry itself, already read: its granted working draft. */
+  inHand?: Readonly<Record<string, unknown>>;
 }): Promise<PublicRecord> {
   const { demand, slug, reads } = args;
   let record: PublicRecord;
   if (args.entrySource === "single") {
     record = await readSingle(reads, slug, demand.fields);
+  } else if (
+    args.inHand !== undefined &&
+    String(args.inHand.id) === String(args.entryId)
+  ) {
+    // The page's own entry, as it was read for the preview. Its relations
+    // are still followed as the public reads them, below.
+    record = args.inHand;
   } else {
     const id = args.entryId;
     if (typeof id !== "string" && typeof id !== "number") return undefined;
@@ -433,9 +452,24 @@ async function readFieldShapes(
  *
  * @experimental Settles with the editor's binding sources.
  */
+/**
+ * The key a route marks an entry with when it draws that entry's working
+ * draft, granted by a preview link: the bindings then read the entry's own
+ * fields from it, as read for the person who shared the link, and nothing
+ * else from it.
+ */
+export const GRANTED_DRAFT_KEY = "__nextlyGrantedDraft";
+
 export interface BindingSourcesArgs {
   /** The documents drawn, as the read pipeline prepared them. */
   readonly documents: readonly BlockDocument[];
+  /**
+   * The entry the page is drawn for, already read, where the route draws its
+   * working draft for a preview link: the page's own entry is answered from
+   * it rather than read published. Every other read (other entries, lists,
+   * relations, Singles) is made as published, whatever this holds.
+   */
+  readonly entryInHand?: Readonly<Record<string, unknown>>;
   /**
    * The media library, as the page's images are read from it: a relation a
    * binding follows into the built-in `media` collection (an image's alt text
@@ -447,6 +481,11 @@ export interface BindingSourcesArgs {
     findByID(args: {
       id: string;
       disableErrors?: boolean;
+      /**
+       * Set by the renderer, which reads an asset the page already shows: the
+       * instance's reads are checked unless they ask for trust.
+       */
+      overrideAccess?: boolean;
     }): Promise<Record<string, unknown> | null>;
   };
   /**
@@ -562,6 +601,9 @@ export async function readBindingSources(
           entrySource: args.entrySource,
           entryRef,
           reads,
+          ...(args.entryInHand === undefined
+            ? {}
+            : { inHand: args.entryInHand }),
         });
   const singles = await readSingles(demand.singles, reads);
   return {
@@ -706,6 +748,8 @@ export function routeReadSources(args: {
   layoutsProvider: BlocksLayoutsProvider | undefined;
   window: number | false | undefined;
   budget: QueryBudget;
+  /** The site frame's own choice of parts, in place of the entry's. */
+  parts?: StoredPageParts;
 }): PageReadSources {
   const { config, entry, context, budget, window } = args;
   const cache: ReadCache = {
@@ -713,12 +757,16 @@ export function routeReadSources(args: {
     locale: context.locale,
     window,
   };
+  const drafts = () => embeddedDraftsFor(config, entry, context);
   return {
+    // The drafts of what the page embeds that this render may draw, asked
+    // once between the two reads and only if either has something to read.
     components: componentSource(
       config,
       readerFor(config),
       budget,
-      context.locale
+      context.locale,
+      drafts
     ),
     layout: async () =>
       await layoutRegions({
@@ -727,10 +775,13 @@ export function routeReadSources(args: {
         entry,
         locale: context.locale,
         budget,
+        drafts,
+        ...(args.parts === undefined ? {} : { parts: args.parts }),
       }),
     bindings: async ask =>
       await readBindingSources({
         documents: ask.documents,
+        ...(entry[GRANTED_DRAFT_KEY] === true ? { entryInHand: entry } : {}),
         entrySource: args.entrySource,
         slug: context.collection,
         entryId: entry.id,

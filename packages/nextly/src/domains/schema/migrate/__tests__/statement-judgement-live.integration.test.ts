@@ -312,3 +312,253 @@ describe.each(LOCK_DIALECTS.filter(dialect => dialect !== "sqlite"))(
     );
   }
 );
+
+describe.each(LOCK_DIALECTS)(
+  "what a snapshot does not record of a constraint or an index, read on %s",
+  dialect => {
+    const P = `lnf_${randomBytes(3).toString("hex")}`;
+    const owners = `${P}_owners`;
+    const posts = `${P}_posts`;
+    const counted = `${P}_counted`;
+    let world: LockWorld;
+    let adapter: DrizzleAdapter;
+
+    const deferred =
+      dialect === "postgresql" ? " DEFERRABLE INITIALLY DEFERRED" : "";
+    const unenforced = dialect === "mysql" ? " NOT ENFORCED" : "";
+    const creates = [
+      `CREATE TABLE ${owners} (id integer PRIMARY KEY)`,
+      `CREATE TABLE ${posts} (id integer PRIMARY KEY, owner_id integer, other_id integer, score integer, slug varchar(64), CONSTRAINT ${P}_fk FOREIGN KEY (owner_id) REFERENCES ${owners} (id), CONSTRAINT ${P}_fkd FOREIGN KEY (other_id) REFERENCES ${owners} (id)${deferred}, CONSTRAINT ${P}_ck CHECK (score >= 0), CONSTRAINT ${P}_cku CHECK (score < 100)${unenforced})`,
+      `CREATE INDEX ${P}_plain ON ${posts} (score, slug)`,
+      `CREATE INDEX ${P}_desc ON ${posts} (score DESC)`,
+      ...(dialect === "postgresql"
+        ? [`CREATE INDEX ${P}_hash ON ${posts} USING hash (slug)`]
+        : []),
+      ...(dialect === "mysql"
+        ? [`CREATE FULLTEXT INDEX ${P}_text ON ${posts} (slug)`]
+        : []),
+    ];
+
+    beforeAll(async () => {
+      world = await lockWorld(dialect, { fresh: true });
+      adapter = await world.connect();
+      for (const statement of creates) await adapter.executeQuery(statement);
+    }, 120_000);
+
+    afterAll(async () => {
+      await adapter.disconnect();
+      await world.dispose();
+    }, 60_000);
+
+    it("tells a plain index from one built by another method", async () => {
+      const live = await readLiveSchema(adapter.getDrizzle(), dialect, creates);
+      expect(live.indexShape(posts, `${P}_plain`)).toBe("plain");
+      // A descending key is the same method: Nextly's own tables carry one.
+      expect(live.indexShape(posts, `${P}_desc`)).toBe("plain");
+      expect(live.indexShape(posts, `${P}_never`)).toBeUndefined();
+      if (dialect === "postgresql") {
+        expect(live.indexShape(posts, `${P}_hash`)).toBe("other");
+      }
+      if (dialect === "mysql") {
+        expect(live.indexShape(posts, `${P}_text`)).toBe("other");
+      }
+    });
+
+    it.runIf(dialect === "postgresql")(
+      "tells how each foreign key defers its check",
+      async () => {
+        const live = await readLiveSchema(
+          adapter.getDrizzle(),
+          dialect,
+          creates
+        );
+        expect(live.keyDeferrability(posts, `${P}_fk`)).toBe("not");
+        expect(live.keyDeferrability(posts, `${P}_fkd`)).toBe("deferred");
+      }
+    );
+
+    it.runIf(dialect === "mysql")(
+      "tells an enforced check from one that is not",
+      async () => {
+        const live = await readLiveSchema(
+          adapter.getDrizzle(),
+          dialect,
+          creates
+        );
+        expect(live.checkEnforced(posts, `${P}_ck`)).toBe(true);
+        expect(live.checkEnforced(posts, `${P}_cku`)).toBe(false);
+        expect(live.checkEnforced(posts, `${P}_never`)).toBeUndefined();
+      }
+    );
+
+    it.runIf(dialect === "sqlite")(
+      "tells whether a table's AUTOINCREMENT counter covers its rows",
+      async () => {
+        const covers = async () =>
+          (
+            await readLiveSchema(adapter.getDrizzle(), dialect, [
+              `CREATE TABLE ${counted} (id integer)`,
+              `CREATE TABLE ${posts} (id integer)`,
+            ])
+          ).counterCovers(counted);
+        await adapter.executeQuery(
+          `CREATE TABLE ${counted} (id INTEGER PRIMARY KEY AUTOINCREMENT, label text)`
+        );
+        // No row and no counter yet: nothing a key could be given out again from.
+        expect(await covers()).toBe(true);
+        await adapter.executeQuery(
+          `INSERT INTO ${counted} (label) VALUES ('a'), ('b'), ('c')`
+        );
+        expect(await covers()).toBe(true);
+        // The counter set back below the highest key, as a table copied by hand leaves it.
+        await adapter.executeQuery(
+          `UPDATE sqlite_sequence SET seq = 1 WHERE name = '${counted}'`
+        );
+        expect(await covers()).toBe(false);
+        await adapter.executeQuery(
+          `DELETE FROM sqlite_sequence WHERE name = '${counted}'`
+        );
+        expect(await covers()).toBe(false);
+        // The word in a default's text declares nothing: an empty table with no counter is not
+        // taken for an AUTOINCREMENT one that has yet to be written.
+        const worded = `${P}_worded`;
+        await adapter.executeQuery(
+          `CREATE TABLE ${worded} (id INTEGER PRIMARY KEY, note text DEFAULT 'no AUTOINCREMENT here')`
+        );
+        expect(
+          (
+            await readLiveSchema(adapter.getDrizzle(), dialect, [
+              `CREATE TABLE ${worded} (id integer)`,
+            ])
+          ).counterCovers(worded)
+        ).toBe(false);
+        // A column named rowid hides the table's own: the highest key is read from the key column.
+        const shadowed = `${P}_shadowed`;
+        await adapter.executeQuery(
+          `CREATE TABLE ${shadowed} (id INTEGER PRIMARY KEY AUTOINCREMENT, rowid text)`
+        );
+        await adapter.executeQuery(
+          `INSERT INTO ${shadowed} (rowid) VALUES ('100'), ('200')`
+        );
+        expect(
+          (
+            await readLiveSchema(adapter.getDrizzle(), dialect, [
+              `CREATE TABLE ${shadowed} (id integer)`,
+            ])
+          ).counterCovers(shadowed)
+        ).toBe(true);
+        // A table not declared AUTOINCREMENT has no counter to cover it.
+        expect(
+          (
+            await readLiveSchema(adapter.getDrizzle(), dialect, creates)
+          ).counterCovers(posts)
+        ).toBe(false);
+      }
+    );
+
+    it.runIf(dialect === "sqlite")(
+      "compares a counter with the highest key inside SQLite, and reads a key with a conflict clause",
+      async () => {
+        const coversOf = async (table: string) =>
+          (
+            await readLiveSchema(adapter.getDrizzle(), dialect, [
+              `CREATE TABLE ${table} (id integer)`,
+            ])
+          ).counterCovers(table);
+        // Above 2^53 a JavaScript number reads the counter and the key one below it as equal.
+        const large = `${P}_large`;
+        await adapter.executeQuery(
+          `CREATE TABLE ${large} (id INTEGER PRIMARY KEY AUTOINCREMENT, label text)`
+        );
+        await adapter.executeQuery(
+          `INSERT INTO ${large} (id, label) VALUES (9007199254740993, 'a')`
+        );
+        expect(await coversOf(large)).toBe(true);
+        await adapter.executeQuery(
+          `UPDATE sqlite_sequence SET seq = 9007199254740992 WHERE name = '${large}'`
+        );
+        expect(await coversOf(large)).toBe(false);
+        // `ON CONFLICT <resolution>` may stand between the key and AUTOINCREMENT.
+        const conflict = `${P}_conflict`;
+        await adapter.executeQuery(
+          `CREATE TABLE ${conflict} (id INTEGER PRIMARY KEY ON CONFLICT REPLACE AUTOINCREMENT, label text)`
+        );
+        await adapter.executeQuery(
+          `INSERT INTO ${conflict} (label) VALUES ('a'), ('b'), ('c')`
+        );
+        expect(await coversOf(conflict)).toBe(true);
+        await adapter.executeQuery(
+          `UPDATE sqlite_sequence SET seq = 1 WHERE name = '${conflict}'`
+        );
+        expect(await coversOf(conflict)).toBe(false);
+      }
+    );
+
+    it.runIf(dialect === "sqlite")(
+      "takes a counter stored as text for one that does not cover the rows",
+      async () => {
+        const texted = `${P}_texted`;
+        await adapter.executeQuery(
+          `CREATE TABLE ${texted} (id INTEGER PRIMARY KEY AUTOINCREMENT, label text)`
+        );
+        await adapter.executeQuery(
+          `INSERT INTO ${texted} (label) VALUES ('a'), ('b'), ('c')`
+        );
+        const covers = async () =>
+          (
+            await readLiveSchema(adapter.getDrizzle(), dialect, [
+              `CREATE TABLE ${texted} (id integer)`,
+            ])
+          ).counterCovers(texted);
+        expect(await covers()).toBe(true);
+        // `sqlite_sequence.seq` has no declared type, so a counter written by hand as text stays
+        // text, and SQLite orders every text above every integer: '1' would read as covering 3.
+        await adapter.executeQuery(
+          `UPDATE sqlite_sequence SET seq = '1' WHERE name = '${texted}'`
+        );
+        expect(await covers()).toBe(false);
+        // One that would cover as a number is not taken either: SQLite never writes text there.
+        await adapter.executeQuery(
+          `UPDATE sqlite_sequence SET seq = '5' WHERE name = '${texted}'`
+        );
+        expect(await covers()).toBe(false);
+      }
+    );
+
+    it.runIf(dialect === "sqlite")(
+      "reads a key declared AUTOINCREMENT at the table's level",
+      async () => {
+        const wrong: string[] = [];
+        for (const [table, key] of [
+          [`${P}_tablekey`, "PRIMARY KEY (id AUTOINCREMENT)"],
+          [`${P}_tablekeyd`, "PRIMARY KEY (id DESC AUTOINCREMENT)"],
+          [
+            `${P}_tablekeyc`,
+            "PRIMARY KEY (id COLLATE BINARY DESC AUTOINCREMENT)",
+          ],
+        ] as const) {
+          await adapter.executeQuery(
+            `CREATE TABLE ${table} (id INTEGER, label text, ${key})`
+          );
+          await adapter.executeQuery(
+            `INSERT INTO ${table} (label) VALUES ('a'), ('b'), ('c')`
+          );
+          const covers = async () =>
+            (
+              await readLiveSchema(adapter.getDrizzle(), dialect, [
+                `CREATE TABLE ${table} (id integer)`,
+              ])
+            ).counterCovers(table);
+          if (!(await covers())) wrong.push(`${key}: not read as covering`);
+          // Held to the same check as the column form: a counter below the highest key.
+          await adapter.executeQuery(
+            `UPDATE sqlite_sequence SET seq = 1 WHERE name = '${table}'`
+          );
+          if (await covers())
+            wrong.push(`${key}: a low counter read as covering`);
+        }
+        expect(wrong).toEqual([]);
+      }
+    );
+  }
+);

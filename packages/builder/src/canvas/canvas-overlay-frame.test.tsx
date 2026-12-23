@@ -36,14 +36,14 @@ import {
 } from "./canvas-frame";
 import { CanvasFrameProvider } from "./canvas-frame-context";
 import { CanvasMarks } from "./canvas-marks";
-import { useEditorState, type EditorState } from "../editor-state";
+import { useEditorState, type EditorState } from "../store/editor-state";
 import {
   framePointInHost,
   frameViewportOf,
   hostPointInFrame,
   overlaySpaceOf,
 } from "./geometry-dom";
-import { BlockKeyboardActions } from "../keyboard-actions";
+import { BlockKeyboardActions } from "../shell/keyboard-actions";
 import { CANVAS_ROOT_CLASS } from "../shell-state";
 
 const PAGE_MARKER = "data-test-page";
@@ -328,10 +328,10 @@ describe("chrome drawn over a frame lines up with the page", () => {
     layOut(frame);
 
     // Selected on the new root: the ring moves to the other block, which
-    // sits at the page's left edge, where the ring keeps to the page.
+    // sits at the page's left edge, where the ring stands in the well.
     rerender(drawn("second", "other"));
     await act(async () => undefined);
-    await vi.waitFor(() => expect(ringLeft()).toBe("0px"));
+    await vi.waitFor(() => expect(ringLeft()).toBe("-4px"));
   });
 
   it("draws the drop line at the frame's scale", () => {

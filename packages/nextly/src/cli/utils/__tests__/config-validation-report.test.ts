@@ -5,12 +5,24 @@
  * The configuration is a real file on disk, bundled by the loader every command uses, so what is
  * asserted is what esbuild reports for it, not a constructed failure.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { READ_ENTITIES } from "../../__tests__/helpers/commands-by-configuration";
+import {
+  NEXTLY_RUN_TIMEOUT,
+  runNextly,
+} from "../../__tests__/helpers/run-nextly";
 import { toCliError } from "../../errors";
 import { formatCliError } from "../../errors/render";
 import { clearConfigCache, loadConfig } from "../config-loader";
@@ -18,7 +30,10 @@ import { clearConfigCache, loadConfig } from "../config-loader";
 let dir: string;
 
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), "nextly-config-report-"));
+  // Resolved, because a command run in the folder names it by `process.cwd()`, which the
+  // operating system answers with the real path: on macOS the temporary folder sits behind a
+  // link (`/var` is `/private/var`), so the unresolved path never matched what was printed.
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "nextly-config-report-")));
   clearConfigCache();
   // A developer's machine unless a test says otherwise: under `CI` the source line is not shown,
   // and the runner that runs these sets it.
@@ -274,4 +289,222 @@ describe("a configuration that does not parse", () => {
     expect(report).toContain("nextly.config.ts:4:12");
     expect(occurrences(report, ":4:13"), report).toBe(0);
   });
+});
+
+describe("a configuration with several problems", () => {
+  // Three problems in two collections: a slug with a space, and a collection whose fields name
+  // one column twice and use a field type nothing offers. Each is reported, the first first.
+  const THREE_PROBLEMS = [
+    "export default {",
+    "  collections: [",
+    "    { slug: 'Blog Posts', fields: [{ name: 'title', type: 'text' }] },",
+    "    {",
+    "      slug: 'notes',",
+    "      fields: [",
+    "        { name: 'body', type: 'text' },",
+    "        { name: 'body', type: 'text' },",
+    "        { name: 'score', type: 'acme-rating' },",
+    "      ],",
+    "    },",
+    "  ],",
+    "};",
+    "",
+  ].join("\n");
+
+  // Run as a command runs it: a configuration that compiles is imported, which the test runner's
+  // own module loader cannot do in-process.
+  it(
+    "reports every problem with its path, the problem and the fix, then a count",
+    async () => {
+      writeFileSync(join(dir, "nextly.config.ts"), THREE_PROBLEMS);
+      const ran = await runNextly(["generate:types"], dir, {
+        DB_DIALECT: "sqlite",
+        DATABASE_URL: `file:${join(dir, "unused.db")}`,
+        NO_COLOR: "1",
+      });
+      const report = ran.stderr;
+
+      expect(ran.status, report).toBe(1);
+
+      expect(report, report).toContain("CONFIG_INVALID");
+      // Each problem, at its path in the configuration.
+      expect(report, report).toContain("collections[0].slug");
+      expect(report, report).toContain("collections[1].fields");
+      expect(report, report).toContain("collections[1].score.type");
+      expect(report, report).toContain("acme-rating");
+      // In the order the configuration declares them.
+      expect(report.indexOf("collections[0].slug")).toBeLessThan(
+        report.indexOf("collections[1].fields")
+      );
+      // And how many there are.
+      expect(report, report).toMatch(/3 problems/);
+      expect(report.replaceAll(dir, "<project>")).toMatchSnapshot();
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+});
+
+describe("a project with no configuration", () => {
+  // A command that reads the app's collections, Singles and field groups cannot act on a project
+  // whose configuration it cannot find: the default configuration has none, so it would generate,
+  // migrate or prune as if the app declared nothing.
+  it(
+    "is refused in one sentence, naming the paths looked in, -c and create-nextly-app",
+    async () => {
+      const ran = await runNextly(["generate:types"], dir, {
+        DB_DIALECT: "sqlite",
+        DATABASE_URL: `file:${join(dir, "unused.db")}`,
+        NO_COLOR: "1",
+      });
+      const report = ran.stderr;
+
+      expect(ran.status, report).toBe(1);
+      expect(report, report).toContain("CONFIG_MISSING");
+      // Every name and folder the search tries.
+      for (const looked of [
+        "nextly.config.ts",
+        "nextly.config.mts",
+        "nextly.config.js",
+        "nextly.config.mjs",
+        "src/",
+        "config/",
+      ]) {
+        expect(report, report).toContain(looked);
+      }
+      expect(report, report).toContain("-c");
+      expect(report, report).toContain("create-nextly-app");
+      expect(report.replaceAll(dir, "<project>")).toMatchSnapshot();
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+});
+
+describe("the loader, with no configuration file", () => {
+  it("refuses when asked to, naming every place it looked", async () => {
+    const refused = await loadConfig({ cwd: dir, missing: "refuse" }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(refused).toMatchObject({
+      code: "INVALID_INPUT",
+      logContext: { reason: "config-missing" },
+    });
+  });
+
+  // Commands that never read the app's entities, and the running site, go on as before.
+  it("gives the default configuration otherwise", async () => {
+    const loaded = await loadConfig({ cwd: dir });
+
+    expect(loaded.configPath).toBeUndefined();
+    expect(loaded.config.collections ?? []).toEqual([]);
+  });
+});
+
+describe("the loader, asked to refuse after a default was cached", () => {
+  // The default an earlier caller was given is no answer to one that reads the app's entities.
+  it("still refuses a project with no configuration file", async () => {
+    await loadConfig({ cwd: dir });
+
+    const refused = await loadConfig({ cwd: dir, missing: "refuse" }).then(
+      () => undefined,
+      (error: unknown) => error
+    );
+
+    expect(refused).toMatchObject({
+      logContext: { reason: "config-missing" },
+    });
+  });
+});
+
+describe("a committed Builder definition file with problems", () => {
+  // The configuration is sound; the definitions beside it name one field twice, and use a type
+  // nothing offers. Each command that reads the entities is run as a command is.
+  const CONFIG = [
+    "export default {",
+    "  collections: [",
+    "    { slug: 'notes', fields: [{ name: 'body', type: 'text' }] },",
+    "  ],",
+    "};",
+    "",
+  ].join("\n");
+  const DEFINITIONS = {
+    collections: [
+      { slug: "fine", fields: [{ name: "body", type: "text" }] },
+      {
+        slug: "cases",
+        fields: [
+          { name: "body", type: "text" },
+          { name: "body", type: "text" },
+        ],
+      },
+    ],
+    singles: [],
+    components: [
+      { slug: "card", fields: [{ name: "score", type: "acme-rating" }] },
+    ],
+  };
+
+  it(
+    "an invalid Builder definition is reported alike by every command",
+    async () => {
+      writeFileSync(join(dir, "nextly.config.ts"), CONFIG);
+      writeFileSync(join(dir, "ui-schema.json"), JSON.stringify(DEFINITIONS));
+      // Every file in the project, in any folder, with what it holds: loading a configuration leaves the empty folder
+      // its bundle was in, and no file.
+      const files = () =>
+        readdirSync(dir, { recursive: true, withFileTypes: true })
+          .filter(entry => entry.isFile())
+          .map(entry => join(entry.parentPath, entry.name))
+          .sort()
+          .map(path => [path, readFileSync(path, "utf8")]);
+      const before = files();
+      const wrong: string[] = [];
+      const reports = new Map<string, string>();
+
+      // A few at a time: each run compiles the CLI from source.
+      const waiting = [...READ_ENTITIES];
+      const runNext = async (): Promise<void> => {
+        for (let args = waiting.shift(); args; args = waiting.shift()) {
+          const name = args.join(" ");
+          const ran = await runNextly([...args], dir, {
+            DB_DIALECT: "sqlite",
+            DATABASE_URL: `file:${join(dir, "unused.db")}`,
+            NO_COLOR: "1",
+          });
+          if (ran.status !== 1)
+            wrong.push(`${name}: exit ${String(ran.status)}`);
+          const at = ran.stderr.indexOf("✗");
+          reports.set(
+            name,
+            (at === -1 ? ran.stderr : ran.stderr.slice(at)).trim()
+          );
+        }
+      };
+      await Promise.all([runNext(), runNext(), runNext()]);
+
+      const [first = ""] = reports.values();
+      for (const [name, report] of reports) {
+        if (report !== first)
+          wrong.push(`${name}: a different report: ${report}`);
+      }
+      expect(wrong).toEqual([]);
+      expect(reports.size).toBe(READ_ENTITIES.length);
+      // Each problem, at its place in the file, in the file's order, and how many there are.
+      expect(first).toContain("CONFIG_INVALID");
+      const places = [
+        "ui-schema.json collections[1].fields",
+        "ui-schema.json components[0].score.type",
+      ].map(place => first.indexOf(place));
+      expect(
+        places.every(at => at >= 0),
+        first
+      ).toBe(true);
+      expect(places[0]).toBeLessThan(places[1] ?? -1);
+      expect(first).toMatch(/2 problems/);
+      // Nothing written, and no database made.
+      expect(files()).toEqual(before);
+    },
+    NEXTLY_RUN_TIMEOUT * 5
+  );
 });

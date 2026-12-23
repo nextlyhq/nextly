@@ -215,10 +215,13 @@ describe("the errors a command can end with", () => {
   it("no command ends with exit 1 except through the error shape", () => {
     // `exitWithError` prints the shape and exits; a run exits after `reportCliError` (`run.ts`),
     // and the entry point's last handler covers the CLI failing to load before any command exists.
+    // `exitRun` is the run's way out for a code a caller already decided, once its usage data
+    // is sent; it decides no status of its own.
     const allowed = new Set([
       join("cli", "errors", "report.ts"),
       join("cli", "run.ts"),
       join("cli", "nextly.ts"),
+      join("cli", "usage-data", "exit.ts"),
     ]);
     const literal = /process\.exit\(\s*1\s*\)|process\.exitCode\s*=\s*1\b/;
     // A status worked out at run time ends a command too. Each is a command's own verdict, and
@@ -484,13 +487,23 @@ describe("what a message tells the user to type", () => {
           )
         ),
     ];
+    // Another tool's flags a message names on purpose, each with the command it belongs to, so
+    // the advice stays exact rather than paraphrased. A flag joins only with the command it is
+    // typed in; a nextly flag of the same name would still have to be defined.
+    const otherToolsFlags = new Map([["--cached", "git rm --cached"]]);
     const unknown = new Set<string>();
     for (const text of texts) {
       // A whole flag only: `tsc --noEmit` is another tool's, and not a nextly flag cut short.
-      for (const [flag] of text.matchAll(
+      for (const match of text.matchAll(
         /(?<![\w-])--[a-z][a-z-]*[a-z](?![\w-])/g
       )) {
-        if (!flags.has(flag)) unknown.add(flag);
+        const [flag] = match;
+        if (flags.has(flag)) continue;
+        const command = otherToolsFlags.get(flag);
+        // Allowed only where the text spells that command out, as typed.
+        const before = text.slice(0, (match.index ?? 0) + flag.length);
+        if (command !== undefined && before.endsWith(command)) continue;
+        unknown.add(flag);
       }
       for (const match of text.matchAll(
         /\bnextly ([a-z][a-z0-9:-]*)(?: ([a-z][a-z0-9-]*))?/g

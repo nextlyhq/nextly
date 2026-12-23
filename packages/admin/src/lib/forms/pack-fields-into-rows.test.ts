@@ -1,7 +1,13 @@
+import { readFileSync } from "node:fs";
+
 import type { FieldConfig } from "nextly/config";
 import { describe, it, expect } from "vitest";
 
-import { packFieldsIntoRows } from "./pack-fields-into-rows";
+import {
+  fieldWeight,
+  packFieldsIntoRows,
+  WHOLE_ROW_FIELD_TYPES,
+} from "./pack-fields-into-rows";
 
 // Lightweight builders for terse assertions. The renderer only inspects
 // `type`, `name`, and `admin.width` — nothing else here matters.
@@ -98,5 +104,47 @@ describe("packFieldsIntoRows", () => {
     const a = text("a", "fifty percent"); // not parseable
     const b = text("b", "50%");
     expect(packFieldsIntoRows([a, b])).toEqual([[a], [b]]);
+  });
+});
+
+/** The shared table of cases, read by path as every surface's test reads it. */
+interface WidthCases {
+  wholeRowTypes: string[];
+  cases: Array<{
+    name: string;
+    fields: Array<{ type: string; width?: string }>;
+    rows: number[][];
+  }>;
+}
+const table = JSON.parse(
+  readFileSync(new URL("./field-width-cases.json", import.meta.url), "utf8")
+) as WidthCases;
+
+describe("the shared table of width cases", () => {
+  it.each(table.cases.map(c => [c.name, c] as const))("%s", (_name, c) => {
+    const fields = c.fields.map((f, i) => ({
+      type: f.type,
+      name: `f${i}`,
+      ...(f.width === undefined ? {} : { admin: { width: f.width } }),
+    }));
+    const rows = packFieldsIntoRows(fields).map(row =>
+      row.map(field => fields.indexOf(field))
+    );
+    expect(rows).toEqual(c.rows);
+  });
+
+  it("names the same whole-row types the rule keeps", () => {
+    expect([...WHOLE_ROW_FIELD_TYPES].sort()).toEqual(
+      [...table.wholeRowTypes].sort()
+    );
+  });
+});
+
+describe("fieldWeight", () => {
+  it("draws a whole-row type across its row whatever width it sets, as the rule places it alone", () => {
+    for (const type of WHOLE_ROW_FIELD_TYPES) {
+      expect(fieldWeight({ type, admin: { width: "50%" } }), type).toBe(100);
+    }
+    expect(fieldWeight({ type: "text", admin: { width: "50%" } })).toBe(50);
   });
 });

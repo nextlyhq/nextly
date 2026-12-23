@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   acceptPatternsOf,
   fileMatchesAccept,
-  mediaIdsOf,
+  fileIdsOf,
   safeUploadName,
   uploadLimitOf,
 } from "./upload-rules";
@@ -106,11 +106,11 @@ describe("safeUploadName", () => {
   });
 });
 
-describe("mediaIdsOf", () => {
+describe("fileIdsOf", () => {
   it("reads one id or a list, skipping what is not an id", () => {
-    expect(mediaIdsOf("m1")).toEqual(["m1"]);
-    expect(mediaIdsOf(["m1", "", 3, null, "m2"])).toEqual(["m1", "m2"]);
-    expect(mediaIdsOf("")).toEqual([]);
-    expect(mediaIdsOf({ id: "m1" })).toEqual([]);
+    expect(fileIdsOf("m1")).toEqual(["m1"]);
+    expect(fileIdsOf(["m1", "", 3, null, "m2"])).toEqual(["m1", "m2"]);
+    expect(fileIdsOf("")).toEqual([]);
+    expect(fileIdsOf({ id: "m1" })).toEqual([]);
   });
 });

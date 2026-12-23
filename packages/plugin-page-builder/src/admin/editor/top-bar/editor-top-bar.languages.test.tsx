@@ -1,0 +1,140 @@
+// @vitest-environment jsdom
+
+/**
+ * The page's Languages button in the builder's bar: the admin's own, reached
+ * through `@nextlyhq/plugin-sdk/admin`, placed beside the page's history on a
+ * page's bar.
+ *
+ * Everything else in the bar is stood in for by nothing, and the button by
+ * one that says where it was placed: whether it draws itself (one language, an
+ * untranslated page) is the admin's, tested beside it.
+ *
+ * @module admin/editor/top-bar/editor-top-bar.languages.test
+ */
+import { cleanup, render, screen } from "@testing-library/react";
+import * as React from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { EditorView } from "../editor-view";
+
+import { useEditorTopBar, type TopBarPage } from "./editor-top-bar";
+
+const { nothing } = vi.hoisted(() => ({ nothing: (): null => null }));
+
+vi.mock("@nextlyhq/plugin-sdk/admin", () => ({
+  DocumentLanguages: () => <p data-testid="languages" />,
+  DocumentSaveAndPublish: () => null,
+  EnvironmentBarMark: () => null,
+  // No second view of the page here: the bar draws no Page | Details.
+  useDocumentDetails: () => null,
+  // No history offered here: the bar draws no History.
+  useDocumentViewHistory: () => null,
+  DocumentHistoryPanel: () => null,
+  // No share, no publish holds and no rows for the page's menu here: each
+  // has its own component's tests.
+  DocumentSharePreview: ({ children }: { children: React.ReactNode }) =>
+    children,
+  useCanSharePreview: () => false,
+  useDocumentPublishHolds: () => null,
+  useDocumentMenuActions: () => null,
+}));
+vi.mock("@nextlyhq/builder/shell", () => ({
+  BreakpointSwitcher: () => null,
+  PageChecksChip: () => null,
+  useDocumentView: (view: unknown) => view,
+  useLatestCallback: (call: unknown) => call,
+  useLatestOptionalCallback: (call: unknown) => call,
+  useShowInspector: () => undefined,
+}));
+vi.mock("./history-buttons", () => ({
+  HistoryButtons: () => <p data-testid="history" />,
+}));
+vi.mock("./page-title-switcher", () => ({ PageTitleSwitcher: nothing }));
+vi.mock("./editor-more-menu", () => ({ EditorMoreMenu: nothing }));
+vi.mock("./design-changes-offer", () => ({ DesignChangesOffer: nothing }));
+vi.mock("./editor-search", () => ({ SearchButton: nothing }));
+vi.mock("./preview-button", () => ({ PreviewButton: nothing }));
+vi.mock("../../bindings-report/BindingsToFixChip", () => ({
+  BindingsToFixChip: nothing,
+}));
+vi.mock("../../DocumentStatusPill", () => ({ DocumentStatusPill: nothing }));
+vi.mock("../../TemplateOwnDesigns", () => ({ OwnDesignsChip: nothing }));
+vi.mock("../canvas/canvas-preview-mode", () => ({ CanvasModeSwitch: nothing }));
+vi.mock("../design/site-style-studios", () => ({
+  siteStyleStatus: () => undefined,
+}));
+vi.mock("../header-footer/region-done-dialog", () => ({
+  RegionSaveAndPublish: nothing,
+}));
+vi.mock("../page-checks/page-read-meter", () => ({ PageReadMeter: nothing }));
+
+/** The editor's view, as much of it as the bar reads: a page's. */
+function view(): EditorView {
+  return {
+    editor: { document: { kind: "page" } },
+    page: { document: { kind: "page" } },
+    requestPanel: () => {},
+    search: { setOpen: () => {} },
+    chooseDevice: () => {},
+    setPreviewWidth: () => {},
+    userId: "author-1",
+    documentDirty: false,
+    previewMode: false,
+    inline: {
+      commit: () => {},
+      editing: false,
+      editingRich: false,
+      inspecting: false,
+    },
+    canvasRender: {
+      styleContext: { breakpoints: [], namedClasses: undefined },
+      definitions: undefined,
+    },
+    siteTokens: undefined,
+    canvasRegions: undefined,
+    regionEditing: { topBar: undefined, preview: undefined },
+    siteStylePending: false,
+    siteStyleError: null,
+    editedBreakpoint: "base",
+    previewWidth: null,
+    pages: { currentPage: null },
+  } as unknown as EditorView;
+}
+
+const PAGE = {
+  title: "About us",
+  field: "body",
+  canvas: null,
+  visitor: {},
+  pageData: null,
+  openAsForm: undefined,
+  pageChecks: [],
+  pageFacts: {},
+  openSettingsTab: () => {},
+} as unknown as TopBarPage;
+
+function Bar(): React.JSX.Element {
+  const { topBar, topBarCenter, topBarEnd } = useEditorTopBar(view(), PAGE);
+  return (
+    <header>
+      <div data-testid="start">{topBar}</div>
+      <div data-testid="centre">{topBarCenter}</div>
+      <div data-testid="end">{topBarEnd}</div>
+    </header>
+  );
+}
+
+afterEach(() => {
+  cleanup();
+});
+
+describe("the builder's bar places the page's Languages button", () => {
+  it("beside the page's history, at the start of a page's bar", () => {
+    render(<Bar />);
+    const languages = screen.getByTestId("languages");
+    expect(screen.getByTestId("start").contains(languages)).toBe(true);
+    expect(screen.getByTestId("history").nextElementSibling).toBe(languages);
+    // One button, the start's alone.
+    expect(screen.getAllByTestId("languages")).toHaveLength(1);
+  });
+});

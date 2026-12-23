@@ -687,6 +687,18 @@ describe("where a setting binding may be saved", () => {
     ]);
   });
 
+  it("refuses one following a block style setting", () => {
+    // A block style is worn in the block's classes, which no other block's
+    // prop can follow.
+    const card = component(
+      [heading("a", "A"), heading("b", "B", { text: follows("look") })],
+      [exposure("look", "a", "blockStyle", "style")]
+    );
+    expect(codes(card)).toEqual([
+      ["/nodes/1/bindings/text", "invalid-binding", "error"],
+    ]);
+  });
+
   it("refuses the setting's own block following it", () => {
     const card = component(
       [heading("a", "A", { text: follows("title") })],

@@ -1,21 +1,21 @@
 /**
- * Migrate Create Command (F11 PR 3 rewrite)
- *
- * Implements `nextly migrate:create` per the F11 spec §6.1.
+ * `nextly migrate:create`.
  *
  * The command reads `nextly.config.ts`, loads the latest snapshot from
- * `migrations/meta/`, computes the diff via the F4 Option E diff engine,
- * prompts the operator about possible renames via clack, generates the
- * SQL via the shared `pipeline/sql-templates/` module, and writes a
- * paired `migrations/<ts>_<slug>.sql` + `migrations/meta/<ts>_<slug>.snapshot.json`.
+ * `migrations/meta/`, diffs the two, asks about possible renames at a
+ * terminal, generates the SQL through the shared `pipeline/sql-templates/`
+ * module, and writes a paired `migrations/<ts>_<slug>.sql` +
+ * `migrations/meta/<ts>_<slug>.snapshot.json`, with any file a translated
+ * entity needs beside them. It ends by listing every file it wrote and what
+ * each migration captures (`written-files.ts`).
  *
- * Does NOT connect to a database — the diff is between the config and
- * the latest snapshot, both file-based.
+ * The diff is between the config and the latest snapshot, both file-based.
  *
- * Exit codes (per spec):
- *   0 - File written.
+ * Exit codes, as its help ends with them:
+ *   0 - Files written, or nothing to capture: no pending schema changes, so
+ *       nothing is written. A script that must fail on pending changes runs
+ *       `nextly migrate:check`.
  *   1 - Error (bad config, snapshot unreadable, prompt cancelled).
- *   2 - No changes detected (config matches latest snapshot).
  *
  * @module cli/commands/migrate-create
  * @since 1.0.0
@@ -36,7 +36,7 @@
  * nextly migrate:create --name=custom_seed --blank
  * ```
  *
- * **Runtime restriction (F11):** This module is CLI-only. Do NOT import
+ * **Runtime restriction:** This module is CLI-only. Do NOT import
  * it from runtime code (init/, route-handler/, dispatcher/, api/,
  * actions/, direct-api/, routeHandler.ts, next.ts). The deployed
  * Next.js app must not perform schema migrations at boot. Enforced by
@@ -51,7 +51,13 @@ import { dirname, relative, resolve } from "node:path";
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { Command } from "commander";
 
-import { buildExtensionSchema } from "../../domains/schema/extension/build-extension-schema";
+import type { FieldGroupNaming } from "../../domains/field-groups/services/field-group-storage-names";
+import { refuseWhileSaveLeftPartWay } from "../../domains/schema/builder-save/save-in-progress";
+import { configuredPluginNames } from "../../domains/schema/extension/active-schema";
+import {
+  buildExtensionSchema,
+  type ExtensionSchema,
+} from "../../domains/schema/extension/build-extension-schema";
 import type { SchemaContribution } from "../../domains/schema/extension/run-hooks";
 import { canPrompt } from "../../domains/schema/migrate/can-prompt";
 import {
@@ -63,20 +69,23 @@ import {
   type DataLossConsent,
   type Deletion,
 } from "../../domains/schema/migrate/data-loss-consent";
+import { countEntityRows } from "../../domains/schema/migrate/entity-shared-rows";
+import {
+  blankLineHeader,
+  blankLineIn,
+  nothingToRecordNotice,
+  refuseUnrecordableMerge,
+} from "../../domains/schema/migrate/history-line";
 import {
   orderedMigrations,
   type PluginMigration,
 } from "../../domains/schema/migrate/plugin/plugin-migration";
 import { appMigrationInputs } from "../../domains/schema/migrate-create/app-migration-inputs";
 import { contributedElementsOf } from "../../domains/schema/migrate-create/app-stream";
-import {
-  declaredPermissionsOf,
-  describePermissionChange,
-} from "../../domains/schema/migrate-create/declared-permissions";
-import { describeSettingsChange } from "../../domains/schema/migrate-create/entity-settings";
+import type { EntityProvenance } from "../../domains/schema/migrate-create/departed-plugin-entities";
 import {
   formatBlankFile,
-  formatTimestamp,
+  migrationBaseName,
   slugify,
 } from "../../domains/schema/migrate-create/format-file";
 import {
@@ -94,6 +103,7 @@ import {
   prepareWhole,
   publishHeld,
 } from "../../domains/schema/migrate-create/writer-hold";
+import { formatWrittenFiles } from "../../domains/schema/migrate-create/written-files";
 import type {
   ContributedElements,
   TableSpec,
@@ -107,17 +117,21 @@ import { NextlyError } from "../../errors/nextly-error";
 import type { PluginDefinition } from "../../plugins/plugin-context";
 import { pluginAdminSlug } from "../../plugins/plugin-slug";
 import { topoSortPlugins } from "../../plugins/topo-sort";
-import { CORE_TABLE_NAMES } from "../../schemas/core-schema";
+import { CORE_TABLE_NAMES } from "../../schemas/core-table-names";
+import { schemaDatabaseUrl } from "../../shared/lib/database-url";
 import type { CommandContext } from "../context";
 import { projectPath, reportDryRun } from "../dry-run";
+import { databaseDialectDiffers } from "../errors/areas/database";
 import {
   consentTookTheName,
   migrationCreateCancelled,
   migrationDeletionsDeclined,
+  fieldGroupNamesOptionInvalid,
   migrationNameRequired,
   recordSnapshotNeedsAppMigration,
 } from "../errors/areas/migrate-create";
 import {
+  type CliError,
   configDeclarationError,
   exitWithError,
   toCliError,
@@ -125,15 +139,13 @@ import {
 import {
   type CLIDatabaseAdapter,
   createCliAdapter,
+  detectDialectFromUrl,
   getDialectDisplayName,
   type MissingDatabase,
   openDryRunAdapter,
   type SupportedDialect,
 } from "../utils/adapter";
-import {
-  requireDatabaseEnv,
-  loadConfigOrExit,
-} from "../utils/command-prerequisites";
+import { loadConfigOrExit } from "../utils/command-prerequisites";
 import { bundleAndRequire } from "../utils/config-bundler";
 import { loadConfig } from "../utils/config-loader";
 import {
@@ -143,6 +155,7 @@ import {
   type AcceptDataLossOption,
 } from "../utils/data-loss-consent";
 import { formatDuration } from "../utils/logger";
+import { readWithoutDatabase } from "../utils/project-dialect";
 
 import { commandRun } from "./command-run";
 import { isPluginDefinition } from "./plugin-definition-shape";
@@ -152,6 +165,9 @@ import { isPluginDefinition } from "./plugin-definition-shape";
 // ============================================================================
 
 export interface MigrateCreateCommandOptions {
+  /** The dialect the migration is written for, where nothing else says (`projectDialect`). */
+  dialect?: SupportedDialect;
+
   /**
    * Migration name (required for non-blank). Slug-cased; the timestamp
    * prefix is added automatically.
@@ -174,6 +190,15 @@ export interface MigrateCreateCommandOptions {
    * @default false
    */
   acceptRenames?: boolean;
+
+  /**
+   * Only meaningful when the run cannot prompt (`canPrompt`), where a field that looks moved into
+   * or out of a group is otherwise declined: deleted at its old place and added empty at its new
+   * one. Carries every such field as a move, its values copied to the new place first. The column
+   * a move drops still needs the data-loss consent, as every drop does.
+   * @default false
+   */
+  acceptMoves?: boolean;
 
   /**
    * Generate a PLUGIN's migration module instead of the app's `.sql` file.
@@ -200,6 +225,14 @@ export interface MigrateCreateCommandOptions {
    * @default false
    */
   recordSnapshot?: boolean;
+
+  /**
+   * `--field-group-names=current`: write the migration that moves the history's field groups to
+   * the current names (`dynamic_field_groups`, `fg_<slug>`). It changes nothing in the database,
+   * whose storage `nextly migrate:field-groups` moves. Refused while the config has changes to
+   * migrate. The name defaults to `field_group_current_names`.
+   */
+  fieldGroupNames?: string;
 
   /**
    * `--dry-run`: plan the migration as a real run does, rename questions included, print it and
@@ -245,7 +278,9 @@ interface ResolvedMigrateCreateOptions extends MigrateCreateCommandOptions {
  */
 function recordModeReader(
   recording: boolean | undefined,
-  dryRun: boolean | undefined
+  dryRun: boolean | undefined,
+  /** The dialect the migrations are for, which the database is opened as (`readWithoutDatabase`). */
+  dialect: SupportedDialect
 ): {
   read?: (tableName: string) => Promise<readonly string[]>;
   close: () => Promise<void>;
@@ -256,7 +291,10 @@ function recordModeReader(
   let adapter: Promise<CLIDatabaseAdapter | MissingDatabase> | undefined;
   return {
     read: async tableName => {
-      adapter ??= dryRun === true ? openDryRunAdapter() : createCliAdapter();
+      adapter ??=
+        dryRun === true
+          ? openDryRunAdapter({ dialect })
+          : createCliAdapter({ dialect });
       const opened = await adapter;
       if ("missing" in opened) return [];
       const { companionColumnNames } = await import(
@@ -271,6 +309,172 @@ function recordModeReader(
       const opened = adapter ? await adapter : undefined;
       if (opened && !("missing" in opened)) await opened.disconnect();
     },
+  };
+}
+
+/**
+ * `--record-snapshot` reads the translations tables of the database `DATABASE_URL` names, and
+ * records them in a migration written for `dialect`: one whose scheme names another database
+ * would record that database's tables, so it is refused before anything is read. A URL whose
+ * scheme names none is opened as `dialect`, and its driver says whether it is one. A dry run
+ * reports the refusal instead, as it reports every other the real run would make.
+ */
+function refuseRecordingAnotherDialect(
+  options: Pick<ResolvedMigrateCreateOptions, "recordSnapshot" | "dryRun">,
+  dialect: SupportedDialect,
+  logger: CommandContext["logger"]
+): void {
+  if (options.recordSnapshot !== true) return;
+  // The URL the command would open (`schemaDatabaseUrl`), as the connection reads it.
+  const url = schemaDatabaseUrl(process.env)?.url;
+  const named = url ? detectDialectFromUrl(url) : undefined;
+  if (named === undefined || named === dialect) return;
+  const refusal = databaseDialectDiffers(dialect, named);
+  // A dry run reports what the real run would refuse, and exits 0.
+  if (options.dryRun === true) {
+    reportDryRun(logger, { changes: [], refusals: [dryRunLineOf(refusal)] });
+    process.exit(0);
+  }
+  exitWithError(logger, refusal);
+}
+
+/**
+ * The database `DATABASE_URL` names, opened read-only on the first ask, as the deletion counts open
+ * it, and closed by `close`. One that cannot be reached within the counts' connect limit answers
+ * undefined.
+ */
+function reachableDatabase(dialect: SupportedDialect): {
+  open: () => Promise<CLIDatabaseAdapter | undefined>;
+  close: () => Promise<void>;
+} {
+  let opening: Promise<CLIDatabaseAdapter | MissingDatabase> | undefined;
+  let opened: CLIDatabaseAdapter | undefined;
+  const open = async (): Promise<CLIDatabaseAdapter | undefined> => {
+    if (opening === undefined) {
+      opening = openDryRunAdapter({ dialect });
+      const within = await Promise.race([
+        opening.then(
+          result => ("missing" in result ? undefined : result),
+          () => undefined
+        ),
+        new Promise<"timed-out">(resolve =>
+          setTimeout(() => resolve("timed-out"), COUNT_CONNECT_MS).unref()
+        ),
+      ]);
+      if (within === "timed-out") {
+        // An open that arrives late is closed, so it holds the process open no longer than it must.
+        opening.then(
+          late => ("missing" in late ? undefined : late.disconnect()),
+          () => undefined
+        );
+      } else {
+        opened = within;
+      }
+    }
+    return opened;
+  };
+  return {
+    open,
+    close: async () => {
+      await opened?.disconnect().catch(() => undefined);
+    },
+  };
+}
+
+/**
+ * What `read` finds in the database this migration is for, opened and closed around it.
+ * Undefined where no database of this dialect can be reached or read: every such read is a fact a
+ * run may go without.
+ */
+async function readReachableDatabase<T>(
+  dialect: SupportedDialect,
+  read: (adapter: DrizzleAdapter) => Promise<T | undefined>
+): Promise<T | undefined> {
+  // A URL whose scheme names another database is not the one this migration is for.
+  const url = schemaDatabaseUrl(process.env)?.url;
+  const named = url ? detectDialectFromUrl(url) : undefined;
+  if (named !== undefined && named !== dialect) return undefined;
+  const database = reachableDatabase(dialect);
+  try {
+    const adapter = await database.open();
+    if (adapter === undefined) return undefined;
+    return await read(adapter as unknown as DrizzleAdapter);
+  } catch {
+    return undefined;
+  } finally {
+    await database.close();
+  }
+}
+
+/**
+ * The field-group names the database is on, for the first migration of a project
+ * (`AppMigrationInputsArgs.firstFieldGroupNaming`): a site an earlier release set up by its
+ * development starts holds its groups under the legacy names, and a migration that made them under
+ * the current ones would be one its own database could not record. Undefined where the database
+ * holds no registry or cannot be read.
+ */
+function databaseFieldGroupNaming(
+  dialect: SupportedDialect
+): Promise<FieldGroupNaming | undefined> {
+  return readReachableDatabase(dialect, async adapter => {
+    const { standingRegistryNaming } = await import(
+      "../../domains/field-groups/services/field-group-new-site"
+    );
+    return standingRegistryNaming(adapter);
+  });
+}
+
+/**
+ * Which plugin each entity the database's registries record belongs to
+ * (`AppMigrationInputsArgs.entityProvenance`), asked only for an entity the newest snapshot records
+ * without naming its plugin. Undefined where the database cannot be reached or read: the
+ * snapshot's own record is then all the run has. `migrate:check` asks the same, so both judge an
+ * older history alike.
+ */
+export function databaseEntityProvenance(
+  dialect: SupportedDialect
+): Promise<EntityProvenance | undefined> {
+  return readReachableDatabase(dialect, async adapter => {
+    const { readEntityProvenance } = await import(
+      "../../domains/schema/migrate-create/departed-plugin-entities"
+    );
+    return readEntityProvenance(adapter.getDrizzle(), dialect);
+  });
+}
+
+/**
+ * What the file is written against for an older unique index a field that stops being unique
+ * leaves holding its column (`liveUniqueIndexes`), read from {@link reachableDatabase}. Nothing is
+ * opened for a run with no field that stops being unique. One that cannot be read answers
+ * undefined, which the run says, and the file drops only Nextly's own index.
+ */
+function uniqueIndexReader(dialect: SupportedDialect): {
+  read: (
+    tableName: string
+  ) => Promise<ReadonlyMap<string, readonly (string | null)[]> | undefined>;
+  close: () => Promise<void>;
+} {
+  const database = reachableDatabase(dialect);
+  return {
+    read: async tableName => {
+      const adapter = await database.open();
+      if (adapter === undefined) return undefined;
+      const { readUniqueIndexesByColumn } = await import(
+        "../../domains/schema/pipeline/live-table-facts"
+      );
+      try {
+        // The CLI adapter is the Drizzle adapter its factory made, as every command that reads
+        // with it treats it.
+        return await readUniqueIndexesByColumn(
+          (adapter as unknown as DrizzleAdapter).getDrizzle(),
+          dialect,
+          tableName
+        );
+      } catch {
+        return undefined;
+      }
+    },
+    close: database.close,
   };
 }
 
@@ -292,6 +496,11 @@ const PLAN_REFUSAL_CODES: ReadonlySet<string> = new Set([
   // confirmed.
   "NEXTLY_UPGRADE_TABLE_NAME_COLLISION",
   "NEXTLY_UPGRADE_IN_PROGRESS",
+  // `upgrade`'s localisation steps: two configured language codes that become one.
+  "NEXTLY_LANGUAGE_CODES_COLLIDE",
+  "NEXTLY_UPGRADE_LOCALISATION_UNRESOLVED",
+  // A column the upgrade moves held by an index on more than it: refused before anything changes.
+  "NEXTLY_UPGRADE_COLUMN_HELD",
   // `migrate:resolve`'s checks: the file, its snapshot, the live schema
   // against it, and the ledger's state for the mode asked for.
   "NEXTLY_MIGRATION_RESOLVE_PRECONDITION",
@@ -326,10 +535,14 @@ export function dryRunRefusalOf(error: unknown): string | undefined {
     )
   ) {
     // As the real run prints it: the CLI error it maps to, with its code.
-    const printed = toCliError(error);
-    return `${printed.what} ${printed.why} ${printed.next} (${printed.code})`;
+    return dryRunLineOf(toCliError(error));
   }
   return error.publicMessage;
+}
+
+/** The refusal a dry run reports for `error`, in the words the real run ends with. */
+function dryRunLineOf(error: CliError): string {
+  return `${error.what} ${error.why} ${error.next} (${error.code})`;
 }
 
 /**
@@ -472,6 +685,29 @@ export async function countWhereReadable(
       counted.push(one?.[0] ?? deletion);
     }
   }
+  // An entity's rows in shared tables, counted as `nextly migrate` counts them (`countEntityRows`),
+  // within what is left of the budget; past it, they are listed without a count.
+  let listed: Deletion[] = counted;
+  const left = deadline - Date.now();
+  const entityRowsToCount = counted.some(
+    d => d.kind === "rows" && d.of !== undefined && d.count === undefined
+  );
+  if (entityRowsToCount && (stopped || left <= 0)) {
+    stopped = true;
+  } else if (entityRowsToCount) {
+    const entityRows = countEntityRows(counted, {
+      db,
+      dialect,
+      adapter: opened,
+    });
+    const done = await within(entityRows, left);
+    if (done === "timed-out") {
+      stopped = true;
+      unfinished = entityRows;
+    } else if (done !== undefined) {
+      listed = done;
+    }
+  }
   if (stopped) {
     logger.info(
       "Counts stopped at their time limit; the rest are listed without one."
@@ -481,7 +717,7 @@ export async function countWhereReadable(
   const close = () => opened.disconnect().catch(() => undefined);
   if (unfinished === undefined) await close();
   else void unfinished.then(close, close);
-  return counted;
+  return listed;
 }
 
 /** `work`'s result, or `timed-out` once `ms` have passed first; undefined where it failed. */
@@ -497,6 +733,60 @@ async function within<T>(
     return await Promise.race([work, timedOut]).catch(() => undefined);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * Refuses a change whose deletions take an element another owner built on the app's tables
+ * (`removed-elements.ts`), read from the database `DATABASE_URL` names, opened read-only as the
+ * deletion counts open it. Where no database is there to read, the run says the change was not
+ * checked here: `nextly migrate` checks the file against its own database before its first
+ * statement. A database that is there but whose record of other owners' elements cannot be read
+ * refuses, as everywhere else.
+ */
+async function refuseRemovingOthersElementsIn(
+  deletions: readonly Deletion[],
+  dialect: SupportedDialect,
+  logger: CommandContext["logger"],
+  /** What this run compiled of the configuration: what each owner declares. None where nothing declares a schema. */
+  extensionSchema: ExtensionSchema | undefined,
+  /** The plugins the configuration lists, whatever each declares (`configuredPluginNames`). */
+  configuredPlugins: ReadonlySet<string>
+): Promise<void> {
+  if (!deletions.some(deletion => deletion.core !== true)) return;
+  const opened = await openDryRunAdapter({ dialect }).catch(
+    (error: unknown): MissingDatabase => ({
+      missing: error instanceof Error ? error.message : String(error),
+    })
+  );
+  if ("missing" in opened) {
+    logger.warn(
+      `What this migration removes was not checked against what other owners built on its tables, because no database could be read (${opened.missing}). \`nextly migrate\` checks it before running the file.`
+    );
+    return;
+  }
+  try {
+    const { databaseRemovedElementsSources, refuseRemovingOthersElements } =
+      await import("../../domains/schema/ownership/removed-elements");
+    await refuseRemovingOthersElements({
+      deletions,
+      dialect,
+      entity: "The migration",
+      // The CLI adapter is the Drizzle adapter its factory made, as every command that reads with
+      // it treats it.
+      sources: databaseRemovedElementsSources(
+        opened as unknown as DrizzleAdapter,
+        dialect,
+        {
+          extensionSchema: () => Promise.resolve(extensionSchema ?? null),
+          configuredPlugins,
+        }
+      ),
+      // The code-first change has the fields' columns: each column names its field.
+      fieldOf: (_table, column) => column,
+    });
+  } finally {
+    await opened.disconnect();
   }
 }
 
@@ -555,6 +845,8 @@ async function judgeMigrationDeletions(
     ask: askToDeleteInTerminal,
     print: line => logger.info(line),
     approved: args.approved,
+    // It writes the deletions into a file; `nextly migrate` judges them again as it makes them.
+    deletesNow: false,
   });
   if (verdict.kind === "declined") throw migrationDeletionsDeclined();
   requireConsented(verdict);
@@ -577,6 +869,19 @@ export async function runMigrateCreate(
   // file and a plugin module have none.
   if (options.recordSnapshot === true && (options.blank || options.plugin)) {
     exitWithError(logger, recordSnapshotNeedsAppMigration());
+  }
+  // The transition writes the app's migration and snapshot alone, and only to the current names.
+  if (
+    options.fieldGroupNames !== undefined &&
+    (options.fieldGroupNames !== "current" ||
+      options.blank === true ||
+      options.plugin !== undefined ||
+      options.recordSnapshot === true)
+  ) {
+    exitWithError(
+      logger,
+      fieldGroupNamesOptionInvalid(options.fieldGroupNames)
+    );
   }
 
   if (options.plugin) {
@@ -609,18 +914,16 @@ export async function runMigrateCreate(
 
   logger.header("Migrate Create");
 
-  // F11 PR 3: dialect comes from DATABASE_URL (no DB connection needed —
-  // we just need to know which SQL flavor to emit). validateDatabaseEnv
-  // handles the parsing without opening a connection.
-  const dbValidation = requireDatabaseEnv(logger);
-  const dialect = dbValidation.dialect;
-
   // Resolve the migration name. --name flag takes precedence over the
   // positional argument. Required for non-blank invocations.
   const name =
     options.name ??
     nameArg ??
-    (options.recordSnapshot === true ? "record_translated_fields" : undefined);
+    (options.recordSnapshot === true
+      ? "record_translated_fields"
+      : options.fieldGroupNames === "current"
+        ? "field_group_current_names"
+        : undefined);
   if (!options.blank && !name) {
     // `--accept-data-loss` takes an optional list, so a name written after it is read as the list.
     if (typeof options.acceptDataLoss === "string") {
@@ -635,6 +938,9 @@ export async function runMigrateCreate(
       configPath: options.config,
       cwd: options.cwd,
       debug: options.verbose,
+      // A blank migration reads no entity, only the migrations folder, so a project with no
+      // configuration file writes it there as it did; every other run plans from the entities.
+      missing: options.blank ? "defaults" : "refuse",
     },
     logger
   );
@@ -648,8 +954,6 @@ export async function runMigrateCreate(
   const cwd = options.cwd ?? process.cwd();
   const migrationsDir = resolve(cwd, configResult.config.db.migrationsDir);
 
-  logger.keyValue("Dialect", getDialectDisplayName(dialect));
-
   // A real run holds the project's migration files from here, its first read
   // of the folder, to its files' write, questions included, so no other
   // writer reads the same snapshot or writes beside it. A dry run writes
@@ -661,6 +965,37 @@ export async function runMigrateCreate(
   });
   held.enter();
   try {
+    // The SQL to write is the dialect's, which needs no database: from `--dialect`, the migration
+    // history or the environment, read without connecting. Read once the folder is held, so the
+    // history is the one this run writes after, not one another writer has since added to.
+    const definitionFile = configResult.config.db.uiSchemaFile;
+    const { dialect, definitionPresent, definitionIgnored } =
+      await readWithoutDatabase({
+        flag: options.dialect,
+        projectRoot: cwd,
+        migrationsDir,
+        definitionFile,
+        logger,
+      });
+    logger.keyValue("Dialect", getDialectDisplayName(dialect));
+    refuseRecordingAnotherDialect(options, dialect, logger);
+
+    // A Builder save this machine left part-way against this database refuses the command, a
+    // blank migration's included: what it would write from is not what the database holds. Asked
+    // once the folder is held, so a save that started while this waited for it is seen too.
+    // Another machine's or another database's is named only.
+    try {
+      await refuseWhileSaveLeftPartWay({
+        projectRoot: cwd,
+        postgresSchema: configResult.config.db.postgres?.schema,
+        notice: line => logger.warn(line),
+      });
+    } catch (error) {
+      exitWithError(logger, error);
+    }
+    // Branches written without each other that change the same thing cannot
+    // be recorded as merged; ones that change different things are, below.
+    await refuseUnrecordableMerge(migrationsDir);
     // --blank: write a stub file and exit. No diff, no prompts.
     if (options.blank) {
       await runBlankPath(
@@ -673,6 +1008,15 @@ export async function runMigrateCreate(
         options.dryRun === true
       );
       return;
+    }
+
+    // What the run writes from is what the project commits: a Builder definition file git
+    // ignores is named, though the run goes on, since the developer writing the migration has it.
+    // A blank migration reads no definition, so it is named only here.
+    if (definitionPresent && definitionIgnored) {
+      logger.warn(
+        `The Schema Builder's definition file, ${definitionFile}, is ignored by git, so the migration is written from a file the project does not commit, and \`migrate:check\` refuses it. Commit ${definitionFile}.`
+      );
     }
 
     // The data-loss consent, read before anything is planned, so a malformed
@@ -699,6 +1043,13 @@ export async function runMigrateCreate(
           "Pass --non-interactive to use it (typically only for CI)."
       );
     }
+    // The same for moves: at a terminal, each one is asked about.
+    if (options.acceptMoves === true && !nonInteractive) {
+      logger.warn(
+        "--accept-moves has no effect in interactive mode: each possible move is asked about. " +
+          "Pass --non-interactive to use it (typically only for CI)."
+      );
+    }
 
     // The inputs every app migration is generated from, read and checked as
     // the server reads them for a Schema Builder save (`appMigrationInputs`).
@@ -717,6 +1068,10 @@ export async function runMigrateCreate(
         migrationsDir,
         dialect,
         logger,
+        firstFieldGroupNaming: () => databaseFieldGroupNaming(dialect),
+        // A departed plugin's entities, recorded before snapshots named their plugin, are told
+        // from the app's own by the database's registry rows where one can be reached.
+        entityProvenance: () => databaseEntityProvenance(dialect),
       });
     } catch (error) {
       // A field declaration Nextly cannot use ends the run as `migrate:check`
@@ -742,10 +1097,8 @@ export async function runMigrateCreate(
     // Every permission the config declares, by owner, which every snapshot records; a plugin
     // release that only adds or removes one is a migration of its own. Read before the empty-schema
     // check: an app with no table yet may still declare permissions, which travel as a migration.
-    const permissions = declaredPermissionsOf(configResult.config, {
-      collections,
-      singles,
-    });
+    // A departed plugin's own permissions are kept as recorded (`appMigrationInputs`).
+    const { permissions } = inputs;
     // Either side counts: the config declaring one now, or the newest snapshot recording one the
     // config no longer declares, whose removal is a change too.
     const ownsAny = (record: { app: object; plugins: object } | undefined) =>
@@ -758,7 +1111,13 @@ export async function runMigrateCreate(
     // with nothing to record does, rather than suggesting --blank, which --record-snapshot refuses.
     if (nothing && options.recordSnapshot === true)
       nothingToRecord(logger, options.dryRun);
-    if (nothing && !declaresPermissions) {
+    // The move to the current field-group names is written even for a project that has nothing
+    // left: its history still records names, which the first entity it gains is written under.
+    if (
+      nothing &&
+      !declaresPermissions &&
+      options.fieldGroupNames !== "current"
+    ) {
       logger.warn(
         "No collections, singles, components, or extension tables defined in config."
       );
@@ -772,7 +1131,14 @@ export async function runMigrateCreate(
 
     // `--record-snapshot` records which fields are translated as the database holds them, so it reads
     // the translations tables, connecting only once it has one to check. Every other run stays offline.
-    const live = recordModeReader(options.recordSnapshot, options.dryRun);
+    const live = recordModeReader(
+      options.recordSnapshot,
+      options.dryRun,
+      dialect
+    );
+    // An older unique index a field that stops being unique leaves holding its column is read from
+    // the database, and only then (`uniqueIndexReader`).
+    const uniques = uniqueIndexReader(dialect);
     // The deletions as judged, with their counts where the database could be read, listed again
     // once the file is written.
     let counted: readonly Deletion[] = [];
@@ -794,17 +1160,33 @@ export async function runMigrateCreate(
         components,
         // The starting point the inputs were checked against, read once.
         previous: inputs.latest,
+        // The names the inputs resolved field groups under: the history's, or the current names
+        // for a new project, whose history starts on them.
+        fieldGroupNaming: inputs.fieldGroupNaming,
         metadataUpserts,
         previousMetadataUpserts,
         permissions,
         nonInteractive,
         autoAcceptRenames: options.acceptRenames === true,
+        // Fields moved into or out of a group are looked for, and asked about as renames are.
+        codeMoves: { acceptAll: options.acceptMoves === true },
         recordSnapshot: options.recordSnapshot === true,
+        fieldGroupTransition: options.fieldGroupNames === "current",
         liveCompanionColumns: live.read,
+        liveUniqueIndexes: uniques.read,
         dryRun: options.dryRun === true,
         releaseHeldBack: options.releaseHeldBack === true,
-        judgeDeletions: deletions =>
-          judgeMigrationDeletions(deletions, {
+        judgeDeletions: async deletions => {
+          // What the change removes takes no element another owner built there, judged before
+          // the consent is asked for and before anything is written.
+          await refuseRemovingOthersElementsIn(
+            deletions,
+            dialect,
+            logger,
+            inputs.appStream.extensionSchema,
+            configuredPluginNames(configResult.config.plugins ?? [])
+          );
+          return judgeMigrationDeletions(deletions, {
             consent,
             dialect,
             dryRun: options.dryRun === true,
@@ -813,7 +1195,8 @@ export async function runMigrateCreate(
             counted: listed => {
               counted = listed;
             },
-          }),
+          });
+        },
       });
     } catch (error) {
       // F11 PR 3 review fix #3: distinguish "operator cancelled prompt"
@@ -829,6 +1212,7 @@ export async function runMigrateCreate(
       );
     } finally {
       await live.close();
+      await uniques.close();
     }
 
     if (result === null && options.recordSnapshot === true) {
@@ -840,6 +1224,10 @@ export async function runMigrateCreate(
       logger.info(
         "No changes detected. Your config matches the latest snapshot."
       );
+      // Run to record a merge of migrations written without each other, it
+      // found none to record: they make the same change, and one of them goes.
+      const sameChange = await nothingToRecordNotice(migrationsDir);
+      if (sameChange !== undefined) logger.warn(sameChange);
       // Nothing to do is not a failure: 0, as every command ends a run with
       // nothing to do.
       endNothingToDo(logger, options.dryRun);
@@ -864,8 +1252,13 @@ export async function runMigrateCreate(
       );
     } else if (options.recordSnapshot === true) {
       logger.newline();
-      logger.success(`Recorded translated fields → ${result.snapshotPath}`);
-      logger.success(`Migration (changes nothing) → ${result.sqlPath}`);
+      // Paths from the project, as every file the command writes is named.
+      logger.success(
+        `Recorded translated fields → ${projectPath(cwd, result.snapshotPath)}`
+      );
+      logger.success(
+        `Migration (changes nothing) → ${projectPath(cwd, result.sqlPath)}`
+      );
       logger.newline();
       logger.info("Next steps:");
       logger.item("Commit both files", 1);
@@ -876,15 +1269,13 @@ export async function runMigrateCreate(
       return;
     }
     logger.newline();
-    logger.success(`Created migration → ${result.sqlPath}`);
-    logger.success(`Snapshot → ${result.snapshotPath}`);
+    logger.success(`Created migration → ${projectPath(cwd, result.sqlPath)}`);
+    // Every file the run wrote, by its path from the project, and under each migration the
+    // entities it captures with what changed in each, in the words `migrate:check` uses.
+    logger.info(
+      formatWrittenFiles(result.written, path => projectPath(cwd, path))
+    );
     logger.keyValue("Operations", result.operationCount);
-    for (const change of result.settingsChanges) {
-      logger.item(`Settings: ${describeSettingsChange(change)}`, 1);
-    }
-    for (const change of result.permissionChanges) {
-      logger.item(`Permissions: ${describePermissionChange(change)}`, 1);
-    }
     if (result.renamesAccepted > 0) {
       logger.keyValue("Renames accepted", result.renamesAccepted);
     }
@@ -925,7 +1316,8 @@ async function runBlankPath(
   const { logger } = context;
 
   const now = new Date();
-  const baseName = `${formatTimestamp(now)}_${slugify(name)}`;
+  // Named as every migration file is (`migrationBaseName`).
+  const baseName = migrationBaseName(now, name);
   const sqlPath = resolve(migrationsDir, `${baseName}.sql`);
 
   // F11 PR 3 review fix #7: pass the slug-only name (not the timestamp-
@@ -934,6 +1326,9 @@ async function runBlankPath(
   // "-- Migration: 20260429_154500_123_custom_seed").
   const content = formatBlankFile(slugify(name), dialect, now, {
     transaction,
+    // The migration it is written after and the other branch ends in the
+    // folder, which no snapshot records for a blank file.
+    line: blankLineHeader(await blankLineIn(migrationsDir)),
   });
   // A dry run prints the file and its path, and writes neither the file nor its folder.
   if (dryRun) {
@@ -957,7 +1352,10 @@ async function runBlankPath(
 
   const duration = Date.now() - startTime;
   logger.newline();
-  logger.success(`Created blank migration → ${sqlPath}`);
+  // By its path from the project, as every file the command writes is named.
+  logger.success(
+    `Created blank migration → ${projectPath(context.cwd, sqlPath)}`
+  );
   logger.newline();
   logger.divider();
   logger.success(`Blank migration created in ${formatDuration(duration)}`);
@@ -1711,5 +2109,3 @@ export async function migrateCreateAction(
     exitWithError(context.logger, error);
   }
 }
-
-export { registerMigrateCreateCommand } from "./migrate-create.command";

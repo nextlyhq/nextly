@@ -14,6 +14,7 @@ import { text, textarea, select, json, date, relationship } from "nextly";
 import type { ResolvedFormBuilderConfig } from "../types";
 
 import { accessWithDefaults } from "./access-defaults";
+import { withOverrideFields } from "./override-fields";
 
 /**
  * Extended CollectionConfig with isPlugin support.
@@ -63,15 +64,22 @@ function sameIndex(
  * and by what tells the admin which fields are the host's own.
  */
 function builtInSubmissionFields(formSlug: string): FieldConfig[] {
+  // Every field here describes the submission (who sent it, from where, how
+  // it was handled), not content written in a language, so each text field
+  // is `localized: false`: kept once for every language on the main table.
   return [
     // ============================================================
     // Form Relationship
     // ============================================================
+    // Every submission belongs to a form, and the plugin's write seam
+    // refuses one without it (`prepareSubmissionForWrite`). It is not
+    // `required` here because that would make the column NOT NULL, and an
+    // installation from a release that kept it nullable could hold a row
+    // without one: its upgrade would then be refused.
     relationship({
       name: "form",
       label: "Form",
       relationTo: formSlug,
-      required: true,
       admin: {
         readOnly: true,
         description: "The form this submission belongs to",
@@ -118,6 +126,7 @@ function builtInSubmissionFields(formSlug: string): FieldConfig[] {
 
     text({
       name: "spamReason",
+      localized: false,
       label: "Spam Reason",
       admin: {
         readOnly: true,
@@ -131,6 +140,7 @@ function builtInSubmissionFields(formSlug: string): FieldConfig[] {
     // ============================================================
     textarea({
       name: "notes",
+      localized: false,
       label: "Internal Notes",
       admin: {
         description: "Notes visible only to admins (not shown to submitter)",
@@ -142,6 +152,7 @@ function builtInSubmissionFields(formSlug: string): FieldConfig[] {
     // ============================================================
     text({
       name: "ipAddress",
+      localized: false,
       label: "IP Address",
       admin: {
         readOnly: true,
@@ -151,6 +162,7 @@ function builtInSubmissionFields(formSlug: string): FieldConfig[] {
 
     text({
       name: "userAgent",
+      localized: false,
       label: "User Agent",
       admin: {
         readOnly: true,
@@ -163,6 +175,7 @@ function builtInSubmissionFields(formSlug: string): FieldConfig[] {
     // exceed what a short text column holds on MySQL.
     textarea({
       name: "page",
+      localized: false,
       label: "Page",
       admin: { hidden: true },
     }),
@@ -192,6 +205,7 @@ function builtInSubmissionFields(formSlug: string): FieldConfig[] {
 
     text({
       name: "editedBy",
+      localized: false,
       label: "Edited By",
       admin: {
         readOnly: true,
@@ -205,9 +219,13 @@ function builtInSubmissionFields(formSlug: string): FieldConfig[] {
     // taken from a caller, and empty when the form allows several responses
     // or the submission is spam. Unique per form (see `indexes`), so two
     // submissions with the same value cannot both be stored.
+    // Shared by every language: the unique index above is built on the main
+    // table, and one person's response is one response whatever language
+    // they answered in.
     text({
       name: "responseKey",
       label: "One-response key",
+      localized: false,
       admin: { hidden: true },
     }),
 
@@ -226,6 +244,7 @@ function builtInSubmissionFields(formSlug: string): FieldConfig[] {
     // taken from a caller.
     text({
       name: "title",
+      localized: false,
       label: "Sender",
       admin: { hidden: true },
     }),
@@ -234,18 +253,22 @@ function builtInSubmissionFields(formSlug: string): FieldConfig[] {
 
 /**
  * The fields a host added to the submissions collection: every named
- * top-level field that is not one of the plugin's own, and not one the host
- * hid from the admin. The submission page shows them, since it replaces the
- * default editor that would have drawn them.
+ * top-level field of the collection as built that is not one of the
+ * plugin's own, and not one the host hid from the admin. The submission page
+ * shows them, since it replaces the default editor that would have drawn
+ * them. Read from the built collection rather than building it again, so a
+ * host's function-style override is asked once and the page describes the
+ * fields the collection was registered with.
  */
 export function submissionExtensionFields(
-  pluginConfig: ResolvedFormBuilderConfig
+  pluginConfig: ResolvedFormBuilderConfig,
+  collection: Pick<CollectionConfig, "fields">
 ): Array<{ name: string; label: string; type: string }> {
   const builtIn = new Set(
     builtInSubmissionFields(pluginConfig.formOverrides.slug).map(fieldName)
   );
-  return submissionsCollection(pluginConfig)
-    .fields.filter(field => !hiddenFromAdmin(field))
+  return collection.fields
+    .filter(field => !hiddenFromAdmin(field))
     .map(field => ({
       name: fieldName(field),
       label: fieldLabel(field),
@@ -318,13 +341,13 @@ export function submissionsCollection(
   // Get the forms collection slug for the relationship
   const formSlug = pluginConfig.formOverrides.slug;
 
-  // The plugin's own fields, then any the host adds through
-  // formSubmissionOverrides (a function-style override is resolved in
-  // plugin.ts before it reaches here).
-  const submissionFields: FieldConfig[] = [
-    ...builtInSubmissionFields(formSlug),
-    ...(Array.isArray(additionalFields) ? additionalFields : []),
-  ];
+  // The plugin's own fields with the host's from formSubmissionOverrides: a
+  // list appended to them, or a function given them that returns the whole
+  // list.
+  const submissionFields = withOverrideFields(
+    builtInSubmissionFields(formSlug),
+    additionalFields
+  );
 
   // Convert hyphenated slug to underscored table name (e.g., "form-submissions" -> "form_submissions")
   const dbName = slug.replace(/-/g, "_");

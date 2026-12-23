@@ -99,6 +99,12 @@ export interface EntityToDelete {
    * references as this collection's.
    */
   readonly fieldSlug?: string | null;
+  /**
+   * The plugin that declares it, where one does. What that plugin added to the entity's own tables
+   * is its own and goes with it, as its collection does when it is pruned; what any other owner
+   * added still refuses the delete. Absent for the app's own and the Builder's entities.
+   */
+  readonly plugin?: string;
 }
 
 /** How a set of deletes is judged. */
@@ -449,7 +455,15 @@ export async function findEntityDependents(
         kind === "collection"
           ? []
           : retainedKeysInto(own, records, new Set(records.tables)),
-      elements: records.elements.filter(element => own.has(element.table)),
+      elements: records.elements.filter(
+        element =>
+          own.has(element.table) &&
+          !(
+            entity.plugin !== undefined &&
+            element.owner.kind === "plugin" &&
+            element.owner.id === entity.plugin
+          )
+      ),
     };
     if (hasAny(dependents)) {
       // Entities of different kinds may share a slug and be deleted together; a later one is
@@ -521,6 +535,64 @@ export async function fieldGroupUsedBy(
   sources: Pick<DependentsSources, "fieldOwners">
 ): Promise<FieldReference[]> {
   return placementsAmong(await sources.fieldOwners(), slug);
+}
+
+/**
+ * One use of a field group: a field placing it, or, with `via`, a field placing another field group
+ * that uses it, directly or further down a chain.
+ */
+export interface FieldGroupUse extends FieldReference {
+  /**
+   * The field groups between the holder and the one asked about, holder side first: a Single
+   * placing `c`, which places `b`, which places the one asked about, is `["c", "b"]`; its
+   * `fieldPath` places `c`. Absent for a direct use.
+   */
+  readonly via?: readonly string[];
+}
+
+/**
+ * Every use of one field group among `owners`: each field placing it, then each holder reaching it
+ * through other field groups, marked with the chain (`via`). A field group is never its own user,
+ * and each field group on a chain is walked once, in the order first met, so a ring ends. What the
+ * field group's own "used by" list shows with its indirect users, and who a move into or out of it
+ * is refused naming (`fieldGroupUsersClause`).
+ */
+export function fieldGroupUsesAmong(
+  owners: readonly FieldOwner[],
+  slug: string
+): FieldGroupUse[] {
+  const uses: FieldGroupUse[] = [...placementsAmong(owners, slug)];
+  const walked = new Set([slug]);
+  const pending = uses
+    .filter(use => use.entityType === "fieldGroup")
+    .map(use => ({ group: use.entitySlug, via: [use.entitySlug] }));
+  for (let next = pending.shift(); next !== undefined; next = pending.shift()) {
+    if (walked.has(next.group)) continue;
+    walked.add(next.group);
+    for (const use of placementsAmong(owners, next.group)) {
+      if (use.entityType === "fieldGroup" && use.entitySlug === slug) continue;
+      uses.push({ ...use, via: next.via });
+      if (use.entityType === "fieldGroup") {
+        pending.push({
+          group: use.entitySlug,
+          via: [use.entitySlug, ...next.via],
+        });
+      }
+    }
+  }
+  return uses;
+}
+
+/**
+ * Every use of one field group, directly and through other field groups (`fieldGroupUsesAmong`),
+ * read from every stored field list `sources` gives. Rejects when they cannot be read, as
+ * `fieldGroupUsedBy` does.
+ */
+export async function fieldGroupUsedThrough(
+  slug: string,
+  sources: Pick<DependentsSources, "fieldOwners">
+): Promise<FieldGroupUse[]> {
+  return fieldGroupUsesAmong(await sources.fieldOwners(), slug);
 }
 
 /** The fields that place one field group: the walk below, for that one. */
@@ -685,8 +757,27 @@ async function readDependentRecords(
     keys:
       extension === null ? [] : foreignKeysInto(extension, new Set(allTables)),
     liveKeys: valueOf(live),
-    elements: distinctElements([...valueOf(compiled), ...valueOf(recorded)]),
+    // Each owner of an element kept apart: a record naming another owner for an element the
+    // configuration declares is not hidden behind the declaration, so a same-plugin exemption
+    // below never takes another owner's part with it.
+    elements: distinctElementsByOwner([
+      ...valueOf(compiled),
+      ...valueOf(recorded),
+    ]),
   };
+}
+
+/** `elements` with each element kept once per owner (`distinctElements`, owner by owner). */
+function distinctElementsByOwner(
+  elements: readonly ElementOnTable[]
+): ElementOnTable[] {
+  const byOwner = new Map<string, ElementOnTable[]>();
+  for (const element of elements) {
+    const owner =
+      element.owner.kind === "plugin" ? `plugin:${element.owner.id}` : "app";
+    byOwner.set(owner, [...(byOwner.get(owner) ?? []), element]);
+  }
+  return [...byOwner.values()].flatMap(owned => distinctElements(owned));
 }
 
 /** Each record whose read failed, with why, in the order a refusal names them. */

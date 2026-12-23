@@ -17,7 +17,10 @@
  * @module runtime/preview/preview-draft-gate
  */
 import { assertEntryPreviewable } from "../../api/preview-access";
-import { isSingleScope } from "../../auth/preview/preview-token";
+import {
+  isSingleScope,
+  type PreviewTokenScope,
+} from "../../auth/preview/preview-token";
 import type { UserContext } from "../../domains/collections/services/collection-types";
 import type { ResolvedContext } from "../routing/content-route";
 
@@ -41,7 +44,107 @@ export type DraftGateRequest = Pick<
 >;
 
 /** Options for {@link previewDraftGate}. */
-export type PreviewDraftGateConfig = PreviewScopeReaderConfig;
+export interface PreviewDraftGateConfig extends PreviewScopeReaderConfig {
+  /**
+   * Where a link's document is served, as the preview route's own
+   * `redirectTo` answers it: a site that gives the route its own resolver
+   * gives this gate the same one, so the path a link sends its holder to and
+   * the path this gate grants are one answer. Defaults to the route's
+   * default resolver. Asked with no request in hand, so it must answer with
+   * a site-relative path.
+   */
+  redirectTo?: (
+    scope: PreviewTokenScope
+  ) => string | null | Promise<string | null>;
+}
+
+/**
+ * What a preview link minted to show the drafts of what its page embeds (the
+ * components it places, and the header and footer it is drawn inside) grants
+ * a route: per embedded document, whether its latest saved draft may be drawn.
+ *
+ * A question rather than a list, asked of each document the page turns out to
+ * embed, because nothing knew that list when the link was minted. The answer is
+ * the SHARER's, through the same check the page's own draft passes at every
+ * render, so a draft the sharer may not preview, or may no longer, is drawn
+ * published.
+ *
+ * @experimental
+ */
+export interface EmbeddedDraftsGrant {
+  /** Whether the draft of `id` in `collection` may be drawn in this preview. */
+  allows: (collection: string, id: string) => Promise<boolean>;
+}
+
+/** What {@link previewDraftGate} grants a request its link opens. */
+export interface PreviewDraftGrant {
+  entryId: string;
+  readAs: UserContext;
+  /**
+   * The site-relative path the link's document is served at, its working
+   * draft's, as the preview route redirects to it, where this gate can tell.
+   * A route that draws other documents too grants the draft only at this
+   * path.
+   */
+  at?: string;
+  /**
+   * Present only on a link minted to show embedded drafts. Without it, every
+   * document the page embeds is read published, as before.
+   *
+   * @experimental
+   */
+  embeddedDrafts?: EmbeddedDraftsGrant;
+}
+
+/**
+ * Whether `sharer` may preview a document in `locale`: the question the
+ * page's own draft is asked at every render, asked of an embedded one.
+ */
+function sharerMayPreview(
+  sharer: UserContext,
+  locale: string | undefined
+): EmbeddedDraftsGrant {
+  return {
+    allows: async (collection, id) => {
+      try {
+        await assertEntryPreviewable(collection, id, sharer, {
+          // As for the page: a render ran no route gate.
+          routeAuthorized: false,
+          ...(locale === undefined ? {} : { locale }),
+        });
+        return true;
+      } catch {
+        // Refused, or the document is gone: drawn published, the same as a
+        // link that never asked.
+        return false;
+      }
+    },
+  };
+}
+
+/** The route's own default resolver of where a link's document is served. */
+async function defaultResolver(): Promise<
+  NonNullable<PreviewDraftGateConfig["redirectTo"]>
+> {
+  const { defaultRedirectTo } = await import("./preview-route-defaults");
+  return scope => defaultRedirectTo(scope);
+}
+
+/**
+ * The path part of where a link sends its holder: a site-relative target as
+ * it is, an absolute one's path, without a query or a fragment, which name no
+ * other document. Null where there is none.
+ */
+function sitePathOf(target: string | null): string | null {
+  if (target === null || target === "") return null;
+  try {
+    // A site-relative target is read against a placeholder origin: only its
+    // path is kept.
+    return new URL(target, "http://site.invalid").pathname;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * A `draft` hook that grants exactly what the request's preview token covers.
@@ -80,9 +183,7 @@ export type PreviewDraftGateConfig = PreviewScopeReaderConfig;
  */
 export function previewDraftGate(
   config: PreviewDraftGateConfig = {}
-): (
-  request: DraftGateRequest
-) => Promise<{ entryId: string; readAs: UserContext } | false> {
+): (request: DraftGateRequest) => Promise<PreviewDraftGrant | false> {
   return async ({ collection, locale }) => {
     // The link is opened for this collection in the route's language, or not
     // at all. The entry it names is the link's own, because the route has not
@@ -130,6 +231,24 @@ export function previewDraftGate(
       return false;
     }
 
-    return { entryId: scope.entryId, readAs };
+    // Where the link's document is served: the redirect's own answer, asked
+    // on every render as the rest of the grant is, so a draft that moved
+    // since is found where it is now. Where it cannot be told here (a
+    // collection that declares no preview address, or an absolute one the
+    // redirect resolved against the request's origin, which a render does not
+    // have), the grant says no path, and a route takes it only where it can
+    // tell the document is this path's by other means.
+    const at = sitePathOf(
+      await (config.redirectTo ?? (await defaultResolver()))(scope)
+    );
+
+    return {
+      entryId: scope.entryId,
+      readAs,
+      ...(at === null ? {} : { at }),
+      ...(render.embeddedDrafts
+        ? { embeddedDrafts: sharerMayPreview(readAs, render.locale) }
+        : {}),
+    };
   };
 }

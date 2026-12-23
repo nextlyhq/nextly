@@ -74,16 +74,23 @@ export const blockPagesRoute: BlocksPageConfig = {
   // documents of one engine and a site sheet that differed between them would
   // style one page two ways depending on its URL.
   siteStyles: {
-    read: () =>
-      loadSiteStyle({ nextly: siteReader, defaults: SITE_STYLE_DEFAULTS }),
+    // A preview granted the drafts of what its page embeds draws the
+    // design changes still waiting to be published too.
+    read: ({ drafts }) =>
+      loadSiteStyle({
+        nextly: siteReader,
+        defaults: SITE_STYLE_DEFAULTS,
+        draft: drafts,
+      }),
     // What that read depends on. A cached render is rebuilt only by a tag it
     // carries, and the Direct API read inside `read` contributes none, so the
     // single is named.
     singles: [SITE_STYLE_SLUG],
   },
   metadata: (entry, _context, derived) => ({
-    // The page's own title, never a heading its blocks offer: see `pageTitle`.
-    title: pageTitle(entry),
+    // The document's own SEO title, else the page's own title, never a
+    // heading its blocks offer: see `pageTitle`.
+    title: pageTitle(entry, derived),
     description: derived.description,
     ...(derived.canonical
       ? { alternates: { canonical: canonicalFor(derived.canonical) } }

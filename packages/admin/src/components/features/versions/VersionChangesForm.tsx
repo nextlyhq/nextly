@@ -13,6 +13,7 @@
  * @module components/features/versions/VersionChangesForm
  */
 
+import { RotateCcw } from "lucide-react";
 import type { FieldConfig } from "nextly/config";
 import { Fragment } from "react";
 import type { JSX } from "react";
@@ -22,18 +23,32 @@ import { Button } from "@admin/components/ui";
 import { addressableFieldsWithin } from "@admin/lib/plugins/document-view-registry";
 import { cn } from "@admin/lib/utils";
 
+import { FieldRowAction } from "./diff/diff-primitives";
 import { FieldDiffNode } from "./diff/FieldDiffNode";
 import type { RestoreRow } from "./restore-plan";
+import {
+  RESTORED_IN_DOCUMENT,
+  RestoreInDocumentLink,
+  restoredInDocumentAt,
+} from "./RestoreFieldsDialog";
 import { UnchangedFieldsToggle } from "./UnchangedFieldsToggle";
 import type { NoChanges, VersionChanges } from "./version-changes";
 import { useHoldsWithheld } from "./withheld-fields-context";
 
-/** What the editor says when no authored field changed. */
-const NO_CHANGES_IN_EDITOR: Record<NoChanges, string> = {
-  system: "Only system fields changed.",
-  unseen: "No changes in the fields you can read.",
-  identical: "No changes from the version before it.",
-};
+/**
+ * What the editor says when no authored field changed, naming what the
+ * version is compared with ("the version before it", "the current draft").
+ */
+function noChangesText(whenNone: NoChanges, comparedWith: string): string {
+  switch (whenNone) {
+    case "system":
+      return "Only system fields changed.";
+    case "unseen":
+      return "No changes in the fields you can read.";
+    case "identical":
+      return `No changes from ${comparedWith}.`;
+  }
+}
 
 /** The DOM id of a changed field's card, so a move can bring it into view. */
 export function changeAnchorId(name: string): string {
@@ -166,18 +181,30 @@ export interface VersionChangesFormProps {
    * and the restore of one. Absent where no restore is offered.
    */
   restoreField?: VersionFieldRestore;
+  /**
+   * What the version is compared with, as a sentence names it; the version
+   * before it unless another baseline was chosen.
+   */
+  comparedWith?: string;
 }
 
 /** The restore of one field, from a version's changes. */
 export interface VersionFieldRestore {
   rowFor: (name: string) => RestoreRow | undefined;
   restore: (name: string) => void;
+  /**
+   * Where a shared field is restored instead, on a page that writes one
+   * language: the document's editor. Absent elsewhere.
+   */
+  inDocument?: (name: string) => string | undefined;
 }
 
 /**
  * The field's own restore, the same as "Restore…" for this field alone: a
- * button where it can be restored, its reason where it cannot, nothing where
- * the editor already holds the version's value.
+ * link in the field's heading row where it can be restored, its reason there
+ * where it cannot, nothing where the editor already holds the version's value.
+ * A shared field restored in the document says so and leads there, as the
+ * restore list does.
  */
 function RestoreThisField({
   name,
@@ -190,21 +217,30 @@ function RestoreThisField({
 }) {
   const row = restoreField.rowFor(name);
   if (!row) return null;
+  const inDocument = restoredInDocumentAt(row, restoreField.inDocument);
+  if (inDocument !== undefined) {
+    return (
+      <div className="flex flex-col items-end gap-1 text-right">
+        <p className="text-xs text-muted-foreground">{RESTORED_IN_DOCUMENT}</p>
+        <RestoreInDocumentLink href={inDocument} />
+      </div>
+    );
+  }
   if (row.disabled) {
-    return <p className="pb-3 text-xs text-muted-foreground">{row.reason}</p>;
+    return <p className="text-xs text-muted-foreground">{row.reason}</p>;
   }
   return (
-    <div className="pb-3">
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        aria-label={`Restore this field: ${label}`}
-        onClick={() => restoreField.restore(name)}
-      >
-        Restore this field
-      </Button>
-    </div>
+    <Button
+      type="button"
+      variant="link"
+      size="sm"
+      className="h-auto gap-1.5 px-0 text-xs"
+      aria-label={`Restore this field: ${label}`}
+      onClick={() => restoreField.restore(name)}
+    >
+      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+      Restore this field
+    </Button>
   );
 }
 
@@ -236,14 +272,19 @@ function ChangedField({
         current && "ring-2 ring-ring ring-offset-2 ring-offset-background"
       )}
     >
-      <FieldDiffNode node={node} />
-      {restoreField ? (
-        <RestoreThisField
-          name={name}
-          label={label}
-          restoreField={restoreField}
-        />
-      ) : null}
+      <FieldRowAction
+        action={
+          restoreField ? (
+            <RestoreThisField
+              name={name}
+              label={label}
+              restoreField={restoreField}
+            />
+          ) : null
+        }
+      >
+        <FieldDiffNode node={node} />
+      </FieldRowAction>
     </section>
   );
 }
@@ -257,6 +298,7 @@ export function VersionChangesForm({
   showUnchanged,
   onToggleUnchanged,
   restoreField,
+  comparedWith = "the version before it",
 }: VersionChangesFormProps): JSX.Element {
   const inLayout = new Set(
     fields.flatMap(field =>
@@ -313,7 +355,7 @@ export function VersionChangesForm({
       )}
       {order.length === 0 ? (
         <p className="text-sm text-muted-foreground">
-          {NO_CHANGES_IN_EDITOR[changes.whenNone]}
+          {noChangesText(changes.whenNone, comparedWith)}
         </p>
       ) : null}
       <UnchangedFieldsToggle

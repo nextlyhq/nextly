@@ -36,9 +36,9 @@ vi.mock("../../utils/adapter", () => ({
 
 import {
   plainTextPasswordNotice,
-  registerClearPlaintextPasswordsCommand,
   runClearPlaintextPasswords,
 } from "../clear-plaintext-passwords";
+import { registerClearPlaintextPasswordsCommand } from "../clear-plaintext-passwords.command";
 
 /** Everything printed, in order. */
 const printed: string[] = [];

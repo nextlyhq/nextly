@@ -23,14 +23,21 @@
 // to do is a finished run; a failure exits 1.
 
 import { mkdir } from "node:fs/promises";
-import { resolve } from "node:path";
+import { basename, resolve } from "node:path";
 
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import { NextlyError } from "../../../errors/nextly-error";
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
+import {
+  type FieldGroupNaming,
+  recordedFieldGroupTable,
+} from "../../field-groups/services/field-group-storage-names";
 import { chooseTypeColumns } from "../../field-groups/storage/resolve-storage-names";
-import { isFieldLocalized } from "../../i18n/classify-fields";
+import {
+  holdsOneStructure,
+  isFieldLocalized,
+} from "../../i18n/classify-fields";
 import type { JoinRetries } from "../../i18n/migration/archive-preflight";
 import { carriedDefinition } from "../../i18n/migration/carried-definition";
 import {
@@ -42,7 +49,9 @@ import { uniqueTranslatedColumns } from "../../i18n/migration/companion-unique-i
 import {
   companionSpecShell,
   deriveCompanionSpec,
+  deriveCompanionTableSpec,
 } from "../../i18n/migration/derive-companion-spec";
+import { disableKeepingOverlaysRefusal } from "../../i18n/migration/disable-keeping-overlays";
 import { planFieldAddedToTranslationMigration } from "../../i18n/migration/field-added-to-translation";
 import { planFieldJoinsTranslationMigration } from "../../i18n/migration/field-joins-translation";
 import {
@@ -57,10 +66,15 @@ import {
 } from "../../i18n/migration/field-leaves-translation-rules";
 import { fieldToLocalizedColumnSpec } from "../../i18n/migration/field-to-column-spec";
 import { copyLiveness } from "../../i18n/migration/generate-down";
+import { buildOverlaySeedStatements } from "../../i18n/migration/generate-up";
 import {
   planCompanionMigration,
   type CompanionMigrationPlan,
 } from "../../i18n/migration/plan-companion-migration";
+import {
+  fieldsTranslatedThrough,
+  planCompanionTypeChange,
+} from "../../i18n/migration/plan-companion-type-change";
 import {
   type FieldLeavesFile,
   type FieldLeavesMigrationPlan,
@@ -79,16 +93,34 @@ import type {
 } from "../../i18n/migration/types";
 import {
   companionMigrationPath,
-  writeCompanionMigrationFile,
+  prepareCompanionMigrationFile,
   type WriteCompanionMigrationOpts,
 } from "../../i18n/migration/write-migration-file";
+import {
+  describePerLanguageMove,
+  type PerLanguageMove,
+} from "../../i18n/per-language-move-guidance";
 import {
   perLanguageStorageEnabled,
   publishesPerLanguage,
   storesPerLanguage,
 } from "../../i18n/per-language-storage";
+import {
+  keepsTranslationsInside,
+  type StructuredField,
+} from "../../i18n/shared-structure";
 import { resolveSingleTableName } from "../../singles/services/resolve-single-table-name";
 import type { Deletion } from "../migrate/data-loss-consent";
+import { coveredEntity, type CoveredEntity } from "../migrate/entity-coverage";
+import { mergedBy } from "../migrate/history-line";
+import { compareMigrationBaseNames } from "../migrate/migration-order";
+import { storedNamesDroppedIn } from "../migrate/stored-names";
+import {
+  nothingToWrite,
+  pendingChangesOf,
+  recordsForTheFirstTime,
+  SETTINGS_NOT_RECORDED_NOTICE,
+} from "../pending/pending-changes";
 import { migrationCompanionSwitches } from "../pipeline/companion-shape-switches";
 import {
   buildDesiredTableFromComponentFields,
@@ -121,20 +153,18 @@ import { renderedType } from "../pipeline/sql-templates/create-table-body";
 import { quoteIdent } from "../pipeline/sql-templates/identifier-quoting";
 import { generateStatements } from "../pipeline/sql-templates/index";
 import {
-  resolutionStatement,
+  resolutionStatements,
   type ColumnResolution,
 } from "../pipeline/sql-templates/resolution-statements";
 import { sqliteTableRebuildStatements } from "../pipeline/sql-templates/sqlite-rebuild";
 import { schemaVersionStoreSql } from "../schema-version";
 import {
   columnsDeclaredBy,
+  toSnakeCase,
   type ColumnOrigin,
 } from "../services/field-column-descriptor";
 import { identifierCaseRules } from "../utils/resolve-catalog-name";
-import {
-  resolveCollectionTableName,
-  resolveComponentTableName,
-} from "../utils/resolve-table-name";
+import { resolveCollectionTableName } from "../utils/resolve-table-name";
 
 import {
   appStreamSnapshots,
@@ -142,6 +172,12 @@ import {
   type AppStreamSnapshots,
   type AppStreamTables,
 } from "./app-stream";
+import {
+  NO_CODE_MOVES,
+  planCodeMoves,
+  withoutMovedColumns,
+  type CodeMovesPlan,
+} from "./code-moves";
 import { withCyclicForeignKeysSplit } from "./cyclic-foreign-keys";
 import {
   describePermissionChange,
@@ -150,55 +186,90 @@ import {
   type PermissionRecord,
 } from "./declared-permissions";
 import { buildInverseOperations } from "./down-generator";
+import { droppedJunctions, junctionDropsPlaced } from "./dropped-junctions";
 import {
   droppedTranslations,
   translationsDropsPlaced,
 } from "./dropped-translations";
 import {
   describeSettingsChange,
+  recordedSettingsOf,
   settingsChangesFor,
   settingsRecordOf,
   type EntitySettingsChange,
   type EntitySettingsRecord,
   type RecordedEntitySettings,
 } from "./entity-settings";
+import {
+  contributionsUnderCurrentNames,
+  currentNamesOf,
+  fieldGroupNamingOfRun,
+  refuseChangesToTransition,
+  snapshotUnderCurrentNames,
+} from "./field-group-names-transition";
 import { planFieldGroupRenames } from "./field-group-renames";
 import {
+  formatFieldGroupTransitionFile,
   formatMigrationFile,
   formatSnapshotRecordFile,
-  formatTimestamp,
+  migrationBaseName,
   slugify,
 } from "./format-file";
 import { withIndexesLiftedForTextWidenings } from "./indexed-text-widening";
 import {
+  leftoverUniqueStatements,
+  type LiveUniqueIndexes,
+} from "./leftover-unique-indexes";
+import { perLanguageMovesIn } from "./per-language-moves";
+import {
   fileStatements,
   judgedDeletions,
   mainFileStatements,
+  refuseDeletionsBeforeReads,
+  type ReadInRun,
   type RemovedEntity,
 } from "./planned-deletions";
+import {
+  pluginOwnersOf,
+  withDepartedPluginParts,
+  type PluginOwnersInput,
+} from "./plugin-owners";
 import type { RenameDecision } from "./prompt-renames";
 import {
+  scopedOwners,
   scopedSettingsChanges,
   scopedSettingsRecord,
   scopedStream,
   type GenerateScope,
 } from "./scope";
 import {
+  withoutUnrecordedCollations,
+  withUnrecordedCollations,
+} from "./snapshot-collations";
+import {
   EMPTY_SNAPSHOT,
   loadLatestSnapshot,
   newestSnapshotName,
   prepareSnapshot,
   snapshotPathOf,
+  snapshotRecordsFieldGroups,
   type SnapshotFile,
 } from "./snapshot-io";
 import {
   assertWriterHold,
   holdInBuilderChange,
+  prepareAll,
   prepareWhole,
   publishHeld,
+  type PreparedFile,
   startMovedError,
   underWriterHold,
 } from "./writer-hold";
+import {
+  besideFileCaptures,
+  mainMigrationCaptures,
+  type WrittenFile,
+} from "./written-files";
 
 /**
  * A field as its entity declares it.
@@ -268,6 +339,15 @@ export interface MinimalConfigEntity {
    * which none carries one writes a snapshot that says nothing about settings.
    */
   settings?: RecordedEntitySettings;
+  /**
+   * The entity's table as the newest migration recorded it, set for an entity a plugin no longer in
+   * the configuration leaves (`departedPluginEntities`). Its declaration says only what its fields
+   * map to, so what the departed plugin's hooks added to the table, what the app's hooks added there,
+   * and the storage of the plugin's own field types, which nothing registers any more, would all
+   * read as removed or retyped. `planRun` describes the table as recorded instead
+   * (`recordedTablesOf`), and what configured hooks contribute is still added on top.
+   */
+  recordedTable?: TableSpec;
 }
 
 export interface GenerateArgs {
@@ -383,6 +463,24 @@ export interface GenerateArgs {
     down: AddedStatements;
   };
   /**
+   * Columns the file drops whose values its appended statements copied elsewhere first (a field
+   * moved into a group). Judged as deletions, as `nextly migrate` judges the file, with the
+   * reason that says they are moves.
+   */
+  valueMoves?: readonly { table: string; column: string; reason: string }[];
+  /**
+   * Columns the file adds whose values its appended statements bring last (a field moved out of a
+   * group): added without NOT NULL, and made required, as the newest snapshot has them, once the
+   * values are in.
+   */
+  refilledColumns?: readonly { table: string; column: string }[];
+  /**
+   * The tables whose values the appended statements move between places (a field moved into, out
+   * of or between groups): a change of those tables, named in the file's header with their
+   * registry rows, though no operation may name them.
+   */
+  valuesMovedIn?: readonly string[];
+  /**
    * Foreign keys a table this file creates is declared with, by table: a
    * Schema Builder collection's relationship keys, which the column mapping
    * does not describe. Rendered into the table's CREATE, as the Builder
@@ -422,12 +520,23 @@ export interface GenerateArgs {
    * finish the earlier change; any other is written, its values copied into
    * a column that holds them. Without it, every joining field is judged as
    * joining for the first time, worded for code.
+   *
+   * The surface words the entity's refusals of fields leaving translation
+   * too, so a Schema Builder save names the Builder's steps for both.
    */
   joiningJudgement?: {
     slug: string;
     surface: TranslationSurface;
     retries: JoinRetries;
   };
+  /**
+   * `migrate:create`: look for fields moved into or out of a group since the latest snapshot's
+   * record of each declaration, ask about each (`planCodeMoves`), and carry the accepted ones'
+   * values in the file. Without a terminal, `acceptAll` (`--accept-moves`) answers every one;
+   * otherwise each is declined. Absent (a Schema Builder save, which is told its moves and hands
+   * their statements in as `appendedStatements`), none are looked for.
+   */
+  codeMoves?: { acceptAll: boolean };
   /** Skip interactive prompts (non-TTY / CI). */
   nonInteractive?: boolean;
   /** Only meaningful with nonInteractive=true. Default = decline. */
@@ -439,6 +548,19 @@ export interface GenerateArgs {
    */
   recordSnapshot?: boolean;
   /**
+   * The field-group names `components` were resolved under. Omitted, the newest snapshot's (the
+   * history's) naming; given and different from it, the run is refused, naming the transition
+   * step (`refuseNamingAgainstHistory`). A project's first migration records it, else legacy.
+   */
+  fieldGroupNaming?: FieldGroupNaming;
+  /**
+   * `--field-group-names=current`: write the file that moves the history to the current
+   * field-group names, holding no statement, whose snapshot is the newest one under those names.
+   * Refused while the config has another change to migrate; returns null when the history is
+   * already on the current names (`field-group-names-transition.ts`).
+   */
+  fieldGroupTransition?: boolean;
+  /**
    * The columns `<tableName>_locales` has in the database, empty when there is no such table. Read
    * only by `recordSnapshot`, which records which fields are translated as the database holds them
    * (`refuseTranslatedStorageNotHeld`); every other run stays offline.
@@ -446,6 +568,13 @@ export interface GenerateArgs {
   liveCompanionColumns?:
     | ((tableName: string) => Promise<readonly string[]>)
     | undefined;
+  /**
+   * The unique indexes the database the file is written against holds, by column. Read only for a
+   * column whose field stops being unique, so the file also drops an older unique index still
+   * holding it under a name Nextly did not make (`leftoverUniqueDrops`), and the run names it
+   * through `onWarning`. Absent, the file drops only Nextly's own index.
+   */
+  liveUniqueIndexes?: LiveUniqueIndexes;
   /**
    * Override the timestamp for tests. Production callers omit and get
    * `new Date()`.
@@ -456,6 +585,13 @@ export interface GenerateArgs {
    * nothing. The result names the files the real run would write.
    */
   dryRun?: boolean;
+  /**
+   * Plan the run to report what it would write, without the refusals that stop writing its file
+   * (an unrecorded translation, translation turned off beside other changes, a moved value's
+   * undeclared language): the changes they concern are still planned and named, and
+   * `migrate:create` refuses them when it writes.
+   */
+  reportOnly?: boolean;
   /**
    * Decides whether the deletions the plan makes (`plannedDeletions`) may be written, called once
    * the plan is final and before any file is written, a dry run's included. `migrate:create` lists
@@ -502,10 +638,16 @@ export interface GenerateResult {
   permissionChanges: PermissionChange[];
   /** What the migration deletes, as its header names it; empty when it deletes nothing. */
   deletions: Deletion[];
+  /**
+   * Every file the run writes, with what each migration captures (`written-files.ts`), in the
+   * order `nextly migrate` runs them: the files that run before the migration, the migration with
+   * its snapshot, then the files that run after it. On a dry run, the ones it would write.
+   */
+  written: WrittenFile[];
 }
 
 /** The table an operation acts on (for correlating metadata upserts). */
-function operationTableName(op: Operation): string {
+export function operationTableName(op: Operation): string {
   switch (op.type) {
     case "add_table":
       return op.table.name;
@@ -719,8 +861,13 @@ function settledColumns(
   return { operations: kept, tighten, columns };
 }
 
-/** `tables` with each settled column nullable, as the file leaves it before tightening. */
-function withSettledColumnsNullable(
+/**
+ * `tables` with each of `columns` (`columnKey`) nullable, as the file leaves them before they are
+ * made required: a column whose rows the person settled, and one a move fills from a group. On
+ * SQLite a table rebuilt before that copies its rows into this shape, so a column still to be
+ * filled declared NOT NULL there would refuse every row.
+ */
+function withColumnsNullable(
   tables: readonly TableSpec[],
   columns: ReadonlySet<string>
 ): TableSpec[] {
@@ -733,6 +880,81 @@ function withSettledColumnsNullable(
         : column
     ),
   }));
+}
+
+/**
+ * `tables` with each main-table column an ENABLE file of this run moves still declared, as the
+ * previous snapshot records it. The ENABLE file runs after the main file and copies those values
+ * into the translations table before it drops them, so the main file leaves them where they are:
+ * `stripRelocatedDrops` takes out their drops, and this keeps them in the shape a table the main
+ * file rebuilds (SQLite) copies its rows into. Without it, a rebuild built from the desired
+ * table, which no longer holds them, would drop the values before the ENABLE file reads them.
+ */
+function withRelocatedColumnsKept(
+  tables: readonly TableSpec[],
+  companionPlans: readonly CompanionPlanEntry[],
+  previous: NextlySchemaSnapshot
+): TableSpec[] {
+  const kept = new Map<string, string[]>();
+  for (const { plan } of companionPlans) {
+    if (plan.kind !== "enable") continue;
+    const onMain =
+      plan.spec.columnsOnMain ?? plan.spec.columns.map(column => column.name);
+    kept.set(plan.spec.mainTable, [
+      ...(kept.get(plan.spec.mainTable) ?? []),
+      ...onMain,
+    ]);
+  }
+  if (kept.size === 0) return [...tables];
+  return tables.map(table => {
+    const names = kept.get(table.name);
+    const before = previous.tables.find(t => t.name === table.name);
+    if (names === undefined || before === undefined) return table;
+    const declared = new Set(table.columns.map(column => column.name));
+    const restored = before.columns.filter(
+      column => names.includes(column.name) && !declared.has(column.name)
+    );
+    return restored.length === 0
+      ? table
+      : { ...table, columns: [...table.columns, ...restored] };
+  });
+}
+
+/**
+ * The tables and columns a translation file reads values from, at run index `file`: a move into
+ * the translations table (`enable`, `joins`) reads the main table's columns, and a move out of it
+ * (`disable`, `archive`, `shared`) reads the translations table. The other kinds read no values.
+ */
+function readsOfCompanionFile(
+  spec: CompanionMigrationSpec,
+  kind: WriteCompanionMigrationOpts["kind"],
+  file: number
+): ReadInRun[] {
+  switch (kind) {
+    case "enable":
+    case "joins":
+      return (spec.columnsOnMain ?? spec.columns.map(c => c.name)).map(
+        column => ({ file, table: spec.mainTable, column })
+      );
+    case "disable":
+      return [{ file, table: spec.companionTable }];
+    case "archive":
+    case "shared":
+      return spec.columns.map(column => ({
+        file,
+        table: spec.companionTable,
+        column: column.name,
+      }));
+    default:
+      return [];
+  }
+}
+
+/** The `columnKey` of each column in `refilled`, a move's or a joining field's. */
+function columnKeysOf(
+  refilled: readonly { table: string; column: string }[] | undefined
+): Set<string> {
+  return new Set((refilled ?? []).map(r => columnKey(r.table, r.column)));
 }
 
 /**
@@ -788,6 +1010,31 @@ export interface AddedStatements {
   last: readonly string[];
 }
 
+/**
+ * The tables to describe as the history recorded them: each departed plugin's entity's table
+ * (`MinimalConfigEntity.recordedTable`), where the run still names it as recorded (a field group
+ * moved to other names this run is built from its fields, as before), then the caller's own, which
+ * win for a table both name.
+ */
+function recordedTablesOf(
+  args: Pick<
+    GenerateArgs,
+    "collections" | "singles" | "components" | "tablesAsTheyStand"
+  >
+): TableSpec[] {
+  const recorded = [
+    ...args.collections,
+    ...args.singles,
+    ...args.components,
+  ].flatMap(entity =>
+    entity.recordedTable?.name === entity.tableName
+      ? [entity.recordedTable]
+      : []
+  );
+  // Later wins in `withTablesAsTheyStand`, so the caller's own are last.
+  return [...recorded, ...(args.tablesAsTheyStand ?? [])];
+}
+
 /** `snapshot` with each of `tables` in place of the table of its name. */
 function withTablesAsTheyStand(
   snapshot: NextlySchemaSnapshot,
@@ -836,14 +1083,13 @@ async function renameDecisions(
 }
 
 /**
- * Run the migrate:create orchestration. Returns null if no operations
- * remain (config matches latest snapshot; the CLI exits 0 for that).
+ * What one run of `migrate:create` plans before it asks about a rename or writes a file: the latest
+ * snapshot and the configuration's desired one, the diff between them with every companion,
+ * translation and move file planned around it, and the settings and permissions that change. One
+ * computation, so a report of the changes not yet in a migration names what this run would write.
+ * Null where a `--record-snapshot` run has nothing to record.
  */
-export async function generateMigration(
-  requested: GenerateArgs
-): Promise<GenerateResult | null> {
-  // Before anything is planned: a writer another has overtaken stops here.
-  await refuseStaleStart(requested);
+export async function planRun(requested: GenerateArgs) {
   // Scoped, every planner below sees the scoped entity alone.
   const scoped = withScopedEntities(requested);
   const metaDir = resolve(scoped.migrationsDir, "meta");
@@ -856,32 +1102,64 @@ export async function generateMigration(
     scoped.previous === undefined
       ? await loadLatestSnapshot(metaDir)
       : scoped.previous;
+  // The history's field-group naming holds for every file but the transition, which moves it;
+  // null when the transition has nothing to move.
+  const fieldGroupNaming = fieldGroupNamingOfRun(previous, scoped);
+  if (fieldGroupNaming === null) return null;
 
   // Taken once, here, so the table diff and every companion planner below
   // see the same fields (`withKeptScopeFieldsOf`).
-  const args = withKeptScopeFieldsOf(scoped, previous?.data.snapshot);
+  // Reassigned once below, where the moves made in code join the ones the caller gave.
+  let args = withKeptScopeFieldsOf(scoped, previous?.data.snapshot);
 
   // 2. Build desired snapshot from config. Localized collections omit their
   //    translatable columns here (they live in the companion `_locales` table).
   //    The app stream's extension tables are folded into BOTH sides, since a
   //    table the app contributes to is compared over its owner's current
   //    declaration rather than over the copy the last snapshot froze.
-  const unscoped = appStreamSnapshots({
-    previous: previous?.data.snapshot ?? EMPTY_SNAPSHOT,
-    previousContributions: previous?.data.contributions ?? {},
-    desired: withTablesAsTheyStand(
-      buildDesiredSnapshotFromConfig(
-        args.collections,
-        args.singles,
-        args.components,
-        args.dialect
+  // What each plugin added to entity and core tables, as the history records it (`plugin-owners.ts`).
+  const ownersInput: PluginOwnersInput = {
+    previousOwners: previous?.data.owners,
+    previousContributions: previous?.data.contributions,
+    tables: args.appStream,
+  };
+  // And what a plugin no longer configured added there is kept as recorded, on both the desired
+  // side and the snapshot written, so no migration drops it and no check reads it as a change.
+  const unscoped = withDepartedPluginParts(
+    appStreamSnapshots({
+      previous: previous?.data.snapshot ?? EMPTY_SNAPSHOT,
+      previousContributions: previous?.data.contributions ?? {},
+      desired: withTablesAsTheyStand(
+        // Read beside the tables the last migration left: a field group's discriminator is the column
+        // its table was recorded with, which its name alone cannot say.
+        buildDesiredSnapshotFromConfig(
+          // A container keeping one structure has its main column nullable however it is declared
+          // (`buildDesiredTableFromFields`), so one leaving whole translation is added to rows that
+          // get their structure from the data step after the migrations, in every run.
+          args.collections,
+          args.singles,
+          args.components,
+          args.dialect,
+          previous?.data.snapshot,
+          // Held-back fields were kept above, and released where asked (`withKeptScopeFieldsOf`).
+          { keepHeldBack: false }
+        ),
+        // Each departed plugin's entity as recorded, then the caller's tables as they stand.
+        recordedTablesOf(args)
       ),
-      args.tablesAsTheyStand
-    ),
-    tables: args.appStream ?? NO_APP_STREAM_TABLES,
-  });
+      tables: args.appStream ?? NO_APP_STREAM_TABLES,
+    }),
+    ownersInput
+  );
   // Scoped, every table outside the scope stays as the latest snapshot has it.
   const stream = streamInScope(args.scope, unscoped, previous?.data ?? null);
+  // Which plugin added each element of the tables the snapshot this run writes holds; scoped, the
+  // tables outside the scope keep the latest file's record, as they keep its copy of each table.
+  const pluginOwners = scopedOwners(
+    args.scope,
+    previous?.data.owners,
+    pluginOwnersOf(stream.written, ownersInput)
+  );
   const existingKeys =
     args.dialect === "sqlite" ? args.foreignKeysOfExistingTables : undefined;
   const previousSnapshot = withKeysOfExistingTables(
@@ -922,7 +1200,9 @@ export async function generateMigration(
     ...args.singles.map(e => tagged(e, "single")),
     ...args.components.map(e => tagged(e, "fieldGroup")),
   ];
-  refuseUnrecordedTranslations(args, { snapshotSays, signOfTranslation });
+  if (args.reportOnly !== true) {
+    refuseUnrecordedTranslations(args, { snapshotSays, signOfTranslation });
+  }
   // What the snapshot this run writes says of each translated table's companion: read from the
   // database for `--record-snapshot`, carried forward otherwise (`writtenTranslations`).
   const written = await writtenTranslations(args, {
@@ -936,6 +1216,7 @@ export async function generateMigration(
   const companionRenames = await companionRenameDecisions(
     entities,
     previousSnapshot,
+    previous?.data.entities,
     args,
     companionHistory
   );
@@ -950,14 +1231,37 @@ export async function generateMigration(
     desiredSnapshot
   );
 
-  // 3. Diff.
-  let operations = diffSnapshots(previousSnapshot, desiredSnapshot);
+  // 3. Diff. A snapshot written before collations were recorded is read as
+  // holding the table's default, so a column that must now compare exactly
+  // (MySQL's slug) is moved by the first ordinary file after the upgrade. A
+  // record-only run changes nothing, so it reads the snapshot as it is.
+  let operations = diffSnapshots(
+    args.recordSnapshot === true
+      ? previousSnapshot
+      : withUnrecordedCollations(previousSnapshot, desiredSnapshot),
+    desiredSnapshot
+  );
+  // The drops a companion file makes are stripped below; the refusal of an undeclared language
+  // names them as the moves they are, so it reads the diff as it stands here.
+  const diffed = operations;
 
   // 3a. On an ENABLE transition the diff wants to DROP the localized columns
   //     from the main table — but the companion migration already relocates them
   //     (create + seed + drop). Strip those drops so we don't drop twice.
   operations = stripRelocatedDrops(operations, companionPlans);
-  refuseTurnOffBesideOtherChanges(operations, companionPlans);
+  if (args.reportOnly !== true) {
+    refuseTurnOffBesideOtherChanges(operations, companionPlans);
+  }
+
+  // 3a'. Fields moved into or out of a group in code. The diff reads each as a delete and an add;
+  //      an accepted one is carried as the Schema Builder carries a move, its values copied to the
+  //      new place first, and from here on is a move as one the caller gave would be.
+  const codeMoves = await movesMadeInCode(args, {
+    entities,
+    previous: previous?.data.entities,
+    previousSnapshot,
+  });
+  args = withCodeMoves(args, codeMoves);
 
   // 3b. Fields that stop being translated while their entity stays translated. The diff above gives
   //     the main table their columns; these files move the values around that migration.
@@ -969,6 +1273,7 @@ export async function generateMigration(
     companionHistory,
     args.onWarning ?? (() => {}),
     desiredSnapshot,
+    args.joiningJudgement,
     args.languageOrder
   );
 
@@ -988,10 +1293,16 @@ export async function generateMigration(
   // them in Settings instead, which a migration file cannot depend on, since the database the
   // developer reaches is not the one the file runs against. So such a file is refused until the
   // config names its default.
-  refuseUndeclaredSeedLanguage(args.defaultLocale, {
-    seeds: companionPlans.some(entry => entry.plan.kind === "enable"),
-    moves: fieldLeavesPlans.length + fieldJoinsPlans.length > 0,
-  });
+  if (args.reportOnly !== true) {
+    refuseUndeclaredSeedLanguage(
+      args.defaultLocale,
+      {
+        seeds: companionPlans.some(entry => entry.plan.kind === "enable"),
+        moves: fieldLeavesPlans.length + fieldJoinsPlans.length > 0,
+      },
+      () => perLanguageMovesIn(diffed, args, args.dialect)
+    );
+  }
 
   // 3d. Translated fields that become or stop being unique within each language. Their companion
   //     indexes are dropped before the main file and created after every other file.
@@ -1002,11 +1313,25 @@ export async function generateMigration(
     args.defaultLocale ?? "en"
   );
 
-  const hasCompanions =
-    companionPlans.length > 0 ||
-    fieldLeavesPlans.length > 0 ||
-    fieldJoinsPlans.length > 0 ||
-    uniquePlans.length > 0;
+  // 3d'. Fields translated before the change and after it whose translations column takes another
+  //      type on this database: that column takes it in a file of its own, ahead of the main file,
+  //      so `nextly migrate` judges each language's value before either runs.
+  const retypesPlans = planTranslatedTypeChanges(
+    entities,
+    previousSnapshot,
+    previous?.data.entities,
+    args.dialect,
+    args.defaultLocale
+  );
+
+  // Whether any companion file is written beside the main one.
+  const hasCompanions = [
+    companionPlans,
+    fieldLeavesPlans,
+    fieldJoinsPlans,
+    uniquePlans,
+    retypesPlans,
+  ].some(plans => plans.length > 0);
 
   // 3e. Settings: what the declarations say beyond their columns. A change to
   //     one alone changes no table, so without this the run returned "no
@@ -1027,36 +1352,120 @@ export async function generateMigration(
       latest: previous === null ? null : previous.data.permissions,
       ...permissionScopeOf(args),
     });
-  // What a run writes a file for even when no table changes.
+  // What a run writes a file for even when no table changes. A move of values is a change of its
+  // own though no table's shape changes with it: a field's values moved between two groups,
+  // whose columns both stand.
   const changesBeyondTables =
-    hasSettingsChanges || changedPermissions.length > 0;
+    hasSettingsChanges || changedPermissions.length > 0 || movesValues(args);
+  return {
+    args,
+    metaDir,
+    now,
+    diffed,
+    previous,
+    stream,
+    previousSnapshot,
+    desiredSnapshot,
+    entities,
+    written,
+    companionPlans,
+    codeMoves,
+    operations,
+    fieldLeavesPlans,
+    fieldJoinsPlans,
+    uniquePlans,
+    retypesPlans,
+    hasCompanions,
+    settingsRecord,
+    changedSettings,
+    permissionRecord,
+    changedPermissions,
+    changesBeyondTables,
+    movesValues: movesValues(args),
+    fieldGroupNaming,
+    pluginOwners,
+  };
+}
 
+/** What `planRun` plans for a run that writes something. */
+export type PlannedRun = NonNullable<Awaited<ReturnType<typeof planRun>>>;
+
+/**
+ * Run the migrate:create orchestration. Returns null if no operations
+ * remain (config matches latest snapshot; the CLI exits 0 for that).
+ */
+export async function generateMigration(
+  requested: GenerateArgs
+): Promise<GenerateResult | null> {
+  // Before anything is planned: a writer another has overtaken stops here.
+  await refuseStaleStart(requested);
+  const planned = await planRun(requested);
+  if (planned === null) return null;
+  let { operations } = planned;
+  const {
+    args,
+    metaDir,
+    now,
+    previous,
+    stream,
+    previousSnapshot,
+    desiredSnapshot,
+    entities,
+    written,
+    companionPlans,
+    codeMoves,
+    fieldLeavesPlans,
+    fieldJoinsPlans,
+    uniquePlans,
+    retypesPlans,
+    hasCompanions,
+    settingsRecord,
+    changedSettings,
+    permissionRecord,
+    changedPermissions,
+    changesBeyondTables,
+    fieldGroupNaming,
+    pluginOwners,
+  } = planned;
+
+  // Not the per-language unique indexes: a snapshot from before the record has none of them, so
+  // each reads as new, and recording them is the record's own work. Counted, they would leave a
+  // project with a translated unique field no way to record.
+  const pendingTables = [
+    ...operations.map(operationTableName),
+    ...[
+      ...companionPlans,
+      ...fieldLeavesPlans.map(({ plan }) => plan.shared),
+      ...fieldJoinsPlans.map(({ plan }) => plan),
+      ...retypesPlans.map(({ plan }) => plan),
+    ].map(({ spec }) => spec.mainTable),
+  ];
+  const record: Omit<MigrationPair, "sqlContent"> = {
+    startedFrom: startOf(previous),
+    // Without the collations the starting snapshot never recorded, so the
+    // next ordinary file still moves those columns.
+    written: withoutUnrecordedCollations(written, previousSnapshot),
+    contributions: stream.contributions,
+    owners: pluginOwners,
+    entities: settingsRecord,
+    permissions: permissionRecord,
+    metaDir,
+    now,
+    fieldGroupNaming,
+  };
   const recorded = await recordedUnlessChanged(args, {
-    // Not the per-language unique indexes: a snapshot from before the record has none of them, so
-    // each reads as new, and recording them is the record's own work. Counted, they would leave a
-    // project with a translated unique field no way to record.
-    pendingTables: [
-      ...operations.map(operationTableName),
-      ...[
-        ...companionPlans,
-        ...fieldLeavesPlans.map(({ plan }) => plan.shared),
-        ...fieldJoinsPlans.map(({ plan }) => plan),
-      ].map(({ spec }) => spec.mainTable),
-    ],
+    pendingTables,
     hasSettingsChanges: changesBeyondTables,
-    record: {
-      startedFrom: startOf(previous),
-      written,
-      contributions: stream.contributions,
-      entities: settingsRecord,
-      permissions: permissionRecord,
-      metaDir,
-      now,
-    },
+    record,
+    previous,
   });
   if (recorded !== undefined) return recorded;
-  if (operations.length === 0 && !hasCompanions && !changesBeyondTables) {
-    return null;
+  // Nothing to write: the same answer every report of the changes not yet in a migration reads.
+  const pending = pendingChangesOf(planned);
+  if (nothingToWrite(pending)) return null;
+  // Settings an earlier snapshot never recorded are recorded now, as `migrate:check` says.
+  if (recordsForTheFirstTime(pending)) {
+    args.onWarning?.(SETTINGS_NOT_RECORDED_NOTICE);
   }
 
   // 4-6. Rename detection + prompt + apply — only meaningful when the main table
@@ -1066,9 +1475,10 @@ export async function generateMigration(
     const detector = new RegexRenameDetector();
     // A joining field's main column goes to the companion, not to another main column, so its
     // drop is no rename source.
+    // A moved column's values travel with its move, so it is no rename source or target either.
     const candidates = detector.detect(
       operationsToJudge(
-        operations,
+        withoutMovedColumns(operations, codeMoves),
         fieldJoinsPlans.flatMap(({ plan }) =>
           plan.spec.columns.map(column => ({
             tableName: plan.spec.mainTable,
@@ -1122,6 +1532,8 @@ export async function generateMigration(
   //     copies the default language's values in. That file applies the settings after the copy.
   const heldSettings = fieldLeavesPlans.map(({ held }) => held);
   operations = withSettingsHeldBack(operations, heldSettings);
+  // A column a move fills from its group is added nullable; it is made required after the fill.
+  operations = restoredNullable(operations, args.refilledColumns);
 
   // 7. Generate UP SQL per op, a foreign-key cycle's keys split out of the
   // table operations that cannot carry them (see `withCyclicForeignKeysSplit`),
@@ -1147,21 +1559,56 @@ export async function generateMigration(
     args.resolutions ?? [],
     desiredSnapshot.tables
   );
+  // 7'. A field that stops being unique on an older table that also holds its column unique under
+  //     a name Nextly did not make: that index is dropped too, by name and only where it stands, so
+  //     every database the file runs on ends with the column no longer unique. Named to the run,
+  //     since it may be one the user made. Dropped after the operations, Nextly's own drop and a
+  //     rename among them, and before any rows are filled: a fill writes one value into every row
+  //     it settles, which an index still holding the column unique refuses. Nothing goes back on the
+  //     way down: Nextly's own index makes the column unique again.
+  const leftoverUnique = await leftoverUniqueStatements({
+    operations,
+    desired: desiredSnapshot.tables,
+    dialect: args.dialect,
+    read: args.liveUniqueIndexes,
+    onWarning: args.onWarning,
+  });
+  // A column a move fills from its group is filled by the statements appended after these, so a
+  // table either list rebuilds holds it nullable until then, as its own add does.
+  const refilled = columnKeysOf(args.refilledColumns);
+  // A table rebuilt here keeps the columns a later ENABLE file of this run moves, so their values
+  // are still there when it copies them (`withRelocatedColumnsKept`).
+  const rebuiltTo = withRelocatedColumnsKept(
+    desiredSnapshot.tables,
+    companionPlans,
+    previousSnapshot
+  );
   const sqlStatements = [
     ...generateStatements(
       settled.operations,
       args.dialect,
       // A table rebuilt here is rebuilt to the shape this file leaves it in: the settings held back.
       tablesWithSettingsHeldBack(
-        withSettledColumnsNullable(desiredSnapshot.tables, settled.columns),
+        withColumnsNullable(
+          rebuiltTo,
+          new Set([...settled.columns, ...refilled])
+        ),
         heldSettings
       )
     ),
-    ...(args.resolutions ?? []).map(r => resolutionStatement(r, args.dialect)),
+    ...leftoverUnique.statements,
+    // Each answer's statements, but an answer for a field kept per language whose translations
+    // table a companion file of this run changes: that file runs after this one, so it carries them.
+    ...(args.resolutions ?? [])
+      .filter(r => companionFileSettling(r, companionPlans) === undefined)
+      .flatMap(r => resolutionStatements(r, args.dialect)),
     ...generateStatements(
       settled.tighten,
       args.dialect,
-      tablesWithSettingsHeldBack(desiredSnapshot.tables, heldSettings)
+      tablesWithSettingsHeldBack(
+        withColumnsNullable(rebuiltTo, refilled),
+        heldSettings
+      )
     ),
   ];
 
@@ -1169,18 +1616,21 @@ export async function generateMigration(
   // Inverting the resolved ops — not re-diffing — keeps a forward rename as a
   // reverse rename rather than a data-losing drop+add. Object-removing ops
   // recover their original spec from previousSnapshot.
+  const refilledDown = refilledOnTheWayDown(fieldJoinsPlans, args.valueMoves);
   const inverseOps = withCyclicForeignKeysSplit(
     restoredNullable(
       buildInverseOperations(operations, previousSnapshot),
-      fieldJoinsPlans
+      refilledDown
     ),
     args.dialect,
     desiredSnapshot.tables
   );
+  // A table the DOWN rebuilds holds each column it refills nullable until its values are back, as
+  // the column's own add does; each is made required again once they are in.
   const downSqlStatements = generateStatements(
     inverseOps,
     args.dialect,
-    previousSnapshot.tables
+    withColumnsNullable(previousSnapshot.tables, columnKeysOf(refilledDown))
   );
   // 7a'. A translated table this file drops takes its translations table with it, dropped first
   //      so nothing references the main table when it goes; the DOWN makes it again, empty, once
@@ -1199,6 +1649,26 @@ export async function generateMigration(
     ...translationsDropsPlaced(sqlStatements, translations.up, args.dialect)
   );
   downSqlStatements.push(...translations.down);
+  // 7a''. A removed entity's own many-to-many tables go before the tables they link, and come back,
+  //       empty, with the DOWN (`droppedJunctions`): no snapshot records one either.
+  const junctions = droppedJunctions({
+    operations,
+    previous: previousSnapshot,
+    previousEntities: previous?.data.entities,
+    // Every entity declared, not only a scoped run's: a link table another one names stays.
+    remaining: {
+      collections: requested.collections,
+      singles: requested.singles,
+    },
+    droppedAlready: tablesDroppedByCaller(args),
+    dialect: args.dialect,
+  });
+  sqlStatements.splice(
+    0,
+    sqlStatements.length,
+    ...junctionDropsPlaced(sqlStatements, junctions.up, args.dialect)
+  );
+  downSqlStatements.push(...junctions.down);
   // A renamed field group's rows move once its tables are as the file leaves them, and move back
   // before the DOWN takes those tables back.
   sqlStatements.push(...groupRenames.up);
@@ -1209,6 +1679,9 @@ export async function generateMigration(
   //     is where a Builder entity's settings live, so it travels with them.
   const touched = new Set([
     ...operations.map(operationTableName),
+    // A table whose values the appended statements move, though no operation may name it: a
+    // field's values moved between two of its groups.
+    ...valuesMovedIn(args),
     // A renamed field group's parent changes with it, though no statement names that table.
     ...groupRenames.parentTables,
   ]);
@@ -1218,8 +1691,6 @@ export async function generateMigration(
     args,
     args.dialect
   );
-  sqlStatements.push(...rows.up);
-  downSqlStatements.push(...rows.down);
   const added = args.appendedStatements;
   if (added !== undefined) {
     sqlStatements.unshift(...added.up.first);
@@ -1227,6 +1698,20 @@ export async function generateMigration(
     downSqlStatements.unshift(...added.down.first);
     downSqlStatements.push(...added.down.last);
   }
+  // A column whose field moved into a group comes back nullable on the way down, its values
+  // copied back from the group last: it is made required again once they are in.
+  downSqlStatements.push(
+    ...requiredOnceRefilled(args.valueMoves, args.dialect, previousSnapshot)
+  );
+  // Each column a move out of a group added is made required once the group's values are in.
+  sqlStatements.push(
+    ...requiredOnceRefilled(args.refilledColumns, args.dialect, desiredSnapshot)
+  );
+  // The registry rows come once every value is where the new definition reads it: on MySQL,
+  // where each statement stands as it runs, a run stopped before them keeps the definition that
+  // still reads the values where they are.
+  sqlStatements.push(...rows.up);
+  downSqlStatements.push(...rows.down);
 
   // 7c. A translated relation whose shape changed keeps its values on the entity's companion,
   //     which the diff above does not reach: its guards lead the file, before any DDL, and its
@@ -1352,6 +1837,16 @@ export async function generateMigration(
       upSql: plan.upSql,
       downSql: plan.downSql,
     })),
+    //    - A translated field taking another type: its RETYPES file runs before the main file, so
+    //      the change is judged in every language before either runs, after a dropped per-language
+    //      index's file, which the column it retypes no longer carries.
+    ...retypesPlans.map(({ plan, entity }) => ({
+      spec: plan.spec,
+      kind: "retypes" as const,
+      entity,
+      upSql: plan.upSql,
+      downSql: plan.downSql,
+    })),
   ];
   // Every companion file in the order it is written, so a dry run reports the files a real run
   // writes from the same list.
@@ -1369,14 +1864,23 @@ export async function generateMigration(
     });
   });
   forwardPlans.forEach(({ plan, entity }, i) => {
+    // The answers it settles (`companionFileSettling`).
+    const settled = (args.resolutions ?? []).filter(
+      r => companionFileSettling(r, companionPlans) === plan
+    );
     companionFiles.push({
       spec: plan.spec,
       opts: {
         // `none` plans are filtered out by the planner, so the kind is always writable here.
         kind: plan.kind === "none" ? "create-only" : plan.kind,
         entity,
-        upSql: plan.upSql,
+        // After its own statements, its answers: their column is there by then, added by this file
+        // where the field is new.
+        upSql: settled
+          .flatMap(r => resolutionStatements(r, args.dialect))
+          .reduce(joinSql, plan.upSql),
         downSql: plan.downSql,
+        ...answeringIn(settled),
         now: new Date(now.getTime() + i + 1),
       },
     });
@@ -1445,9 +1949,18 @@ export async function generateMigration(
       resolutions: args.resolutions,
       removedEntities: removedEntitiesOf(
         args,
-        previous === null ? undefined : previous.data.entities
+        previous === null ? undefined : previous.data.entities,
+        new Set(previous?.data.snapshot.tables.map(table => table.name))
+      ),
+      entities: coveredEntitiesOf(
+        args,
+        previous === null ? undefined : previous.data.entities,
+        previous === null
+          ? undefined
+          : new Set(previous.data.snapshot.tables.map(table => table.name))
       ),
       translationMoves: [
+        ...(args.valueMoves ?? []),
         ...companionPlans.flatMap(({ plan: { kind, spec } }) =>
           kind === "enable"
             ? spec.columns.map(column => ({
@@ -1481,6 +1994,18 @@ export async function generateMigration(
       ],
     },
   });
+  // 8b. No file may delete what a later file of the run reads: each translation file's move reads
+  //     its values where they stand, so an earlier file dropping them would lose them.
+  refuseDeletionsBeforeReads(
+    judged.perFile,
+    companionFiles.flatMap(({ spec, opts }, index) =>
+      readsOfCompanionFile(
+        spec,
+        opts.kind,
+        index < beforeMain.length ? index : index + 1
+      )
+    )
+  );
   if (judged.all.length > 0) await args.judgeDeletions?.(judged.all);
 
   const sqlContent = formatMigrationFile({
@@ -1494,6 +2019,11 @@ export async function generateMigration(
     hasUserExt: false, // F11 PR 3 doesn't model user_ext in migrate:create yet (out of scope).
     settingsChanges: changedSettings.map(describeSettingsChange),
     permissionChanges: changedPermissions.map(describePermissionChange),
+    ...answeringIn(
+      (args.resolutions ?? []).filter(
+        r => companionFileSettling(r, companionPlans) === undefined
+      )
+    ),
     deletions: judged.main,
     // A junction table the caller adds is a table this file changes.
     changesNoTable:
@@ -1507,36 +2037,108 @@ export async function generateMigration(
 
   const { sqlPath, snapshotPath } = await writeMigrationPair(args, {
     startedFrom: startOf(previous),
-    companions: () =>
-      companionFiles.map(({ spec, opts }) =>
-        writeCompanionMigrationFile(args.migrationsDir, spec, opts)
-      ),
+    companions: companionFiles.map(
+      ({ spec, opts }) =>
+        () =>
+          prepareCompanionMigrationFile(args.migrationsDir, spec, opts)
+    ),
     metaDir,
     now,
     sqlContent,
     written,
     contributions: stream.contributions,
+    owners: pluginOwners,
     entities: settingsRecord,
     permissions: permissionRecord,
+    fieldGroupNaming,
   });
 
+  const writtenCompanions = companionFiles.map(({ spec, opts }) => ({
+    kind: opts.kind,
+    entity: opts.entity,
+    slug: spec.collection,
+    path: companionMigrationPath(args.migrationsDir, spec, opts),
+  }));
+  const besideFiles = writtenCompanions.map((file, i) => ({
+    path: file.path,
+    captures: besideFileCaptures({
+      ...file,
+      table: companionFiles[i].spec.mainTable,
+      // The main file sits after the ones that run before it.
+      deletions: judged.perFile[i < beforeMain.length ? i : i + 1] ?? [],
+    }),
+  }));
   return {
     sqlPath,
     snapshotPath,
     sqlContent,
-    companionFiles: companionFiles.map(({ spec, opts }) => ({
-      kind: opts.kind,
-      entity: opts.entity,
-      slug: spec.collection,
-      path: companionMigrationPath(args.migrationsDir, spec, opts),
-    })),
+    companionFiles: writtenCompanions,
     operationCount: operations.length,
     renamesAccepted:
       decisions.filter(d => d.accepted).length + groupRenames.accepted,
     settingsChanges: changedSettings,
     permissionChanges: changedPermissions,
     deletions: judged.all,
+    // What each file captures, from the changes its statements were written from and, for what it
+    // deletes, from the statements themselves.
+    written: [
+      ...besideFiles.slice(0, beforeMain.length),
+      {
+        path: sqlPath,
+        captures: mainMigrationCaptures({
+          operations: [
+            ...operations,
+            ...leftoverUnique.drops,
+            ...companionSwitches.ops,
+          ],
+          tableOf: operationTableName,
+          moves: pendingChangesOf(planned).perLanguageMoves,
+          valueMoves: [
+            // The accepted moves', the code's and the caller's alike (`withCodeMoves`).
+            ...(args.valueMoves ?? []),
+            ...groupRenames.valueMoves,
+          ],
+          deletions: judged.main,
+          settings: changedSettings,
+          permissions: changedPermissions,
+          entities: capturedEntitiesOf(args, previous?.data),
+          dialect: args.dialect,
+        }),
+      },
+      { path: snapshotPath, captures: [] },
+      ...besideFiles.slice(beforeMain.length),
+    ],
   };
+}
+
+/**
+ * Each entity the run's changes can belong to, with every table it owns, a plugin's among them:
+ * the ones the run declares, then the ones only the latest snapshot records, which the migration
+ * removes. A table two of them have as their own is the declared one's.
+ */
+function capturedEntitiesOf(
+  args: GenerateArgs,
+  previous: SnapshotFile | undefined
+): CoveredEntity[] {
+  const declared = new Set(
+    [...args.collections, ...args.singles, ...args.components].map(
+      entity => entity.tableName
+    )
+  );
+  const entities = coveredEntitiesOf(
+    args,
+    previous?.entities,
+    new Set(previous?.snapshot.tables.map(table => table.name)),
+    { everySource: true }
+  );
+  const byTable = new Map<string, CoveredEntity>();
+  for (const entity of [
+    ...entities.filter(({ table }) => declared.has(table)),
+    ...entities.filter(({ table }) => !declared.has(table)),
+  ]) {
+    if (!byTable.has(entity.table)) byTable.set(entity.table, entity);
+  }
+  return [...byTable.values()];
 }
 
 /**
@@ -1565,6 +2167,22 @@ function startOf(
   previous: NonNullable<GenerateArgs["previous"]> | null
 ): string | undefined | null {
   return previous === null ? undefined : (previous.filename ?? null);
+}
+
+/**
+ * Where a migration's snapshot places it in the project's line, from the
+ * snapshot file its run started from (`startOf`): its parent is that
+ * migration (none for a run that started from none), and it records a merge
+ * of every other branch end in the folder as it is written (`mergedBy`).
+ * Nothing is recorded where the run cannot say what it started from.
+ */
+async function lineFrom(
+  migrationsDir: string,
+  startedFrom: string | undefined | null
+): Promise<{ parent: string | null; merges: string[] } | undefined> {
+  if (startedFrom === null) return undefined;
+  const parent = startedFrom?.replace(/\.snapshot\.json$/, "") ?? null;
+  return { parent, merges: await mergedBy(migrationsDir, parent) };
 }
 
 /**
@@ -1598,7 +2216,19 @@ async function readTranslationRecords(
   snapshotSays: boolean;
   signOfTranslation: boolean;
 }> {
-  const fileHistory = await readCompanionHistory(args.migrationsDir);
+  // A table the previous snapshot holds with no list of translated columns leaves the answer to
+  // whether its companion is there to the files (`previousTranslation`), so the files' answer is
+  // checked against the snapshots for it: a companion dropped with its entity by a delete since
+  // is gone, though no companion file says so, and the entity made again under the same table
+  // starts with none (`readCompanionHistory`).
+  const unlisted = new Set(
+    (previous?.snapshot.tables ?? [])
+      .filter(table => table.localizedColumns === undefined)
+      .map(table => table.name)
+  );
+  const fileHistory = await readCompanionHistory(args.migrationsDir, {
+    recheck: mainTable => unlisted.has(mainTable),
+  });
   const snapshotSays = recordsTranslatedFields(previous);
   const signOfTranslation = fileHistory.anyFile || declaredTranslated(previous);
   return {
@@ -1657,8 +2287,23 @@ async function recordedUnlessChanged(
     pendingTables: readonly string[];
     hasSettingsChanges: boolean;
     record: Omit<MigrationPair, "sqlContent">;
+    /** The newest snapshot the run started from. */
+    previous: { data: SnapshotFile; template?: true } | null | undefined;
   }
 ): Promise<GenerateResult | undefined> {
+  // `--field-group-names=current`: the move to the current names, and nothing else.
+  if (args.fieldGroupTransition === true) {
+    const history = historyWithNothingToRename(run.previous);
+    const changed = run.pendingTables.length > 0 || run.hasSettingsChanges;
+    if (changed && history !== undefined) {
+      return transitionFromHistory(args, run.record, history);
+    }
+    refuseChangesToTransition({
+      tables: run.pendingTables,
+      beyondTables: run.hasSettingsChanges,
+    });
+    return transitionSnapshot(args, run.record);
+  }
   if (args.recordSnapshot !== true) return undefined;
   refuseChangesToRecord(run.pendingTables);
   if (run.hasSettingsChanges) return undefined;
@@ -1821,10 +2466,21 @@ async function recordSnapshot(
   args: GenerateArgs,
   record: Omit<MigrationPair, "sqlContent">
 ): Promise<GenerateResult> {
-  const run: MigrationPair = {
+  return writeUnchangedMigration(args, {
     ...record,
     sqlContent: formatSnapshotRecordFile(args.name, args.dialect, record.now),
-  };
+  });
+}
+
+/**
+ * Writes a migration that changes nothing in the database, and its snapshot: the record of
+ * translated fields, or the move to the current field-group names. It changes nothing, so it
+ * deletes nothing.
+ */
+async function writeUnchangedMigration(
+  args: GenerateArgs,
+  run: MigrationPair
+): Promise<GenerateResult> {
   const { sqlPath, snapshotPath } = await writeMigrationPair(args, run);
   return {
     sqlPath,
@@ -1835,9 +2491,91 @@ async function recordSnapshot(
     renamesAccepted: 0,
     settingsChanges: [],
     permissionChanges: [],
-    // A record changes nothing, so it deletes nothing.
     deletions: [],
+    // It changes nothing, so neither file captures a change.
+    written: [
+      { path: sqlPath, captures: [] },
+      { path: snapshotPath, captures: [] },
+    ],
   };
+}
+
+/**
+ * `--field-group-names=current`: the migration that moves the history to the current field-group
+ * names. Its snapshot is the newest one with each field-group table and its type column under the
+ * current names, as `nextly migrate:field-groups` leaves the database, and it records `current`;
+ * its file holds no statement (`formatFieldGroupTransitionFile`). Written only once the config
+ * has nothing else to migrate (`refuseChangesToTransition`), so the record is the history as it
+ * stands, renamed.
+ */
+async function transitionSnapshot(
+  args: GenerateArgs,
+  record: Omit<MigrationPair, "sqlContent">
+): Promise<GenerateResult> {
+  const groupTables = currentNamesOf(args.components);
+  return writeUnchangedMigration(args, {
+    ...record,
+    written: snapshotUnderCurrentNames(record.written, groupTables),
+    contributions: contributionsUnderCurrentNames(
+      record.contributions ?? {},
+      groupTables
+    ),
+    // Keyed by table as the contributions are, so renamed with them.
+    owners: contributionsUnderCurrentNames(record.owners ?? {}, groupTables),
+    fieldGroupNaming: "current",
+    sqlContent: formatFieldGroupTransitionFile(
+      args.name,
+      args.dialect,
+      record.now
+    ),
+  });
+}
+
+/**
+ * The newest snapshot, where the move to the current field-group names can be written from it
+ * alone while the config has other changes to migrate: it records no field group
+ * (`snapshotRecordsFieldGroups`), so under the current names it is the same history, and it records
+ * which fields are translated, as every snapshot written now says. Undefined otherwise, and for a
+ * template's older-format file, which records no settings.
+ */
+function historyWithNothingToRename(
+  previous: { data: SnapshotFile; template?: true } | null | undefined
+): SnapshotFile | undefined {
+  if (previous === null || previous === undefined) return undefined;
+  if (previous.template === true) return undefined;
+  if (previous.data.translatedFieldsRecorded !== true) return undefined;
+  if (snapshotRecordsFieldGroups(previous.data)) return undefined;
+  return previous.data;
+}
+
+/**
+ * `--field-group-names=current` on a history with no field group to rename, while the config has
+ * other changes to migrate: the move written from the newest snapshot as it stands, its tables,
+ * contributions, settings and permissions unchanged, so it changes nothing and carries none of the
+ * config's changes. The next `migrate:create` writes those, planned on the current names. Without
+ * it, a site whose storage moved and whose history never held a field group could neither write
+ * the move (the upgrade's own changes are pending) nor apply the upgrade first (`nextly migrate`
+ * holds a moved database to the move before a file that plans field groups).
+ */
+async function transitionFromHistory(
+  args: GenerateArgs,
+  record: Omit<MigrationPair, "sqlContent">,
+  history: SnapshotFile
+): Promise<GenerateResult> {
+  return writeUnchangedMigration(args, {
+    ...record,
+    written: history.snapshot,
+    contributions: history.contributions ?? {},
+    owners: history.owners ?? {},
+    entities: history.entities,
+    permissions: history.permissions,
+    fieldGroupNaming: "current",
+    sqlContent: formatFieldGroupTransitionFile(
+      args.name,
+      args.dialect,
+      record.now
+    ),
+  });
 }
 
 /** A migration's `.sql` content and what its paired snapshot records. */
@@ -1845,17 +2583,48 @@ interface MigrationPair {
   /** The snapshot file the run started from (`startOf`), checked again as it writes. */
   startedFrom: string | undefined | null;
   /**
-   * Writes the run's companion migration files, once its own file is in
-   * place, and answers their paths. Absent where the run has none.
+   * Prepares each of the run's companion migration files, to be put in place
+   * with its own in one step. Absent where the run has none.
    */
-  companions?: () => string[];
+  companions?: ReadonlyArray<() => Promise<PreparedFile>>;
   sqlContent: string;
   written: NextlySchemaSnapshot;
   contributions: Parameters<typeof prepareSnapshot>[4];
+  /** Which plugin added each element of an entity's or a core table (`SnapshotFile.owners`). */
+  owners?: Parameters<typeof prepareSnapshot>[9];
   entities: Parameters<typeof prepareSnapshot>[5];
   permissions: Parameters<typeof prepareSnapshot>[6];
   metaDir: string;
   now: Date;
+  /** The field-group names the snapshot records this point of the history on. */
+  fieldGroupNaming: FieldGroupNaming;
+}
+
+/**
+ * A migration's prepared files in the order `nextly migrate` runs them, which
+ * is the order they are put in place: the companions named before the
+ * migration file (at `sqlPath`), its snapshot and then the file itself, and
+ * the companions named after it.
+ */
+function inRunOrder(
+  files: readonly PreparedFile[],
+  sqlPath: string
+): PreparedFile[] {
+  // By the rule the run itself sorts by, on the names it sorts.
+  const nameOf = (path: string) => basename(path, ".sql");
+  const isCompanion = (file: PreparedFile) =>
+    file.path.endsWith(".sql") && file.path !== sqlPath;
+  const runsFirst = (file: PreparedFile) =>
+    compareMigrationBaseNames(nameOf(file.path), nameOf(sqlPath)) < 0;
+  const companions = files
+    .filter(isCompanion)
+    .sort((a, b) => compareMigrationBaseNames(nameOf(a.path), nameOf(b.path)));
+  return [
+    ...companions.filter(runsFirst),
+    ...files.filter(file => !file.path.endsWith(".sql")),
+    ...files.filter(file => file.path === sqlPath),
+    ...companions.filter(file => !runsFirst(file)),
+  ];
 }
 
 /**
@@ -1867,42 +2636,49 @@ async function writeMigrationPair(
   args: Pick<GenerateArgs, "migrationsDir" | "name" | "dryRun">,
   pair: MigrationPair
 ): Promise<{ sqlPath: string; snapshotPath: string }> {
-  const baseName = `${formatTimestamp(pair.now)}_${slugify(args.name)}`;
+  // Named as every migration file is (`migrationBaseName`).
+  const baseName = migrationBaseName(pair.now, args.name);
   const sqlPath = resolve(args.migrationsDir, `${baseName}.sql`);
   // Where `writeSnapshot` puts it, by the writer's own rule.
   const snapshotPath = snapshotPathOf(pair.metaDir, baseName);
   if (args.dryRun === true) return { sqlPath, snapshotPath };
-  // As the folder's holder (`publishHeld`): both files written in full
-  // aside, the last checks made, then the snapshot put in place and the file
-  // after it, since a reader counts a migration from its `.sql` and so never
-  // finds one whose snapshot is still to come. The companions follow in the
-  // same step, so an overtaken writer adds none after its successor.
+  // As the folder's holder (`publishHeld`): every file written in full
+  // aside, the companions with the pair, so one that cannot be written leaves
+  // no migration without it. The last checks are made, then each is put in
+  // place in the order `nextly migrate` runs them (`inRunOrder`), the
+  // snapshot just before its file: a reader counts a migration from its
+  // `.sql` and so never finds one whose snapshot is still to come, and what
+  // is in the folder part-way is the start of the run, never a companion
+  // ahead of the table it points to.
   const publish = () =>
     publishHeld(
       args.migrationsDir,
       async () => {
         await mkdir(args.migrationsDir, { recursive: true });
-        return [
-          await prepareSnapshot(
-            pair.metaDir,
-            baseName,
-            pair.written,
-            pair.sqlContent,
-            pair.contributions,
-            pair.entities,
-            pair.permissions
-          ),
-          await prepareWhole(sqlPath, pair.sqlContent),
-        ];
+        const files = await prepareAll([
+          () => prepareWhole(sqlPath, pair.sqlContent),
+          async () =>
+            prepareSnapshot(
+              pair.metaDir,
+              baseName,
+              pair.written,
+              pair.sqlContent,
+              pair.contributions,
+              pair.entities,
+              pair.permissions,
+              await lineFrom(args.migrationsDir, pair.startedFrom),
+              pair.fieldGroupNaming,
+              pair.owners
+            ),
+          ...(pair.companions ?? []),
+        ]);
+        return inRunOrder(files, sqlPath);
       },
       {
         // Still from the newest snapshot: one written since would make this a
         // second migration from the one it started at.
         stillCurrent: () =>
           refuseMovedFrom(args.migrationsDir, pair.startedFrom),
-        ...(pair.companions === undefined
-          ? {}
-          : { alongside: pair.companions }),
       }
     );
   // Under the hold the running writer has, or one taken here for a caller
@@ -2063,16 +2839,29 @@ function buildDisableSpec(
  */
 function refuseUndeclaredSeedLanguage(
   defaultLocale: string | undefined,
-  planned: { seeds: boolean; moves: boolean }
+  planned: { seeds: boolean; moves: boolean },
+  // The text-like fields the diff moves to their per-language tables, named so the refusal reads
+  // as the move it is rather than as data loss, with the way to keep them where they are.
+  movesOf: () => PerLanguageMove[]
 ): void {
   if (defaultLocale !== undefined || !perLanguageStorageEnabled()) return;
   if (!planned.seeds && !planned.moves) return;
+  const moves = movesOf();
+  const named =
+    moves.length === 0
+      ? ""
+      : "These text-like fields would move: " +
+        moves.map(describePerLanguageMove).join("; ") +
+        ". Nothing is lost either way. Keep them on the main table by marking each one " +
+        "`localized: false` and running migrate:create again, or ";
   throw NextlyError.invalidInput({
     message:
       "This migration moves existing content into its per-language tables, which records the " +
-      "language that content is in, and the config declares none. Declare `localization` with " +
-      "its defaultLocale in the config, then run migrate:create again.",
-    logContext: { reason: "per-language-seed-language-undeclared" },
+      "language that content is in, and the config declares none. " +
+      (named === ""
+        ? "Declare `localization` with its defaultLocale in the config, then run migrate:create again."
+        : `${named}declare \`localization\` with its defaultLocale in the config to move them on purpose, then run migrate:create again.`),
+    logContext: { reason: "per-language-seed-language-undeclared", moves },
   });
 }
 
@@ -2086,6 +2875,11 @@ interface CompanionPlanEntry {
    * for this companion is keyed by kind as well as slug.
    */
   entity: I18nTransitionKind;
+  /**
+   * Whether the file holds nothing but the columns a repeater's or group's text is kept in: added to
+   * a translations table, or the table of an entity whose only text per language is in there.
+   */
+  overlays?: true;
   /**
    * A DISABLE's unique indexes on the restored columns, which it creates itself once the values
    * are back (`settingsAfterRestore`): the main migration's `add_index` for each is left out, as
@@ -2159,6 +2953,55 @@ function planTranslatedUniqueMigrations(
   });
 }
 
+/** The key an entity's kind is recorded under in a snapshot's entity settings. */
+const SETTINGS_KEY: Record<I18nTransitionKind, keyof EntitySettingsRecord> = {
+  collection: "collections",
+  single: "singles",
+  fieldGroup: "fieldGroups",
+};
+
+/**
+ * The `retypes` file of each translated entity whose fields, translated before this change and
+ * after it under one name, have a translations column that takes another type on `dialect`. The
+ * fields before the change are the ones the previous snapshot records for the entity; one it
+ * records no fields for, or whose table it did not keep translated, has no file here.
+ */
+function planTranslatedTypeChanges(
+  entities: TaggedConfigEntity[],
+  previousSnapshot: NextlySchemaSnapshot,
+  previousEntities: EntitySettingsRecord | undefined,
+  dialect: SupportedDialect,
+  /** The site's default language, recorded in the file's header; English where none is declared. */
+  defaultLocale = "en"
+): {
+  entity: I18nTransitionKind;
+  plan: NonNullable<ReturnType<typeof planCompanionTypeChange>>;
+}[] {
+  if (previousEntities === undefined) return [];
+  return entities.flatMap(({ entity: c, kind }) => {
+    if (!storesPerLanguage(c)) return [];
+    const builtBy = columnOriginOf(c, kind);
+    const fields = fieldsTranslatedThrough({
+      previousTable: previousSnapshot.tables.find(t => t.name === c.tableName),
+      recorded: previousEntities[SETTINGS_KEY[kind]][c.slug]?.settings.fields,
+      next: c.fields,
+      translatedAfter: to => isFieldLocalized(to, true),
+      dialect,
+      builtBy,
+    });
+    const plan = planCompanionTypeChange({
+      slug: c.slug,
+      kind,
+      tableName: c.tableName,
+      dialect,
+      defaultLocale,
+      fields,
+      builtBy,
+    });
+    return plan === undefined ? [] : [{ entity: kind, plan }];
+  });
+}
+
 /** Pair an entity with the kind of list it came from, which its companion's marker is keyed by. */
 function tagged(
   entity: MinimalConfigEntity,
@@ -2219,7 +3062,57 @@ function planCompanionMigrations(
       continue;
     }
 
-    if (!spec) continue;
+    if (!spec) {
+      // An entity whose only per-language content is the text inside its containers: its
+      // translations table holds their overlays alone.
+      const prevMain = previousSnapshot.tables.find(
+        t => t.name === c.tableName
+      );
+      const existed =
+        previousTranslation(c, entityKind, previousSnapshot, history)
+          ?.companion ?? false;
+      if (!existed && overlayContainersOf(c).length > 0) {
+        // Created with its overlay columns, empty. Planned as a fresh table: the main table's
+        // container columns are its structure, never moved into it.
+        const tableSpec = deriveCompanionTableSpec({
+          builtBy: columnOriginOf(c, entityKind),
+          slug: c.slug,
+          kind: entityKind,
+          dbName: c.tableName,
+          fields: c.fields,
+          dialect,
+          defaultLocale,
+          collectionLocalized: true,
+          status: publishesPerLanguage(c),
+        });
+        if (tableSpec) {
+          const plan = planCompanionMigration({
+            spec: tableSpec,
+            prevMainColumnNames: [],
+            companionExisted: false,
+          });
+          if (plan.kind !== "none") {
+            entries.push({
+              spec: tableSpec,
+              plan,
+              entity: entityKind,
+              overlays: true,
+            });
+          }
+        }
+        continue;
+      }
+      const overlaysOnly = overlaysEntryFor(
+        c,
+        entityKind,
+        prevMain,
+        dialect,
+        defaultLocale,
+        overlayRenamesOf(renames, c.tableName)
+      );
+      if (overlaysOnly) entries.push(overlaysOnly);
+      continue;
+    }
 
     const prevTable = previousSnapshot.tables.find(
       t => t.name === spec.mainTable
@@ -2288,10 +3181,20 @@ function planCompanionMigrations(
           joining,
           dialect,
           defaultLocale,
-          renames.get(c.tableName) ?? []
+          (renames.get(c.tableName) ?? []).filter(r => r.overlay !== true)
         )
       : undefined;
     if (adds) entries.push(adds);
+    // The overlay columns of its containers keeping text inside, after the table exists.
+    const overlays = overlaysEntryFor(
+      c,
+      entityKind,
+      prevTable,
+      dialect,
+      defaultLocale,
+      overlayRenamesOf(renames, c.tableName)
+    );
+    if (overlays) entries.push(overlays);
   }
   return entries;
 }
@@ -2388,6 +3291,24 @@ function withRestoredAs(
  * transition is emitted — that self-heals as soon as one migrate:create runs while the
  * entity is still localized.
  */
+/**
+ * Refuse, before any file is written, turning translation off for an entity whose repeaters or
+ * groups keep their text per language: the containers with an overlay column in the previous
+ * snapshot (`overlayColumns`), by the rule every road that turns translation off keeps
+ * (`disableKeepingOverlaysRefusal`).
+ */
+function refuseDisableKeepingOverlays(
+  entity: MinimalConfigEntity,
+  kind: I18nTransitionKind,
+  prevMain: TableSpec
+): void {
+  const refusal = disableKeepingOverlaysRefusal(
+    { kind, slug: entity.slug },
+    prevMain.overlayColumns ?? []
+  );
+  if (refusal) throw refusal;
+}
+
 function disableEntryFor(
   c: MinimalConfigEntity,
   entityKind: I18nTransitionKind,
@@ -2400,6 +3321,7 @@ function disableEntryFor(
 ): CompanionPlanEntry | undefined {
   const prevMain = previousSnapshot.tables.find(t => t.name === mainTable);
   if (prevMain?.localized !== true) return undefined;
+  refuseDisableKeepingOverlays(c, entityKind, prevMain);
   // Turning translation off moves every translated field out of it at once, so each is judged as
   // a field leaving translation alone is (`refusalsForFieldsLeavingTranslation`): one whose shared
   // column is shaped otherwise than its translated one is refused before any file is written. The
@@ -2564,11 +3486,54 @@ function addsEntryFor(
 interface CompanionRename {
   from: string;
   to: string;
+  /** A container's overlay column, which the overlays file renames (`overlaysEntryFor`). */
+  overlay?: true;
+}
+
+/**
+ * Every pair of a column `recorded` names that `now` does not and one `now` names that `recorded`
+ * does not: the renames a run may be making.
+ */
+function renamePairs(
+  recorded: readonly string[],
+  now: readonly string[]
+): { from: string; to: string }[] {
+  const gone = recorded.filter(c => !now.includes(c));
+  const added = now.filter(c => !recorded.includes(c));
+  return gone.flatMap(from => added.map(to => ({ from, to })));
 }
 
 /** Two SQL texts as one, with the statement breakpoint between them. */
 const joinSql = (a: string, b: string) =>
   a === "" ? b : b === "" ? a : `${a}\n--> statement-breakpoint\n${b}`;
+
+/** The language the answers among `resolutions` are decided in, for their file's header. */
+function answeringIn(resolutions: readonly ColumnResolution[]): {
+  answersIn?: string;
+} {
+  const answersIn = resolutions.find(r => r.perLanguage !== undefined)
+    ?.perLanguage?.locale;
+  return answersIn === undefined ? {} : { answersIn };
+}
+
+/**
+ * The companion file of this run that settles `resolution`'s rows, or undefined where the main file
+ * does. An answer for a field kept per language settles rows of its translations table, so where a
+ * file of this run that runs after the main one changes that table (creates it, or adds the field's
+ * column), the answer runs at the end of that file, once the column is there; the last such file
+ * where there are several. Any other answer, and one whose translations table no file of this run
+ * changes, is the main file's, where it settles rows before its column is made required.
+ */
+function companionFileSettling(
+  resolution: ColumnResolution,
+  companionPlans: readonly CompanionPlanEntry[]
+): CompanionMigrationPlan | undefined {
+  if (resolution.perLanguage === undefined) return undefined;
+  return companionPlans.findLast(
+    ({ plan }) =>
+      plan.kind !== "disable" && plan.spec.mainTable === resolution.tableName
+  )?.plan;
+}
 
 /**
  * The statements renaming `renamed`'s columns in `table`, and the ones
@@ -2595,6 +3560,30 @@ function companionRenameStatements(
 }
 
 /**
+ * The columns of the fields holding other fields (a repeater, group or component) in the
+ * declaration `record` holds of the entity, by name; none where it holds no declaration.
+ */
+function containerColumnsDeclared(
+  record: EntitySettingsRecord | undefined,
+  kind: I18nTransitionKind,
+  slug: string
+): string[] {
+  const fields = recordedSettingsOf(record, kind, slug)?.settings.fields;
+  if (!Array.isArray(fields)) return [];
+  return fields.flatMap(field => {
+    if (field === null || typeof field !== "object" || Array.isArray(field)) {
+      return [];
+    }
+    const { name, type } = field;
+    return typeof name === "string" &&
+      typeof type === "string" &&
+      holdsOneStructure({ type })
+      ? [toSnakeCase(name)]
+      : [];
+  });
+}
+
+/**
  * Which translated columns are renamed, by entity table: for each translated
  * entity whose translations table the previous snapshot records, every pair
  * of a column it recorded that the entity no longer translates and one it
@@ -2606,20 +3595,56 @@ function companionRenameStatements(
  * storage changes too (its kind, length or precision, against the column as
  * the history records it) is refused, as the Builder's own path refuses it
  * (`refusalsForTranslatedFieldRenamedAndReshaped`).
+ *
+ * A container keeping its text inside is a candidate the same way, by its overlay column
+ * (`overlayColumns`), paired only with another container's: renamed, its structure column on the
+ * main table follows the main-table rename, and its overlay keeps every language's text under the
+ * new name rather than leaving it in a column no read names. An overlay holds JSON on either side,
+ * so it is never refused as reshaped.
  */
 async function companionRenameDecisions(
   entities: readonly TaggedConfigEntity[],
   previous: NextlySchemaSnapshot,
+  previousEntities: EntitySettingsRecord | undefined,
   args: GenerateArgs,
   history: TranslationRecords
 ): Promise<Map<string, CompanionRename[]>> {
   const byTable = new Map<string, CompanionRename[]>();
   for (const { entity, kind } of entities) {
-    if (entity.localized !== true) continue;
-    const recorded = previous.tables.find(
+    // Every entity keeping its values per language, a translated one or, under per-language
+    // storage, one that is not (`storesPerLanguage`), as the companion's own plan reads it: a
+    // rename of one of its text fields is its translations table's rename, not an add and a drop,
+    // and its containers keep their text in overlay columns there all the same, where a rename
+    // that left one behind would drop every language's text.
+    if (!storesPerLanguage(entity)) continue;
+    const previousTable = previous.tables.find(
       t => t.name === entity.tableName
-    )?.localizedColumns;
-    if (recorded === undefined) continue;
+    );
+    if (
+      previousTable?.localizedColumns === undefined &&
+      previousTable?.overlayColumns === undefined
+    ) {
+      continue;
+    }
+    const translated = entity.localized === true;
+    const containers = overlayColumnsOf(entity, kind, args.dialect);
+    // An earlier release kept a container marked `localized: true` whole on the translations table,
+    // and its snapshot lists that column among the translated ones. The column stays as the
+    // container's overlay, so in an untranslated entity it is no text column a rename takes, nor
+    // is the column of a container the previous snapshot declares and this run removes.
+    const containersKnown = new Set([
+      ...containers,
+      ...containerColumnsDeclared(previousEntities, kind, entity.slug),
+    ]);
+    // A container's structure is on the main table under its overlay's own name, where a text field
+    // kept per language has no column: what tells the two apart where nothing is declared. A
+    // database still holding a text field's column on both is not served until `nextly migrate` has
+    // moved it; taken by a baseline before that, the field's rename is not offered.
+    const onMain = new Set(previousTable.columns.map(column => column.name));
+    const recorded = (previousTable.localizedColumns ?? []).filter(
+      column =>
+        translated || (!containersKnown.has(column) && !onMain.has(column))
+    );
     // Each translated field's column as the config now describes it, by name.
     const described = new Map(
       entity.fields
@@ -2634,23 +3659,27 @@ async function companionRenameDecisions(
         })
     );
     const now = [...described.keys()];
-    const gone = recorded.filter(c => !now.includes(c));
-    const added = now.filter(c => !recorded.includes(c));
-    if (gone.length === 0 || added.length === 0) continue;
+    // The overlay columns, apart: one is paired only with another, never with a text's column.
+    const recordedOverlays = previousTable.overlayColumns ?? [];
+    const overlaysNow = containers;
+    const pairs = [
+      ...renamePairs(recorded, now),
+      ...renamePairs(recordedOverlays, overlaysNow),
+    ];
+    if (pairs.length === 0) continue;
+    const overlayTargets = new Set(overlaysNow);
     const table = `${entity.tableName}_locales`;
-    const candidates = gone.flatMap(from =>
-      added.map(
-        (to): RenameCandidate => ({
-          tableName: table,
-          fromColumn: from,
-          toColumn: to,
-          fromType: "text",
-          toType: "text",
-          typesCompatible: true,
-          preservesValues: true,
-          defaultSuggestion: "rename",
-        })
-      )
+    const candidates = pairs.map(
+      ({ from, to }): RenameCandidate => ({
+        tableName: table,
+        fromColumn: from,
+        toColumn: to,
+        fromType: "text",
+        toType: "text",
+        typesCompatible: true,
+        preservesValues: true,
+        defaultSuggestion: "rename",
+      })
     );
     const used = new Set<string>();
     const accepted: CompanionRename[] = [];
@@ -2663,13 +3692,22 @@ async function companionRenameDecisions(
       if (used.has(`to:${candidate.toColumn}`)) continue;
       used.add(`from:${candidate.fromColumn}`);
       used.add(`to:${candidate.toColumn}`);
-      accepted.push({ from: candidate.fromColumn, to: candidate.toColumn });
+      accepted.push({
+        from: candidate.fromColumn,
+        to: candidate.toColumn,
+        ...(overlayTargets.has(candidate.toColumn) ? { overlay: true } : {}),
+      });
     }
     const recordedColumns = history.columns.get(
       companionHistoryKey(kind, entity.slug, entity.tableName)
     );
-    const reshaped = accepted.find(r =>
-      storageDiffers(recordedColumns?.get(r.from), described.get(r.to)?.column)
+    const reshaped = accepted.find(
+      r =>
+        r.overlay !== true &&
+        storageDiffers(
+          recordedColumns?.get(r.from),
+          described.get(r.to)?.column
+        )
     );
     refuseMigration(
       entity,
@@ -2710,6 +3748,8 @@ function planFieldsLeavingTranslation(
   history: TranslationRecords,
   warn: (message: string) => void,
   desiredSnapshot: NextlySchemaSnapshot,
+  /** The caller's judgement of one entity, whose surface its refusals are worded for. */
+  judgement: GenerateArgs["joiningJudgement"],
   languageOrder?: readonly string[]
 ): FieldLeavesEntry[] {
   const entries: FieldLeavesEntry[] = [];
@@ -2733,7 +3773,14 @@ function planFieldsLeavingTranslation(
     const desiredMain = desiredSnapshot.tables.find(
       t => t.name === c.tableName
     );
-    assertFieldsMayLeaveTranslation(entry, leaving, previousColumns, dialect);
+    assertFieldsMayLeaveTranslation(
+      entry,
+      leaving,
+      previousColumns,
+      dialect,
+      // A Schema Builder save's entity is worded for the Builder; any other, for code.
+      judgement?.slug === c.slug ? judgement.surface : "code"
+    );
     const held = heldSettingsOf(
       c.tableName,
       leaving.map(l => l.column.name),
@@ -2975,8 +4022,12 @@ function fieldsLeavingTranslationIn(
   if (!storesPerLanguage(c)) return [];
   const previous = previousTranslation(c, kind, previousSnapshot, history);
   if (!previous || previous.columns.size === 0) return [];
+  const overlays = new Set(overlayContainersOf(c));
   return c.fields.flatMap(field => {
     if (isFieldLocalized(field, true)) return [];
+    // A repeater or group translated whole before keeps its column there as its overlay: it keeps
+    // one structure in every language now, and the upgrade converts what it holds. It never leaves.
+    if (overlays.has(field)) return [];
     const column = fieldToLocalizedColumnSpec(
       field,
       dialect,
@@ -3154,7 +4205,7 @@ function planFieldsJoiningTranslation(
               ?.companion === true,
           restoreRequired: requiredAgain(
             c.tableName,
-            joining,
+            joining.map(({ column }) => column.name),
             prevMain,
             dialect,
             previousSnapshot
@@ -3173,13 +4224,13 @@ function planFieldsJoiningTranslation(
  */
 function requiredAgain(
   tableName: string,
-  joining: readonly LeavingField[],
+  columns: readonly string[],
   prevMain: TableSpec | undefined,
   dialect: SupportedDialect,
   previousSnapshot: NextlySchemaSnapshot
 ): string[] {
-  const ops: Operation[] = joining.flatMap(({ column }) => {
-    const before = prevMain?.columns.find(c => c.name === column.name);
+  const ops: Operation[] = columns.flatMap(name => {
+    const before = prevMain?.columns.find(c => c.name === name);
     if (!before || before.nullable) return [];
     return [
       dialect === "mysql"
@@ -3214,26 +4265,145 @@ function requiredAgain(
 }
 
 /**
- * The main migration's DOWN with each joining field's column re-added nullable: on the way down
- * it runs before the `joins` file's DOWN copies the default language's values back, so a
- * required column added there would refuse every existing row. The `joins` DOWN makes it
- * required again once the values are in (`requiredAgain`).
+ * The moves made in code since the latest snapshot, asked about and planned (`planCodeMoves`), for
+ * a run that looks for them (`codeMoves`); none for any other.
+ */
+async function movesMadeInCode(
+  args: GenerateArgs,
+  run: {
+    entities: readonly TaggedConfigEntity[];
+    previous: EntitySettingsRecord | undefined;
+    previousSnapshot: NextlySchemaSnapshot;
+  }
+): Promise<CodeMovesPlan> {
+  const asked = args.codeMoves;
+  if (asked === undefined) return NO_CODE_MOVES;
+  return planCodeMoves({
+    entities: run.entities,
+    previous: run.previous,
+    previousTables: new Set(run.previousSnapshot.tables.map(t => t.name)),
+    dialect: args.dialect,
+    originOf: columnOriginOf,
+    // Loaded only when there is something to ask, as the rename question is.
+    decide: async candidates => {
+      const { promptMoves } = await import("./prompt-moves");
+      return promptMoves(candidates, {
+        nonInteractive: args.nonInteractive,
+        autoAccept: asked.acceptAll,
+      });
+    },
+    interactive: args.nonInteractive !== true,
+    warn: args.onWarning ?? (() => {}),
+  });
+}
+
+/** `args` with the moves made in code beside the ones its caller gave, where there are any. */
+function withCodeMoves(args: GenerateArgs, moves: CodeMovesPlan): GenerateArgs {
+  const { up, down } = moves.appended;
+  const statements =
+    up.first.length + up.last.length + down.first.length + down.last.length;
+  if (
+    statements === 0 &&
+    moves.valueMoves.length === 0 &&
+    moves.refilledColumns.length === 0
+  ) {
+    return args;
+  }
+  const given = args.appendedStatements;
+  // The caller's statements keep their place around the moves': first ones first, last ones last.
+  const joined = (
+    mine: AddedStatements,
+    theirs: AddedStatements | undefined
+  ) => ({
+    first: [...(theirs?.first ?? []), ...mine.first],
+    last: [...mine.last, ...(theirs?.last ?? [])],
+  });
+  return {
+    ...args,
+    appendedStatements: {
+      up: joined(up, given?.up),
+      down: joined(down, given?.down),
+    },
+    valueMoves: [...(args.valueMoves ?? []), ...moves.valueMoves],
+    refilledColumns: [
+      ...(args.refilledColumns ?? []),
+      ...moves.refilledColumns,
+    ],
+    valuesMovedIn: [...(args.valuesMovedIn ?? []), ...moves.valuesMovedIn],
+  };
+}
+
+/** The tables whose values the caller's appended statements move (`valuesMovedIn`). */
+function valuesMovedIn(
+  args: Pick<GenerateArgs, "valuesMovedIn">
+): readonly string[] {
+  return args.valuesMovedIn ?? [];
+}
+
+/** Whether the caller's appended statements move any table's values. */
+function movesValues(args: Pick<GenerateArgs, "valuesMovedIn">): boolean {
+  return valuesMovedIn(args).length > 0;
+}
+
+/** The columns the way down re-adds and then fills: each joining field's, and each moved field's. */
+function refilledOnTheWayDown(
+  joins: readonly FieldJoinsEntry[],
+  moves: GenerateArgs["valueMoves"]
+): { table: string; column: string }[] {
+  return [
+    ...joins.flatMap(({ plan }) =>
+      plan.spec.columns.map(c => ({
+        table: plan.spec.mainTable,
+        column: c.name,
+      }))
+    ),
+    ...(moves ?? []),
+  ];
+}
+
+/**
+ * The main migration's DOWN with each column whose values are copied back after it is re-added
+ * made nullable: a joining field's, which the `joins` file's DOWN fills with the default
+ * language's values, and a field moved into a group, which the file's own DOWN fills from the
+ * group last. Added required, the column would refuse every existing row. Each is made required
+ * again once the values are in (`requiredAgain`).
  */
 function restoredNullable(
   inverse: Operation[],
-  joins: readonly FieldJoinsEntry[]
+  refilled: readonly { table: string; column: string }[] | undefined
 ): Operation[] {
-  const joining = new Set(
-    joins.flatMap(({ plan }) =>
-      plan.spec.columns.map(c => `${plan.spec.mainTable}::${c.name}`)
-    )
-  );
+  const keys = new Set((refilled ?? []).map(r => `${r.table}::${r.column}`));
   return inverse.map(op =>
     op.type === "add_column" &&
-    joining.has(`${op.tableName}::${op.column.name}`) &&
+    keys.has(`${op.tableName}::${op.column.name}`) &&
     !op.column.nullable
       ? { ...op, column: { ...op.column, nullable: true } }
       : op
+  );
+}
+
+/**
+ * The statements making each of `refilled` required, as `snapshot` has it, once a move's values
+ * are in (`requiredAgain`): on the way up a column a move out of a group added, against the newest
+ * snapshot; on the way down one a move into a group dropped, against the previous one.
+ */
+function requiredOnceRefilled(
+  refilled: readonly { table: string; column: string }[] | undefined,
+  dialect: SupportedDialect,
+  snapshot: NextlySchemaSnapshot
+): string[] {
+  const byTable = new Map<string, string[]>();
+  for (const { table, column } of refilled ?? []) {
+    byTable.set(table, [...(byTable.get(table) ?? []), column]);
+  }
+  return [...byTable].flatMap(([table, columns]) =>
+    requiredAgain(
+      table,
+      columns,
+      snapshot.tables.find(t => t.name === table),
+      dialect,
+      snapshot
+    )
   );
 }
 
@@ -3305,7 +4475,9 @@ function assertFieldsMayLeaveTranslation(
   { entity: c, kind }: TaggedConfigEntity,
   leaving: readonly LeavingField[],
   previousColumns: ReadonlyMap<string, LocalizedColumnSpec> | undefined,
-  dialect: SupportedDialect
+  dialect: SupportedDialect,
+  /** Whose steps the refusal names: the Schema Builder's, or the config's and its CLI's. */
+  surface: TranslationSurface
 ): void {
   const refusals = refusalsForFieldsLeavingTranslation({
     leaving: new Set(leaving.map(l => l.field.name)),
@@ -3313,7 +4485,7 @@ function assertFieldsMayLeaveTranslation(
     ...(previousColumns ? { previousColumns } : {}),
     dialect,
     builtBy: columnOriginOf(c, kind),
-    surface: "code",
+    surface,
   });
   refuseMigration(c, refusals);
 }
@@ -3456,12 +4628,142 @@ function withLocalizedMarker(
   }).map(c =>
     c.kind === undefined ? c.column : { column: c.column, kind: c.kind }
   );
+  const overlays = overlayColumnsOf(entity, kind, dialect);
   return {
     ...table,
     localized: true,
     ...(spec ? { localizedColumns: spec.columns.map(c => c.name) } : {}),
     ...(unique.length > 0 ? { uniqueLocalizedColumns: unique } : {}),
+    ...(overlays.length > 0 ? { overlayColumns: overlays } : {}),
   };
+}
+
+/**
+ * The containers of `entity` with an overlay column on its translations table: each repeater or
+ * group keeping one structure in every language with text inside (`keepsTranslationsInside`), by
+ * the same rule the runtime builds that table by (`deriveCompanionTableSpec`), a field group's too.
+ */
+function overlayContainersOf(
+  entity: MinimalConfigEntity
+): MinimalConfigEntity["fields"] {
+  return entity.fields.filter(field =>
+    keepsTranslationsInside(field as StructuredField, true)
+  );
+}
+
+/** The overlay columns `entity`'s translations table holds, by name. */
+function overlayColumnsOf(
+  entity: MinimalConfigEntity,
+  kind: I18nTransitionKind,
+  dialect: SupportedDialect
+): string[] {
+  return overlayContainersOf(entity).flatMap(field => {
+    const column = fieldToLocalizedColumnSpec(
+      field,
+      dialect,
+      columnOriginOf(entity, kind)
+    );
+    return column ? [column.name] : [];
+  });
+}
+
+/**
+ * The file adding the overlay columns `entity`'s translations table gains in this run: each
+ * container that keeps text inside now and had no overlay column in the previous snapshot
+ * (`overlayColumns`). Planned as a field added to translation is
+ * (`planFieldAddedToTranslationMigration`), then each column seeded for the default language
+ * from the main table: a container already holding text there (its entity turning translation
+ * on, or a container starting to keep its text apart) has it copied whole into the default
+ * language's overlay, which every read takes as that language's text (`overlayOf`), so no
+ * language's first save leaves it without its text. Undefined when there is none.
+ *
+ * A container renamed (`renamed`) has its overlay column renamed, first, rather than a new one
+ * added: every language's text is under the new name once the file has run.
+ */
+function overlaysEntryFor(
+  entity: MinimalConfigEntity,
+  kind: I18nTransitionKind,
+  prevTable: TableSpec | undefined,
+  dialect: SupportedDialect,
+  defaultLocale: string,
+  renamed: readonly CompanionRename[] = []
+): CompanionPlanEntry | undefined {
+  // An overlay already there, or a column the container held when it was translated whole, which
+  // stays as its overlay (`fieldsLeavingTranslationIn` leaves it in place), or one a rename brings.
+  const there = new Set([
+    ...(prevTable?.overlayColumns ?? []),
+    ...(prevTable?.localizedColumns ?? []),
+    ...renamed.map(r => r.to),
+  ]);
+  const builtBy = columnOriginOf(entity, kind);
+  const added = overlayContainersOf(entity).filter(field => {
+    const column = fieldToLocalizedColumnSpec(field, dialect, builtBy);
+    return column != null && !there.has(column.name);
+  });
+  if (added.length === 0 && renamed.length === 0) return undefined;
+  const renames = companionRenameStatements(
+    `${entity.tableName}_locales`,
+    renamed,
+    dialect
+  );
+  const planned = planFieldAddedToTranslationMigration({
+    slug: entity.slug,
+    kind,
+    tableName: entity.tableName,
+    dialect,
+    defaultLocale,
+    status: publishesPerLanguage(entity),
+    recorded: entity.fields.filter(f => isFieldLocalized(f, true)),
+    added,
+    builtBy,
+  });
+  // Renames alone: the file holds them and nothing else.
+  if (added.length === 0) {
+    return {
+      spec: planned.spec,
+      plan: {
+        kind: "adds",
+        spec: planned.spec,
+        upSql: renames.up,
+        downSql: renames.down,
+      },
+      entity: kind,
+    };
+  }
+  // Seeded only from a container whose column the main table already had: one new in this run
+  // has nothing there to copy.
+  const onMain = new Set(prevTable?.columns.map(column => column.name) ?? []);
+  const columns = added.flatMap(field => {
+    const column = fieldToLocalizedColumnSpec(field, dialect, builtBy);
+    return column && onMain.has(column.name) ? [column.name] : [];
+  });
+  const seed = buildOverlaySeedStatements(planned.spec, columns, {
+    status: planned.spec.status === true,
+  });
+  // The renames first, so a column added beside them is added to the table as it stands once they
+  // ran; the down undoes them last.
+  return {
+    spec: planned.spec,
+    plan: {
+      kind: "adds",
+      spec: planned.spec,
+      upSql: joinSql(
+        renames.up,
+        [planned.upSql, ...seed.map(statement => `${statement};`)].join("\n\n")
+      ),
+      downSql: joinSql(planned.downSql, renames.down),
+    },
+    entity: kind,
+    ...(renamed.length === 0 ? { overlays: true as const } : {}),
+  };
+}
+
+/** The renames of overlay columns accepted for `tableName`'s translations table. */
+function overlayRenamesOf(
+  renames: ReadonlyMap<string, readonly CompanionRename[]>,
+  tableName: string
+): CompanionRename[] {
+  return (renames.get(tableName) ?? []).filter(r => r.overlay === true);
 }
 
 /**
@@ -3574,22 +4876,28 @@ export function buildDesiredSnapshotFromConfig(
    * holds back from a type switched off keeps its column while these have it
    * (`kept-scope-fields.ts`). Omitted, nothing held back is kept.
    */
-  existing?: NextlySchemaSnapshot
+  existing?: NextlySchemaSnapshot,
+  /**
+   * Whether a field a plugin's scope holds back keeps its column from `existing`. A caller that keeps
+   * them itself, and releases them when asked (`withKeptScopeFieldsOf`), reads `existing` for the
+   * field groups' discriminators alone.
+   */
+  options: { keepHeldBack?: boolean } = {}
 ): NextlySchemaSnapshot {
   const tables: TableSpec[] = [];
-  const kept = columnsByTable(existing ?? { tables: [] }, dialect);
+  const kept = columnsByTable(
+    options.keepHeldBack === false
+      ? { tables: [] }
+      : (existing ?? { tables: [] }),
+    dialect
+  );
   // Each field group's discriminator, read off the table as the last migration recorded it: the
   // storage migration renames a group's column whatever its table is called, so the name alone
   // cannot say which one an existing table has (`chooseTypeColumns`).
-  const recordedTypeColumns = chooseTypeColumns(
-    (existing?.tables ?? []).map(table => ({
-      table: table.name,
-      columns: table.columns.map(column => column.name),
-    })),
-    components.map(component => component.tableName),
-    dialect === "mysql"
-      ? identifierCaseRules({ dialect, lowerCaseTableNames: 1 })
-      : identifierCaseRules({ dialect })
+  const recordedTypeColumns = typeColumnsAsRecorded(
+    existing,
+    components,
+    dialect
   );
   for (const entity of collections) {
     const c = withKeptScopeFields("collection", entity, kept);
@@ -3927,6 +5235,16 @@ function isFieldGroupTable(table: TableSpec): boolean {
   return table.name.startsWith(STORAGE_FORMAT.tablePrefix);
 }
 
+/** The tables the statements the caller adds drop: a Schema Builder save's own. */
+function tablesDroppedByCaller(args: GenerateArgs): Set<string> {
+  const up = args.appendedStatements?.up;
+  return new Set(
+    [...(up?.first ?? []), ...(up?.last ?? [])].flatMap(statement =>
+      storedNamesDroppedIn(statement, args.dialect)
+    )
+  );
+}
+
 /**
  * The entity tables the latest snapshot holds that the configuration no
  * longer declares: the tables the next migration would drop, each by the
@@ -3971,7 +5289,8 @@ export function removedEntityTables(input: {
  */
 function removedEntitiesOf(
   args: GenerateArgs,
-  recorded: EntitySettingsRecord | undefined
+  recorded: EntitySettingsRecord | undefined,
+  recordedTables: ReadonlySet<string>
 ): RemovedEntity[] {
   if (recorded === undefined) return [];
   const gone = (
@@ -3992,8 +5311,111 @@ function removedEntitiesOf(
     ...gone(recorded.fieldGroups, args.components).map(slug => ({
       kind: "field group" as const,
       slug,
-      table: resolveComponentTableName(slug),
+      table: recordedFieldGroupTable(slug, table => recordedTables.has(table)),
     })),
+  ];
+}
+
+/**
+ * Where an entity comes from, as its registry row will say: the provenance its declaration
+ * records (`plugin:<name>` for a plugin's), else the source its record was written under.
+ */
+function provenanceOf(entry: RecordedEntitySettings): string {
+  const declared = entry.settings.source;
+  return typeof declared === "string" ? declared : entry.source;
+}
+
+/**
+ * The collections and Singles a migration is planned against, each with every table it owns
+ * (`coveredEntity`): those the config declares, by the table it gives them, and those the latest
+ * snapshot records, by the table their recorded declaration names (its `dbName`, else its slug).
+ * A declared entity's fields are the config's and the snapshot's together, so a junction whose
+ * field the config just removed is still known as the entity's; and one whose recorded table
+ * differs from its declared one is also known by the recorded table, which the migration drops,
+ * with the recorded fields, which then belong to that table alone. A plugin's entity, or Nextly's
+ * own, is kept `excluded`, so its main table is still no other entity's, unless `everySource` asks
+ * whose each table is rather than what a consent reaches.
+ */
+export function coveredEntitiesOf(
+  args: GenerateArgs,
+  recorded: EntitySettingsRecord | undefined,
+  recordedTables?: ReadonlySet<string>,
+  { everySource = false }: { everySource?: boolean } = {}
+): CoveredEntity[] {
+  const sourceOf = (entry: RecordedEntitySettings | undefined) =>
+    entry === undefined || everySource ? {} : { source: provenanceOf(entry) };
+  const of = (
+    kind: CoveredEntity["kind"],
+    declared: readonly MinimalConfigEntity[],
+    record: Record<string, RecordedEntitySettings> | undefined,
+    tableOf: (slug: string, dbName: string | undefined) => string
+  ): CoveredEntity[] => {
+    const fieldsOf = (entry: RecordedEntitySettings | undefined): unknown[] =>
+      Array.isArray(entry?.settings.fields) ? entry.settings.fields : [];
+    const recordedTable = (slug: string, entry: RecordedEntitySettings) => {
+      const dbName = entry.settings.dbName;
+      return tableOf(slug, typeof dbName === "string" ? dbName : undefined);
+    };
+    const entities = declared.map(entity => {
+      // The recorded fields join the declared ones only under the same table: under a new one,
+      // the recorded declaration is the old table's, kept below as the entity that owns what the
+      // old table's fields name, as the registry row `nextly migrate` reads still does.
+      const entry = record?.[entity.slug];
+      const sameTable =
+        entry !== undefined &&
+        recordedTable(entity.slug, entry).toLowerCase() ===
+          entity.tableName.toLowerCase();
+      return coveredEntity({
+        kind,
+        slug: entity.slug,
+        tableName: entity.tableName,
+        fields: [...entity.fields, ...(sameTable ? fieldsOf(entry) : [])],
+        ...sourceOf(entity.settings),
+      });
+    });
+    for (const [slug, entry] of Object.entries(record ?? {})) {
+      const table = recordedTable(slug, entry);
+      const current = declared.find(entity => entity.slug === slug);
+      if (current?.tableName.toLowerCase() === table.toLowerCase()) continue;
+      entities.push(
+        coveredEntity({
+          kind,
+          slug,
+          tableName: table,
+          fields: fieldsOf(entry),
+          ...sourceOf(entry),
+        })
+      );
+    }
+    return entities;
+  };
+  return [
+    ...of(
+      "collection",
+      args.collections,
+      recorded?.collections,
+      (slug, dbName) => resolveCollectionTableName(slug, dbName)
+    ),
+    ...of("single", args.singles, recorded?.singles, (slug, dbName) =>
+      resolveSingleTableName({ slug, dbName })
+    ),
+    // A field group's table is the one its record names (an earlier release let it choose one),
+    // else the one its slug gives, under the naming the last snapshot records it by: after the
+    // field-group storage migration, `fg_` in place of `comp_`.
+    ...of(
+      "fieldGroup",
+      args.components,
+      recorded?.fieldGroups,
+      (slug, dbName) => {
+        // A table an earlier release let the field group name keeps that name through the
+        // storage migration.
+        if (dbName !== undefined) return dbName;
+        return recordedFieldGroupTable(
+          slug,
+          table => recordedTables?.has(table) === true
+        );
+      }
+    ),
   ];
 }
 
@@ -4015,3 +5437,26 @@ export function buildDesiredSnapshotFromConfigForTest(
 }
 
 export type { RenameCandidate };
+
+/**
+ * The discriminator each field group's table holds as the newest migration recorded it
+ * (`chooseTypeColumns`): `_field_group_type` on a table the history moved to the current names,
+ * and a table no migration made yet takes its name's. What the app stream compiles a contribution
+ * to a field group against, for `migrate:create` and `migrate:check` alike.
+ */
+export function typeColumnsAsRecorded(
+  snapshot: NextlySchemaSnapshot | undefined,
+  components: readonly Pick<MinimalConfigEntity, "tableName">[],
+  dialect: SupportedDialect
+): Map<string, string> {
+  return chooseTypeColumns(
+    (snapshot?.tables ?? []).map(table => ({
+      table: table.name,
+      columns: table.columns.map(column => column.name),
+    })),
+    components.map(component => component.tableName),
+    dialect === "mysql"
+      ? identifierCaseRules({ dialect, lowerCaseTableNames: 1 })
+      : identifierCaseRules({ dialect })
+  );
+}

@@ -7,12 +7,12 @@
  * only be read with SQL. So a scheduled release that did not publish looked
  * exactly like one that was not due yet.
  *
- * ## Read-only, deliberately
+ * ## A read, and only a read
  *
- * No retry, no cancel, no requeue. Those are writes on already-authorized work
- * and each needs its own decision about who may perform it; shipping them
- * beside a read would settle those questions by omission. What this closes is
- * the silent-failure gap, which is the part that costs somebody a morning.
+ * Retry and Cancel are writes, each with its own route (`jobs-action-route`)
+ * and its rule in the jobs domain. This route only reports what they left:
+ * who retried or cancelled each job, and when, and a running job's pending
+ * cancel.
  *
  * ## Why it takes the same permission as running the queue
  *
@@ -26,7 +26,8 @@
  */
 
 import { container } from "../di";
-import { jobDisplayStatus } from "../domains/jobs/job-display-status";
+import { toJobListRow } from "../domains/jobs/job-list-row";
+import type { JobRegistry } from "../domains/jobs/job-registry";
 import type { JobsRepository } from "../domains/jobs/jobs-repository";
 import { NextlyError } from "../errors";
 import { getCachedNextly } from "../init";
@@ -163,18 +164,9 @@ export const listJobsRoute = withErrorHandler(async (request: Request) => {
   // the shape the admin is typed against are one declaration. A field added
   // here without adding it there is a compile error rather than a property the
   // client renders as `undefined`.
-  const items: JobListRow[] = rows.map(row => ({
-    id: row.id,
-    slug: row.slug,
-    state: row.state,
-    status: jobDisplayStatus(row, now),
-    attemptCount: row.attemptCount,
-    lastError: row.lastError,
-    runAt: row.runAt,
-    nextAttemptAt: row.nextAttemptAt,
-    createdAt: row.createdAt,
-    updatedAt: row.updatedAt,
-  }));
+  // The one mapping the person actions answer with too (`toJobListRow`).
+  const registry = container.get<JobRegistry>("jobRegistry");
+  const items: JobListRow[] = rows.map(row => toJobListRow(row, now, registry));
 
   /*
    * The canonical list envelope, not a shape invented for this endpoint. A

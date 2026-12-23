@@ -119,9 +119,11 @@ async function awaitLoaded(page: Page, timeout = 20_000) {
  * Viewport widths chosen to cross both container-query steps. The gutter keys
  * off the content PANEL rather than the viewport, so which step each width
  * lands on depends on the sidebar; the sweep asserts the set of gutters it
- * actually observed instead of assuming a mapping.
+ * actually observed instead of assuming a mapping. 960 is for a page drawn
+ * without the menu panel, such as /account, whose content reaches the middle
+ * step only between about 840 and 1096 px.
  */
-const SWEEP = [1600, 1180, 740];
+const SWEEP = [1600, 1180, 960, 740];
 
 interface Escape {
   readonly tag: string;

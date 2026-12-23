@@ -37,6 +37,11 @@ export {
 } from "../plugin-events/mysql";
 export { nextlyLimitStore } from "../limit-store/mysql";
 export { nextlyCacheTagExpiries } from "../cache-tag-expiries/mysql";
+export { nextlyCliCredentialsMysql as nextlyCliCredentials } from "../cli-credentials/mysql";
+export { nextlyCliSignInRequestsMysql as nextlyCliSignInRequests } from "../cli-sign-in-requests/mysql";
+export { nextlyDataRunsMysql as nextlyDataRuns } from "../data-runs/mysql";
+export { nextlyApprovalRequestsMysql as nextlyApprovalRequests } from "../approval-requests/mysql";
+export { nextlyHeldWritesMysql as nextlyHeldWrites } from "../held-writes/mysql";
 export { nextlySpentChallenges } from "../spent-challenges/mysql";
 export { nextlySchemaOwners } from "../schema-owners/mysql";
 export { nextlyWidgetLayout } from "../widget-layout/mysql";
@@ -116,11 +121,16 @@ export { nextlyJobsMysql as nextlyJobs } from "../jobs/mysql";
 // Each person's own notices; in the bundle for the reason the releases note
 // above gives — this map is what the push creates.
 export { nextlyNoticesMysql as nextlyNotices } from "../notices/mysql";
+export { nextlyNoticeSettingsMysql as nextlyNoticeSettings } from "../notice-settings/mysql";
 // Each reader's pinned entries and dashboard preferences; in the bundle for
 // the reason the releases note above gives — this map is what the push
 // creates.
 export { nextlyDashboardPinsMysql as nextlyDashboardPins } from "../dashboard-pins/mysql";
 export { nextlyDashboardPreferencesMysql as nextlyDashboardPreferences } from "../dashboard-preferences/mysql";
+// The entries and Singles each person opened in their editor; in the bundle
+// for the reason the releases note above gives — this map is what the push
+// creates.
+export { nextlyRecentItemsMysql as nextlyRecentItems } from "../recent-items/mysql";
 // Which media items each document uses; in the bundle for the reason the
 // releases note above gives — this map is what the push creates.
 export { nextlyMediaUsageMysql as nextlyMediaUsage } from "../media-usage/mysql";
@@ -138,6 +148,8 @@ export { nextlyExternalIdentitiesMysql as nextlyExternalIdentities } from "../ex
 export { nextlyVersionViewsMysql as nextlyVersionViews } from "../version-views/mysql";
 export { nextlyReviewStatesMysql as nextlyReviewStates } from "../review-states/mysql";
 export { nextlyTranslationProvenanceMysql as nextlyTranslationProvenance } from "../translation-provenance/mysql";
+export { nextlyTranslationSourcesMysql as nextlyTranslationSources } from "../translation-sources/mysql";
+export { nextlyTranslationSuggestionsMysql as nextlyTranslationSuggestions } from "../translation-suggestions/mysql";
 export { nextlyWorkflowSettingsMysql as nextlyWorkflowSettings } from "../workflow-settings/mysql";
 export { nextlyScheduleWindowsMysql as nextlyScheduleWindows } from "../schedule-windows/mysql";
 // The record of content events; in the bundle so freshPushSchema creates the
@@ -150,3 +162,5 @@ export {
 // a fresh database, for the reason the release tables above give.
 export { nextlyPreviewLinksMysql as nextlyPreviewLinks } from "../preview-links/mysql";
 export { nextlyLanguagesMysql as nextlyLanguages } from "../languages/mysql";
+// Deleted items, kept until restored or removed for good.
+export { nextlyTrashMysql as nextlyTrash } from "../trash/mysql";

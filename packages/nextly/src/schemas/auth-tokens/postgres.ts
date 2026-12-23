@@ -83,6 +83,11 @@ export const userInviteTokens = pgTable(
     tokenHash: text("token_hash").notNull(),
     expires: timestamp("expires", { withTimezone: false }).notNull(),
     usedAt: timestamp("used_at", { withTimezone: false }),
+    // Who sent the invite: the person, or for an API key its maker; null for
+    // the app's own code and for invites sent before it was kept. A plain id,
+    // with no foreign key: the account may be deleted while the invite stands,
+    // and whoever reads it checks the account still exists.
+    invitedBy: text("invited_by"),
     createdAt: timestamp("created_at", { withTimezone: false })
       .defaultNow()
       .notNull(),

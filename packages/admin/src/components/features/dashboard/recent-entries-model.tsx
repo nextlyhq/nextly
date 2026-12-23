@@ -5,6 +5,7 @@
  * Kept apart from the component so the reading is tested without rendering.
  */
 
+import { UNTITLED } from "@admin/components/features/entries/entry-title";
 import { formatRelativeTime } from "@admin/lib/dashboard";
 import { fieldLabel } from "@admin/lib/field-label";
 import type { DocumentAddressOf } from "@admin/lib/navigation/useDocumentAddress";
@@ -58,7 +59,9 @@ export function recentEntriesModel(
   const title = columns.find(column => column.name === label);
   return {
     titleLabel: fieldLabel({ name: label, label: title?.label }),
-    titleOf: item => asPresentedText(item[label], title) ?? "—",
+    // A row leads with its name: an entry saved before it was titled is "Untitled", as
+    // every screen naming a document calls it.
+    titleOf: item => asPresentedText(item[label], title) ?? UNTITLED,
     hrefOf: item => entryHref(slug, item, addressOf),
     fields: columns
       .filter(column => column.name !== label)

@@ -14,17 +14,23 @@ import { Label } from "@nextlyhq/ui";
 import { Globe, Lock } from "lucide-react";
 import { isFieldLocalized, type FieldConfig } from "nextly/config";
 import type { JSX, ReactNode } from "react";
-import { useId } from "react";
+import { useContext, useId } from "react";
+import { useFormContext } from "react-hook-form";
 
 import { fieldLabel } from "@admin/lib/field-label";
 import { useLabelLandingCheck } from "@admin/lib/forms/label-landing";
 import { cn } from "@admin/lib/utils";
 
 import { useFieldWithheld } from "../../versions/withheld-fields-context";
+import { holdsTranslatedText, sourceValueAt } from "../container-text";
+import {
+  RestoredFieldMark,
+  useRestoredFieldMark,
+} from "../EntryForm/DocumentRestoreContext";
 import { useEntryLocale } from "../EntryLocaleContext";
 import { UseSourceButton } from "../TranslationMode/UseSourceButton";
 
-import { useFieldElementId } from "./field-id-scope";
+import { FieldIdScopeContext, useFieldElementId } from "./field-id-scope";
 
 // ============================================================
 // Types
@@ -209,6 +215,39 @@ function useFieldLabelLandingCheck(
  * </FieldWrapper>
  * ```
  */
+/**
+ * The default language's value of the field at `formPath`, shown beside it while translating:
+ * each row on the way matched by its id in the source (`sourceValueAt`), so a row this form has
+ * moved still shows its own source text. Only primitive (text/number) values render. Outside a
+ * form, where nothing can have moved, the path is read as it stands.
+ */
+function SourceHint({
+  source,
+  formPath,
+}: {
+  source: Record<string, unknown>;
+  formPath: string;
+}): JSX.Element | null {
+  // `null` outside a form, where the hook finds no provider.
+  const form = useFormContext() as ReturnType<typeof useFormContext> | null;
+  const raw = sourceValueAt(source, form?.getValues() ?? source, formPath);
+  const text =
+    typeof raw === "string" && raw.trim() !== ""
+      ? raw
+      : typeof raw === "number"
+        ? String(raw)
+        : null;
+  if (text === null) return null;
+  return (
+    <p
+      dir="auto"
+      className="text-xs leading-relaxed text-muted-foreground border-l-2 border-muted pl-2"
+    >
+      <span className="font-medium">Default:</span> {text}
+    </p>
+  );
+}
+
 export function FieldWrapper({
   field,
   error,
@@ -228,6 +267,11 @@ export function FieldWrapper({
   // Scoped for the same reason the controls are: two renderings of one
   // document on a page would otherwise aim both labels at the first one.
   const fieldId = useFieldElementId(fieldPath || fieldName || generatedId);
+  // The name the form finds a field by, to bring it into view. A scoped
+  // drawing is never the form's own, so it carries none: the form would stop
+  // at whichever of the two came first, even one that is hidden.
+  const isFormsOwn = useContext(FieldIdScopeContext) === "";
+  const jumpName = isFormsOwn ? fieldName : undefined;
   const errorId = `${fieldId}-error`;
   const descriptionId = `${fieldId}-description`;
   // Names the group when the field has no single control to point a label at.
@@ -263,6 +307,18 @@ export function FieldWrapper({
   // is a cue that does not rest on colour, so the note does not read as an
   // empty, disabled input; the text alone carries the meaning.
   const isWithheld = useFieldWithheld(fieldPath);
+  // A value restored from a version and not saved yet: marked right after the
+  // label, beside it rather than inside it, so the field keeps its own name.
+  const restoredFrom = useRestoredFieldMark(fieldPath ?? fieldName);
+  const besideLabel = (labelNode: JSX.Element): JSX.Element =>
+    restoredFrom === null ? (
+      labelNode
+    ) : (
+      <div className="flex flex-wrap items-center gap-2">
+        {labelNode}
+        <RestoredFieldMark source={restoredFrom} />
+      </div>
+    );
   const control = isWithheld ? (
     <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
       <Lock className="size-3.5 shrink-0" aria-hidden="true" />
@@ -312,43 +368,49 @@ export function FieldWrapper({
   // badge on every shared field was noise on the ordinary editing path. The
   // surprise it guards against — "editing this changes other languages too" —
   // only exists once another language is the one being edited.
+  // A repeater or group keeps one structure in every language, but the text inside its rows is
+  // translated row by row: it is told so, rather than called shared outright.
+  const translatesInside =
+    entryLocale.collectionLocalized &&
+    holdsTranslatedText(field, entryLocale.collectionLocalized);
   const sharedHint =
     entryLocale.collectionLocalized &&
     entryLocale.isNonDefaultLocale &&
     !isLocalizedField &&
     fieldName != null ? (
-      // The whole fact is written out rather than abbreviated to "Shared"
-      // behind a `title` tooltip. A tooltip is unreachable by touch and
-      // awkward by keyboard — the same objection this file already records
-      // against putting description text behind a hover target.
-      <span className="inline-flex w-fit items-center gap-1.5 rounded-sm bg-muted px-2 py-0.5 text-xs font-medium normal-case tracking-normal text-muted-foreground">
-        <Globe className="size-3" aria-hidden="true" />
-        Shared across languages
-      </span>
+      translatesInside ? (
+        <span className="inline-flex w-fit items-center gap-1.5 rounded-sm bg-muted px-2 py-0.5 text-xs font-medium normal-case tracking-normal text-muted-foreground">
+          <Globe className="size-3" aria-hidden="true" />
+          Rows shared across languages; the text inside is translated
+        </span>
+      ) : (
+        // The whole fact is written out rather than abbreviated to "Shared"
+        // behind a `title` tooltip. A tooltip is unreachable by touch and
+        // awkward by keyboard — the same objection this file already records
+        // against putting description text behind a hover target.
+        <span className="inline-flex w-fit items-center gap-1.5 rounded-sm bg-muted px-2 py-0.5 text-xs font-medium normal-case tracking-normal text-muted-foreground">
+          <Globe className="size-3" aria-hidden="true" />
+          Shared across languages
+        </span>
+      )
     ) : null;
 
   // While translating a non-default language, show the default-language value inline on
   // a translatable field so the translator always has the source text (spec §10 — the validated,
   // cheap alternative to a full side-by-side editor). Only primitive (text/number) sources render;
   // structural values (relationships, richText objects) are skipped.
-  const rawSource =
-    isLocalizedField && entryLocale.isNonDefaultLocale && fieldName != null
-      ? entryLocale.sourceValues?.[fieldName]
-      : undefined;
-  const sourceText =
-    typeof rawSource === "string" && rawSource.trim() !== ""
-      ? rawSource
-      : typeof rawSource === "number"
-        ? String(rawSource)
-        : null;
-  const sourceHint = sourceText ? (
-    <p
-      dir="auto"
-      className="text-xs leading-relaxed text-muted-foreground border-l-2 border-muted pl-2"
-    >
-      <span className="font-medium">Default:</span> {sourceText}
-    </p>
-  ) : null;
+  // Read at the field's form path, each row on the way matched by its id in the source: every
+  // language keeps one structure, wherever this form has moved a row (`sourceValueAt`). Outside a
+  // form nothing can have moved, and the path is read as it stands.
+  // Drawn only where a hint can show, so a field in the default language never reads the form.
+  const formPath = fieldPath ?? fieldName;
+  const sourceHint =
+    isLocalizedField &&
+    entryLocale.isNonDefaultLocale &&
+    formPath != null &&
+    entryLocale.sourceValues ? (
+      <SourceHint source={entryLocale.sourceValues} formPath={formPath} />
+    ) : null;
 
   // In translation mode the source is already on screen in its own pane, so the
   // field offers the ACTION rather than repeating the text: fill this one field
@@ -356,7 +418,7 @@ export function FieldWrapper({
   // pane's own fields — that pane sits outside the context this reads.
   const useSourceAction =
     isLocalizedField && fieldName != null && !writesHeld ? (
-      <UseSourceButton fieldName={fieldName} fieldLabel={label} />
+      <UseSourceButton fieldName={formPath ?? fieldName} fieldLabel={label} />
     ) : null;
 
   // Get width class
@@ -373,7 +435,7 @@ export function FieldWrapper({
           className
         )}
         style={fieldWithCommonProps.admin?.style}
-        data-field={fieldName}
+        data-field={jumpName}
         data-field-type={field.type}
         // Render the field right-to-left when a translatable field is edited in an RTL language.
         {...(rtlField ? { dir: "rtl" as const } : {})}
@@ -382,20 +444,22 @@ export function FieldWrapper({
         <div className="grid gap-1.5 leading-none">
           {/* Outside the label, for the reason given in the vertical layout. */}
           {sharedHint}
-          <Label
-            htmlFor={fieldId}
-            className={cn(
-              "flex items-center gap-2 text-sm font-medium text-foreground",
-              error && "text-destructive"
-            )}
-          >
-            {label}
-            {isRequired && (
-              <span className="text-danger-text ml-1" aria-hidden="true">
-                *
-              </span>
-            )}
-          </Label>
+          {besideLabel(
+            <Label
+              htmlFor={fieldId}
+              className={cn(
+                "flex items-center gap-2 text-sm font-medium text-foreground",
+                error && "text-destructive"
+              )}
+            >
+              {label}
+              {isRequired && (
+                <span className="text-danger-text ml-1" aria-hidden="true">
+                  *
+                </span>
+              )}
+            </Label>
+          )}
           {description && (
             <p className="text-xs text-muted-foreground leading-relaxed">
               {description}
@@ -438,7 +502,7 @@ export function FieldWrapper({
         className
       )}
       style={fieldWithCommonProps.admin?.style}
-      data-field={fieldName}
+      data-field={jumpName}
       data-field-type={field.type}
       // Render the field right-to-left when a translatable field is edited in an RTL
       // language (Arabic, Hebrew, …). Shared / non-localized editors are unaffected.
@@ -468,36 +532,38 @@ export function FieldWrapper({
           "fixing", and the a11y reason above rules out the obvious move. */}
       {sharedHint}
 
-      {isGroup ? (
-        <span
-          id={groupLabelId}
-          className={cn(
-            "flex items-center gap-2 text-sm font-medium text-foreground",
-            error && "text-destructive"
-          )}
-        >
-          {label}
-          {isRequired && (
-            <span className="text-danger-text ml-1" aria-hidden="true">
-              *
-            </span>
-          )}
-        </span>
-      ) : (
-        <Label
-          htmlFor={fieldId}
-          className={cn(
-            "flex items-center gap-2 text-sm font-medium text-foreground",
-            error && "text-destructive"
-          )}
-        >
-          {label}
-          {isRequired && (
-            <span className="text-danger-text ml-1" aria-hidden="true">
-              *
-            </span>
-          )}
-        </Label>
+      {besideLabel(
+        isGroup ? (
+          <span
+            id={groupLabelId}
+            className={cn(
+              "flex items-center gap-2 text-sm font-medium text-foreground",
+              error && "text-destructive"
+            )}
+          >
+            {label}
+            {isRequired && (
+              <span className="text-danger-text ml-1" aria-hidden="true">
+                *
+              </span>
+            )}
+          </span>
+        ) : (
+          <Label
+            htmlFor={fieldId}
+            className={cn(
+              "flex items-center gap-2 text-sm font-medium text-foreground",
+              error && "text-destructive"
+            )}
+          >
+            {label}
+            {isRequired && (
+              <span className="text-danger-text ml-1" aria-hidden="true">
+                *
+              </span>
+            )}
+          </Label>
+        )
       )}
 
       {/* The default language's value, shown while translating another

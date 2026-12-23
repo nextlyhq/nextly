@@ -1,6 +1,6 @@
 {
   "name": "@nextlyhq/plugin-page-builder",
-  "version": "0.0.2-alpha.78",
+  "version": "0.0.2-alpha.105",
   "description": "Visual page builder plugin for Nextly (blocks, drag-and-drop, server-first rendering)",
   "license": "MIT",
   "type": "module",
@@ -45,8 +45,122 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "project-files"
   ],
+  "nextly": {
+    "format": 1,
+    "core": ">=0.0.2-alpha.105",
+    "databases": [
+      "postgresql",
+      "mysql",
+      "sqlite"
+    ],
+    "plugin": {
+      "export": "pageBuilder",
+      "call": true
+    },
+    "companions": {
+      "@nextlyhq/blocks-react": "0.0.2-alpha.105"
+    },
+    "access": {
+      "outbound": [
+        "api.fontsource.org",
+        "cdn.jsdelivr.net"
+      ]
+    },
+    "tables": [
+      "usage_runs",
+      "usage_progress",
+      "layout_removals",
+      "component_deletions",
+      "component_deletion_hosts",
+      "site_options",
+      "breakpoint_removals",
+      "breakpoint_removal_fragments",
+      "class_usage",
+      "component_usage",
+      "token_usage",
+      "binding_issues",
+      "binding_report_runs",
+      "binding_uses",
+      "form_usage"
+    ],
+    "collections": [
+      "pages",
+      "patterns",
+      "components",
+      "layouts",
+      "nx_pb_class_usage",
+      "nx_pb_component_usage",
+      "nx_pb_address_claims",
+      "nx_pb_component_retired",
+      "templates",
+      "template-picks",
+      "nx_pb_usage_backfill"
+    ],
+    "singles": [
+      "site-style",
+      "page-builder-settings",
+      "page-builder-site-code"
+    ],
+    "files": [
+      {
+        "from": "project-files/pages-route.tsx",
+        "to": "src/app/(frontend)/[[...slug]]/page.tsx"
+      }
+    ],
+    "conflictingFiles": [
+      {
+        "path": "src/app/page.tsx",
+        "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+      },
+      {
+        "path": "src/app/(frontend)/page.tsx",
+        "reason": "it serves / too, as the page builder's pages route does, and two routes for one address stop the build; move what it shows into a page, or remove it"
+      },
+      {
+        "path": "src/app/[...slug]/page.tsx",
+        "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+      },
+      {
+        "path": "src/app/[[...slug]]/page.tsx",
+        "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+      },
+      {
+        "path": "src/app/(frontend)/[...slug]/page.tsx",
+        "reason": "it is a pages route of your own, and the page builder's beside it stops the build; keep yours, or remove it for the page builder's"
+      }
+    ],
+    "steps": {
+      "install": true,
+      "uninstall": false
+    },
+    "admin": {
+      "pages": [
+        {
+          "path": "overview",
+          "place": "standalone"
+        },
+        {
+          "path": "bindings-to-fix",
+          "place": "standalone"
+        },
+        {
+          "path": "fonts",
+          "place": "standalone"
+        },
+        {
+          "path": "settings",
+          "place": "standalone"
+        }
+      ],
+      "main": "overview",
+      "settings": "settings",
+      "icon": "Layout",
+      "tint": "violet"
+    }
+  },
   "scripts": {
     "build": "tsdown",
     "dev": "tsdown --watch",
@@ -59,7 +173,7 @@
     "@nextlyhq/blocks-engine": "workspace:*",
     "@nextlyhq/blocks-react": "workspace:*",
     "css-tree": "^2.3.1",
-    "parse5": "^8.0.0"
+    "parse5": "^8.1.1"
   },
   "peerDependencies": {
     "@nextlyhq/admin": "workspace:*",
@@ -68,7 +182,7 @@
     "@nextlyhq/ui": "workspace:^",
     "@tanstack/react-query": ">=5.0.0",
     "lucide-react": ">=0.400.0",
-    "next": "^16.4.1",
+    "next": "^16.5.1",
     "nextly": "workspace:*",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
@@ -83,26 +197,26 @@
     "@nextlyhq/ui": "workspace:*",
     "@playwright/test": "^1.64.1",
     "@tanstack/react-query": "^5.62.0",
-    "@testing-library/react": "^16.3.0",
+    "@testing-library/react": "^16.3.3",
     "@types/css-tree": "^2.3.4",
     "@types/node": "^22.20.5",
-    "@types/react": "19.3.0",
+    "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
-    "@types/semver": "^7.5.8",
+    "@types/semver": "^7.8.0",
     "jsdom": "^27.1.0",
     "lucide-react": "^0.544.0",
     "nextly": "workspace:*",
     "oxc-parser": "^0.155.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-hook-form": "^7.66.0",
-    "semver": "^7.6.0",
+    "react-hook-form": "^7.93.0",
+    "semver": "^7.8.6",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",
-    "vitest": "^5.0.5"
+    "vitest": "^5.1.2"
   },
   "engines": {
-    "node": "^22.12.0 || >=24.0.0"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "keywords": [
     "nextly",

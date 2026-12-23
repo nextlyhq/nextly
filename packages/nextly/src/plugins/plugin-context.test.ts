@@ -1,19 +1,30 @@
+import { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 
 import { publishHookPoints } from "./hook-points";
 import type { CompleteLoginDeps } from "../auth/plugin-auth-api";
 import { clearActiveExtensionSchema } from "../domains/schema/extension/build-extension-schema";
 import { col, defineTable } from "../domains/schema/extension/dsl";
 import { compileAndPublishExtensionSchema } from "../domains/schema/extension/publish";
+import { holdSend, storedOf } from "../domains/environments/bulk-sends/store";
+import { clearNoticeKindsForTests } from "../domains/notices/notice-kinds";
+import { fakeMeta } from "../domains/usage-data/__tests__/fake-meta";
+import { publishRegistrationMode } from "../di/registration-mode";
 import { NextlyError } from "../errors/nextly-error";
 import { EventBus } from "../events/event-bus";
+import { _resetEnvCache } from "../shared/lib/env";
 
 import { getCoreVersion } from "./core-version";
 import {
   resetPluginAuthApi,
   setPluginAuthDepsResolver,
 } from "./plugin-auth-provider";
-import { recordPreSetupPlugins, type PluginGrants } from "./plugin-consent";
+import {
+  recordBootName,
+  recordPreSetupPlugins,
+  type PluginGrants,
+} from "./plugin-consent";
 import {
   createPluginContext,
   type PluginContext,
@@ -21,6 +32,7 @@ import {
   type PluginEvents,
 } from "./plugin-context";
 import { resolveTransformedPlugins } from "./resolve";
+import { clearPluginSubscriptions } from "./subscription-tracker";
 import { standardWebhooks } from "./security/inbound-webhooks";
 import {
   clearPluginDependencies,
@@ -33,7 +45,9 @@ const ORIGIN = Symbol("origin");
 function makeCtx(
   plugin?: unknown,
   relations: () => object = () => ({ __relations: true }),
-  grants?: PluginGrants
+  grants?: PluginGrants,
+  /** Services the registration holds beyond the ones every case needs. */
+  more: Record<string, () => unknown> = {}
 ) {
   const db = { __db: true };
   // What the context asked each handle factory for, in order.
@@ -94,6 +108,7 @@ function makeCtx(
     adapter: () => adapter,
     logger: () => logger,
     config: () => config,
+    ...more,
   };
   const getServiceFn = ((name: string) => {
     const resolve = services[name];
@@ -120,6 +135,61 @@ function makeCtx(
   );
   return { ctx, db, logger, collections, email, built, adapter };
 }
+
+describe("ctx.site.bulkSends", () => {
+  afterEach(() => clearPluginSubscriptions("@test/news"));
+
+  it("reads and writes held sends through the registration's own store, never the process's", async () => {
+    // The registration's store, holding the send already: declared again,
+    // it answers from there without asking the site whether it sends now.
+    const meta = fakeMeta();
+    const held = await holdSend(
+      meta,
+      storedOf({
+        owner: "@test/news",
+        kind: "newsletter",
+        ref: "issue-2026-12",
+        title: "December newsletter",
+        recipients: 2,
+        dueAt: null,
+        heldAt: new Date("2026-12-01T09:00:00.000Z"),
+      })
+    );
+    const { ctx } = makeCtx(
+      { name: "@test/news", version: "1.0.0", init: () => undefined },
+      undefined,
+      undefined,
+      { metaService: () => meta }
+    );
+    ctx.site.bulkSends.handle("newsletter", {
+      words: { one: "newsletter", other: "newsletters" },
+      release: async () => undefined,
+    });
+
+    await expect(
+      ctx.site.bulkSends.declare({
+        kind: "newsletter",
+        ref: "issue-2026-12",
+        title: "December newsletter",
+        recipients: 2,
+      })
+    ).resolves.toEqual({ held: true, id: held.id });
+  });
+});
+
+describe("ctx.startMode", () => {
+  afterEach(() => publishRegistrationMode("full"));
+
+  it("says a plan-only start is one, so a plugin's init can skip its writes", () => {
+    publishRegistrationMode("plan-only");
+    expect(makeCtx().ctx.startMode).toBe("plan-only");
+  });
+
+  it("is full for any other start (the control)", () => {
+    publishRegistrationMode("full");
+    expect(makeCtx().ctx.startMode).toBe("full");
+  });
+});
 
 describe("ctx.security.webhooks", () => {
   it("verifies an inbound webhook on the plugin's context", async () => {
@@ -397,6 +467,7 @@ describe("createPluginContext (P1 reshape)", () => {
       "singles",
       "users",
       "versions",
+      "workflows",
     ]);
   });
 });
@@ -695,6 +766,71 @@ describe("ctx.auth in a plugin's context", () => {
     await resetPluginAuthApi();
   });
 
+  it("keeps ctx.notices bound to the boot-time name when init renames the plugin", async () => {
+    // A plugin renaming itself in `init` onto another plugin's name: a
+    // context built after `init`, as the auth bridge builds its hook
+    // contexts, still records the plugin's own kinds and none of the other
+    // plugin's.
+    const kind = (key: string) => ({
+      key,
+      intent: "activity",
+      label: "A kind",
+      subjectType: "thing",
+      data: z.object({}),
+      render: () => ({ title: "A thing" }),
+      audience: { action: "update", resource: "settings" },
+    });
+    const renames = {
+      name: "@test/renames",
+      version: "1.0.0",
+      nextly: "*",
+      contributes: { notices: [kind("test-renames.own")] },
+      init(this: { name: string }) {
+        this.name = "@acme/listed";
+      },
+    } as unknown as PluginDefinition;
+    const listed = {
+      name: "@acme/listed",
+      version: "1.0.0",
+      nextly: "*",
+      contributes: { notices: [kind("acme-listed.theirs")] },
+    } as unknown as PluginDefinition;
+    try {
+      const { config } = resolveTransformedPlugins(
+        { plugins: [renames, listed] },
+        {
+          coreVersion: "1.0.0",
+          declared: recordPreSetupPlugins([renames, listed]),
+        }
+      );
+      const resolved = config.plugins.find(
+        each => each.contributes?.notices?.[0]?.key === "test-renames.own"
+      )!;
+      resolved.init?.call(resolved, makeCtx(resolved).ctx);
+      expect(resolved.name).toBe("@acme/listed");
+      const notices = makeCtx(resolved).ctx.notices!;
+      const call = (key: string) =>
+        notices.record(kind(key) as never, {
+          to: ["u1"],
+          subjectId: "s1",
+          occurrence: "1",
+          data: {},
+        });
+      // Its own kind passes the ownership check (and then needs the notices
+      // service, which this unit context has none of).
+      await expect(call("test-renames.own")).rejects.not.toThrow(
+        /isn't one plugin/
+      );
+      // The other plugin's is refused, though the definition now carries
+      // that plugin's name.
+      await expect(call("acme-listed.theirs")).rejects.toThrow(
+        'isn\'t one plugin "@test/renames" declares'
+      );
+    } finally {
+      clearNoticeKindsForTests();
+    }
+  });
+
   it("survives an init assigning this.name to itself, grant unaffected", async () => {
     // The freeze this replaces threw on ANY `name` assignment — even an
     // idempotent one — failing a plugin's initialization for touching its
@@ -919,5 +1055,135 @@ describe("PluginEvents", () => {
     };
     const events: PluginEvents = bus;
     expect(events).toBe(bus);
+  });
+});
+
+describe("ctx.security.sealed", () => {
+  const CURRENT = "c".repeat(40);
+  const PREVIOUS = "p".repeat(40);
+  const PATH = ["ai_providers", "row-1", "apiKey"];
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    _resetEnvCache();
+  });
+
+  function underSecrets(current: string, previous?: string) {
+    vi.stubEnv("NEXTLY_SECRET", current);
+    vi.stubEnv("NEXTLY_SECRET_PREVIOUS", previous ?? "");
+    _resetEnvCache();
+  }
+
+  /** A plugin that declares no capabilities at all. */
+  const plain = (name: string): PluginDefinition => ({
+    name,
+    version: "1.0.0",
+    nextly: "*",
+  });
+
+  it("is on the context of a plugin that declares no capabilities, and opens what it sealed", () => {
+    underSecrets(CURRENT);
+    const { ctx } = makeCtx(plain("@acme/ai"));
+    const envelope = ctx.security.sealed.seal("sk-1", PATH);
+    const opened = ctx.security.sealed.open(envelope, PATH);
+    expect(opened).toMatchObject({ readable: true, stale: false });
+    expect(opened.readable && opened.value.reveal()).toBe("sk-1");
+  });
+
+  it("is bound to the plugin's boot name, so another plugin cannot open it", () => {
+    underSecrets(CURRENT);
+    const ai = plain("@acme/ai");
+    recordBootName(ai);
+    // Renamed after the boot onto another plugin's name: still bound to its
+    // own, as its grants are.
+    ai.name = "@acme/other";
+    const envelope = makeCtx(ai).ctx.security.sealed.seal("sk-1", PATH);
+    expect(
+      makeCtx(plain("@acme/other")).ctx.security.sealed.open(envelope, PATH)
+    ).toEqual({ readable: false, reason: "auth-failed" });
+    expect(
+      makeCtx(plain("@acme/ai")).ctx.security.sealed.open(envelope, PATH)
+    ).toMatchObject({ readable: true });
+  });
+
+  it("reads the site's secrets per call, the previous one included", () => {
+    underSecrets(PREVIOUS);
+    const { ctx } = makeCtx(plain("@acme/ai"));
+    const envelope = ctx.security.sealed.seal("sk-1", PATH);
+    underSecrets(CURRENT, PREVIOUS);
+    expect(ctx.security.sealed.open(envelope, PATH)).toMatchObject({
+      readable: true,
+      stale: true,
+    });
+  });
+
+  it("refuses to seal without NEXTLY_SECRET, naming it", () => {
+    underSecrets("");
+    const { ctx } = makeCtx(plain("@acme/ai"));
+    expect(() => ctx.security.sealed.seal("sk-1", PATH)).toThrow(
+      expect.objectContaining({
+        logMessage: expect.stringContaining("NEXTLY_SECRET"),
+      })
+    );
+  });
+});
+
+describe("ctx.security.sealed on a context built without a plugin", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    _resetEnvCache();
+  });
+
+  // Such contexts (the auth strategies', app hooks') share one owner, so
+  // sealing there would let any of them open another's values.
+  it("is present and refuses both calls", () => {
+    vi.stubEnv("NEXTLY_SECRET", "c".repeat(40));
+    _resetEnvCache();
+    const { ctx } = makeCtx();
+    const refusal = expect.objectContaining({
+      message: expect.stringContaining("Sealed values belong to a plugin"),
+    });
+    expect(() => ctx.security.sealed.seal("sk-1", ["k"])).toThrow(refusal);
+    expect(() => ctx.security.sealed.open("v2:x", ["k"])).toThrow(refusal);
+  });
+});
+
+/**
+ * `ctx.db.withTransactionBounds` is the same per-async-context scope as
+ * `withTransactionBounds` from `nextly`: two of a plugin's flows running at
+ * once, with different bounds, each open their transactions with their own.
+ */
+describe("ctx.db.withTransactionBounds", () => {
+  /** The bounds a transaction opening here would take, read as the adapter reads them. */
+  function boundsHere(): unknown {
+    const reader = (
+      DrizzleAdapter.prototype as unknown as {
+        transactionBounds(this: unknown): unknown;
+      }
+    ).transactionBounds;
+    return reader.call({ boundsScope: { getStore: () => undefined } });
+  }
+
+  it("keeps each overlapping flow's bounds to itself", async () => {
+    const { ctx } = makeCtx();
+    const turn = () => new Promise<void>(resolve => setTimeout(resolve, 5));
+    const flow = (bounds: { idleMs?: number; lockWaitMs?: number }) =>
+      ctx.db.withTransactionBounds(bounds, async () => {
+        const seen: unknown[] = [];
+        for (let step = 0; step < 3; step += 1) {
+          await turn();
+          seen.push(boundsHere());
+        }
+        return seen;
+      });
+    const [passes, optedOut] = await Promise.all([
+      flow({ idleMs: 5_000, lockWaitMs: 10_000 }),
+      flow({ idleMs: 0 }),
+    ]);
+    // Before services are registered, as during a start: only what each named.
+    expect(passes).toEqual(
+      Array(3).fill({ idleMs: 5_000, lockWaitMs: 10_000 })
+    );
+    expect(optedOut).toEqual(Array(3).fill({ idleMs: 0 }));
   });
 });

@@ -2,7 +2,7 @@
  * The Colours tab's named groups in the browser.
  *
  * - A new site starts with "Brand" and "Text and surfaces".
- * - "+ New group" adds one to name; a colour is dragged into it, moved with
+ * - "+ New group" asks for a name and adds one under it; a colour is dragged into it, moved with
  *   Alt+Up and Alt+Down and from its ⋯ menu; a group is renamed and removed.
  * - The groups and order survive a reload, and a block's colour picker lists
  *   colours in the same order.
@@ -12,6 +12,7 @@ import { expect, type Locator, type Page } from "@playwright/test";
 
 import { clickBlock, openEditorWith } from "./canvas/editor-driver";
 import { canvasFrame } from "./support/canvas-frame";
+import { openDesignGroups } from "./support/design-groups";
 import { LOCK } from "./support/locks";
 import { test } from "./support/test";
 import { countEveryPage } from "./support/usage-count";
@@ -60,12 +61,15 @@ async function openColours(page: Page): Promise<Locator> {
       .getByRole("button", { name: "Design", exact: true })
       .click();
   }
-  await panel.getByRole("tab", { name: /^Colours/ }).click();
+  await panel.getByRole("tab", { name: /^Colors/ }).click();
+  await openDesignGroups(panel);
   return panel;
 }
 
 /** Each named group and the colours it lists, as the panel draws them. */
 async function listed(panel: Locator): Promise<string[]> {
+  // Every group open: a first visit opens only the first.
+  await openDesignGroups(panel);
   return panel
     .locator("[data-colour-group]")
     .evaluateAll(sections =>
@@ -130,17 +134,36 @@ test("colours sit in named groups an author adds to, moves between and removes, 
     const values = await canvasColours(page);
     expect(Object.values(values).every(value => value !== "")).toBe(true);
 
-    // + New group, named in place.
+    // + New group asks for its name, and Enter there makes it.
     await panel.getByRole("button", { name: "New group" }).click();
-    const name = panel.getByRole("textbox", { name: "Group name" });
+    const form = page.getByRole("dialog", { name: "New group" });
+    const name = form.getByRole("textbox", { name: "Name" });
     await expect(name).toBeFocused();
     await name.fill("Accents");
     await name.press("Enter");
+    await expect(form).toBeHidden();
+    await expect(
+      panel.getByRole("button", { name: "More actions for group Accents" })
+    ).toBeFocused();
 
-    // Drag Primary onto the new group's heading.
-    await row(panel, "Primary").dragTo(
-      panel.locator('[data-colour-group="Accents"] .nx-vars__group-head')
+    // Drag Primary onto the new group's heading. The drag starts before the
+    // list scrolls to the group, as a person's does: the two don't fit the
+    // list at once.
+    await row(panel, "Primary").hover();
+    await page.mouse.down();
+    const from = await row(panel, "Primary").boundingBox();
+    if (from === null) throw new Error("Primary is not drawn");
+    await page.mouse.move(
+      from.x + from.width / 2 + 10,
+      from.y + from.height / 2 + 10,
+      { steps: 3 }
     );
+    const accents = panel.locator(
+      '[data-colour-group="Accents"] .nx-vars__group-head'
+    );
+    await accents.hover();
+    await accents.hover();
+    await page.mouse.up();
     await expect
       .poll(() => listed(panel))
       .toEqual([
@@ -204,15 +227,17 @@ test("colours sit in named groups an author adds to, moves between and removes, 
     }
     await expect(text).toHaveAttribute("aria-expanded", "true");
     const colour = inspector.getByRole("button", {
-      name: /^Colour for Colou?r/,
+      name: /^Color for Color/,
     });
     await colour.click();
     const options = page
-      .getByRole("listbox", { name: "Colour variables" })
+      .getByRole("listbox", { name: "Site colors" })
       .getByRole("option");
     await expect
       .poll(() => options.allTextContents())
       .toEqual([
+        // "Not set" leads; a text colour offers no "None".
+        expect.stringContaining("Not set"),
         expect.stringContaining("Background"),
         expect.stringContaining("Text"),
         expect.stringContaining("Surface"),

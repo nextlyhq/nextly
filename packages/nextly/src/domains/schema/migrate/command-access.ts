@@ -21,7 +21,7 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
-import { withCommandServicesLent } from "../../../cli/utils/lend-command-services";
+import type { PresetDeclarationSource } from "../../../auth/preset-reach";
 import type { Logger } from "../../../cli/utils/logger";
 import type { SanitizedNextlyConfig } from "../../../collections/config/define-config";
 import { describeError } from "../../../errors/describe-error";
@@ -40,10 +40,7 @@ import {
   type OrphanPassRow,
 } from "../../auth/services/permission-seed-service";
 import { withPresetGrantsRecorded } from "../../meta/preset-grants-release";
-import {
-  buildWorkflowRegistry,
-  publishWorkflows,
-} from "../../workflows/registry";
+import { publishWorkflows } from "../../workflows/registry";
 import { SchemaEventsRepository } from "../events/schema-events-repository";
 import { readPluginLifecycle } from "../ownership/plugin-lifecycle-state";
 import { SchemaOwnersRepository } from "../ownership/schema-owners-repository";
@@ -82,6 +79,11 @@ async function onCommandConnection<T>(
   const writing = inCommit
     ? withGrantsExpiryRequired
     : <R>(run: () => Promise<R>): Promise<R> => run();
+  // Loaded around the write that needs it: the lent services reach the
+  // registry services and the jobs, which the command's other paths never load.
+  const { withCommandServicesLent } = await import(
+    "../../../cli/utils/lend-command-services"
+  );
   return withCommandServicesLent(
     adapter,
     logger,
@@ -94,14 +96,18 @@ async function onCommandConnection<T>(
 const LIFECYCLE_RECORDS_TABLE = "nextly_schema_events";
 
 /**
- * The plugins recorded as anything but installed: uninstalled, kept data or
- * not, or with an uninstall begun. Read by the reader a production start
+ * The plugins recorded as anything but installed or removed from code:
+ * uninstalled, kept data or not, or with an uninstall begun. Read by the reader a production start
  * judges the plugins with (`readPluginLifecycle`). Their uninstall marked
  * their permissions orphaned, and only their install declares them again, so
  * neither `nextly migrate`'s seeding (`pluginsDeclared`) nor an applied
  * migration's orphan pass (`leavingPluginsNotInstalled`) takes them for
  * declared. A plugin with no record is not among them. A database without the
  * ledger or the owner registry holds no record.
+ *
+ * Nor is one recorded removed from code with its data kept: no uninstall ran
+ * and nothing marked its permissions, which it keeps as an installed plugin
+ * does, so a later migration's orphan pass leaves them unmarked.
  */
 export async function pluginsRecordedNotInstalled(
   adapter: DrizzleAdapter
@@ -119,7 +125,10 @@ export async function pluginsRecordedNotInstalled(
   );
   return new Set(
     [...states]
-      .filter(([, record]) => record.state !== "installed")
+      .filter(
+        ([, record]) =>
+          record.state !== "installed" && record.state !== "removed-from-code"
+      )
       .map(([name]) => name)
   );
 }
@@ -191,7 +200,17 @@ export async function seedAccessOnCommandConnection(
   pooled: DrizzleAdapter,
   configResult: { config: SanitizedNextlyConfig; configPath?: string | null },
   logger: Logger,
-  options: { pluginsAsGiven?: boolean } = {}
+  options: {
+    pluginsAsGiven?: boolean;
+    /**
+     * The whole configuration whose collections, permissions and
+     * `presetGrants` open them to the preset roles, where `config` names only
+     * part of it, as a plugin's install does: the preset grants are set over
+     * every stored permission, so they are resolved with every opening, not
+     * only the installed plugin's.
+     */
+    presetsDeclaredBy?: PresetDeclarationSource;
+  } = {}
 ): Promise<void> {
   // Each seeder's progress is detail here; its warnings and errors are the operator's.
   const seedLogger: ServiceLogger = {
@@ -206,10 +225,20 @@ export async function seedAccessOnCommandConnection(
     try {
       // Judged as a configuration reload judges them: the configuration's own
       // components as written, any other from the registry Phase 3 just wrote.
+      // With the Schema Builder's collections and Singles as the registry Phase 3 just wrote
+      // them, so the step permissions of a workflow one names are seeded as a code attachment's.
+      const { judgeWorkflowsWithBuilderRows } = await import(
+        "../../../di/load-dynamic-tables"
+      );
       previous = publishWorkflows(
-        await buildWorkflowRegistry(config, configResult.configPath ?? null, {
-          components: config.fieldGroups ?? [],
-        })
+        (
+          await judgeWorkflowsWithBuilderRows(
+            adapter,
+            config,
+            configResult.configPath ?? null,
+            { components: config.fieldGroups ?? [] }
+          )
+        ).registered
       );
     } catch (error) {
       logger.warn(
@@ -238,6 +267,9 @@ export async function seedAccessOnCommandConnection(
           config: declaring,
           logger: seedLogger,
           takeBackUndeclared: options.pluginsAsGiven !== true,
+          ...(options.presetsDeclaredBy === undefined
+            ? {}
+            : { presetsDeclaredBy: options.presetsDeclaredBy }),
         })
       );
       if (leftTo !== undefined) {

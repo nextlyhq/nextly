@@ -17,11 +17,18 @@ name: Integration
 # a label was measured to save little, since most pull requests that touch code
 # needed the legs anyway, and the narrower path rules that would have saved
 # more skipped the changes that went on to break `main`.
+#
+# A draft pull request runs none of it until it is marked ready: every job
+# below skips by `if:` while `github.event.pull_request.draft` is true, so the
+# three required checks report `skipped` rather than waiting, and
+# `ready_for_review` starts the run that tests it. A draft cannot be merged,
+# so nothing passes through on the skip.
 on:
   push:
     branches: [main, dev]
   pull_request:
     branches: [main, dev]
+    types: [opened, synchronize, reopened, ready_for_review]
   # The merge queue tests each pull request again on the latest `main`, and
   # merges it only if the required checks pass there too.
   merge_group:
@@ -74,8 +81,11 @@ env:
 # workflow gives: a dispatched catch-up run and the push run of the same commit
 # shared one group, and whichever started later cancelled the other. Only a
 # pull request's runs cancel each other.
+# A push to `dev` shares one group per workflow, cancellation off: a running
+# `dev` run finishes and only the newest waiting one is kept, for the reason
+# the CI workflow gives. Every other push keeps a group of its own commit.
 concurrency:
-  group: integration-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
+  group: integration-${{ github.event_name == 'pull_request' && github.ref || (github.event_name == 'push' && github.ref == 'refs/heads/dev') && 'push-dev' || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -93,6 +103,9 @@ jobs:
   # after a superseded code push still tests that code.
   changes:
     name: Decide what this commit can affect
+    # Not on a draft; each leg below names the draft itself as well, since a
+    # leg's `!cancelled()` or `always()` would otherwise run it after this skip.
+    if: github.event.pull_request.draft != true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -110,7 +123,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Setup Node.js
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
       - name: Ask
@@ -127,13 +140,30 @@ jobs:
             Integration (postgres) shard (1)
             Integration (postgres) shard (2)
             Integration (postgres) shard (3)
+            Integration (postgres) shard (4)
+            Integration (postgres) shard (5)
+            Integration (postgres) shard (6)
+            Integration (postgres) shard (7)
+            Integration (postgres) shard (8)
+            Integration (postgres) shard (9)
             Integration (mysql) shard (1)
             Integration (mysql) shard (2)
             Integration (mysql) shard (3)
             Integration (mysql) shard (4)
             Integration (mysql) shard (5)
+            Integration (mysql) shard (6)
+            Integration (mysql) shard (7)
+            Integration (mysql) shard (8)
+            Integration (mysql) shard (9)
+            Integration (mysql) shard (10)
+            Integration (mysql) shard (11)
+            Integration (mysql) shard (12)
+            Integration (mysql) shard (13)
+            Integration (mysql) shard (14)
             Integration (sqlite) shard (1)
             Integration (sqlite) shard (2)
+            Integration (sqlite) shard (3)
+            Integration (sqlite) shard (4)
           token: ${{ github.token }}
       - name: Decide
         id: decide
@@ -163,7 +193,7 @@ jobs:
     # Not a required check: `Integration (postgres)` below is, and it passes
     # only when every shard did. GitHub appends the matrix value to a name
     # with no expression in it, so the shards report as `... shard (1)` to
-    # `... shard (3)`, and a skipped run as one `... shard`.
+    # `... shard (6)`, and a skipped run as one `... shard`.
     name: Integration (postgres) shard
     needs: changes
     # `!cancelled()` so a `changes` job that FAILED (checkout, the action,
@@ -172,7 +202,7 @@ jobs:
     # gate, and three required checks would read as acceptable with nothing
     # run. A failed question has no outputs, so it falls open to running the
     # suite; only a cancelled workflow stays cancelled.
-    if: ${{ !cancelled() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -191,12 +221,20 @@ jobs:
       # count is read from `strategy.job-total`; the `changes` job's list and
       # scripts/main-catch-up.mjs name each shard, and tests hold both to this.
       #
-      # Three, because two are not enough here: on a database per worker, two
-      # shards project to 43 minutes on the slowest run measured, inside
-      # INTEGRATION_SUITE_BUDGET but without the quarter of it every leg keeps
-      # spare (the rule is beside the sqlite leg's matrix, below).
+      # Six. The leg runs the nextly suite beside the plugin suites on one
+      # runner and one PostgreSQL server, and the slowest of three shards grew
+      # to the whole of INTEGRATION_SUITE_BUDGET: every run measured from
+      # 2026-11-20 to 11-22 had one stopped at 55 minutes short of its last
+      # files, its slowest files taking the same time on each, so no file was
+      # hanging. Five, on 744cda849f, took 31, 35, 50, 28 and 47 minutes,
+      # about 190 between them, the slowest past the quarter every leg keeps
+      # spare. Six projected to about 32, and 41 at the slowest. Nine, since on
+      # ca62e4a33a (2026-11-28), with every file passing, the six took 47, 59
+      # and 57 minutes on three of them, the last two stopped at 55, about 280
+      # minutes between them: nine project to about 31, and 41 at the slowest
+      # (the rule is beside the sqlite leg's matrix, below).
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     # A BACKSTOP now, not the bound that should ever fire.
     #
     # 25 minutes until the suite outgrew it. The MySQL leg's last GREEN run
@@ -242,6 +280,31 @@ jobs:
           --health-timeout 5s
           --health-retries 5
           --tmpfs /var/lib/postgresql/data
+      # PgBouncer in transaction mode in front of `postgres`, reached by its
+      # service name, for the suites that read TEST_PGBOUNCER_URL: what holds
+      # behind a pooler such as Neon's pooled URL or Supabase's transaction
+      # mode. Configured as docker-compose.test.yml's `pgbouncer-test`, which
+      # says why each setting is what it is.
+      pgbouncer:
+        image: edoburu/pgbouncer:v1.26.1-p0
+        env:
+          DB_HOST: postgres
+          DB_PORT: "5432"
+          DB_USER: nextly
+          DB_PASSWORD: nextly
+          AUTH_TYPE: scram-sha-256
+          POOL_MODE: transaction
+          DEFAULT_POOL_SIZE: "2"
+          MAX_CLIENT_CONN: "200"
+          IGNORE_STARTUP_PARAMETERS: search_path
+          SERVER_LOGIN_RETRY: "0"
+        ports:
+          - 6432:5432
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -p 5432"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - name: Checkout
@@ -268,16 +331,17 @@ jobs:
       # edge; without it `nextly#build` can start before the adapters emit their
       # declarations and fails on TS7016. They stay in the filter list so each
       # leg still builds all three regardless of which suites it runs.
-      # `plugin-seo` is built for the upgrade gate after the suite, which loads
-      # the playground's config, and that imports it.
+      # `plugin-seo` and `plugin-mcp` are built for the upgrade gate after the
+      # suite, which loads the playground's config, and that imports them.
       - name: Run integration tests (postgres)
         run: |
-          pnpm turbo build --filter=nextly --filter=@nextlyhq/adapter-postgres --filter=@nextlyhq/adapter-mysql --filter=@nextlyhq/adapter-sqlite --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-form-builder --filter=@nextlyhq/plugin-seo
+          pnpm turbo build --filter=nextly --filter=@nextlyhq/plugin-ai --filter=@nextlyhq/adapter-postgres --filter=@nextlyhq/adapter-mysql --filter=@nextlyhq/adapter-sqlite --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-form-builder --filter=@nextlyhq/plugin-seo --filter=@nextlyhq/plugin-mcp
           scripts/run-with-budget.sh "$INTEGRATION_SUITE_BUDGET" \
             "shard ${{ matrix.shard }} of ${{ strategy.job-total }} of the PostgreSQL integration suite" \
             pnpm lane:test:integration:postgres -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           TEST_POSTGRES_URL: postgres://nextly:nextly@localhost:5432/nextly_test
+          TEST_PGBOUNCER_URL: postgres://nextly:nextly@localhost:6432/nextly_test
           TURBO_CACHE_DIR: .turbo
           # nextly's files on two workers, each on a database of its own
           # (nextly_test_pool1, nextly_test_pool2) that the run's global setup
@@ -333,7 +397,7 @@ jobs:
     # a pass. It runs on the shards' conditions otherwise, and fails unless
     # every shard succeeded; a run cancelled on purpose reads as failed here
     # rather than cancelled, on a head nothing merges.
-    if: ${{ always() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ always() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -350,7 +414,7 @@ jobs:
     # Not a required check: `Integration (mysql)` below is, and it passes
     # only when every shard did. GitHub appends the matrix value to a name
     # with no expression in it, so the shards report as `... shard (1)` to
-    # `... shard (5)`, and a skipped run as one `... shard`.
+    # `... shard (7)`, and a skipped run as one `... shard`.
     name: Integration (mysql) shard
     needs: changes
     # `!cancelled()` so a `changes` job that FAILED (checkout, the action,
@@ -359,7 +423,7 @@ jobs:
     # gate, and three required checks would read as acceptable with nothing
     # run. A failed question has no outputs, so it falls open to running the
     # suite; only a cancelled workflow stays cancelled.
-    if: ${{ !cancelled() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -372,14 +436,23 @@ jobs:
     strategy:
       # Each shard's verdict is its own, as on the postgres leg.
       fail-fast: false
-      # Five, because three are no longer enough: the leg runs the nextly suite
-      # beside the plugin suites on one runner and one MySQL server, and each
-      # shard of three grew to about 55 minutes, the whole of
-      # INTEGRATION_SUITE_BUDGET, so a slow runner stopped every shard short of
-      # its last files. Five project to about 33, inside the quarter every leg
-      # keeps spare (the rule is beside the sqlite leg's matrix, below).
+      # Seven. Three were not enough once the leg's nextly suite and the
+      # plugin suites beside it, on one runner and one MySQL server, took
+      # about 55 minutes a shard, the whole of INTEGRATION_SUITE_BUDGET. Five
+      # were not enough a month later: nextly's integration files went from
+      # 644 (2026-10-27) to 1,338 (11-23), and on 744cda849f the five shards
+      # took 50, 45, 49 and 50 minutes, with the first stopped at 55 and 20 of
+      # its 268 nextly files to go, about 250 minutes between them. Seven
+      # projected to about 36, and 41 at the slowest. Ten, since on 31a6d62cb6
+      # (2026-11-28) the seven took 12, 56, 56, 56, 42, 52 and 45 minutes, three
+      # stopped at 55, about 320 minutes between them: ten project to about 32,
+      # and 40 at the slowest. Fourteen, since on 5c421b342f (2026-12-10) the
+      # ten took 40, 45, 42, 29, 57, 57, 39, 37, 39 and 39 minutes, two stopped
+      # at 55, about 424 minutes between them: fourteen project to about 30,
+      # and 41 at the slowest, back inside the quarter every leg keeps spare
+      # (the rule is beside the sqlite leg's matrix, below).
       matrix:
-        shard: [1, 2, 3, 4, 5]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
     # The same backstop as the postgres leg, for the same reasons.
     timeout-minutes: 75
 
@@ -438,7 +511,7 @@ jobs:
       # process, and its connections and locks with it.
       - name: Run integration tests (mysql)
         run: |
-          pnpm turbo build --filter=nextly --filter=@nextlyhq/adapter-postgres --filter=@nextlyhq/adapter-mysql --filter=@nextlyhq/adapter-sqlite --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-form-builder --filter=@nextlyhq/plugin-seo
+          pnpm turbo build --filter=nextly --filter=@nextlyhq/plugin-ai --filter=@nextlyhq/adapter-postgres --filter=@nextlyhq/adapter-mysql --filter=@nextlyhq/adapter-sqlite --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-form-builder --filter=@nextlyhq/plugin-seo --filter=@nextlyhq/plugin-mcp
           # The watcher sleeps in a child it waits on, and stops that child
           # when it is stopped: otherwise the sleep outlives it holding the
           # step's output open, and the step waits for it.
@@ -559,7 +632,7 @@ jobs:
     # a pass. It runs on the shards' conditions otherwise, and fails unless
     # every shard succeeded; a run cancelled on purpose reads as failed here
     # rather than cancelled, on a head nothing merges.
-    if: ${{ always() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ always() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -578,8 +651,8 @@ jobs:
   integration-sqlite-shards:
     # Not a required check: `Integration (sqlite)` below is, and it passes
     # only when every shard did. GitHub appends the matrix value to a name
-    # with no expression in it, so the shards report as `... shard (1)` and
-    # `... shard (2)`, and a skipped run as one `... shard`.
+    # with no expression in it, so the shards report as `... shard (1)` to
+    # `... shard (4)`, and a skipped run as one `... shard`.
     name: Integration (sqlite) shard
     needs: changes
     # `!cancelled()` so a `changes` job that FAILED (checkout, the action,
@@ -588,7 +661,7 @@ jobs:
     # gate, and three required checks would read as acceptable with nothing
     # run. A failed question has no outputs, so it falls open to running the
     # suite; only a cancelled workflow stays cancelled.
-    if: ${{ !cancelled() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).
@@ -606,12 +679,13 @@ jobs:
       # not fire it, and stays shorter than the slowest shard of the leg that
       # finishes last, so a pull request never waits longer for a runner start
       # saved. Measured over 65 runs of this leg on two workers (2026-10-25 to
-      # 10-27), its whole suite took 22 to 40 minutes: two shards project to
-      # about 19 minutes typically and 27 at the slowest, under the postgres
-      # leg's 21 typical. One shard would fit the budget but become the slowest
-      # job of every run.
+      # 10-27), its whole suite took 22 to 40 minutes, and two shards fit. By
+      # 744cda849f nextly's integration files had gone from 644 to 1,338, and
+      # both shards were stopped at 55 minutes, one with 114 of its 669 nextly
+      # files to go and the other with 45: about 125 minutes of suite. Four
+      # project to about 31 minutes, and 36 at the slowest.
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     # The same backstop as the database legs, for the same reasons: the bound
     # that should ever fire is INTEGRATION_SUITE_BUDGET on the step, which
     # reports as a failure. It moves with its siblings so there is one rule to
@@ -647,9 +721,23 @@ jobs:
       # Every package of the lane takes the same shard, so each one splits its
       # own files between the jobs; a package with fewer files than shards
       # passes the shards that get none (merge-queue-workflows.test.mjs).
+      # `nextly upgrade` moves a project's packages with the project's own
+      # package manager, and its integration tests install real projects with
+      # each of npm, pnpm, Yarn and bun (upgrade-packages.integration.test.ts).
+      # npm and pnpm are here already. Corepack provides the Yarn release a
+      # test project pins, and bun is installed at one exact version. The
+      # tests fail, rather than skip, where a manager is missing, so a leg
+      # without this step is a red one. On this leg only: the tests name no
+      # dialect, so the database legs skip them.
+      - name: Package managers the upgrade tests install with
+        run: |
+          corepack enable yarn
+          npm install --global bun@1.2.21
+          bun --version
+
       - name: Run integration tests (sqlite)
         run: |
-          pnpm turbo build --filter=nextly --filter=@nextlyhq/adapter-postgres --filter=@nextlyhq/adapter-mysql --filter=@nextlyhq/adapter-sqlite --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-seo --filter=@nextlyhq/plugin-form-builder
+          pnpm turbo build --filter=nextly --filter=@nextlyhq/plugin-ai --filter=@nextlyhq/adapter-postgres --filter=@nextlyhq/adapter-mysql --filter=@nextlyhq/adapter-sqlite --filter=@nextlyhq/plugin-page-builder --filter=@nextlyhq/plugin-commerce --filter=@nextlyhq/plugin-accounts --filter=@nextlyhq/plugin-seo --filter=@nextlyhq/plugin-form-builder --filter=@nextlyhq/plugin-mcp
           scripts/run-with-budget.sh "$INTEGRATION_SUITE_BUDGET" \
             "shard ${{ matrix.shard }} of ${{ strategy.job-total }} of the SQLite integration suite" \
             pnpm lane:test:integration:sqlite -- --shard=${{ matrix.shard }}/${{ strategy.job-total }}
@@ -706,7 +794,7 @@ jobs:
     # a pass. It runs on the shards' conditions otherwise, and fails unless
     # every shard succeeded; a run cancelled on purpose reads as failed here
     # rather than cancelled, on a head nothing merges.
-    if: ${{ always() && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
+    if: ${{ always() && github.event.pull_request.draft != true && needs.changes.outputs.superseded != 'true' && needs.changes.outputs.inert != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

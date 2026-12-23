@@ -167,7 +167,7 @@ describe.each(getConfiguredTestDialects())(
       if (probe.db === undefined || probe.dialect === undefined) {
         throw new Error("the probe did not boot");
       }
-      // Joins the boot's own run, which `onReady` starts without awaiting.
+      // The boot waited for its own run, so the default is settled here.
       await ensureDefaultLayout({
         nextly: t.nextly,
         slugs: SLUGS,

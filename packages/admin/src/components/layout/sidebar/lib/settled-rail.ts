@@ -46,14 +46,19 @@ export function railEntryDecided(
     case CONTENT_RAIL_ID:
       return !pending.content;
     case "plugins":
-      // The settings grant shows it, and otherwise a visible plugin-owned collection.
-      return !pending.permissions && !pending.content;
+      // The settings grant shows it, and otherwise a plugin settings page the reader may open,
+      // which the plugins in the workspace answer name.
+      return !pending.permissions && !pending.workspace;
     case "media":
     case "settings":
       return !pending.permissions;
-    // The builders, and the translations shown by the site's locales: both
-    // arrive with the workspace answer.
+    // The builders, shown by the workspace answer's builder switch and the
+    // reader's `mayChangeSchema`, both in that answer, or by the user-field
+    // screens' grants, which the permission list holds.
     case "builders":
+      return !pending.workspace && !pending.permissions;
+    // Translations, shown by the site's locales and the reader's translatable
+    // entities, both in the workspace answer.
     case "translations":
       return !pending.workspace;
     default:

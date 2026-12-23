@@ -4,7 +4,7 @@
  *
  * Built from the write's own reader: the user, the API key's scope and
  * `overrideAccess` the write is judged by, and the grants it already
- * resolved. Its `can` asks the one decision a plugin route's
+ * resolved. Nobody signed in is asked by the Public role's grants. Its `can` asks the one decision a plugin route's
  * `ctx.caller.can` and a route's `requiredPermission` ask
  * (`callerMayPerform`), so a validator never judges a caller by rules of
  * its own.
@@ -12,12 +12,24 @@
  * @module shared/lib/field-write-caller
  * @experimental
  */
+import { holdsPermission } from "../../auth/access/actor";
+import { actorForVisitor } from "../../auth/access/resolve-actor";
 import { callerMayPerform } from "../../auth/access/route-gate-adapters";
 import { effectiveCallerScope } from "../../auth/caller-scope";
 import { currentPrincipal } from "../../auth/principal-scope";
 import type { PluginFieldWriteCaller } from "../../plugins/contributions";
 
+import type { VisitorGrantsLoader } from "./field-level-registry";
 import type { IssueReader } from "./unreadable-field-issues";
+
+/**
+ * The reader a write is judged by, and where a visitor's Public grants are
+ * read: the asking service's own loader (`fieldRuleVisitor`), as its gates
+ * read them. Absent, the process's Public role.
+ */
+export type FieldWriteReader = IssueReader & {
+  readonly visitor?: VisitorGrantsLoader;
+};
 
 /** Which kind of caller the reader is. */
 function kindOf(reader: IssueReader): PluginFieldWriteCaller["kind"] {
@@ -34,12 +46,29 @@ function kindOf(reader: IssueReader): PluginFieldWriteCaller["kind"] {
 }
 
 /** The caller the write `reader` describes is made as. */
-export function fieldWriteCaller(reader: IssueReader): PluginFieldWriteCaller {
+export function fieldWriteCaller(
+  reader: FieldWriteReader,
+  /**
+   * The write's transaction, where the validation runs inside one: `can` is
+   * answered on it, so a validator asking it waits on no pooled connection
+   * the transaction holds.
+   */
+  executor?: unknown
+): PluginFieldWriteCaller {
   const kind = kindOf(reader);
   return {
     kind,
     async can(action: string, resource: string): Promise<boolean> {
       if (kind === "system") return true;
+      // Nobody signed in holds what the Public role grants, read where the
+      // service's own gates read it, on the write's transaction.
+      if (kind === "visitor") {
+        const visitor =
+          reader.visitor === undefined
+            ? await actorForVisitor(executor === undefined ? {} : { executor })
+            : await reader.visitor(executor);
+        return holdsPermission(visitor, action, resource);
+      }
       if (kind !== "user" && kind !== "apiKey") return false;
       const userId = typeof reader.user?.id === "string" ? reader.user.id : "";
       // The roles the write already resolved, so the answer reads no row
@@ -49,7 +78,8 @@ export function fieldWriteCaller(reader: IssueReader): PluginFieldWriteCaller {
         effectiveCallerScope(reader.authenticatedScope),
         action,
         resource,
-        { id: userId, ...(roles === undefined ? {} : { roles }) }
+        { id: userId, ...(roles === undefined ? {} : { roles }) },
+        executor === undefined ? {} : { executor }
       );
     },
   };

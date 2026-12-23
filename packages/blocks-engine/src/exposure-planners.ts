@@ -52,6 +52,7 @@ import type { RetiredExposures } from "./retired-exposures";
 import { settingBindingIssues } from "./setting-bindings";
 import { withSettingDefaults } from "./setting-defaults";
 import { contentPropsOf } from "./slot-lock";
+import { STYLE_PROP_PATH } from "./style/component-style";
 import type { SlotDefaultSource } from "./tree";
 import {
   componentEnvelopeIssues,
@@ -73,7 +74,8 @@ import { variantPrunes } from "./variant-prune";
 export const VISIBILITY_PROP_PATH = "visibility";
 
 /**
- * What an exposure drives: one prop of a node, or the node's visibility.
+ * What an exposure drives: one prop of a node, the node's visibility, or the
+ * node's block style.
  *
  * @experimental Settles when the component editor that uses it ships.
  */
@@ -83,12 +85,25 @@ export type ExposureTarget =
       /** A prop the node's block declares, by name. */
       readonly propPath: string;
       readonly visibility?: undefined;
+      readonly style?: undefined;
     }
   | {
       readonly nodeId: string;
       /** Let placements hide the node. */
       readonly visibility: true;
       readonly propPath?: undefined;
+      readonly style?: undefined;
+    }
+  | {
+      readonly nodeId: string;
+      /**
+       * Let placements choose the node's block style, among its type's.
+       *
+       * @experimental Settles with the component style property.
+       */
+      readonly style: true;
+      readonly propPath?: undefined;
+      readonly visibility?: undefined;
     };
 
 /**
@@ -260,6 +275,44 @@ export function planRenameExposure(
 }
 
 /**
+ * Whether a visibility field's block is shown where a placement and its
+ * variant choose nothing. Shown is stored as nothing, so a component never
+ * hidden by default reads as one that predates the setting. A field of any
+ * other type is refused by the definition's own check.
+ *
+ * The default is the BLOCK's: one visibility field saying hidden hides it
+ * (`hiddenByDefault`, in the resolver). So showing it clears every visibility field on
+ * that block, and a second field on the same block cannot keep it hidden
+ * behind a box that reads shown.
+ *
+ * @experimental Settles when the component editor that uses it ships.
+ */
+export function planSetExposureShown(
+  definition: BlockDocument,
+  id: string,
+  shown: boolean,
+  limits: DocumentLimits = DEFAULT_LIMITS
+): ExposureEditResult {
+  const draft = editable(definition);
+  if ("problem" in draft) return draft;
+  const at = exposureIndex(draft, id);
+  if (at === undefined) return { problem: "unknown-exposure" };
+
+  const exposed = [...(draft.exposed ?? [])];
+  const target = exposed[at];
+  const sameBlock = (entry: unknown): boolean =>
+    isPlainRecord(entry) &&
+    entry.type === "visibility" &&
+    entry.nodeId === target.nodeId;
+  draft.exposed = exposed.map((entry, index) => {
+    if (index !== at && !(shown && sameBlock(entry))) return entry;
+    const { shown: _previous, ...rest } = entry;
+    return shown ? rest : { ...rest, shown: false };
+  });
+  return finished(draft, id, NOTHING_RETIRED, [], limits);
+}
+
+/**
  * Point a field at another prop, or at a node's visibility.
  *
  * When the new target has the field's type, the id and every placement's
@@ -297,7 +350,16 @@ export function planRetargetExposure(
   if ("problem" in pointed) return pointed;
 
   if (keepsValues(current, pointed)) {
-    exposed[at] = { id, label: current.label, ...pointed };
+    exposed[at] = {
+      id,
+      label: current.label,
+      ...pointed,
+      // A visibility field moved to another block keeps its default with its
+      // values: what a placement choosing nothing shows is part of the field.
+      ...(pointed.type === "visibility" && current.shown !== undefined
+        ? { shown: current.shown }
+        : {}),
+    };
     draft.exposed = exposed;
     const broken = newFollowerErrors(
       definition,
@@ -480,6 +542,12 @@ function pointAt(
       propPath: VISIBILITY_PROP_PATH,
       type: "visibility",
     };
+  }
+  // A block style is how the block looks, not its content, so an area
+  // locked to its content keeps it, as it keeps visibility.
+  if (target.style === true) {
+    if (locked) return { problem: "content-only" };
+    return { nodeId: target.nodeId, propPath: STYLE_PROP_PATH, type: "style" };
   }
   return pointAtProp(target, definitions.get(node.type)?.props, locked);
 }

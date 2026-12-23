@@ -7,7 +7,8 @@
  *
  * @module cli/__tests__/error-cases/plugin-config
  */
-import { collectPluginAuditKinds } from "../../../domains/audit/plugin-audit";
+import { aiPluginsForStart } from "../../../domains/ai/ai-switch";
+import { collectPluginAuditKinds } from "../../../domains/audit/plugin-audit-kinds";
 import {
   assertBuilderDefinitionsKept,
   assertRelationTargetsDeclared,
@@ -542,6 +543,27 @@ export const PLUGIN_CONFIG_MERGED_CASES: Record<
         ])
       ),
   },
+  PLUGIN_ADMIN_PERMISSION_LIST_EMPTY: {
+    code: "PLUGIN_RESOLUTION_ERROR",
+    make: () =>
+      thrown(() =>
+        validatePluginMenus([
+          plugin("reviews", {
+            contributes: {
+              admin: {
+                menu: [
+                  {
+                    label: "Reviews",
+                    to: "/admin/plugins/reviews/list",
+                    requiredPermission: [],
+                  },
+                ],
+              },
+            },
+          }),
+        ])
+      ),
+  },
   PLUGIN_SETTINGS_PERMISSION_WITHOUT_SETTINGS: {
     code: "PLUGIN_RESOLUTION_ERROR",
     make: () =>
@@ -797,6 +819,30 @@ export const PLUGIN_CONFIG_MERGED_CASES: Record<
         ])
       ),
   },
+  PLUGIN_OUTBOUND_TIMEOUT_INVALID: {
+    code: "PLUGIN_RESOLUTION_ERROR",
+    make: () =>
+      thrown(() =>
+        validateCapabilities([
+          plugin("reports", {
+            capabilities: {
+              net: { outbound: ["api.example.com"], timeoutSeconds: 600 },
+            },
+          }),
+        ])
+      ),
+  },
+  PLUGIN_OUTBOUND_TIMEOUT_WITHOUT_HOSTS: {
+    code: "PLUGIN_RESOLUTION_ERROR",
+    make: () =>
+      thrown(() =>
+        validateCapabilities([
+          plugin("reports", {
+            capabilities: { net: { timeoutSeconds: 120 } },
+          } as never),
+        ])
+      ),
+  },
   PLUGIN_SECRETS_WITHOUT_SETTINGS: {
     code: "PLUGIN_RESOLUTION_ERROR",
     make: () =>
@@ -897,6 +943,21 @@ export const PLUGIN_CONFIG_MERGED_CASES: Record<
           plugin("mailer", { provides: ["email"] }),
           plugin("reports", { requires: { email: "^2.0.0" } }),
         ])
+      ),
+  },
+  PLUGIN_AI_PLUGIN_WITH_SETUP: {
+    code: "PLUGIN_RESOLUTION_ERROR",
+    make: () =>
+      thrown(() =>
+        aiPluginsForStart(
+          [
+            plugin("assistant", {
+              provides: ["ai"],
+              setup: config => config,
+            }),
+          ],
+          { environment: {} }
+        )
       ),
   },
 };

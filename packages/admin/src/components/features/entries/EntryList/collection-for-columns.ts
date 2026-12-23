@@ -39,6 +39,8 @@ export function toCollectionForColumns(
         localized?: boolean;
         /** Removed from code: the table offers nothing that writes. */
         removedFromCode?: boolean;
+        /** The workflow that holds the collection's publishing, with its steps. */
+        workflow?: CollectionForColumns["workflow"];
       }
     | undefined,
   slug: string,
@@ -63,8 +65,12 @@ export function toCollectionForColumns(
   // first few fields the list would pick by itself (no layout or hidden field).
   const dataFields = rawFields.filter(isDefaultColumnField);
 
+  const declaredColumns = collection.admin?.defaultColumns;
   const defaultColumns =
-    collection.admin?.defaultColumns || dataFields.slice(0, 4).map(f => f.name);
+    declaredColumns || dataFields.slice(0, 4).map(f => f.name);
+  // Slug is on every list unless the collection names its default columns and
+  // leaves it out; it stays on offer in Columns either way.
+  const showsSlug = !declaredColumns || declaredColumns.includes("slug");
 
   const labels = getCollectionLabels(collection, slug);
 
@@ -84,6 +90,9 @@ export function toCollectionForColumns(
     // Forwarded so the bulk actions, and the row selection and row Delete that
     // follow them, are withheld from a collection removed from code.
     ...(collection.removedFromCode === true ? { removedFromCode: true } : {}),
+    // Forwarded so the list asks for each row's review state, draws its Review column and its
+    // filters, and offers the workflow's bulk moves.
+    ...(collection.workflow ? { workflow: collection.workflow } : {}),
     // Forwarded so the row Delete and the bulk Delete are withheld from a
     // collection whose entries are deleted through an action of their own.
     ...(collection.admin?.disableDelete === true
@@ -96,7 +105,7 @@ export function toCollectionForColumns(
         ...defaultColumns.filter(
           c => c !== "title" && c !== "slug" && c !== "updatedAt"
         ),
-        "slug",
+        ...(showsSlug ? ["slug"] : []),
         "updatedAt",
       ],
     },

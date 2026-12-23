@@ -63,7 +63,7 @@ export async function grant(
   userId: string,
   slugs: readonly string[]
 ): Promise<void> {
-  const permissions = await t.nextly.permissions.find({ limit: 500 });
+  const permissions = await t.nextly.permissions.find({ limit: 1000 });
   const ids = slugs.map(slug => {
     const found = permissions.items.find(item => item.slug === slug);
     if (found === undefined) throw new Error(`${slug} is not seeded`);
@@ -212,7 +212,11 @@ export const SOURCE_BREAKPOINTS: BreakpointSet = {
  * two components (one placing the other), a pattern placing the outer one and
  * a Layout whose header is the outer one.
  */
-export async function sourceSite(t: TestNextly): Promise<SourceSite> {
+export async function sourceSite(
+  t: TestNextly,
+  /** `"none"`: the site stores no screen sizes, so the built-in ones apply. */
+  sizes: "stored" | "none" = "stored"
+): Promise<SourceSite> {
   await t.nextly.updateSingle({
     slug: SITE_STYLE_SLUG,
     data: {
@@ -241,7 +245,7 @@ export async function sourceSite(t: TestNextly): Promise<SourceSite> {
           styles: { base: { base: { color: { $token: "color.unused" } } } },
         },
       ],
-      breakpoints: SOURCE_BREAKPOINTS,
+      ...(sizes === "stored" ? { breakpoints: SOURCE_BREAKPOINTS } : {}),
       _overwrite: true,
     },
   });

@@ -113,6 +113,7 @@ import {
   _stripReservedIdentityParamsForTest,
 } from "../routeHandler";
 import { resolveRoleSlugs } from "../services/lib/permissions";
+import { getBrandingCss } from "../utils/color-utils";
 beforeEach(() => {
   vi.clearAllMocks();
   // Default: every auth gate allows the request through.
@@ -162,6 +163,25 @@ describe("handleAdminMetaRequest (GET /admin-meta)", () => {
     // Asserted as absent HERE rather than dropped, so the public payload's
     // boundary stays covered from this suite as well.
     expect(json.showBuilder).toBeUndefined();
+  });
+
+  it("sends a brand's primary with its label and its hover, as the branding stylesheet writes them", async () => {
+    // The admin writes the three from this payload; the hover's direction
+    // depends on the label, so it is chosen here beside it, not in the client.
+    mockHandlerConfig.admin = { branding: { colors: { primary: "#6366f1" } } };
+
+    const json = (await (await _handleAdminMetaRequestForTest()).json()) as {
+      colors?: Record<string, string>;
+    };
+
+    const css = getBrandingCss({ colors: { primary: "#6366f1" } }) ?? "";
+    const written = (token: string) =>
+      new RegExp(`--nx-${token}: ([^;]+);`).exec(css)?.[1];
+    expect(json.colors).toEqual({
+      primary: written("primary"),
+      primaryForeground: written("primary-foreground"),
+      primaryHover: written("primary-hover"),
+    });
   });
 
   it("answers with the saved branding when a start is still under way as it is asked", async () => {
@@ -504,6 +524,28 @@ describe("needsResolvedRoles", () => {
         "previewPublishAllLocales",
         "GET"
       )
+    ).toBe(true);
+  });
+
+  it("resolves roles for reading a translated field's source, as for reading its document", () => {
+    expect(
+      _needsResolvedRolesForTest("collections", "getEntrySourceChange", "GET")
+    ).toBe(true);
+    expect(
+      _needsResolvedRolesForTest("singles", "getSingleSourceChange", "GET")
+    ).toBe(true);
+  });
+
+  it("resolves roles for reading a document's units of translation, as for reading the document", () => {
+    expect(
+      _needsResolvedRolesForTest(
+        "collections",
+        "getEntryTranslationUnits",
+        "GET"
+      )
+    ).toBe(true);
+    expect(
+      _needsResolvedRolesForTest("singles", "getSingleTranslationUnits", "GET")
     ).toBe(true);
   });
 

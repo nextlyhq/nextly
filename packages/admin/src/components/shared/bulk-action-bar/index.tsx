@@ -282,7 +282,7 @@ export function BulkActionBar({
               <DropdownMenuItem
                 onClick={onDelete}
                 disabled={isDeleteDisabled}
-                className="text-destructive"
+                variant="destructive"
                 aria-label={`Delete ${selectedCount} selected item${selectedCount === 1 ? "" : "s"}`}
               >
                 <Trash2 className="h-4 w-4" />

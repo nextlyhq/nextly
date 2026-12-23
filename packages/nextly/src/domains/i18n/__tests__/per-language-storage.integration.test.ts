@@ -53,6 +53,8 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   await current?.destroy();
   current = undefined;
+  // A case standing in for an earlier release leaves the layout every installation runs behind it.
+  _resetPerLanguageStorage();
 });
 
 /**
@@ -134,17 +136,17 @@ describe.each(getConfiguredTestDialects())(
       const columns = await columnsOf(t, [
         "single_site",
         "single_site_locales",
-        "comp_card",
-        "comp_card_locales",
+        "fg_card",
+        "fg_card_locales",
       ]);
       expect(columns.single_site).toContain("visits");
       expect(columns.single_site).not.toContain("tagline");
       expect(columns.single_site_locales).toEqual(
         expect.arrayContaining(["_parent", "_locale", "tagline"])
       );
-      expect(columns.comp_card).toContain("rank");
-      expect(columns.comp_card).not.toContain("heading");
-      expect(columns.comp_card_locales).toEqual(
+      expect(columns.fg_card).toContain("rank");
+      expect(columns.fg_card).not.toContain("heading");
+      expect(columns.fg_card_locales).toEqual(
         expect.arrayContaining(["_parent", "_locale", "heading"])
       );
     });
@@ -463,7 +465,14 @@ describe.each(getConfiguredTestDialects())(
       expect(columns.dc_notes_locales).toContain("headline");
       const created = await t.nextly.create({
         collection: "notes",
-        data: { headline: "Published", views: 1, status: "published" },
+        // Titled, as publishing refuses an untitled entry: this case reads
+        // the translatable fields back, not the title rule.
+        data: {
+          title: "A note",
+          headline: "Published",
+          views: 1,
+          status: "published",
+        },
       });
       const id = (created.item as { id: string }).id;
 
@@ -578,8 +587,8 @@ describe.each(getConfiguredTestDialects())(
         "dc_posts_locales",
         "single_footer",
         "single_footer_locales",
-        "comp_badge",
-        "comp_badge_locales",
+        "fg_badge",
+        "fg_badge_locales",
       ]);
       expect(columns.dc_posts).toContain("count");
       expect(columns.dc_posts).not.toContain("heading");
@@ -587,9 +596,9 @@ describe.each(getConfiguredTestDialects())(
       expect(columns.single_footer).toContain("year");
       expect(columns.single_footer).not.toContain("note");
       expect(columns.single_footer_locales).toContain("note");
-      expect(columns.comp_badge).toContain("size");
-      expect(columns.comp_badge).not.toContain("caption");
-      expect(columns.comp_badge_locales).toContain("caption");
+      expect(columns.fg_badge).toContain("size");
+      expect(columns.fg_badge).not.toContain("caption");
+      expect(columns.fg_badge_locales).toContain("caption");
 
       const created = await t.nextly.create({
         collection: "posts",
@@ -713,6 +722,8 @@ describe.each(getConfiguredTestDialects())(
           ],
         };
         try {
+          // An earlier release's layout, which kept translatable values on the main tables.
+          setPerLanguageStorage(false);
           const before = await createTestNextly({
             ...site,
             adapter: await onFile(),
@@ -734,6 +745,8 @@ describe.each(getConfiguredTestDialects())(
           expect(made.success, JSON.stringify(made)).toBe(true);
           vi.stubEnv("NODE_ENV", "test");
           await before.destroy();
+          // This release keeps every translatable field per language.
+          _resetPerLanguageStorage();
 
           let refused: unknown;
           try {
@@ -751,8 +764,9 @@ describe.each(getConfiguredTestDialects())(
           expect((refused as Error).message).toMatch(
             /the collection "articles" \(headline\)/
           );
+          // Named by the slug its registry row records, as the configuration's is.
           expect((refused as Error).message).toMatch(
-            /the collection "dc_posts" \(heading\)/
+            /the collection "posts" \(heading\)/
           );
         } finally {
           _resetEnvCache();
@@ -820,6 +834,89 @@ describe.each(getConfiguredTestDialects())(
           ).toBe(true);
           expect((refused as Error).message).toMatch(/"de"/);
           expect((refused as Error).message).toMatch(/localization block/);
+        } finally {
+          _resetEnvCache();
+          rmSync(folder, { recursive: true, force: true });
+        }
+      }
+    );
+
+    // The same refusal reads the Schema Builder's entities too: a collection known only from its
+    // registry row keeps translations the implicit language would hide as surely as a declared
+    // one. The configuration's own collection holds no other language, so only the Builder's
+    // translations can refuse the boot.
+    it.runIf(dialect === "sqlite")(
+      "refuses to boot in the implicit language over a Schema Builder collection's translations",
+      async () => {
+        const folder = mkdtempSync(join(tmpdir(), "nextly-per-language-"));
+        const url = `file:${join(folder, "site.db")}`;
+        vi.stubEnv("DB_DIALECT", "sqlite");
+        vi.stubEnv("DATABASE_URL", url);
+        _resetEnvCache();
+        const onFile = async () =>
+          createAdapter({ type: "sqlite", url } as Parameters<
+            typeof createAdapter
+          >[0]);
+        // Per-language storage, as the case above boots it: the implicit language is that
+        // layout's, and a boot that names no layout runs on its file's earlier one.
+        const site = {
+          perLanguageStorage: true,
+          collections: [
+            defineCollection({
+              slug: "articles",
+              fields: [text({ name: "headline" })],
+            }),
+          ],
+        };
+        try {
+          const before = await createTestNextly({
+            ...site,
+            adapter: await onFile(),
+            localization: { locales: ["en", "de"], defaultLocale: "en" },
+          });
+          vi.stubEnv("NODE_ENV", "development");
+          const handler = before.getService(
+            "collectionsHandler"
+          ) as unknown as {
+            createCollection(
+              data: Record<string, unknown>
+            ): Promise<{ success: boolean }>;
+          };
+          const made = await handler.createCollection({
+            name: "posts",
+            label: "Post",
+            fields: [{ name: "heading", type: "text" }],
+          });
+          expect(made.success, JSON.stringify(made)).toBe(true);
+          vi.stubEnv("NODE_ENV", "test");
+          const created = await before.nextly.create({
+            collection: "posts",
+            data: { heading: "Hello" },
+          });
+          await before.nextly.update({
+            collection: "posts",
+            id: (created.item as { id: string }).id,
+            locale: "de",
+            data: { heading: "Hallo", _overwrite: true },
+          });
+          await before.destroy();
+
+          let refused: unknown;
+          try {
+            current = await createTestNextly({
+              ...site,
+              adapter: await onFile(),
+            });
+          } catch (error) {
+            refused = error;
+          }
+          expect(
+            NextlyError.isCode(
+              refused,
+              "NEXTLY_PER_LANGUAGE_STORAGE_LANGUAGES_UNDECLARED"
+            )
+          ).toBe(true);
+          expect((refused as Error).message).toMatch(/"de"/);
         } finally {
           _resetEnvCache();
           rmSync(folder, { recursive: true, force: true });
@@ -920,8 +1017,8 @@ describe.each(getConfiguredTestDialects())(
           const id = (created.item as { id: string }).id;
           await before.destroy();
 
-          // A new process starts with the setting unchosen, as this one did before its first boot.
-          setPerLanguageStorage(false);
+          // A new process starts with the layout every installation runs, as this one did.
+          _resetPerLanguageStorage();
           current = await createTestNextly({
             ...site,
             adapter: await onFile(),
@@ -978,6 +1075,8 @@ describe.each(getConfiguredTestDialects())(
           await before.destroy();
 
           let refused: unknown;
+          // An earlier release's process, which read translatable values from the main tables.
+          setPerLanguageStorage(false);
           try {
             current = await createTestNextly({
               collections,
@@ -1049,8 +1148,8 @@ describe.each(getConfiguredTestDialects())(
         "dc_articles_locales",
         "single_site",
         "single_site_locales",
-        "comp_card",
-        "comp_card_locales",
+        "fg_card",
+        "fg_card_locales",
       ]);
       expect(columns.dc_articles).toEqual(
         expect.arrayContaining(["headline", "excerpt", "views"])
@@ -1058,12 +1157,12 @@ describe.each(getConfiguredTestDialects())(
       expect(columns.single_site).toEqual(
         expect.arrayContaining(["tagline", "visits"])
       );
-      expect(columns.comp_card).toEqual(
+      expect(columns.fg_card).toEqual(
         expect.arrayContaining(["heading", "rank"])
       );
       expect(columns.dc_articles_locales).toEqual([]);
       expect(columns.single_site_locales).toEqual([]);
-      expect(columns.comp_card_locales).toEqual([]);
+      expect(columns.fg_card_locales).toEqual([]);
     });
   }
 );

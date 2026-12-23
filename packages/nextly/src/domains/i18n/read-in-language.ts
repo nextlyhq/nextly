@@ -22,10 +22,12 @@ import {
   buildCompanionExists,
   readCompanionLocaleStatusAllOf,
   SOURCE_LOCALES_KEY,
+  TRANSLATION_OVERVIEW_KEY,
 } from "./companion-join";
 import { EVERY_TRANSLATION } from "./locale-selector";
 import type { CompanionSchema } from "./runtime/companion-io";
 import type { CompanionReadiness } from "./runtime/companion-readiness";
+import { keepsTranslationsInside } from "./shared-structure";
 
 /**
  * On a public read in a language, the condition keeping only the documents
@@ -273,14 +275,17 @@ function stripEachLanguage(
 /**
  * `reach` for values keyed by language: every language's values beside a row
  * (`_allLocales`), or a row read of every translation. Each translated
- * field's value is a map of language to value, so a password walk told so
- * descends into each language's value in turn.
+ * field's value is a map of language to value, and so is each repeater's or
+ * group's whose text is kept per language beside its one structure
+ * (`keepsTranslationsInside`), so a password walk told so descends into each
+ * language's value in turn.
  */
 export function keyedByLanguageReach(reach: FieldGroupReach): FieldGroupReach {
   return {
     ...reach,
     keyedByLanguage: field =>
-      isFieldLocalized(field as Parameters<typeof isFieldLocalized>[0], true),
+      isFieldLocalized(field as Parameters<typeof isFieldLocalized>[0], true) ||
+      keepsTranslationsInside(field, true),
   };
 }
 
@@ -295,19 +300,24 @@ export function valuesBesideRow(
 /**
  * Withhold `languages` from every language's values beside `row`
  * (`_allLocales`): each field's value in each of them is removed, its own
- * fields' and its field groups' alike. How a language a read rule refuses
- * leaves a read of every language; a row with nothing beside it is unchanged.
+ * fields' and its field groups' alike. Their standing beside it
+ * (`_translations`) goes too: whether each is translated or published, holds
+ * a change, or where its values came from is that language's to tell. How a
+ * language a read rule refuses leaves a read of every language; a row with
+ * nothing beside it is unchanged.
  */
 export function withholdLanguages(
   row: Record<string, unknown>,
   languages: ReadonlySet<string> | undefined
 ): void {
-  const every = valuesBesideRow(row);
-  if (!every || !languages) return;
-  for (const values of Object.values(every)) {
+  if (!languages) return;
+  for (const values of Object.values(valuesBesideRow(row) ?? {})) {
     if (!isValues(values)) continue;
     for (const code of languages) delete values[code];
   }
+  const standing = row[TRANSLATION_OVERVIEW_KEY];
+  if (!isValues(standing)) return;
+  for (const code of languages) delete standing[code];
 }
 
 /**
@@ -419,13 +429,22 @@ export function narrowToRowFields(
 /**
  * A read asked in `locale=all`, as the read it stands for: the default
  * language, every field its own type, with every language's values beside it
- * (`translations: "all"`, under {@link ALL_LOCALES_KEY}). Any other read is
- * returned as it is.
+ * (`translations: "all"`, under {@link ALL_LOCALES_KEY}). Its version still
+ * names every language (`revisionLocale`): it is the read a write of several
+ * languages is made from. Any other read is returned as it is, and spells the
+ * version of its own language: a caller cannot ask for another's.
  */
 export function readOfEveryLanguage<
-  T extends { locale?: string; translations?: "all" },
+  T extends { locale?: string; translations?: "all"; revisionLocale?: string },
 >(params: T): T {
   return params.locale === EVERY_TRANSLATION
-    ? { ...params, locale: undefined, translations: "all" }
-    : params;
+    ? {
+        ...params,
+        locale: undefined,
+        translations: "all",
+        revisionLocale: EVERY_TRANSLATION,
+      }
+    : params.revisionLocale === undefined
+      ? params
+      : { ...params, revisionLocale: undefined };
 }

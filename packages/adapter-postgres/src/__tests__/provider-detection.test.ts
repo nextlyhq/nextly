@@ -1,84 +1,85 @@
 // Tests for PostgreSQL provider auto-detection.
-// Detects Neon, Supabase, or standard PG from DATABASE_URL pattern
-// and applies appropriate connection defaults.
+// Detects Neon, Supabase, or standard PG from the host the adapter connects
+// to and applies appropriate connection defaults. The adapter reads the host
+// from the connection string or the `host` option (`adapter.test.ts` covers
+// that end).
 import { describe, it, expect } from "vitest";
 
 import { detectPostgresProvider, getProviderDefaults } from "../provider";
 
 describe("detectPostgresProvider", () => {
   it("detects standard PostgreSQL for localhost", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://postgres:postgres@localhost:5432/nextly"
-      )
-    ).toBe("standard");
+    expect(detectPostgresProvider("localhost")).toBe("standard");
   });
 
   it("detects standard PostgreSQL for Docker", () => {
-    expect(
-      detectPostgresProvider("postgresql://postgres:postgres@127.0.0.1:5432/db")
-    ).toBe("standard");
+    expect(detectPostgresProvider("127.0.0.1")).toBe("standard");
   });
 
-  it("detects Neon from URL", () => {
+  it("detects Neon from its host", () => {
+    expect(
+      detectPostgresProvider("ep-cool-darkness-123.us-east-2.aws.neon.tech")
+    ).toBe("neon");
+  });
+
+  it("detects Neon's pooled host", () => {
     expect(
       detectPostgresProvider(
-        "postgresql://user:pass@ep-cool-darkness-123.us-east-2.aws.neon.tech/db"
+        "ep-cool-darkness-123-pooler.us-east-2.aws.neon.tech"
       )
     ).toBe("neon");
   });
 
-  it("detects Neon pooler URL", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://user:pass@ep-cool-darkness-123-pooler.us-east-2.aws.neon.tech/db"
-      )
-    ).toBe("neon");
+  it("detects Supabase's pooler host", () => {
+    expect(detectPostgresProvider("aws-0-us-east-1.pooler.supabase.com")).toBe(
+      "supabase"
+    );
   });
 
-  it("detects Supabase pooler URL", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://postgres.abcdef:pass@aws-0-us-east-1.pooler.supabase.com:6543/postgres"
-      )
-    ).toBe("supabase");
+  it("detects Supabase's direct host", () => {
+    expect(detectPostgresProvider("db.abcdef.supabase.co")).toBe("supabase");
   });
 
-  it("detects Supabase direct connection", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://postgres:pass@db.abcdef.supabase.co:5432/postgres"
-      )
-    ).toBe("supabase");
-  });
-
-  it("returns standard for unknown hosts", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://user:pass@my-custom-db.example.com/db"
-      )
-    ).toBe("standard");
-  });
-
-  it("respects explicit provider override", () => {
-    expect(detectPostgresProvider("postgresql://localhost/db", "neon")).toBe(
+  it("reads a host in any case, and with the root's trailing dot", () => {
+    expect(detectPostgresProvider("EP-X.US-EAST-2.AWS.NEON.TECH.")).toBe(
       "neon"
     );
   });
 
+  it("returns standard for unknown hosts", () => {
+    expect(detectPostgresProvider("my-custom-db.example.com")).toBe("standard");
+  });
+
+  // A name that only contains a provider's domain, or ends with it without
+  // the dot, is someone else's host.
+  it("returns standard for a host that only mentions a provider's domain", () => {
+    for (const host of [
+      "neon.tech.example.com",
+      "myneon.tech",
+      "supabase.co.example.com",
+      "notsupabase.com",
+      "neon.internal",
+      "supabase.internal",
+    ]) {
+      expect(detectPostgresProvider(host), host).toBe("standard");
+    }
+  });
+
+  it("returns standard when no host is known", () => {
+    expect(detectPostgresProvider(undefined)).toBe("standard");
+    expect(detectPostgresProvider("")).toBe("standard");
+  });
+
+  it("respects explicit provider override", () => {
+    expect(detectPostgresProvider("localhost", "neon")).toBe("neon");
+  });
+
   it("respects explicit supabase override", () => {
-    expect(
-      detectPostgresProvider("postgresql://localhost/db", "supabase")
-    ).toBe("supabase");
+    expect(detectPostgresProvider("localhost", "supabase")).toBe("supabase");
   });
 
   it("ignores invalid override", () => {
-    expect(
-      detectPostgresProvider(
-        "postgresql://user:pass@ep-test.neon.tech/db",
-        "invalid"
-      )
-    ).toBe("neon");
+    expect(detectPostgresProvider("ep-test.neon.tech", "invalid")).toBe("neon");
   });
 });
 
@@ -106,6 +107,37 @@ describe("getProviderDefaults", () => {
   });
 });
 
+describe("getProviderDefaults inside next build", () => {
+  it("waits 30 s or more, under Next.js's 60 s page limit, for every provider on Vercel and off it", () => {
+    for (const serverless of [true, false]) {
+      for (const provider of ["standard", "neon", "supabase"] as const) {
+        const wait = getProviderDefaults(provider, {
+          serverless,
+          build: true,
+        }).connectionTimeoutMs;
+        expect(wait).toBeGreaterThanOrEqual(30_000);
+        expect(wait).toBeLessThan(60_000);
+      }
+    }
+  });
+
+  it("keeps every other setting where the build runs", () => {
+    for (const serverless of [true, false]) {
+      for (const provider of ["standard", "neon", "supabase"] as const) {
+        const running = getProviderDefaults(provider, { serverless });
+        const building = getProviderDefaults(provider, {
+          serverless,
+          build: true,
+        });
+        expect({ ...building, connectionTimeoutMs: 0 }).toEqual({
+          ...running,
+          connectionTimeoutMs: 0,
+        });
+      }
+    }
+  });
+});
+
 describe("getProviderDefaults inside serverless functions", () => {
   it("gives every provider the serverless pool: 3 connections, none kept, 5 s idle", () => {
     for (const provider of ["standard", "neon", "supabase"] as const) {
@@ -118,7 +150,7 @@ describe("getProviderDefaults inside serverless functions", () => {
     }
   });
 
-  it("keeps each provider's other settings", () => {
+  it("keeps each provider's other settings, and waits 5 s for a connection except on Neon", () => {
     for (const provider of ["standard", "neon", "supabase"] as const) {
       const own = getProviderDefaults(provider);
       const serverless = getProviderDefaults(provider, { serverless: true });
@@ -127,8 +159,13 @@ describe("getProviderDefaults inside serverless functions", () => {
         poolMax: 3,
         poolMin: 0,
         idleTimeoutMs: 5000,
+        // Neon keeps its own: the same setting bounds opening a connection,
+        // and a Neon compute waking from suspend needs longer.
+        connectionTimeoutMs: provider === "neon" ? 20000 : 5000,
       });
     }
+    // The serverless wait is shorter than a long-running server's.
+    expect(getProviderDefaults("standard").connectionTimeoutMs).toBe(15000);
   });
 
   it("leaves a long-running server's pool as the provider sets it", () => {

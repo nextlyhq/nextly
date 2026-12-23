@@ -9,6 +9,7 @@
 import type { ValidationIssue } from "../validation";
 
 import type { TokenKind } from "./catalog-types";
+import type { TokenPurpose } from "./token-purpose";
 
 /** The key this vendor's data lives under, in the notation the format asks for. */
 export const NEXTLY_EXTENSION = "com.nextlyhq.nextly";
@@ -52,6 +53,11 @@ export interface NextlyExtension {
    * code name, which a group never changes.
    */
   group?: string;
+  /**
+   * What a spacing value is for, when its author has said, or that the value
+   * is a width: the editor's lists offer it by this. Display only too.
+   */
+  purpose?: TokenPurpose;
   /**
    * The two sizes in px a fluid size was made from, when "Fluid…" made it,
    * so it reopens with them and a change of the fluid range remakes it.

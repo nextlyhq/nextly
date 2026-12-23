@@ -35,10 +35,16 @@
  * @module use-inline-rich-text
  */
 
-import { toOneParagraph } from "@nextlyhq/blocks-engine";
+import {
+  findNode,
+  toOneParagraph,
+  type BlockDocument,
+} from "@nextlyhq/blocks-engine";
+import { registeredBlocks } from "@nextlyhq/blocks-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { EditorState } from "../editor-state";
+import { composingKey } from "../inspector/commit-on-enter";
+import type { EditorState } from "../store/editor-state";
 
 import { useCanvasFrame } from "./canvas-frame-context";
 import {
@@ -49,7 +55,9 @@ import {
   type FormatBlockAction,
   type FormatSelection,
   type FormatSession,
+  type FormatStyleProperty,
   type FormatTurnInto,
+  type FormatInlineStyles,
 } from "./format-bar-state";
 import { formatTurnInto } from "./format-turn-into";
 import {
@@ -58,7 +66,12 @@ import {
   INLINE_EDIT_UNCHANGED,
   type InlineEditOutcome,
 } from "./inline-edit-outcome";
-import { richInlineTargets, richTextChanged } from "./inline-rich-text";
+import {
+  holdsWholePassageBlocks,
+  richInlineTargets,
+  richTextChanged,
+  wholePassageProp,
+} from "./inline-rich-text";
 import { namedTarget } from "./inline-target";
 import {
   passageKeptBy,
@@ -67,12 +80,31 @@ import {
   passageOp,
   type RichPassageAddress,
 } from "./rich-passage";
-import { editableElement, EDITING_ATTRIBUTE } from "./use-inline-text";
+import { announcePlaceholder, placeholderWordsAt } from "./text-placeholders";
+import {
+  runTurnInto,
+  turnIntoOffers,
+  TURN_INTO_TARGETS,
+} from "./turn-into-verb";
+import {
+  crossedAtEdge,
+  editableElement,
+  EDITING_ATTRIBUTE,
+  type InlineEdgeCrossing,
+} from "./use-inline-text";
 
-/** What a pointer handed over with a `begin`: the element, and where it fell. */
+/**
+ * What a `begin` handed over: the element, where a pointer fell on it, and
+ * where the caret goes when a key rather than a pointer opened it.
+ */
 interface Handover {
   readonly element: HTMLElement | null;
   readonly point: CaretPoint | null;
+  /**
+   * A character offset into the passage (past its end is its end), or a
+   * block and an offset into its words.
+   */
+  readonly caret?: number | CaretPlace | undefined;
 }
 
 const NO_HANDOVER: Handover = { element: null, point: null };
@@ -88,6 +120,37 @@ function passageIn(
   return doc === null
     ? null
     : editableElement(doc, { nodeId: editing.nodeId, prop: editing.prop });
+}
+
+/**
+ * A caret's place in a passage by its block: the passage's `block`-th
+ * top-level block, `offset` characters into its words.
+ */
+interface CaretPlace {
+  readonly block: number;
+  readonly offset: number;
+}
+
+/**
+ * Where the selection's caret is in `element`, by the top-level block it is
+ * in: unlike a character offset alone, it tells the start of an empty
+ * paragraph from the end of the heading before it.
+ */
+function caretPlaceIn(element: HTMLElement): CaretPlace | undefined {
+  const selection = element.ownerDocument.getSelection();
+  const at = selection?.focusNode ?? null;
+  if (selection === null || at === null || !element.contains(at)) {
+    return undefined;
+  }
+  const blocks = Array.from(element.children);
+  const block = blocks.findIndex(child => child.contains(at));
+  if (block === -1) return undefined;
+  const line = blocks[block];
+  const offset =
+    line === undefined
+      ? undefined
+      : characterOffsetIn(line, at, selection.focusOffset);
+  return offset === undefined ? undefined : { block, offset };
 }
 
 /** Where a point falls in a document's text, however this engine spells it. */
@@ -162,7 +225,7 @@ function caretOffsetAt(
  * one measure both a pointer's caret and the selection's are taken by.
  */
 function characterOffsetIn(
-  element: HTMLElement,
+  element: Element,
   container: Node,
   offset: number
 ): number | undefined {
@@ -218,7 +281,8 @@ export interface UseInlineRichTextResult {
     prop?: string,
     element?: HTMLElement,
     point?: CaretPoint,
-    exposure?: RichPassageAddress["exposure"]
+    exposure?: RichPassageAddress["exposure"],
+    caret?: number
   ) => boolean;
   /**
    * Finish, writing whatever the author left behind.
@@ -235,7 +299,7 @@ export interface UseInlineRichTextResult {
 
 /** One consumer's hold on the shared editor, as this module uses it. */
 interface EditorSession {
-  focus(at?: number): void;
+  focus(at?: number | CaretPlace): void;
   read(): unknown;
   detach(): void;
   /** Keep this attachment when something else asks for the shared editor. */
@@ -246,6 +310,10 @@ interface EditorSession {
   selection?(): FormatSelection | undefined;
   /** A whole passage's headings, lists and quote, where the editor has them. */
   block?(kind: FormatBlockAction): void;
+  /** Every word format off the selected words, where the editor has it. */
+  clearFormatting?(): void;
+  /** The selected words' own colours, where the editor sets them. */
+  readonly setStyle?: FormatSession["setStyle"];
 }
 
 /**
@@ -259,12 +327,19 @@ interface AttachOptions {
       readonly dropped: boolean;
     };
     readonly onDropped?: () => void;
+    /**
+     * Offered a change holding more than one paragraph can, with the whole
+     * passage; `true` takes it, unrestricted, for the host to move.
+     */
+    readonly takeBlocks?: (value: unknown) => boolean;
     /** Told after every change of the words, with the restricted value. */
     readonly onChange?: (value: unknown) => void;
     readonly onSelection?: (state: FormatSelection) => void;
   };
   /** A whole passage's selection, told as it moves and changes. */
   readonly onSelection?: (state: FormatSelection) => void;
+  /** How the words' own colours are stored, drawn and pasted. */
+  readonly styles?: FormatInlineStyles;
 }
 
 /** The bar's verbs on a session, when the editor offers all of them. */
@@ -285,6 +360,16 @@ function formatVerbs(session: EditorSession): FormatSession | null {
     ...(session.block === undefined
       ? {}
       : { block: (kind: FormatBlockAction) => session.block?.(kind) }),
+    // Offered only where the editor has it, as the block buttons are.
+    ...(session.clearFormatting === undefined
+      ? {}
+      : { clearFormatting: () => session.clearFormatting?.() }),
+    ...(session.setStyle === undefined
+      ? {}
+      : {
+          setStyle: (property: FormatStyleProperty, value: string | null) =>
+            session.setStyle?.(property, value),
+        }),
   };
 }
 
@@ -293,13 +378,12 @@ function formatVerbs(session: EditorSession): FormatSession | null {
  * own restriction, so the editor holds what is saved and drawn, with a paste
  * that lost formatting and every move of the selection told to the format bar.
  */
-const ONE_PARAGRAPH: AttachOptions = {
-  paragraph: {
-    restrict: toOneParagraph,
-    onDropped: () => formatBar.setDropped(true),
-    onSelection: state => formatBar.selected(state),
-  },
+const ONE_PARAGRAPH_MODE: NonNullable<AttachOptions["paragraph"]> = {
+  restrict: toOneParagraph,
+  onDropped: () => formatBar.setDropped(true),
+  onSelection: state => formatBar.selected(state),
 };
+const ONE_PARAGRAPH: AttachOptions = { paragraph: ONE_PARAGRAPH_MODE };
 
 /**
  * How a whole passage is attached: its selection told to the format bar, so
@@ -309,18 +393,91 @@ const WHOLE_PASSAGE: AttachOptions = {
   onSelection: state => formatBar.selected(state),
 };
 
-/** Hand the editor a passage, held to one paragraph when its value is one. */
+/**
+ * Hand the editor a passage, held to one paragraph when its value is one,
+ * with what takes a paste of headings or lists into it where the host can.
+ */
 function attachPassage(
   live: LoadedEditor,
   element: HTMLElement,
   target: { readonly oneParagraph?: true },
-  value: unknown
+  value: unknown,
+  takeBlocks: ((value: unknown) => boolean) | undefined
 ): Attachment {
-  return live.attach(
-    element,
-    value,
-    target.oneParagraph === true ? ONE_PARAGRAPH : WHOLE_PASSAGE
+  const styles = formatBar.wordForms();
+  const coloured: AttachOptions = styles === undefined ? {} : { styles };
+  if (target.oneParagraph !== true) {
+    return live.attach(element, value, { ...WHOLE_PASSAGE, ...coloured });
+  }
+  const mode =
+    takeBlocks === undefined
+      ? ONE_PARAGRAPH
+      : { paragraph: { ...ONE_PARAGRAPH_MODE, takeBlocks } };
+  return live.attach(element, value, { ...mode, ...coloured });
+}
+
+/** The block a Text becomes when a paste brings it headings or lists. */
+const PASTED_BLOCKS_TURN_INTO = TURN_INTO_TARGETS["turn-into-rich-text"];
+
+/** The block a paste of headings or lists turns: a Text. */
+const PASTED_BLOCKS_TURN_FROM = TURN_INTO_TARGETS["turn-into-text"];
+
+/**
+ * Whether the block is a Text that can be turned into a Rich text in this
+ * page now. Only a Text: other words held to one paragraph (a heading's)
+ * keep a paste to their words, as a heading is not a passage.
+ */
+function turnsIntoWholePassage(editor: EditorState, nodeId: string): boolean {
+  const { document } = editor;
+  const node = findNode(document.nodes, nodeId);
+  if (node?.type !== PASTED_BLOCKS_TURN_FROM) return false;
+  /*
+   * Not a Text wearing a style: what a style made for a Text becomes on a
+   * Rich text is decided with the site's styles, which "Turn into" from the
+   * block's menu is given and a paste is not, so the style is kept by
+   * leaving the block a Text.
+   */
+  if ((node.classes?.length ?? 0) > 0) return false;
+  // Judged as the editor judges a turn: its locks and its size limits.
+  return turnIntoOffers(document, nodeId, {
+    planned: true,
+    ask: editor.lockRefusalFor,
+    limits: editor.limits,
+  }).some(offer => offer.to === PASTED_BLOCKS_TURN_INTO && offer.enabled);
+}
+
+/**
+ * Turn the block into a Rich text holding `words`, a paste's headings and
+ * lists with the words around them, as ONE undo step: the editor's own turn,
+ * judged as "Turn into" judges it, its new block given the passage as typed
+ * rather than its words alone. The page it left and the passage's name, or
+ * `null` when it did not.
+ */
+function turnHolding(
+  editor: EditorState,
+  nodeId: string,
+  words: unknown
+): { readonly written: BlockDocument; readonly prop: string } | null {
+  const prop = wholePassageProp(PASTED_BLOCKS_TURN_INTO);
+  if (prop === undefined) return null;
+  let written: BlockDocument | null = null;
+  runTurnInto(
+    {
+      document: editor.document,
+      lockRefusalFor: editor.lockRefusalFor,
+      apply: op => {
+        if (op.kind !== "turnInto") return null;
+        const node = { ...op.node, props: { ...op.node.props, [prop]: words } };
+        written = editor.apply({ ...op, node });
+        return written;
+      },
+    },
+    nodeId,
+    PASTED_BLOCKS_TURN_INTO,
+    () => {},
+    { limits: editor.limits }
   );
+  return written === null ? null : { written, prop };
 }
 
 /**
@@ -478,6 +635,95 @@ function settleCarried(
     : { status: "written", document: written };
 }
 
+/** What a paste that turns its Text into a Rich text needs from the hook. */
+interface PasteTurnHost {
+  /** The passage: only a node's own is turned, never a component's. */
+  readonly editing: InlineRichTextEditing;
+  readonly editor: () => EditorState;
+  /** The passage as typed, or `null` once the edit is not this one. */
+  readonly typed: () => TypedPassage | null;
+  /**
+   * The block turned into the page `written`, holding the passage as its
+   * `prop`, with the caret where the paste left it.
+   */
+  readonly turned: (
+    written: BlockDocument,
+    prop: string,
+    caret: CaretPlace | undefined
+  ) => void;
+  /** The turn could not be made: the edit is finished as leaving it is. */
+  readonly refused: () => void;
+}
+
+/** An open passage as typed, with where it opened and where the caret is. */
+interface TypedPassage {
+  readonly words: unknown;
+  readonly editing: InlineRichTextEditing;
+  readonly opened: unknown;
+  readonly caret: CaretPlace | undefined;
+}
+
+/** The passage open on `element`, as typed, or `null` when none is. */
+function passageTyped(
+  live: {
+    readonly session: EditorSession;
+    readonly element: HTMLElement;
+    readonly editing: InlineRichTextEditing;
+    readonly opened: unknown;
+  } | null,
+  element: HTMLElement
+): TypedPassage | null {
+  if (live?.element !== element) return null;
+  return {
+    words: live.session.read(),
+    editing: live.editing,
+    opened: live.opened,
+    caret: caretPlaceIn(element),
+  };
+}
+
+/**
+ * What a Text being typed answers a paste of headings, lists or a quote
+ * with: the block becomes a Rich text holding them, the words around them
+ * kept, as one undo step, and it opens again with the caret after the paste.
+ * Decided at the change, and done once the editor has finished it. A paste
+ * of nothing more than words, or one into a Text that cannot be turned, is
+ * left to be restricted to its words, as before; a turn the page refuses
+ * finishes the edit as leaving it would, which keeps the words.
+ */
+function pastedBlocksTaker(
+  host: PasteTurnHost
+): ((whole: unknown) => boolean) | undefined {
+  if (host.editing.exposure !== undefined) return undefined;
+  let taking = false;
+  const turn = (): void => {
+    const typed = host.typed();
+    if (typed === null) return;
+    const editor = host.editor();
+    const turned = passageMovedOn(editor, typed.editing, typed.opened)
+      ? null
+      : turnHolding(editor, typed.editing.nodeId, typed.words);
+    if (turned !== null) {
+      host.turned(turned.written, turned.prop, typed.caret);
+      return;
+    }
+    // Not taken after all: a later paste into the words held open is
+    // offered again.
+    taking = false;
+    host.refused();
+  };
+  return whole => {
+    if (taking) return true;
+    if (!holdsWholePassageBlocks(whole)) return false;
+    if (!turnsIntoWholePassage(host.editor(), host.editing.nodeId)) {
+      return false;
+    }
+    taking = true;
+    queueMicrotask(turn);
+    return true;
+  };
+}
+
 /**
  * How the editor is fetched.
  *
@@ -491,12 +737,16 @@ export type InlineRichTextEditorLoader = () => Promise<LoadedEditor>;
 /**
  * @param editor - the editor state whose document is being edited
  * @param load - how to obtain the shared rich-text editor
+ * @param onFinished - told how every finished edit turned out
+ * @param onEdge - asked to take the caret on to the next or previous text
+ *   when an arrow key would move it past the passage's start or end
  * @returns the current edit and the ways in and out
  */
 export function useInlineRichText(
   editor: EditorState,
   load: InlineRichTextEditorLoader | undefined,
-  onFinished?: InlineRichTextFinished
+  onFinished?: InlineRichTextFinished,
+  onEdge?: InlineEdgeCrossing
 ): UseInlineRichTextResult {
   const [editing, setEditing] = useState<InlineRichTextEditing | null>(null);
   // The document the canvas is drawn in: the frame's when it is in one, where
@@ -538,8 +788,9 @@ export function useInlineRichText(
    * it attached in, which is how a frame REPLACING its page is told from the
    * passage closing.
    */
-  const latest = useRef({ finished: onFinished, load, canvasDocument });
-  latest.current = { finished: onFinished, load, canvasDocument };
+  const latest = useRef({ finished: onFinished, load, canvasDocument, onEdge });
+  latest.current = { finished: onFinished, load, canvasDocument, onEdge };
+
   /*
    * A passage carried across a frame's page replacement: its words as typed
    * and the baselines it opened with, for the next attach to take up, so the
@@ -616,6 +867,7 @@ export function useInlineRichText(
     // relies on. Only this module's own mark is this module's to remove.
     live.session.detach();
     live.element.removeAttribute(EDITING_ATTRIBUTE);
+    announcePlaceholder(live.element, undefined);
   }, []);
 
   /**
@@ -747,7 +999,8 @@ export function useInlineRichText(
       prop?: string,
       element?: HTMLElement,
       point?: CaretPoint,
-      exposure?: RichPassageAddress["exposure"]
+      exposure?: RichPassageAddress["exposure"],
+      caret?: number
     ) => {
       if (load === undefined) return false;
       // A component's exposed passage is named outright, through its
@@ -779,7 +1032,11 @@ export function useInlineRichText(
        */
       if (mounted.current !== null && commit().status === "refused")
         return false;
-      handed.current = { element: element ?? null, point: point ?? null };
+      handed.current = {
+        element: element ?? null,
+        point: point ?? null,
+        caret,
+      };
       setEditing({
         nodeId: target.nodeId,
         prop: target.prop,
@@ -835,7 +1092,7 @@ export function useInlineRichText(
     // The element the gesture landed on, when there was one. Searching the
     // canvas's document is the fallback for a keyboard caller, which has no
     // element: the frame's when the canvas is in one.
-    const { element: given, point } = handed.current;
+    const { element: given, point, caret: keyed } = handed.current;
     handed.current = NO_HANDOVER;
     /*
      * The carry stays where it is until a session takes it up: a second page
@@ -863,6 +1120,30 @@ export function useInlineRichText(
     }
 
     let cancelled = false;
+    /*
+     * A paste of headings, lists or a quote into a Text: the block becomes a
+     * Rich text holding them, the words around them kept, as one undo step,
+     * and it opens again with the caret after the paste. Decided here, at the
+     * change, and done once the editor has finished it. Where the block
+     * cannot be turned, or the turn is refused, the paste is restricted to
+     * its words as before and the edit written as leaving it writes it.
+     */
+    const takeBlocks = pastedBlocksTaker({
+      editing,
+      editor: () => editorRef.current,
+      typed: () => passageTyped(mounted.current, element),
+      turned: (written, prop, caret) => {
+        letGo();
+        report({ status: "written", document: written });
+        // Opened again on its passage, with the caret after the paste: the
+        // author goes on typing. The page draws the new block first.
+        handed.current = { element: null, point: null, caret };
+        setEditing({ nodeId: editing.nodeId, prop });
+      },
+      refused: () => {
+        commit();
+      },
+    });
     /*
      * The POINT is taken now and the offset from it later.
      *
@@ -932,8 +1213,7 @@ export function useInlineRichText(
          * was in flight: this is the first moment where what is on screen is
          * also what is about to be edited.
          */
-        const caret =
-          point === null ? undefined : caretOffsetAt(element, point);
+        const caret = point === null ? keyed : caretOffsetAt(element, point);
         // A one-paragraph value is held to it while it is typed, by the
         // restriction it is saved and drawn by; either kind of passage has
         // its selection told to the format bar.
@@ -941,7 +1221,8 @@ export function useInlineRichText(
           live,
           element,
           target,
-          carry === null ? target.value : carry.words
+          carry === null ? target.value : carry.words,
+          takeBlocks
         );
         if (attachment.status === "refused") {
           /*
@@ -964,6 +1245,16 @@ export function useInlineRichText(
         // Taken up: the session holds the words now.
         carried.current = null;
         element.setAttribute(EDITING_ATTRIBUTE, editing.prop);
+        // The gray words an empty Text shows, said to a screen reader as well.
+        announcePlaceholder(
+          element,
+          placeholderWordsAt(
+            editorRef.current.document.nodes,
+            editing.nodeId,
+            editing.prop,
+            registeredBlocks()
+          )
+        );
         session.focus(carry?.caret ?? caret);
         mounted.current = {
           session,
@@ -1028,6 +1319,20 @@ export function useInlineRichText(
      * write, tried again. A held key's auto-repeat is not a second press: it
      * would destroy the words before the author let go of the key.
      */
+    /*
+     * An arrow key at the passage's start or end takes the caret on to the
+     * text before or after it, as moving through a document does; anywhere
+     * else it moves through the words, as the editor moves it. Heard before
+     * the editor's own keys, which a key taken on never reaches.
+     */
+    const onArrowKey = (event: KeyboardEvent) => {
+      crossedAtEdge(
+        event,
+        element,
+        latest.current.onEdge,
+        () => commit().status !== "refused"
+      );
+    };
     const onKeyDown = (event: KeyboardEvent) => {
       if (handleFormatKey(event, element)) return;
       if (event.key !== "Escape") return;
@@ -1044,11 +1349,34 @@ export function useInlineRichText(
       }
       commit();
     };
+    /*
+     * Enter in words that take their line breaks on Shift+Enter (a heading's)
+     * ends the edit, as it did when a heading was typed as plain text;
+     * Shift+Enter is the break, which the editor types. Heard before the
+     * editor's own key handling, in the capture phase, since the editor
+     * turns Enter into a line break in one paragraph. Whether the value
+     * takes breaks is read from its schema at the press, as the plain-text
+     * editor reads it. Not while an input method is composing, whose Enter
+     * picks a word (Safari's confirming Enter included). Enter only finishes: where the write is refused it tries
+     * again, and never lets the typed words go, which only a second Escape
+     * does.
+     */
+    const onEnterKey = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || event.shiftKey || composingKey(event)) {
+        return;
+      }
+      if (passageNow(editorRef.current, editing)?.lineBreaks !== true) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.repeat) return;
+      commit();
+    };
 
     /*
      * Leaving the passage finishes the edit, as it does for plain text. Enter
-     * is deliberately NOT an exit here: a passage holds paragraphs, so Enter
-     * belongs to the value. Nor is moving to the format bar: an author pressing
+     * is NOT an exit here, except in a heading's words (above): a passage
+     * holds paragraphs, and a Text its line breaks, so Enter belongs to the
+     * value. Nor is moving to the format bar: an author pressing
      * its buttons, or typing a link's address, is still editing.
      */
     const onBlur = () => {
@@ -1061,6 +1389,8 @@ export function useInlineRichText(
       if (live?.element === element) live.caret = selectionOffsetIn(element);
     };
     element.ownerDocument.addEventListener("selectionchange", trackCaret);
+    element.addEventListener("keydown", onEnterKey, true);
+    element.addEventListener("keydown", onArrowKey);
     element.addEventListener("keydown", onKeyDown);
     element.addEventListener("blur", onBlur);
     element.addEventListener("pointerdown", swallow);
@@ -1106,6 +1436,7 @@ export function useInlineRichText(
         formatBar.close(live.element);
         live.session.detach();
         live.element.removeAttribute(EDITING_ATTRIBUTE);
+        announcePlaceholder(live.element, undefined);
       } else if (live !== null) {
         commit();
         /*
@@ -1124,6 +1455,8 @@ export function useInlineRichText(
         report(settleCarried(editorRef.current, pending));
       }
       element.ownerDocument.removeEventListener("selectionchange", trackCaret);
+      element.removeEventListener("keydown", onEnterKey, true);
+      element.removeEventListener("keydown", onArrowKey);
       element.removeEventListener("keydown", onKeyDown);
       element.removeEventListener("blur", onBlur);
       element.removeEventListener("pointerdown", swallow);

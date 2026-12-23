@@ -51,12 +51,12 @@
 import { findNode } from "@nextlyhq/blocks-engine";
 import * as React from "react";
 
-import { numberedForPlace } from "../accordion-questions";
-import { layersLockFacts } from "../lock-refusal";
-import { lockBlockingMove } from "../locking";
 import type { OpPosition } from "../op-vocabulary";
-import { placementTypesOf } from "../panels/add/inserter";
+import { placementTypesOf, startingForPlace } from "../panels/add/inserter";
+import { layersLockFacts } from "../store/lock-refusal";
+import { lockBlockingMove } from "../store/locking";
 
+import { numberedForPlace } from "./accordion-questions";
 import {
   AUTOSCROLL_MAX_STEP_PX,
   AUTOSCROLL_ZONE_PX,
@@ -94,6 +94,7 @@ import {
   useCanvasFrame,
   type CanvasFrame,
 } from "./canvas-frame-context";
+import { insertDragPreview } from "./drag-preview";
 import {
   collectRegions,
   movingSubtree,
@@ -430,14 +431,22 @@ export function useCanvasDrag({
       );
 
       const committed = drag.switchState.committed;
+      const target =
+        committed === null ? null : (drag.targets.get(committed) ?? null);
+      // The refusal is NOT held to the threshold. It says why the region under
+      // the pointer refuses the block, and delaying that would leave the
+      // sentence describing a region the pointer has left.
+      const refusal = resolution.kind === "refused" ? resolution.refusal : null;
       setState({
         ...drawnSubject(drag),
-        target:
-          committed === null ? null : (drag.targets.get(committed) ?? null),
-        // The refusal is NOT held to the threshold. It says why the region under
-        // the pointer refuses the block, and delaying that would leave the
-        // sentence describing a region the pointer has left.
-        refusal: resolution.kind === "refused" ? resolution.refusal : null,
+        target,
+        refusal,
+        // The row a palette drag carries, at the pointer in the space the
+        // line is placed in, only while the block has somewhere to land.
+        preview: insertDragPreview(drag.subject, pointer.content, {
+          target,
+          refused: refusal !== null,
+        }),
       });
     },
     [switchPx]
@@ -687,8 +696,13 @@ export function useCanvasDrag({
       // the same node the locks were asked about while the pointer aimed.
       const made = subject.makeNode();
       if (made === null) return;
-      // A Question dropped into an Accordion takes the next number there.
-      const node = numberedForPlace(made, at, current.document);
+      // A Question dropped into an Accordion takes the next number there, and
+      // a Box dropped inside a row starts as Fill there, as a click adds it.
+      const node = startingForPlace(
+        numberedForPlace(made, at, current.document),
+        at,
+        current.document
+      );
       // The position and the nesting verdict were both computed for the type
       // the gesture ADVERTISED. A node of some other type was never asked
       // about, so inserting it here would place a block into a parent or slot
@@ -904,6 +918,8 @@ export function useCanvasDrag({
           blockName: entry.blockName,
           makeNode,
           onInserted: entry.onInserted,
+          // What the row looks like, drawn at the pointer while it aims.
+          ...(entry.shown === undefined ? {} : { shown: entry.shown }),
         },
         origin: canvasContentPoint(pressed.x, pressed.y, root),
         originClient: pressed,

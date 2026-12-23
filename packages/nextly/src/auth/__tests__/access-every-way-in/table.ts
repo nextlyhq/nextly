@@ -241,8 +241,17 @@ export type Target = (typeof TARGETS)[number];
  * - `bulk`: the REST bulk routes by ids, which the admin's entry list sends
  *   its row and bulk Delete, Publish and Unpublish through, answered by the
  *   entry's own result among the items.
+ * - `sample`: the real records an email template's owner offers for its test
+ *   data (`GET /api/email-templates/[id]/sample-records`), from a template
+ *   whose records are read from the target.
  *
- * The last four were added after the others, and come last, so every column
+ * - `direct-default`: the Direct API called with no access options at all,
+ *   as a site's own server code calls it. Unnamed and not asked for trust,
+ *   it is checked and judged as a visitor, so it is asked the visitor's rows.
+ * - `service-default`: a plugin service called with no `as` and no caller,
+ *   judged the same way.
+ *
+ * The last seven were added after the others, and come last, so every column
  * already in the answers file keeps its place.
  */
 export const DOORS = [
@@ -260,6 +269,9 @@ export const DOORS = [
   "lock",
   "capabilities",
   "bulk",
+  "sample",
+  "direct-default",
+  "service-default",
 ] as const;
 export type Door = (typeof DOORS)[number];
 
@@ -273,6 +285,8 @@ export const WRITING_DOORS: readonly Door[] = [
   "direct",
   "service",
   "bulk",
+  "direct-default",
+  "service-default",
 ];
 
 /**
@@ -287,8 +301,18 @@ export const WRITING_DOORS: readonly Door[] = [
  * `public` asks a visitor what `service` asks one, of targets of its own on
  * which the Public role holds {@link PUBLIC_HOLDS}; in every other setup the
  * Public role holds what boot seeding grants it (`publicHolds`).
+ *
+ * `closed` asks what `service` asks of a collection and a related row, every
+ * caller, of rule collections of its own marked closed to super-admin
+ * (`closedToSuperAdmin`), at every door that reads or writes entries. The
+ * doors that answer about a permission alone (`route`, `can`, `widget`,
+ * `schema`, `capabilities`) are not asked: the mark refuses entries, not
+ * permissions. Its answers are `service`'s, except that super-admin
+ * authority is refused (`oneAnswer`): a super-admin person and a full-access
+ * key carrying it. A super-admin's read-only key holds the catalogue's reads
+ * without that authority, so it reads a closed collection as it reads any.
  */
-export type Setup = "service" | "no-service" | "bound" | "public";
+export type Setup = "service" | "no-service" | "bound" | "public" | "closed";
 
 export interface Row {
   setup: Setup;
@@ -312,6 +336,12 @@ interface Reach {
 const READ: readonly Action[] = ["read"];
 /** What a resource's own routes do: read, create, update and delete. */
 const CRUD: readonly Action[] = ["read", "create", "update", "delete"];
+/**
+ * The email deliveries: the Activity's read, and the retry of one queued
+ * email, which is its one write (an update) and is made only through REST and
+ * the Direct API.
+ */
+const READ_RETRY: readonly Action[] = ["read", "update"];
 /** A user's writes, asked apart from the read the table asked first. */
 const USER_WRITES: readonly Action[] = ["create", "update", "delete"];
 const READ_UPDATE: readonly Action[] = ["read", "update"];
@@ -356,7 +386,7 @@ const REACH: Record<Door, Reach> = {
       "single-pub": PUBLISHING,
       roles: CRUD,
       providers: CRUD,
-      deliveries: READ,
+      deliveries: READ_RETRY,
     },
   },
   // Media, users, roles and email deliveries are read by the namespaces a principal cannot call
@@ -372,7 +402,7 @@ const REACH: Record<Door, Reach> = {
       users: READ,
       "single-pub": PUBLISHING,
       roles: READ,
-      deliveries: READ,
+      deliveries: READ_RETRY,
     },
     callersOf: {
       media: NOT_PRINCIPAL,
@@ -408,6 +438,22 @@ const REACH: Record<Door, Reach> = {
     },
   },
   service: { callers: PRESENTED, targets: { collection: ACTIONS } },
+  // A call naming nobody and asking for no trust is a visitor's, at the
+  // Direct API and a plugin service alike, so only the visitor is asked, of
+  // every target the checked door asks a visitor of.
+  "direct-default": {
+    callers: ["visitor"],
+    targets: {
+      collection: ACTIONS,
+      single: READ_UPDATE,
+      media: READ,
+      users: READ,
+      "single-pub": PUBLISHING,
+      roles: READ,
+      deliveries: READ_RETRY,
+    },
+  },
+  "service-default": { callers: ["visitor"], targets: { collection: ACTIONS } },
   entity: {
     callers: [...STAFF, "key-without-rows"],
     targets: { collection: READ, single: READ },
@@ -461,12 +507,26 @@ const REACH: Record<Door, Reach> = {
     callers: NOT_PRINCIPAL,
     targets: { collection: ["update", "delete", ...PUBLISHING] },
   },
+  // A template's real records are read from a collection or from users, and
+  // only by staff: the route refuses anyone not signed in before any
+  // decision, and a plugin's person never reaches the admin. Every staff
+  // caller who holds a target's read also holds `read-email-templates`, which
+  // the route asks first, so the answer is the target's read.
+  sample: {
+    callers: SIGNED_IN,
+    targets: { collection: READ, users: READ },
+  },
 };
 
 /** What each door asks without the access-control service. */
 const REACH_WITHOUT_SERVICE: Partial<Record<Door, Reach>> = {
   rest: { callers: NOT_VISITOR, targets: { collection: READ, single: READ } },
   direct: { callers: PRESENTED, targets: { collection: READ, single: READ } },
+  // A call naming nobody is a visitor's, with or without the service.
+  "direct-default": {
+    callers: ["visitor"],
+    targets: { collection: READ, single: READ },
+  },
   can: { callers: NOT_VISITOR, targets: { collection: READ, single: READ } },
   entity: { callers: NOT_VISITOR, targets: { collection: READ, single: READ } },
   population: {
@@ -506,6 +566,22 @@ const REACH_BY_SETUP: Record<Setup, Partial<Record<Door, Reach>>> = {
     population: REACH.population,
     system: REACH.system,
     bulk: REACH.bulk,
+    "direct-default": REACH["direct-default"],
+    "service-default": REACH["service-default"],
+  },
+  // Every door that reads or writes entries of a collection, and population.
+  closed: {
+    rest: REACH.rest,
+    direct: REACH.direct,
+    website: REACH.website,
+    service: REACH.service,
+    entity: REACH.entity,
+    population: REACH.population,
+    lock: REACH.lock,
+    bulk: REACH.bulk,
+    sample: REACH.sample,
+    "direct-default": REACH["direct-default"],
+    "service-default": REACH["service-default"],
   },
 };
 
@@ -589,11 +665,24 @@ export function rows(): Row[] {
   );
   // A visitor again, with the Public role holding what it can be granted.
   const publicRole = cross("public", TARGETS, rulesOf, ACTIONS, ["visitor"]);
+  // Every caller again, of collections closed to super-admin. Last, so every
+  // row already in the answers file keeps its place.
+  const closed = cross(
+    "closed",
+    ["collection", "related"],
+    rulesOf,
+    ACTIONS,
+    CALLERS
+  );
   // A visitor's create, update and delete are rows like any other: judged by
   // what the Public role holds, then by a rule naming the write.
-  return [...withService, ...withoutService, ...bound, ...publicRole].filter(
-    row => DOORS.some(door => asks(door, row))
-  );
+  return [
+    ...withService,
+    ...withoutService,
+    ...bound,
+    ...publicRole,
+    ...closed,
+  ].filter(row => DOORS.some(door => asks(door, row)));
 }
 
 export function doorsAsking(row: Row): Door[] {
@@ -713,9 +802,9 @@ const SEEDED: Partial<Record<Target, readonly Action[]>> = {
   users: ["create", "read", "update", "delete"],
   roles: ["create", "read", "update", "delete"],
   providers: ["create", "read", "update", "delete"],
-  // The Activity is read only: `read-email-deliveries` is its one permission
-  // here (`manage-email-deliveries` cancels a queued email, and does not
-  // count as a read).
+  // `read-email-deliveries` reads the Activity. Its one write, a retry, has
+  // no permission of its own: `manage-email-deliveries` grants it
+  // (`MANAGED_WRITES`), and does not count as a read.
   deliveries: ["read"],
 };
 
@@ -738,10 +827,19 @@ const MANAGE_COUNTS_AS: readonly Action[] = [
   "delete",
 ];
 
+/**
+ * The writes a resource's `manage-` permission grants without counting as
+ * its read: a queued email's retry, granted by `manage-email-deliveries`
+ * alone. Extend an entry for another write or door.
+ */
+const MANAGED_WRITES: Partial<Record<Target, readonly Action[]>> = {
+  deliveries: ["update"],
+};
+
 const holdsManage = (caller: Caller, action: Action, target: Target) =>
-  MANAGED.includes(target) &&
-  MANAGE_COUNTS_AS.includes(action) &&
-  caller === "key-super-admin";
+  caller === "key-super-admin" &&
+  ((MANAGED.includes(target) && MANAGE_COUNTS_AS.includes(action)) ||
+    (MANAGED_WRITES[target]?.includes(action) ?? false));
 
 /** Whether the role screen grants the caller this action on this target. */
 function holdsPermission(caller: Caller, action: Action, target: Target) {
@@ -954,7 +1052,9 @@ export function oneAnswer(row: Row): Verdict {
     caller === "super-admin-inherited" ||
     caller === "key-super-admin"
   ) {
-    return "allow";
+    // Past every rule, except on a collection closed to super-admin, which
+    // refuses super-admin authority whatever else the caller holds.
+    return row.setup === "closed" ? "refuse" : "allow";
   }
   if (!holdsPermission(caller, action, target)) return "refuse";
   return answerFor(row, rulesLet(rule, action, caller, target));
@@ -981,8 +1081,34 @@ const CELL_DOORS: ReadonlySet<Door> = new Set<Door>(["capabilities", "widget"]);
  * The one answer as `door` gives it (see {@link YES_OR_NO_DOORS} and
  * {@link CELL_DOORS}).
  */
+/**
+ * The doors that hand what they read to code given no filter: an email
+ * template's records are read by its owner's loader, which would read past a
+ * rule's filter, so a read the filter limits is refused there.
+ */
+const WHOLE_READ_DOORS: ReadonlySet<Door> = new Set<Door>(["sample"]);
+
+/** The callers past every rule, whose read no filter limits. */
+const PAST_EVERY_RULE: readonly Caller[] = [
+  "super-admin",
+  "super-admin-inherited",
+  "key-super-admin",
+];
+
+/** Whether the row's read is one a rule's filter limits to some entries. */
+function readIsFiltered(row: Row): boolean {
+  return (
+    !PAST_EVERY_RULE.includes(row.caller) &&
+    rulesLet(row.rule, judgedAs(row.action), row.caller, row.target) ===
+      "matching"
+  );
+}
+
 export function oneAnswerAt(row: Row, door: Door): Verdict {
   const answer = oneAnswer(row);
+  if (WHOLE_READ_DOORS.has(door) && answer === "allow" && readIsFiltered(row)) {
+    return "refuse";
+  }
   if (answer !== "matching") return answer;
   if (CELL_DOORS.has(door)) return "allow";
   if (YES_OR_NO_DOORS.has(door)) {

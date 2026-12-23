@@ -30,6 +30,12 @@ export interface BulkActionBarProps {
   collection?: CollectionForColumns;
   /** Callback for bulk delete action */
   onDelete: () => void;
+  /**
+   * Why Delete can't run on the selection, where a plugin holds one of the
+   * selected rows' Delete: the whole action is held, with the reason beside
+   * the bar's actions, as a declared bulk action's is.
+   */
+  deleteHold?: string | undefined;
   /** Callback for bulk update action (optional) */
   onUpdate?: (data: Record<string, unknown>) => void;
   /**
@@ -64,6 +70,18 @@ export interface BulkActionBarProps {
     note?: string;
     onSelect: () => void;
   }[];
+  /**
+   * The workflow moves over the selection, each present only where the caller may make it, on a
+   * collection a workflow holds. Approve is never one: each approval is given from that
+   * document's review, for the version shown.
+   */
+  workflowMoves?: {
+    submit?: () => void;
+    assign?: () => void;
+    sendBack?: () => void;
+    /** Whether a move is on its way: each move is held back until it is answered. */
+    pending?: boolean;
+  };
 }
 
 // ============================================================================
@@ -94,13 +112,17 @@ export function BulkActionBar({
   selectedCount,
   collection,
   onDelete,
+  deleteHold,
   onPublish,
   onUnpublish,
   isPublishing = false,
   onClear,
   itemLabel = "entry",
   declaredActions = [],
+  workflowMoves,
 }: BulkActionBarProps): JSX.Element {
+  // The workflow's moves, only on a collection a workflow holds.
+  const moves = collection?.workflow ? workflowMoves : undefined;
   // Each action is offered on its own permission, as the server answers it:
   // a user may hold one without the others. Publish / Unpublish are only
   // meaningful for collections with the built-in Draft / Published lifecycle,
@@ -145,6 +167,46 @@ export function BulkActionBar({
           <X className="h-4 w-4" />
           Clear
         </Button>
+
+        {/* The workflow's moves over the selection, never Approve: each approval is given from
+            that document's review, which the note says. */}
+        {moves && (
+          <>
+            {moves.submit && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={moves.pending === true}
+                onClick={moves.submit}
+              >
+                Submit for review
+              </Button>
+            )}
+            {moves.assign && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={moves.pending === true}
+                onClick={moves.assign}
+              >
+                Assign…
+              </Button>
+            )}
+            {moves.sendBack && (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={moves.pending === true}
+                onClick={moves.sendBack}
+              >
+                Send back…
+              </Button>
+            )}
+            <span className="text-xs text-muted-foreground">
+              {"Approve from each document's review."}
+            </span>
+          </>
+        )}
 
         {/* Publish / Unpublish (only for collections with the built-in
             Draft / Published lifecycle, and only the transitions this caller
@@ -205,12 +267,18 @@ export function BulkActionBar({
           </Button>
         ))}
 
+        {/* Why Delete selected is held, said once beside it. */}
+        {offered.delete && deleteHold !== undefined ? (
+          <span className="text-xs text-muted-foreground">{deleteHold}</span>
+        ) : null}
+
         {/* Delete selected, only for a caller who may delete here. */}
         {offered.delete && (
           <Button
             variant="destructive"
             size="sm"
             onClick={onDelete}
+            disabled={deleteHold !== undefined}
             className="gap-1.5"
           >
             <Trash2 className="h-4 w-4" />

@@ -1,5 +1,5 @@
 /**
- * What the detach, duplicate and update-pattern routes take and answer, named
+ * What the detach, duplicate, rename and update-pattern routes take and answer, named
  * where the editor and the server can both read it. Free of runtime imports,
  * for the reason `library-contract` is.
  *
@@ -102,6 +102,34 @@ export interface DuplicateResult {
   readonly definition: ComponentDocument;
   /** The op re-pointing the placement, when there was one. */
   readonly pageOps: readonly BuilderOp[];
+  readonly by: ActionBy;
+}
+
+/**
+ * `POST /components/:id/rename`: change a component's title, on its live copy
+ * and every pending draft alike, without publishing anything.
+ *
+ * @experimental Settles when the composition API ships.
+ */
+export const RENAME_ROUTE_PATH = "/components/:id/rename";
+
+/** The rename route's path for one component. */
+export function renamePath(id: string): string {
+  return RENAME_ROUTE_PATH.replace(":id", encodeURIComponent(id));
+}
+
+/** The longest title a rename sets. */
+export const MAX_COMPONENT_TITLE = 200;
+
+/** @experimental Settles when the composition API ships. */
+export interface RenameRequest {
+  /** The new title, trimmed; not empty. */
+  readonly title: string;
+}
+
+/** @experimental Settles when the composition API ships. */
+export interface RenameResult {
+  readonly component: { readonly id: string; readonly title: string };
   readonly by: ActionBy;
 }
 

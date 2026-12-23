@@ -524,6 +524,57 @@ describe("FieldGroupRegistryService", () => {
       });
     });
 
+    it("throws NOT_FOUND when the component does not exist", async () => {
+      ctx.adapter.selectOne.mockResolvedValue(null);
+
+      await expect(ctx.service.deleteComponent("seo")).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+    });
+
+    // On MySQL a delete stopped part-way keeps its drops; asked again, the settle before it finds
+    // them applied and removes the registry row, so the delete has nothing left to do.
+    it("answers as deleted a component whose delete the settle before it finished", async () => {
+      ctx.adapter.selectOne.mockResolvedValue(null);
+      vi.mocked(withSchemaChangeExcluded).mockImplementationOnce(
+        (_args, work) =>
+          work([
+            {
+              id: "a-stopped-delete",
+              kind: "fieldGroup",
+              slug: "seo",
+              outcome: "all",
+              notes: [],
+              removed: true,
+            },
+          ])
+      );
+
+      await expect(ctx.service.deleteComponent("seo")).resolves.toBeUndefined();
+      expect(ctx.adapter.delete).not.toHaveBeenCalled();
+    });
+
+    it("throws NOT_FOUND when the settle before it finished another component's delete", async () => {
+      ctx.adapter.selectOne.mockResolvedValue(null);
+      vi.mocked(withSchemaChangeExcluded).mockImplementationOnce(
+        (_args, work) =>
+          work([
+            {
+              id: "a-stopped-delete",
+              kind: "fieldGroup",
+              slug: "other",
+              outcome: "all",
+              notes: [],
+              removed: true,
+            },
+          ])
+      );
+
+      await expect(ctx.service.deleteComponent("seo")).rejects.toMatchObject({
+        code: "NOT_FOUND",
+      });
+    });
+
     it("deletes unlocked component and drops its data table, in one transaction under the schema lock", async () => {
       ctx.adapter.selectOne.mockResolvedValue(dbRow({ locked: 0 }));
       // Every registry read for what places it returns no rows.
@@ -531,6 +582,19 @@ describe("FieldGroupRegistryService", () => {
       // On PostgreSQL the teardowns, the drop and the row's removal run in one transaction. The
       // double runs it straight through, each statement reaching the adapter's own doubles, so
       // what ran is asserted below as it would be outside one.
+      const drizzleFindingNoRecord = () => ({
+        ...(ctx.adapter.getDrizzle() as object),
+        select: () => ({
+          from: () => ({
+            where: () => ({
+              limit: () =>
+                Object.assign(Promise.resolve([]), {
+                  for: () => Promise.resolve([]),
+                }),
+            }),
+          }),
+        }),
+      });
       const tx = {
         execute: (sql: string, params?: unknown[]) =>
           ctx.adapter.executeQuery(sql, params),
@@ -538,8 +602,10 @@ describe("FieldGroupRegistryService", () => {
           ctx.adapter.select(table, options),
         delete: (table: string, where: unknown) =>
           ctx.adapter.delete(table, where),
-        drizzleWithRelations: () => ctx.adapter.getDrizzle(),
-        getDrizzle: () => ctx.adapter.getDrizzle(),
+        // The teardown, through the adapter scoped to this transaction, looks the field group's
+        // translation transition record up on it, and finds none: there is nothing to forget.
+        drizzleWithRelations: () => drizzleFindingNoRecord(),
+        getDrizzle: () => drizzleFindingNoRecord(),
       };
       ctx.adapter.transaction = vi.fn(
         async (work: (t: typeof tx) => Promise<unknown>) => work(tx)
@@ -715,6 +781,7 @@ describe("FieldGroupRegistryService", () => {
 
       const result = await ctx.service.syncCodeFirstComponents([
         {
+          source: "code",
           slug: "hero",
           label: "Hero",
           fields: [{ name: "heading", type: "text" }],
@@ -741,7 +808,7 @@ describe("FieldGroupRegistryService", () => {
       ctx.adapter.tableExists.mockResolvedValue(true);
 
       await ctx.service.syncCodeFirstComponents([
-        { slug: "seo", label: "SEO", fields },
+        { source: "code", slug: "seo", label: "SEO", fields },
       ]);
 
       // 🔴 Asserted on the CALL, not on the result lists. The component ends up in `updated` or
@@ -775,7 +842,7 @@ describe("FieldGroupRegistryService", () => {
       vi.mocked(reconcileFieldGroup).mockClear();
 
       await ctx.service.syncCodeFirstComponents([
-        { slug: "seo", label: "SEO", fields },
+        { source: "code", slug: "seo", label: "SEO", fields },
       ]);
 
       expect(reconcileFieldGroup).not.toHaveBeenCalled();
@@ -791,6 +858,7 @@ describe("FieldGroupRegistryService", () => {
 
       const result = await ctx.service.syncCodeFirstComponents([
         {
+          source: "code",
           slug: "seo",
           label: "SEO",
           fields: [{ name: "metaTitle", type: "text" }],
@@ -814,7 +882,7 @@ describe("FieldGroupRegistryService", () => {
       });
 
       const result = await ctx.service.syncCodeFirstComponents([
-        { slug: "seo", label: "SEO", fields },
+        { source: "code", slug: "seo", label: "SEO", fields },
       ]);
 
       expect(result.unchanged).toEqual(["seo"]);
@@ -837,7 +905,7 @@ describe("FieldGroupRegistryService", () => {
       });
 
       const result = await ctx.service.syncCodeFirstComponents([
-        { slug: "seo", label: "SEO", fields },
+        { source: "code", slug: "seo", label: "SEO", fields },
       ]);
 
       expect(result.unchanged).toEqual(["seo"]);
@@ -849,7 +917,7 @@ describe("FieldGroupRegistryService", () => {
       ctx.adapter.selectOne.mockRejectedValue(new Error("db explode"));
 
       const result = await ctx.service.syncCodeFirstComponents([
-        { slug: "seo", label: "SEO", fields: [] },
+        { source: "code", slug: "seo", label: "SEO", fields: [] },
       ]);
 
       expect(result.errors).toHaveLength(1);
@@ -1100,7 +1168,13 @@ describe("FieldGroupRegistryService legacy table mismatch", () => {
     });
 
     const result = await ctx.service.syncCodeFirstComponents([
-      { slug: "seo", label: "SEO", fields, tableName: "seo_meta" },
+      {
+        source: "code",
+        slug: "seo",
+        label: "SEO",
+        fields,
+        tableName: "seo_meta",
+      },
     ]);
 
     expect(result.errors).toHaveLength(1);
@@ -1138,7 +1212,7 @@ describe("FieldGroupRegistryService legacy pointer repair", () => {
     ctx.adapter.update.mockResolvedValue([dbRow()]);
 
     const result = await ctx.service.syncCodeFirstComponents([
-      { slug: "seo", label: "SEO", fields },
+      { source: "code", slug: "seo", label: "SEO", fields },
     ]);
 
     expect(result.updated).toEqual(["seo"]);
@@ -1152,7 +1226,7 @@ describe("FieldGroupRegistryService legacy pointer repair", () => {
     ctx.adapter.tableExists.mockResolvedValue(true);
 
     const result = await ctx.service.syncCodeFirstComponents([
-      { slug: "seo", label: "SEO", fields },
+      { source: "code", slug: "seo", label: "SEO", fields },
     ]);
 
     expect(result.errors).toHaveLength(1);
@@ -1174,7 +1248,7 @@ describe("FieldGroupRegistryService case-differing pointers", () => {
     );
 
     const result = await ctx.service.syncCodeFirstComponents([
-      { slug: "seo", label: "SEO", fields },
+      { source: "code", slug: "seo", label: "SEO", fields },
     ]);
 
     expect(result.errors).toHaveLength(1);

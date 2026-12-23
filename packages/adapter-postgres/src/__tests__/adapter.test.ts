@@ -46,6 +46,8 @@ type MockPoolClass = {
 const mockClient = {
   query: vi.fn(),
   release: vi.fn(),
+  on: vi.fn(),
+  removeListener: vi.fn(),
 };
 
 const mockPool = {
@@ -116,9 +118,34 @@ describe("PostgresAdapter", () => {
           rows: [{ version: "PostgreSQL 16.1 on x86_64-pc-linux-gnu" }],
         });
       }
+      // The server applies the `search_path` the pool's startup options set,
+      // as PostgreSQL does on a direct connection.
+      if (typeof sql === "string" && sql.includes("current_schema()")) {
+        const options = MockPool?.lastConfig?.options;
+        const schema =
+          typeof options === "string"
+            ? /search_path=(\w+)/.exec(options)?.[1]
+            : undefined;
+        return Promise.resolve({ rows: [{ schema: schema ?? "public" }] });
+      }
       return Promise.resolve({ rows: [{ result: 1 }] });
     });
-    mockPool.query.mockResolvedValue({ rows: [] });
+    // pg-pool's own `query`: a checkout, the statement on that client, and the
+    // client handed back, destroyed after a failure. So a statement reaches
+    // `mockClient.query` whether the adapter queries the pool or a client.
+    mockPool.query.mockImplementation(
+      async (sql: string, params?: unknown[]) => {
+        const client = (await mockPool.connect()) as typeof mockClient;
+        try {
+          const result: unknown = await client.query(sql, params);
+          client.release();
+          return result;
+        } catch (error) {
+          client.release(error);
+          throw error;
+        }
+      }
+    );
     mockPool.end.mockResolvedValue(undefined);
 
     // Get mock class and reset
@@ -353,7 +380,7 @@ describe("PostgresAdapter", () => {
     });
 
     it("should execute query and return rows", async () => {
-      mockPool.query.mockResolvedValueOnce({
+      mockClient.query.mockResolvedValueOnce({
         rows: [{ id: 1, name: "test" }],
       });
 
@@ -362,10 +389,10 @@ describe("PostgresAdapter", () => {
     });
 
     it("should pass parameters to query", async () => {
-      mockPool.query.mockResolvedValueOnce({ rows: [] });
+      mockClient.query.mockResolvedValueOnce({ rows: [] });
 
       await adapter.executeQuery("SELECT * FROM users WHERE id = $1", [123]);
-      expect(mockPool.query).toHaveBeenCalledWith(
+      expect(mockClient.query).toHaveBeenCalledWith(
         "SELECT * FROM users WHERE id = $1",
         [123]
       );
@@ -374,7 +401,7 @@ describe("PostgresAdapter", () => {
     it("should classify query errors", async () => {
       const pgError = new Error("syntax error") as PgErrorLike;
       pgError.code = "42601"; // syntax_error
-      mockPool.query.mockRejectedValueOnce(pgError);
+      mockClient.query.mockRejectedValueOnce(pgError);
 
       await expect(adapter.executeQuery("INVALID SQL")).rejects.toMatchObject({
         kind: "unknown", // 42601 is not in our map, falls back to unknown
@@ -394,7 +421,7 @@ describe("PostgresAdapter", () => {
       pgError.code = "23505";
       pgError.constraint = "users_email_key";
       pgError.table = "users";
-      mockPool.query.mockRejectedValueOnce(pgError);
+      mockClient.query.mockRejectedValueOnce(pgError);
 
       await expect(
         adapter.executeQuery("INSERT INTO users VALUES (1)")
@@ -410,7 +437,7 @@ describe("PostgresAdapter", () => {
       const pgError = new Error("foreign key violation") as PgErrorLike;
       pgError.code = "23503";
       pgError.constraint = "posts_user_id_fkey";
-      mockPool.query.mockRejectedValueOnce(pgError);
+      mockClient.query.mockRejectedValueOnce(pgError);
 
       await expect(
         adapter.executeQuery("INSERT INTO posts VALUES (1)")
@@ -424,7 +451,7 @@ describe("PostgresAdapter", () => {
       const pgError = new Error("null value not allowed") as PgErrorLike;
       pgError.code = "23502";
       pgError.column = "email";
-      mockPool.query.mockRejectedValueOnce(pgError);
+      mockClient.query.mockRejectedValueOnce(pgError);
 
       await expect(
         adapter.executeQuery("INSERT INTO users VALUES (1)")
@@ -438,7 +465,7 @@ describe("PostgresAdapter", () => {
     it("should classify deadlock (40P01)", async () => {
       const pgError = new Error("deadlock detected") as PgErrorLike;
       pgError.code = "40P01";
-      mockPool.query.mockRejectedValueOnce(pgError);
+      mockClient.query.mockRejectedValueOnce(pgError);
 
       await expect(
         adapter.executeQuery("UPDATE users SET x = 1")
@@ -451,7 +478,7 @@ describe("PostgresAdapter", () => {
     it("should classify serialization failure (40001)", async () => {
       const pgError = new Error("could not serialize access") as PgErrorLike;
       pgError.code = "40001";
-      mockPool.query.mockRejectedValueOnce(pgError);
+      mockClient.query.mockRejectedValueOnce(pgError);
 
       await expect(
         adapter.executeQuery("UPDATE users SET x = 1")
@@ -464,7 +491,7 @@ describe("PostgresAdapter", () => {
     it("should classify connection errors (08xxx)", async () => {
       const pgError = new Error("connection refused") as PgErrorLike;
       pgError.code = "08006";
-      mockPool.query.mockRejectedValueOnce(pgError);
+      mockClient.query.mockRejectedValueOnce(pgError);
 
       await expect(adapter.executeQuery("SELECT 1")).rejects.toMatchObject({
         kind: "connection",
@@ -475,7 +502,7 @@ describe("PostgresAdapter", () => {
     it("should classify timeout (57014)", async () => {
       const pgError = new Error("query cancelled") as PgErrorLike;
       pgError.code = "57014";
-      mockPool.query.mockRejectedValueOnce(pgError);
+      mockClient.query.mockRejectedValueOnce(pgError);
 
       await expect(
         adapter.executeQuery("SELECT pg_sleep(1000)")
@@ -807,7 +834,7 @@ describe("PostgresAdapter", () => {
 
     it("should use multi-row INSERT for multiple records", async () => {
       adapter.setTableResolver(holdsEveryTable);
-      mockPool.query.mockResolvedValueOnce({
+      mockClient.query.mockResolvedValueOnce({
         rows: [
           { id: 1, name: "a" },
           { id: 2, name: "b" },
@@ -822,7 +849,7 @@ describe("PostgresAdapter", () => {
       );
 
       // Should use multi-row VALUES clause
-      expect(mockPool.query).toHaveBeenCalledWith(
+      expect(mockClient.query).toHaveBeenCalledWith(
         expect.stringMatching(/VALUES \(\$1\), \(\$2\), \(\$3\)/),
         ["a", "b", "c"]
       );
@@ -830,7 +857,7 @@ describe("PostgresAdapter", () => {
 
     it("should include RETURNING clause", async () => {
       adapter.setTableResolver(holdsEveryTable);
-      mockPool.query.mockResolvedValueOnce({
+      mockClient.query.mockResolvedValueOnce({
         rows: [{ id: 1 }, { id: 2 }],
       });
 
@@ -838,7 +865,7 @@ describe("PostgresAdapter", () => {
         returning: ["id"],
       });
 
-      expect(mockPool.query).toHaveBeenCalledWith(
+      expect(mockClient.query).toHaveBeenCalledWith(
         expect.stringContaining('RETURNING "id"'),
         expect.any(Array)
       );
@@ -929,47 +956,279 @@ describe("PostgresAdapter", () => {
     });
   });
 
-  describe("provider defaults applied to Pool", () => {
-    it("applies Neon statement_timeout default when user does not override", async () => {
-      const neonAdapter = new PostgresAdapter({
-        url: "postgres://user:pass@ep-cool-x.us-east-2.aws.neon.tech/db",
-      });
-      await neonAdapter.connect();
+  describe("statement timeout at connect", () => {
+    // A statement timeout travels as a startup parameter, which a stock
+    // transaction-mode pooler refuses, so the adapter sends one only when the
+    // config asks for it.
+    it.each([
+      ["a standard server", "postgres://user:pass@localhost:5432/db"],
+      ["Neon", "postgres://user:pass@ep-cool-x.us-east-2.aws.neon.tech/db"],
+      [
+        "Supabase",
+        "postgres://postgres.ref:pass@aws-0-us-east-1.pooler.supabase.com:6543/postgres",
+      ],
+    ])("sends none of its own to %s", async (_provider, url) => {
+      await new PostgresAdapter({ url }).connect();
 
-      expect(MockPool.lastConfig?.statement_timeout).toBe(30000);
+      expect(MockPool.lastConfig).not.toHaveProperty("statement_timeout");
     });
 
-    it("user statementTimeout overrides provider default", async () => {
-      const neonAdapter = new PostgresAdapter({
+    it("sends the one the config sets", async () => {
+      await new PostgresAdapter({
         url: "postgres://user:pass@ep-cool-x.us-east-2.aws.neon.tech/db",
         statementTimeout: 5000,
-      });
-      await neonAdapter.connect();
+      }).connect();
 
       expect(MockPool.lastConfig?.statement_timeout).toBe(5000);
     });
 
-    it("applies standard provider statement_timeout default (15000) when user does not override", async () => {
-      const stdAdapter = new PostgresAdapter({
-        url: "postgres://user:pass@localhost:5432/db",
-      });
-      await stdAdapter.connect();
-
-      // standard provider's statementTimeoutMs default of 15000 should now apply
-      expect(MockPool.lastConfig?.statement_timeout).toBe(15000);
-    });
-
-    it("statementTimeout: 0 disables the timeout even when the Neon provider default would set 30000", async () => {
-      // PG semantics: statement_timeout = 0 means "no timeout". Verify the
-      // ?? fallback in buildPoolConfig() passes 0 through rather than treating
-      // it as falsy and using the provider default.
-      const adapter = new PostgresAdapter({
+    it("sends none for statementTimeout: 0", async () => {
+      await new PostgresAdapter({
         url: "postgres://user:pass@ep-cool-x.us-east-2.aws.neon.tech/db",
         statementTimeout: 0,
+      }).connect();
+
+      expect(MockPool.lastConfig).not.toHaveProperty("statement_timeout");
+    });
+  });
+
+  describe("provider detection reads the host", () => {
+    // Neon's and Supabase's defaults differ from a standard server's in the
+    // pool size and in SSL, which is how each case tells them apart.
+    const neonLike = { max: 5, ssl: { rejectUnauthorized: true } };
+
+    it("ignores a provider's name in the user, the password or the database name", async () => {
+      await new PostgresAdapter({
+        url: "postgres://neon.reader:supabase.co@db.example.com:5432/neon.archive",
+      }).connect();
+
+      expect(MockPool.lastConfig).toMatchObject({ max: 10 });
+      expect(MockPool.lastConfig).not.toHaveProperty("ssl");
+    });
+
+    it("detects Neon from the host option when no URL is given", async () => {
+      await new PostgresAdapter({
+        host: "ep-cool-x-pooler.us-east-2.aws.neon.tech",
+        database: "neondb",
+        user: "app",
+        password: "secret",
+      }).connect();
+
+      expect(MockPool.lastConfig).toMatchObject(neonLike);
+    });
+
+    it("detects Neon from the URL's host", async () => {
+      await new PostgresAdapter({
+        url: "postgres://app:secret@ep-cool-x.us-east-2.aws.neon.tech/neondb",
+      }).connect();
+
+      expect(MockPool.lastConfig).toMatchObject(neonLike);
+    });
+  });
+
+  describe("pool.maxLifetimeMs", () => {
+    it("closes a connection once it is that old, as pg-pool's maxLifetimeSeconds", async () => {
+      await new PostgresAdapter({
+        url: "postgres://localhost/db",
+        pool: { maxLifetimeMs: 1_800_000 },
+      }).connect();
+
+      expect(MockPool.lastConfig?.maxLifetimeSeconds).toBe(1800);
+    });
+
+    it("keeps a lifetime under a second, which pg-pool times in milliseconds", async () => {
+      await new PostgresAdapter({
+        url: "postgres://localhost/db",
+        pool: { maxLifetimeMs: 1500 },
+      }).connect();
+
+      expect(MockPool.lastConfig?.maxLifetimeSeconds).toBe(1.5);
+    });
+
+    it.each([[undefined], [0]])(
+      "leaves the lifetime unbounded for %s",
+      async maxLifetimeMs => {
+        await new PostgresAdapter({
+          url: "postgres://localhost/db",
+          pool: { maxLifetimeMs },
+        }).connect();
+
+        expect(MockPool.lastConfig).not.toHaveProperty("maxLifetimeSeconds");
+      }
+    );
+  });
+
+  describe("executeQuery() retries only before the statement is sent", () => {
+    const insert = "INSERT INTO notes (body) VALUES ($1)";
+
+    /** How many times `sql` reached a connection. */
+    function sent(sql: string): number {
+      return mockClient.query.mock.calls.filter(([text]) => text === sql)
+        .length;
+    }
+
+    it("sends a statement once when its connection fails while it runs", async () => {
+      await adapter.connect();
+      const reset = Object.assign(new Error("read ECONNRESET"), {
+        code: "ECONNRESET",
       });
+      mockClient.query.mockRejectedValueOnce(reset);
+
+      await expect(adapter.executeQuery(insert, ["a"])).rejects.toMatchObject({
+        code: "ECONNRESET",
+      });
+      // A retry would write the row a second time if the first had committed
+      // before the connection broke.
+      expect(sent(insert)).toBe(1);
+    });
+
+    it("destroys the client a failed statement ran on, as pg-pool's own query does", async () => {
+      await adapter.connect();
+      const reset = Object.assign(new Error("read ECONNRESET"), {
+        code: "ECONNRESET",
+      });
+      mockClient.query.mockRejectedValueOnce(reset);
+
+      await expect(adapter.executeQuery(insert, ["a"])).rejects.toBeDefined();
+
+      expect(mockClient.release).toHaveBeenLastCalledWith(reset);
+    });
+
+    it("retries a checkout that failed before anything was sent, and says so on the logger", async () => {
+      const logger = { warn: vi.fn(), info: vi.fn(), query: vi.fn() };
+      const logged = new PostgresAdapter({ ...testConfig, logger });
+      await logged.connect();
+      mockPool.connect.mockRejectedValueOnce(
+        Object.assign(new Error("connect ECONNREFUSED"), {
+          code: "ECONNREFUSED",
+        })
+      );
+      mockClient.query.mockResolvedValueOnce({ rows: [{ id: 1 }] });
+
+      await expect(logged.executeQuery(insert, ["a"])).resolves.toEqual([
+        { id: 1 },
+      ]);
+      expect(sent(insert)).toBe(1);
+      expect(logger.warn).toHaveBeenCalledWith(
+        expect.stringContaining("ECONNREFUSED")
+      );
+    });
+  });
+
+  describe("a startup parameter a pooler refused", () => {
+    /** PgBouncer's answer to one it neither tracks nor ignores. */
+    function refusal(message: string) {
+      return Object.assign(new Error(message), {
+        code: "08P01",
+        severity: "FATAL",
+      });
+    }
+
+    it("names statement_timeout, why it was sent, and both fixes", async () => {
+      mockPool.connect.mockRejectedValueOnce(
+        refusal("unsupported startup parameter: statement_timeout")
+      );
+      const timed = new PostgresAdapter({
+        ...testConfig,
+        statementTimeout: 15000,
+      });
+
+      const error: unknown = await timed.connect().catch(e => e);
+
+      expect(error).toMatchObject({
+        kind: "connection",
+        code: "08P01",
+        detail: "unsupported startup parameter: statement_timeout",
+      });
+      const message = (error as Error).message;
+      expect(message).toContain('"statement_timeout"');
+      expect(message).toContain("`statementTimeout` is set");
+      expect(message).toContain("ALTER ROLE <role> SET statement_timeout");
+      expect(message).toContain("track_extra_parameters = statement_timeout");
+      expect(timed.isConnected()).toBe(false);
+    });
+
+    it("names search_path inside options, the configured schema, and both fixes", async () => {
+      mockPool.connect.mockRejectedValueOnce(
+        refusal("unsupported startup parameter in options: search_path")
+      );
+      const pathed = new PostgresAdapter({ ...testConfig, schema: "cms" });
+
+      const message = String(
+        ((await pathed.connect().catch(e => e)) as Error).message
+      );
+
+      expect(message).toContain('"search_path"');
+      expect(message).toContain("`schema` is set");
+      expect(message).toContain("ALTER ROLE <role> SET search_path = cms");
+      expect(message).toContain("ignore_startup_parameters = options");
+    });
+
+    it("says a parameter the adapter does not send came from elsewhere", async () => {
+      mockPool.connect.mockRejectedValueOnce(
+        refusal("unsupported startup parameter in options: lock_timeout")
+      );
+
+      const message = String(
+        ((await adapter.connect().catch(e => e)) as Error).message
+      );
+
+      expect(message).toContain('"lock_timeout"');
+      expect(message).toContain("The adapter does not send it");
+      expect(message).toContain("track_extra_parameters = lock_timeout");
+    });
+  });
+
+  describe("connect checks the configured schema took effect", () => {
+    /** The server answers `current_schema()` with `schema`, whatever was asked for. */
+    function serverSchemaIs(schema: string | null) {
+      const answer = mockClient.query.getMockImplementation();
+      mockClient.query.mockImplementation((sql: string, params?: unknown[]) =>
+        typeof sql === "string" && sql.includes("current_schema()")
+          ? Promise.resolve({ rows: [{ schema }] })
+          : answer?.(sql, params)
+      );
+    }
+
+    it("fails, naming both schemas and the role-level fix, when search_path was dropped", async () => {
+      serverSchemaIs("public");
+      const pathed = new PostgresAdapter({ ...testConfig, schema: "cms" });
+
+      const error: unknown = await pathed.connect().catch(e => e);
+
+      expect(error).toMatchObject({ kind: "connection" });
+      const message = (error as Error).message;
+      expect(message).toContain('current schema is "public"');
+      expect(message).toContain('configured schema "cms"');
+      expect(message).toContain("ALTER ROLE <role> SET search_path = cms");
+      expect(pathed.isConnected()).toBe(false);
+      expect(mockPool.end).toHaveBeenCalled();
+    });
+
+    it("fails when no schema on the path is usable", async () => {
+      serverSchemaIs(null);
+      const pathed = new PostgresAdapter({ ...testConfig, schema: "cms" });
+
+      await expect(pathed.connect()).rejects.toThrow(
+        /current schema is none, not the configured schema "cms"/
+      );
+    });
+
+    it("connects when the server uses the configured schema", async () => {
+      const pathed = new PostgresAdapter({ ...testConfig, schema: "cms" });
+
+      await expect(pathed.connect()).resolves.toBeUndefined();
+      expect(mockClient.query).toHaveBeenCalledWith(
+        "SELECT current_schema() AS schema"
+      );
+    });
+
+    it("asks nothing when no schema is configured", async () => {
       await adapter.connect();
 
-      expect(MockPool.lastConfig?.statement_timeout).toBe(0);
+      expect(mockClient.query).not.toHaveBeenCalledWith(
+        "SELECT current_schema() AS schema"
+      );
     });
   });
 
@@ -985,7 +1244,7 @@ describe("PostgresAdapter", () => {
       });
 
       await adapter.connect();
-      mockPool.query.mockResolvedValueOnce({ rows: [] });
+      mockClient.query.mockResolvedValueOnce({ rows: [] });
 
       await adapter.executeQuery("SELECT 1");
 

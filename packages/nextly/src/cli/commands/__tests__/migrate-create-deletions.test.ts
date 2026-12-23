@@ -32,7 +32,7 @@ const state = vi.hoisted(() => ({
   asked: [] as string[],
 }));
 
-vi.mock("../../program", () => ({
+vi.mock("../../context", () => ({
   createContext: () => ({}),
 }));
 

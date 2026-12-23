@@ -5,7 +5,6 @@ import { Input } from "@nextlyhq/ui";
 import type { JSX } from "react";
 import type { UseFormReturn } from "react-hook-form";
 import { useForm, useFormContext } from "react-hook-form";
-import { z } from "zod";
 
 import { PasswordStrengthIndicator } from "@admin/components/shared";
 import { AuthPasswordInput } from "@admin/components/shared/auth/AuthPasswordInput";
@@ -16,6 +15,7 @@ import {
   FormLabel,
   FormMessage,
 } from "@admin/components/ui/form";
+import { emailCheck, z } from "@admin/lib/forms/form-zod";
 import { passwordSchema } from "@admin/lib/password-schema";
 
 /**
@@ -27,34 +27,42 @@ import { passwordSchema } from "@admin/lib/password-schema";
  * server does not share would reject input the API accepts. A name past the
  * cap is refused by the server with a reason the screen now shows.
  */
-export const signupFormSchema: z.ZodObject<{
-  fullName: z.ZodString;
-  email: z.ZodString;
-  password: z.ZodString;
-  confirmPassword: z.ZodString;
+export const signupFormSchema: z.ZodMiniObject<{
+  fullName: z.ZodMiniString<string>;
+  email: z.ZodMiniString<string>;
+  password: z.ZodMiniString<string>;
+  confirmPassword: z.ZodMiniString<string>;
 }> = z
   .object({
-    // Trim FIRST: zod runs a chain in the order it is written, so a length
+    // Trim FIRST: zod runs checks in the order they are listed, so a length
     // check placed before the trim measures the untrimmed string — two spaces
     // would clear both minimums and then trim away to an empty name, and a
     // padded single character would clear the two-character rule on padding.
     fullName: z
       .string()
-      .trim()
-      .min(1, "Full name is required")
-      .min(2, "Full name must be at least 2 characters"),
+      .check(
+        z.trim(),
+        z.minLength(1, "Full name is required"),
+        z.minLength(2, "Full name must be at least 2 characters")
+      ),
     email: z
       .string()
-      .min(1, "Email is required")
-      .email("Please enter a valid email address")
-      .trim(),
+      .check(
+        z.minLength(1, "Email is required"),
+        emailCheck("Please enter a valid email address"),
+        z.trim()
+      ),
     password: passwordSchema,
-    confirmPassword: z.string().min(1, "Please confirm your password"),
+    confirmPassword: z
+      .string()
+      .check(z.minLength(1, "Please confirm your password")),
   })
-  .refine(data => data.password === data.confirmPassword, {
-    message: "Passwords don't match",
-    path: ["confirmPassword"],
-  });
+  .check(
+    z.refine(data => data.password === data.confirmPassword, {
+      message: "Passwords don't match",
+      path: ["confirmPassword"],
+    })
+  );
 
 export type SignupFormValues = z.infer<typeof signupFormSchema>;
 

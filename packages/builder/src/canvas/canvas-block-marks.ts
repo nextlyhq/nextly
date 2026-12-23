@@ -11,6 +11,8 @@
 import {
   entryContentFieldOf,
   entryContentPlacements,
+  hiddenByDefault,
+  isComponentDocument,
   isPlainRecord,
   placementGatesOf,
   revealConditioned,
@@ -30,14 +32,12 @@ import {
   gatedAsDrawn,
   gatedAsStored,
 } from "../conditions/condition-gate";
-import { isLocked } from "../locking";
-import {
-  entryContentLabel,
-  type PreviewedCollection,
-} from "../previewed-entry";
+import { isLocked } from "../store/locking";
 
 import { isOutermostForAddress, nodeAddressOf } from "./canvas-addressing";
+import type { ConditionMarkKind } from "./canvas-condition-words";
 import { CANVAS_REGION_CLASS, REGION_EDITED_ATTRIBUTE } from "./canvas-regions";
+import { entryContentLabel, type PreviewedCollection } from "./previewed-entry";
 
 /**
  * A region of the layout drawn around the page and not edited: a document
@@ -108,11 +108,11 @@ export const CONDITIONED_ATTRIBUTE = "data-nx-conditioned";
 export const CONDITIONED_OWN_ATTRIBUTE = "data-nx-conditioned-own";
 
 /**
- * How a conditioned block is marked on the canvas: conditional, or conditions
- * the page can't check, or, while conditions are applied, shown for the
- * previewed entry.
+ * How a marked block is drawn on the canvas: conditional, or conditions the
+ * page can't check, or, while conditions are applied, shown for the
+ * previewed entry, or, in a component's own view, hidden by default.
  */
-type ConditionMark = "conditional" | "unchecked" | "shown";
+type ConditionMark = ConditionMarkKind;
 
 /**
  * Every conditioned block's mark, and for a composed block gated only by a
@@ -189,6 +189,7 @@ export function conditionMarksOf(
       bound
     );
   }
+  markHiddenByDefault(document, marks);
   // While conditions are applied, a judged block a visitor would see says so,
   // and one they would not is drawn as its marker, which says so itself.
   if (applied !== undefined) {
@@ -196,6 +197,21 @@ export function conditionMarksOf(
     for (const block of applied.hidden) marks.delete(block.id);
   }
   return { marks, nested };
+}
+
+/**
+ * A component's blocks hidden by default, which its own view draws so they
+ * can be edited: marked, since a page shows them only where it or its
+ * variant says so. A block whose conditions already mark it keeps that mark.
+ */
+function markHiddenByDefault(
+  document: BlockDocument,
+  marks: Map<string, ConditionMark>
+): void {
+  if (!isComponentDocument(document)) return;
+  for (const id of hiddenByDefault(document.exposed)) {
+    if (!marks.has(id)) marks.set(id, "hidden");
+  }
 }
 
 /**

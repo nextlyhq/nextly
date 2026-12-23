@@ -255,12 +255,12 @@ export function TableActionMenuPlugin({
       {/* Row actions */}
       <ActionButton
         label="+ Row above"
-        title="Insert row above"
+        title="Add row above"
         onClick={insertRowAbove}
       />
       <ActionButton
         label="+ Row below"
-        title="Insert row below"
+        title="Add row below"
         onClick={insertRowBelow}
       />
 
@@ -269,12 +269,12 @@ export function TableActionMenuPlugin({
       {/* Column actions */}
       <ActionButton
         label="+ Col left"
-        title="Insert column to the left"
+        title="Add column to the left"
         onClick={insertColumnLeft}
       />
       <ActionButton
         label="+ Col right"
-        title="Insert column to the right"
+        title="Add column to the right"
         onClick={insertColumnRight}
       />
 

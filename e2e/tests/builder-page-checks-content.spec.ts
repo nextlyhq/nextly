@@ -83,7 +83,7 @@ test("lists the empty blocks and the page's data, and opens each fix", async ({
   const content = list.getByRole("region", { name: "Content and data" });
   // The page's data, always, though nothing on it reads any yet: counted
   // once the page is drawn off screen, which a cold server takes a while to.
-  await expect(content).toContainText(/Page data: \d+ of 500/, {
+  await expect(content).toContainText(/Content this page loads: \d+ of 500/, {
     timeout: 30_000,
   });
   await expect(content).toContainText("Image has no picture");
@@ -97,7 +97,7 @@ test("lists the empty blocks and the page's data, and opens each fix", async ({
   await expect(link).toBeFocused();
   await link.click();
   const search = page.getByRole("combobox", {
-    name: "Search pages or paste a URL for link",
+    name: "Search pages or paste a link for link",
   });
   await search.fill("/signup");
   await search.press("Enter");
@@ -164,7 +164,20 @@ test("lists a component the page uses that isn't published, until it is", async 
   });
   expect(published.ok(), await published.text()).toBe(true);
   await page.keyboard.press("Escape");
+  // A save with nothing to save sends nothing, so the page is changed first:
+  // its title, which the checks do not read.
+  const titleField = page
+    .getByRole("complementary", { name: "Right panel" })
+    .getByRole("textbox", { name: "Title" });
+  await titleField.fill("Uses a component, published");
+  await titleField.press("Tab");
+  const saved = page.waitForResponse(
+    response =>
+      new URL(response.url()).pathname.endsWith(`/entries/${id}`) &&
+      ["PATCH", "PUT"].includes(response.request().method())
+  );
   await page.keyboard.press("Control+s");
+  expect((await saved).ok()).toBe(true);
   await page
     .locator('[data-topbar="end"]')
     .getByRole("button", { name: /^(\d+ checks?|Checks)\b/ })
@@ -179,7 +192,7 @@ test("lists a component the page uses that isn't published, until it is", async 
 /** At least this many posts, so the outer list draws this many entries. */
 const ENTRIES = 10;
 
-test("names each block that shows empty over the page data limit", async ({
+test("names each block that shows empty over the limit of content the page loads", async ({
   page,
 }) => {
   await gotoAdmin(page, "/");
@@ -219,10 +232,14 @@ test("names each block that shows empty over the page data limit", async ({
   ]);
   const list = await openChecks(page, id);
   const content = list.getByRole("region", { name: "Content and data" });
-  await expect(content).toContainText("Page data: 500 of 500", {
+  await expect(content).toContainText("Content this page loads: 500 of 500", {
     timeout: 60_000,
   });
   await expect(
-    content.getByRole("button", { name: /^Over the page data limit/ }).first()
+    content
+      .getByRole("button", {
+        name: /^Over the limit of content this page loads/,
+      })
+      .first()
   ).toBeVisible();
 });

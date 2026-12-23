@@ -47,6 +47,16 @@ export interface OutlineActionState {
   announcement: string;
 }
 
+/**
+ * Whether a field can be added beside this row, below it ("/", the menu's Add
+ * below) or above it (Add above): the entity's own, changeable row, not one
+ * marked for delete. A read-only row, or one in a read-only container, offers
+ * no place. The row's description names "/" only where this holds.
+ */
+export function offersAddBeside(node: OutlineNode): boolean {
+  return node.own && node.readOnly === null && !isPendingDelete(node);
+}
+
 /** What a field is called in an announcement. */
 function spokenName(node: OutlineNode): string {
   return node.field.label || node.field.name || "the field";
@@ -189,10 +199,18 @@ export function useOutlineActions(
         if (!node || !isPendingDelete(node))
           call().addAt({ parentFieldId: id });
       },
+      addBefore: id => {
+        const node = nodeOf(id);
+        if (node && offersAddBeside(node)) {
+          call().addAt({
+            ...(node.parentId ? { parentFieldId: node.parentId } : {}),
+            beforeFieldId: node.id,
+          });
+        }
+      },
       addAfter: id => {
         const node = nodeOf(id);
-        // A read-only row, or one in a read-only container, offers no place.
-        if (node?.own && node.readOnly === null && !isPendingDelete(node)) {
+        if (node && offersAddBeside(node)) {
           call().addAt(positionAfter(node));
         }
       },
@@ -250,6 +268,8 @@ export function useOutlineActions(
       duplicate: id => call().duplicate(id),
       rename: id => call().rename?.(id),
       canRename: id => call().canRename?.(id) === true,
+      changeType: id => call().changeType?.(id),
+      canChangeType: id => call().canChangeType?.(id) === true,
       remove: id => {
         const node = nodeOf(id);
         call().remove(id);

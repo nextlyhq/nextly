@@ -113,16 +113,18 @@ async function removeHeadline(
   await expect(await block(page, "rh-heading")).toBeVisible({
     timeout: 30_000,
   });
-  const list = page.getByRole("region", { name: "Fields" });
-  await list.getByRole("button", { name: "Remove the field Headline" }).click();
+  const list = page.getByRole("region", { name: "Properties" });
+  await list
+    .getByRole("button", { name: "Remove the property Headline" })
+    .click();
   const dialog = page.getByRole("dialog", {
-    name: "Remove the field “Headline”?",
+    name: "Remove the property “Headline”?",
   });
   await expect(dialog).toContainText(
     /placed directly in (at least )?1 document/
   );
   const words = (await dialog.textContent()) ?? "";
-  await dialog.getByRole("button", { name: "Remove field" }).click();
+  await dialog.getByRole("button", { name: "Remove property" }).click();
   await expect(dialog).toHaveCount(0);
   return words;
 }

@@ -93,6 +93,31 @@ describe("RichText", () => {
     expect(container.textContent).toContain("nowhere");
   });
 
+  it("renders an address the editor linked as a link, and one the author unlinked as its words", () => {
+    const { container } = render(
+      <RichText
+        value={doc([
+          {
+            type: "autolink",
+            url: "https://example.com/a",
+            children: [{ type: "text", text: "example.com/a" }],
+          },
+          {
+            type: "autolink",
+            url: "https://example.com/b",
+            isUnlinked: true,
+            children: [{ type: "text", text: "example.com/b" }],
+          },
+        ])}
+      />
+    );
+    expect(
+      container.querySelector('a[href="https://example.com/a"]')?.textContent
+    ).toBe("example.com/a");
+    expect(container.querySelectorAll("a")).toHaveLength(1);
+    expect(container.textContent).toContain("example.com/b");
+  });
+
   it("falls back to h2 for a heading whose tag is not one", () => {
     const { container } = render(
       <RichText
@@ -106,6 +131,66 @@ describe("RichText", () => {
       />
     );
     expect(container.querySelector("h2")?.textContent).toBe("t");
+  });
+
+  it("draws no marker on an item that only holds a nested list, so its own items' markers are the only ones", () => {
+    // Drawn as the server sends it: jsdom's style object drops
+    // `list-style-type`, so a client render would read back as unset.
+    const container = document.createElement("div");
+    container.innerHTML = renderToStaticMarkup(
+      <RichText
+        value={doc([
+          {
+            type: "list",
+            listType: "bullet",
+            children: [
+              { type: "listitem", children: [{ type: "text", text: "Top" }] },
+              {
+                type: "listitem",
+                children: [
+                  {
+                    type: "list",
+                    listType: "bullet",
+                    children: [
+                      {
+                        type: "listitem",
+                        children: [{ type: "text", text: "Inner" }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ])}
+      />
+    );
+    const [top, holder, inner] = [...container.querySelectorAll("li")];
+    expect(holder?.querySelector(":scope > ul")).not.toBeNull();
+    expect(holder?.getAttribute("style")).toBe("list-style-type:none");
+    // Items with words of their own keep their markers.
+    expect(top?.hasAttribute("style")).toBe(false);
+    expect(inner?.hasAttribute("style")).toBe(false);
+  });
+
+  it("draws a list item holding a null beside its words, keeping the words", () => {
+    const markup = renderToStaticMarkup(
+      <RichText
+        value={doc([
+          {
+            type: "list",
+            listType: "bullet",
+            children: [
+              {
+                type: "listitem",
+                children: [null, { type: "text", text: "kept" }],
+              },
+            ],
+          } as never,
+        ])}
+      />
+    );
+    expect(markup).toBe("<ul><li>kept</li></ul>");
   });
 
   it("renders ordered and unordered lists by listType", () => {
@@ -291,6 +376,50 @@ describe("RichText structural nodes", () => {
       <RichText value={doc([{ type: "horizontalrule" }])} />
     );
     expect(container.querySelector("hr")).not.toBeNull();
+  });
+
+  it("puts a table in a scroll region a keyboard can reach and a screen reader names", () => {
+    // A table wider than a narrow screen scrolls sideways inside its region.
+    // A keyboard user can scroll only what can take focus (Safari moves no
+    // focus into a scroll box of its own accord), so the region is focusable,
+    // and a focusable region is a landmark a screen reader names.
+    const table = {
+      type: "table",
+      children: [
+        {
+          type: "tablerow",
+          children: [
+            {
+              type: "tablecell",
+              headerState: 1,
+              children: [{ type: "text", text: "Head" }],
+            },
+          ],
+        },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <RichText value={doc([table, table] as never)} />
+    );
+    const container = document.createElement("div");
+    container.innerHTML = html;
+    const regions = container.querySelectorAll('[role="region"]');
+    expect(regions).toHaveLength(2);
+    for (const region of regions) {
+      expect(region.getAttribute("tabindex")).toBe("0");
+      expect(region.getAttribute("aria-label")).toBe("Table");
+      expect(
+        region.querySelector(":scope > table > tbody > tr")
+      ).not.toBeNull();
+    }
+    // It scrolls, and shows where focus is, by one rule for every table on
+    // the page: written once however many tables the document holds.
+    const rules = [...container.querySelectorAll("style")].map(
+      style => style.textContent ?? ""
+    );
+    const tableRules = rules.filter(rule => rule.includes("overflow-x:auto"));
+    expect(tableRules).toHaveLength(1);
+    expect(tableRules[0]).toContain(":focus-visible");
   });
 
   it("renders a table with the tbody a browser would insert anyway", () => {
@@ -533,6 +662,35 @@ describe("RichText preserved node attributes", () => {
     // A type the engine refuses renders as text, not as an empty-class span.
     expect(container.querySelectorAll("span").length).toBe(1);
     expect(container.querySelector("pre > code")?.textContent).toBe("const x");
+  });
+
+  it("draws a code block's line breaks and tabs, as the editor stores them", () => {
+    // A code block holds a `linebreak` per line and a `tab` per tab: the
+    // editor's highlighter writes that shape, and Lexical's Markdown import
+    // does too from 0.54, where it used to keep one text with `\n` in it.
+    // `tab` has no view of its own; it carries its character in `text`, so it
+    // is drawn as that text. A renderer that dropped a leaf it has no view
+    // for would lose the indentation here.
+    const { container } = render(
+      <RichText
+        value={doc([
+          {
+            type: "code",
+            children: [
+              { type: "code-highlight", text: "if (x) {" },
+              { type: "linebreak" },
+              { type: "tab", text: "\t" },
+              { type: "code-highlight", text: "y();" },
+              { type: "linebreak" },
+              { type: "code-highlight", text: "}" },
+            ],
+          },
+        ])}
+      />
+    );
+    const code = container.querySelector("pre > code");
+    expect(code?.querySelectorAll("br")).toHaveLength(2);
+    expect(code?.textContent).toBe("if (x) {\ty();}");
   });
 });
 
@@ -2554,5 +2712,28 @@ describe("the scans themselves, at a depth no stack would survive recursively", 
     // Past the bound the passage is kept where it is, not split.
     expect(keeps).toHaveLength(1);
     expect(moves).toEqual([]);
+  });
+});
+
+describe("RichText and a stored style a browser would end early", () => {
+  // Server rendering writes the style attribute as text, so a quoted value
+  // holding a raw line break would reach the browser's CSS parser whole.
+  it("renders the words without that declaration, and keeps the others", () => {
+    const value = doc([
+      {
+        type: "paragraph",
+        children: [
+          {
+            type: "text",
+            text: "Hi",
+            style:
+              'color: #ff0000; font-family: "A\n; position: fixed; inset: 0; x: "',
+          },
+        ],
+      },
+    ]);
+    const markup = renderToStaticMarkup(<RichText value={value} />);
+    expect(markup).toContain("color:#ff0000");
+    expect(markup).not.toContain("position");
   });
 });
