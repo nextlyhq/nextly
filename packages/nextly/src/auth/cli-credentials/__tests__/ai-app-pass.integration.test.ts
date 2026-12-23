@@ -220,8 +220,9 @@ describeEachDialect("AI-app passes", dialect => {
       }),
       verifyCsrf: async () => ({ valid: true }),
       audiences: () => audiences,
+      siteOrigin: () => "https://site.example",
     });
-    passes.registerAudience(AUDIENCE);
+    expect(passes.registerAudience("/admin/api/mcp")).toBe(AUDIENCE);
     otherPasses = createAiAppPasses({
       plugin: "@other/ai-door",
       credentials: () => service,
@@ -231,8 +232,11 @@ describeEachDialect("AI-app passes", dialect => {
       }),
       verifyCsrf: async () => ({ valid: true }),
       audiences: () => audiences,
+      siteOrigin: () => "https://site.example",
     });
-    otherPasses.registerAudience(OTHER_AUDIENCE);
+    expect(otherPasses.registerAudience("/admin/api/other-door")).toBe(
+      OTHER_AUDIENCE
+    );
   });
   afterAll(async () => {
     await current?.destroy();
