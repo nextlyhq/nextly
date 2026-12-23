@@ -426,6 +426,12 @@ import {
   releaseSharedBase,
   sharedValuesConflict,
   snapshotRecord,
+  discardedSharedChanges,
+  type DiscardedSharedChanges,
+  type KeptSharedReason,
+  resetSharedValuesInto,
+  sharedEditsAgainstLive,
+  structuredShapes,
   takeLiveSharedValuesInto,
   takenLiveValues,
   type TakenLiveValues,
@@ -1845,6 +1851,272 @@ export class SingleMutationService extends BaseService {
             })
           ),
           "Failed to take the live values"
+        ),
+        data: undefined,
+      };
+    }
+  }
+
+  /**
+   * The body of {@link discardSharedChanges}, in its transaction: null when nothing shared waits
+   * in the language's pending work.
+   */
+  private async discardSharedInTx(
+    tx: TransactionContext,
+    singleMeta: DynamicSingleRecord,
+    companion: CompanionSchema,
+    params: Parameters<SingleMutationService["discardSharedChanges"]>[0],
+    grants: () => Promise<CallerGrants>,
+    version: { judging: SinglePendingChangeJudging; stale: PendingChangeStale }
+  ): Promise<{
+    discarded: string[];
+    kept: { field: string; reason: KeptSharedReason }[];
+    live: Record<string, unknown>;
+  } | null> {
+    // The lock every save and publish of this Single takes, then its pending work and its live
+    // document read on the same transaction.
+    const entryId = await this.lockedSingleRowId(
+      tx,
+      singleMeta.tableName,
+      params.slug,
+      params.entryId,
+      "discard-shared-changes-single-replaced"
+    );
+    if (entryId === undefined) return null;
+    const ref = { scopeKind: "single" as const, scopeSlug: params.slug, entryId };
+    const locale = workingDraftLocale({
+      documentLocalized: true,
+      requestLocale: params.locale ?? null,
+      defaultLocale: this.localization?.defaultLocale ?? null,
+    });
+    // Kept by part, the shared edits wait in the shared part's draft; kept whole, in the
+    // language's own pending change.
+    const byPart = draftsKeptByPart();
+    const slot = byPart ? SHARED_DRAFT_SLOT : locale;
+    const stored = await new VersionsRepository(tx).findWorkingDraft(ref, slot);
+    if (!stored) return null;
+    // Judged under the lock, before the pending work is written.
+    const before = await this.refuseIfPendingChangeMoved(
+      tx,
+      version.judging,
+      entryId,
+      version.stale
+    );
+    const { live, shared, views, byHand } = await this.liveSharedDocument(
+      tx,
+      singleMeta,
+      entryId,
+      companion,
+      locale
+    );
+    const pending = snapshotRecord(stored.snapshot);
+    // Each container's shape read with the components it places, as a save splits it.
+    const refs = await withComponentShapes(
+      companion.localizedFields ?? [],
+      tx.getDrizzle()
+    );
+    const did = await resetSharedValuesInto(tx, this.versionCapture, {
+      ref,
+      locale: slot,
+      changed: sharedEditsAgainstLive({
+        shared: comparedSharedFields(shared, singleMeta.fields),
+        refs,
+        pending,
+        live,
+        views,
+      }),
+      live,
+      pending,
+      createdBy: params.user?.id ?? null,
+      maxPerDoc: singleMeta.versions?.maxPerDoc,
+      // Only what this caller may write, whole: a field rule that refuses them a value refuses
+      // them putting its live one back too.
+      mayReset: (names, change) =>
+        wholeWritableFields(names, live, change, data =>
+          applyFieldWriteAccess({
+            kind: "single",
+            slug: params.slug,
+            data,
+            operation: "update",
+            user: params.user,
+            authenticatedScope: params.authenticatedScope,
+            overrideAccess: params.overrideAccess,
+            id: entryId,
+            grants,
+          })
+        ),
+      structured: structuredShapes(refs),
+      byHand,
+      keepText: !byPart,
+      // The shared part's draft holds the shared edits alone: with every one put back, nothing
+      // is left in it, and it goes as a discard of it does, its shared base released with it.
+      ...(byPart
+        ? {
+            removeWhenEmpty: async () => {
+              await removePendingChangeJudged(
+                tx,
+                { ref, locale: SHARED_DRAFT_SLOT },
+                { kind: "unjudged" },
+                () => Promise.resolve(undefined),
+                undefined
+              );
+              await closeReviewOnDiscard(
+                tx,
+                { adapter: this.adapter },
+                {
+                  document: ref,
+                  part: SHARED_DRAFT_SLOT,
+                  actor: actorForWrite(params.actor ?? null, params.user),
+                  personName: params.user?.name ?? null,
+                }
+              );
+            },
+          }
+        : {}),
+    });
+    if (did.discarded.length === 0) return { ...did, live };
+    // What a reader of the pending work sees moved, so its version moves.
+    await bumpDocumentRevision(
+      tx,
+      singleMeta.tableName,
+      { id: entryId },
+      actorForWrite(params.actor ?? null, params.user)
+    );
+    // Written over a change since the read, by choice: recorded with it.
+    await this.recordOverwriteIfAsked(
+      tx,
+      version.judging.check,
+      {
+        slug: params.slug,
+        id: entryId,
+        options: { user: params.user, actor: params.actor },
+      },
+      { ...before, locale: version.judging.locale }
+    );
+    if (did.removed) {
+      await recordWriteEvent(
+        tx,
+        { adapter: this.adapter },
+        {
+          subject: { kind: "single", slug: params.slug, id: entryId },
+          kind: "draftDiscarded",
+          actor: actorForWrite(params.actor ?? null, params.user),
+          personName: params.user?.name ?? null,
+          parts: { shared: true },
+        }
+      );
+    } else {
+      // A save of the pending work, in its history like any other: an approval given to what it
+      // changed is withdrawn as for any edit.
+      await this.recordSingleSave(
+        tx,
+        params.slug,
+        entryId,
+        { user: params.user, actor: params.actor },
+        { locale: slot, toState: "draft", versionNo: did.versionNo }
+      );
+    }
+    return { discarded: did.discarded, kept: did.kept, live };
+  }
+
+  /**
+   * Discard the shared changes waiting in a language's pending work, so the language can be
+   * published alone: each shared field the pending change edits against live, and the caller may
+   * write, takes its live value back. Kept by part the shared edits wait in the shared part's
+   * draft, which every language shares: it is rewritten without them, and removed once nothing is
+   * left in it. Kept whole they wait in the language's own pending change, whose own values stay.
+   * Live, the other languages and the workflow stage are untouched.
+   *
+   * Applies the Single's update rules and its field rules, as a save of the pending change does: it
+   * only removes pending work, so updating the language is enough, with no publish.
+   *
+   * @experimental
+   */
+  async discardSharedChanges(
+    params: Parameters<SingleMutationService["takeLiveSharedValues"]>[0]
+  ): Promise<SingleResult<DiscardedSharedChanges>> {
+    // Refused first when the Single is removed from code, before any hook or read of its
+    // document, so a refused write changes nothing.
+    await refuseWriteIfRemovedFromCode("single", params.slug);
+    // Set by a refusal inside the transaction, answered once it rolls back.
+    const stale: PendingChangeStale = { holder: {} };
+    try {
+      const accessDenied = await checkSingleAccess({
+        slug: params.slug,
+        operation: "update",
+        user: params.user,
+        overrideAccess: params.overrideAccess,
+        routeAuthorized: params.routeAuthorized,
+        rbacAccessControlService: this.rbacAccessControlService,
+        visitor: this.fieldRuleVisitor,
+        authenticatedScope: params.authenticatedScope,
+        logger: this.logger,
+      });
+      if (accessDenied) {
+        return { ...accessDenied, data: undefined };
+      }
+      const singleMeta = await resolveSingleForRequest(
+        this.adapter,
+        this.singleRegistryService,
+        params.slug,
+        this.logger,
+        // A write: refused in production where the Single was never registered.
+        { intent: "write" }
+      );
+      const companion = singleMeta ? this.translationsOf(singleMeta) : null;
+      // Resolved before the transaction: they take a pooled connection.
+      const grants = await resolvedCallerGrants(
+        params.user,
+        params.authenticatedScope,
+        this.fieldRuleVisitor
+      );
+      stale.judging = singleMeta
+        ? await this.pendingChangeJudging(params, singleMeta)
+        : undefined;
+      const judging = stale.judging;
+      const did =
+        singleMeta && companion && judging
+          ? await this.adapter.transaction(tx =>
+              this.discardSharedInTx(tx, singleMeta, companion, params, grants, {
+                judging,
+                stale,
+              })
+            )
+          : null;
+      const data = await discardedSharedChanges(
+        {
+          kind: "single",
+          slug: params.slug,
+          user: params.user,
+          overrideAccess: params.overrideAccess && !params.routeAuthorized,
+          authenticatedScope: params.authenticatedScope,
+          grants,
+        },
+        did ?? { discarded: [], kept: [], live: {} }
+      );
+      return { success: true, statusCode: 200, data };
+    } catch (error) {
+      // Out of date: answered after the rollback, from the Single as it is now.
+      const refused = await this.staleRefusalAfterRollback(params, stale);
+      if (refused) {
+        return {
+          ...buildSingleErrorResult(
+            refused,
+            "Failed to discard the shared changes"
+          ),
+          data: undefined,
+        };
+      }
+      return {
+        // A write the database is not migrated for answers as such.
+        ...buildSingleErrorResult(
+          await asNotMigrated(
+            error,
+            singleNotMigrated(this.singleRegistryService, params.slug, {
+              trusted: fieldTrustOf(params),
+            })
+          ),
+          "Failed to discard the shared changes"
         ),
         data: undefined,
       };

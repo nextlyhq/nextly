@@ -33,7 +33,14 @@ import {
   type CallerGrants,
 } from "../../shared/lib/field-level-registry";
 
+import {
+  assembleSharedStructure,
+  splitSharedStructure,
+  type SharedStructureShape,
+} from "../i18n/shared-structure";
+
 import { SHARED_PART_ALONE } from "./changed-parts";
+import { structuredSharesChanged } from "./draft-hold";
 import { canonicalJson, storeDraftSave } from "./draft-save";
 import type { VersionCaptureService } from "./version-capture-service";
 import { registerVersionPinHolder, versionPins } from "./version-pins";
@@ -670,6 +677,152 @@ export async function takeLiveSharedValuesInto(
   return { taken, remaining, versionNo };
 }
 
+/** A container keeping one structure in every language with text inside, as a ref names it. */
+interface StructuredRef {
+  name: string;
+  sharedStructure?: SharedStructureShape;
+}
+
+/** The containers of `refs` keeping one structure in every language with text inside, by name. */
+export function structuredShapes(
+  refs: readonly StructuredRef[]
+): Map<string, SharedStructureShape> {
+  return new Map(
+    refs.flatMap(ref =>
+      ref.sharedStructure === undefined ? [] : [[ref.name, ref.sharedStructure]]
+    )
+  );
+}
+
+/**
+ * The shared fields a pending change edits against the live document, judged as a publish judges
+ * them: each field it holds through its view (`differingFields`), and each container keeping one
+ * structure in every language by its shared structure alone (`structuredSharesChanged`), whose
+ * text is its language's.
+ *
+ * @param shared The fields compared as shared, as the live reader names them.
+ */
+export function sharedEditsAgainstLive(args: {
+  shared: readonly string[];
+  refs: readonly StructuredRef[];
+  pending: Record<string, unknown>;
+  live: Record<string, unknown>;
+  views?: SharedViews;
+}): string[] {
+  const containers = structuredShapes(args.refs);
+  const plain = args.shared.filter(
+    name => name in args.pending && !containers.has(name)
+  );
+  return [
+    ...differingFields(plain, args.pending, args.live, args.views),
+    ...structuredSharesChanged(args.refs, args.pending, args.live),
+  ];
+}
+
+/** Why a shared field a discard leaves stays, as {@link TakenLiveValues.copyByHand} says it. */
+export type KeptSharedReason = "may-not-write" | "copy-by-hand";
+
+/**
+ * Put back the live value of each shared field a pending change edits (`changed`) that the caller
+ * may write (`mayReset`), saved as any save of the change is, so history shows it and a restore
+ * can undo it. What it discards is pending work alone: live is untouched, and so is every value of
+ * the change's own language.
+ *
+ * - A container keeping one structure in every language with text inside (`structured`) takes the
+ *   live structure, its rows, their order and its shared values. Where the change holds the
+ *   language's text with it (`keepText`, a language's whole pending change), that text is laid
+ *   back on the live structure; the live value is never copied whole, which would take another
+ *   language's text with it.
+ * - A field group kept per language (`byHand`) is left, as a take leaves it: its instances can't be
+ *   matched to the live ones safely.
+ *
+ * The change's shared base is never moved: a field left as it was is still judged against the
+ * base the change began from, so the next publish finds it out of date if it is.
+ *
+ * Nothing is saved when nothing is put back. Where every edited field is put back and the change
+ * holds nothing else of its own (the shared part's draft), `removeWhenEmpty` removes it whole
+ * instead of saving it.
+ */
+export async function resetSharedValuesInto(
+  tx: TransactionContext,
+  capture: VersionCaptureService,
+  args: {
+    ref: VersionRef;
+    locale: string | null;
+    /** The shared fields the change edits against live, as a publish judges them. */
+    changed: readonly string[];
+    live: Record<string, unknown>;
+    pending: Record<string, unknown>;
+    createdBy: string | null;
+    maxPerDoc?: number | false;
+    mayReset: (
+      fields: string[],
+      pending: Record<string, unknown>
+    ) => Promise<string[]>;
+    structured: ReadonlyMap<string, SharedStructureShape>;
+    byHand: ReadonlySet<string>;
+    keepText: boolean;
+    removeWhenEmpty?: () => Promise<void>;
+  }
+): Promise<{
+  discarded: string[];
+  kept: { field: string; reason: KeptSharedReason }[];
+  versionNo: number | null;
+  removed: boolean;
+}> {
+  const resettable = args.changed.filter(name => !args.byHand.has(name));
+  const allowed = new Set(await args.mayReset(resettable, args.pending));
+  const discarded = resettable.filter(name => allowed.has(name));
+  const kept = args.changed
+    .filter(name => !discarded.includes(name))
+    .map(field => ({
+      field,
+      reason: args.byHand.has(field)
+        ? ("copy-by-hand" as const)
+        : ("may-not-write" as const),
+    }));
+  const snapshot = { ...args.pending };
+  for (const name of discarded) {
+    snapshot[name] = liveValueFor(name, args);
+  }
+  if (discarded.length === 0) {
+    return { discarded, kept, versionNo: null, removed: false };
+  }
+  if (kept.length === 0 && args.removeWhenEmpty) {
+    await args.removeWhenEmpty();
+    return { discarded, kept, versionNo: null, removed: true };
+  }
+  const { versionNo } = await storeDraftSave(tx, capture, {
+    ref: args.ref,
+    locale: args.locale,
+    snapshot,
+    replaces: args.pending,
+    createdBy: args.createdBy,
+    // Every value put back is a shared field's: the save changes the shared part alone.
+    changedParts: SHARED_PART_ALONE,
+    maxPerDoc: args.maxPerDoc,
+  });
+  return { discarded, kept, versionNo, removed: false };
+}
+
+/** The value {@link resetSharedValuesInto} puts back for `name`. */
+function liveValueFor(
+  name: string,
+  args: {
+    live: Record<string, unknown>;
+    pending: Record<string, unknown>;
+    structured: ReadonlyMap<string, SharedStructureShape>;
+    keepText: boolean;
+  }
+): unknown {
+  const shape = args.structured.get(name);
+  if (shape === undefined) return args.live[name];
+  const { structure } = splitSharedStructure(args.live[name], shape);
+  if (!args.keepText) return structure;
+  const { overlay } = splitSharedStructure(args.pending[name], shape);
+  return assembleSharedStructure(structure, [overlay], shape);
+}
+
 /**
  * What taking the live values did, as the caller may see it: the fields
  * taken, and those still out of date because the caller may not write them,
@@ -687,6 +840,48 @@ export interface TakenLiveValues {
    * sub-fields, whose instances it cannot match to the change's safely.
    */
   copyByHand?: { fields: string[]; reason: string };
+}
+
+/**
+ * What discarding a pending change's shared values did, as the caller may see it: the fields put
+ * back, and those the change still edits, each with why it stays, named where the caller may read
+ * it and counted otherwise.
+ *
+ * @experimental
+ */
+export interface DiscardedSharedChanges {
+  discarded: string[];
+  hiddenDiscarded?: number;
+  kept: { field: string; reason: KeptSharedReason }[];
+  hiddenKept?: number;
+}
+
+/** {@link DiscardedSharedChanges} for this caller. */
+export async function discardedSharedChanges(
+  reader: FieldNameReader,
+  did: {
+    discarded: string[];
+    kept: { field: string; reason: KeptSharedReason }[];
+    live: Record<string, unknown>;
+  }
+): Promise<DiscardedSharedChanges> {
+  // One verdict for both lists, as for a take.
+  const { named } = await readableFieldNames(
+    reader,
+    [...did.discarded, ...did.kept.map(each => each.field)],
+    did.live
+  );
+  const readable = new Set(named);
+  const discarded = did.discarded.filter(name => readable.has(name));
+  const kept = did.kept.filter(each => readable.has(each.field));
+  const hiddenDiscarded = did.discarded.length - discarded.length;
+  const hiddenKept = did.kept.length - kept.length;
+  return {
+    discarded,
+    ...(hiddenDiscarded > 0 ? { hiddenDiscarded } : {}),
+    kept,
+    ...(hiddenKept > 0 ? { hiddenKept } : {}),
+  };
 }
 
 /** Why a translated component's shared sub-fields are left to the editor. */

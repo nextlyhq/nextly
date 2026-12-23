@@ -605,6 +605,12 @@ import {
   recordSharedBase,
   releaseSharedBase,
   snapshotRecord,
+  discardedSharedChanges,
+  type DiscardedSharedChanges,
+  type KeptSharedReason,
+  resetSharedValuesInto,
+  sharedEditsAgainstLive,
+  structuredShapes,
   takenLiveValues,
   type TakenLiveValues,
   takeLiveSharedValuesInto,
@@ -6156,6 +6162,311 @@ export class CollectionMutationService extends BaseService {
         collectionRowNotMigrated(params.collectionName, collection)
       );
     });
+  }
+
+  /**
+   * Discard the shared changes waiting in a language's pending work, so the language can be
+   * published alone: each shared field the pending change edits against live, and the caller may
+   * write, takes its live value back. Kept by part the shared edits wait in the shared part's
+   * draft, which every language shares: it is rewritten without them, and removed once nothing is
+   * left in it. Kept whole they wait in the language's own pending change, whose own values stay.
+   * Live, the other languages and the workflow stage are untouched; an approval given to the
+   * content follows it, as for any save (`recordSaveHistory`).
+   *
+   * Applies the document's update rules and its field rules, as a save of the pending change does:
+   * it only removes pending work, so updating the language is enough, with no publish. The fields
+   * it names are those the caller may read.
+   *
+   * @experimental
+   */
+  async discardSharedChanges(
+    params: Parameters<CollectionMutationService["discardSharedOnce"]>[0]
+  ): Promise<CollectionServiceResult<DiscardedSharedChanges>> {
+    return this.inWriteTries(tries => this.discardSharedOnce(params, tries));
+  }
+
+  /** {@link discardSharedChanges}, one try of it. */
+  private async discardSharedOnce(
+    params: Parameters<CollectionMutationService["takeLiveOnce"]>[0],
+    tries: WriteTries
+  ): Promise<CollectionServiceResult<DiscardedSharedChanges>> {
+    // Refused first when the collection is removed from code, before any hook
+    // or read of the entry, so a refused write changes nothing.
+    await refuseWriteIfRemovedFromCode("collection", params.collectionName);
+    // Set by a refusal inside the transaction, answered once it rolls back.
+    const staleWrite: StaleWriteHolder = {};
+    let judging: PendingChangeJudging | undefined;
+    try {
+      // An update of this entry, in the language whose pending work it rewrites.
+      const accessDenied =
+        await this.refusalOfStoredUpdate<DiscardedSharedChanges>(
+          {
+            collectionName: params.collectionName,
+            operation: "update",
+            entryId: params.entryId,
+            user: params.overrideAccess ? undefined : params.user,
+            overrideAccess: params.overrideAccess,
+            routeAuthorized: params.routeAuthorized,
+            authenticatedScope: params.authenticatedScope,
+          },
+          params.locale ?? undefined
+        );
+      if (accessDenied) return accessDenied;
+      const collection = await this.collectionService.getCollection(
+        params.collectionName
+      );
+      // Resolved before the transaction: they take a pooled connection.
+      const grants = await this.resolvedGrants(
+        params.user,
+        params.authenticatedScope
+      );
+      judging = await this.pendingChangeJudging(params, collection);
+      const judged = judging;
+      const did = await this.entryTransaction(
+        params.collectionName,
+        tx =>
+          this.discardSharedInTx(tx, collection, params, grants, {
+            judging: judged,
+            holder: staleWrite,
+          }),
+        undefined,
+        loadedRegistryRowOf(collection, undefined, { tries })
+      );
+      const reader = {
+        kind: "collection" as const,
+        slug: params.collectionName,
+        user: params.user,
+        overrideAccess: params.overrideAccess && !params.routeAuthorized,
+        authenticatedScope: params.authenticatedScope,
+        grants,
+      };
+      return {
+        success: true,
+        statusCode: 200,
+        message: "Shared changes discarded.",
+        data: await discardedSharedChanges(
+          reader,
+          did ?? { discarded: [], kept: [], live: {} }
+        ),
+      };
+    } catch (error: unknown) {
+      // Out of date: answered after the rollback, from the entry as it is now.
+      const refused = await this.refusalAfterRollback(
+        {
+          params,
+          check: judging?.check ?? { kind: "unjudged" },
+          holder: staleWrite,
+        },
+        undefined
+      );
+      if (refused) {
+        return refused as CollectionServiceResult<DiscardedSharedChanges>;
+      }
+      return errorToServiceResult(
+        // A write the database is not migrated for answers as such.
+        await asNotMigrated(
+          error,
+          collectionNotMigrated(this.collectionService, params.collectionName, {
+            trusted: fieldTrustOf(params),
+          })
+        ),
+        { defaultMessage: "Failed to discard the shared changes" },
+        this.dialect
+      );
+    }
+  }
+
+  /**
+   * The body of {@link discardSharedChanges}, in its transaction: null when nothing shared waits
+   * in the language's pending work.
+   */
+  private async discardSharedInTx(
+    tx: TransactionContext,
+    collection: Awaited<ReturnType<DynamicCollectionService["getCollection"]>>,
+    params: Parameters<CollectionMutationService["discardSharedChanges"]>[0],
+    grants: () => Promise<CallerGrants>,
+    version: { judging: PendingChangeJudging; holder: StaleWriteHolder }
+  ): Promise<{
+    discarded: string[];
+    kept: { field: string; reason: KeptSharedReason }[];
+    live: Record<string, unknown>;
+  } | null> {
+    const fields = collectionFields(collection);
+    const tableName = collectionTableName(collection, params.collectionName);
+    const schema = await this.fileManager.loadDynamicSchema(
+      params.collectionName
+    );
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: params.collectionName,
+      entryId: params.entryId,
+    };
+    const draftLocale = workingDraftLocale({
+      documentLocalized:
+        (collection as { localized?: boolean }).localized === true,
+      requestLocale: params.locale ?? null,
+      defaultLocale: this.localization?.defaultLocale ?? null,
+    });
+    // Kept by part, the shared edits wait in the shared part's draft; kept whole, in the
+    // language's own pending change.
+    const byPart = draftsKeptByPart();
+    const slot = byPart ? SHARED_DRAFT_SLOT : draftLocale;
+    // The lock every save and publish of this document takes, then the update asked again on
+    // the locked row, then the pending work and live document read on the same transaction.
+    await tx.lockRow(tableName, params.entryId);
+    const deniedUnderLock = await this.refusalOfWriteInTransaction(
+      tx,
+      {
+        collectionName: params.collectionName,
+        operation: "update",
+        entryId: params.entryId,
+        user: params.overrideAccess ? undefined : params.user,
+        overrideAccess: params.overrideAccess,
+        routeAuthorized: params.routeAuthorized,
+        authenticatedScope: params.authenticatedScope,
+        executor: tx.getDrizzle(),
+      },
+      [],
+      params.locale ?? undefined
+    );
+    if (deniedUnderLock) throw errorFromServiceEnvelope(deniedUnderLock);
+    const stored = await new VersionsRepository(tx).findWorkingDraft(
+      ref,
+      slot
+    );
+    const [row] = await tx
+      .getDrizzle<typeof this.db>()
+      .select()
+      .from(schema)
+      .where(eq(schema.id, params.entryId))
+      .limit(1);
+    if (!stored || !row) return null;
+    const before = await this.refuseIfPendingChangeMoved(
+      tx,
+      version.judging,
+      version.holder
+    );
+    const { live, shared, views, byHand } = await this.liveSharedDocument(tx, {
+      collectionName: params.collectionName,
+      entryId: params.entryId,
+      tableName,
+      fields,
+      main: this.deserializeJsonFieldsForSnapshot(
+        convertTimestampsToCamelCase({ ...(row as Record<string, unknown>) }),
+        fields
+      ),
+      locale: draftLocale,
+    });
+    const pending = snapshotRecord(stored.snapshot);
+    const companion = await this.fileManager.loadCompanionSchema(
+      params.collectionName,
+      tx.getDrizzle()
+    );
+    // Each container's shape read with the components it places, as a save splits it.
+    const refs = await withComponentShapes(
+      companion?.localizedFields ?? [],
+      tx.getDrizzle()
+    );
+    const changed = sharedEditsAgainstLive({
+      shared: comparedSharedFields(shared, fields),
+      refs,
+      pending,
+      live,
+      views,
+    });
+    const did = await resetSharedValuesInto(tx, this.versionCapture, {
+      ref,
+      locale: slot,
+      changed,
+      live,
+      pending,
+      createdBy: params.user?.id ?? null,
+      maxPerDoc: (collection as { versions?: ResolvedVersionsConfig | null })
+        .versions?.maxPerDoc,
+      // Only what this caller may write, whole: a field rule that refuses them a value refuses
+      // them putting its live one back too.
+      mayReset: (names, change) =>
+        wholeWritableFields(names, live, change, data =>
+          applyFieldWriteAccess({
+            kind: "collection",
+            slug: params.collectionName,
+            data,
+            operation: "update",
+            user: params.user,
+            authenticatedScope: params.authenticatedScope,
+            overrideAccess: params.overrideAccess,
+            id: String((row as { id: unknown }).id),
+            grants,
+          })
+        ),
+      structured: structuredShapes(refs),
+      byHand,
+      keepText: !byPart,
+      // The shared part's draft holds the shared edits alone: with every one put back, nothing
+      // is left in it, and it goes as a discard of it does, its shared base released with it.
+      ...(byPart
+        ? {
+            removeWhenEmpty: async () => {
+              await removePendingChangeJudged(
+                tx,
+                { ref, locale: SHARED_DRAFT_SLOT },
+                { kind: "unjudged" },
+                () => Promise.resolve(undefined),
+                undefined
+              );
+              await closeReviewOnDiscard(
+                tx,
+                { adapter: this.adapter },
+                {
+                  document: ref,
+                  part: SHARED_DRAFT_SLOT,
+                  actor: actorForWrite(params.actor, params.user),
+                  personName: params.user?.name ?? null,
+                }
+              );
+            },
+          }
+        : {}),
+    });
+    if (did.discarded.length === 0) return { ...did, live };
+    // What a reader of the pending work sees moved, so its version moves.
+    await bumpDocumentRevision(
+      tx,
+      tableName,
+      { id: params.entryId },
+      actorForWrite(params.actor, params.user)
+    );
+    // Written over a change since the read, by choice: recorded with it.
+    await this.recordOverwriteIfAsked(
+      tx,
+      version.judging.check,
+      {
+        collection: params.collectionName,
+        id: params.entryId,
+        actor: params.actor,
+        user: params.user,
+      },
+      { ...before, locale: version.judging.locale }
+    );
+    if (did.removed) {
+      await this.recordHistoryEvent(tx, params.collectionName, params.entryId, {
+        kind: "draftDiscarded",
+        actor: actorForWrite(params.actor, params.user),
+        personName: params.user?.name ?? null,
+        parts: { shared: true },
+      });
+    } else {
+      // A save of the pending work, in its history like any other: an approval given to what it
+      // changed is withdrawn as for any edit.
+      await this.recordSaveHistory(tx, params.collectionName, params.entryId, {
+        actor: actorForWrite(params.actor, params.user),
+        personName: params.user?.name ?? null,
+        locale: slot,
+        toState: "draft",
+        versionNo: did.versionNo,
+      });
+    }
+    return { discarded: did.discarded, kept: did.kept, live };
   }
 
   /**
