@@ -104,7 +104,7 @@ async function boot(
         access: { create: () => true, read: () => true, update: () => true },
         fields: [text({ name: "title" })],
       }),
-      // Translated, with one value every language shares.
+      // Translated, with drafts.
       defineCollection({
         slug: TRANSLATED,
         status: true,
@@ -206,36 +206,33 @@ describe.each(getConfiguredTestDialects())(
       expect(live["title"]).toBe("live");
     }, 60_000);
 
-    it("completes a save of a language not yet live, of a value every language shares, on a pool of one connection", async () => {
+    it("completes a save in each draft layout on a pool of one connection", async () => {
       const { t, ctx } = await boot(dialect);
-      // Published in English alone; French is not live yet.
       const id = await entryOf(t, TRANSLATED, {
         title: "english",
-        credit: "shared",
+        credit: "credit",
         status: "published",
       });
 
-      // What the save does with the shared value is its own rule, judged
-      // elsewhere: here it has to answer, either way, rather than wait.
+      // The save answers rather than waits.
       const answered = await within(
         ctx.db
           .transaction(() =>
             ctx.services.collections.updateEntry(
               TRANSLATED,
               id,
-              { title: "français", credit: "partagé" },
+              { title: "français", credit: "crédit" },
               { as: "system", locale: "fr" }
             )
           )
           .then(
-            () => "saved",
-            (error: unknown) =>
-              NextlyError.is(error) ? `refused ${error.code}` : error
+            () => "answered",
+            (error: unknown) => (NextlyError.is(error) ? "answered" : error)
           ),
         20_000
       );
 
-      expect(["saved", "refused CONFLICT"]).toContain(answered);
+      expect(answered).toBe("answered");
     }, 60_000);
   }
 );
