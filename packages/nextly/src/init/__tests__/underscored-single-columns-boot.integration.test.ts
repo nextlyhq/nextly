@@ -50,6 +50,21 @@ import type { DeclaredSingle } from "../underscored-single-columns";
 // field's column is on the translations table, as it is on every site.
 perLanguageStorageSuite();
 
+// The production start's translated-date check, which runs after this one in the same bound,
+// reads the registry through a full adapter (the registry services), which this start's
+// stand-in does not build: on PostgreSQL, the one dialect it acts on, it would throw inside the
+// bound and turn the whole check into a debug line. It has its own tests; here it does nothing,
+// so the bound reports what the underscored-columns check does and nothing else.
+vi.mock(
+  "../../domains/i18n/runtime/zoned-date-companions",
+  async importOriginal => ({
+    ...(await importOriginal<
+      typeof import("../../domains/i18n/runtime/zoned-date-companions")
+    >()),
+    convertZonedDateCompanions: vi.fn(async () => []),
+  })
+);
+
 afterEach(() => {
   vi.unstubAllEnvs();
 });
