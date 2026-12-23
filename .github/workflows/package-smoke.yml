@@ -41,6 +41,10 @@ on:
       - "packages/nextly/src/next.ts"
       - "packages/nextly/src/next-runtime-includes.ts"
       - "packages/nextly/src/plugins/plugin-label.ts"
+      - "packages/nextly/src/plugins/defined-in.ts"
+      - "packages/nextly/src/testing.ts"
+      - "packages/plugin-ai/**"
+      - "packages/plugin-sdk/**"
       - "scripts/standalone-first-party-plugin-app.mjs"
       # The lockfile decides what the build INLINES and which versions of the
       # allow-listed packages the artifacts reach, so a lockfile-only change —

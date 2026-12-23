@@ -79,7 +79,12 @@ export function appFiles() {
     "next.config.mjs": [
       'import { withNextly } from "nextly/next";',
       "",
-      'export default withNextly({ output: "standalone" });',
+      "export default withNextly({",
+      '  output: "standalone",',
+      "  // As Nextly asks every app to set them.",
+      "  cacheComponents: true,",
+      "  partialPrefetching: true,",
+      "});",
       "",
     ].join("\n"),
     "app/layout.jsx": [
@@ -93,11 +98,13 @@ export function appFiles() {
     // from the folder the deployment runs in, as core asks it.
     "app/api/plugin-verdict/route.js": [
       `import { ai } from "${PLUGIN}";`,
+      'import { connection } from "next/server";',
       'import { isVerifiedNextlyPackage } from "nextly/testing";',
       "",
-      'export const dynamic = "force-dynamic";',
-      "",
-      "export function GET() {",
+      "// Answered on each request, in the deployment, never once at build time",
+      "// in the app's folder, where every installed file is on disk.",
+      "export async function GET() {",
+      "  await connection();",
       "  const plugin = ai();",
       "  return Response.json({",
       "    name: plugin.name,",

@@ -75,7 +75,15 @@ describe("withNextly's file tracing includes", () => {
     expect(includes["/**"]).toContain(
       "./node_modules/@nextlyhq/*/package.json"
     );
-    expect(includes["/**"]).not.toContain("./node_modules/@nextlyhq/**/*");
+    // Only the adapters, which the drivers need whole, are traced past their
+    // manifest: any other @nextlyhq/ glob that reaches further fails here.
+    const wider = (includes["/**"] ?? []).filter(
+      glob =>
+        glob.startsWith("./node_modules/@nextlyhq/") &&
+        !glob.startsWith("./node_modules/@nextlyhq/adapter-") &&
+        !glob.endsWith("/package.json")
+    );
+    expect(wider).toEqual([]);
   });
 
   it("keeps the app's own top-level entries, for every route pattern", () => {

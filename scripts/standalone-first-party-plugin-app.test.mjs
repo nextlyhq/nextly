@@ -50,6 +50,7 @@ describe("the standalone app it writes", () => {
   it("wraps its config in withNextly and builds standalone, as a deployed site does", () => {
     expect(files["next.config.mjs"]).toContain('from "nextly/next"');
     expect(files["next.config.mjs"]).toContain('output: "standalone"');
+    expect(files["next.config.mjs"]).toContain("cacheComponents: true");
     // No traced file added here: the property is that withNextly adds it.
     expect(files["next.config.mjs"]).not.toContain("outputFileTracingIncludes");
   });
@@ -58,6 +59,8 @@ describe("the standalone app it writes", () => {
     const route = files["app/api/plugin-verdict/route.js"];
     expect(route).toContain(`from "${PLUGIN}"`);
     expect(route).toContain("process.cwd(), plugin)");
+    // Asked per request in the deployment, never prerendered at build time.
+    expect(route).toContain("await connection()");
     expect(route).toContain(JSON.stringify(UNBACKED));
   });
 });
