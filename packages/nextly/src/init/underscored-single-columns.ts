@@ -75,8 +75,9 @@ export type UnderscoredSingleColumn = {
   | {
       /**
        * `stranded`: the field is translatable, so it is read from `translationsTable`, and the
-       * values the earlier release kept in the underscored column on the main table were never
-       * moved there. The field reads empty, and that column holds the only copy of its values.
+       * underscored column the earlier release left on the main table was never moved there.
+       * Nextly never wrote to that column, so it normally holds nothing; a value written there by
+       * other means would be its only copy, which is why its drop is never agreed to blind.
        */
       kind: "stranded";
       translationsTable: string;
