@@ -31,7 +31,7 @@ const ALLOWED_OWN = new Set([
   path.join(HERE, "..", "budgets", "price-period.ts"),
 ]);
 
-/** Each specifier a module brings in at run time: imports and re-exports that aren't of types alone. */
+/** Each specifier a module brings in at run time: imports, re-exports and dynamic imports that aren't of types alone. */
 function runtimeSpecifiers(source: string): string[] {
   const found: string[] = [];
   const pattern =
@@ -39,6 +39,15 @@ function runtimeSpecifiers(source: string): string[] {
   for (const match of source.matchAll(pattern)) {
     if (match[2] !== undefined) continue;
     found.push(match[3] ?? "");
+  }
+  // A dynamic `import("…")` brings the module in at run time too. One inside
+  // a type alias (`type T = import("x").Y`) is a type, erased, so a line that
+  // declares a type is passed over.
+  for (const line of source.split("\n")) {
+    if (/^\s*(?:export\s+)?type\s/.test(line)) continue;
+    for (const match of line.matchAll(/\bimport\(\s*["']([^"']+)["']\s*\)/g)) {
+      found.push(match[1] ?? "");
+    }
   }
   return found;
 }
@@ -100,6 +109,14 @@ describe("the AI settings pages' entry", () => {
         file => !file.startsWith(client) && !ALLOWED_OWN.has(file)
       )
     ).toEqual([]);
+  });
+
+  it("finds a dynamic import too, a package's or one of the package's own modules", () => {
+    expect(
+      runtimeSpecifiers(
+        'const load = () => import("ai");\nconst page = () => import( "./server/x" );\ntype T = import("zod").ZodType;'
+      )
+    ).toEqual(["ai", "./server/x"]);
   });
 
   it("finds a run-time import a type import would hide", () => {
