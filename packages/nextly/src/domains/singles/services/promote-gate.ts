@@ -365,6 +365,12 @@ export interface PromoteGateContext {
    */
   perLanguageFieldNames?: Set<string>;
   enforceLocalizedRequired: boolean;
+  /**
+   * Whether the field rules alone are asked, and not the schema: a shared change asked in each
+   * language that shows it (`sharedChangeRefusalsWhereShown`), whose values the publishing side
+   * validates once, and whose languages' own values are each one's own publish's to validate.
+   */
+  fieldRulesOnly?: boolean;
 }
 
 /**
@@ -442,6 +448,7 @@ export async function promotionIssues(
       locale,
       ctx
     );
+    if (ctx.fieldRulesOnly === true) continue;
     const issues = await schemaIssues(resolved, ctx, locale);
     if (issues.length > 0) return issues;
   }

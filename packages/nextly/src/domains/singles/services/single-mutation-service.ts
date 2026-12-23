@@ -4252,7 +4252,7 @@ export class SingleMutationService extends BaseService {
         !singleHasStatus &&
         !options.overrideAccess &&
         this.localization !== undefined &&
-        contentDiffersByLanguage(singleMeta as never)
+        contentDiffersByLanguage(singleMeta)
           ? await withRuleLanguage(
               writeLanguagesFor(this.localization, EVERY_LOCALE),
               () =>
@@ -5165,7 +5165,7 @@ export class SingleMutationService extends BaseService {
           // (`contentDiffersByLanguage`): a Single not marked translated whose values are kept per
           // language shows a shared value in every language too.
           const sharedEdited =
-            contentDiffersByLanguage(singleMeta as never) &&
+            contentDiffersByLanguage(singleMeta) &&
             !takesEveryLanguageDown &&
             (takesLanguageDown ? liveElsewhere : liveAnywhere) &&
             (await sharedChangeOfSave());
@@ -5335,9 +5335,7 @@ export class SingleMutationService extends BaseService {
             draftsVersioningEnabled:
               singleMeta.versions?.drafts?.enabled === true,
             documentLocalized: singleMeta.localized === true,
-            contentDiffersByLanguage: contentDiffersByLanguage(
-              singleMeta as never
-            ),
+            contentDiffersByLanguage: contentDiffersByLanguage(singleMeta),
             entityKind: "single",
             fields: fieldConfigs,
             componentSchemas: singleComponentSchemas,
@@ -5817,7 +5815,7 @@ export class SingleMutationService extends BaseService {
           // write's own values laid over it: those were judged in its language above.
           if (
             !holdEdit &&
-            contentDiffersByLanguage(singleMeta as never) &&
+            contentDiffersByLanguage(singleMeta) &&
             companion &&
             ((updatePayload as Record<string, unknown>).status ===
               "published" ||
@@ -5860,11 +5858,15 @@ export class SingleMutationService extends BaseService {
                     fieldConfigs,
                     slug,
                   }),
-                ask: async (locale, shown) => {
+                // The field rules alone, on the language's document as it stands with the change
+                // laid over it: its values are this write's to validate, in its own language.
+                ask: async (locale, shown, standing) => {
                   await withRuleLanguage({ locale, locales: [locale] }, () =>
                     assertDraftsMayBePromoted([{ locale, snapshot: shown }], {
                       ...promoteGate,
                       callerData: undefined,
+                      fieldRulesOnly: true,
+                      liveStoredFor: () => Promise.resolve(standing),
                     })
                   );
                   return [];
