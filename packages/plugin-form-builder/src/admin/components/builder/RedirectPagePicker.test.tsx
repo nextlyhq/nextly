@@ -82,6 +82,16 @@ function serve(
         json: async () => ({
           ...(useAsTitle ? { admin: { useAsTitle } } : {}),
           ...(localized === undefined ? {} : { localized }),
+          // The collection's own fields, as the endpoint returns them: the
+          // configured title and whatever its rows carry.
+          fields: [
+            ...new Set([
+              ...(useAsTitle ? [useAsTitle] : []),
+              ...rows.flatMap(row => Object.keys(row)),
+            ]),
+          ]
+            .filter(name => name !== "id")
+            .map(name => ({ name, type: "text" })),
         }),
       };
     })
@@ -140,6 +150,31 @@ describe("the configured title field reaches the request and the label", () => {
       headline: true,
       status: true,
     });
+  });
+
+  it("asks only for the label fields the collection has", async () => {
+    // `name` and `label` are no fields of this collection. A read naming a
+    // field the collection does not have is one a stricter read refuses,
+    // which would leave the picker with no pages at all. `title` and `slug`
+    // are system columns every collection may be asked for.
+    serve([{ id: "p1", headline: "Launch day" }], "headline");
+    render(
+      <RedirectPagePicker
+        collections={["pages"]}
+        value={undefined}
+        onChange={vi.fn()}
+      />
+    );
+
+    await waitFor(() => expect(entriesRequest()).toBeDefined());
+    expect(Object.keys(projection(entriesRequest()!)).sort()).toEqual([
+      "firstPublishedAt",
+      "headline",
+      "id",
+      "slug",
+      "status",
+      "title",
+    ]);
   });
 
   it("labels a document by its configured field, not by its id", async () => {

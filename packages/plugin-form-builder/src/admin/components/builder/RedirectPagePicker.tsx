@@ -21,7 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@nextlyhq/ui";
-import { encodeSelectParam } from "nextly/query";
+import { encodeSelectParam, selectableFieldNames } from "nextly/query";
 import { type JSX, useEffect, useState } from "react";
 
 import {
@@ -87,13 +87,25 @@ export function labelFieldsFor(useAsTitle?: string): readonly string[] {
  *
  * Derived from the label list rather than written out again, so a field added
  * for labelling is still requested.
+ *
+ * Given the collection's `fields`, narrowed to the names the collection has,
+ * by the rule the server judges a selection by (`selectableFieldNames`): a
+ * read naming a field the collection lacks is one the server may refuse
+ * outright, which would leave the picker with no pages. Without them (the
+ * collection's metadata could not be read) every candidate is asked for.
  */
-export function selectFieldsFor(useAsTitle?: string): readonly string[] {
+export function selectFieldsFor(
+  useAsTitle?: string,
+  fields?: unknown
+): readonly string[] {
   // `firstPublishedAt` as well as `status`: it is what says the collection has
   // a publish lifecycle at all, and without it a page whose collection merely
   // has a field called `status` would be marked as a draft. See
   // `hasPublishLifecycle`.
-  return [...labelFieldsFor(useAsTitle), "status", "firstPublishedAt"];
+  const wanted = [...labelFieldsFor(useAsTitle), "status", "firstPublishedAt"];
+  if (fields === undefined) return wanted;
+  const known = selectableFieldNames(fields, "collection");
+  return wanted.filter(name => known.has(name));
 }
 
 /**
@@ -201,7 +213,7 @@ async function fetchChoices(
     const response = await fetch(
       `/admin/api/collections/${collection}/entries` +
         `?limit=${PAGE_SIZE}&page=${page}&status=all&depth=0` +
-        `&select=${selectParam(selectFieldsFor(meta.titleField))}${search}`,
+        `&select=${selectParam(selectFieldsFor(meta.titleField, meta.fields))}${search}`,
       { credentials: "include" }
     );
     if (!response.ok) return null;
@@ -315,6 +327,11 @@ interface CollectionMeta {
    * reachable translations as drafts.
    */
   localized: boolean | undefined;
+  /**
+   * The collection's own field configs, or undefined when they could not be
+   * read: which of the label fields a request may name.
+   */
+  fields: unknown;
 }
 
 async function fetchCollectionMeta(
@@ -326,10 +343,13 @@ async function fetchCollectionMeta(
     const response = await fetch(`/admin/api/collections/${collection}`, {
       credentials: "include",
     });
-    if (!response.ok) return { titleField: undefined, localized: undefined };
+    if (!response.ok) {
+      return { titleField: undefined, localized: undefined, fields: undefined };
+    }
     const body = (await response.json()) as {
       admin?: { useAsTitle?: unknown };
       localized?: unknown;
+      fields?: unknown;
     };
     const configured = body.admin?.useAsTitle;
     return {
@@ -339,9 +359,10 @@ async function fetchCollectionMeta(
           : undefined,
       localized:
         typeof body.localized === "boolean" ? body.localized : undefined,
+      fields: Array.isArray(body.fields) ? body.fields : undefined,
     };
   } catch {
-    return { titleField: undefined, localized: undefined };
+    return { titleField: undefined, localized: undefined, fields: undefined };
   }
 }
 
@@ -433,6 +454,7 @@ function useChoices(
           titleFields[collection] ?? {
             titleField: undefined,
             localized: undefined,
+            fields: undefined,
           }
         )
       )
