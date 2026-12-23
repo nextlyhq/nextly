@@ -1933,6 +1933,52 @@ export type {
 } from "nextly";
 
 /**
+ * @experimental Long-running work a plugin declares: kinds of run.
+ *
+ * A plugin declares a kind with `defineRunKind` in `contributes.runKinds`,
+ * named in its own namespace (`<plugin slug>.<name>`), and starts, reads and
+ * steers runs of its own kinds through `ctx.services.runs`
+ * (`PluginRunsService`). A run does its work in bounded steps on the site's
+ * jobs runner and keeps its place between passes. A step may pause its run
+ * with a reason (`RunStepOutcome.pause`) or put its next pass off
+ * (`retryAt`, at most `RUN_RETRY_AT_MOST_MS` ahead). A kind may run every
+ * step as the person who started the run (`runAs`), judged again before
+ * each step, and may narrow who may steer its runs from the command line
+ * (`maySteer`).
+ *
+ * Held experimental until the first first-party plugin ships a kind: the
+ * step contract is core's own and settled, but the plugin-facing shapes have
+ * no exerciser outside this repository's tests yet. Intended to become
+ * stable once one does. See STABILITY.md.
+ */
+export {
+  defineRunKind,
+  RUN_PAUSE_TEXT_MOST,
+  RUN_RETRY_AT_MOST_MS,
+  RUN_STARTER_NO_LONGER_STANDS,
+  PLUGIN_RUN_DRIVE_NOW_MAX_MS,
+} from "nextly";
+/** @experimental See `defineRunKind`. */
+export type {
+  DataRunState,
+  NoRunner,
+  PluginListRuns,
+  PluginRunsService,
+  PluginStartRun,
+  RunAsCaller,
+  RunAsNeeds,
+  RunCounts,
+  RunJson,
+  RunKind,
+  RunPauseReason,
+  RunStart,
+  RunStepContext,
+  RunStepOutcome,
+  RunSteerer,
+  RunView,
+} from "nextly";
+
+/**
  * @experimental Dashboard widgets (D22/C9) — the vocabularies a source and its
  * query are checked against, and the query contract itself.
  *
