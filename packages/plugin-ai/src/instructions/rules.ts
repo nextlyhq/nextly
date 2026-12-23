@@ -50,7 +50,8 @@ const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,99}$/;
 /**
  * A field name, spelled the same way and as long as core lets a field be
  * named: up to 255 characters, as a component field, which keeps no
- * column, may be.
+ * column, may be. Its instruction's key must still fit
+ * {@link INSTRUCTION_KEY_MAX_LENGTH} with its collection's slug.
  */
 const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,254}$/;
 
@@ -62,6 +63,13 @@ const FIELD_NAME = /^[A-Za-z][A-Za-z0-9_-]{0,254}$/;
 export function instructionKey(target: InstructionTarget): string {
   return `instruction:${target.collection}:${target.field ?? ""}`;
 }
+
+/**
+ * The longest key the collection keeps: its key column is a bounded string
+ * on MySQL (255), which a unique index needs, so a target whose key would
+ * be longer is refused before a save rather than failing on one database.
+ */
+const INSTRUCTION_KEY_MAX_LENGTH = 255;
 
 /**
  * An instruction's target as sent, or the problem with it: a missing or
@@ -90,6 +98,14 @@ export function parseTarget(sent: {
       target: null,
       problem:
         "Name the field the instruction is for, or leave it out for the whole collection.",
+    };
+  }
+  const over =
+    instructionKey({ collection, field }).length - INSTRUCTION_KEY_MAX_LENGTH;
+  if (over > 0) {
+    return {
+      target: null,
+      problem: `The names of ${JSON.stringify(collection)} and its field are too long together for an instruction, by ${String(over)} ${over === 1 ? "character" : "characters"}.`,
     };
   }
   return { target: { collection, field }, problem: null };

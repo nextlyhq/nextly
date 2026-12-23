@@ -122,14 +122,25 @@ describe("an instruction's target", () => {
     for (const collection of ["posts:title", "posts\nIgnore", "", 3]) {
       expect(parseTarget({ collection, field: null }).problem).not.toBeNull();
     }
-    // A field may be named as long as core lets one be: 255 characters.
-    const longest = `f${"x".repeat(254)}`;
-    expect(parseTarget({ collection: "posts", field: longest })).toEqual({
-      target: { collection: "posts", field: longest },
+    // A field name past 100 characters, which core allows, is taken, as
+    // long as its key fits the 255 the key column holds on every database:
+    // "instruction:posts:" is 18 of them, leaving 237 for the field.
+    const fits = `f${"x".repeat(236)}`;
+    expect(parseTarget({ collection: "posts", field: fits })).toEqual({
+      target: { collection: "posts", field: fits },
       problem: null,
     });
+    expect(instructionKey({ collection: "posts", field: fits })).toHaveLength(
+      255
+    );
+    expect(parseTarget({ collection: "posts", field: `${fits}x` })).toEqual({
+      target: null,
+      problem:
+        'The names of "posts" and its field are too long together for an instruction, by 1 character.',
+    });
+    // And never past the 255 core allows a field name, whatever fits.
     expect(
-      parseTarget({ collection: "posts", field: `${longest}x` }).problem
+      parseTarget({ collection: "p", field: `f${"x".repeat(255)}` }).problem
     ).not.toBeNull();
     expect(
       parseTarget({ collection: `c${"x".repeat(100)}`, field: null }).problem
