@@ -216,6 +216,7 @@ import {
   assignRepeaterRowIds,
   reachesRepeaterField,
 } from "../../../shared/lib/repeater-row-ids";
+import { ruleDocuments } from "../../../shared/lib/rule-documents";
 import {
   issuesTheReaderMaySee,
   type IssueReader,
@@ -15728,6 +15729,11 @@ export class CollectionMutationService extends BaseService {
       locales: showing,
       documents,
       fallback: live,
+      // A language this publish puts live reads its own pending change too.
+      pendingIn: locale => {
+        const own = args.changes.find(change => change.locale === locale);
+        return own === undefined ? undefined : snapshotRecord(own.snapshot);
+      },
       context: () => promotion.context,
       restoreCtx: promotion.restoreContext,
       user: args.caller.user,
@@ -15756,44 +15762,137 @@ export class CollectionMutationService extends BaseService {
       documents: ReadonlyMap<string | null, Record<string, unknown>>;
       /** The live document a language whose own was not read is judged on. */
       fallback: Record<string, unknown>;
+      /**
+       * A language this publish puts live, its own pending change: the values of it kept per
+       * language are part of the document its rules read, judged by that language's own
+       * promotion. None for a language that only shows the change.
+       */
+      pendingIn?: (locale: string) => Record<string, unknown> | undefined;
       /** What the gate lays the change over, in the language asked. */
       context: (
         locale: string
-      ) => Parameters<CollectionMutationService["promotionAccessIssues"]>[0];
+      ) => Parameters<CollectionMutationService["sharedChangeIssuesIn"]>[0];
       restoreCtx: RestoreSchemaContext;
       user: UserContext | undefined;
       authenticatedScope?: AuthenticatedScope;
       grants: () => Promise<CallerGrants>;
     }
   ): Promise<void> {
+    const keys = await partKeysOf(args.fields, { executor: tx.getDrizzle() });
+    // In the shape a snapshot is read in, as the gate reads the change: JSON as values.
+    const asRead = (document: Record<string, unknown>) =>
+      this.deserializeJsonFieldsForSnapshot(document, args.fields);
     const issues = await sharedChangeRefusalsWhereShown({
       change: args.change,
       locales: args.locales,
-      keys: await partKeysOf(args.fields, { executor: tx.getDrizzle() }),
-      // In the shape a snapshot is read in, as the gate reads the change: JSON as values.
+      keys,
       liveIn: locale =>
-        Promise.resolve(
-          this.deserializeJsonFieldsForSnapshot(
-            args.documents.get(locale) ?? args.fallback,
-            args.fields
+        Promise.resolve(asRead(args.documents.get(locale) ?? args.fallback)),
+      settledIn: locale => {
+        const pending = args.pendingIn?.(locale);
+        if (pending === undefined) return Promise.resolve(undefined);
+        // Its values kept per language alone: the shared ones it holds are the change's.
+        return Promise.resolve(
+          asRead(
+            Object.fromEntries(
+              Object.entries(pending).filter(([name]) =>
+                keys.language.has(name)
+              )
+            )
           )
-        ),
-      ask: (locale, shown, live) =>
-        withRuleLanguage(writeLanguagesFor(this.localization, locale), () => {
-          const context = args.context(locale);
-          return this.promotionAccessIssues(context, {
+        );
+      },
+      ask: (locale, shown, standing) =>
+        withRuleLanguage(writeLanguagesFor(this.localization, locale), () =>
+          this.sharedChangeIssuesIn(args.context(locale), {
             collectionName: args.collectionName,
             entryId: args.storedId,
             snapshot: shown,
             restoreCtx: args.restoreCtx,
-            live,
+            standing,
             user: args.user,
             authenticatedScope: args.authenticatedScope,
             grants: args.grants,
-          });
-        }),
+          })
+        ),
     });
     if (issues.length > 0) throw NextlyError.validation({ errors: issues });
+  }
+
+  /**
+   * What the field rules refuse a shared change with in one language that shows it: the change
+   * laid over that language's document as it stands (`standing`), judged as a promotion of it is
+   * (`judgePromotionAccess`), the field rules alone. A rule reads the document as it will stand,
+   * every sibling the change leaves alone at that language's own value (`ruleDocuments`), and
+   * only a field the change sets can be refused. Nothing the writer sent is credited: their own
+   * values were judged in their own language by their own gate, and a value they may send there
+   * is no value this language's rules let them send.
+   */
+  private async sharedChangeIssuesIn(
+    shared: Pick<
+      ReleaseWriteContext,
+      | "fields"
+      | "finalData"
+      | "componentFieldData"
+      | "manyToManyData"
+      | "manyToManyFields"
+      | "splitComponentSchemas"
+      | "draftLocaleKey"
+      | "locale"
+    >,
+    args: {
+      collectionName: string;
+      /** The entry's id as stored, read from its row. */
+      entryId: string;
+      /** The change as this language is shown it, in a snapshot's shape. */
+      snapshot: Record<string, unknown>;
+      restoreCtx: RestoreSchemaContext;
+      /** This language's document as it stands without the change, in a snapshot's shape. */
+      standing: Record<string, unknown>;
+      user: UserContext | undefined;
+      authenticatedScope?: AuthenticatedScope;
+      grants: () => Promise<CallerGrants>;
+    }
+  ): Promise<ValidationIssue[]> {
+    const draftInput = buildRestorePayload(
+      args.snapshot,
+      shared.fields as unknown as FieldConfig[],
+      args.restoreCtx
+    ).payload;
+    const written = this.promotedDocumentOf(shared, draftInput);
+    // The fields the change and the write around it set, as the promotion builds them: nothing
+    // the builder fills in for a field they leave alone.
+    const names = new Set([
+      ...Object.keys(draftInput),
+      ...Object.keys(shared.finalData),
+      ...Object.keys(shared.componentFieldData),
+      ...Object.keys(shared.manyToManyData),
+    ]);
+    const { after, unchanged } = ruleDocuments({
+      stored: args.standing,
+      change: Object.fromEntries(
+        [...names]
+          .filter(name => Object.hasOwn(written, name))
+          .map(name => [name, written[name]])
+      ),
+    });
+    return refusalIssues(async () => {
+      await this.judgePromotionAccess({
+        before: after,
+        live: unchanged,
+        callerSupplied: {},
+        collectionName: args.collectionName,
+        storedId: args.entryId,
+        user: args.user,
+        authenticatedScope: args.authenticatedScope,
+        overrideAccess: false,
+        grants: args.grants,
+        componentSchemas: shared.splitComponentSchemas,
+        fields: shared.fields,
+        locale: shared.draftLocaleKey ?? shared.locale ?? null,
+      });
+      return [];
+    });
   }
 
   /**
@@ -30990,40 +31089,44 @@ export class CollectionMutationService extends BaseService {
       // field hidden inside a component must not be named there either.
       const eventFields = await this.webhookFieldTree(fields, tx.getDrizzle());
       const eventActor = actorForWrite(params.actor, params.user);
-      let eventRecorded = await recordMutationEvent(tx, {
-        type: "entry.updated",
-        resource: {
-          kind: "entry",
-          collection: params.collectionName,
-          id: entryId,
-          // The language this event describes. A receiver reads it from the
-          // resource alone, so a localized write that omits it is delivered as
-          // belonging to no translation in particular. A write that moved only
-          // this locale's STATUS counts: it carries no field value, and
-          // counting field values alone would leave it unattributed.
-          ...(capturedLocaleState && localizedUpdate?.writeLocale
-            ? { locale: localizedUpdate.writeLocale }
-            : {}),
-        },
-        data: updatedDocument,
-        previous: previousDocument,
-        fields: eventFields,
-        actor: eventActor,
-        // Whether this write published the entry, for the trail. This path
-        // promotes no working draft, so the facts are the status the row is
-        // left in and whether it was live before, as the lock read it.
-        publication: {
-          statusAfter:
-            (collection as { status?: boolean }).status === true
-              ? (finalData.status as string | null | undefined)
-              : undefined,
-          statusBefore: alreadyLive
-            ? "published"
-            : existingEntry.status !== "published"
-              ? (existingEntry.status as string | null | undefined)
-              : previousCompanionStatus,
-        },
-      });
+      // A held draft edit records no public event: the live document did not change, as the
+      // single-entry update and the collection event below skip it.
+      let eventRecorded =
+        !storeAsWorkingDraft &&
+        (await recordMutationEvent(tx, {
+          type: "entry.updated",
+          resource: {
+            kind: "entry",
+            collection: params.collectionName,
+            id: entryId,
+            // The language this event describes. A receiver reads it from the
+            // resource alone, so a localized write that omits it is delivered as
+            // belonging to no translation in particular. A write that moved only
+            // this locale's STATUS counts: it carries no field value, and
+            // counting field values alone would leave it unattributed.
+            ...(capturedLocaleState && localizedUpdate?.writeLocale
+              ? { locale: localizedUpdate.writeLocale }
+              : {}),
+          },
+          data: updatedDocument,
+          previous: previousDocument,
+          fields: eventFields,
+          actor: eventActor,
+          // Whether this write published the entry, for the trail. This path
+          // promotes no working draft, so the facts are the status the row is
+          // left in and whether it was live before, as the lock read it.
+          publication: {
+            statusAfter:
+              (collection as { status?: boolean }).status === true
+                ? (finalData.status as string | null | undefined)
+                : undefined,
+            statusBefore: alreadyLive
+              ? "published"
+              : existingEntry.status !== "published"
+                ? (existingEntry.status as string | null | undefined)
+                : previousCompanionStatus,
+          },
+        }));
       if ((collection as { status?: boolean }).status === true) {
         // A write can move the published state in two places that move
         // independently, so each is recorded on its own terms — the same

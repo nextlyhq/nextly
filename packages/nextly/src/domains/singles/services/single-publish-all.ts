@@ -249,6 +249,7 @@ import {
   promoteCallerFor,
   readsSingleInEveryLanguage,
 } from "./promote-gate";
+import type { PromoteGateContext } from "./promote-gate";
 import { runSingleAfterUpdateHooks } from "./single-after-update";
 import {
   runSingleStatusMoveBeforeHooks,
@@ -2713,7 +2714,15 @@ export class SinglePublishAllService extends BaseService {
           movesLanguage(plan.parts, locale) ||
           args.prior.get(locale) === "published"
       );
-    // Through the one promotion gate, asked in each language with the change as it is shown it.
+    // The values a language keeps per language, which a language going live takes from its own
+    // pending change.
+    const perLanguage = await this.perLanguageFieldNames(
+      tx,
+      plan.fieldConfigs,
+      new Set((companion.localizedFields ?? []).map(field => field.name))
+    );
+    // Through the one promotion gate, asked in each language with the change as it is shown it,
+    // the field rules alone.
     await sharedChangeRefusalsWhereShown({
       change,
       locales: showing,
@@ -2730,7 +2739,21 @@ export class SinglePublishAllService extends BaseService {
           fieldConfigs: plan.fieldConfigs,
           slug: plan.slug,
         }),
-      ask: async (locale, shown) => {
+      // A language this publish puts live reads its own pending values too.
+      settledIn: locale => {
+        const own = args.pending.find(pending => pending.locale === locale);
+        if (own === undefined || !movesLanguage(plan.parts, locale)) {
+          return Promise.resolve(undefined);
+        }
+        return Promise.resolve(
+          Object.fromEntries(
+            Object.entries(snapshotRecord(own.snapshot)).filter(([name]) =>
+              perLanguage.has(name)
+            )
+          )
+        );
+      },
+      ask: async (locale, shown, standing) => {
         await withRuleLanguage({ locale, locales: [locale] }, () =>
           this.assertPendingChangesMayBePromoted(
             tx,
@@ -2739,7 +2762,13 @@ export class SinglePublishAllService extends BaseService {
             [{ locale, snapshot: shown }],
             args.options,
             args.promoteGrants,
-            args.promoteReads
+            args.promoteReads,
+            // The language's document as it stands, the change laid over it; its own values are
+            // its own promotion's to validate.
+            {
+              fieldRulesOnly: true,
+              liveStoredFor: () => Promise.resolve(standing),
+            }
           )
         );
         return [];
@@ -2808,7 +2837,9 @@ export class SinglePublishAllService extends BaseService {
     pending: ReadonlyArray<{ locale: string | null; snapshot: unknown }>,
     options: PublishAllSingleLocalesOptions,
     promoteGrants?: () => Promise<CallerGrants>,
-    promoteReads?: boolean
+    promoteReads?: boolean,
+    /** How a shared change in a language that shows it is asked (`sharedChangeRefusalsWhereShown`). */
+    asked?: Pick<PromoteGateContext, "fieldRulesOnly" | "liveStoredFor">
   ): Promise<void> {
     // Nothing goes live that was not live already: nothing to judge.
     if (pending.length === 0) return;
@@ -2889,6 +2920,7 @@ export class SinglePublishAllService extends BaseService {
       // Every language goes live here, so none of them is falling back to
       // another and each one's required values are enforced.
       enforceLocalizedRequired: true,
+      ...asked,
     });
   }
 

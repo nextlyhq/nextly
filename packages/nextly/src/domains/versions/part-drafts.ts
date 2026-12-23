@@ -182,33 +182,27 @@ export async function partKeysOf(
         : // Read off the top-level fields, as the translations table is built from them.
           translatedAsStored(translationColumnsOf(fields), fields).whole
     ),
-    slug => Promise.resolve(keptPerLanguage ? keptPerLanguage(slug) : true)
+    slug => Promise.resolve(keptPerLanguage ? keptPerLanguage(slug) : true),
+    // Through each component's fields, so a component keeping its values whole that places one
+    // kept per language is told by the one inside, as its storage keeps it.
+    readingFieldsOf(componentsOf)
   );
   // The system `title` and `slug` are stored on the shared row and left out
   // of the stored field list; a declared one is classified as declared.
   const declared = new Set(named.map(field => field.name));
   const system = SYSTEM_TEXT_FIELD_NAMES.filter(name => !declared.has(name));
-  // The same shape the storage splits the field's value by, so a held value
-  // is split where its live one is stored.
-  const structured = new Map<string, SharedStructureShape>();
-  // A component whose fields were read and hold no text: the shared part's alone.
-  const sharedComponents = new Set<string>();
-  if (options.translated !== false) {
-    for (const field of named) {
-      if (componentsOf && componentFields.includes(field)) {
-        // A component kept whole is the shared part's, its text included.
-        if (!language.has(field.name)) continue;
-        if (!componentReadable(field, componentsOf)) continue;
-        const shape = componentStructureShape(field, componentsOf);
-        if (shape) structured.set(field.name, shape);
-        else sharedComponents.add(field.name);
-        continue;
-      }
-      if (language.has(field.name)) continue;
-      const shape = sharedStructureShape(field, componentsOf);
-      if (shape) structured.set(field.name, shape);
-    }
-  }
+  const { structured, sharedComponents } =
+    options.translated === false
+      ? {
+          structured: new Map<string, SharedStructureShape>(),
+          sharedComponents: [],
+        }
+      : structuredParts(named, {
+          componentFields,
+          language,
+          componentsOf,
+          keptPerLanguage,
+        });
   for (const name of [...structured.keys(), ...sharedComponents]) {
     language.delete(name);
   }
@@ -222,6 +216,75 @@ export async function partKeysOf(
     ]),
     structured,
   };
+}
+
+/** `componentsOf` as {@link perLanguageFieldNames} reads a component's fields; none without it. */
+function readingFieldsOf(
+  componentsOf: ComponentFieldsOf | undefined
+): ((slug: string) => Promise<readonly PartField[] | null>) | undefined {
+  return componentsOf
+    ? slug => Promise.resolve(componentsOf(slug) ?? null)
+    : undefined;
+}
+
+/**
+ * The fields both parts hold a share of, by the same shape the storage splits each one's value by,
+ * so a held value is split where its live one is stored; and the component fields whose fields
+ * were read and hold no text, the shared part's alone.
+ */
+function structuredParts(
+  named: readonly (PartField & { name: string })[],
+  of: PartsOf
+): {
+  structured: Map<string, SharedStructureShape>;
+  sharedComponents: string[];
+} {
+  const structured = new Map<string, SharedStructureShape>();
+  const sharedComponents: string[] = [];
+  for (const field of named) {
+    const part = structuredPartOf(field, of);
+    if (part === "shared component") sharedComponents.push(field.name);
+    else if (part !== undefined) structured.set(field.name, part);
+  }
+  return { structured, sharedComponents };
+}
+
+/** What {@link structuredParts} reads each field by. */
+interface PartsOf {
+  componentFields: readonly PartField[];
+  language: ReadonlySet<string>;
+  componentsOf: ComponentFieldsOf | undefined;
+  keptPerLanguage: ((slug: string) => boolean) | undefined;
+}
+
+/**
+ * One field's share of {@link structuredParts}: the shape both parts hold it by, a component field
+ * whose fields hold no text (`"shared component"`), or neither.
+ */
+function structuredPartOf(
+  field: PartField & { name: string },
+  of: PartsOf
+): SharedStructureShape | "shared component" | undefined {
+  const { componentsOf, language } = of;
+  if (componentsOf && of.componentFields.includes(field)) {
+    // A component kept whole, placing none kept per language, is the shared part's, its text
+    // included.
+    if (!language.has(field.name) || !componentReadable(field, componentsOf)) {
+      return undefined;
+    }
+    // Read as each component's storage keeps it: a component kept whole holds its own text on its
+    // one row, and only one placed in it keeps text per language.
+    return (
+      componentStructureShape(
+        field,
+        componentsOf,
+        undefined,
+        of.keptPerLanguage
+      ) ?? "shared component"
+    );
+  }
+  if (language.has(field.name)) return undefined;
+  return sharedStructureShape(field, componentsOf) ?? undefined;
 }
 
 /**
