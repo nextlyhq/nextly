@@ -450,6 +450,7 @@ export default function SingleEditPage({
             <SingleFormWithWayBack
               shownCopy={shownCopy}
               smartPublish={publishing.smartPublish}
+              discardSharedChangesAsked={publishing.discardSharedChangesAsked}
               onPublishOthers={
                 removedFromCode ? undefined : publishing.publishOthers
               }

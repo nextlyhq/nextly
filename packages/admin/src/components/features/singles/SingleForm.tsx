@@ -314,6 +314,11 @@ export interface SingleFormProps {
    * sticky bar.
    */
   documentBanner?: React.ReactNode;
+  /**
+   * A request to discard the shared changes of the language being edited,
+   * from a publish refused over them: each new number opens the confirmation.
+   */
+  discardSharedChangesAsked?: number;
   /** Single schema with field definitions */
   schema: SingleSchema;
   /** Current document data */
@@ -822,6 +827,7 @@ export function SingleForm({
   className,
   documentActions,
   documentBanner,
+  discardSharedChangesAsked,
   documentView,
   latest,
   revealOutline,
@@ -1616,6 +1622,7 @@ export function SingleForm({
   // The shared changes this language's pending change holds, as the editor's
   // read says, and their discard: put back, then the Single read again.
   const sharedChangesNote = useSharedChangesNote({
+    asked: discardSharedChangesAsked,
     document,
     language: editingLanguage,
     mayDiscard: mayEdit && !lock.readOnly,

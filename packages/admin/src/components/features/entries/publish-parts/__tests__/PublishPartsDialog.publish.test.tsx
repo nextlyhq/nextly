@@ -299,6 +299,37 @@ describe("the parts listed", () => {
     );
   });
 
+  it("offers to discard the language's shared changes when it is refused over them, closing first", async () => {
+    api.publishParts.mockRejectedValue(
+      refusal(
+        "tagline",
+        "SHARED_EDITS_PENDING",
+        "English (en)'s pending change also edits tagline."
+      )
+    );
+    const onOpenChange = vi.fn();
+    const onDiscardSharedChanges = vi.fn();
+    open({ onOpenChange, onDiscardSharedChanges });
+    await screen.findByRole("alert");
+
+    await userEvent.click(
+      screen.getByRole("button", { name: "Discard shared changes" })
+    );
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(onDiscardSharedChanges).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no discard where the page gives no way to make one", async () => {
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.")
+    );
+    open();
+    await screen.findByRole("alert");
+    expect(
+      screen.queryByRole("button", { name: "Discard shared changes" })
+    ).toBeNull();
+  });
+
   it("marks the language on screen, and no other part", async () => {
     serve(ENGLISH_ALONE);
     open();

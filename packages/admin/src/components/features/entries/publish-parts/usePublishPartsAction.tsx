@@ -67,6 +67,8 @@ export interface PublishPartsActionProps {
   overview?: TranslationOverview;
   /** Told, once a publish from the dialog is done, which languages went live. */
   onPublished?: (result: { published: readonly string[] }) => void;
+  /** See `PublishPartsDialogProps.onDiscardSharedChanges`. */
+  onDiscardSharedChanges?: () => void;
 }
 
 export interface PublishPartsAction {
@@ -155,6 +157,7 @@ export function usePublishPartsAction({
   shown,
   overview,
   onPublished,
+  onDiscardSharedChanges,
 }: PublishPartsActionProps): PublishPartsAction {
   const canPublish = useCan(`publish-${target?.slug ?? ""}`);
   // The workflow's say, read from the same review state the header reads: what holds each part,
@@ -239,6 +242,7 @@ export function usePublishPartsAction({
         onPublished={onPublished}
         review={review}
         asksReason={opening.asksReason}
+        onDiscardSharedChanges={onDiscardSharedChanges}
       />
     );
 

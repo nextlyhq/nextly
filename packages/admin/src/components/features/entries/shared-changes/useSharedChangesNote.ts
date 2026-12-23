@@ -99,6 +99,8 @@ export function useSharedChangesNote(args: {
   /** Whether the form holds edits not yet saved. */
   unsaved: boolean;
   discard: Parameters<typeof useDiscardSharedChanges>[0];
+  /** See `SharedChangesNoteProps.askedToConfirm`. */
+  asked?: number;
 }): Omit<SharedChangesNoteProps, "className"> {
   const onDiscard = useDiscardSharedChanges(args.discard);
   return {
@@ -106,5 +108,6 @@ export function useSharedChangesNote(args: {
     language: args.language ?? "this language",
     onDiscard: args.mayDiscard ? onDiscard : undefined,
     unavailable: args.unsaved ? SAVE_FIRST : undefined,
+    askedToConfirm: args.asked,
   };
 }

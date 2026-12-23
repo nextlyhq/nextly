@@ -68,6 +68,7 @@ import type { PartReview } from "@admin/types/workflows";
 
 import { useReturnFocusOnClose } from "../../releases/dialog-opener";
 import type { LanguageLabel } from "../publishAllOutcomes";
+import { DISCARD_SHARED_CHANGES } from "../shared-changes/shared-changes-copy";
 
 import { changedSinceDescribed, sameMarks } from "./described-changes";
 import type { TranslationOverview } from "./out-of-date";
@@ -146,6 +147,12 @@ export interface PublishPartsDialogProps {
    * menu, rather than at the choice of parts.
    */
   asksReason?: boolean;
+  /**
+   * Offer to discard the language's shared changes when the server refuses
+   * to publish it without them: the way to publish the language alone. The
+   * dialog closes first, and the editor asks before discarding.
+   */
+  onDiscardSharedChanges?: () => void;
 }
 
 /** The request that asks what publishing every language would do. */
@@ -838,6 +845,11 @@ export function PublishPartsDialog(
             labelOf,
           })}
         />
+        <DiscardSharedOffer
+          refusal={refusal}
+          onDiscard={props.onDiscardSharedChanges}
+          onClose={() => onOpenChange(false)}
+        />
 
         {reason !== null ? (
           <ReasonFooter
@@ -962,6 +974,37 @@ function Facts({ facts }: { facts: readonly string[] }): JSX.Element | null {
         <li key={fact}>{fact}</li>
       ))}
     </ul>
+  );
+}
+
+/**
+ * The way to publish a language alone when it is refused over its shared
+ * changes: discard them, which the editor asks before doing. Drawn only for
+ * that refusal, and only where the page gives a way to make the discard.
+ */
+function DiscardSharedOffer({
+  refusal,
+  onDiscard,
+  onClose,
+}: {
+  refusal: unknown;
+  onDiscard: (() => void) | undefined;
+  onClose: () => void;
+}): JSX.Element | null {
+  if (onDiscard === undefined || !needsShared(refusal)) return null;
+  return (
+    <Button
+      type="button"
+      size="sm"
+      variant="outline"
+      className="self-start"
+      onClick={() => {
+        onClose();
+        onDiscard();
+      }}
+    >
+      {DISCARD_SHARED_CHANGES}
+    </Button>
   );
 }
 

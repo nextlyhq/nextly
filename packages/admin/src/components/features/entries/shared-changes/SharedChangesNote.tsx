@@ -19,7 +19,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@nextlyhq/ui";
-import { useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 
 import { Loader2 } from "@admin/components/icons";
 import { Button } from "@admin/components/ui";
@@ -48,6 +48,11 @@ export interface SharedChangesNoteProps {
    * which a discard would start the form again over. Absent when it is.
    */
   unavailable?: string;
+  /**
+   * Asks for the confirmation from elsewhere, such as a publish refused over
+   * these changes: each new number opens it, where the action is offered.
+   */
+  askedToConfirm?: number;
   className?: string;
 }
 
@@ -56,10 +61,21 @@ export function SharedChangesNote({
   language,
   onDiscard,
   unavailable,
+  askedToConfirm,
   className,
 }: SharedChangesNoteProps): JSX.Element | null {
   const [confirming, setConfirming] = useState(false);
   const [running, setRunning] = useState(false);
+  const offered = kept !== null && onDiscard !== undefined && !unavailable;
+  // Opened by a request from elsewhere only where the button itself would be,
+  // and only by a new request: the action becoming available opens nothing.
+  const handled = useRef(askedToConfirm ?? 0);
+  useEffect(() => {
+    const asked = askedToConfirm ?? 0;
+    if (asked === handled.current) return;
+    handled.current = asked;
+    if (offered) setConfirming(true);
+  }, [askedToConfirm, offered]);
   if (kept === null) return null;
 
   const discard = async (): Promise<void> => {

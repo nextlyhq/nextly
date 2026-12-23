@@ -289,6 +289,11 @@ export interface EntryFormProps {
    */
   documentBanner?: ReactNode;
   /**
+   * A request to discard the shared changes of the language being edited,
+   * from a publish refused over them: each new number opens the confirmation.
+   */
+  discardSharedChangesAsked?: number;
+  /**
    * @experimental A plugin's document view to draw in place of the form body,
    * when the route names one. Standalone only: an embedded editor has no
    * address for a view to live at.
@@ -430,6 +435,7 @@ export function EntryForm({
   onViewApi,
   documentActions,
   documentBanner,
+  discardSharedChangesAsked,
   documentView,
   shownCopy,
   smartPublish,
@@ -1033,6 +1039,7 @@ export function EntryForm({
   // The shared changes this language's pending change holds, as the editor's
   // read says, and their discard: put back, then the entry read again.
   const sharedChangesNote = useSharedChangesNote({
+    asked: discardSharedChangesAsked,
     document: mode === "edit" ? entry : null,
     language: editingLanguage,
     mayDiscard: canSave && !lock.readOnly,

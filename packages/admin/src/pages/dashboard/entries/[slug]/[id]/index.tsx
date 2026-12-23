@@ -925,6 +925,7 @@ export default function EditEntryPage({
             {publishing.dialog}
             <EntryForm
               shownCopy={shownCopy}
+              discardSharedChangesAsked={publishing.discardSharedChangesAsked}
               smartPublish={publishing.smartPublish}
               onPublishOthers={
                 removedFromCode ? undefined : publishing.publishOthers

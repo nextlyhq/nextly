@@ -105,4 +105,32 @@ describe("the shared-changes note", () => {
       screen.getByRole("button", { name: "Discard shared changes" })
     ).toBeEnabled();
   });
+
+  it("opens the confirmation on a request from elsewhere, only where the action is offered", () => {
+    const { rerender } = render(
+      <SharedChangesNote kept="by-part" language="French" onDiscard={vi.fn()} />
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    rerender(
+      <SharedChangesNote
+        kept="by-part"
+        language="French"
+        onDiscard={vi.fn()}
+        unavailable="Save or discard your unsaved changes first."
+        askedToConfirm={1}
+      />
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    rerender(
+      <SharedChangesNote
+        kept="by-part"
+        language="French"
+        onDiscard={vi.fn()}
+        askedToConfirm={2}
+      />
+    );
+    expect(screen.getByRole("alertdialog")).toHaveTextContent(
+      "Discard shared changes in French?"
+    );
+  });
 });

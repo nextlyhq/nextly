@@ -12,7 +12,7 @@
  * @module components/features/entries/publish-parts/useDocumentPublishing
  */
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 
 import type { ContributedAction } from "@admin/components/features/entries/EntryForm/DocumentActionBar";
 import type { PartsTarget } from "@admin/hooks/queries/usePublishParts";
@@ -96,6 +96,12 @@ export interface DocumentPublishing
   /** What the header's Publish runs, or undefined where it stays one click. */
   smartPublish: SmartPublish | undefined;
   /**
+   * The editor's requests to discard the language's shared changes, from a
+   * publish refused over them: handed to the form, which opens its
+   * confirmation on each new number.
+   */
+  discardSharedChangesAsked: number;
+  /**
    * Opens the choice at the languages not on screen; undefined where there is no other language
    * or the person may not publish.
    */
@@ -144,6 +150,10 @@ export function useDocumentPublishing({
   editorPath,
   shown,
 }: UseDocumentPublishingOptions): DocumentPublishing {
+  // A publish refused over the language's shared changes asks the editor to
+  // discard them: each request is a new number the editor's form opens its
+  // confirmation on.
+  const [discardSharedChangesAsked, setDiscardSharedChangesAsked] = useState(0);
   const languages = translated ? locales.map(each => each.code) : [];
   const labelOf = languageLabelOf(locales);
   const onScreen = currentLocale ?? defaultLocale;
@@ -185,6 +195,8 @@ export function useDocumentPublishing({
     sharedPending,
     overview,
     onPublished,
+    onDiscardSharedChanges: () =>
+      setDiscardSharedChangesAsked(asked => asked + 1),
   });
   const smartPublish = useSmartPublish({
     target: lifecycleEnabled === true ? target : undefined,
@@ -209,6 +221,7 @@ export function useDocumentPublishing({
     withoutReview,
     dialog,
     smartPublish,
+    discardSharedChangesAsked,
     publishOthers: publishesOthers(contributed, languages)
       ? publishOthers
       : undefined,
