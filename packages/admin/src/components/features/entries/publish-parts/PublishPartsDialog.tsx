@@ -346,9 +346,12 @@ function useDescribedParts({
     enabled: asksEvery,
   });
   const settling = asksEvery && beingAsked(every);
-  // Where a language's change holds the shared values too, the editor's read does not say they
-  // changed; the server does, refusing the language without them. From then on they are a choice
-  // to make for as long as the dialog is open.
+  // Where a language's change holds the shared values too (kept whole), the editor's read says so
+  // (`_sharedChangesPending` beside `_sharedChangesKeptWhole`), which arrives as `sharedPending`
+  // and chooses them, since the language is refused without them. Where the read did not say so
+  // (a change saved since it, or a server that does not tell), the server's refusal of the
+  // language without them does; from then on they are a choice to make for as long as the dialog
+  // is open.
   const [editsShared, setEditsShared] = useState(false);
   const known = {
     languages,
