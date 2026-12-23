@@ -373,9 +373,18 @@ function rowMatching(
   ];
 }
 
-/** `value` as an object with keys, or undefined. */
+/**
+ * Whether `value` is an object with keys: not a list, and not a date, which
+ * is one value judged by its instant (`sameInstant`), never by keys it
+ * hasn't got.
+ */
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(value instanceof Date)
+  );
 }
 
 /** Whether a value is a plain one: no object or list of its own. */

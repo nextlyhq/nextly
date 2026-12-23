@@ -215,6 +215,25 @@ describe("a part the proposal changed, stored as it was before", () => {
     ).toBe(true);
   });
 
+  it("judges a date by its instant, never as an object with no keys", () => {
+    // Changed, and stored as it was: put back.
+    expect(
+      savedKeptBack(
+        new Date("2026-02-01"),
+        new Date("2026-01-01"),
+        new Date("2026-01-01")
+      )
+    ).toBe(true);
+    // The control: stored at the proposed instant, as another object.
+    expect(
+      savedKeptBack(
+        new Date("2026-02-01"),
+        new Date("2026-01-01"),
+        new Date("2026-02-01")
+      )
+    ).toBe(false);
+  });
+
   it("counts rows sharing an id by how many the proposal sent, where one is dropped", () => {
     // One of two rows sharing an id dropped, and the other trimmed by a hook:
     // stored as the save should, nothing kept back.
