@@ -289,17 +289,21 @@ export function languagesOfContent(
   /**
    * The operation the rule judges, where one is: a publish or an unpublish of an entity whose
    * languages share one status moves every language (`statusKeptByLanguage`), so its rule is told
-   * every language whatever language the request names.
+   * every language as the languages it involves, whatever language the request names. The
+   * language it is asked in stays: a rule asked once in each language (`askEachLanguage`) still
+   * judges each, and one keyed on the language alone judges the language named.
    */
   operation?: string
 ): RuleLanguage {
+  if (storedByLanguage(target) === false) return everyLanguage();
   if (
     (operation === "publish" || operation === "unpublish") &&
     statusKeptByLanguage(target) === false
   ) {
-    return everyLanguage();
+    const every = everyLanguage().locales;
+    return every.length === 0 ? language : { ...language, locales: every };
   }
-  return storedByLanguage(target) === false ? everyLanguage() : language;
+  return language;
 }
 
 /** {@link readLanguagesFor}, on the site's registered configuration. */
