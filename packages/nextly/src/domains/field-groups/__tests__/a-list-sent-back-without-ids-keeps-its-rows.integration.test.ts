@@ -91,6 +91,13 @@ describeEachDialect("a list sent back without ids", dialect => {
                 repeatable: true,
               }),
               fieldGroup({ name: "box", component: "boxed" }),
+              repeater({
+                name: "lines",
+                fields: [
+                  text({ name: "words" }),
+                  text({ name: "secret", access: { update: notTheWriter } }),
+                ],
+              }),
             ],
           }),
         ],
@@ -210,6 +217,43 @@ describeEachDialect("a list sent back without ids", dialect => {
       refusedForIds(answer);
       expect(await items()).toEqual(before);
     });
+
+    it.each(["tags", "lines"] as const)(
+      "keeps a protected row removed from %s and adds a new one, as the editor sends them",
+      async list => {
+        // The editor sends ids for the rows it holds and none for a row it adds: an update that
+        // names stored rows adds a row without an id, and the field rules keep the protected row
+        // it removed.
+        const maker = await documentRequests(t, MAKER);
+        const created = await maker.ok(
+          maker.send("POST", "collections/tagged_pages/entries", {
+            title: "one",
+            [list]: [
+              { words: "x", secret: "s1" },
+              { words: "y", secret: "s2" },
+            ],
+          })
+        );
+        const path = `collections/tagged_pages/entries/${String(created.id)}`;
+        const rows = async () =>
+          ((await maker.ok(maker.send("GET", path)))[list] as Doc[]).map(
+            ({ id, words, secret }) => ({ id, words, secret })
+          );
+        const [x, y] = await rows();
+        const writer = await documentRequests(t, WRITER);
+        const read = (await writer.ok(writer.send("GET", path)))[list] as Doc[];
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          [list]: [read[0], { words: "new" }],
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        const after = await rows();
+        expect(after).toContainEqual(x);
+        expect(after).toContainEqual(y);
+        expect(after.filter(row => row.words === "new")).toHaveLength(1);
+        expect(after).toHaveLength(3);
+      }
+    );
 
     it("replaces rows that hold nothing protected with the rows sent", async () => {
       const maker = await documentRequests(t, MAKER);

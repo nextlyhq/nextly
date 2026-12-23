@@ -855,7 +855,7 @@ async function keepProtectedStoredInstances(params: {
           params
         )
       : await keptInstanceList(name, sent, storedRows, slugOf, params);
-    if (!holdsOne) refuseIdlessBesidePutBack(name, sent, kept);
+    if (!holdsOne) refuseIdlessBesidePutBack(name, sent, kept, storedRows);
     if (kept !== undefined) {
       params.data[name] = putBackAsHeld(kept, storedRows, params, {
         name,
@@ -881,16 +881,23 @@ async function keepProtectedStoredInstances(params: {
 }
 
 /**
- * Instances sent without ids are new: where a stored instance its writer may not remove is put back
- * beside them (`kept`), the list would double, so the save is refused and asked for the ids.
+ * Instances sent without ids are new: where an update names no stored instance and a stored one its
+ * writer may not remove is put back beside them (`kept`), the list would double, so the save is
+ * refused and asked for the ids.
  */
 function refuseIdlessBesidePutBack(
   name: string,
   sent: unknown,
-  kept: unknown
+  kept: unknown,
+  storedRows: readonly Record<string, unknown>[]
 ): void {
   if (kept === undefined) return;
-  if (rowsOf(sent).some(row => typeof row.id !== "string" || row.id === "")) {
+  const rows = rowsOf(sent);
+  // Only a resend that names no stored instance at all: where the update carries some instances'
+  // ids, one without an id is an instance it adds, as the editor adds one.
+  const storedIds = new Set(storedRows.map(row => row.id));
+  if (rows.some(row => storedIds.has(row.id))) return;
+  if (rows.some(row => typeof row.id !== "string" || row.id === "")) {
     refuseIdlessBesideKept(name);
   }
 }

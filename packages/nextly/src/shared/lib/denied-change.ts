@@ -352,8 +352,10 @@ export async function keepDeniedAtStored(input: {
 
 /**
  * The first list, by path, where `kept` holds a stored row the update leaves out while the update
- * sends a row without an id: rows that pair by id alone, the stored rows kept and the id-less
- * copies added. A list stored without ids pairs by place and is never one.
+ * names no stored row and sends one without an id: a resend with its ids stripped, whose rows pair
+ * by id alone, the stored rows kept and the id-less copies added. An update naming some stored row
+ * adds a row without an id as a new one, as the editor does. A list stored without ids pairs by
+ * place and is never one.
  */
 function idlessBesideKept(
   update: unknown,
@@ -387,7 +389,16 @@ function listIdlessBesideKept(
     const id = rowId(row);
     return id !== undefined && storedIds.has(id) && !sentIds.has(id);
   });
-  if (keptBeside && update.some(row => rowId(row) === undefined)) return path;
+  // Only a resend that names no stored row at all: where the update carries some rows' ids, a row
+  // without one is a row it adds, as an editor adds one.
+  const namesAStoredRow = update.some(row => storedIds.has(rowId(row) ?? ""));
+  if (
+    keptBeside &&
+    !namesAStoredRow &&
+    update.some(row => rowId(row) === undefined)
+  ) {
+    return path;
+  }
   for (const [index, row] of update.entries()) {
     const id = rowId(row);
     if (id === undefined) continue;
