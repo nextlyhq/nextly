@@ -793,7 +793,7 @@ function storedListPaths(
     }
     return;
   }
-  const pairing = rowPairing(before, after);
+  const pairing = provenancePairing(before, after);
   before.forEach((row, index) => {
     const at = `${prefix}[${index}]`;
     const paired = pairing(index);
@@ -804,6 +804,32 @@ function storedListPaths(
     }
     storedPaths(row, after[paired], at, paths, values);
   });
+}
+
+/**
+ * Where each row of `restored` sits in `permitted`, the same list before the rules put stored rows
+ * back: a row with an id by it (`rowPairing`), and a row without one, which only the caller sends,
+ * as the next row without one, since both lists hold the caller's rows in the caller's order. A
+ * row put back always carries its stored id, so a new row the caller adds is never taken for one.
+ */
+function provenancePairing(
+  restored: readonly unknown[],
+  permitted: readonly unknown[]
+): (index: number) => number | undefined {
+  const byId = rowPairing(restored, permitted);
+  if (!permitted.some(row => rowId(row) !== undefined)) return byId;
+  const idless = [...permitted.keys()].filter(
+    index => rowId(permitted[index]) === undefined
+  );
+  const idlessAt = new Map<number, number>();
+  let next = 0;
+  restored.forEach((row, index) => {
+    if (rowId(row) !== undefined) return;
+    const at = idless[next++];
+    if (at !== undefined) idlessAt.set(index, at);
+  });
+  return index =>
+    rowId(restored[index]) === undefined ? idlessAt.get(index) : byId(index);
 }
 
 /** The stored paths under one record: the keys `permitted` does not hold. */
@@ -999,24 +1025,7 @@ function listsReordered(
   reordered: Set<string>
 ): void {
   if (Array.isArray(live) && Array.isArray(other)) {
-    const ids = (rows: readonly unknown[]) =>
-      rows.map(rowId).filter((id): id is string => id !== undefined);
-    const inOther = new Set(ids(other));
-    const inLive = new Set(ids(live));
-    const liveOrder = ids(live).filter(id => inOther.has(id));
-    const otherOrder = ids(other).filter(id => inLive.has(id));
-    if (liveOrder.join("\u0000") !== otherOrder.join("\u0000"))
-      reordered.add(path);
-    // A repeated id's rows matched in order, as they are keyed.
-    const seen = new Map<string, number>();
-    for (const row of live) {
-      const id = rowId(row);
-      if (id === undefined) continue;
-      const nth = (seen.get(id) ?? 0) + 1;
-      seen.set(id, nth);
-      const match = other[nthRowOf(other, id, nth)];
-      listsReordered(row, match, `${path}.${rowKey(id, nth)}`, reordered);
-    }
+    listReordered(live, other, path, reordered);
     return;
   }
   if (!isRecord(live) || !isRecord(other)) return;
@@ -1025,6 +1034,44 @@ function listsReordered(
       live[key],
       other[key],
       path ? `${path}.${key}` : key,
+      reordered
+    );
+  }
+}
+
+/** {@link listsReordered} for one list, then the rows in it, by id or, without ids, by place. */
+function listReordered(
+  live: readonly unknown[],
+  other: readonly unknown[],
+  path: string,
+  reordered: Set<string>
+): void {
+  // Rows without ids anywhere are told by place, and a list inside one is walked there.
+  if (!live.some(row => rowId(row) !== undefined)) {
+    live.forEach((row, index) =>
+      listsReordered(row, other[index], `${path}[${String(index)}]`, reordered)
+    );
+    return;
+  }
+  const ids = (rows: readonly unknown[]) =>
+    rows.map(rowId).filter((id): id is string => id !== undefined);
+  const inOther = new Set(ids(other));
+  const inLive = new Set(ids(live));
+  const liveOrder = ids(live).filter(id => inOther.has(id));
+  const otherOrder = ids(other).filter(id => inLive.has(id));
+  if (liveOrder.join("\u0000") !== otherOrder.join("\u0000"))
+    reordered.add(path);
+  // A repeated id's rows matched in order, as they are keyed.
+  const seen = new Map<string, number>();
+  for (const row of live) {
+    const id = rowId(row);
+    if (id === undefined) continue;
+    const nth = (seen.get(id) ?? 0) + 1;
+    seen.set(id, nth);
+    listsReordered(
+      row,
+      other[nthRowOf(other, id, nth)],
+      `${path}.${rowKey(id, nth)}`,
       reordered
     );
   }

@@ -80,6 +80,15 @@ function resolve(
   });
 }
 
+describe("storedProvenance of a list with a row the caller adds without an id", () => {
+  it("records only the stored row put back, never the caller's new row", () => {
+    const putBack = { id: "s", secret: "kept" };
+    const kept = { lines: [putBack, { id: "a" }, { words: "new" }] };
+    const permitted = { lines: [{ id: "a" }, { words: "new" }] };
+    expect([...storedProvenance(kept, permitted).paths]).toEqual(["lines[0]"]);
+  });
+});
+
 describe("resolvePromotedDocument", () => {
   describe("rows lined up by id", () => {
     const a = { id: "a", text: "A" };
@@ -90,6 +99,16 @@ describe("resolvePromotedDocument", () => {
         resolve({
           before: { lines: [b, a] },
           live: { lines: [a, b] },
+          applyRules: denies("lines"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("refuses a reorder of an id-keyed list inside rows that carry no ids, under a denied list", async () => {
+      await expect(
+        resolve({
+          before: { lines: [{ items: [{ id: "y" }, { id: "x" }] }] },
+          live: { lines: [{ items: [{ id: "x" }, { id: "y" }] }] },
           applyRules: denies("lines"),
         })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
