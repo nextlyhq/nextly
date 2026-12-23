@@ -137,9 +137,7 @@ import type { Logger } from "../../../shared/types";
 import { editsOver } from "../../audit/lifecycle-fields";
 import { willRecordSingleActivity } from "../../audit/record-activity";
 import { keptEntryId } from "../../collections/services/collection-id";
-import { sharedFieldsEdited } from "../../collections/services/collection-mutation/going-live";
 import { fieldTrustOf } from "../../collections/services/collection-query-service";
-import { isJsonFieldType } from "../../collections/services/collection-utils";
 import { publishCallerOf } from "../../collections/services/publish-gate";
 import {
   judgeStatusSave,
@@ -222,10 +220,7 @@ import { readComponentSubtrees } from "../../field-groups/read-component-subtree
 import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group-mutation-service";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
-import {
-  isFieldLocalized,
-  resolveLocalizedFieldNames,
-} from "../../i18n/classify-fields";
+import { resolveLocalizedFieldNames } from "../../i18n/classify-fields";
 import {
   COMPANION_LOCALE_COLUMN,
   COMPANION_PARENT_COLUMN,
@@ -346,7 +341,9 @@ import {
   mergeComponentPatches,
 } from "../../versions/draft-components";
 import {
+  comparedSharedFields,
   inFieldShape,
+  namedFieldShapes,
   resolveDraftHold,
   sharedEditTakingLanguageDownRefusal,
 } from "../../versions/draft-hold";
@@ -408,6 +405,8 @@ import {
 } from "../../versions/restored-from";
 import { shapeDraftSnapshot } from "../../versions/shape-draft-snapshot";
 import {
+  asIdSet,
+  differingFields,
   outOfDateSharedFields,
   recordSharedBase,
   releaseSharedBase,
@@ -416,6 +415,7 @@ import {
   takeLiveSharedValuesInto,
   takenLiveValues,
   type TakenLiveValues,
+  sameSharedValue,
   wholeWritableFields,
 } from "../../versions/shared-publish-base";
 import {
@@ -859,6 +859,103 @@ export class SingleMutationService extends BaseService {
           (companion?.localizedFields ?? []).map(f => f.name)
         ),
       }
+    );
+  }
+
+  /**
+   * The shared fields a save changes against the Single's live document, judged as a publish
+   * judges shared values (`liveSharedSingle`): its field groups included, the save's values laid
+   * over the live ones as a held save lays them (`mergeComponentPatches`), each field compared
+   * through its view, and its junction links as sets against the links it holds now. Read on `tx`
+   * under the row lock the write holds.
+   */
+  private async sharedFieldsSaveChanges(
+    tx: TransactionContext,
+    args: {
+      singleMeta: DynamicSingleRecord;
+      entryId: string;
+      companion: CompanionSchema | null;
+      /** The language written, whose field-group values are read. */
+      locale: string | null;
+      fieldConfigs: FieldConfig[];
+      componentSchemas: ComponentSchemas | null;
+      save: {
+        values: Record<string, unknown>;
+        components: Record<string, unknown>;
+        links: Record<string, string[]>;
+      };
+    }
+  ): Promise<string[]> {
+    const { live, shared, views } = await this.liveSharedDocument(
+      tx,
+      args.singleMeta,
+      args.entryId,
+      args.companion,
+      args.locale
+    );
+    // The payload spells columns and keeps JSON as text: read by field name, decoded.
+    const values = inFieldShape(
+      namedFieldShapes(args.fieldConfigs),
+      args.save.values
+    );
+    const touched = new Set([
+      ...Object.keys(values),
+      ...Object.keys(args.save.components),
+    ]);
+    const intended = mergeComponentPatches(
+      { ...live, ...values },
+      tagComponentTypes(
+        args.save.components,
+        args.fieldConfigs,
+        slug => args.componentSchemas?.get(slug)?.fields
+      ),
+      args.fieldConfigs,
+      args.componentSchemas
+    );
+    const edited = differingFields(
+      comparedSharedFields(shared, args.fieldConfigs).filter(name =>
+        touched.has(name)
+      ),
+      intended,
+      live,
+      views
+    );
+    const translated = new Set(
+      (args.companion?.localizedFields ?? []).map(field => field.name)
+    );
+    const links = await this.linksChanged(tx, {
+      singleMeta: args.singleMeta,
+      entryId: args.entryId,
+      fieldConfigs: args.fieldConfigs,
+      links: args.save.links,
+    });
+    return [...edited, ...links.filter(name => !translated.has(name))];
+  }
+
+  /**
+   * The junction-backed fields whose links `links` changes against the links the Single holds,
+   * each compared as a set, since a junction keeps no order. Read on `tx`.
+   */
+  private async linksChanged(
+    tx: TransactionContext,
+    args: {
+      singleMeta: DynamicSingleRecord;
+      entryId: string;
+      fieldConfigs: FieldConfig[];
+      links: Record<string, string[]>;
+    }
+  ): Promise<string[]> {
+    const names = Object.keys(args.links);
+    if (names.length === 0) return [];
+    const live = await this.queryService.readManyToManyLinks({
+      executor: tx.getDrizzle<RelationshipDbExecutor>(),
+      sourceTable: args.singleMeta.tableName,
+      entryId: args.entryId,
+      fields: args.fieldConfigs,
+    });
+    return names.filter(
+      name =>
+        !sameSharedValue(asIdSet(args.links[name]), asIdSet(live[name] ?? []))
     );
   }
 
@@ -3970,18 +4067,17 @@ export class SingleMutationService extends BaseService {
         }
       }
 
-      // As a collection entry's save: a publish of one language other than the default that
-      // carries a shared change is also asked as a publish of the shared part, told every language.
-      // Asked here, off the transaction's connection; used under the lock only where the publish
-      // turns out to carry one.
+      // As a collection entry's save: a publish of one language that carries a shared change is
+      // also asked as a publish of the shared part, told every language; the default language's
+      // only while another language is live. Asked here, off the transaction's connection; used
+      // under the lock only where the publish turns out to carry one.
       const sharedPublishRefusal =
         singleHasStatus &&
         !options.overrideAccess &&
         transitionNextStatus === "published" &&
         !sweepAllLocales &&
-        writeLocale !== undefined &&
         this.localization !== undefined &&
-        writeLocale !== this.localization.defaultLocale
+        (singleMeta as { localized?: boolean }).localized === true
           ? await withRuleLanguage(
               writeLanguagesFor(this.localization, EVERY_LOCALE),
               () =>
@@ -4825,33 +4921,6 @@ export class SingleMutationService extends BaseService {
                   )
                 )
               : new Map<string, string | null>();
-          // The payload carries column names (snake_case) and JSON as text, the row its own shape:
-          // both are read as field values first (`inFieldShape`), so only a real change counts.
-          const sharedFields = (
-            fieldConfigs as unknown as (Parameters<
-              typeof isFieldLocalized
-            >[0] & {
-              hasMany?: boolean;
-              relationTo?: unknown;
-            })[]
-          ).flatMap(field =>
-            typeof field.name === "string" && field.name !== "status"
-              ? [
-                  {
-                    name: field.name,
-                    translatable: isFieldLocalized(field, true),
-                    json: isJsonFieldType(field.type, field),
-                  },
-                ]
-              : []
-          );
-          const sharedEdited =
-            singleMeta.localized === true &&
-            sharedFieldsEdited(
-              sharedFields,
-              inFieldShape(sharedFields, mainPayload),
-              inFieldShape(sharedFields, preRow ?? {})
-            ).length > 0;
           // The language written, and its own status: its translation's where the Single
           // publishes each language on its own, the default language's included, whose main row
           // then stands for the shared part; the main row's otherwise.
@@ -4868,51 +4937,81 @@ export class SingleMutationService extends BaseService {
             ownLanguageStatus === "published" &&
             typeof namedSingleStatus === "string" &&
             namedSingleStatus !== "published";
-          const liveElsewhere =
-            (keepsOwnStatus && preRowMainStatus === "published") ||
-            [...liveTranslations].some(
-              ([locale, status]) =>
-                locale !== singleLanguageWritten && status === "published"
-            );
-          if (sharedEdited && takesLanguageDown && liveElsewhere) {
+          // Another language live besides the one written: what still shows a shared value once
+          // this one is taken down.
+          const liveElsewhere = [...liveTranslations].some(
+            ([locale, status]) =>
+              locale !== singleLanguageWritten && status === "published"
+          );
+          const liveAnywhere =
+            preRowMainStatus === "published" ||
+            [...liveTranslations.values()].includes("published");
+          // Judged on the whole document, its field groups and links included, and only where a
+          // live language would show the change: the check reads the live document.
+          const sharedChangeOfSave = async (): Promise<boolean> =>
+            (
+              await this.sharedFieldsSaveChanges(tx, {
+                singleMeta,
+                entryId: existingDoc.id,
+                companion: companionPhysicallyExists ? companion : null,
+                locale: singleLanguageWritten ?? null,
+                fieldConfigs,
+                componentSchemas: singleComponentSchemas,
+                save: {
+                  values: mainPayload,
+                  components: attemptComponentFields,
+                  links: manyToManyLinks,
+                },
+              })
+            ).length > 0;
+          const sharedEdited =
+            singleMeta.localized === true &&
+            (takesLanguageDown ? liveElsewhere : liveAnywhere) &&
+            (await sharedChangeOfSave());
+          if (sharedEdited && takesLanguageDown) {
             throw sharedEditTakingLanguageDownRefusal({
               single: slug,
             });
           }
-          const changesLiveShared =
-            sharedEdited &&
-            !takesLanguageDown &&
-            (preRowMainStatus === "published" ||
-              [...liveTranslations.values()].includes("published"));
+          const changesLiveShared = sharedEdited && !takesLanguageDown;
           // A publish of one language that carries a shared change, in what it sends or in the
           // held change it puts live, is judged as a publish of the shared part too: kept by part,
-          // a waiting shared draft; kept whole, the language's own draft where its shared values
-          // differ from the live row's.
-          const ownDraftChangesShared = async (): Promise<boolean> => {
-            if (draftsKeptByPart()) return false;
-            const own = await new VersionsRepository(tx).findWorkingDraft(
+          // a waiting shared draft whose values differ from the live ones; kept whole, the
+          // language's own draft where its shared values do. The default language is asked so
+          // only while another language is live.
+          const promotedDraftChangesShared = async (): Promise<boolean> => {
+            const draft = await new VersionsRepository(tx).findWorkingDraft(
               { scopeKind: "single", scopeSlug: slug, entryId: existingDoc.id },
-              writeLocale ?? null
+              draftsKeptByPart()
+                ? SHARED_DRAFT_SLOT
+                : (singleLanguageWritten ?? null)
+            );
+            if (draft === undefined) return false;
+            const document = snapshotRecord(draft.snapshot);
+            const { live, shared, views } = await this.liveSharedDocument(
+              tx,
+              singleMeta,
+              existingDoc.id,
+              companionPhysicallyExists ? companion : null,
+              singleLanguageWritten ?? null
             );
             return (
-              own !== undefined &&
-              sharedFieldsEdited(
-                sharedFields,
-                inFieldShape(sharedFields, snapshotRecord(own.snapshot)),
-                inFieldShape(sharedFields, preRow ?? {})
+              differingFields(
+                comparedSharedFields(shared, fieldConfigs).filter(
+                  name => name in document
+                ),
+                document,
+                live,
+                views
               ).length > 0
             );
           };
+          const writesDefaultLanguage =
+            singleLanguageWritten === this.localization?.defaultLocale;
           if (
             sharedPublishRefusal &&
-            (changesLiveShared ||
-              (await this.publishedSaveCarriesSharedDraft(
-                tx,
-                singleMeta,
-                existingDoc.id,
-                "published"
-              )) ||
-              (await ownDraftChangesShared()))
+            (!writesDefaultLanguage || liveElsewhere) &&
+            (changesLiveShared || (await promotedDraftChangesShared()))
           ) {
             transitionDeniedResult = sharedPublishRefusal;
             throw new SingleStatusTransitionDeniedError();
@@ -4945,6 +5044,27 @@ export class SingleMutationService extends BaseService {
           });
           // Set on every attempt, so the one that commits decides.
           heldEditCommitted = holdEdit;
+          // A held change keeps no junction links, so one that changes them is refused rather
+          // than kept without them: a publish of it would never put them live.
+          if (holdEdit) {
+            const linksHeld = await this.linksChanged(tx, {
+              singleMeta,
+              entryId: existingDoc.id,
+              fieldConfigs,
+              links: manyToManyLinks,
+            });
+            if (linksHeld.length > 0) {
+              throw NextlyError.conflict({
+                reason: "state",
+                message: `This save changes ${linksHeld.join(", ")}, which a pending change on this Single can't keep. Save the change with a publish, or leave those links out of this save.`,
+                logContext: {
+                  reason: "held-save-changes-links",
+                  single: slug,
+                  fields: linksHeld,
+                },
+              });
+            }
+          }
 
           // A recorded draft save restored onto a published Single must stay
           // pending. A Single that can no longer hold a draft would take it on

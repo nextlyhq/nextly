@@ -26,7 +26,14 @@ import {
   superAdminUser,
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
-import { defineCollection, defineSingle, json, text } from "../../../config";
+import {
+  defineCollection,
+  defineFieldGroup,
+  defineSingle,
+  fieldGroup,
+  json,
+  text,
+} from "../../../config";
 import {
   describeEachDialect,
   STORAGE_MODES,
@@ -35,6 +42,7 @@ import {
   createTestNextly,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { seedBuilderCollection } from "../../../plugins/__tests__/seed-builder-entity";
 import { NextCacheRevalidator } from "../../../runtime/cache/next-cache-revalidator";
 
 import { documentRequests } from "./helpers/document-requests";
@@ -44,10 +52,32 @@ const MAKER = "shared-maker";
 const SAVER = "shared-saver";
 /** Holds publish, under a rule passing a publish of French alone. */
 const FRENCH_PUBLISHER = "french-publisher";
-/** A publish rule passing only where every language the publish involves is French. */
-const frenchOnly = ({ locales }: { locales?: readonly string[] }) =>
-  (locales ?? []).length > 0 &&
-  (locales ?? []).every(locale => locale === "fr");
+/** Holds publish, under a rule passing a publish of English alone. */
+const ENGLISH_PUBLISHER = "english-publisher";
+/**
+ * The publish rule: for the French publisher, where every language the publish involves is French;
+ * for the English publisher, where every one is English. A super admin is never asked.
+ */
+const oneLanguagePublish = ({
+  locales,
+  user,
+}: {
+  locales?: readonly string[];
+  user?: unknown;
+}) => {
+  const who = String((user as { id?: unknown } | undefined)?.id ?? "");
+  const only =
+    who === FRENCH_PUBLISHER
+      ? "fr"
+      : who === ENGLISH_PUBLISHER
+        ? "en"
+        : undefined;
+  return (
+    only !== undefined &&
+    (locales ?? []).length > 0 &&
+    (locales ?? []).every(locale => locale === only)
+  );
+};
 const HOLDERS = ["an entry", "the Single"] as const;
 type Holder = (typeof HOLDERS)[number];
 /** The ways a save is sent: the editor's Save draft, a status-less save, and `?draft=true`. */
@@ -73,18 +103,43 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         text({ name: "title" }),
         text({ name: "sharedFlag", localized: false }),
         json({ name: "sharedData", localized: false }),
+        fieldGroup({ name: "hero", component: "wait_hero" }),
+        fieldGroup({ name: "cards", component: "wait_card", repeatable: true }),
       ],
     };
     const access = {
       read: () => true,
       update: () => true,
-      publish: frenchOnly,
+      publish: oneLanguagePublish,
     };
 
     beforeAll(async () => {
       t = await createTestNextly({
         dialect,
         perLanguageStorage,
+        // A field group with a translated heading, a shared stamp and a nested group of its own,
+        // and a list of cards each holding a shared tone.
+        fieldGroups: [
+          defineFieldGroup({
+            slug: "wait_hero",
+            fields: [
+              text({ name: "heading" }),
+              text({ name: "stamp", localized: false }),
+              fieldGroup({ name: "badge", component: "wait_badge" }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "wait_badge",
+            fields: [text({ name: "tone", localized: false })],
+          }),
+          defineFieldGroup({
+            slug: "wait_card",
+            fields: [
+              text({ name: "caption" }),
+              text({ name: "tone", localized: false }),
+            ],
+          }),
+        ],
         collections: [
           defineCollection({
             slug: "wait_pages",
@@ -102,8 +157,13 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         "wait_pages",
         "wait_home",
       ]);
-      for (const action of ["update", "publish"]) {
-        await grantTo(t, FRENCH_PUBLISHER, action, ["wait_pages", "wait_home"]);
+      for (const publisher of [FRENCH_PUBLISHER, ENGLISH_PUBLISHER]) {
+        if (publisher === ENGLISH_PUBLISHER) {
+          await userWhoMay(t, publisher, "read", ["wait_pages", "wait_home"]);
+        }
+        for (const action of ["update", "publish"]) {
+          await grantTo(t, publisher, action, ["wait_pages", "wait_home"]);
+        }
       }
     }, 120_000);
 
@@ -621,5 +681,233 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         expect((await by.read(path, "en")).sharedData).toEqual(data);
       }
     );
+
+    /** The field-group values English is published with. */
+    const liveGroups = {
+      hero: { heading: "H", stamp: "live", badge: { tone: "live" } },
+      cards: [{ caption: "C", tone: "live" }],
+    };
+    /** What English's live read shows of the shared field-group values, kept by part. */
+    const liveShared = async (path: string) => {
+      const read = await by.read(path, "en");
+      const hero = read.hero as
+        | { heading?: unknown; stamp?: unknown; badge?: { tone?: unknown } }
+        | undefined;
+      const cards = (read.cards ?? []) as {
+        tone?: unknown;
+        caption?: unknown;
+      }[];
+      return {
+        heading: hero?.heading,
+        stamp: hero?.stamp,
+        badgeTone: hero?.badge?.tone,
+        tones: cards.map(card => card.tone),
+      };
+    };
+    /** French's change to each kind of field-group value. */
+    const GROUP_CHANGES = {
+      "a field group's shared value": {
+        hero: { heading: "Hfr", stamp: "held", badge: { tone: "live" } },
+      },
+      "a nested field group's value": {
+        hero: { heading: "Hfr", stamp: "live", badge: { tone: "held" } },
+      },
+      "a list of field groups": {
+        cards: [
+          { caption: "Cfr", tone: "held" },
+          { caption: "Cfr2", tone: "held" },
+        ],
+      },
+    } as const;
+    type GroupChange = keyof typeof GROUP_CHANGES;
+
+    // A field group's shared values wait as any shared value does: kept whole, the whole group,
+    // which every language shows; kept by part, its shared values, its list and its nested groups.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (Object.keys(GROUP_CHANGES) as GroupChange[]).map(change => ({
+          what,
+          change,
+        }))
+      )
+    )(
+      "a French save never changes $what's live field groups: $change",
+      async ({ what, change }) => {
+        const path = await publishedInEnglish(what);
+        await by.ok(
+          by.save(path, "en", { ...liveGroups, status: "published" })
+        );
+        const before = await liveShared(path);
+        expect(before).toEqual({
+          heading: "H",
+          stamp: "live",
+          badgeTone: "live",
+          tones: ["live"],
+        });
+        await by.ok(
+          by.save(path, "fr", {
+            title: "un",
+            ...GROUP_CHANGES[change],
+            status: "draft",
+          })
+        );
+        expect(await liveShared(path)).toEqual(before);
+        // Neither one who may only save, nor one who may publish French alone, puts it live.
+        const refused = await saver.publish(path, {
+          locales: ["fr"],
+          shared: true,
+        });
+        expect(
+          refused.status,
+          JSON.stringify(refused.json)
+        ).toBeGreaterThanOrEqual(400);
+        const frenchPublisher = await documentRequests(t, FRENCH_PUBLISHER);
+        const french = await frenchPublisher.save(path, "fr", {
+          status: "published",
+        });
+        expect(
+          french.status,
+          JSON.stringify(french.json)
+        ).toBeGreaterThanOrEqual(400);
+        expect(await liveShared(path)).toEqual(before);
+        // A publish with the shared part puts it live: it was held, not lost.
+        const published = await by.publish(path, {
+          locales: ["fr"],
+          shared: true,
+        });
+        expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+          300
+        );
+        expect(await liveShared(path)).not.toEqual(before);
+      }
+    );
+
+    // The default language's publish that changes a shared value another live language shows is
+    // asked as a publish of the shared part too: in what it sends, or in a change held already.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["in the publish", "held already"] as const).map(shared => ({
+          what,
+          shared,
+        }))
+      )
+    )(
+      "an English publish that changes $what's shared value while French is live asks the shared part's permission, $shared",
+      async ({ what, shared }) => {
+        const path = await liveInEnglishAndFrench(what);
+        if (shared === "held already") {
+          await by.ok(by.save(path, "en", { sharedFlag: "held" }));
+        }
+        const englishPublisher = await documentRequests(t, ENGLISH_PUBLISHER);
+        const answer = await englishPublisher.save(path, "en", {
+          title: "two",
+          ...(shared === "in the publish" ? { sharedFlag: "brought" } : {}),
+          status: "published",
+        });
+        expect(
+          answer.status,
+          JSON.stringify(answer.json)
+        ).toBeGreaterThanOrEqual(400);
+        expect((await by.read(path, "fr")).sharedFlag).toBe("live");
+      }
+    );
+
+    // Each one-language publisher may still publish its own language where no shared value moves,
+    // a shared draft holding the live values included.
+    it.each(HOLDERS)(
+      "lets each one-language publisher publish %s's own language while nothing shared changes",
+      async what => {
+        const path = await liveInEnglishAndFrench(what);
+        // A held shared change put back to the live value changes nothing shared.
+        await by.ok(by.save(path, "en", { sharedFlag: "changed" }));
+        await by.ok(by.save(path, "en", { sharedFlag: "live" }));
+        const frenchPublisher = await documentRequests(t, FRENCH_PUBLISHER);
+        const french = await frenchPublisher.save(path, "fr", {
+          title: "deux",
+          status: "published",
+        });
+        expect(french.status, JSON.stringify(french.json)).toBeLessThan(300);
+        const englishPublisher = await documentRequests(t, ENGLISH_PUBLISHER);
+        const english = await englishPublisher.save(path, "en", {
+          title: "two",
+          status: "published",
+        });
+        expect(english.status, JSON.stringify(english.json)).toBeLessThan(300);
+        expect((await by.read(path, "fr")).sharedFlag).toBe("live");
+      }
+    );
+
+    // A many-to-many field kept in a junction, as the Schema Builder makes one, is shared: a
+    // French change to its links waits as any shared value does.
+    it("a French save never changes a builder entry's live links", async () => {
+      await seedBuilderCollection(t.adapter, {
+        slug: "wait_topics",
+        fields: [{ name: "name", type: "text" }],
+      });
+      await seedBuilderCollection(t.adapter, {
+        slug: "wait_stories",
+        status: true,
+        localized: true,
+        versions: {
+          enabled: true,
+          drafts: {
+            enabled: true,
+            autosave: { enabled: false, intervalMs: 2000 },
+          },
+          maxPerDoc: false,
+        },
+        fields: [
+          { name: "headline", type: "text", localized: true },
+          {
+            name: "topics",
+            type: "relationship",
+            options: { relationType: "manyToMany", target: "wait_topics" },
+          },
+        ],
+      });
+      const topic = async (name: string) =>
+        String(
+          (
+            await by.ok(
+              by.send("POST", "collections/wait_topics/entries", {
+                title: name,
+                name,
+              })
+            )
+          ).id
+        );
+      const [first, second] = [await topic("first"), await topic("second")];
+      const created = await by.ok(
+        by.send(
+          "POST",
+          "collections/wait_stories/entries?locale=en&fallback-locale=none",
+          { headline: "one", topics: [first], status: "published" }
+        )
+      );
+      const path = `collections/wait_stories/entries/${String(created.id)}`;
+      const links = async () =>
+        ((await by.read(path, "en")).topics as unknown[]).map(item =>
+          typeof item === "object" && item !== null
+            ? String((item as { id: unknown }).id)
+            : String(item)
+        );
+      expect(await links()).toEqual([first]);
+      await by.ok(
+        by.save(path, "fr", {
+          headline: "un",
+          topics: [second],
+          status: "draft",
+        })
+      );
+      expect(await links()).toEqual([first]);
+      const published = await by.publish(path, {
+        locales: ["fr"],
+        shared: true,
+      });
+      expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+        300
+      );
+      expect(await links()).toEqual([second]);
+    });
   });
 });
