@@ -4,6 +4,7 @@ import {
   mayWriteEntry,
   NextlyError,
   type PluginRouteContext,
+  type PluginTransaction,
   type ServiceOpts,
 } from "@nextlyhq/plugin-sdk";
 import { isUniqueViolation } from "@nextlyhq/plugin-sdk/schema";
@@ -14,7 +15,7 @@ import { factsOf, SUGGESTION_AUDIT_KINDS, writeActivity } from "./activity";
 import { attributionOf, type AIAttribution } from "./attribution";
 import { deciderOf } from "./caller";
 import { contentHashOf } from "./hash";
-import { recordVersionOrigin } from "./origins";
+import { insertVersionOrigin } from "./origins";
 import type { SuggestionSite } from "./started";
 import type { AISuggestionState } from "./states";
 import {
@@ -377,13 +378,39 @@ export async function recoverLapsedClaims(
   for (const row of lapsed) await putBack(site, row, "waiting", "lapsed");
 }
 
-/** The answer to an accept whose claim lapsed and was taken up during its save. */
+/**
+ * The answer to an accept whose claim lapsed and was taken up during its
+ * save: the save is undone with the accept's transaction.
+ */
 function claimLost(id: string): NextlyError {
   return NextlyError.conflict({
     reason: "state",
     message:
-      "Your change was saved, but the suggestion was opened again while it saved, so it isn't marked accepted. Look at the field before deciding the suggestion.",
+      "The suggestion was opened again while your change was saving, so nothing was saved. Look at the field before deciding the suggestion.",
     logContext: { reason: "ai-suggestion-claim-lapsed", id },
+  });
+}
+
+/**
+ * An accept's save refused because the entry changed while it saved,
+ * answered plainly: a save made since the person read it (`STALE_VERSION`),
+ * or another save taking the version number it needed (`CONFLICT`). Since
+ * the accept's transaction is undone, nothing was saved. A conflict that
+ * carries what its caller needs to act on (its public data), and anything
+ * else, is answered as it came.
+ */
+function plainConflict(error: unknown, id: string): unknown {
+  if (!NextlyError.is(error)) return error;
+  const raced =
+    error.code === "STALE_VERSION" ||
+    (error.code === "CONFLICT" && error.publicData === undefined);
+  if (!raced) return error;
+  return NextlyError.conflict({
+    reason: "state",
+    message:
+      "This entry changed while the suggestion was being accepted, so nothing was saved. Look at the field again, then accept.",
+    cause: error,
+    logContext: { reason: "ai-suggestion-accept-conflict", id },
   });
 }
 
@@ -430,11 +457,15 @@ export function requirePerson(ctx: PluginRouteContext): {
  * one missing or stale is refused, and the refusal doesn't say the hash.
  *
  * The suggestion is claimed (`accepting`) before the write, so two accepts
- * at once write once; a write that fails puts the claim back and is answered
- * as it came (a person who lost the right to edit is refused, and the
- * suggestion is still theirs to decide). The claim's end, either way, matches
- * this accept's own claim, so one whose lease lapsed mid-save and was taken
- * again neither completes nor reopens the newer claim.
+ * at once write once. The save, the claim made accepted, the run kept and
+ * the version's origin are one transaction: a failure in any of them undoes
+ * the save, puts the claim back and is answered as it came (a person who
+ * lost the right to edit is refused, and the suggestion is still theirs to
+ * decide; a conflict with another save is answered plainly, and nothing was
+ * saved). The claim's end, either way, matches this accept's own claim, so
+ * one whose lease lapsed mid-save and was taken again neither completes nor
+ * reopens the newer claim, and its save is undone. The activity row is
+ * written once the accept stands.
  */
 export async function acceptSuggestion(
   site: SuggestionSite,
@@ -473,24 +504,42 @@ export async function acceptSuggestion(
     reviewedAt: new Date(),
   });
   if (claim === null) throw alreadyDecided(id);
+  const asCaller = await asCallerIn(ctx, req, row.language);
+  const lost = claimLost(id);
   let written: unknown;
   try {
-    written = await ctx.services.collections.updateEntry(
-      row.collection,
-      row.entryId,
-      acceptedValues(row, entry[REV]),
-      await asCallerIn(ctx, req, row.language)
-    );
-    assertStored(row, entry[row.field], written);
+    // One transaction for the accept: the person's save (core's update joins
+    // it), the claim made accepted, the run kept and the version's origin.
+    // All of it stands, or none of it does, so no failure leaves a save
+    // without its accept, or an accept without its record.
+    written = await site.db.transaction(async tx => {
+      const saved = await ctx.services.collections.updateEntry(
+        row.collection,
+        row.entryId,
+        acceptedValues(row, entry[REV]),
+        asCaller
+      );
+      await assertStored(ctx, row, entry[row.field], saved);
+      // Accepted only while this accept's claim still holds it: one whose
+      // lease lapsed during the save, and that was reopened or claimed
+      // again, is someone else's to decide now, and the save goes with it.
+      if (!(await completeClaim(tx, id, claim))) throw lost;
+      await recordAccepted(tx, row, decider.userId, saved);
+      return saved;
+    });
   } catch (error) {
     await putBack(site, row, before, claim);
-    throw error;
+    throw error === lost ? lost : plainConflict(error, id);
   }
-  // The save is done: now accepted, and its run kept, while this accept's
-  // claim still holds it. One whose lease lapsed during the save, and that
-  // was reopened or claimed again, is someone else's to decide now.
-  if (!(await completeClaim(site.db, id, claim))) throw claimLost(id);
-  await recordAccepted(site, row, decider.userId, req, written);
+  // Its activity row, once the accept stands: outside the transaction, so
+  // the log never records an accept that was undone.
+  await writeActivity(
+    site.audit,
+    SUGGESTION_AUDIT_KINDS.accepted,
+    decider.userId,
+    factsOf(attributionOf(row), placeOfRow(row), "session"),
+    req
+  );
   const item = isRecord(written) ? written["item"] : undefined;
   const after = isRecord(item) ? item[REV] : undefined;
   return {
@@ -521,42 +570,64 @@ async function requireWritable(
   if (ctx.caller === null) {
     throw notWritable(row, "ai-suggestion-accept-no-caller");
   }
-  const may = await mayWriteEntry(await ctx.caller.identity(), {
+  if (!(await mayWriteProposal(ctx, row))) {
+    throw notWritable(row, "ai-suggestion-field-not-writable");
+  }
+}
+
+/**
+ * Whether the route's caller may write the suggestion's proposal into its
+ * field: core's write check (`mayWriteEntry`) for their identity, the
+ * suggestion's entry and language, and the one field with the value
+ * proposed, so a field rule that reads the value judges it.
+ */
+async function mayWriteProposal(
+  ctx: PluginRouteContext,
+  row: SuggestionRow
+): Promise<boolean> {
+  if (ctx.caller === null) return false;
+  return mayWriteEntry(await ctx.caller.identity(), {
     collection: row.collection,
     id: row.entryId,
     fields: [row.field],
     data: { [row.field]: proposedOf(row) },
     ...(row.language === null ? {} : { locale: row.language }),
   });
-  if (!may) throw notWritable(row, "ai-suggestion-field-not-writable");
 }
 
 /**
  * The final guard: refuses an accept whose save discarded the proposed
- * value: the save's
- * own field rules strip a field the person may not change without a word,
- * so the stored entry the save answers is what says whether the value was
- * written. Thrown before anything of the suggestion is consumed: the claim
- * is put back, and it stays open.
+ * value: the save's own field rules strip a field the person may not change
+ * without a word, so the stored entry the save answers is what says whether
+ * the value was written. Thrown inside the accept's transaction, so the save
+ * is undone with it; the claim is put back, and the suggestion stays open.
+ *
+ * A field that still holds the value it had, though another was proposed,
+ * is the one outcome the stored entry can't decide: the field rules may
+ * have stripped the proposal, or the save's hooks may have made of it the
+ * value the field already held (a trimmed copy of it, say). Core's write
+ * check is asked again for that one ({@link mayWriteProposal}, in the
+ * suggestion's language): where the person may still write the proposal,
+ * nothing stripped it, and the save went through as the hooks made it.
  *
  * @throws NextlyError (`FORBIDDEN`) naming the field, never a value.
  */
-function assertStored(
+async function assertStored(
+  ctx: PluginRouteContext,
   row: SuggestionRow,
   previous: unknown,
   written: unknown
-): void {
+): Promise<void> {
   const item = isRecord(written) ? written["item"] : undefined;
-  const proposed = proposedOf(row);
-  // Discarded: the field is gone from what was stored, or it still holds the
-  // value it had though a different one was proposed. A value a hook made
-  // of the proposal (trimmed, say) is a save that went through.
-  const discarded =
-    !isRecord(item) ||
-    !Object.hasOwn(item, row.field) ||
-    (isDeepStrictEqual(item[row.field], previous) &&
-      !isDeepStrictEqual(proposed, previous));
-  if (discarded) throw notWritable(row, "ai-suggestion-value-not-stored");
+  if (!isRecord(item) || !Object.hasOwn(item, row.field)) {
+    throw notWritable(row, "ai-suggestion-value-not-stored");
+  }
+  const unchanged =
+    isDeepStrictEqual(item[row.field], previous) &&
+    !isDeepStrictEqual(proposedOf(row), previous);
+  if (unchanged && !(await mayWriteProposal(ctx, row))) {
+    throw notWritable(row, "ai-suggestion-value-not-stored");
+  }
 }
 
 /**
@@ -615,18 +686,18 @@ function acceptedValues(
 }
 
 /**
- * Records an accept once it is saved: the run's ledger row kept, what AI made
- * the version it wrote with (and who accepted it), and one activity row.
+ * Records an accept in the transaction its save is made in: the run's
+ * ledger row kept, and what AI made the version it wrote with (and who
+ * accepted it). Either failing undoes the save and the accept with it.
  */
 async function recordAccepted(
-  site: SuggestionSite,
+  tx: PluginTransaction,
   row: SuggestionRow,
   reviewerId: string,
-  req: Request,
   written: unknown
 ): Promise<void> {
-  if (row.runId !== null) await updateRunResult(site.db, row.runId, "kept");
-  await recordVersionOrigin(site, {
+  if (row.runId !== null) await updateRunResult(tx, row.runId, "kept");
+  await insertVersionOrigin(tx, {
     collection: row.collection,
     entryId: row.entryId,
     language: row.language,
@@ -637,13 +708,6 @@ async function recordAccepted(
     suggestionId: row.id,
     reviewerId,
   });
-  await writeActivity(
-    site.audit,
-    SUGGESTION_AUDIT_KINDS.accepted,
-    reviewerId,
-    factsOf(attributionOf(row), placeOfRow(row), "session"),
-    req
-  );
 }
 
 /** The durable versions a save answered it recorded (`versions`), or none. */

@@ -54,6 +54,7 @@ import {
 import { activityWords } from "./activity";
 import { cleanUpSuggestions } from "./cleanup";
 import { aiOriginsOfEntry, recordVersionOrigin } from "./origins";
+import { recoverLapsedClaims } from "./review";
 import { suggestionsOf, type SuggestionSite } from "./started";
 import * as suggestionStore from "./store";
 import {
@@ -308,6 +309,23 @@ function describeSuggestions(dialect: TestDialect): void {
           },
           versions,
         });
+      }
+
+      /**
+       * The site's suggestions, its package started first by a run of its
+       * own, as every site's first run starts it: a test that keeps a
+       * suggestion by hand stands alone, whatever ran before it.
+       */
+      async function startedSuggestions(): Promise<SuggestionSite> {
+        await run(
+          "alt-suggestion",
+          "notes",
+          await entry("notes", "first run"),
+          {
+            user: site.ids.editor ?? "",
+          }
+        );
+        return site.suggestions();
       }
 
       /** An entry's versions, newest first, as the system reads them. */
@@ -891,9 +909,10 @@ function describeSuggestions(dialect: TestDialect): void {
           const id = String(
             (made as unknown as { item: { id: string | number } }).item.id
           );
+          const suggestions = await startedSuggestions();
           const { kept } = await keepSuggestion(
-            site.suggestions().db,
-            site.suggestions().dialect,
+            suggestions.db,
+            suggestions.dialect,
             {
               ...seedOf(id, "memo"),
               proposedValue: { value: "a proposed memo" },
@@ -953,9 +972,10 @@ function describeSuggestions(dialect: TestDialect): void {
           );
           // A property new to a JSON value, whose field sits in a group with
           // no name: one value, readable whole by whoever reads the field.
+          const suggestions = await startedSuggestions();
           const { kept } = await keepSuggestion(
-            site.suggestions().db,
-            site.suggestions().dialect,
+            suggestions.db,
+            suggestions.dialect,
             {
               ...seedOf(id, "payload"),
               proposedValue: { value: { summary: "New content" } },
@@ -1970,44 +1990,24 @@ function describeSuggestions(dialect: TestDialect): void {
           const suggestion = await openOne("articles", id);
           // Paused between the accept's save and its origin being written:
           // when the accept settles the run's ledger row (the step just
-          // before), the same person saves the entry again.
-          const started = site.suggestions() as { db: Db };
-          const db = started.db;
+          // before, in the accept's own transaction), the same person saves
+          // the entry again.
+          const keep = ledgerRecord.updateRunResult;
           let competing: number | null | undefined;
-          started.db = new Proxy(db, {
-            get(target, prop, receiver) {
-              if (prop === "update") {
-                return (table: unknown, set: unknown) => {
-                  const builder = target.update(
-                    table as Parameters<Db["update"]>[0],
-                    set as Parameters<Db["update"]>[1]
-                  );
-                  if (table !== usageTable || competing !== undefined) {
-                    return builder;
-                  }
-                  return {
-                    where: async (condition: unknown) => {
-                      await site.t.nextly.update({
-                        collection: "articles",
-                        id,
-                        overrideAccess: true,
-                        user: { id: site.ids.editor },
-                        data: { title: "Edited meanwhile", _overwrite: true },
-                      } as never);
-                      competing =
-                        (await versionsOf("articles", id))[0]?.versionNo ??
-                        null;
-                      return builder.where(
-                        condition as Parameters<typeof builder.where>[0]
-                      );
-                    },
-                  };
-                };
-              }
-              const value: unknown = Reflect.get(target, prop, receiver);
-              return typeof value === "function" ? value.bind(target) : value;
-            },
-          });
+          const pausing = vi
+            .spyOn(ledgerRecord, "updateRunResult")
+            .mockImplementationOnce(async (db, runId, result) => {
+              await site.t.nextly.update({
+                collection: "articles",
+                id,
+                overrideAccess: true,
+                user: { id: site.ids.editor },
+                data: { title: "Edited meanwhile", _overwrite: true },
+              } as never);
+              competing =
+                (await versionsOf("articles", id))[0]?.versionNo ?? null;
+              return keep(db, runId, result);
+            });
           let accepted: Answer;
           try {
             accepted = await route(
@@ -2016,7 +2016,7 @@ function describeSuggestions(dialect: TestDialect): void {
               { cookie: site.cookies.editor }
             );
           } finally {
-            started.db = db;
+            pausing.mockRestore();
           }
           expect(accepted.status).toBe(200);
           const versions = await versionsOf("articles", id);
@@ -2085,7 +2085,7 @@ function describeSuggestions(dialect: TestDialect): void {
           const id = String(
             (made as unknown as { item: { id: string | number } }).item.id
           );
-          await recordVersionOrigin(site.suggestions(), {
+          await recordVersionOrigin(await startedSuggestions(), {
             collection: "pages",
             entryId: id,
             language: null,
@@ -2242,6 +2242,26 @@ function describeSuggestions(dialect: TestDialect): void {
         async () => {
           const db = site.suggestions().db;
           const table = db.table(suggestionsTable);
+          /**
+           * Where the second claim stands once the first accept has ended.
+           * On PostgreSQL and MySQL it was made on a connection of its own,
+           * committed, and the first accept leaves it. On SQLite, one
+           * connection, it was made inside the first accept's transaction,
+           * which undid it with the save, and the first accept put its own
+           * claim back: open again, and no one's.
+           */
+          const expectTakenOrUndone = (
+            row: { state: string; reviewerId: string | null } | undefined
+          ) => {
+            if (dialect === "sqlite") {
+              expect(row).toMatchObject({ state: "waiting", reviewerId: null });
+            } else {
+              expect(row).toMatchObject({
+                state: "accepting",
+                reviewerId: "second-person",
+              });
+            }
+          };
           /** Mid-save: the accept's claim lapses, and a second person claims it. */
           const takenDuringSave = (id: string, then?: () => never) => {
             const taken: { claim: unknown } = { claim: null };
@@ -2275,9 +2295,9 @@ function describeSuggestions(dialect: TestDialect): void {
             });
             expect(first.claim).not.toBeNull();
             expect(late.status, JSON.stringify(late.json)).toBe(409);
-            const held = (await rowsOf(doneId))[0];
-            expect(held?.state).toBe("accepting");
-            expect(held?.reviewerId).toBe("second-person");
+            // Its save went with it: the field holds what it held.
+            expect((await read("notes", doneId))["alt"]).toBe("late done");
+            expectTakenOrUndone((await rowsOf(doneId))[0]);
 
             // The first accept's save fails late: it doesn't reopen the
             // second person's claim.
@@ -2294,12 +2314,229 @@ function describeSuggestions(dialect: TestDialect): void {
             });
             expect(second.claim).not.toBeNull();
             expect(failed.status).not.toBe(200);
-            const kept = (await rowsOf(failId))[0];
-            expect(kept?.state).toBe("accepting");
-            expect(kept?.reviewerId).toBe("second-person");
+            expect((await read("notes", failId))["alt"]).toBe("late fail");
+            expectTakenOrUndone((await rowsOf(failId))[0]);
           } finally {
             noteSaving.during = undefined;
           }
+        },
+        SLOW
+      );
+
+      it(
+        "leaves nothing of an accept whose record fails after its save, and saves once when it is accepted again",
+        async () => {
+          const id = await entry("articles", "old alt");
+          await run("alt-suggestion", "articles", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("articles", id);
+          const runId = (suggestion["attribution"] as { runId: string }).runId;
+          const path = `suggestions/${String(suggestion["id"])}/accept`;
+          const before = await versionsOf("articles", id);
+          const db = site.suggestions().db;
+          const originsOfEntry = () =>
+            db
+              .select(versionOrigins)
+              .where(eq(db.table(versionOrigins).entryId, id))
+              .all();
+          // The ledger refuses the write that keeps the run, after the save.
+          const failing = vi
+            .spyOn(ledgerRecord, "updateRunResult")
+            .mockRejectedValueOnce(new Error("the ledger is unavailable"));
+          let refused: Answer;
+          try {
+            refused = await route("POST", path, {
+              cookie: site.cookies.editor,
+            });
+          } finally {
+            failing.mockRestore();
+          }
+          expect(refused.status).toBe(500);
+          // Nothing of it stands: no save, no version, no accept, no record.
+          expect((await read("articles", id, true))["alt"]).toBe("old alt");
+          expect(await versionsOf("articles", id)).toHaveLength(before.length);
+          expect((await rowsOf(id))[0]).toMatchObject({
+            state: "waiting",
+            reviewerId: null,
+          });
+          expect((await ledgerRow(runId))?.result).toBe("waiting");
+          expect(await originsOfEntry()).toEqual([]);
+          // Accepted again, it saves once: one version, one record of it.
+          const accepted = await route("POST", path, {
+            cookie: site.cookies.editor,
+          });
+          expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+          expect((await read("articles", id, true))["alt"]).toBe(ANSWER);
+          const after = await versionsOf("articles", id);
+          expect(after).toHaveLength(before.length + 1);
+          expect((await ledgerRow(runId))?.result).toBe("kept");
+          expect((await originsOfEntry()).map(row => row.versionNo)).toEqual([
+            after[0]?.versionNo,
+          ]);
+        },
+        SLOW
+      );
+
+      it(
+        "undoes an accept's save when its claim lapses and is recovered while it saves",
+        async () => {
+          const id = await entry("notes", "recovered mid-save");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("notes", id);
+          const suggestionId = String(suggestion["id"]);
+          const runId = (suggestion["attribution"] as { runId: string }).runId;
+          const db = site.suggestions().db;
+          let recovered = false;
+          // Mid-save, its lease lapses and another request settles the
+          // lapsed claim, opening the suggestion again.
+          noteSaving.during = async () => {
+            await db
+              .update(suggestionsTable, {
+                reviewedAt: new Date(
+                  Date.now() - ACCEPT_CLAIM_LEASE_MS - 60_000
+                ),
+              })
+              .where(eq(db.table(suggestionsTable).id, suggestionId));
+            const lapsed = await suggestionStore.findSuggestion(
+              db,
+              suggestionId
+            );
+            if (lapsed !== null) {
+              await recoverLapsedClaims(site.suggestions(), [lapsed]);
+              recovered = true;
+            }
+          };
+          let late: Answer;
+          try {
+            late = await route("POST", `suggestions/${suggestionId}/accept`, {
+              cookie: site.cookies.editor,
+            });
+          } finally {
+            noteSaving.during = undefined;
+          }
+          expect(recovered).toBe(true);
+          expect(late.status, JSON.stringify(late.json)).toBe(409);
+          expect(JSON.stringify(late.json)).toContain("nothing was saved");
+          // The save went with the accept: the field holds what it held,
+          // and the suggestion is open, its run waiting.
+          expect((await read("notes", id))["alt"]).toBe("recovered mid-save");
+          expect((await rowsOf(id))[0]?.state).toBe("waiting");
+          expect((await ledgerRow(runId))?.result).toBe("waiting");
+        },
+        SLOW
+      );
+
+      it(
+        "answers plainly, and saves nothing, when another save changes the entry while an accept saves",
+        async () => {
+          const id = await entry("notes", "raced alt");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("notes", id);
+          // Another save lands after the accept read the entry and before
+          // its save, which is then made against a version no longer
+          // current.
+          const claim = suggestionStore.claimForAccept;
+          const racing = vi
+            .spyOn(suggestionStore, "claimForAccept")
+            .mockImplementationOnce(async (db, claimed, set) => {
+              await site.t.nextly.update({
+                collection: "notes",
+                id,
+                overrideAccess: true,
+                data: { title: "Saved meanwhile", _overwrite: true },
+              } as never);
+              return claim(db, claimed, set);
+            });
+          let raced: Answer;
+          try {
+            raced = await route(
+              "POST",
+              `suggestions/${String(suggestion["id"])}/accept`,
+              { cookie: site.cookies.editor }
+            );
+          } finally {
+            racing.mockRestore();
+          }
+          expect(raced.status, JSON.stringify(raced.json)).toBe(409);
+          expect(JSON.stringify(raced.json)).toContain(
+            "This entry changed while the suggestion was being accepted, so nothing was saved."
+          );
+          expect((await read("notes", id))["alt"]).toBe("raced alt");
+          expect((await read("notes", id))["title"]).toBe("Saved meanwhile");
+          expect((await rowsOf(id))[0]?.state).toBe("waiting");
+        },
+        SLOW
+      );
+
+      it(
+        "completes an accept whose save a hook turns back into the value the field already holds",
+        async () => {
+          const id = await entry("notes", "padded alt");
+          const suggestions = await startedSuggestions();
+          const { kept } = await keepSuggestion(
+            suggestions.db,
+            suggestions.dialect,
+            {
+              ...seedOf(id, "alt"),
+              contentHash: hashOf("padded alt"),
+              proposedValue: { value: "  padded alt  " },
+            }
+          );
+          const accepted = await route(
+            "POST",
+            `suggestions/${kept.id}/accept`,
+            { cookie: site.cookies.editor }
+          );
+          expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+          expect((await read("notes", id))["alt"]).toBe("padded alt");
+          expect((await rowsOf(id))[0]?.state).toBe("accepted");
+        },
+        SLOW
+      );
+
+      it(
+        "refuses an accept whose save the field's rule stripped, the rule closing after the check before it",
+        async () => {
+          const id = await entry("notes", "closing alt");
+          const suggestions = await startedSuggestions();
+          const { kept } = await keepSuggestion(
+            suggestions.db,
+            suggestions.dialect,
+            {
+              ...seedOf(id, "alt"),
+              contentHash: hashOf("closing alt"),
+              proposedValue: { value: "a new alt" },
+            }
+          );
+          // The field's rule closes to the person once the accept has passed
+          // its check before the save, as it claims the suggestion.
+          const claim = suggestionStore.claimForAccept;
+          const closing = vi
+            .spyOn(suggestionStore, "claimForAccept")
+            .mockImplementationOnce(async (db, claimed, set) => {
+              altLockedFor.add(site.ids.editor ?? "");
+              return claim(db, claimed, set);
+            });
+          let refused: Answer;
+          try {
+            refused = await route("POST", `suggestions/${kept.id}/accept`, {
+              cookie: site.cookies.editor,
+            });
+          } finally {
+            closing.mockRestore();
+            altLockedFor.delete(site.ids.editor ?? "");
+          }
+          expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+          expect((await read("notes", id))["alt"]).toBe("closing alt");
+          expect((await rowsOf(id))[0]).toMatchObject({
+            state: "waiting",
+            reviewerId: null,
+          });
         },
         SLOW
       );

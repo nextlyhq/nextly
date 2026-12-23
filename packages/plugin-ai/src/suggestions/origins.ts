@@ -1,4 +1,4 @@
-import type { PluginContext } from "@nextlyhq/plugin-sdk";
+import type { PluginContext, PluginTransaction } from "@nextlyhq/plugin-sdk";
 import {
   desc,
   eq,
@@ -58,47 +58,60 @@ export interface NewVersionOrigin {
 
 /**
  * Records what AI made the versions a save just wrote with, one row against
- * each version it recorded (a row with no number where it recorded none).
- * Best effort: the save stands whatever this meets, so a failure is logged,
- * never thrown.
+ * each version it recorded (a row with no number where it recorded none),
+ * on `db`: the transaction the save is made in, where the record must stand
+ * or fall with it. Throws what the insert meets.
+ */
+export async function insertVersionOrigin(
+  db: PluginContext["db"] | PluginTransaction,
+  origin: NewVersionOrigin
+): Promise<void> {
+  const { attribution: a } = origin;
+  const versions =
+    origin.versions.length > 0
+      ? origin.versions
+      : [{ versionNo: null, locale: origin.language }];
+  await db.insert(
+    versionOrigins,
+    versions.map(version => ({
+      id: newRunId(),
+      collection: origin.collection,
+      entryId: origin.entryId,
+      // The version's own language: none for one of a value every
+      // language shares, whatever language the result named.
+      language: version.locale,
+      versionNo: version.versionNo,
+      via: origin.via,
+      suggestionId: origin.suggestionId ?? null,
+      reviewerId: origin.reviewerId ?? null,
+      taskOwner: a.taskOwner,
+      taskName: a.taskName,
+      taskVersion: a.taskVersion,
+      provider: a.provider ?? "unknown",
+      model: a.model ?? "unknown",
+      personId: a.personId,
+      agentId: a.agentId,
+      agentName: a.agentName,
+      startedBy: a.startedBy ?? "api",
+      madeByKeyId: a.madeByKeyId,
+      runId: a.runId,
+      at: new Date(),
+    }))
+  );
+}
+
+/**
+ * Records what AI made the versions a save just wrote with
+ * ({@link insertVersionOrigin}), where the save has already committed on
+ * its own. Best effort: the save stands whatever this meets, so a failure is
+ * logged, never thrown.
  */
 export async function recordVersionOrigin(
   site: SuggestionSite,
   origin: NewVersionOrigin
 ): Promise<void> {
   try {
-    const { attribution: a } = origin;
-    const versions =
-      origin.versions.length > 0
-        ? origin.versions
-        : [{ versionNo: null, locale: origin.language }];
-    await site.db.insert(
-      versionOrigins,
-      versions.map(version => ({
-        id: newRunId(),
-        collection: origin.collection,
-        entryId: origin.entryId,
-        // The version's own language: none for one of a value every
-        // language shares, whatever language the result named.
-        language: version.locale,
-        versionNo: version.versionNo,
-        via: origin.via,
-        suggestionId: origin.suggestionId ?? null,
-        reviewerId: origin.reviewerId ?? null,
-        taskOwner: a.taskOwner,
-        taskName: a.taskName,
-        taskVersion: a.taskVersion,
-        provider: a.provider ?? "unknown",
-        model: a.model ?? "unknown",
-        personId: a.personId,
-        agentId: a.agentId,
-        agentName: a.agentName,
-        startedBy: a.startedBy ?? "api",
-        madeByKeyId: a.madeByKeyId,
-        runId: a.runId,
-        at: new Date(),
-      }))
-    );
+    await insertVersionOrigin(site.db, origin);
   } catch (error) {
     site.logger.error("An AI version's origin could not be recorded", {
       kind: "ai-version-origin-not-recorded",
