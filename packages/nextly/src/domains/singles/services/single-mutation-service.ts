@@ -347,6 +347,7 @@ import {
   mayChangeShared,
   namedFieldShapes,
   resolveDraftHold,
+  sharedEditCannotWaitRefusal,
   sharedEditTakingLanguageDownRefusal,
   structuredSharesChanged,
 } from "../../versions/draft-hold";
@@ -5055,11 +5056,9 @@ export class SingleMutationService extends BaseService {
             });
           }
           const changesLiveShared = sharedEdited && !takesLanguageDown;
-          // A publish of one language that carries a shared change, in what it sends or in the
-          // held change it puts live, is judged as a publish of the shared part too: kept by part,
-          // a waiting shared draft whose values differ from the live ones; kept whole, the
-          // language's own draft where its shared values do. The default language is asked so
-          // only while another language is live.
+          // Whether the held change a publish promotes changes a shared value: kept by part, a
+          // waiting shared draft whose values differ from the live ones; kept whole, the
+          // language's own draft where its shared values do.
           const promotedDraftChangesShared = async (): Promise<boolean> => {
             const draft = await new VersionsRepository(tx).findWorkingDraft(
               { scopeKind: "single", scopeSlug: slug, entryId: lockedSingleId },
@@ -5144,20 +5143,11 @@ export class SingleMutationService extends BaseService {
                 undefined
             );
           };
-          const writesDefaultLanguage =
-            singleLanguageWritten === this.localization?.defaultLocale;
-          if (
-            sharedPublishRefusal &&
-            (!writesDefaultLanguage || liveElsewhere) &&
-            (changesLiveShared || (await promotedDraftChangesShared()))
-          ) {
-            transitionDeniedResult = sharedPublishRefusal;
-            throw new SingleStatusTransitionDeniedError();
-          }
           const {
             hold: holdEdit,
             draftLocale: singleDraftLocale,
             eligible: singleDraftsEligible,
+            refusesSharedEdit,
           } = resolveDraftHold({
             collectionHasStatus:
               (singleMeta as { status?: boolean }).status === true,
@@ -5189,6 +5179,34 @@ export class SingleMutationService extends BaseService {
                 : null),
             defaultLocale: this.localization?.defaultLocale ?? null,
           });
+          // Server code's own save may write it: it is trusted to publish every language.
+          if (
+            refusesSharedEdit &&
+            !(options.overrideAccess === true && !options.routeAuthorized)
+          ) {
+            throw sharedEditCannotWaitRefusal({ single: slug });
+          }
+          // Whether this write promotes the held change: the one answer the promotion below and
+          // the shared-part check that judges what it promotes both read. A Single that can keep
+          // no pending change promotes none, a draft left from before included.
+          const promotesHeldDraft =
+            !holdEdit &&
+            singleDraftsEligible &&
+            (updatePayload as Record<string, unknown>).status === "published";
+          // A publish of one language that carries a shared change, in what it sends or in the
+          // held change it promotes, is judged as a publish of the shared part too. The default
+          // language is asked so only while another language is live.
+          const writesDefaultLanguage =
+            singleLanguageWritten === this.localization?.defaultLocale;
+          if (
+            sharedPublishRefusal &&
+            (!writesDefaultLanguage || liveElsewhere) &&
+            (changesLiveShared ||
+              (promotesHeldDraft && (await promotedDraftChangesShared())))
+          ) {
+            transitionDeniedResult = sharedPublishRefusal;
+            throw new SingleStatusTransitionDeniedError();
+          }
           // Set on every attempt, so the one that commits decides.
           heldEditCommitted = holdEdit;
           // A held change keeps no junction links, so one that changes them is refused rather
@@ -5308,14 +5326,10 @@ export class SingleMutationService extends BaseService {
           // own, which no earlier save recorded: the trail reads that
           // publish as a save too.
           let promotionCarriesContent = false;
-          if (
-            !holdEdit &&
-            // Lifecycle and drafts versioning included. A draft stored before
-            // the schema made the Single ineligible is hidden from every read
-            // and is not promoted over a publish that never saw it.
-            singleDraftsEligible &&
-            (updatePayload as Record<string, unknown>).status === "published"
-          ) {
+          // Lifecycle and drafts versioning included (`promotesHeldDraft`). A draft stored before
+          // the schema made the Single ineligible is hidden from every read and is not promoted
+          // over a publish that never saw it.
+          if (promotesHeldDraft) {
             const promoteRef = {
               scopeKind: "single" as const,
               scopeSlug: slug,

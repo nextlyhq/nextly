@@ -30,7 +30,10 @@ import { addressableFields } from "../../shared/addressable-fields";
 import { SYSTEM_TEXT_FIELD_NAMES } from "../collections/system-text-fields";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import { perLanguageFieldNames } from "../i18n/per-language-fields";
-import { perLanguageStorageEnabled } from "../i18n/per-language-storage";
+import {
+  perLanguageStorageEnabled,
+  storesPerLanguage,
+} from "../i18n/per-language-storage";
 import {
   assembleSharedStructure,
   componentStructureShape,
@@ -98,8 +101,10 @@ function isNamedPartField(
  * Which keys of a document with `fields` belong to a language and which are
  * shared. Under per-language storage every entity keeps its translatable
  * values per language, so they are classified as an entity that stores per
- * language; every component is kept per language too, so a component field
- * belongs to the language whatever its own fields are.
+ * language; a component field belongs to the language where its component is
+ * kept per language, as under per-language storage every one is
+ * (`storesPerLanguage`), and a component kept whole is the shared part's, its
+ * text included.
  *
  * The parts follow storage: the fields the translations table is built with a
  * column for (`translatedAsStored`), so a held value is promoted to where it is
@@ -133,6 +138,12 @@ export async function partKeysOf(
     /** Each component's fields, by slug; the running site's registry when left out. */
     components?: ComponentFieldsOf;
     /**
+     * Whether a component keeps its values per language, by slug, as its storage keeps them
+     * (`storesPerLanguage`): the running site's registry when left out, and every component where
+     * neither tells, as under per-language storage every component does.
+     */
+    componentKeptPerLanguage?: (slug: string) => boolean;
+    /**
      * The caller's transaction handle (`tx.getDrizzle()`), for a caller holding one: the registry
      * is read on it, never on a second connection that cannot see its writes.
      */
@@ -150,11 +161,19 @@ export async function partKeysOf(
   const needingComponents = named.filter(
     field => componentFields.includes(field) || placesComponent(field)
   );
-  const componentsOf =
-    options.translated === false || needingComponents.length === 0
+  const registry =
+    options.translated === false ||
+    needingComponents.length === 0 ||
+    (options.components !== undefined &&
+      options.componentKeptPerLanguage !== undefined)
       ? undefined
-      : (options.components ??
-        (await registryComponents(needingComponents, options.executor)));
+      : await registryComponents(needingComponents, options.executor);
+  const componentsOf = options.components ?? registry?.fieldsOf;
+  // Kept per language as each component's storage keeps it, the one answer every judgement of a
+  // translated value reads: under per-language storage every component, otherwise a translated
+  // one alone, whose text then is each language's while a shared component's is every one's.
+  const keptPerLanguage =
+    options.componentKeptPerLanguage ?? registry?.keptPerLanguage;
   const language = await perLanguageFieldNames(
     named,
     new Set(
@@ -163,7 +182,7 @@ export async function partKeysOf(
         : // Read off the top-level fields, as the translations table is built from them.
           translatedAsStored(translationColumnsOf(fields), fields).whole
     ),
-    () => Promise.resolve(true)
+    slug => Promise.resolve(keptPerLanguage ? keptPerLanguage(slug) : true)
   );
   // The system `title` and `slug` are stored on the shared row and left out
   // of the stored field list; a declared one is classified as declared.
@@ -177,6 +196,8 @@ export async function partKeysOf(
   if (options.translated !== false) {
     for (const field of named) {
       if (componentsOf && componentFields.includes(field)) {
+        // A component kept whole is the shared part's, its text included.
+        if (!language.has(field.name)) continue;
         if (!componentReadable(field, componentsOf)) continue;
         const shape = componentStructureShape(field, componentsOf);
         if (shape) structured.set(field.name, shape);
@@ -211,16 +232,30 @@ export async function partKeysOf(
 async function registryComponents(
   fields: readonly PartField[],
   executor: unknown
-): Promise<ComponentFieldsOf | undefined> {
+): Promise<
+  | {
+      fieldsOf: ComponentFieldsOf;
+      /** Whether a component keeps its values per language (`storesPerLanguage`). */
+      keptPerLanguage: (slug: string) => boolean;
+    }
+  | undefined
+> {
   if (!isServicesRegistered()) return undefined;
   const { resolveComponentSchemas } = await import("./restore-version");
   const schemas = await resolveComponentSchemas(
     fields as Parameters<typeof resolveComponentSchemas>[0],
     executor
   );
-  return slug => {
-    const schema = schemas.get(slug);
-    return schema?.resolved === false ? undefined : schema?.fields;
+  return {
+    fieldsOf: slug => {
+      const schema = schemas.get(slug);
+      return schema?.resolved === false ? undefined : schema?.fields;
+    },
+    // A component the registry cannot tell is taken as kept per language, as it always was.
+    keptPerLanguage: slug => {
+      const schema = schemas.get(slug);
+      return schema === undefined || storesPerLanguage(schema);
+    },
   };
 }
 
