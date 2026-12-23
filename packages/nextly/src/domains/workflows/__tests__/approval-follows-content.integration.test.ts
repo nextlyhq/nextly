@@ -521,8 +521,9 @@ describe.each(getConfiguredTestDialects())(
             entryId: post,
             locale: "es",
             overrideAccess: true,
+            version: { _overwrite: true },
           });
-        expect(discarded, JSON.stringify(discarded)).toMatchObject({
+        expect(discarded).toMatchObject({
           success: true,
           data: { discarded: ["code"] },
         });
