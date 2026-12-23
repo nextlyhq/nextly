@@ -273,6 +273,79 @@ describe("saving", () => {
     ).toBeTruthy();
   });
 
+  it("shows what another manager saved to a part left untouched, rather than undo it on the next save", async () => {
+    answers();
+    renderIn("light", <AIInstructionsPage />);
+    fireEvent.change(voiceBox(), { target: { value: "Short and kind." } });
+    // Meanwhile another manager adds a never-send field and changes the
+    // terms; the reads asked for after this save bring both.
+    write.mockImplementation(() => {
+      answers({
+        instructions: {
+          brandVoice: "Short and kind.",
+          protectedTerms: ["Harbor Café", "Flat white", "Night Shift"],
+        },
+        neverSend: [
+          { collection: "contact", field: "phone" },
+          { collection: "posts", field: "excerpt" },
+        ],
+      });
+      return Promise.resolve({});
+    });
+    await saveChanges();
+    expect(sent().map(each => each.path)).toEqual([
+      "/instructions/brand-voice",
+    ]);
+    const listed = screen.getByRole("list", {
+      name: "Also left out on this site",
+    });
+    expect(within(listed).getByText("Blog posts › Excerpt")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Remove Night Shift" })
+    ).toBeTruthy();
+    expect(screen.queryByText("You have unsaved changes")).toBeNull();
+    write.mockClear();
+    await saveChanges();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("keeps a part edited here as typed when a fresh read changes it", async () => {
+    answers();
+    renderIn("light", <AIInstructionsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Flat white" }));
+    fireEvent.change(voiceBox(), { target: { value: "Short and kind." } });
+    // The terms are refused, while someone else's terms reach the next read.
+    write.mockImplementation(({ path }) => {
+      answers({
+        instructions: {
+          brandVoice: "Short and kind.",
+          protectedTerms: ["Harbor Café", "Flat white", "Night Shift"],
+        },
+      });
+      return path === "/instructions/protected-terms"
+        ? Promise.reject(new Error("The terms couldn’t be saved."))
+        : Promise.resolve({});
+    });
+    await saveChanges();
+    // The terms stay as edited here, still to save.
+    expect(
+      screen.queryByRole("button", { name: "Remove Flat white" })
+    ).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: "Remove Night Shift" })
+    ).toBeNull();
+    write.mockClear();
+    write.mockResolvedValue({});
+    await saveChanges();
+    expect(sent()).toEqual([
+      {
+        method: "PUT",
+        path: "/instructions/protected-terms",
+        body: { terms: ["Harbor Café"] },
+      },
+    ]);
+  });
+
   it("sends nothing for spaces added at the ends, which the server doesn't keep", async () => {
     answers();
     renderIn("light", <AIInstructionsPage />);

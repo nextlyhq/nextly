@@ -25,19 +25,10 @@ import {
 import { useRef, useState, type JSX, type RefObject } from "react";
 
 import { textProblem } from "../../instructions/rules";
-import {
-  AI_ROUTES,
-  type ContentTypeView,
-  type ContentView,
-  type InstructionsAnswer,
-  type InstructionTargetView,
-  type NeverSendAnswer,
-  type NeverSendEntry,
-} from "../contract";
+import type { ContentTypeView, InstructionTargetView } from "../contract";
 
 import {
   changedParts,
-  draftOf,
   sameTarget,
   targetName,
   type DraftInstruction,
@@ -55,7 +46,12 @@ import {
   type TextDraft,
 } from "./InstructionsSections";
 import { Announcer } from "./parts";
-import { isFresh, useAIRead } from "./reads";
+import {
+  afterSave,
+  useInstructionsDrafts,
+  type Drafts,
+  type InstructionsReads,
+} from "./use-instructions-drafts";
 
 /** The page's intro, as the AI settings' wording has it. */
 const INTRO = "What AI is told about this site, and what it never sees.";
@@ -64,93 +60,17 @@ const INTRO = "What AI is told about this site, and what it never sees.";
 const SAVED =
   "Instructions saved. Kept as a new version in their history. Recorded in the activity log.";
 
-/** The page's reads, and the draft each starts from once freshly read. */
-function useInstructionsDrafts() {
-  const instructions = useAIRead<InstructionsAnswer>(AI_ROUTES.instructions, {
-    fresh: true,
-  });
-  const neverSend = useAIRead<NeverSendAnswer>(AI_ROUTES.neverSend, {
-    fresh: true,
-  });
-  const content = useAIRead<ContentView>(AI_ROUTES.contentView);
-  const [text, setText] = useState<TextDraft | null>(null);
-  const [list, setList] = useState<readonly NeverSendEntry[] | null>(null);
-  // Each draft starts from a finished read, never from an answer still being
-  // read again, and is kept as typed through later reads.
-  if (text === null && instructions.data && isFresh(instructions)) {
-    const { neverSend: _none, ...rest } = draftOf(instructions.data, []);
-    setText(rest);
-  }
-  if (list === null && neverSend.data && isFresh(neverSend)) {
-    setList(
-      neverSend.data.fields.map(({ collection, field }) => ({
-        collection,
-        field,
-      }))
-    );
-  }
-  return { instructions, neverSend, content, text, setText, list, setList };
-}
-
-/**
- * What a save kept, laid over the answers it started from: each part as it
- * now stands on the server, those that saved as they were sent. A read asked
- * for again answers later than the save, and until it does the page would
- * otherwise compare the draft with the answer from before the save and call
- * the saved parts unsaved. Each answer's object is kept, so the parts it
- * holds are laid over it only until the read answers anew.
- */
-interface Kept {
-  readonly instructions: InstructionsAnswer;
-  readonly neverSend: NeverSendAnswer | undefined;
-  readonly read: InstructionsDraft;
-}
-
-/** The parts as last read, with what a save kept laid over the answers it started from. */
-function withKept(
-  read: InstructionsDraft,
-  kept: Kept | null,
-  answers: Pick<Kept, "instructions" | "neverSend">
-): InstructionsDraft {
-  if (kept === null) return read;
-  const { neverSend, ...text } = kept.read;
-  return {
-    ...read,
-    ...(kept.instructions === answers.instructions ? text : {}),
-    ...(kept.neverSend === answers.neverSend ? { neverSend } : {}),
-  };
-}
-
-/** `read` with each part that saved as `draft` holds it. */
-function afterSave(
-  read: InstructionsDraft,
-  draft: InstructionsDraft,
-  saved: readonly DraftPart[]
-): InstructionsDraft {
-  const has = (part: DraftPart) => saved.includes(part);
-  return {
-    brandVoice: has("brand-voice") ? draft.brandVoice : read.brandVoice,
-    protectedTerms: has("protected-terms")
-      ? draft.protectedTerms
-      : read.protectedTerms,
-    instructions: has("instructions") ? draft.instructions : read.instructions,
-    neverSend: has("never-send") ? draft.neverSend : read.neverSend,
-  };
-}
-
-/** The draft as a save sees it: what was read, what is typed, and the parts that differ. */
+/** The draft as a save sees it: its base, what is typed, and the parts that differ. */
 interface DraftState {
-  readonly read: InstructionsDraft;
+  readonly base: InstructionsDraft;
   readonly draft: InstructionsDraft;
   /** The parts that changed; the never-send list only once it has been read. */
   readonly parts: readonly DraftPart[];
   readonly types: readonly ContentTypeView[];
-  /** The answers `read` comes from. */
-  readonly answers: Pick<Kept, "instructions" | "neverSend">;
   /** Asks for the parts again; the answers arrive later. */
   refetch(): void;
-  /** What a save kept, until the reads answer again. */
-  onKept(kept: Kept): void;
+  /** The parts that saved, as `sent` held them: their base moves to it. */
+  onSaved(sent: InstructionsDraft, saved: readonly DraftPart[]): void;
 }
 
 /**
@@ -176,15 +96,12 @@ function useInstructionsSave(
     const found: Refusals = {};
     const saved: DraftPart[] = [];
     for (const part of state.parts) {
-      const why = await sendPart(part, state.read, state.draft, state.types);
+      const why = await sendPart(part, state.base, state.draft, state.types);
       if (why === null) saved.push(part);
       else found[part] = why;
     }
     setRefusals(found);
-    state.onKept({
-      ...state.answers,
-      read: afterSave(state.read, state.draft, saved),
-    });
+    state.onSaved(state.draft, saved);
     state.refetch();
     setRevision(value => value + 1);
     sending.current = false;
@@ -263,44 +180,48 @@ function FirstRead({
 /** The page once its instructions are read, with the drafts it edits. */
 function InstructionsEditor({
   reads,
-  text,
-  answer,
+  drafts,
 }: {
-  reads: ReturnType<typeof useInstructionsDrafts>;
-  text: TextDraft;
-  answer: InstructionsAnswer;
+  reads: InstructionsReads;
+  drafts: Drafts;
 }): JSX.Element {
-  const { neverSend, content, list } = reads;
+  const { neverSend, content, setDrafts } = reads;
+  const { base, draft } = drafts;
   const voiceBox = useRef<HTMLTextAreaElement>(null);
   const [form, setForm] = useState<InstructionForm | null>(null);
-  const [kept, setKept] = useState<Kept | null>(null);
   // Text typed in the open instruction form, not yet in the draft.
   const [formTyped, setFormTyped] = useState(false);
   const types = content.data?.types ?? [];
-  const readList = neverSend.data?.fields ?? [];
-  const answers = { instructions: answer, neverSend: neverSend.data };
-  const read = withKept(draftOf(answer, readList), kept, answers);
-  const draft: InstructionsDraft = { ...text, neverSend: list ?? readList };
-  const parts = changedParts(read, draft).filter(
-    part => part !== "never-send" || list !== null
+  const listRead = drafts.neverSend !== null;
+  const parts = changedParts(base, draft).filter(
+    part => part !== "never-send" || listRead
   );
+  const edit = (next: Partial<InstructionsDraft>) =>
+    setDrafts(now =>
+      now === null ? now : { ...now, draft: { ...now.draft, ...next } }
+    );
   const saver = useInstructionsSave(
     {
-      read,
+      base,
       draft,
       parts,
       types,
-      answers,
       refetch: () => {
         reads.instructions.refetch();
         neverSend.refetch();
       },
-      onKept: setKept,
+      onSaved: (sent, saved) =>
+        setDrafts(now =>
+          now === null
+            ? now
+            : { ...now, base: afterSave(now.base, sent, saved) }
+        ),
     },
     voiceBox
   );
+  const text: TextDraft = draft;
   const change = (next: Partial<TextDraft>, part: DraftPart) => {
-    reads.setText({ ...text, ...next });
+    edit(next);
     saver.changed(part);
   };
   const dirty = parts.length > 0;
@@ -324,7 +245,7 @@ function InstructionsEditor({
         />
         <RulesSection
           instructions={text.instructions}
-          saved={read.instructions}
+          saved={base.instructions}
           types={types}
           typesError={content.error}
           retryTypes={() => void content.refetch()}
@@ -356,13 +277,13 @@ function InstructionsEditor({
           }}
         />
         <NeverSection
-          list={list}
+          list={listRead ? draft.neverSend : null}
           error={neverSend.error}
           retry={() => void neverSend.refetch()}
           types={types}
           refused={saver.refusals["never-send"] ?? null}
           onChange={next => {
-            reads.setList(next);
+            edit({ neverSend: next });
             saver.changed("never-send");
           }}
         />
@@ -386,8 +307,8 @@ function InstructionsEditor({
 
 export function AIInstructionsPage(): JSX.Element {
   const reads = useInstructionsDrafts();
-  const { instructions, text } = reads;
-  if (text === null || instructions.data === undefined) {
+  const { instructions, drafts } = reads;
+  if (drafts === null) {
     return (
       <FirstRead
         error={instructions.error}
@@ -397,11 +318,7 @@ export function AIInstructionsPage(): JSX.Element {
   }
   return (
     <PageFrame type="form">
-      <InstructionsEditor
-        reads={reads}
-        text={text}
-        answer={instructions.data}
-      />
+      <InstructionsEditor reads={reads} drafts={drafts} />
     </PageFrame>
   );
 }

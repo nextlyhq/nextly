@@ -134,27 +134,91 @@ function sameList(a: readonly string[], b: readonly string[]): boolean {
   return a.length === b.length && a.every((each, at) => each === b[at]);
 }
 
+/** A never-send entry's key, to compare two lists in order. */
+function entryKey(entry: NeverSendEntry): string {
+  return `${entry.collection}\u0000${entry.field}`;
+}
+
+/** Every part, in the order a save sends them. */
+const PARTS: readonly DraftPart[] = [
+  "brand-voice",
+  "protected-terms",
+  "instructions",
+  "never-send",
+];
+
+/** Whether `part` holds the same in `a` and `b`, as a save compares them: as stored. */
+function samePart(
+  part: DraftPart,
+  a: InstructionsDraft,
+  b: InstructionsDraft
+): boolean {
+  switch (part) {
+    case "brand-voice":
+      return storedText(a.brandVoice) === storedText(b.brandVoice);
+    case "protected-terms":
+      return sameList(a.protectedTerms, b.protectedTerms);
+    case "instructions": {
+      const writes = instructionWrites(a.instructions, b.instructions);
+      return writes.saves.length === 0 && writes.removals.length === 0;
+    }
+    case "never-send":
+      return sameList(a.neverSend.map(entryKey), b.neverSend.map(entryKey));
+  }
+}
+
 /** The parts of `draft` that differ from `read`, in the order a save sends them. */
 export function changedParts(
   read: InstructionsDraft,
   draft: InstructionsDraft
 ): DraftPart[] {
-  const parts: DraftPart[] = [];
-  if (storedText(read.brandVoice) !== storedText(draft.brandVoice)) {
-    parts.push("brand-voice");
+  return PARTS.filter(part => !samePart(part, read, draft));
+}
+
+/** `draft` with `part` as `from` holds it. */
+function withPart(
+  draft: InstructionsDraft,
+  part: DraftPart,
+  from: InstructionsDraft
+): InstructionsDraft {
+  switch (part) {
+    case "brand-voice":
+      return { ...draft, brandVoice: from.brandVoice };
+    case "protected-terms":
+      return { ...draft, protectedTerms: from.protectedTerms };
+    case "instructions":
+      return { ...draft, instructions: from.instructions };
+    case "never-send":
+      return { ...draft, neverSend: from.neverSend };
   }
-  if (!sameList(read.protectedTerms, draft.protectedTerms)) {
-    parts.push("protected-terms");
-  }
-  const writes = instructionWrites(read.instructions, draft.instructions);
-  if (writes.saves.length > 0 || writes.removals.length > 0) {
-    parts.push("instructions");
-  }
-  const key = (each: NeverSendEntry) => `${each.collection}\u0000${each.field}`;
-  if (!sameList(read.neverSend.map(key), draft.neverSend.map(key))) {
-    parts.push("never-send");
-  }
-  return parts;
+}
+
+/** `base` with each of `parts` as `from` holds it. */
+export function withParts(
+  base: InstructionsDraft,
+  from: InstructionsDraft,
+  parts: readonly DraftPart[]
+): InstructionsDraft {
+  return parts.reduce((next, part) => withPart(next, part, from), base);
+}
+
+/**
+ * `draft` brought up to date with a new `read` of `parts`: each part still as
+ * `base` (what the draft was last brought up to date with) holds it takes the
+ * read's value, so a change someone else saved is shown rather than undone
+ * by the next save; each part edited here stays as typed.
+ */
+export function reconciled(
+  base: InstructionsDraft,
+  draft: InstructionsDraft,
+  read: InstructionsDraft,
+  parts: readonly DraftPart[]
+): InstructionsDraft {
+  return parts.reduce(
+    (next, part) =>
+      samePart(part, base, draft) ? withPart(next, part, read) : next,
+    draft
+  );
 }
 
 /** A collection's or Single's name, from the site's listing, else its slug. */
