@@ -435,6 +435,32 @@ describe("storedProvenance of a list with a row the caller adds without an id", 
     const permitted = { lines: [{ id: "a" }, { words: "new" }] };
     expect([...storedProvenance(kept, permitted).paths]).toEqual(["lines[0]"]);
   });
+
+  it("pairs rows by their ids as sent where the rules strip every authored id", async () => {
+    // A repeater's own `id` field, protected: the rules strip it from every row, so the rows the
+    // rules leave carry no id, and only the rows as sent say which row is which.
+    const { kept, permitted, sent } = await keepDeniedAtStored({
+      update: { rows: [{ id: "a", quantity: 1 }, { quantity: 2.5 }] },
+      stored: {
+        rows: [
+          { id: "a", quantity: 1 },
+          { id: "b", quantity: 1 },
+        ],
+      },
+      applyRules: deniesInRowsOf("rows", "id"),
+      idlessCopies: "keep",
+    });
+    expect(kept.rows).toEqual([
+      { id: "a", quantity: 1 },
+      { id: "b", quantity: 1 },
+      { quantity: 2.5 },
+    ]);
+    // The protected id put back and the stored row kept; never the caller's new row.
+    expect([...storedProvenance(kept, permitted, sent).paths].sort()).toEqual([
+      "rows[0].id",
+      "rows[1]",
+    ]);
+  });
 });
 
 describe("resolvePromotedDocument", () => {
@@ -676,6 +702,32 @@ describe("resolvePromotedDocument", () => {
       expect((promoted.lines as Array<{ inner: unknown }>)[0]?.inner).toEqual(
         before[0]?.inner
       );
+    });
+
+    it("names a row of a list inside a row stored without an id by both places", async () => {
+      // `outer` keeps no ids, so its rows stay a list in the keyed document: the path holds a place
+      // and a row key, and both are named as places.
+      const denyInnerSecret = (document: Record<string, unknown>) => {
+        for (const row of (document.outer ?? []) as Record<string, unknown>[]) {
+          for (const inner of (row.rows ?? []) as Record<string, unknown>[]) {
+            delete inner.secret;
+          }
+        }
+        return Promise.resolve();
+      };
+      await expect(
+        resolve({
+          before: { outer: [{ rows: [{ id: "a", secret: "B" }] }] },
+          live: { outer: [{ rows: [{ id: "a", secret: "A" }] }] },
+          applyRules: denyInnerSecret,
+        })
+      ).rejects.toMatchObject({
+        publicData: {
+          errors: [
+            expect.objectContaining({ path: "outer[0].rows[0].secret" }),
+          ],
+        },
+      });
     });
 
     it("refuses each of many denied row changes, naming each row by its place", async () => {

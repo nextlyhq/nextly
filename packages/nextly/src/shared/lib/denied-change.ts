@@ -345,6 +345,11 @@ export async function keepDeniedAtStored(input: {
    * the restored document's own values from the caller's.
    */
   permitted: Record<string, unknown>;
+  /**
+   * The update as the rules were asked of it, before any ran: `permitted` row for row, with the
+   * ids a rule may strip still on its rows, for {@link storedProvenance} to pair rows by.
+   */
+  sent: Record<string, unknown>;
 }> {
   const stored: Record<string, unknown> = {};
   for (const key of Object.keys(input.update)) {
@@ -394,6 +399,7 @@ export async function keepDeniedAtStored(input: {
   return {
     kept: input.unread ? await withUnread(out, input.unread) : out,
     permitted,
+    sent: update,
   };
 }
 
@@ -887,14 +893,20 @@ function setRecordPath(
  */
 export function storedProvenance(
   restored: Record<string, unknown>,
-  permitted: Record<string, unknown>
+  permitted: Record<string, unknown>,
+  /**
+   * The update as the caller sent it, before the rules ran: the same rows as `permitted`, row for
+   * row, with the ids a rule may strip from them (a repeater's own protected `id` field). Rows are
+   * paired by these, as the restoration paired them. Omitted, by `permitted`'s own.
+   */
+  sent: Record<string, unknown> = permitted
 ): {
   paths: Set<string>;
   values: Map<string, unknown>;
 } {
   const paths = new Set<string>();
   const values = new Map<string, unknown>();
-  storedPaths(restored, permitted, "", paths, values);
+  storedPaths(restored, { permitted, sent }, "", paths, values);
   return { paths, values };
 }
 
@@ -928,10 +940,16 @@ function storedSnapshot(value: unknown): unknown {
   return detachData(value);
 }
 
+/** What one level of the restored document is told against: the permitted value, and as sent. */
+interface ProvenanceSide {
+  readonly permitted: unknown;
+  readonly sent: unknown;
+}
+
 /** One stored-provenance walk: {@link storedProvenance} over one level. */
 function storedPaths(
   before: unknown,
-  after: unknown,
+  after: ProvenanceSide,
   prefix: string,
   paths: Set<string>,
   values: Map<string, unknown>
@@ -946,19 +964,25 @@ function storedPaths(
 /** The stored paths under one list, its rows paired by identity. */
 function storedListPaths(
   before: readonly unknown[],
-  after: unknown,
+  after: ProvenanceSide,
   prefix: string,
   paths: Set<string>,
   values: Map<string, unknown>
 ): void {
-  if (!Array.isArray(after)) {
+  const { permitted } = after;
+  if (!Array.isArray(permitted)) {
     if (prefix !== "") {
       paths.add(prefix);
       values.set(prefix, storedSnapshot(before));
     }
     return;
   }
-  const pairing = provenancePairing(before, after);
+  // Paired by the rows as sent, row for row with `permitted`, so ids a rule stripped still pair.
+  const sent =
+    Array.isArray(after.sent) && after.sent.length === permitted.length
+      ? after.sent
+      : permitted;
+  const pairing = provenancePairing(before, sent);
   before.forEach((row, index) => {
     const at = `${prefix}[${index}]`;
     const paired = pairing(index);
@@ -967,15 +991,22 @@ function storedListPaths(
       values.set(at, storedSnapshot(row));
       return;
     }
-    storedPaths(row, after[paired], at, paths, values);
+    storedPaths(
+      row,
+      { permitted: permitted[paired], sent: sent[paired] },
+      at,
+      paths,
+      values
+    );
   });
 }
 
 /**
  * Where each row of `restored` sits in `permitted`, the same list before the rules put stored rows
- * back: a row with an id by it (`rowPairing`), and a row without one, which only the caller sends,
- * as the next row without one, since both lists hold the caller's rows in the caller's order. A
- * row put back always carries its stored id, so a new row the caller adds is never taken for one.
+ * back, told by its rows as sent (ids a rule stripped included): a row with an id by it
+ * (`rowPairing`), and a row without one, which only the caller sends, as the next row without one,
+ * since both lists hold the caller's rows in the caller's order. A row put back always carries its
+ * stored id, so a new row the caller adds is never taken for one.
  */
 function provenancePairing(
   restored: readonly unknown[],
@@ -1004,27 +1035,35 @@ function provenancePairing(
 /** The stored paths under one record: the keys `permitted` does not hold. */
 function storedRecordPaths(
   before: unknown,
-  after: unknown,
+  after: ProvenanceSide,
   prefix: string,
   paths: Set<string>,
   values: Map<string, unknown>
 ): void {
+  const { permitted } = after;
   if (!isRecord(before)) return;
-  if (!isRecord(after)) {
+  if (!isRecord(permitted)) {
     if (prefix !== "") {
       paths.add(prefix);
       values.set(prefix, storedSnapshot(before));
     }
     return;
   }
+  const sent = isRecord(after.sent) ? after.sent : permitted;
   for (const key of Object.keys(before)) {
     const path = prefix ? `${prefix}.${key}` : key;
-    if (!hasOwn(after, key)) {
+    if (!hasOwn(permitted, key)) {
       paths.add(path);
       values.set(path, storedSnapshot(before[key]));
       continue;
     }
-    storedPaths(before[key], after[key], path, paths, values);
+    storedPaths(
+      before[key],
+      { permitted: permitted[key], sent: sent[key] },
+      path,
+      paths,
+      values
+    );
   }
 }
 
@@ -1375,7 +1414,14 @@ function placedPath(
 ): string {
   let out = "";
   let at: unknown[] = [...documents];
-  for (const step of path.split(".")) {
+  for (const step of pathSteps(path)) {
+    // A list's place (`[0]`), where a list stored without ids stays a list in the keyed document.
+    if (step.startsWith("[")) {
+      const index = Number(step.slice(1, -1));
+      out += step;
+      at = at.map(list => (Array.isArray(list) ? list[index] : undefined));
+      continue;
+    }
     if (step.startsWith("#") || step.startsWith("~")) {
       // A row key names the same row in a list as `rowKeys` keyed it there: by id and occurrence,
       // or, without an id, by place.
@@ -1394,6 +1440,19 @@ function placedPath(
     at = at.map(node => (isRecord(node) ? node[key] : undefined));
   }
   return out;
+}
+
+/**
+ * A keyed path's steps: each key or row key, and each place in a list (`[0]`) as a step of its own,
+ * as `outer[0].rows.#a.secret` holds both.
+ */
+function pathSteps(path: string): string[] {
+  return path.split(".").flatMap(part => {
+    const places = /^(.*?)((?:\[\d+\])+)$/.exec(part);
+    if (places === null) return [part];
+    const [, head, tail] = places;
+    return [...(head ? [head] : []), ...(tail.match(/\[\d+\]/g) ?? [])];
+  });
 }
 
 /**

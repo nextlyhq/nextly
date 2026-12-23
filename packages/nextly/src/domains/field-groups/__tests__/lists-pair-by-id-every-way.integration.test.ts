@@ -96,6 +96,14 @@ describeEachDialect("lists pair by id", dialect => {
       }),
       // A field group whose instance holds a list of instances with a protected value.
       fieldGroup({ name: "shelf", component: "shelf" }),
+      // A repeater whose rows declare their own `id`, which the writer may not change.
+      repeater({
+        name: "codes",
+        fields: [
+          text({ name: "id", access: { update: notTheWriter } }),
+          number({ name: "quantity" }),
+        ],
+      }),
     ];
 
     beforeAll(async () => {
@@ -321,6 +329,25 @@ describeEachDialect("lists pair by id", dialect => {
         const after = await (await documentRequests(t, MAKER)).read(path, "en");
         expect(after.title).toBe("two");
         expect(after.badges).toEqual(before);
+      });
+
+      it("judges a row added beside rows whose protected own ids the rules strip: a fraction is refused", async () => {
+        // The rules strip every row's own `id`; the rows as sent still say which row is the
+        // writer's new one, so its fraction is theirs and judged, not taken for a stored value.
+        const path = await made(entity, {
+          codes: [
+            { id: "a", quantity: 1 },
+            { id: "b", quantity: 1 },
+          ],
+        });
+        const writer = await documentRequests(t, WRITER);
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          codes: [{ id: "a", quantity: 1 }, { quantity: 2.5 }],
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("whole number");
       });
 
       it("refuses a field group's own list resent without ids beside a protected stored instance", async () => {
