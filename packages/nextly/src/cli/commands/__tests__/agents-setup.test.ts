@@ -2,22 +2,27 @@
  * `nextly agents setup` in a project on disk, its outside world (the terminal, the package
  * manager) stood in for, core's real operation list behind its rules.
  *
- * - with Claude Code, Grok Build (formerly Cursor) and Codex found, the one question shows every
- *   file and every entry and rule, the package to add, Grok Build's allowlist warning and what
- *   the rules are and are not; the question is asked with "yes" pre-selected;
+ * - with all three tools in use, the one question shows every
+ *   file and every entry and rule, the package to add, Nextly's record, Grok Build's allowlist
+ *   warning, what the rules are and are not, and the spelling they match; "yes" is pre-selected;
  * - answered yes: the package is added first, at the project's version of nextly, then each
- *   tool's MCP file runs `npx --no nextly mcp` and each rules file holds its rules; nothing outside
- *   the project changes, and a file reached through a link is left alone;
- * - `--tools none` writes and adds nothing; nobody to ask (no terminal, or `--json`) without
- *   `--yes` refuses after the plan, changing nothing; `--yes` takes the plan; `--dry-run` shows it,
- *   Grok Build's warning included, and changes nothing; a failed install writes no file;
- * - `--refresh` brings Nextly's entries up to date after their form changed, reports what
- *   changed, keeps a rule added by hand, and the second time has nothing to change.
+ *   tool's MCP file runs `npx --no nextly@<version> mcp`, each rules file holds its rules, and the
+ *   record names exactly what was written; nothing outside the project changes, and a file reached
+ *   through a link is left alone;
+ * - `--tools none` writes and adds nothing; nobody to ask without `--yes` refuses after the plan,
+ *   changing nothing, and under `--json` the refusal comes with the plan; `--yes` takes the plan;
+ *   `--dry-run` shows it, Grok Build's warning included, and changes nothing; a failed install
+ *   writes no file;
+ * - `--refresh` changes only what the record names: it brings Nextly's entries up to date, names
+ *   each rule it adds or takes out, keeps the person's rules, updates the record, and the second
+ *   time has nothing to change; in a file the record doesn't name it adds nothing, not even under
+ *   `--yes`, and says how to take the file over; a `nextly` server the person wrote stays theirs;
+ * - a file is replaced whole, never cut short where it stands.
  *
  * What separates a correct command from a plausible broken one: a write before the question, a
- * file written though the install failed, a rule or server of the person's dropped, a write that
- * follows a link out of the project, a plan without the allowlist warning, and a refresh that
- * adds tools or forgets to update an entry.
+ * file written though the install failed, a rule or server of the person's changed or claimed, a
+ * refresh that writes to a file Nextly never set up, a record that misses what was written, a
+ * write that follows a link out of the project, and a plan without the allowlist warning.
  */
 import {
   existsSync,
@@ -26,6 +31,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -35,7 +41,9 @@ import { join, sep } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CORE_OPERATIONS } from "../../../operations/core";
+import type { OperationDefinition } from "../../../operations/definition";
 import { assembleOperationList } from "../../../operations/list";
+import { readOperation } from "../../../operations/__tests__/fixtures";
 import { CURSOR_ALLOWLIST_NOTES } from "../../agents-setup/cursor-permissions";
 import { RULES_STATEMENT } from "../../agents-setup/lines";
 import type { PackageStep } from "../../agents-setup/plan";
@@ -54,6 +62,11 @@ vi.mock("@clack/prompts", () => ({
 
 const VERSION = "0.0.2-alpha.95";
 const INSTALL = `pnpm add -D --save-exact @nextlyhq/plugin-mcp@${VERSION}`;
+const ENTRY = {
+  type: "stdio",
+  command: "npx",
+  args: ["--no", `nextly@${VERSION}`, "mcp"],
+};
 
 let home: string;
 let outside: string;
@@ -92,7 +105,10 @@ function tree(folder: string): string[] {
 }
 
 /** A stand-in outside world, recording what it was asked. */
-function deps(overrides: Partial<AgentsSetupDeps> = {}) {
+function deps(
+  overrides: Partial<AgentsSetupDeps> = {},
+  extra: readonly OperationDefinition[] = []
+) {
   const seen = {
     shown: [] as string[],
     asked: [] as string[],
@@ -110,8 +126,13 @@ function deps(overrides: Partial<AgentsSetupDeps> = {}) {
       seen.shown.push(...lines);
     },
     operations: async () =>
-      (await assembleOperationList({ core: CORE_OPERATIONS, plugins: [] }))
-        .operations,
+      (
+        await assembleOperationList({
+          core: [...CORE_OPERATIONS, ...extra],
+          plugins: [],
+        })
+      ).operations,
+    handCommands: () => [],
     packageStep: version => ({
       name: "@nextlyhq/plugin-mcp",
       version,
@@ -156,8 +177,16 @@ function json(file: string): Record<string, unknown> {
   >;
 }
 
+/** Nextly's record, as the project holds it. */
+function record(): Record<string, Record<string, string[]>> {
+  return json(".nextly-agents.json").files as Record<
+    string,
+    Record<string, string[]>
+  >;
+}
+
 describe("nextly agents setup", () => {
-  it("shows one question listing every file, entry and rule for each tool found, then the package", async () => {
+  it("shows one question listing every file, entry and rule for each tool found, the package and the record", async () => {
     useTools(".claude", ".cursor", ".codex");
     const { world, seen } = deps();
 
@@ -166,6 +195,9 @@ describe("nextly agents setup", () => {
     expect(seen.asked).toEqual(["Set up these coding tools?"]);
     expect(seen.shown.join("\n")).toMatchSnapshot();
     expect(seen.shown).toContain(RULES_STATEMENT);
+    expect(seen.shown).toContain(
+      "They match Nextly's commands typed as `npx --no nextly <command>`."
+    );
     expect(seen.shown).toContain(`      ! ${CURSOR_ALLOWLIST_NOTES[0] ?? ""}`);
     expect(seen.shown).toContain(
       `  @nextlyhq/plugin-mcp ${VERSION}: add as a development dependency (${INSTALL}).`
@@ -181,7 +213,7 @@ describe("nextly agents setup", () => {
     });
   });
 
-  it("adds the package first, then writes each tool's files, and nothing outside the project", async () => {
+  it("adds the package first, then writes each tool's files and the record of them, and nothing outside the project", async () => {
     useTools(".claude", ".cursor", ".codex");
     const homeBefore = tree(home).filter(path => !path.startsWith("app"));
     const outsideBefore = tree(outside);
@@ -208,38 +240,46 @@ describe("nextly agents setup", () => {
     expect(json("package.json").devDependencies).toEqual({
       "@nextlyhq/plugin-mcp": VERSION,
     });
-    const entry = {
-      type: "stdio",
-      command: "npx",
-      args: ["--no", "nextly", "mcp"],
-    };
-    expect(json(".mcp.json")).toEqual({ mcpServers: { nextly: entry } });
-    expect(json(".cursor/mcp.json")).toEqual({ mcpServers: { nextly: entry } });
+    expect(json(".mcp.json")).toEqual({ mcpServers: { nextly: ENTRY } });
+    expect(json(".cursor/mcp.json")).toEqual({ mcpServers: { nextly: ENTRY } });
     expect(
       readFileSync(join(project, ".codex", "config.toml"), "utf8")
     ).toContain(
-      '[mcp_servers.nextly]\ncommand = "npx"\nargs = ["--no", "nextly", "mcp"]'
+      `[mcp_servers.nextly]\ncommand = "npx"\nargs = ["--no", "nextly@${VERSION}", "mcp"]`
     );
-    expect(json(".claude/settings.json")).toMatchObject({
-      permissions: {
-        allow: expect.arrayContaining(["Bash(npx nextly jobs list *)"]),
-        ask: expect.arrayContaining([
-          "Bash(npx nextly jobs cancel *--site*)",
-          "mcp__nextly__cancel_jobs",
-        ]),
+    const settings = json(".claude/settings.json") as {
+      permissions: { allow: string[]; ask: string[] };
+    };
+    expect(settings.permissions.allow).toContain(
+      "Bash(npx --no nextly jobs list *)"
+    );
+    expect(settings.permissions.ask).toContain("mcp__nextly__cancel_jobs");
+    // The record names exactly what each file was given.
+    expect(record()).toMatchObject({
+      ".mcp.json": { mcpServers: ["nextly"] },
+      ".cursor/mcp.json": { mcpServers: ["nextly"] },
+      ".codex/config.toml": { mcp_servers: ["nextly"], tools: ["cancel_jobs"] },
+      ".claude/settings.json": {
+        "permissions.allow": settings.permissions.allow,
+        "permissions.ask": settings.permissions.ask,
       },
     });
-    expect(json(".cursor/permissions.json")).toMatchObject({
-      terminalAllowlist: expect.arrayContaining(["npx nextly jobs list"]),
-    });
-    expect(
-      readFileSync(join(project, ".codex", "rules", "nextly.rules"), "utf8")
-    ).toContain('decision = "prompt"');
-    // Nothing beside the project changed: the home folder around it, and a folder elsewhere.
+    expect(Object.keys(record()).sort()).toEqual([
+      ".claude/settings.json",
+      ".codex/config.toml",
+      ".codex/rules/nextly.rules",
+      ".cursor/mcp.json",
+      ".cursor/permissions.json",
+      ".mcp.json",
+    ]);
+    // Nothing beside the project changed, and no file was left half-written beside its own.
     expect(tree(home).filter(path => !path.startsWith("app"))).toEqual(
       homeBefore
     );
     expect(tree(outside)).toEqual(outsideBefore);
+    expect(tree(project).filter(path => path.includes("nextly-tmp"))).toEqual(
+      []
+    );
     expect(outcomeLines(ran)).toContain(
       `Added @nextlyhq/plugin-mcp ${VERSION} as a development dependency.`
     );
@@ -263,8 +303,9 @@ describe("nextly agents setup", () => {
         why: ".claude is a link, which may lead outside the project",
       },
     ]);
-    // The tool's other file, in the project itself, is written.
+    // The tool's other file, in the project itself, is written, and only it is recorded.
     expect(existsSync(join(project, ".mcp.json"))).toBe(true);
+    expect(Object.keys(record())).toEqual([".mcp.json"]);
   });
 
   it("writes and adds nothing for --tools none", async () => {
@@ -285,18 +326,31 @@ describe("nextly agents setup", () => {
     ]);
   });
 
-  it("refuses with nobody to ask and no --yes, after the plan, changing nothing", async () => {
+  it("refuses with nobody to ask and no --yes after the plan, the plan in its JSON, changing nothing", async () => {
     useTools(".claude", ".cursor");
     const before = tree(project);
     const { world, seen } = deps({ canAsk: false });
 
-    await expect(setup({}, world)).rejects.toMatchObject({
-      code: "AGENTS_SETUP_NEEDS_APPROVAL",
-    });
+    const asText = await setup({}, world);
+    expect(asText.exitCode).toBe(2);
+    expect(asText.errors).toMatchObject([
+      { code: "AGENTS_SETUP_NEEDS_APPROVAL" },
+    ]);
     expect(seen.shown.length).toBeGreaterThan(0);
-    await expect(setup({}, world, "json")).rejects.toMatchObject({
-      code: "AGENTS_SETUP_NEEDS_APPROVAL",
+    // Under --json, the plan to approve comes with the refusal.
+    const asJson = await setup({}, world, "json");
+    expect(asJson.exitCode).toBe(2);
+    expect(asJson.errors).toMatchObject([
+      { code: "AGENTS_SETUP_NEEDS_APPROVAL" },
+    ]);
+    const permissions = asJson.result?.tools
+      .find(tool => tool.id === "cursor")
+      ?.files.find(file => file.file === ".cursor/permissions.json");
+    expect(permissions?.changes).toContainEqual({
+      action: "add",
+      what: "allow npx --no nextly jobs list",
     });
+    expect(permissions?.notes).toContain(CURSOR_ALLOWLIST_NOTES[0]);
     expect(seen.installs).toEqual([]);
     expect(tree(project)).toEqual(before);
 
@@ -337,6 +391,7 @@ describe("nextly agents setup", () => {
     });
     expect(existsSync(join(project, ".mcp.json"))).toBe(false);
     expect(existsSync(join(project, ".claude", "settings.json"))).toBe(false);
+    expect(existsSync(join(project, ".nextly-agents.json"))).toBe(false);
   });
 
   it("writes nothing when the question is answered no", async () => {
@@ -356,24 +411,30 @@ describe("nextly agents setup", () => {
     const { world } = deps();
     await expect(
       setup({ tools: "claude-code,windsurf" }, world)
-    ).rejects.toMatchObject({
-      code: "AGENTS_TOOL_UNKNOWN",
-    });
+    ).rejects.toMatchObject({ code: "AGENTS_TOOL_UNKNOWN" });
     rmSync(join(project, "node_modules"), { recursive: true });
     await expect(setup({ tools: "claude-code" }, world)).rejects.toMatchObject({
       code: "AGENTS_NOT_A_PROJECT",
     });
   });
 
-  it("brings Nextly's entries up to date with --refresh, keeping a rule added by hand", async () => {
+  it("brings its own entries up to date with --refresh, naming each rule, keeping the person's, and following the record", async () => {
     useTools(".claude");
-    const { world } = deps();
-    await setup({ yes: true }, world);
-    // An entry in an earlier form, and a rule of the person's own.
+    // Set up while a read operation `posts list` was on the list.
+    await setup({ yes: true }, deps({}, [readOperation()]).world);
+    expect(record()[".claude/settings.json"]?.["permissions.allow"]).toContain(
+      "Bash(npx --no nextly posts list *)"
+    );
+    // Then: the server entry from an earlier release, and a rule of the person's own.
     writeFileSync(
       join(project, ".mcp.json"),
       JSON.stringify({
-        mcpServers: { nextly: { command: "npx", args: ["nextly", "mcp"] } },
+        mcpServers: {
+          nextly: {
+            command: "npx",
+            args: ["--no", "nextly@0.0.2-alpha.94", "mcp"],
+          },
+        },
       })
     );
     const settings = json(".claude/settings.json") as {
@@ -384,39 +445,89 @@ describe("nextly agents setup", () => {
       join(project, ".claude", "settings.json"),
       JSON.stringify(settings)
     );
-    const installs: PackageStep[] = [];
-    const refresh = deps({
-      install: async step => {
-        installs.push(step);
-        return { code: 0 };
-      },
-    });
+    const inodeBefore = statSync(join(project, ".claude", "settings.json")).ino;
+    // The new release's list: `posts list` is gone, and `posts drafts` is new.
+    const refresh = deps({}, [
+      readOperation({ id: "posts.drafts", command: ["posts", "drafts"] }),
+    ]);
 
     const ran = await setup({ refresh: true, yes: true }, refresh.world);
 
-    expect(installs).toEqual([]);
-    expect(json(".mcp.json")).toEqual({
-      mcpServers: {
-        nextly: {
-          command: "npx",
-          args: ["--no", "nextly", "mcp"],
-          type: "stdio",
-        },
-      },
-    });
-    expect(
-      (json(".claude/settings.json") as typeof settings).permissions.allow[0]
-    ).toBe("Bash(git status)");
+    expect(refresh.seen.installs).toEqual([]);
+    expect(json(".mcp.json")).toEqual({ mcpServers: { nextly: ENTRY } });
+    const after = json(".claude/settings.json") as typeof settings;
+    expect(after.permissions.allow[0]).toBe("Bash(git status)");
+    expect(after.permissions.allow).toContain(
+      "Bash(npx --no nextly posts drafts *)"
+    );
+    expect(after.permissions.allow).not.toContain(
+      "Bash(npx --no nextly posts list *)"
+    );
+    // Every rule taken out or added is named in what the refresh prints.
+    expect(refresh.seen.shown).toContain(
+      "      - allow Bash(npx --no nextly posts list *)"
+    );
+    expect(refresh.seen.shown).toContain(
+      "      + allow Bash(npx --no nextly posts drafts *)"
+    );
     expect(ran.result?.tools[0]?.files[0]?.changes).toEqual([
       {
         action: "update",
-        what: 'the "nextly" server: npx nextly mcp → npx --no nextly mcp',
+        what: `the "nextly" server: npx --no nextly@0.0.2-alpha.94 mcp → npx --no nextly@${VERSION} mcp`,
       },
     ]);
+    // The record follows, and never names the person's rule.
+    const allowed = record()[".claude/settings.json"]?.["permissions.allow"];
+    expect(allowed).toContain("Bash(npx --no nextly posts drafts *)");
+    expect(allowed).not.toContain("Bash(npx --no nextly posts list *)");
+    expect(allowed).not.toContain("Bash(git status)");
+    // The file was replaced whole, a new file put in its place.
+    expect(statSync(join(project, ".claude", "settings.json")).ino).not.toBe(
+      inodeBefore
+    );
     // The second time, nothing is left to change.
-    const again = await setup({ refresh: true, yes: true }, deps().world);
+    const again = await setup(
+      { refresh: true, yes: true },
+      deps({}, [
+        readOperation({ id: "posts.drafts", command: ["posts", "drafts"] }),
+      ]).world
+    );
     expect(outcomeLines(again)).toEqual([
       "Nothing to change: Nextly's entries are up to date.",
+    ]);
+  });
+
+  it("adds nothing on --refresh --yes to a file Nextly never set up, a hand rule or a hand server in it", async () => {
+    useTools(".claude");
+    mkdirSync(join(project, ".claude"), { recursive: true });
+    const settings = {
+      permissions: { allow: ["Bash(npx nextly migrate *)"] },
+    };
+    writeFileSync(
+      join(project, ".claude", "settings.json"),
+      JSON.stringify(settings)
+    );
+    const server = {
+      mcpServers: { nextly: { command: "node", args: ["./my-server.js"] } },
+    };
+    writeFileSync(join(project, ".mcp.json"), JSON.stringify(server));
+    const before = tree(project);
+    const { world, seen } = deps();
+
+    const ran = await setup({ refresh: true, yes: true }, world);
+
+    expect(json(".claude/settings.json")).toEqual(settings);
+    expect(json(".mcp.json")).toEqual(server);
+    expect(tree(project)).toEqual(before);
+    expect(seen.shown).toContain(
+      "  .claude/settings.json: left alone: not set up by Nextly (it isn't on Nextly's record); run `nextly agents setup` to take it over."
+    );
+    expect(seen.shown).toContain(
+      "  .mcp.json: left alone: not set up by Nextly (it isn't on Nextly's record); run `nextly agents setup` to take it over."
+    );
+    expect(ran.result?.skipped.map(file => file.file)).toEqual([
+      ".mcp.json",
+      ".claude/settings.json",
     ]);
   });
 

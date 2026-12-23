@@ -2,13 +2,16 @@
  * Which Nextly commands and tools a coding tool's permission rules name, taken from the operation
  * list's risk levels, so a new operation lands in the right set by being declared.
  *
- * - Reads: every command whose operation changes nothing (level `read`) gets an allow rule, so the
- *   coding tool runs it without asking.
- * - Changes on a live site: every command whose operation changes something (a level above `read`)
- *   and runs on a saved site's door gets an ask rule, so the coding tool asks its person first.
- * - Risky tools: every tool of the local MCP server, `nextly mcp`, whose operation changes what
- *   others see or can't be undone (`change` or `critical`) gets an ask rule. The tool names are
- *   the ones `nextly mcp` hands the server, from the same list (`operations/tool-names.ts`).
+ * - Reads: every command whose operation can't write (its level is `read`, no raise rule lifts
+ *   it, and it is no background run: `mayWrite`, the list's own answer) gets an allow rule, so the
+ *   coding tool runs it without asking. A tool's rules match by prefix, so a read whose words
+ *   start another command (a read `forms` beside a change `forms delete`) is left out: its allow
+ *   rule would allow the other command too.
+ * - Changes on a live site: every command whose operation may write and runs on a saved site's
+ *   door gets an ask rule, so the coding tool asks its person first.
+ * - Risky tools: every tool of the local MCP server, `nextly mcp`, whose operation can reach
+ *   `change` or `critical`, raise rules included, gets an ask rule. The tool names are the ones
+ *   `nextly mcp` hands the server, from the same list (`operations/tool-names.ts`).
  *
  * Commands still registered by hand carry no risk level, so no rule names them: a coding tool asks
  * before them as it asks before any command no rule allows. None of these rules is what guards the
@@ -18,31 +21,23 @@
  * @experimental
  */
 import type { RiskLevel } from "../../operations/definition";
+import { levelRank } from "../../operations/levels";
 import type { ListedOperation } from "../../operations/list";
+import { mayWrite } from "../../operations/start-up-checks";
 import { toolNameMap } from "../../operations/tool-names";
-
-/** The set a command's rule goes in. */
-export type CommandSet = "read" | "site-change" | "none";
 
 /** The commands and tools the rules name, each list in the operation list's order. */
 export interface RuleSets {
-  /** The command words (`jobs list`) of every operation that changes nothing. */
+  /** The command words (`jobs list`) of every operation that can't write. */
   readonly reads: readonly string[];
-  /** The command words of every operation that changes something on a saved site. */
+  /** The command words of every operation that may write on a saved site. */
   readonly siteChanges: readonly string[];
-  /** The local server's tools whose operation is at `change` or `critical`. */
+  /** The local server's tools whose operation can reach `change` or `critical`. */
   readonly riskyTools: readonly string[];
-  /** Every command the list gives, by the set its rule goes in. */
-  readonly commands: ReadonlyMap<string, CommandSet>;
-  /** Every tool name the list gives. */
-  readonly tools: ReadonlySet<string>;
 }
 
-/** The levels whose tools are risky: what others see changes, or undo can't put it back. */
-const RISKY_LEVELS: ReadonlySet<RiskLevel> = new Set<RiskLevel>([
-  "change",
-  "critical",
-]);
+/** The lowest level whose tools are risky: what others see changes, or undo can't put it back. */
+const RISKY_FROM: RiskLevel = "change";
 
 /** Whether the CLI has a command for `operation`: one of its doors is the CLI's. */
 function hasCommand(operation: ListedOperation): boolean {
@@ -58,35 +53,57 @@ function servedLocally(operation: ListedOperation): boolean {
   );
 }
 
-/** The set `operation`'s command goes in. */
-function commandSetOf(operation: ListedOperation): CommandSet {
-  if (operation.level === "read") return "read";
-  return operation.doors.includes("site") ? "site-change" : "none";
+/** The highest level a run of `operation` can reach: its own, or a raise rule's. */
+function highestLevel(operation: ListedOperation): RiskLevel {
+  return (operation.raise ?? []).reduce<RiskLevel>(
+    (highest, raise) =>
+      levelRank(raise.level) > levelRank(highest) ? raise.level : highest,
+    operation.level
+  );
 }
 
-/** The rule sets of `operations`, the whole assembled list. */
-export function ruleSetsOf(operations: readonly ListedOperation[]): RuleSets {
+/** Whether the command `words` begin, word for word, the longer command `other`. */
+function startsCommand(words: string, other: string): boolean {
+  return other.startsWith(`${words} `);
+}
+
+/**
+ * The rule sets of `operations`, the whole assembled list; `handCommands` are the words of every
+ * command still registered by hand, which a read's allow rule must not reach either.
+ */
+export function ruleSetsOf(
+  operations: readonly ListedOperation[],
+  handCommands: readonly string[] = []
+): RuleSets {
   const names = toolNameMap(operations).names;
-  const commands = new Map<string, CommandSet>();
-  const tools = new Set<string>();
+  const reads: string[] = [];
+  const writes: string[] = [];
+  const siteChanges: string[] = [];
   const riskyTools: string[] = [];
   operations.forEach((operation, i) => {
-    const tool = names[i] ?? operation.id;
-    tools.add(tool);
-    if (servedLocally(operation) && RISKY_LEVELS.has(operation.level)) {
-      riskyTools.push(tool);
+    if (
+      servedLocally(operation) &&
+      levelRank(highestLevel(operation)) >= levelRank(RISKY_FROM)
+    ) {
+      riskyTools.push(names[i] ?? operation.id);
     }
-    if (hasCommand(operation)) {
-      commands.set(operation.command.join(" "), commandSetOf(operation));
+    if (!hasCommand(operation)) return;
+    const words = operation.command.join(" ");
+    if (!mayWrite(operation)) {
+      reads.push(words);
+      return;
     }
+    writes.push(words);
+    if (operation.doors.includes("site")) siteChanges.push(words);
   });
-  const wordsIn = (set: CommandSet): string[] =>
-    [...commands].filter(([, at]) => at === set).map(([words]) => words);
+  // Every command a read's prefix rule could reach that may write: the list's writers, and the
+  // commands registered by hand, which carry no level.
+  const others = [...writes, ...handCommands];
   return {
-    reads: wordsIn("read"),
-    siteChanges: wordsIn("site-change"),
+    reads: reads.filter(
+      words => !others.some(other => startsCommand(words, other))
+    ),
+    siteChanges,
     riskyTools,
-    commands,
-    tools,
   };
 }

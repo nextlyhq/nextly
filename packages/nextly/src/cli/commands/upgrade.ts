@@ -69,7 +69,7 @@ export async function upgradeAction(
   cmdOptions: UpgradeCommandOptions,
   cmd: Command
 ): Promise<void> {
-  const globalOpts = cmd.optsWithGlobals<{ cwd?: string }>();
+  const globalOpts = cmd.optsWithGlobals<{ cwd?: string; config?: string }>();
   const { logger } = createContext(globalOpts);
 
   // Before anything is read: a run with one of those flags moves no package.
@@ -86,16 +86,26 @@ export async function upgradeAction(
       log: line => logger.info(line),
       report: plan => reportDryRun(logger, plan),
     });
-    // Then the coding tools' entries Nextly wrote, by the release just installed.
-    const { refreshCodingTools, REAL_REFRESH_RUNNER } = await import(
-      "./upgrade-coding-tools"
-    );
-    await refreshCodingTools(projectDir, dryRun, {
-      runNode: REAL_REFRESH_RUNNER,
-      log: line => logger.info(line),
-      warn: line => logger.warn(line),
-    });
   } catch (error) {
     exitWithError(logger, error);
   }
+  // Then the coding tools' entries Nextly wrote, by the release just installed. Its own step: it
+  // never throws, and one that fails leaves the upgrade done, with a warning.
+  const { refreshCodingTools, nodeRunner } = await import(
+    "./upgrade-coding-tools"
+  );
+  await refreshCodingTools(
+    {
+      projectDir,
+      dryRun,
+      ...(globalOpts.config === undefined
+        ? {}
+        : { configPath: globalOpts.config }),
+    },
+    {
+      runNode: nodeRunner(),
+      log: line => logger.info(line),
+      warn: line => logger.warn(line),
+    }
+  );
 }

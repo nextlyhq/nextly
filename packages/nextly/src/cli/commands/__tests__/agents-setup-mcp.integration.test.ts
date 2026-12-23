@@ -4,7 +4,7 @@
  *
  * A fresh project holds `nextly` (this repository's build, linked in as a package manager links
  * one) and a migrated SQLite database. The command runs as the installer's step runs it
- * (`--tools claude-code,cursor,codex --yes`), with the package manager stood in for by a link to
+ * (all three tools named with `--tools`, and `--yes`), with the package manager stood in for by a link to
  * this repository's `@nextlyhq/plugin-mcp` and the development dependency it records. Then, for
  * each tool, the command its file names is started in the project exactly as the file names it,
  * and spoken to over standard input and output as a coding tool would: `initialize`, then
@@ -170,7 +170,7 @@ function jsonEntry(file: string): { command: string; args: string[] } {
   return entry as { command: string; args: string[] };
 }
 
-/** The command Codex's `[mcp_servers.nextly]` runs. */
+/** The command a TOML config's `[mcp_servers.nextly]` runs. */
 function tomlEntry(file: string): { command: string; args: string[] } {
   const read = readTomlFile(readFileSync(join(project, file), "utf8"));
   const table = read?.tables.find(
@@ -200,6 +200,7 @@ describe("each coding tool's MCP file starts the project's own nextly mcp", () =
         operations: async () =>
           (await assembleOperationList({ core: CORE_OPERATIONS, plugins: [] }))
             .operations,
+        handCommands: () => [],
         packageStep: version => {
           const found = findMcpPackage(project, version);
           return {
@@ -255,7 +256,7 @@ describe("each coding tool's MCP file starts the project's own nextly mcp", () =
       expect([entry.command, ...entry.args]).toEqual([
         "npx",
         "--no",
-        "nextly",
+        `nextly@${getCoreVersion()}`,
         "mcp",
       ]);
       const spoken = await speak(entry.command, entry.args);

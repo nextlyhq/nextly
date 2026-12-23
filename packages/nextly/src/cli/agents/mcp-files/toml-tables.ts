@@ -303,3 +303,19 @@ export function isBlankOrComment(line: string): boolean {
   const trimmed = line.trim();
   return trimmed === "" || trimmed.startsWith("#");
 }
+
+/**
+ * The key lines of a table's `body`, one for each line: its key and value where the line starts
+ * outside any string, and undefined for every other line, so a line inside a multi-line string
+ * (an `env` value, say) is never read, or changed, as a key.
+ */
+export function keyLines(
+  body: readonly string[]
+): ({ readonly key: string; readonly value: string } | undefined)[] {
+  let carry: Carry = "none";
+  return body.map(line => {
+    const read = carry === "none" ? keyLine(line) : undefined;
+    carry = carryAfter(line, carry);
+    return read;
+  });
+}

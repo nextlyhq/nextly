@@ -1,34 +1,36 @@
 /**
- * Nextly's tables in Codex's project `.codex/config.toml`: the `[mcp_servers.nextly]` server that
- * runs the project's own `nextly mcp`, and, where the permission rules are written, one
- * `[mcp_servers.nextly.tools.<tool>]` table per risky tool with `approval_mode = "prompt"`, which
- * makes Codex ask before each call of it.
+ * Nextly's tables in the TOML project config of OpenAI's coding agent (named in `tools.ts`): the
+ * `[mcp_servers.nextly]` server that runs the project's own `nextly mcp`, and, where the permission
+ * rules are written, one `[mcp_servers.nextly.tools.<tool>]` table per risky tool with
+ * `approval_mode = "prompt"`, which makes the agent ask before each call of it.
  *
  * Every other table and line of the file stays as it was, byte for byte. In Nextly's server table
  * only `command` and `args` are Nextly's; a key the person added there (an `env`, a timeout) is
- * kept. A tool table is Nextly's to remove only when it holds nothing but the prompt Nextly writes,
- * for a tool Nextly's operations name that is no longer risky.
+ * kept, and a line inside a multi-line string is never read as a key. Only the tables on Nextly's
+ * record are Nextly's to change or take out: a tool table the person wrote stays as they wrote
+ * it, and a server the person wrote is left alone by a refresh (setup, which the person approves,
+ * may take it over, and says so).
  *
  * The file is left alone, and the plan says so, wherever the person wrote Nextly's server some
  * other way TOML allows (an inline table, dotted keys, an array of tables) or with a value on more
  * than one line: editing those safely needs a full TOML reading, which core doesn't carry.
  *
- * Codex reads a project's `.codex/` only once the person trusts the project.
+ * The agent reads a project's config only once the person trusts the project.
  *
- * @module cli/agents/mcp-files/codex-config
+ * @module cli/agents/mcp-files/toml-servers
  * @experimental
  */
 import {
-  MCP_ENTRY_ARGS,
+  entryArgs,
+  entryText,
   MCP_ENTRY_COMMAND,
-  MCP_ENTRY_TEXT,
   NEXTLY_SERVER,
 } from "./entry";
-import type { EntryChange, FileEdit } from "./file-edit";
-import { writeOrKeep } from "./file-edit";
+import type { EditMode, EntryChange, Owned, OwnedEdit } from "./file-edit";
+import { compactOwned, writeOrKeep } from "./file-edit";
 import {
   isBlankOrComment,
-  keyLine,
+  keyLines,
   pathStartsWith,
   readTomlFile,
   stringArrayValue,
@@ -46,29 +48,30 @@ const SERVER_PATH = ["mcp_servers", NEXTLY_SERVER] as const;
 /** The key path the tool tables sit under. */
 const TOOLS_PATH = [...SERVER_PATH, "tools"] as const;
 
-/** The value Nextly writes for a risky tool. */
+/** The lists Nextly's record holds for this file. */
+const SERVERS = "mcp_servers";
+const TOOLS = "tools";
+
+/** The value Nextly writes for a risky tool, and its line. */
 const PROMPT = "prompt";
-
-/** The prompt's line. */
 const PROMPT_LINE = `approval_mode = ${tomlString(PROMPT)}`;
-
-/** The server table's lines Nextly owns, as it writes them. */
-const COMMAND_LINE = `command = ${tomlString(MCP_ENTRY_COMMAND)}`;
-const ARGS_LINE = `args = [${MCP_ENTRY_ARGS.map(tomlString).join(", ")}]`;
 
 /** Why a file whose server Nextly reads some other way is left alone. */
 const INLINE_SERVER =
   "Nextly's server is written there as dotted keys or an inline table";
 
-/** What Nextly wants of the file beside its server entry. */
-export interface CodexConfigWanted {
+/** What Nextly wants of the file. */
+export interface CodexConfigInput {
+  /** The project's version of `nextly`, which the server pins. */
+  readonly version: string;
+  /** What Nextly owns in the file, from its record. */
+  readonly owned: Owned;
+  readonly mode: EditMode;
   /**
-   * The tools Codex should ask before, by name; undefined leaves every tool table as it is (the
+   * The tools the agent should ask before, by name; undefined leaves every tool table as it is (the
    * permission rules are not being written).
    */
   readonly promptTools?: readonly string[];
-  /** Every tool name Nextly's operations give, risky or not. */
-  readonly knownTools?: ReadonlySet<string>;
 }
 
 /** Whether `table` is `[path…]`, exactly, as a plain table. */
@@ -106,8 +109,20 @@ function valueOf<T>(
   key: string,
   read: (value: string) => T | undefined
 ): T | undefined | "unreadable" {
-  const line = body.map(keyLine).find(found => found?.key === key);
+  const line = keyLines(body).find(found => found?.key === key);
   return line === undefined ? undefined : (read(line.value) ?? "unreadable");
+}
+
+/** `body` with the lines of each key in `replace` replaced, lines inside strings untouched. */
+function replacedKeys(
+  body: readonly string[],
+  replace: Readonly<Record<string, string>>
+): string[] {
+  const keys = keyLines(body);
+  return body.map((line, i) => {
+    const key = keys[i]?.key;
+    return key !== undefined && key in replace ? (replace[key] ?? line) : line;
+  });
 }
 
 /** At the top of the file: every server inline, or Nextly's own as dotted keys. */
@@ -168,31 +183,36 @@ function unsafeLayout(file: TomlFile, rules: boolean): string | undefined {
   return undefined;
 }
 
+/** The server table's lines Nextly owns, as it writes them for `version`. */
+function serverLines(version: string): { command: string; args: string } {
+  return {
+    command: `command = ${tomlString(MCP_ENTRY_COMMAND)}`,
+    args: `args = [${entryArgs(version).map(tomlString).join(", ")}]`,
+  };
+}
+
 /**
  * Nextly's server table brought up to date in place: its `command` and `args` lines replaced,
  * a missing one added under the header, every other line kept. Undefined where either holds a
  * value Nextly can't read on its line.
  */
 function updatedServerTable(
-  table: TomlTable
+  table: TomlTable,
+  version: string
 ): { body: string[]; changed: boolean; before: string } | undefined {
   const command = valueOf(table.body, "command", stringValue);
   const args = valueOf(table.body, "args", stringArrayValue);
   if (command === "unreadable" || args === "unreadable") return undefined;
-  const body = table.body.map(line => {
-    const key = keyLine(line)?.key;
-    if (key === "command") return COMMAND_LINE;
-    return key === "args" ? ARGS_LINE : line;
-  });
+  const lines = serverLines(version);
   const missing = [
-    ...(command === undefined ? [COMMAND_LINE] : []),
-    ...(args === undefined ? [ARGS_LINE] : []),
+    ...(command === undefined ? [lines.command] : []),
+    ...(args === undefined ? [lines.args] : []),
   ];
   return {
-    body: [...missing, ...body],
+    body: [...missing, ...replacedKeys(table.body, lines)],
     changed:
       command !== MCP_ENTRY_COMMAND ||
-      JSON.stringify(args) !== JSON.stringify(MCP_ENTRY_ARGS),
+      JSON.stringify(args) !== JSON.stringify(entryArgs(version)),
     before: [command ?? "", ...(args ?? [])].join(" ").trim() || "nothing",
   };
 }
@@ -212,18 +232,22 @@ function promptedBody(table: TomlTable): { body: string[]; changed: boolean } {
   if (mode === undefined) {
     return { body: [PROMPT_LINE, ...table.body], changed: true };
   }
-  const body = table.body.map(line =>
-    keyLine(line)?.key === "approval_mode" ? PROMPT_LINE : line
-  );
-  return { body, changed: mode !== PROMPT };
+  return {
+    body: replacedKeys(table.body, { approval_mode: PROMPT_LINE }),
+    changed: mode !== PROMPT,
+  };
 }
 
 /** What the walk over the file's tables has found so far. */
 interface TableWalk {
-  readonly wanted: CodexConfigWanted;
+  readonly input: CodexConfigInput;
   readonly changes: EntryChange[];
-  readonly prompted: Set<string>;
+  /** The tools whose prompt table Nextly owns once the edit is made. */
+  readonly ownedTools: Set<string>;
+  /** Every tool that has a table, whoever wrote it. */
+  readonly tabled: Set<string>;
   hasServer: boolean;
+  ownsServer: boolean;
 }
 
 /** Nextly's server table after the edit, or "unreadable". */
@@ -231,13 +255,18 @@ function editedServerTable(
   table: TomlTable,
   walk: TableWalk
 ): TomlTable | "unreadable" {
-  const updated = updatedServerTable(table);
-  if (updated === undefined) return "unreadable";
   walk.hasServer = true;
+  const owned = (walk.input.owned[SERVERS] ?? []).includes(NEXTLY_SERVER);
+  // A refresh never touches a server the person wrote.
+  if (!owned && walk.input.mode === "refresh") return table;
+  const updated = updatedServerTable(table, walk.input.version);
+  if (updated === undefined) return "unreadable";
+  walk.ownsServer = true;
   if (updated.changed) {
+    const takeOver = owned ? "" : ", written by hand: Nextly takes it over";
     walk.changes.push({
       action: "update",
-      what: `the "${NEXTLY_SERVER}" server: ${updated.before} → ${MCP_ENTRY_TEXT}`,
+      what: `the "${NEXTLY_SERVER}" server${takeOver}: ${updated.before} → ${entryText(walk.input.version)}`,
     });
   }
   return { ...table, body: updated.body };
@@ -249,22 +278,24 @@ function editedToolTable(
   tool: string,
   walk: TableWalk
 ): TomlTable | undefined {
-  if ((walk.wanted.promptTools ?? []).includes(tool)) {
+  walk.tabled.add(tool);
+  const owned = (walk.input.owned[TOOLS] ?? []).includes(tool);
+  // A tool table the person wrote stays as they wrote it.
+  if (!owned) return table;
+  if ((walk.input.promptTools ?? []).includes(tool)) {
     const prompted = promptedBody(table);
     if (prompted.changed) {
       walk.changes.push({ action: "add", what: `ask before the ${tool} tool` });
     }
-    walk.prompted.add(tool);
+    walk.ownedTools.add(tool);
     return { ...table, body: prompted.body };
   }
-  if (walk.wanted.knownTools?.has(tool) === true && holdsOnlyPrompt(table)) {
-    walk.changes.push({
-      action: "remove",
-      what: `asking before the ${tool} tool: it is no longer risky`,
-    });
-    return undefined;
-  }
-  return table;
+  if (!holdsOnlyPrompt(table)) return table;
+  walk.changes.push({
+    action: "remove",
+    what: `asking before the ${tool} tool: it is no longer risky`,
+  });
+  return undefined;
 }
 
 /** One table after the edit: itself, changed, taken out (undefined), or "unreadable". */
@@ -274,7 +305,7 @@ function editedTable(
 ): TomlTable | undefined | "unreadable" {
   if (isTable(table, SERVER_PATH)) return editedServerTable(table, walk);
   const tool = toolOf(table);
-  return walk.wanted.promptTools === undefined || tool === undefined
+  return walk.input.promptTools === undefined || tool === undefined
     ? table
     : editedToolTable(table, tool, walk);
 }
@@ -283,19 +314,22 @@ function editedTable(
 function appendedTables(walk: TableWalk): TomlTable[] {
   const appended: TomlTable[] = [];
   if (!walk.hasServer) {
+    walk.ownsServer = true;
     walk.changes.push({
       action: "add",
-      what: `the "${NEXTLY_SERVER}" server: ${MCP_ENTRY_TEXT}`,
+      what: `the "${NEXTLY_SERVER}" server: ${entryText(walk.input.version)}`,
     });
+    const lines = serverLines(walk.input.version);
     appended.push({
       path: [...SERVER_PATH],
       array: false,
       header: `[${SERVER_PATH.map(tomlKey).join(".")}]`,
-      body: [COMMAND_LINE, ARGS_LINE],
+      body: [lines.command, lines.args],
     });
   }
-  for (const tool of walk.wanted.promptTools ?? []) {
-    if (walk.prompted.has(tool)) continue;
+  for (const tool of walk.input.promptTools ?? []) {
+    if (walk.tabled.has(tool)) continue;
+    walk.ownedTools.add(tool);
     walk.changes.push({ action: "add", what: `ask before the ${tool} tool` });
     appended.push({
       path: [...TOOLS_PATH, tool],
@@ -307,47 +341,74 @@ function appendedTables(walk: TableWalk): TomlTable[] {
   return appended;
 }
 
+/** What Nextly owns in the file once the walk's edit is made. */
+function ownedAfter(walk: TableWalk): Owned {
+  // Without the rules, the tool tables on the record stay Nextly's, untouched.
+  const tools =
+    walk.input.promptTools === undefined
+      ? (walk.input.owned[TOOLS] ?? [])
+      : [...walk.ownedTools];
+  return compactOwned({
+    [SERVERS]: walk.ownsServer ? [NEXTLY_SERVER] : [],
+    [TOOLS]: tools,
+  });
+}
+
 /**
- * The edit that gives Codex's project config `text` (undefined where there is none) Nextly's
- * server, and, where `wanted.promptTools` is given, its prompts before the risky tools.
+ * The edit that gives the agent's project config `text` (undefined where there is none) Nextly's
+ * server, and, where `input.promptTools` is given, its prompts before the risky tools, with what
+ * Nextly owns in the file after it.
  */
 export function editCodexConfig(
   text: string | undefined,
-  wanted: CodexConfigWanted = {}
-): FileEdit {
+  input: CodexConfigInput
+): OwnedEdit {
   const file = readTomlFile(text ?? "");
   if (file === undefined) {
     return {
-      kind: "unreadable",
-      reason: "a table header or a multi-line string in it can't be read",
+      edit: {
+        kind: "unreadable",
+        reason: "a table header or a multi-line string in it can't be read",
+      },
+      owned: input.owned,
     };
   }
-  const unsafe = unsafeLayout(file, wanted.promptTools !== undefined);
-  if (unsafe !== undefined) return { kind: "unreadable", reason: unsafe };
+  const unsafe = unsafeLayout(file, input.promptTools !== undefined);
+  if (unsafe !== undefined) {
+    return { edit: { kind: "unreadable", reason: unsafe }, owned: input.owned };
+  }
   const walk: TableWalk = {
-    wanted,
+    input,
     changes: [],
-    prompted: new Set(),
+    ownedTools: new Set(),
+    tabled: new Set(),
     hasServer: false,
+    ownsServer: false,
   };
   const kept: TomlTable[] = [];
   for (const table of file.tables) {
     const edited = editedTable(table, walk);
     if (edited === "unreadable") {
       return {
-        kind: "unreadable",
-        reason:
-          "Nextly's server there has a command or args Nextly can't read on one line",
+        edit: {
+          kind: "unreadable",
+          reason:
+            "Nextly's server there has a command or args Nextly can't read on one line",
+        },
+        owned: input.owned,
       };
     }
     if (edited !== undefined) kept.push(edited);
   }
   const appended = appendedTables(walk);
-  return writeOrKeep(
-    textWithAppended(file, kept, appended),
-    text === undefined,
-    walk.changes
-  );
+  return {
+    edit: writeOrKeep(
+      textWithAppended(file, kept, appended),
+      text === undefined,
+      walk.changes
+    ),
+    owned: ownedAfter(walk),
+  };
 }
 
 /**
@@ -370,8 +431,8 @@ function textWithAppended(
   return lines.length === 0 ? "" : `${lines.join(file.eol)}${file.eol}`;
 }
 
-/** Whether Codex's project config `text` holds Nextly's server table: it was set up here before. */
-export function codexConfigHoldsNextly(text: string | undefined): boolean {
+/** Whether the agent's project config `text` holds a server table named `nextly`, whoever wrote it. */
+export function codexConfigNamesNextly(text: string | undefined): boolean {
   const file = text === undefined ? undefined : readTomlFile(text);
   return file?.tables.some(table => isTable(table, SERVER_PATH)) === true;
 }

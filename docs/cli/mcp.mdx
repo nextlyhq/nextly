@@ -18,12 +18,15 @@ A coding tool starts `nextly mcp` in your project and talks to it over standard 
 npm install -D --save-exact @nextlyhq/plugin-mcp@<the version of nextly>
 ```
 
-Then add the command to your coding tool's MCP settings, run from the project's folder. `--no` keeps npx from installing a `nextly` the project lacks, which it would otherwise do without asking when no terminal is attached, as there never is for a coding tool's server. For a tool that reads a project's `.mcp.json`:
+Then add the command to your coding tool's MCP settings, run from the project's folder, with the project's version of `nextly`. `--no` keeps npx from installing a `nextly` the project lacks, which it would otherwise do without asking when no terminal is attached, as there never is for a coding tool's server; the version keeps npx from running a `nextly` installed globally instead of the project's. For a tool that reads a project's `.mcp.json`:
 
 ```json
 {
   "mcpServers": {
-    "nextly": { "command": "npx", "args": ["--no", "nextly", "mcp"] }
+    "nextly": {
+      "command": "npx",
+      "args": ["--no", "nextly@<the version of nextly>", "mcp"]
+    }
   }
 }
 ```

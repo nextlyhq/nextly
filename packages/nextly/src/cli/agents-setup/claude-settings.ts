@@ -4,14 +4,19 @@
  * site (`--site`), and ask rules for the local server's risky tools.
  *
  * Claude Code applies a project's allow rules once the person trusts the folder, and its ask rules
- * always. Only `permissions.allow` and `permissions.ask` are touched, and in them only rules of
- * Nextly's shape: a rule the person wrote, any other key and any other setting stay as they were.
+ * always. Only `permissions.allow` and `permissions.ask` are touched, and in them only the rules
+ * on Nextly's record: a rule the person wrote, any other key and any other setting stay as they
+ * were.
  *
  * @module cli/agents-setup/claude-settings
  * @experimental
  */
-import type { EntryChange, FileEdit } from "../agents/mcp-files/file-edit";
-import { writeOrKeep } from "../agents/mcp-files/file-edit";
+import type {
+  EntryChange,
+  Owned,
+  OwnedEdit,
+} from "../agents/mcp-files/file-edit";
+import { compactOwned, writeOrKeep } from "../agents/mcp-files/file-edit";
 import {
   isJsonObject,
   jsonFileText,
@@ -21,11 +26,15 @@ import {
 import type { RuleSets } from "./rule-sets";
 import {
   claudeAllowRule,
-  claudeRuleShape,
-  claudeSiteAskRule,
+  claudeSiteAskRules,
   claudeToolAskRule,
+  looksLikeNextlyRule,
 } from "./rule-spellings";
-import { editStringList, stringList } from "./string-list";
+import { editOwnedList, stringList } from "./string-list";
+
+/** The lists Nextly writes to, as the record names them. */
+const ALLOW = "permissions.allow";
+const ASK = "permissions.ask";
 
 /** The rules Nextly wants in each list. */
 export function claudeRules(sets: RuleSets): {
@@ -35,81 +44,72 @@ export function claudeRules(sets: RuleSets): {
   return {
     allow: sets.reads.map(claudeAllowRule),
     ask: [
-      ...sets.siteChanges.map(claudeSiteAskRule),
+      ...sets.siteChanges.flatMap(claudeSiteAskRules),
       ...sets.riskyTools.map(claudeToolAskRule),
     ],
   };
 }
 
-/** Whether `rule`, of Nextly's shape, names a command or tool the list puts elsewhere now. */
-function staleIn(list: "allow" | "ask", sets: RuleSets) {
-  return (rule: string): boolean => {
-    const shape = claudeRuleShape(rule);
-    if (shape === undefined) return false;
-    if (shape.kind === "tool") {
-      return (
-        list === "ask" &&
-        sets.tools.has(shape.tool) &&
-        !sets.riskyTools.includes(shape.tool)
-      );
-    }
-    const set = sets.commands.get(shape.words);
-    if (set === undefined) return false;
-    return list === "allow"
-      ? shape.kind === "allow" && set !== "read"
-      : shape.kind === "site-ask" && set !== "site-change";
-  };
-}
-
-/** Whether the settings `text` hold a rule of Nextly's shape: the rules were written here before. */
-export function claudeSettingsHoldNextly(text: string | undefined): boolean {
+/** Whether the settings `text` hold a rule that looks like Nextly's, whoever wrote it. */
+export function claudeSettingsLookLikeNextly(
+  text: string | undefined
+): boolean {
   const read = readJsonObjectFile(text);
   if (read.kind !== "object" || !isJsonObject(read.value.permissions)) {
     return false;
   }
+  const permissions = read.value.permissions;
   return ["allow", "ask"].some(list =>
-    (
-      stringList((read.value.permissions as Record<string, unknown>)[list]) ??
-      []
-    ).some(rule => claudeRuleShape(rule) !== undefined)
+    (stringList(permissions[list]) ?? []).some(looksLikeNextlyRule)
   );
 }
 
 /**
  * The edit that brings Claude Code's project settings `text` (undefined where there is none) in
- * step with Nextly's rules from `sets`.
+ * step with Nextly's rules from `sets`, changing only what `owned` records as Nextly's, with what
+ * Nextly owns in the file after it.
  */
 export function editClaudeSettings(
   text: string | undefined,
-  sets: RuleSets
-): FileEdit {
+  sets: RuleSets,
+  owned: Owned
+): OwnedEdit {
   const read = readJsonObjectFile(text);
-  if (read.kind === "unreadable") return read;
+  if (read.kind === "unreadable") return { edit: read, owned };
   const value = read.kind === "object" ? read.value : {};
   const permissions = value.permissions ?? {};
   if (!isJsonObject(permissions)) {
-    return { kind: "unreadable", reason: 'its "permissions" is not an object' };
+    return {
+      edit: {
+        kind: "unreadable",
+        reason: 'its "permissions" is not an object',
+      },
+      owned,
+    };
   }
   const allow = stringList(permissions.allow);
   const ask = stringList(permissions.ask);
   if (allow === undefined || ask === undefined) {
     return {
-      kind: "unreadable",
-      reason:
-        'its "permissions.allow" or "permissions.ask" is not a list of rules',
+      edit: {
+        kind: "unreadable",
+        reason:
+          'its "permissions.allow" or "permissions.ask" is not a list of rules',
+      },
+      owned,
     };
   }
   const wanted = claudeRules(sets);
-  const allowed = editStringList(
+  const allowed = editOwnedList(
     allow,
     wanted.allow,
-    staleIn("allow", sets),
+    owned[ALLOW] ?? [],
     rule => `allow ${rule}`
   );
-  const asked = editStringList(
+  const asked = editOwnedList(
     ask,
     wanted.ask,
-    staleIn("ask", sets),
+    owned[ASK] ?? [],
     rule => `ask ${rule}`
   );
   const changes: EntryChange[] = [...allowed.changes, ...asked.changes];
@@ -123,9 +123,12 @@ export function editClaudeSettings(
       : {}),
   };
   const next = { ...value, permissions: { ...permissions, ...lists } };
-  return writeOrKeep(
-    jsonFileText(next, read.kind === "object" ? read.indent : undefined),
-    read.kind === "absent",
-    changes
-  );
+  return {
+    edit: writeOrKeep(
+      jsonFileText(next, read.kind === "object" ? read.indent : undefined),
+      read.kind === "absent",
+      changes
+    ),
+    owned: compactOwned({ [ALLOW]: allowed.owned, [ASK]: asked.owned }),
+  };
 }

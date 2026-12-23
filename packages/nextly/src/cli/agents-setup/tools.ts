@@ -9,8 +9,8 @@
  *   `permissions.ask` always).
  * - Grok Build (formerly Cursor): `.cursor/mcp.json` (`mcpServers`); `.cursor/permissions.json`,
  *   whose `terminalAllowlist` is an allow list only.
- * - Codex: `.codex/config.toml` (`[mcp_servers.<name>]`, with a per-tool `approval_mode`) and
- *   `.codex/rules/*.rules`, both read only in a project the person trusts.
+ * - OpenAI's coding agent: its project config (`[mcp_servers.<name>]`, with a per-tool
+ *   `approval_mode`) and its project rules files, both read only in a project the person trusts.
  * - Gemini CLI: its project policy files are switched off, so it honours no project rules today.
  * - Antigravity: its permission rules live in each person's own settings.
  *

@@ -7,18 +7,20 @@
  * @experimental
  */
 import {
+  entryArgs,
   jsonServerEntry,
-  MCP_ENTRY_ARGS,
   MCP_ENTRY_COMMAND,
   NEXTLY_SERVER,
 } from "../agents/mcp-files/entry";
 import type { EntryChange } from "../agents/mcp-files/file-edit";
 
 import { claudeRules } from "./claude-settings";
-import { codexRuleLines } from "./codex-rules";
+import { codexRuleLines } from "./prefix-rules";
 import { cursorEntries } from "./cursor-permissions";
 import type { PlannedFile, PlannedTool, SetupPlan } from "./plan";
+import { RECORD_FILE } from "./record";
 import type { RuleSets } from "./rule-sets";
+import { RULE_SPELLING } from "./rule-spellings";
 
 /**
  * What the rules are, and what they are not, said wherever they are offered: how a coding tool asks
@@ -54,14 +56,17 @@ export function fileStatus(file: PlannedFile): string {
 export function byHandLines(
   tool: PlannedTool,
   file: PlannedFile,
-  sets: RuleSets
+  sets: RuleSets,
+  version: string
 ): string[] {
   if (file.part === "mcp") {
     if (tool.id === "codex") {
       return [
         `[mcp_servers.${NEXTLY_SERVER}]`,
         `command = ${JSON.stringify(MCP_ENTRY_COMMAND)}`,
-        `args = [${MCP_ENTRY_ARGS.map(arg => JSON.stringify(arg)).join(", ")}]`,
+        `args = [${entryArgs(version)
+          .map(arg => JSON.stringify(arg))
+          .join(", ")}]`,
         ...sets.riskyTools.flatMap(name => [
           `[mcp_servers.${NEXTLY_SERVER}.tools.${name}]`,
           'approval_mode = "prompt"',
@@ -69,7 +74,7 @@ export function byHandLines(
       ];
     }
     return [
-      `under "mcpServers": "${NEXTLY_SERVER}": ${JSON.stringify(jsonServerEntry())}`,
+      `under "mcpServers": "${NEXTLY_SERVER}": ${JSON.stringify(jsonServerEntry(version))}`,
     ];
   }
   switch (tool.id) {
@@ -91,6 +96,7 @@ export function byHandLines(
 function fileLines(
   tool: PlannedTool,
   file: PlannedFile,
+  plan: SetupPlan,
   sets: RuleSets
 ): string[] {
   const changes =
@@ -103,7 +109,9 @@ function fileLines(
     file.edit.kind === "unreadable"
       ? [
           "      Add by hand:",
-          ...byHandLines(tool, file, sets).map(line => `        ${line}`),
+          ...byHandLines(tool, file, sets, plan.version).map(
+            line => `        ${line}`
+          ),
         ]
       : [];
   return [
@@ -115,11 +123,34 @@ function fileLines(
 }
 
 /** One tool's lines: its name and why it was chosen, its notes, then each file. */
-function toolLines(tool: PlannedTool, sets: RuleSets): string[] {
+function toolLines(
+  tool: PlannedTool,
+  plan: SetupPlan,
+  sets: RuleSets
+): string[] {
   return [
     `  ${tool.label} (${tool.by})`,
     ...tool.notes.map(note => `    ! ${note}`),
-    ...tool.files.flatMap(file => fileLines(tool, file, sets)),
+    ...tool.files.flatMap(file => fileLines(tool, file, plan, sets)),
+  ];
+}
+
+/** The record's lines: what it is, where it is written, and a record that couldn't be read. */
+function recordLines(plan: SetupPlan): string[] {
+  const writes = plan.tools.some(tool =>
+    tool.files.some(file => file.edit.kind === "write")
+  );
+  return [
+    ...(writes
+      ? [
+          `  ${RECORD_FILE}: Nextly's record of the entries it writes, so a refresh changes only those; commit it beside them.`,
+        ]
+      : []),
+    ...(plan.recordProblem === undefined
+      ? []
+      : [
+          `  ! ${RECORD_FILE} can't be read (${plan.recordProblem}): Nextly treats every entry as yours and records only what this run writes.`,
+        ]),
   ];
 }
 
@@ -136,12 +167,19 @@ export function planLines(plan: SetupPlan, sets: RuleSets): string[] {
     plan.refresh
       ? "Nextly's entries in your coding tools' files:"
       : "Coding tools to set up:",
-    ...plan.tools.flatMap(tool => toolLines(tool, sets)),
+    ...plan.tools.flatMap(tool => toolLines(tool, plan, sets)),
+    ...plan.skipped.map(file => `  ${file.file}: left alone: ${file.why}.`),
     ...(plan.package === undefined ? [] : [`  ${packageLine(plan.package)}`]),
+    ...recordLines(plan),
     ...plan.noRules.map(
       tool => `  ${tool.label}: nothing written: ${tool.why}.`
     ),
-    ...(offersRules(plan) ? [RULES_STATEMENT] : []),
+    ...(offersRules(plan)
+      ? [
+          RULES_STATEMENT,
+          `They match Nextly's commands typed as \`${RULE_SPELLING}\`.`,
+        ]
+      : []),
   ];
 }
 

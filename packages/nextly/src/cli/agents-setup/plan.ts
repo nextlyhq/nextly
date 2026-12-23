@@ -1,12 +1,15 @@
 /**
  * The plan of `nextly agents setup`: for each chosen coding tool, what becomes of its MCP file and
- * its permission rules file, then the one package to add. Worked out from the files as they stand,
- * read-only, so the person sees every file and every entry before anything is written; the run
- * then writes exactly this plan (`apply.ts`).
+ * its permission rules file, then the one package to add, then Nextly's record of what it owns.
+ * Worked out from the files as they stand, read-only, so the person sees every file and every
+ * entry before anything is written; the run then writes exactly this plan (`apply.ts`).
  *
- * A refresh (`--refresh`, and `nextly upgrade` after it moves the packages) plans only what Nextly
- * set up before: a tool's MCP file where it holds Nextly's server, its rules where they hold
- * Nextly's, each brought up to date. It adds no tool, no rules and no package.
+ * Who owns an entry is the record's to say (`record.ts`), never how the entry looks. Setup, whose
+ * plan the person approves, adds Nextly's entries and records them, and may take over a `nextly`
+ * server the person wrote, saying so. A refresh (`--refresh`, and `nextly upgrade` after it moves
+ * the packages) changes only the files on the record, and in them only the entries on it, adding
+ * the rules new operations need; a file the record doesn't name is left alone, and the plan says
+ * how to take it over. A refresh adds no tool, no file and no package.
  *
  * @module cli/agents-setup/plan
  * @experimental
@@ -15,26 +18,32 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  codexConfigHoldsNextly,
+  codexConfigNamesNextly,
   editCodexConfig,
-} from "../agents/mcp-files/codex-config";
-import type { FileEdit } from "../agents/mcp-files/file-edit";
+} from "../agents/mcp-files/toml-servers";
+import type {
+  EditMode,
+  FileEdit,
+  Owned,
+  OwnedEdit,
+} from "../agents/mcp-files/file-edit";
 import {
   editJsonServers,
-  jsonServersHoldNextly,
+  jsonServersNameNextly,
 } from "../agents/mcp-files/json-servers";
 import { MCP_PACKAGE } from "../errors/areas/mcp";
 
 import {
-  claudeSettingsHoldNextly,
+  claudeSettingsLookLikeNextly,
   editClaudeSettings,
 } from "./claude-settings";
-import { codexRulesHoldNextly, editCodexRules } from "./codex-rules";
+import { codexRulesHoldNextly, editCodexRules } from "./prefix-rules";
 import {
   CURSOR_ALLOWLIST_NOTES,
-  cursorPermissionsHoldNextly,
+  cursorPermissionsLookLikeNextly,
   editCursorPermissions,
 } from "./cursor-permissions";
+import { readRecord, RECORD_FILE, type OwnershipRecord } from "./record";
 import type { RuleSets } from "./rule-sets";
 import {
   SETUP_TOOLS,
@@ -50,6 +59,8 @@ export interface PlannedFile {
   /** The file, from the project folder, with `/` between its parts. */
   readonly file: string;
   readonly edit: FileEdit;
+  /** What Nextly owns in the file once the edit is made: what the record says of it after. */
+  readonly owned: Owned;
   /** What the person must know about this file, said beside it. */
   readonly notes: readonly string[];
   /** The file's text when the plan read it; undefined where there was no file. */
@@ -80,9 +91,19 @@ export interface PackageStep {
   readonly install: string;
 }
 
+/** A file a refresh leaves alone, and why. */
+export interface SkippedFile {
+  readonly file: string;
+  readonly why: string;
+  /** Whether the run takes it off the record: it is gone. */
+  readonly offRecord: boolean;
+}
+
 /** Everything the run would do. */
 export interface SetupPlan {
   readonly refresh: boolean;
+  /** The project's version of `nextly`, which each MCP entry pins. */
+  readonly version: string;
   /** Whether the permission rules are part of it (`--no-rules` leaves them out). */
   readonly rules: boolean;
   readonly tools: readonly PlannedTool[];
@@ -90,11 +111,20 @@ export interface SetupPlan {
   readonly noRules: readonly { readonly label: string; readonly why: string }[];
   /** The package step; undefined in a refresh, and where no tool is chosen. */
   readonly package?: PackageStep;
+  /** Files a refresh leaves alone, each with why. */
+  readonly skipped: readonly SkippedFile[];
+  /** The record as the plan read it: the run writes it back with each written file's entries. */
+  readonly record: OwnershipRecord;
+  /** The record file's text when the plan read it, and why it couldn't be read where it couldn't. */
+  readonly recordRead: string | undefined;
+  readonly recordProblem?: string;
 }
 
 /** What the plan is worked out from. */
 export interface PlanInput {
   readonly projectRoot: string;
+  /** The project's version of `nextly`, which each MCP entry pins. */
+  readonly version: string;
   /** The chosen tools, each with what showed it; ignored in a refresh. */
   readonly tools: readonly { readonly id: SetupToolId; readonly by: string }[];
   readonly noRules: readonly NoRulesTool[];
@@ -105,116 +135,188 @@ export interface PlanInput {
   readonly package?: PackageStep;
 }
 
-/** Codex's note, under its name: it reads nothing of the project until trusted. */
+/** The note under OpenAI's coding agent: it reads nothing of the project until trusted. */
 const CODEX_TRUST_NOTE =
   "Codex reads a project's .codex/ only once you trust the project: trust this project to turn these on.";
 
-/** The text of the project's `file`, or undefined where there is none. */
-function readProjectFile(
+/** Why a refresh leaves a file the record doesn't name alone. */
+const NOT_RECORDED =
+  "not set up by Nextly (it isn't on Nextly's record); run `nextly agents setup` to take it over";
+
+/** The project's `file`: its text, absent, or why it couldn't be read (a folder, no access). */
+function readFileState(
   projectRoot: string,
   file: string
-): string | undefined {
+): { readonly text?: string; readonly problem?: string } {
   const path = join(projectRoot, file);
-  return existsSync(path) ? readFileSync(path, "utf8") : undefined;
-}
-
-/** The edit of `tool`'s MCP file, with the rules' tool prompts where Codex's file carries them. */
-function mcpEdit(
-  tool: SetupTool,
-  text: string | undefined,
-  sets: RuleSets,
-  rules: boolean
-): FileEdit {
-  if (tool.id !== "codex") return editJsonServers(text);
-  return editCodexConfig(
-    text,
-    rules ? { promptTools: sets.riskyTools, knownTools: sets.tools } : {}
-  );
-}
-
-/** The edit of `tool`'s rules file. */
-function rulesEdit(
-  tool: SetupTool,
-  text: string | undefined,
-  sets: RuleSets
-): FileEdit {
-  switch (tool.id) {
-    case "claude-code":
-      return editClaudeSettings(text, sets);
-    case "cursor":
-      return editCursorPermissions(text, sets);
-    case "codex":
-      return editCodexRules(text, sets);
+  if (!existsSync(path)) return {};
+  try {
+    return { text: readFileSync(path, "utf8") };
+  } catch (error) {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? String(error.code)
+        : "it can't be read";
+    return { problem: `it can't be read (${code})` };
   }
 }
 
-/** Whether `tool`'s files hold what Nextly set up before: its server, its rules. */
-function heldBefore(
+/** The edit of one of `tool`'s files, its part and text given. */
+function editOf(
   tool: SetupTool,
-  projectRoot: string
-): { readonly mcp: boolean; readonly rules: boolean } {
-  const mcp = readProjectFile(projectRoot, tool.mcpFile);
-  const rules = readProjectFile(projectRoot, tool.rulesFile);
+  part: "mcp" | "rules",
+  text: string | undefined,
+  context: {
+    readonly input: PlanInput;
+    readonly owned: Owned;
+    readonly mode: EditMode;
+    readonly codexRules: boolean;
+  }
+): OwnedEdit {
+  const { input, owned, mode } = context;
+  if (part === "mcp" && tool.id === "codex") {
+    return editCodexConfig(text, {
+      version: input.version,
+      owned,
+      mode,
+      ...(context.codexRules ? { promptTools: input.sets.riskyTools } : {}),
+    });
+  }
+  if (part === "mcp") {
+    return editJsonServers(text, { version: input.version, owned, mode });
+  }
   switch (tool.id) {
     case "claude-code":
-      return {
-        mcp: jsonServersHoldNextly(mcp),
-        rules: claudeSettingsHoldNextly(rules),
-      };
+      return editClaudeSettings(text, input.sets, owned);
     case "cursor":
-      return {
-        mcp: jsonServersHoldNextly(mcp),
-        rules: cursorPermissionsHoldNextly(rules),
-      };
+      return editCursorPermissions(text, input.sets, owned, mode);
     case "codex":
-      return {
-        mcp: codexConfigHoldsNextly(mcp),
-        rules: codexRulesHoldNextly(rules),
-      };
+      return editCodexRules(text, input.sets, mode);
   }
 }
 
-/** Whether any coding tool's files in `projectRoot` hold what Nextly set up before. */
-export function setUpBefore(projectRoot: string): boolean {
-  return SETUP_TOOLS.some(tool => {
-    const held = heldBefore(tool, projectRoot);
-    return held.mcp || held.rules;
+/** Whether a file the record doesn't name looks like Nextly may have written to it. */
+function looksSetUp(
+  tool: SetupTool,
+  part: "mcp" | "rules",
+  text: string
+): boolean {
+  if (part === "mcp") {
+    return tool.id === "codex"
+      ? codexConfigNamesNextly(text)
+      : jsonServersNameNextly(text);
+  }
+  switch (tool.id) {
+    case "claude-code":
+      return claudeSettingsLookLikeNextly(text);
+    case "cursor":
+      return cursorPermissionsLookLikeNextly(text);
+    case "codex":
+      return codexRulesHoldNextly(text);
+  }
+}
+
+/** The file of `tool`'s `part`. */
+function fileOf(tool: SetupTool, part: "mcp" | "rules"): string {
+  return part === "mcp" ? tool.mcpFile : tool.rulesFile;
+}
+
+/** One planned file: its edit, or the reason it is left alone. */
+function plannedFile(
+  tool: SetupTool,
+  part: "mcp" | "rules",
+  input: PlanInput,
+  record: OwnershipRecord,
+  codexRules: boolean
+): PlannedFile {
+  const file = fileOf(tool, part);
+  const state = readFileState(input.projectRoot, file);
+  const owned = record[file] ?? {};
+  const notes =
+    part === "rules" && tool.id === "cursor" ? CURSOR_ALLOWLIST_NOTES : [];
+  if (state.problem !== undefined) {
+    return {
+      part,
+      file,
+      edit: { kind: "unreadable", reason: state.problem },
+      owned,
+      notes,
+      read: undefined,
+    };
+  }
+  const edited = editOf(tool, part, state.text, {
+    input,
+    owned,
+    mode: input.refresh ? "refresh" : "setup",
+    codexRules,
   });
+  return {
+    part,
+    file,
+    edit: edited.edit,
+    owned: edited.owned,
+    notes,
+    read: state.text,
+  };
 }
 
-/** One tool's planned files: its MCP file, then its rules where they are part of the run. */
-function plannedTool(
+/** A chosen tool's part of a setup: its MCP file, then its rules where they are part of the run. */
+function setupToolPlan(
   tool: SetupTool,
   by: string,
-  parts: { readonly mcp: boolean; readonly rules: boolean },
-  input: PlanInput
+  input: PlanInput,
+  record: OwnershipRecord
 ): PlannedTool {
-  const files: PlannedFile[] = [];
-  if (parts.mcp) {
-    const read = readProjectFile(input.projectRoot, tool.mcpFile);
-    files.push({
-      part: "mcp",
-      file: tool.mcpFile,
-      edit: mcpEdit(tool, read, input.sets, parts.rules),
-      notes: [],
-      read,
-    });
-  }
-  if (parts.rules) {
-    const read = readProjectFile(input.projectRoot, tool.rulesFile);
-    const edit = rulesEdit(tool, read, input.sets);
-    files.push({
-      part: "rules",
-      file: tool.rulesFile,
-      edit,
-      notes: tool.id === "cursor" ? CURSOR_ALLOWLIST_NOTES : [],
-      read,
-    });
-  }
+  const parts: ("mcp" | "rules")[] = input.rules ? ["mcp", "rules"] : ["mcp"];
   return {
     id: tool.id,
     label: tool.label,
     by,
+    files: parts.map(part =>
+      plannedFile(tool, part, input, record, input.rules)
+    ),
+    notes: tool.id === "codex" ? [CODEX_TRUST_NOTE] : [],
+  };
+}
+
+/**
+ * A tool's part of a refresh: each of its files on the record, brought up to date; each file the
+ * record doesn't name, or that is gone, left alone (said where it looks like Nextly's).
+ */
+function refreshToolPlan(
+  tool: SetupTool,
+  input: PlanInput,
+  record: OwnershipRecord,
+  skipped: SkippedFile[]
+): PlannedTool | undefined {
+  const files: PlannedFile[] = [];
+  // That agent's prompts before risky tools belong to its rules: refreshed only where those are.
+  const codexRules = record[tool.rulesFile] !== undefined;
+  for (const part of ["mcp", "rules"] as const) {
+    const file = fileOf(tool, part);
+    const state = readFileState(input.projectRoot, file);
+    if (record[file] === undefined) {
+      if (state.text !== undefined && looksSetUp(tool, part, state.text)) {
+        skipped.push({ file, why: NOT_RECORDED, offRecord: false });
+      }
+      continue;
+    }
+    // A refresh never makes a file again: one taken away stays away, and off the record.
+    if (state.text === undefined && state.problem === undefined) {
+      skipped.push({
+        file,
+        why: "it is gone; Nextly takes it off its record",
+        offRecord: true,
+      });
+      continue;
+    }
+    files.push(plannedFile(tool, part, input, record, codexRules));
+  }
+  if (files.length === 0) return undefined;
+  return {
+    id: tool.id,
+    label: tool.label,
+    by: "set up by Nextly",
     files,
     notes: tool.id === "codex" ? [CODEX_TRUST_NOTE] : [],
   };
@@ -222,25 +324,39 @@ function plannedTool(
 
 /** The plan for `input`. */
 export function planSetup(input: PlanInput): SetupPlan {
+  const recordState = readFileState(input.projectRoot, RECORD_FILE);
+  const read = readRecord(recordState.text);
+  const record = read.kind === "record" ? read.files : {};
+  const recordProblem =
+    recordState.problem ??
+    (read.kind === "unreadable" ? read.reason : undefined);
+  const skipped: SkippedFile[] = [];
   const tools = input.refresh
-    ? SETUP_TOOLS.flatMap(tool => {
-        const held = heldBefore(tool, input.projectRoot);
-        return held.mcp || held.rules
-          ? [plannedTool(tool, "set up before", held, input)]
-          : [];
-      })
+    ? SETUP_TOOLS.flatMap(
+        tool => refreshToolPlan(tool, input, record, skipped) ?? []
+      )
     : input.tools.map(({ id, by }) =>
-        plannedTool(setupTool(id), by, { mcp: true, rules: input.rules }, input)
+        setupToolPlan(setupTool(id), by, input, record)
       );
   return {
     refresh: input.refresh,
+    version: input.version,
     rules: input.rules,
     tools,
     noRules: input.refresh
       ? []
       : input.noRules.map(tool => ({ label: tool.label, why: tool.why })),
     ...(input.package === undefined ? {} : { package: input.package }),
+    skipped,
+    record,
+    recordRead: recordState.text,
+    ...(recordProblem === undefined ? {} : { recordProblem }),
   };
+}
+
+/** Whether the project holds a record of what Nextly set up: a coding tool was set up before. */
+export function setUpBefore(projectRoot: string): boolean {
+  return existsSync(join(projectRoot, RECORD_FILE));
 }
 
 /** The name of the package the MCP files start. */
@@ -252,6 +368,8 @@ export function planChangesAnything(plan: SetupPlan): boolean {
     plan.tools.some(tool =>
       tool.files.some(file => file.edit.kind === "write")
     ) ||
-    (plan.package !== undefined && plan.package.state !== "present")
+    (plan.package !== undefined && plan.package.state !== "present") ||
+    // A file gone since the record named it is taken off the record.
+    plan.skipped.some(file => file.offRecord)
   );
 }

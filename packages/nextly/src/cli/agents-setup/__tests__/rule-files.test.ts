@@ -1,56 +1,47 @@
 /**
- * Each coding tool's rules file, written from a set of rules: Claude Code's `.claude/settings.json`,
- * Grok Build's `.cursor/permissions.json` and Codex's `.codex/rules/nextly.rules`.
+ * Each coding tool's rules file, written from a set of rules and Nextly's record of what it owns
+ * there: Claude Code's `.claude/settings.json`, Grok Build's `.cursor/permissions.json` and the
+ * project rules file of OpenAI's coding agent.
  *
- * - a new file holds exactly Nextly's rules;
- * - a rule the person added by hand, and every other key and setting, stays as it was, in place;
- * - a rule of Nextly's shape whose command now belongs in another set is moved: taken out of the
- *   list it no longer belongs in, and written in the one it does; written again, nothing changes;
+ * - a new file holds exactly Nextly's rules, and Nextly owns each;
+ * - a rule the person wrote stays as it was, in place, even one that reads exactly like Nextly's:
+ *   only the rules on the record are Nextly's to take out, and a wanted rule the person already
+ *   wrote stays theirs;
+ * - a rule Nextly owns that is no longer wanted is taken out, and the record follows; written
+ *   again, nothing changes;
  * - Grok Build's plan carries the warning that its list replaces each person's own in-app
- *   allowlist for the project;
- * - in Codex's file, Nextly's rules sit between its markers, and rules outside them stay;
+ *   allowlist for the project, and a refresh never adds that list to a file without it;
+ * - in that agent's rules file, Nextly's rules sit between its markers, rules outside them stay, and a
+ *   refresh never starts a block;
  * - a file Nextly can't read safely is left alone.
  *
- * What separates a correct writer from a plausible broken one: one that replaces a whole list and
- * drops the person's own rules, one that only ever adds (so an operation that became risky keeps
- * its allow rule), one that takes out a rule for a command it doesn't know, and one that rewrites
- * Codex's file whole.
+ * What separates a correct writer from a plausible broken one: one that takes out the person's
+ * look-alike rules, one that replaces a whole list, one that only ever adds (so a rule Nextly no
+ * longer wants stays), one that claims the person's own rules as Nextly's, and one that rewrites
+ * that rules file whole.
  */
 import { describe, expect, it } from "vitest";
 
-import type { FileEdit } from "../../agents/mcp-files/file-edit";
+import type { FileEdit, Owned } from "../../agents/mcp-files/file-edit";
 import {
-  claudeSettingsHoldNextly,
+  claudeSettingsLookLikeNextly,
   editClaudeSettings,
 } from "../claude-settings";
-import { codexRulesHoldNextly, editCodexRules } from "../codex-rules";
+import { codexRulesHoldNextly, editCodexRules } from "../prefix-rules";
 import {
   CURSOR_ALLOWLIST_NOTES,
-  cursorPermissionsHoldNextly,
+  cursorPermissionsLookLikeNextly,
   editCursorPermissions,
 } from "../cursor-permissions";
-import type { CommandSet, RuleSets } from "../rule-sets";
+import type { RuleSets } from "../rule-sets";
 
 /** Sets as the list would give them: two reads, one change on a site, one risky tool. */
 function sets(
-  commands: Record<string, CommandSet> = {
-    "jobs list": "read",
-    commands: "read",
-    "jobs cancel": "site-change",
-    "sites add": "none",
-  },
+  reads: string[] = ["jobs list", "commands"],
+  siteChanges: string[] = ["jobs cancel"],
   riskyTools: string[] = ["cancel_jobs"]
 ): RuleSets {
-  const entries = Object.entries(commands);
-  return {
-    reads: entries.filter(([, set]) => set === "read").map(([words]) => words),
-    siteChanges: entries
-      .filter(([, set]) => set === "site-change")
-      .map(([words]) => words),
-    riskyTools,
-    commands: new Map(entries),
-    tools: new Set(["cancel_jobs", "list_jobs", "get_jobs"]),
-  };
+  return { reads, siteChanges, riskyTools };
 }
 
 /** The new text of a written edit. */
@@ -59,25 +50,42 @@ function written(edit: FileEdit): string {
   return edit.kind === "write" ? edit.text : "";
 }
 
+const ASK_CANCEL = [
+  "Bash(npx --no nextly jobs cancel *--site*)",
+  "Bash(npx nextly jobs cancel *--site*)",
+];
+
 describe("Claude Code's project settings", () => {
-  it("writes a new file with exactly Nextly's allow and ask rules", () => {
-    expect(JSON.parse(written(editClaudeSettings(undefined, sets())))).toEqual({
+  it("writes a new file with exactly Nextly's allow and ask rules, and owns each", () => {
+    const { edit, owned } = editClaudeSettings(undefined, sets(), {});
+    expect(JSON.parse(written(edit))).toEqual({
       permissions: {
-        allow: ["Bash(npx nextly jobs list *)", "Bash(npx nextly commands *)"],
-        ask: [
-          "Bash(npx nextly jobs cancel *--site*)",
-          "mcp__nextly__cancel_jobs",
+        allow: [
+          "Bash(npx --no nextly jobs list *)",
+          "Bash(npx --no nextly commands *)",
         ],
+        ask: [...ASK_CANCEL, "mcp__nextly__cancel_jobs"],
       },
+    });
+    expect(owned).toEqual({
+      "permissions.allow": [
+        "Bash(npx --no nextly jobs list *)",
+        "Bash(npx --no nextly commands *)",
+      ],
+      "permissions.ask": [...ASK_CANCEL, "mcp__nextly__cancel_jobs"],
     });
   });
 
-  it("keeps a rule added by hand, and every other setting, in place", () => {
+  it("keeps the person's own rules, look-alikes of Nextly's included, and every other setting, in place", () => {
     const before = JSON.stringify(
       {
         model: "opus",
         permissions: {
-          allow: ["Bash(git status)", "Bash(npx nextly migrate *)"],
+          allow: [
+            "Bash(git status)",
+            "Bash(npx nextly jobs cancel *)",
+            "Bash(npx --no nextly jobs list *)",
+          ],
           deny: ["Read(./.env)"],
           defaultMode: "acceptEdits",
         },
@@ -86,91 +94,146 @@ describe("Claude Code's project settings", () => {
       null,
       2
     );
-    const after = JSON.parse(written(editClaudeSettings(before, sets()))) as {
-      permissions: { allow: string[]; deny: string[]; ask: string[] };
+    const { edit, owned } = editClaudeSettings(before, sets(), {});
+    const after = JSON.parse(written(edit)) as {
+      permissions: { allow: string[] };
     };
     expect(after).toMatchObject({
       model: "opus",
       hooks: { PreToolUse: [] },
       permissions: { deny: ["Read(./.env)"], defaultMode: "acceptEdits" },
     });
-    // The person's rules first, where they were; `migrate` is no command of the list, so its rule
-    // is never Nextly's to move, whatever its shape.
+    // The person's rules first, where they were, the look-alike for `jobs cancel` among them;
+    // their own `jobs list` rule stays theirs, so Nextly adds only `commands`.
     expect(after.permissions.allow).toEqual([
       "Bash(git status)",
-      "Bash(npx nextly migrate *)",
-      "Bash(npx nextly jobs list *)",
-      "Bash(npx nextly commands *)",
+      "Bash(npx nextly jobs cancel *)",
+      "Bash(npx --no nextly jobs list *)",
+      "Bash(npx --no nextly commands *)",
+    ]);
+    expect(owned["permissions.allow"]).toEqual([
+      "Bash(npx --no nextly commands *)",
     ]);
   });
 
-  it("moves a rule whose command now belongs in another set, and changes nothing the second time", () => {
-    // `jobs cancel` was a read when the rules were written; it now changes a live site.
+  it("takes out only the rules on its record that it no longer wants, and changes nothing the second time", () => {
+    // Nextly wrote `jobs get`'s allow rule and `list_jobs`'s ask rule; neither is wanted now. The
+    // person wrote `jobs resume`'s allow rule, which looks like Nextly's.
+    const owned: Owned = {
+      "permissions.allow": ["Bash(npx --no nextly jobs get *)"],
+      "permissions.ask": ["mcp__nextly__list_jobs"],
+    };
     const before = JSON.stringify({
       permissions: {
         allow: [
-          "Bash(npx nextly jobs cancel *)",
-          "Bash(npx nextly jobs list *)",
+          "Bash(npx --no nextly jobs get *)",
+          "Bash(npx --no nextly jobs resume *)",
         ],
         ask: ["mcp__nextly__list_jobs", "mcp__someone__else"],
       },
     });
-    const edit = editClaudeSettings(before, sets());
-    expect(JSON.parse(written(edit))).toEqual({
+    const edit = editClaudeSettings(before, sets(), owned);
+    expect(JSON.parse(written(edit.edit))).toEqual({
       permissions: {
-        allow: ["Bash(npx nextly jobs list *)", "Bash(npx nextly commands *)"],
-        ask: [
-          "mcp__someone__else",
-          "Bash(npx nextly jobs cancel *--site*)",
-          "mcp__nextly__cancel_jobs",
+        allow: [
+          "Bash(npx --no nextly jobs resume *)",
+          "Bash(npx --no nextly jobs list *)",
+          "Bash(npx --no nextly commands *)",
         ],
+        ask: ["mcp__someone__else", ...ASK_CANCEL, "mcp__nextly__cancel_jobs"],
       },
     });
-    expect(edit.kind === "write" && edit.changes).toEqual([
-      { action: "remove", what: "allow Bash(npx nextly jobs cancel *)" },
-      { action: "add", what: "allow Bash(npx nextly commands *)" },
+    expect(edit.edit.kind === "write" && edit.edit.changes).toEqual([
+      { action: "remove", what: "allow Bash(npx --no nextly jobs get *)" },
+      { action: "add", what: "allow Bash(npx --no nextly jobs list *)" },
+      { action: "add", what: "allow Bash(npx --no nextly commands *)" },
       { action: "remove", what: "ask mcp__nextly__list_jobs" },
-      { action: "add", what: "ask Bash(npx nextly jobs cancel *--site*)" },
+      { action: "add", what: `ask ${ASK_CANCEL[0] ?? ""}` },
+      { action: "add", what: `ask ${ASK_CANCEL[1] ?? ""}` },
       { action: "add", what: "ask mcp__nextly__cancel_jobs" },
     ]);
-    expect(editClaudeSettings(written(edit), sets()).kind).toBe("unchanged");
-    expect(claudeSettingsHoldNextly(written(edit))).toBe(true);
+    // The record follows: what was taken out leaves it, what was added joins it.
+    expect(edit.owned).toEqual({
+      "permissions.allow": [
+        "Bash(npx --no nextly jobs list *)",
+        "Bash(npx --no nextly commands *)",
+      ],
+      "permissions.ask": [...ASK_CANCEL, "mcp__nextly__cancel_jobs"],
+    });
     expect(
-      claudeSettingsHoldNextly('{ "permissions": { "allow": ["Bash(ls)"] } }')
+      editClaudeSettings(written(edit.edit), sets(), edit.owned).edit.kind
+    ).toBe("unchanged");
+    expect(claudeSettingsLookLikeNextly(written(edit.edit))).toBe(true);
+    expect(
+      claudeSettingsLookLikeNextly(
+        '{ "permissions": { "allow": ["Bash(ls)"] } }'
+      )
     ).toBe(false);
   });
 
   it("leaves alone a file it can't read safely", () => {
-    expect(editClaudeSettings("{ // mine\n}", sets())).toMatchObject({
+    expect(editClaudeSettings("{ // mine\n}", sets(), {}).edit).toMatchObject({
       kind: "unreadable",
     });
     expect(
-      editClaudeSettings('{ "permissions": { "allow": "Bash(ls)" } }', sets())
+      editClaudeSettings(
+        '{ "permissions": { "allow": "Bash(ls)" } }',
+        sets(),
+        {}
+      ).edit
     ).toMatchObject({ kind: "unreadable" });
   });
 });
 
 describe("Grok Build's per-repository permissions", () => {
-  it("allows each command that changes nothing, keeping the person's own entries and keys", () => {
+  it("allows each command that changes nothing, keeping the person's own entries, look-alikes included", () => {
     const before = JSON.stringify({
-      terminalAllowlist: ["git status", "npx nextly jobs cancel"],
+      terminalAllowlist: [
+        "git status",
+        "npx --no nextly jobs cancel",
+        "npx --no nextly jobs get",
+      ],
       mcpAllowlist: ["github:*"],
     });
-    const edit = editCursorPermissions(before, sets());
+    // Nextly owns `jobs get`'s entry, no longer wanted; `jobs cancel`'s is the person's.
+    const { edit, owned } = editCursorPermissions(
+      before,
+      sets(),
+      { terminalAllowlist: ["npx --no nextly jobs get"] },
+      "setup"
+    );
     expect(JSON.parse(written(edit))).toEqual({
       terminalAllowlist: [
         "git status",
-        "npx nextly jobs list",
-        "npx nextly commands",
+        "npx --no nextly jobs cancel",
+        "npx --no nextly jobs list",
+        "npx --no nextly commands",
       ],
       mcpAllowlist: ["github:*"],
     });
     expect(edit.kind === "write" && edit.changes).toEqual([
-      { action: "remove", what: "allow npx nextly jobs cancel" },
-      { action: "add", what: "allow npx nextly jobs list" },
-      { action: "add", what: "allow npx nextly commands" },
+      { action: "remove", what: "allow npx --no nextly jobs get" },
+      { action: "add", what: "allow npx --no nextly jobs list" },
+      { action: "add", what: "allow npx --no nextly commands" },
     ]);
-    expect(cursorPermissionsHoldNextly(written(edit))).toBe(true);
+    expect(owned).toEqual({
+      terminalAllowlist: [
+        "npx --no nextly jobs list",
+        "npx --no nextly commands",
+      ],
+    });
+    expect(cursorPermissionsLookLikeNextly(written(edit))).toBe(true);
+  });
+
+  it("never adds the list to a file without it on a refresh", () => {
+    const { edit, owned } = editCursorPermissions(
+      JSON.stringify({ mcpAllowlist: ["github:*"] }),
+      sets(),
+      { terminalAllowlist: ["npx --no nextly commands"] },
+      "refresh"
+    );
+    expect(edit.kind).toBe("unchanged");
+    expect(owned).toEqual({});
   });
 
   it("says the list replaces each person's own in-app allowlist for the project", () => {
@@ -182,44 +245,43 @@ describe("Grok Build's per-repository permissions", () => {
 
 describe("Codex's rules file", () => {
   it("writes Nextly's rules between its markers, and keeps rules outside them", () => {
-    const created = written(editCodexRules(undefined, sets()));
-    expect(created.split("\n")).toEqual([
+    const created = editCodexRules(undefined, sets(), "setup");
+    expect(written(created.edit).split("\n")).toEqual([
       "# nextly agents setup: begin. `nextly agents setup --refresh` rewrites the rules up to the end marker; keep your own rules outside them.",
-      'prefix_rule(pattern = ["npx", "nextly", "jobs", "list"], decision = "allow", justification = "Nextly: this command changes nothing")',
-      'prefix_rule(pattern = ["npx", "nextly", "commands"], decision = "allow", justification = "Nextly: this command changes nothing")',
+      'prefix_rule(pattern = ["npx", "--no", "nextly", "jobs", "list"], decision = "allow", justification = "Nextly: this command changes nothing")',
+      'prefix_rule(pattern = ["npx", "--no", "nextly", "commands"], decision = "allow", justification = "Nextly: this command changes nothing")',
+      'prefix_rule(pattern = ["npx", "--no", "nextly", "jobs", "cancel"], decision = "prompt", justification = "Nextly: this command changes a live site when run with --site")',
       'prefix_rule(pattern = ["npx", "nextly", "jobs", "cancel"], decision = "prompt", justification = "Nextly: this command changes a live site when run with --site")',
       "# nextly agents setup: end",
       "",
     ]);
     const mine = 'prefix_rule(pattern = ["git", "push"], decision = "prompt")';
-    const withMine = `${mine}\n${created}`;
+    const withMine = `${mine}\n${written(created.edit)}`;
     // A refresh after `commands` left the list: only the block changes.
-    const edit = editCodexRules(
-      withMine,
-      sets({ "jobs list": "read", "jobs cancel": "site-change" })
-    );
-    const after = written(edit);
+    const edit = editCodexRules(withMine, sets(["jobs list"]), "refresh");
+    const after = written(edit.edit);
     expect(after.startsWith(`${mine}\n`)).toBe(true);
     expect(after).not.toContain('"commands"]');
-    expect(edit.kind === "write" && edit.changes).toEqual([
-      { action: "remove", what: "allow npx nextly commands" },
+    expect(edit.edit.kind === "write" && edit.edit.changes).toEqual([
+      { action: "remove", what: "allow npx --no nextly commands" },
     ]);
     expect(codexRulesHoldNextly(after)).toBe(true);
     expect(codexRulesHoldNextly(mine)).toBe(false);
   });
 
-  it("adds its block after the rules of a file that has none yet", () => {
+  it("adds its block after the rules of a file that has none yet, and a refresh never starts one", () => {
     const mine =
       'prefix_rule(pattern = ["git", "push"], decision = "prompt")\n';
-    const after = written(editCodexRules(mine, sets()));
+    const after = written(editCodexRules(mine, sets(), "setup").edit);
     expect(after.startsWith(`${mine}\n# nextly agents setup: begin.`)).toBe(
       true
     );
+    expect(editCodexRules(mine, sets(), "refresh").edit.kind).toBe("unchanged");
   });
 
   it("leaves alone a file whose markers are out of order", () => {
     expect(
-      editCodexRules("# nextly agents setup: end\n", sets())
+      editCodexRules("# nextly agents setup: end\n", sets(), "setup").edit
     ).toMatchObject({ kind: "unreadable" });
   });
 });

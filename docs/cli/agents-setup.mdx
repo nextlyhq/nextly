@@ -46,36 +46,40 @@ Codex reads a project's `.codex/` only once you trust the project. Trust this pr
 Each MCP file gets one server named `nextly`, which runs:
 
 ```bash
-npx --no nextly mcp
+npx --no nextly@<the version of nextly> mcp
 ```
 
-npx runs the `nextly` the project installed, found from the folder the tool starts in or any folder above it. `--no` keeps npx from installing anything: a coding tool starts its servers without a terminal, and without `--no` npx would then install and run the newest `nextly` from the registry wherever the project lacks one. With it, a project without the package gets npx's refusal instead.
+npx runs the `nextly` the project installed, found from the folder the tool starts in or any folder above it. `--no` keeps npx from installing anything: a coding tool starts its servers without a terminal, and without `--no` npx would then install and run the newest `nextly` from the registry wherever the project lacks one. The version keeps npx to the project's own `nextly`: given only the name, npx runs a `nextly` installed globally where the project has none (a coding tool started outside the project, or before its packages are installed). With both, a project without the package gets npx's refusal instead. [`nextly upgrade`](/docs/guides/upgrading) brings the version up to date when it moves the packages.
 
 ## The rules
 
 The rules come from the operation list's risk levels, so a new command lands in the right set by being declared:
 
-- **Allow** each command that changes nothing (`npx nextly jobs list`, `npx nextly commands`, …), so the coding tool runs it without asking.
+- **Allow** each command that can't change anything (`npx --no nextly jobs list`, `npx --no nextly commands`, …), so the coding tool runs it without asking. A command whose words start another that can change something (a `forms` beside a `forms delete`) gets no allow rule, since the rule would reach the other command too.
 - **Ask** before each command that changes something on a live site. Claude Code asks when the command is given `--site`; Codex's rules match only the start of a command, so Codex asks before those commands on your machine too.
 - **Ask** before each tool of the local MCP server whose work others see or can't be undone (Claude Code's `mcp__nextly__<tool>`, and Codex's `approval_mode = "prompt"`).
 
 These rules are how each coding tool asks you before work that runs without Nextly's approval page. They never guard the approval page's list: on a live site, the site holds that work for the page whatever a coding tool's rules allow.
 
-Rules match the command as typed, as `npx nextly …`, the way the docs and Nextly's agent skills write it; the same command typed another way (`pnpm nextly …`) meets no rule, and the tool asks as it does before any command. A live site chosen with `NEXTLY_SITE` in the environment, rather than `--site`, is not seen by any rule.
+Rules match the command as typed. Allow rules name it as `npx --no nextly …`, the one spelling that runs only a `nextly` already installed: an allow rule for a bare `npx nextly …` would approve npx fetching and running the newest `nextly` where the project has none. Ask rules also name the bare `npx nextly …`, so a change asks first whichever way it is typed. Type Nextly's commands as `npx --no nextly <command>` for the rules to match them; a command typed another way (`pnpm nextly …`) meets no allow rule, and the tool asks as it does before any command. A live site chosen with `NEXTLY_SITE` in the environment, rather than `--site`, is not seen by any rule.
 
 ### Grok Build's allow list
 
 Grok Build's per-repository list in `.cursor/permissions.json` replaces each person's own in-app terminal allowlist for this project. Personal entries can move to `~/.cursor/permissions.json`, which Grok Build adds on top. Grok Build applies the list only in its Allowlist run mode. The plan says both every time it writes the list.
 
-## Files that exist already
+## Who owns an entry
 
-In each file only Nextly's own entries change: the `nextly` server, and rules of the shape Nextly writes. Every other server, rule, key and setting stays as it was. In Codex's rules file, Nextly's rules sit between two marker comments, and rules you write outside them are yours.
+Nextly keeps a record of exactly which entries it wrote in which file: `.nextly-agents.json`, at the project's root. Commit it beside the coding tools' files, so a teammate's refresh knows them too. (The project's `.nextly/` folder is ignored by git, so the record isn't kept there.)
+
+Only the entries on the record are Nextly's to change or take out. Every other server, rule, key and setting stays as it was, even a rule that reads exactly like one of Nextly's: a rule you wrote is yours. Setup adds Nextly's entries and records them; where you wrote a `nextly` server yourself, setup's plan says it takes it over before it does. In Codex's rules file, Nextly's rules sit between two marker comments, and rules you write outside them are yours.
+
+## Files that exist already
 
 A file Nextly can't edit safely (JSON with comments, a TOML layout it can't read line by line) is left alone; the plan says why and prints what to add by hand. A file reached through a symbolic link is never written, since the link may lead outside the project, and nothing outside the project is ever written.
 
 ## Keeping them up to date
 
-`nextly agents setup --refresh` brings what Nextly set up before up to date: the `nextly` server's entry, and the rules, adding rules for new commands and moving a rule whose command now belongs in another set. It adds no tool, no rules where none were written, and no package. [`nextly upgrade`](/docs/guides/upgrading) runs it with the new release once the packages have moved.
+`nextly agents setup --refresh` brings what Nextly set up before up to date, and changes only what its record names: the `nextly` server's entry (its version), and the rules, adding the rules new commands need and taking out the ones it no longer wants, naming each in what it prints. A file the record doesn't name is left alone, even under `--yes`, and the refresh says to run `nextly agents setup` to take it over. A refresh adds no tool, no file and no package. [`nextly upgrade`](/docs/guides/upgrading) runs it with the new release once the packages have moved; if it fails, the upgrade is still done, and it says how to run it again.
 
 ## Options
 

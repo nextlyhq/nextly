@@ -9,23 +9,23 @@
  *   which Grok Build adds on top);
  * - it applies only in Grok Build's Allowlist run mode.
  *
- * Only `terminalAllowlist` is touched, and in it only entries of Nextly's shape.
+ * Only `terminalAllowlist` is touched, and in it only the entries on Nextly's record.
  *
  * @module cli/agents-setup/cursor-permissions
  * @experimental
  */
-import type { FileEdit } from "../agents/mcp-files/file-edit";
-import { writeOrKeep } from "../agents/mcp-files/file-edit";
+import type { EditMode, Owned, OwnedEdit } from "../agents/mcp-files/file-edit";
+import { compactOwned, writeOrKeep } from "../agents/mcp-files/file-edit";
 import {
   jsonFileText,
   readJsonObjectFile,
 } from "../agents/mcp-files/json-file";
 
 import type { RuleSets } from "./rule-sets";
-import { cursorAllowEntry, cursorEntryWords } from "./rule-spellings";
-import { editStringList, stringList } from "./string-list";
+import { cursorAllowEntry, looksLikeNextlyRule } from "./rule-spellings";
+import { editOwnedList, stringList } from "./string-list";
 
-/** The key Nextly writes. */
+/** The key Nextly writes, and the list the record names. */
 const ALLOWLIST_KEY = "terminalAllowlist";
 
 /** What the plan says beside the file, every time Nextly writes the list. */
@@ -39,49 +39,61 @@ export function cursorEntries(sets: RuleSets): readonly string[] {
   return sets.reads.map(cursorAllowEntry);
 }
 
-/** Whether the permissions `text` hold an entry of Nextly's shape. */
-export function cursorPermissionsHoldNextly(text: string | undefined): boolean {
+/** Whether the permissions `text` hold an entry that looks like Nextly's, whoever wrote it. */
+export function cursorPermissionsLookLikeNextly(
+  text: string | undefined
+): boolean {
   const read = readJsonObjectFile(text);
   if (read.kind !== "object") return false;
   return (stringList(read.value[ALLOWLIST_KEY]) ?? []).some(
-    entry => cursorEntryWords(entry) !== undefined
+    looksLikeNextlyRule
   );
 }
 
 /**
  * The edit that brings Grok Build's permissions `text` (undefined where there is none) in step
- * with Nextly's read-only allow list from `sets`.
+ * with Nextly's read-only allow list from `sets`, changing only what `owned` records as Nextly's,
+ * with what Nextly owns in the file after it.
  */
 export function editCursorPermissions(
   text: string | undefined,
-  sets: RuleSets
-): FileEdit {
+  sets: RuleSets,
+  owned: Owned,
+  mode: EditMode
+): OwnedEdit {
   const read = readJsonObjectFile(text);
-  if (read.kind === "unreadable") return read;
+  if (read.kind === "unreadable") return { edit: read, owned };
   const value = read.kind === "object" ? read.value : {};
+  // Writing the list replaces each person's own in-app list, which only setup's question may do:
+  // a refresh never adds the list to a file that no longer has it.
+  if (mode === "refresh" && !(ALLOWLIST_KEY in value)) {
+    return { edit: { kind: "unchanged" }, owned: {} };
+  }
   const existing = stringList(value[ALLOWLIST_KEY]);
   if (existing === undefined) {
     return {
-      kind: "unreadable",
-      reason: `its "${ALLOWLIST_KEY}" is not a list of commands`,
+      edit: {
+        kind: "unreadable",
+        reason: `its "${ALLOWLIST_KEY}" is not a list of commands`,
+      },
+      owned,
     };
   }
-  const edited = editStringList(
+  const edited = editOwnedList(
     existing,
     cursorEntries(sets),
-    entry => {
-      const words = cursorEntryWords(entry);
-      const set = words === undefined ? undefined : sets.commands.get(words);
-      return set !== undefined && set !== "read";
-    },
+    owned[ALLOWLIST_KEY] ?? [],
     entry => `allow ${entry}`
   );
-  return writeOrKeep(
-    jsonFileText(
-      { ...value, [ALLOWLIST_KEY]: edited.list },
-      read.kind === "object" ? read.indent : undefined
+  return {
+    edit: writeOrKeep(
+      jsonFileText(
+        { ...value, [ALLOWLIST_KEY]: edited.list },
+        read.kind === "object" ? read.indent : undefined
+      ),
+      read.kind === "absent",
+      edited.changes
     ),
-    read.kind === "absent",
-    edited.changes
-  );
+    owned: compactOwned({ [ALLOWLIST_KEY]: edited.owned }),
+  };
 }

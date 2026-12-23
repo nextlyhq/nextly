@@ -43,10 +43,12 @@ import {
   planSetup,
   SETUP_PACKAGE,
   type PackageStep,
+  type PlannedTool,
   type SetupPlan,
 } from "../agents-setup/plan";
 import { installedNextlyVersion } from "../agents-setup/project-nextly";
 import { ruleSetsOf, type RuleSets } from "../agents-setup/rule-sets";
+import { RULE_SPELLING } from "../agents-setup/rule-spellings";
 import {
   findTools,
   SETUP_TOOL_IDS,
@@ -61,6 +63,7 @@ import {
 } from "../errors/areas/agents";
 import { CliError } from "../errors/cli-error";
 import { printCliError } from "../errors/report";
+import { COMMAND_KINDS } from "../local-owner/setup-only";
 import { outputModeOf, type OutputMode } from "../render/output-mode";
 import { runRendered, type RunOutcome } from "../render/run-rendered";
 import { agentIn } from "../render/terminal";
@@ -122,6 +125,10 @@ export interface AgentsSetupReport {
     readonly file: string;
     readonly why: string;
   }[];
+  /** Files a refresh left alone (not on Nextly's record, or gone), and why. */
+  readonly skipped: readonly { readonly file: string; readonly why: string }[];
+  /** Every file the run wrote, Nextly's record among them. */
+  readonly written: readonly string[];
   readonly nextSteps: readonly string[];
 }
 
@@ -139,6 +146,8 @@ export interface AgentsSetupDeps extends ApplyDeps {
   operations(): Promise<readonly ListedOperation[]>;
   /** The package step for the project's `nextly` at `version`. */
   packageStep(version: string): PackageStep;
+  /** The words of every command still registered by hand, which no allow rule may reach. */
+  handCommands(): readonly string[];
 }
 
 /** The tools `--tools` names, or a refusal naming the ones Nextly doesn't set up. */
@@ -159,6 +168,30 @@ function parseTools(value: string): SetupToolId[] {
   return SETUP_TOOL_IDS.filter(id => names.includes(id));
 }
 
+/** One tool's files in the report. */
+function fileReports(
+  tool: PlannedTool,
+  plan: SetupPlan,
+  sets: RuleSets,
+  written: readonly string[]
+): AgentsSetupFileReport[] {
+  return tool.files.map(file => ({
+    file: file.file,
+    part: file.part,
+    status: fileStatus(file),
+    changes: file.edit.kind === "write" ? file.edit.changes : [],
+    notes: file.notes,
+    byHand:
+      file.edit.kind === "unreadable"
+        ? byHandLines(tool, file, sets, plan.version)
+        : null,
+    written: written.includes(file.file),
+  }));
+}
+
+/** What a run did, or nothing for a run that carried out nothing. */
+const NOTHING_APPLIED: Applied = { added: false, written: [], leftAlone: [] };
+
 /** The report for `plan`, before or after `applied`. */
 function reportOf(
   plan: SetupPlan,
@@ -166,44 +199,39 @@ function reportOf(
   flags: { dryRun: boolean },
   applied: Applied | undefined
 ): AgentsSetupReport {
-  const leftAlone = applied?.leftAlone ?? [];
-  const tools = plan.tools.map(tool => ({
-    id: tool.id,
-    label: tool.label,
-    by: tool.by,
-    notes: tool.notes,
-    files: tool.files.map(file => ({
-      file: file.file,
-      part: file.part,
-      status: fileStatus(file),
-      changes: file.edit.kind === "write" ? file.edit.changes : [],
-      notes: file.notes,
-      byHand:
-        file.edit.kind === "unreadable" ? byHandLines(tool, file, sets) : null,
-      written: applied?.written.includes(file.file) === true,
-    })),
-  }));
-  const wroteAny = (applied?.written.length ?? 0) > 0;
+  const done = applied ?? NOTHING_APPLIED;
   return {
     dryRun: flags.dryRun,
     refresh: plan.refresh,
     rules: plan.rules,
     applied: applied !== undefined,
-    tools,
+    tools: plan.tools.map(tool => ({
+      id: tool.id,
+      label: tool.label,
+      by: tool.by,
+      notes: tool.notes,
+      files: fileReports(tool, plan, sets, done.written),
+    })),
     package:
       plan.package === undefined
         ? null
-        : { ...plan.package, added: applied?.added === true },
+        : { ...plan.package, added: done.added },
     noRules: plan.noRules,
     statement: offersRules(plan) ? RULES_STATEMENT : null,
-    leftAlone,
-    nextSteps: wroteAny ? nextStepsOf(plan, applied) : [],
+    leftAlone: done.leftAlone,
+    skipped: plan.skipped.map(({ file, why }) => ({ file, why })),
+    written: done.written,
+    nextSteps: nextStepsOf(plan, done.written),
   };
 }
 
 /** What the person does after the files are written. */
-function nextStepsOf(plan: SetupPlan, applied: Applied | undefined): string[] {
-  const written = new Set(applied?.written ?? []);
+function nextStepsOf(
+  plan: SetupPlan,
+  writtenFiles: readonly string[]
+): string[] {
+  if (writtenFiles.length === 0) return [];
+  const written = new Set(writtenFiles);
   const steps = [
     "Restart your coding tools, so each starts `nextly mcp` from this project.",
   ];
@@ -214,6 +242,11 @@ function nextStepsOf(plan: SetupPlan, applied: Applied | undefined): string[] {
   }
   if (plan.tools.some(tool => tool.id === "codex")) {
     steps.push("Trust this project in Codex, which reads .codex/ only then.");
+  }
+  if (offersRules(plan)) {
+    steps.push(
+      `Run Nextly's commands as \`${RULE_SPELLING}\`, the spelling the rules match.`
+    );
   }
   return steps;
 }
@@ -234,6 +267,8 @@ function nothingReport(
     noRules,
     statement: null,
     leftAlone: [],
+    skipped: [],
+    written: [],
     nextSteps: [line],
   };
 }
@@ -286,15 +321,14 @@ async function plannedRun(
   deps: AgentsSetupDeps
 ): Promise<{ readonly plan: SetupPlan; readonly sets: RuleSets }> {
   // The configuration first, as every command that loads it: an invalid one is refused alike.
-  const sets = ruleSetsOf(await deps.operations());
-  let packageStep: PackageStep | undefined;
-  if (!flags.refresh) {
-    const version = installedNextlyVersion(deps.projectRoot);
-    if (version === undefined) throw agentsNotAProject(deps.projectRoot);
-    packageStep = deps.packageStep(version);
-  }
+  const sets = ruleSetsOf(await deps.operations(), deps.handCommands());
+  // The version each MCP entry pins, and the package must match.
+  const version = installedNextlyVersion(deps.projectRoot);
+  if (version === undefined) throw agentsNotAProject(deps.projectRoot);
+  const packageStep = flags.refresh ? undefined : deps.packageStep(version);
   const plan = planSetup({
     projectRoot: deps.projectRoot,
+    version,
     tools: chosen,
     noRules: found.noRules,
     rules: flags.rules,
@@ -307,20 +341,21 @@ async function plannedRun(
 
 /**
  * Whether the plan shown may be carried out: `--yes`, or the person's answer. With nobody to ask
- * (`--json`, no terminal, a coding tool running it) and no `--yes`, the refusal.
+ * (`--json`, no terminal, a coding tool running it) and no `--yes`, the refusal, which the run
+ * ends with beside the plan, so the plan can be read before it is applied with `--yes`.
  */
 async function approved(
   options: AgentsSetupOptions,
   flags: RunFlags,
   mode: OutputMode,
   deps: AgentsSetupDeps
-): Promise<boolean> {
+): Promise<boolean | CliError> {
   if (options.yes === true) return true;
   const words = flags.refresh
     ? "nextly agents setup --refresh --yes"
     : retypedWithYes(options);
-  if (mode === "json") throw agentsSetupNeedsApproval("json", words);
-  if (!deps.canAsk) throw agentsSetupNeedsApproval("terminal", words);
+  if (mode === "json") return agentsSetupNeedsApproval("json", words);
+  if (!deps.canAsk) return agentsSetupNeedsApproval("terminal", words);
   return deps.ask(flags.refresh ? REFRESH_QUESTION : SETUP_QUESTION);
 }
 
@@ -344,17 +379,28 @@ export async function runAgentsSetup(
   const chosen =
     named?.map(id => ({ id, by: "named with --tools" })) ?? found.setup;
   const { plan, sets } = await plannedRun(flags, chosen, found, deps);
-  if (flags.refresh && plan.tools.length === 0) {
+  if (mode === "text") deps.show(planLines(plan, sets));
+  if (flags.refresh && plan.tools.length === 0 && !planChangesAnything(plan)) {
     return {
       exitCode: 0,
-      result: nothingReport(flags, [], NOTHING_TO_REFRESH),
+      result: {
+        ...reportOf(plan, sets, flags, undefined),
+        nextSteps: [NOTHING_TO_REFRESH],
+      },
     };
   }
-  if (mode === "text") deps.show(planLines(plan, sets));
   if (flags.dryRun || !planChangesAnything(plan)) {
     return { exitCode: 0, result: reportOf(plan, sets, flags, undefined) };
   }
-  if (!(await approved(options, flags, mode, deps))) {
+  const answer = await approved(options, flags, mode, deps);
+  if (answer instanceof CliError) {
+    return {
+      exitCode: 2,
+      result: reportOf(plan, sets, flags, undefined),
+      errors: [answer],
+    };
+  }
+  if (!answer) {
     return {
       exitCode: 0,
       result: reportOf(plan, sets, flags, undefined),
@@ -376,59 +422,66 @@ function retypedWithYes(options: AgentsSetupOptions): string {
   ].join(" ");
 }
 
+/** A dry run's closing lines: each file it would write, and the package it would add first. */
+function dryRunOutcome(report: AgentsSetupReport): string[] {
+  return dryRunLines({
+    changes: report.tools.flatMap(tool =>
+      tool.files
+        .filter(file => file.status === "create" || file.status === "edit")
+        .map(file => ({
+          action: file.status === "create" ? "write" : "edit",
+          target: file.file,
+        }))
+    ),
+    ...(report.package !== null && report.package.state !== "present"
+      ? {
+          notes: [
+            `A real run would add ${report.package.name} first: ${report.package.install}`,
+          ],
+        }
+      : {}),
+  });
+}
+
+/** What a run that carried out its plan did. */
+function appliedOutcome(report: AgentsSetupReport): string[] {
+  return [
+    ...(report.package?.added === true
+      ? [
+          `Added ${report.package.name} ${report.package.version} as a development dependency.`,
+        ]
+      : []),
+    ...(report.written.length > 0
+      ? [`Written: ${report.written.join(", ")}.`]
+      : []),
+    ...report.leftAlone.map(
+      alone => `Left alone: ${alone.file}: ${alone.why}.`
+    ),
+    ...report.nextSteps,
+  ];
+}
+
 /** The report as text, after the plan the run showed. */
 export function outcomeLines(outcome: RunOutcome<AgentsSetupReport>): string[] {
   const report = outcome.result;
-  if (report === null) return [];
-  const lines: string[] = [];
+  // A refusal says itself, after the plan the run showed.
+  if (report === null || (outcome.errors ?? []).length > 0) return [];
   if (report.tools.length === 0) {
-    for (const tool of report.noRules) {
-      lines.push(`${tool.label}: nothing written: ${tool.why}.`);
-    }
-    lines.push(...report.nextSteps);
-    return lines;
-  }
-  if (report.dryRun) {
-    return dryRunLines({
-      changes: report.tools.flatMap(tool =>
-        tool.files
-          .filter(file => file.status === "create" || file.status === "edit")
-          .map(file => ({
-            action: file.status === "create" ? "write" : "edit",
-            target: file.file,
-          }))
-      ),
-      ...(report.package !== null && report.package.state !== "present"
-        ? {
-            notes: [
-              `A real run would add ${report.package.name} first: ${report.package.install}`,
-            ],
-          }
-        : {}),
-    });
-  }
-  if (outcome.declined === true) return ["Nothing was changed."];
-  if (!report.applied) {
     return [
-      report.refresh
-        ? "Nothing to change: Nextly's entries are up to date."
-        : "Nothing to change: the coding tools are set up already.",
+      ...report.noRules.map(
+        tool => `${tool.label}: nothing written: ${tool.why}.`
+      ),
+      ...report.nextSteps,
     ];
   }
-  if (report.package?.added === true) {
-    lines.push(
-      `Added ${report.package.name} ${report.package.version} as a development dependency.`
-    );
-  }
-  const written = report.tools.flatMap(tool =>
-    tool.files.filter(file => file.written).map(file => file.file)
-  );
-  if (written.length > 0) lines.push(`Written: ${written.join(", ")}.`);
-  for (const alone of report.leftAlone) {
-    lines.push(`Left alone: ${alone.file}: ${alone.why}.`);
-  }
-  lines.push(...report.nextSteps);
-  return lines;
+  if (report.dryRun) return dryRunOutcome(report);
+  if (outcome.declined === true) return ["Nothing was changed."];
+  if (report.applied) return appliedOutcome(report);
+  return [
+    report.refresh
+      ? "Nothing to change: Nextly's entries are up to date."
+      : "Nothing to change: the coding tools are set up already.",
+  ];
 }
 
 /** The exit code a run that ended with `error` ends with: 2 for a refusal before anything changed. */
@@ -487,6 +540,7 @@ async function realDeps(
       });
       return list.operations;
     },
+    handCommands: () => Object.keys(COMMAND_KINDS),
     packageStep: version => {
       const found = findMcpPackage(projectRoot, version);
       const install = mcpInstallFor(projectRoot, version);
