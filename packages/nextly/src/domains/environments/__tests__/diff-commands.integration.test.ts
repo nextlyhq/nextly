@@ -148,6 +148,12 @@ function personOf(id: string, name: string): ResolvedPerson {
   };
 }
 
+/** The site's facts as the command door makes them for `caller`. */
+function factsFor(caller: RunCaller) {
+  if (caller.kind !== "person") throw new Error("a person runs these reads");
+  return siteFactsFor(readAccessCaller({ user: { id: caller.person.id } }), caller);
+}
+
 /** Every answer the two comparisons ask a site for, as `ed` reads content and `ada` reads setup. */
 async function record(
   list: OperationList,
@@ -163,11 +169,7 @@ async function record(
         approval: RUNS,
         site: LOCAL_SITE,
         // The facts as the command door makes them for this caller.
-        siteFacts: siteFactsFor(
-          readAccessCaller({
-            user: { id: caller.kind === "person" ? caller.person.id : "" },
-          })
-        ),
+        siteFacts: factsFor(caller),
       }
     );
     if (outcome.status !== "done")
@@ -601,6 +603,7 @@ describe.each(getConfiguredTestDialects())(
           fact: "Catch-all address",
           from: "not set",
           to: "set",
+          compared: true,
           differs: true,
         }
       );

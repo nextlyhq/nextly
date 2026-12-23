@@ -10,7 +10,7 @@ Schema version: 20261201\\_init → 20261215\\_tags
 | pages | 1 | 1 | 0 | 0 | 0 |
 | posts | 3 | 3 | 1 | 1 | 1 |
 | secrets | 1 | - | not compared: you may not read it on staging |  |  |
-| tags | 0 | - | only on production |  |  |
+| tags | 0 | - | not on staging, or you may not read it there |  |  |
 | Single: site-settings | 1 | 1 | 0 | 1 | 0 |
 
 #### posts
@@ -35,7 +35,7 @@ Collections
       ~ p2  Second, edited  (title)
       - p3  Third
   secrets        1 → -  not compared: you may not read it on staging
-  tags           0 → -  only on production
+  tags           0 → -  not on staging, or you may not read it there
 
 Singles
   site-settings  1 → 1  1 changed

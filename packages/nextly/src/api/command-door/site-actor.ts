@@ -193,7 +193,7 @@ function runCallerOf(
   adapter: Pick<DrizzleAdapter, "getDrizzle">,
   acting: Acting,
   person: RunPerson
-): RunCaller {
+): Extract<RunCaller, { kind: "person" }> {
   return {
     kind: "person",
     person,
@@ -252,9 +252,10 @@ export function siteActorFor(
       acting.scope !== undefined
         ? { id: maker.id, name: `${maker.name}'s API key` }
         : maker;
+    const runCaller = runCallerOf(adapter, acting, person);
     return {
       credential: acting.kind,
-      caller: runCallerOf(adapter, acting, person),
+      caller: runCaller,
       site: siteFor(acting),
       activity: siteActivityLogFor(
         approval === undefined
@@ -264,8 +265,9 @@ export function siteActorFor(
       // The person's keys, for an operation that hands a key over; none for a key's call.
       apiKeys: apiKeysForRun(acting.userId, { ...acting.credential, approval }),
       // The site's schema and setup, for the reads that compare two sites:
-      // only what this caller's own lists show.
-      siteFacts: siteFactsFor(readerOf(acting)),
+      // only what this caller's own lists show, and each setup fact only
+      // where the caller the run path judges may be told it.
+      siteFacts: siteFactsFor(readerOf(acting), runCaller),
     };
   };
 }

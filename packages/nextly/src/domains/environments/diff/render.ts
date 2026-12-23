@@ -36,9 +36,11 @@ function entryName(entry: EntryRef): string {
 function scopeSummary(scope: ScopeDiff, diff: ContentDiff): string {
   switch (scope.state) {
     case "only-from":
-      return `only on ${diff.from.site}`;
+      // A site leaves out what the person may not read there, so a scope
+      // missing from one side may be one they can't see: said both ways.
+      return `not on ${diff.to.site}, or you may not read it there`;
     case "only-to":
-      return `only on ${diff.to.site}`;
+      return `not on ${diff.from.site}, or you may not read it there`;
     case "not-readable": {
       const where = [
         ...(scope.from.readable ? [] : [diff.from.site]),
@@ -234,8 +236,14 @@ export function setupText(diff: SetupDiff): string[] {
     `${mark} ${fact.padEnd(factWidth)}  ${from.padEnd(fromWidth)}  ${to}`.trimEnd();
   const lines = [
     line(" ", "", diff.from.site, diff.to.site),
+    // `≠` marks a fact that differs, `?` one the person may not be told on a site.
     ...diff.rows.map(row =>
-      line(row.differs ? "≠" : " ", row.fact, row.from, row.to)
+      line(
+        row.differs ? "≠" : row.compared ? " " : "?",
+        row.fact,
+        row.from,
+        row.to
+      )
     ),
   ];
   if (diff.sharedStorage === null) {
@@ -245,11 +253,16 @@ export function setupText(diff: SetupDiff): string[] {
     );
   }
   for (const warning of diff.warnings) lines.push("", `Warning: ${warning}`);
+  const uncompared = diff.rows.filter(row => !row.compared).length;
   lines.push(
     "",
     diff.same
       ? `${diff.from.site} and ${diff.to.site} are set up alike.`
-      : `${diff.rows.filter(row => row.differs).length} of ${diff.rows.length} facts differ.`
+      : `${diff.rows.filter(row => row.differs).length} of ${diff.rows.length} facts differ.${
+          uncompared === 0
+            ? ""
+            : ` ${uncompared} could not be compared: you may not be told them on a site.`
+        }`
   );
   return lines;
 }

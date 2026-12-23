@@ -152,7 +152,12 @@ async function siteScopes(
   const collections = schema.collections.map(
     async ({ slug }): Promise<ContentScopeSummary> => {
       try {
-        const count = await site.nextly.count({ collection: slug });
+        // Drafts too, as the entries are read: a count left to its default
+        // answers published entries only, and would skip a draft-only one.
+        const count = await site.nextly.count({
+          collection: slug,
+          status: "all",
+        });
         return {
           kind: "collection",
           slug,
@@ -175,6 +180,9 @@ async function siteScopes(
           slug,
           createIfMissing: false,
           depth: 0,
+          // As a collection's entries are read: drafts, and every language.
+          status: "all",
+          translations: "all",
         });
         if (doc === null) {
           return {
@@ -234,7 +242,10 @@ async function collectionPage(
       page,
       limit,
       depth: 0,
+      // Drafts and every language, so a draft or a translation that differs
+      // shows as a change rather than reading the same.
       status: "all",
+      translations: "all",
     });
     const fields = new Set<string>();
     const entries = found.items.map(item => {
@@ -288,7 +299,7 @@ const dataSummaryOperation = defineOperation({
   aliases: [],
   summary: "Summarise the content you may read on a site, without its values",
   description:
-    "Lists every collection and Single on the site, each with its count, and each Single's fields as short hashes; with `--collection`, that collection's entries a page at a time, each with its id, its title where you may read it, and a short hash per field you may read. No value is sent, only hashes, and a collection or Single you may not read is named as such. `nextly data diff` compares two sites' summaries.",
+    "Lists every collection and Single on the site, each with its count, and each Single's fields as short hashes; with `--collection`, that collection's entries a page at a time, each with its id, its title where you may read it, and a short hash per field you may read. No value is sent, only hashes, and a collection or Single you may not read is left out, as your own lists leave it out. `nextly data diff` compares two sites' summaries.",
   input: SUMMARY_INPUT,
   output: SUMMARY_OUTPUT,
   level: "read",
@@ -297,7 +308,7 @@ const dataSummaryOperation = defineOperation({
   permission: {
     kind: "person-reads",
     reason:
-      "Reads each collection and Single as the person, each checked by its own permission; one they may not read is named as such, never read.",
+      "Reads each collection and Single as the person, each checked by its own permission; one they may not read is left out, never read.",
   },
   readsSiteFacts: true,
   dryRun: false,

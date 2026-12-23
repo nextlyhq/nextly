@@ -137,7 +137,9 @@ exports[`data diff and sites diff (sqlite) > lines the two setups up, warns of t
         "super-admin"
       ],
       "email": {
-        "provider": null,
+        "provider": {
+          "kind": null
+        },
         "catchAllSet": false
       },
       "webhooks": "normal",
@@ -161,7 +163,9 @@ exports[`data diff and sites diff (sqlite) > lines the two setups up, warns of t
         "super-admin"
       ],
       "email": {
-        "provider": null,
+        "provider": {
+          "kind": null
+        },
         "catchAllSet": true
       },
       "webhooks": "normal",
@@ -177,54 +181,63 @@ exports[`data diff and sites diff (sqlite) > lines the two setups up, warns of t
       "fact": "Nextly",
       "from": "<version>",
       "to": "<version>",
+      "compared": true,
       "differs": false
     },
     {
       "fact": "Schema version",
       "from": "none",
       "to": "none",
+      "compared": true,
       "differs": false
     },
     {
       "fact": "Environment",
       "from": "production",
       "to": "production",
+      "compared": true,
       "differs": false
     },
     {
       "fact": "Roles",
       "from": "dcm-editor, super-admin",
       "to": "dcm-editor, dcm-translator, super-admin",
+      "compared": true,
       "differs": true
     },
     {
       "fact": "Email provider",
       "from": "none",
       "to": "none",
+      "compared": true,
       "differs": false
     },
     {
       "fact": "Catch-all address",
       "from": "not set",
       "to": "set",
+      "compared": true,
       "differs": true
     },
     {
       "fact": "Webhooks",
       "from": "normal",
       "to": "normal",
+      "compared": true,
       "differs": false
     },
     {
       "fact": "Storage",
       "from": "local",
       "to": "local",
+      "compared": true,
       "differs": false
     },
     {
       "fact": "Changed defaults",
       "from": "none",
       "to": "none",
+      "compared": true,
       "differs": false
     }
   ],

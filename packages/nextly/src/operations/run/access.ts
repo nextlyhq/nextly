@@ -164,7 +164,12 @@ export async function accessFor(
     case "person-reads":
       // Core's reads that reach each collection and Single as the person:
       // every read is checked by its own permission as it is made, so no one
-      // permission is asked here, and it never runs as no one.
+      // permission is asked here, and it never runs as no one. Read again
+      // here, beside the list's check: anyone else's declaration of it is
+      // refused as a kind the list does not know is.
+      if (op.source?.kind !== "core") {
+        return refused(operationNeedsPerson(op.command));
+      }
       return asPerson(op, caller);
     case "maintenance":
       if (!mayRunWithoutPermission(op, "maintenance")) {

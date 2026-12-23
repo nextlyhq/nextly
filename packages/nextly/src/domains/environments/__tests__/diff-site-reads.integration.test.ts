@@ -50,6 +50,8 @@ const POSTS = "dsr_posts";
 const SECRETS = "dsr_secrets";
 const SETTINGS = "dsr_settings";
 const UNSAVED = "dsr_unsaved";
+/** A collection with a draft lifecycle, holding drafts only. */
+const DRAFTS = "dsr_drafts";
 
 /** A note only Ada may read. */
 const NOTE = "Ada's private note on the spring menu";
@@ -59,6 +61,13 @@ const onlyAda = ({ user }: { user?: { id?: unknown } | null }) =>
   user?.id === "ada";
 
 const COLLECTIONS = [
+  defineCollection({
+    slug: DRAFTS,
+    dbName: "dsr_drafts",
+    status: true,
+    versions: { drafts: true },
+    fields: [text({ name: "title" })],
+  }),
   defineCollection({
     slug: POSTS,
     dbName: "dsr_posts",
@@ -130,7 +139,10 @@ async function install(dialect: TestDialect) {
   await account(n, "ada", "Ada", minute(1));
   await makeSuperAdmin(n, "ada");
   await account(n, "ed", "Ed", minute(2));
-  await giveRole(n, "ed", await role(n, "dsr-editor", [["read", POSTS]]));
+  await giveRole(n, "ed", await role(n, "dsr-editor", [
+      ["read", POSTS],
+      ["read", DRAFTS],
+    ]));
   await account(n, "sam", "Sam", minute(3));
   await giveRole(
     n,
@@ -146,6 +158,9 @@ async function install(dialect: TestDialect) {
     data: { title: "Summer menu", body: "Tomatoes", note: "x" },
   });
   await n.nextly.create({ collection: SECRETS, data: { title: "Only Ada" } });
+  // Two drafts, nothing published.
+  await n.nextly.create({ collection: DRAFTS, data: { title: "Draft one" } });
+  await n.nextly.create({ collection: DRAFTS, data: { title: "Draft two" } });
   await n.nextly.updateSingle({
     slug: SETTINGS,
     data: { tagline: "Fresh", _overwrite: true },
@@ -191,7 +206,10 @@ function onSite(
 /** The site's facts as `caller` may be told them, as the command door makes them for a caller. */
 function factsFor(caller: RunCaller) {
   if (caller.kind !== "person") throw new Error("a person runs these reads");
-  return siteFactsFor(readAccessCaller({ user: { id: caller.person.id } }));
+  return siteFactsFor(
+    readAccessCaller({ user: { id: caller.person.id } }),
+    caller
+  );
 }
 
 interface Scope {
@@ -342,10 +360,45 @@ describe.each(getConfiguredTestDialects())(
         refused.error instanceof CliError ? refused.error.code : null
       ).toBe("ACTING_PERSON_NOT_PERMITTED");
 
-      // Sam reads settings but not roles: the roles come back as not readable.
+      // Ada is a super admin: told the plugins, the provider and the storage kind.
+      expect(setup.plugins).toEqual(expect.any(Array));
+      expect(setup.email).toMatchObject({ provider: { kind: null } });
+      expect(setup.storage).toMatchObject({ kind: expect.any(String) });
+
+      // Sam reads settings, and neither roles, email providers nor System health: each of
+      // those facts comes back as not readable, never as none. The storage fingerprint
+      // still comes, for the shared-storage warning.
       const sams = await onSite(list, "sites.describe", {}, sam);
       expect(sams.status).toBe("done");
-      expect((sams.result as { roles: unknown }).roles).toBeNull();
+      expect(sams.result).toMatchObject({
+        roles: null,
+        plugins: null,
+        email: { provider: null, catchAllSet: true },
+        storage: {
+          kind: null,
+          fingerprint: (setup.storage as { fingerprint: unknown }).fingerprint,
+        },
+      });
+    });
+
+    it("tells the setup only to a settings reader, asked before anything is read", async () => {
+      const { ed } = await install(dialect);
+      if (ed.kind !== "person") throw new Error("a person");
+      // The facts as the door makes them for Ed, who may not read settings: refused by the
+      // facts themselves, whichever operation is handed them.
+      await expect(factsFor(ed).setup()).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+    });
+
+    it("counts and reads drafts, so a collection holding drafts only is compared", async () => {
+      const { list, ed } = await install(dialect);
+      const whole = await onSite(list, "data.summary", {}, ed);
+      expect(
+        scopesOf(whole.result).find(scope => scope.slug === DRAFTS)
+      ).toMatchObject({ readable: true, count: 2 });
+      const page = await onSite(list, "data.summary", { collection: DRAFTS }, ed);
+      expect(scopesOf(page.result)[0]?.entries).toHaveLength(2);
     });
   }
 );

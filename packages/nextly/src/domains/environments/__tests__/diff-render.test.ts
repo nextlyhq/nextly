@@ -166,7 +166,7 @@ describe("setupText", () => {
     environment: "production",
     plugins: [{ name: "@nextlyhq/plugin-seo", version: "0.0.2-alpha.106" }],
     roles: ["admin", "editor", "super-admin"],
-    email: { provider: "Resend", catchAllSet: false },
+    email: { provider: { kind: "Resend" }, catchAllSet: false },
     webhooks: "normal",
     storage: {
       kind: "s3",
@@ -177,7 +177,7 @@ describe("setupText", () => {
   const STAGING: SiteSetupSummary = {
     ...PRODUCTION,
     environment: "staging",
-    email: { provider: "Resend", catchAllSet: true },
+    email: { provider: { kind: "Resend" }, catchAllSet: true },
     webhooks: "one-by-one",
   };
 
@@ -187,5 +187,19 @@ describe("setupText", () => {
       { site: "staging", setup: STAGING }
     );
     expect(setupText(diff).join("\n")).toMatchSnapshot();
+  });
+
+  it("marks a fact a site withheld with ?, and says how many could not be compared", () => {
+    const diff = compareSetup(
+      { site: "production", setup: PRODUCTION },
+      { site: "staging", setup: { ...STAGING, plugins: null } }
+    );
+    const lines = setupText(diff);
+    expect(lines.find(line => line.includes("Plugins"))).toMatch(
+      /^\? Plugins\s+@nextlyhq\/plugin-seo\s+not readable$/
+    );
+    expect(lines.at(-1)).toBe(
+      "3 of 10 facts differ. 1 could not be compared: you may not be told them on a site."
+    );
   });
 });

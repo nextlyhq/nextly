@@ -21,7 +21,7 @@ const PRODUCTION: SiteSetupSummary = {
     { name: "@nextlyhq/plugin-form-builder", version: "0.0.2-alpha.106" },
   ],
   roles: ["admin", "editor", "super-admin"],
-  email: { provider: "Resend", catchAllSet: false },
+  email: { provider: { kind: "Resend" }, catchAllSet: false },
   webhooks: "normal",
   storage: {
     kind: "s3",
@@ -40,7 +40,7 @@ const STAGING: SiteSetupSummary = {
     { name: "@nextlyhq/plugin-ai", version: "0.0.2-alpha.107" },
   ],
   roles: ["admin", "super-admin", "translator"],
-  email: { provider: "Resend", catchAllSet: true },
+  email: { provider: { kind: "Resend" }, catchAllSet: true },
   webhooks: "one-by-one",
   storage: {
     kind: "s3",
@@ -61,6 +61,7 @@ describe("compareSetup", () => {
       fact: "Nextly",
       from: "0.0.2-alpha.106",
       to: "0.0.2-alpha.107",
+      compared: true,
       differs: true,
     });
     expect(row("Schema version")).toMatchObject({ differs: true });
@@ -68,18 +69,21 @@ describe("compareSetup", () => {
       fact: "Environment",
       from: "production",
       to: "staging",
+      compared: true,
       differs: true,
     });
     expect(row("Email provider")).toEqual({
       fact: "Email provider",
       from: "Resend",
       to: "Resend",
+      compared: true,
       differs: false,
     });
     expect(row("Catch-all address")).toEqual({
       fact: "Catch-all address",
       from: "not set",
       to: "set",
+      compared: true,
       differs: true,
     });
     expect(row("Webhooks")).toMatchObject({
@@ -134,12 +138,68 @@ describe("compareSetup", () => {
       { site: "production", setup: PRODUCTION },
       { site: "staging", setup: { ...STAGING, roles: null } }
     );
-    expect(unread.rows.find(each => each.fact === "Roles")).toMatchObject({
+    expect(unread.rows.find(each => each.fact === "Roles")).toEqual({
+      fact: "Roles",
       from: "admin, editor, super-admin",
       to: "not readable",
-      differs: true,
+      compared: false,
+      differs: false,
     });
     expect(unread.roles).toEqual({ onlyFrom: [], onlyTo: [] });
+    // A fact that could not be compared can't be called the same.
+    expect(unread.same).toBe(false);
+  });
+
+  it("shows each fact a site withheld as not readable, compares none of them, and never as none", () => {
+    const withheld = compareSetup(
+      { site: "production", setup: PRODUCTION },
+      {
+        site: "staging",
+        setup: {
+          ...PRODUCTION,
+          plugins: null,
+          email: { provider: null, catchAllSet: false },
+          storage: { kind: null, fingerprint: PRODUCTION.storage.fingerprint },
+        },
+      }
+    );
+    const byFact = Object.fromEntries(withheld.rows.map(each => [each.fact, each]));
+    // The plugins as one row, since no plugin of the other side can be lined up.
+    expect(withheld.rows.filter(each => each.fact.startsWith("Plugin"))).toEqual([
+      {
+        fact: "Plugins",
+        from: "@nextlyhq/plugin-form-builder, @nextlyhq/plugin-seo",
+        to: "not readable",
+        compared: false,
+        differs: false,
+      },
+    ]);
+    expect(byFact["Email provider"]).toMatchObject({
+      from: "Resend",
+      to: "not readable",
+      compared: false,
+    });
+    expect(byFact.Storage).toMatchObject({
+      from: "s3",
+      to: "not readable",
+      compared: false,
+    });
+    // The fingerprint still goes to a settings reader, so the shared-storage warning holds.
+    expect(withheld.sharedStorage).toBe(true);
+    expect(withheld.same).toBe(false);
+  });
+
+  it("tells none set up from withheld for the email provider", () => {
+    const none = compareSetup(
+      { site: "a", setup: PRODUCTION },
+      { site: "b", setup: { ...PRODUCTION, email: { provider: { kind: null }, catchAllSet: false } } }
+    );
+    expect(none.rows.find(each => each.fact === "Email provider")).toMatchObject({
+      from: "Resend",
+      to: "none",
+      compared: true,
+      differs: true,
+    });
   });
 
   it("warns nothing for two sites keeping their media apart", () => {
