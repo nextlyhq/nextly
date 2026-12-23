@@ -2,7 +2,8 @@
  * A database connection string is a secret: its user name, password and
  * query parameters (a `password=` or `sslpassword=` among them) are written
  * to the project's ignored `.env` and printed nowhere. These helpers find
- * those parts so any text the scaffold prints can be scrubbed of them.
+ * those parts, and `scrubbed`, the one function every place that prints
+ * calls, masks them in any text the scaffold prints.
  */
 
 const MASK = "***";
@@ -83,7 +84,12 @@ export function connectionSecrets(url: string | undefined): string[] {
     .sort((a, b) => b.length - a.length);
 }
 
-/** `user:password` whole, and each half as written and decoded. */
+/**
+ * `user:password` whole, and each half as written, decoded, and as `URL`
+ * writes it back (`fake pass` as `fake%20pass`): node-postgres and mysql2
+ * read the string with `URL`, so a URL they or the project's CLI print
+ * carries that spelling.
+ */
 function credentialSecrets(userinfo: string): string[] {
   if (!userinfo) return [];
   const colon = userinfo.indexOf(":");
@@ -91,8 +97,26 @@ function credentialSecrets(userinfo: string): string[] {
     colon < 0
       ? [userinfo]
       : [userinfo.slice(0, colon), userinfo.slice(colon + 1)];
-  return [userinfo, ...parts.flatMap(part => [part, safeDecode(part)])];
+  return [
+    userinfo,
+    ...parts.flatMap(part => {
+      const decoded = safeDecode(part);
+      return [part, decoded, urlSpelling(decoded)];
+    }),
+  ];
 }
+
+/**
+ * Query keys whose value is a credential, masked wherever it stands at any
+ * length, as the password is: `password` and `sslpassword` (libpq's, and
+ * node-postgres copies every query key into its settings, so `?password=`
+ * sets the password), mysql2's `password1` to `password3` and `passwordSha1`,
+ * a TLS key's `passphrase`, the `pass` and `pwd` shorthands, and the
+ * token-style keys hosts hand out (`authToken`, `access_token`, `secret`,
+ * `api_key`). Every other value is masked too, as `key=value` and, once
+ * long enough to stand alone, by itself.
+ */
+const SECRET_QUERY_KEY = /pass|pwd|secret|token|key$/i;
 
 /** The query whole, each `key=value`, and each value long enough to stand alone. */
 function querySecrets(query: string): string[] {
@@ -101,37 +125,48 @@ function querySecrets(query: string): string[] {
     query,
     ...query.split("&").flatMap(pair => {
       const equals = pair.indexOf("=");
+      const key = safeDecode(equals < 0 ? pair : pair.slice(0, equals));
       const value = equals < 0 ? "" : pair.slice(equals + 1);
-      // As written, percent-decoded, and form-decoded (`+` read as a space),
-      // since a driver's query parser may report the value in any of them.
-      const bare = [value, safeDecode(value), formDecode(value)].filter(
-        form => form.length >= SHORTEST_BARE_QUERY_VALUE
-      );
+      const shortest = SECRET_QUERY_KEY.test(key)
+        ? 1
+        : SHORTEST_BARE_QUERY_VALUE;
+      // As written, percent-decoded, form-decoded (`+` read as a space), and
+      // as `URLSearchParams` writes it back, since a driver's query parser
+      // may report the value in any of them.
+      const formDecoded = formDecode(value);
+      const bare = [
+        value,
+        safeDecode(value),
+        formDecoded,
+        formSpelling(formDecoded),
+      ].filter(form => form.length >= shortest);
       return [pair, ...bare];
     }),
   ];
 }
 
+// A safe form held aside while fragments and other URLs are masked, written
+// in private-use characters that no word boundary or fragment reaches.
+const HELD = "\uE000";
+const HELD_INDEX = "\uE001";
+const HELD_FORM = /\uE000(\uE001+)\uE000/g;
+
 /**
- * `text` with every secret part of the connection string masked. The whole
- * URL becomes its safe form, which keeps the scheme, host, port and database
- * so a message still says which server it is about. A fragment is masked only
- * where it stands as a word of its own, so a user named `postgres` does not
- * turn `postgresql` into `***ql`, nor a `sslmode=require` value `required`.
+ * `text` with every secret part of `url` masked, and each whole `url` held
+ * aside in `held` as its safe form, which keeps the scheme, host, port and
+ * database so a message still says which server it is about. A fragment is
+ * masked only where it stands as a word of its own, so a user named
+ * `postgres` does not turn `postgresql` into `***ql`, nor a `sslmode=require`
+ * value `required`.
  */
-export function redactConnection(
-  text: string,
-  url: string | undefined
-): string {
-  if (!url) return text;
-  // Held aside while the fragments are masked, so they are not masked in it.
-  const placeholder = "\u0000connection\u0000";
-  let out = text.split(url).join(placeholder);
+function maskConnection(text: string, url: string, held: string[]): string {
+  held.push(safeConnection(url));
+  let out = text.split(url).join(HELD + HELD_INDEX.repeat(held.length) + HELD);
   for (const secret of connectionSecrets(url)) {
     if (secret === url) continue;
     out = out.replace(standingAlone(secret), MASK);
   }
-  return out.split(placeholder).join(safeConnection(url));
+  return out;
 }
 
 /**
@@ -148,15 +183,54 @@ export function safeConnection(url: string): string {
   return `${scheme}//${userinfo ? `${MASK}@` : ""}${hostAndPath}${query ? `?${MASK}` : ""}`;
 }
 
+/** Where a URL starts in a message: its scheme and `//`. */
+const URL_START = /[a-z][a-z0-9+.-]*:\/\//gi;
+
 /**
- * `text` with every URL in it reduced to its safe form. For messages printed
- * before the connection string is known, such as a parse error quoting a
- * misspelt `--database-urll=postgresql://user:password@host/db`.
+ * `text` with every URL in it reduced to its safe form. For a URL the run
+ * was not handed, such as a `DATABASE_URL` the project's own CLI read, or a
+ * parse error quoting a misspelt `--database-urll=postgresql://user:pw@host/db`.
  */
-export function redactUrlsIn(text: string): string {
-  return text.replace(/[a-z][a-z0-9+.-]*:\/\/[^\s'"`]+/gi, url =>
-    safeConnection(url)
-  );
+function redactUrlsIn(text: string): string {
+  let out = "";
+  let from = 0;
+  for (const match of text.matchAll(URL_START)) {
+    if (match.index < from) continue;
+    const end = urlEnd(text, match.index + match[0].length);
+    out +=
+      text.slice(from, match.index) +
+      safeConnection(text.slice(match.index, end));
+    from = end;
+  }
+  return out + text.slice(from);
+}
+
+/**
+ * Where the URL whose authority starts at `authority` ends. A space or a
+ * quote ends one, unless it may be part of a secret: when what precedes it
+ * holds no `@`, `/` or `?`, it may be a login whose password holds the space
+ * or quote, so the URL runs to the last `@` on its line; and a space after
+ * its query has started may sit inside a query value, so it runs to the end
+ * of the line (a quote there is the message's own, closing the URL it
+ * quotes). A line ends at a line break, the next URL and a held safe form.
+ */
+function urlEnd(text: string, authority: number): number {
+  const rest = text.slice(authority);
+  const next = rest.search(/[\r\n\uE000]|[a-z][a-z0-9+.-]*:\/\//i);
+  const lineEnd = next < 0 ? text.length : authority + next;
+  const tokenEnd = (from: number) => {
+    const space = text.slice(from, lineEnd).search(/[\s'"`]/);
+    return space < 0 ? lineEnd : from + space;
+  };
+  let hostFrom = authority;
+  if (!/[@/?]/.test(text.slice(authority, tokenEnd(authority)))) {
+    const at = text.lastIndexOf("@", lineEnd - 1);
+    if (at >= authority) hostFrom = at + 1;
+  }
+  const end = tokenEnd(hostFrom);
+  const cutInQuery =
+    text.slice(hostFrom, end).includes("?") && /\s/.test(text.charAt(end));
+  return cutInQuery ? lineEnd : end;
 }
 
 function standingAlone(fragment: string): RegExp {
@@ -196,6 +270,22 @@ function formDecode(value: string): string {
   return safeDecode(value.replace(/\+/g, " "));
 }
 
+/** `value` as `URLSearchParams` writes a query value, a space as `+`. */
+function formSpelling(value: string): string {
+  return new URLSearchParams([["", value]]).toString().slice(1);
+}
+
+/** `value` as `URL` writes a user name or password, a space as `%20`. */
+function urlSpelling(value: string): string {
+  try {
+    const url = new URL("http://host");
+    url.password = value;
+    return url.password;
+  } catch {
+    return value;
+  }
+}
+
 /**
  * The argument values that may be a connection string: any holding `://`
  * (whole, and after `=` in `--flag=value`), and the value given to any flag
@@ -218,11 +308,26 @@ function secretArguments(args: readonly string[]): string[] {
   return secrets.filter(secret => secret.length > 0 && secret !== "-");
 }
 
-/** `text` with every secret argument and every URL masked. */
-export function scrubbed(text: string, args: readonly string[]): string {
+/**
+ * `text` as the installer may print it: every connection string it knows of
+ * (`connections`, such as the run's own, and any in the arguments, `args`)
+ * masked to its safe form with each of its secret parts, then every other URL
+ * reduced to its safe form. The one way any message, log line or error is
+ * made safe to print, so no place that prints can mask less than another.
+ * A connection string that is no URL is masked whole; nothing here throws.
+ */
+export function scrubbed(
+  text: string,
+  args: readonly string[],
+  ...connections: (string | undefined)[]
+): string {
+  const held: string[] = [];
   let out = text;
-  for (const secret of secretArguments(args)) {
-    out = redactConnection(out, secret);
+  for (const url of [...connections, ...secretArguments(args)]) {
+    if (url) out = maskConnection(out, url, held);
   }
-  return redactUrlsIn(out);
+  return redactUrlsIn(out).replace(
+    HELD_FORM,
+    (_, index: string) => held[index.length - 1] ?? MASK
+  );
 }
