@@ -56,6 +56,14 @@ export interface KnownApp {
   readonly redirectUris: readonly string[];
 }
 
+/** A condition a read or write is narrowed by. */
+type Condition = ReturnType<typeof eq>;
+
+/** Every one of `conditions`, as one condition. */
+export function allOf(first: Condition, ...rest: Condition[]): Condition {
+  return and(first, ...rest) ?? first;
+}
+
 /** The SHA-256 of a client ID as 64 hex digits: the key its row is found by. */
 export function clientKeyOf(clientId: string): string {
   return createHash("sha256").update(clientId, "utf8").digest("hex");
@@ -102,7 +110,7 @@ function liveRow(db: PluginContext["db"], clientId: string) {
   return db
     .select(apps)
     .where(
-      and(eq(table.clientKey, clientKeyOf(clientId)), isNull(table.removedAt))
+      allOf(eq(table.clientKey, clientKeyOf(clientId)), isNull(table.removedAt))
     )
     .first();
 }
@@ -421,7 +429,7 @@ async function keepDocument(
     await db
       .update(apps, row.values)
       .where(
-        and(
+        allOf(
           eq(table.clientKey, row.clientKey),
           eq(table.kind, "metadata-document")
         )

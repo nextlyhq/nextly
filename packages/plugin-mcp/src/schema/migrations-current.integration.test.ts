@@ -29,7 +29,12 @@ describe("the plugin's migration modules against its table", () => {
         join(packageRoot, "node_modules"),
         join(scratch, "node_modules")
       );
-      const shipped = readdirSync(join(scratch, "src/schema/migrations"));
+      // The modules alone: a loader may leave its own cache folder beside them.
+      const modules = () =>
+        readdirSync(join(scratch, "src/schema/migrations")).filter(
+          name => name !== "node_modules"
+        );
+      const shipped = modules();
 
       const outcome = await run(
         join(packageRoot, "node_modules/.bin/nextly"),
@@ -55,9 +60,7 @@ describe("the plugin's migration modules against its table", () => {
         code: 0,
       });
       expect(outcome.stdout).toContain("No schema changes detected");
-      expect(readdirSync(join(scratch, "src/schema/migrations"))).toEqual(
-        shipped
-      );
+      expect(modules()).toEqual(shipped);
     } finally {
       rmSync(scratch, { recursive: true, force: true });
     }

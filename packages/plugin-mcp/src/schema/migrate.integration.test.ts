@@ -93,9 +93,14 @@ async function tableShape(
     const indexes = await adapter.executeQuery<{
       name: string;
       unique: number;
+      origin: string;
     }>(`PRAGMA index_list("mcp__apps")`);
     const unique: string[][] = [];
-    for (const index of indexes.filter(i => Number(i.unique) === 1)) {
+    // SQLite keeps a text primary key in an index of its own (origin "pk"),
+    // which the other dialects do not list among their unique indexes.
+    for (const index of indexes.filter(
+      i => Number(i.unique) === 1 && i.origin !== "pk"
+    )) {
       const parts = await adapter.executeQuery<{ name: string }>(
         `PRAGMA index_info("${index.name}")`
       );

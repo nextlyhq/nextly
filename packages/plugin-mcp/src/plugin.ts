@@ -25,8 +25,6 @@
  *
  * @module plugin
  */
-import { createRequire } from "node:module";
-
 import {
   definePlugin,
   routePathIsLiteral,
@@ -41,11 +39,10 @@ import { mcpEndpointRoutes } from "./transport/endpoint";
 
 // Read from the manifest so the declared version cannot drift from what ships.
 // A hand-copied string agrees on the day it is written; this is the same reason
-// the other first-party plugins read theirs.
-const require = createRequire(import.meta.url);
-const { version: PLUGIN_VERSION } = require("../package.json") as {
-  version: string;
-};
+// the other first-party plugins read theirs. The schema's definition reads it
+// from `package.json` once, with a static import, which resolves the same way
+// whether the plugin is loaded built or from source; this takes it from there.
+const PLUGIN_VERSION: string = mcpSchemaPlugin.version;
 
 /** The endpoint's address within the host application's Nextly handler mount. */
 const DEFAULT_ENDPOINT_PATH = "/mcp";

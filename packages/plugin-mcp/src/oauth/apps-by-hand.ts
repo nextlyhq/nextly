@@ -31,7 +31,7 @@ import {
   type PluginRoute,
   type PluginRouteContext,
 } from "@nextlyhq/plugin-sdk";
-import { and, desc, eq, isNull } from "@nextlyhq/plugin-sdk/db";
+import { desc, eq, isNull } from "@nextlyhq/plugin-sdk/db";
 import { isUniqueViolation } from "@nextlyhq/plugin-sdk/schema";
 import { z } from "zod";
 
@@ -41,7 +41,7 @@ import { newByHandClientId } from "./client-id";
 import { cleanDisplayName } from "./display-name";
 import { MAX_BY_HAND_NAME_LENGTH, MAX_REDIRECT_URIS } from "./limits";
 import { readRedirectUri, REDIRECT_URI_REFUSALS } from "./redirect-uri";
-import { clientKeyOf, storedRedirectUris } from "./registry";
+import { allOf, clientKeyOf, storedRedirectUris } from "./registry";
 
 /** The permission every route here asks, as core stores it. */
 const MANAGE_AI_ACCESS = "manage-ai-access";
@@ -174,7 +174,7 @@ async function listAppsByHand(
   page: { page: number; limit: number }
 ): Promise<{ items: ByHandApp[]; total: number }> {
   const table = db.table(apps);
-  const live = and(eq(table.kind, "by-hand"), isNull(table.removedAt));
+  const live = allOf(eq(table.kind, "by-hand"), isNull(table.removedAt));
   const [rows, total] = await Promise.all([
     db
       .select(apps)
@@ -209,7 +209,11 @@ export async function removeAppByHand(
   const changed = await db
     .update(apps, { removedAt: now })
     .where(
-      and(eq(table.id, id), eq(table.kind, "by-hand"), isNull(table.removedAt))
+      allOf(
+        eq(table.id, id),
+        eq(table.kind, "by-hand"),
+        isNull(table.removedAt)
+      )
     );
   return changed > 0;
 }

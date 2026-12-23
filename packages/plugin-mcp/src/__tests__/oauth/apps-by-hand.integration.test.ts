@@ -264,20 +264,13 @@ describe.each(getConfiguredTestDialects())(
         password: "Password123!",
         data: { name: "Editor", isActive: true },
       });
-      const readUsers = (
-        await handle.nextly.permissions.find({ limit: 1000 })
-      ).items.find(permission => permission.slug === "read-users");
-      const role = await handle.nextly.roles.create({
-        data: {
-          name: "Reader",
-          slug: "reader",
-          permissionIds: [String(readUsers?.id)],
-        },
-      });
-      await new ServiceContainer(handle.adapter).userRoles.assignRoleToUser(
-        user.item.id,
-        role.item.id
-      );
+      // A role holding one permission that is not manage-ai-access, made by
+      // the helper the key suites make their roles with.
+      const { roleId } = await keyGranting(handle, "editor", ["read-users"]);
+      const assigned = await new ServiceContainer(
+        handle.adapter
+      ).userRoles.assignRoleToUser(user.item.id, roleId);
+      expect(assigned.success).toBe(true);
       const editor = await sessionOf(user.item.id, "editor@example.com");
 
       expect((await list(handlers, editor)).status).toBe(403);
