@@ -41,7 +41,11 @@ import { lockDocument } from "../versions/history-locks";
 import { withdrawDocumentApprovalsUnderEarlierDefinitions } from "./approval-follows-content";
 import { entersReview } from "./define-workflow";
 import { definitionHashBeforeRenames } from "./hash";
-import { registeredWorkflows, type RegisteredWorkflow } from "./registry";
+import {
+  currentWorkflowJudgement,
+  type RegisteredWorkflow,
+  type WorkflowJudgement,
+} from "./registry";
 import {
   ensureReviewStateEventKinds,
   eventParts,
@@ -469,21 +473,31 @@ export async function followWorkflowDefinitions(
  * documents' states are left for the next start. Documents are taken in `byDocument`'s order, so
  * their locks are taken in one order. Nothing is read on a database the review states table is not
  * on yet as this release reads it.
+ *
+ * The workflows are those of `judgement`, the one in force, and nothing is followed where it could
+ * not read a Builder registry, as a start then holds its own follow back: the states stay as kept,
+ * for the next start or `nextly migrate` to follow.
  */
 export async function followWorkflowsForDocuments(
   tx: TransactionContext,
   adapter: WriteEventDeps["adapter"],
   documents: readonly ReviewDocument[],
-  workflows: Iterable<RegisteredWorkflow> = registeredWorkflows()
+  judgement: Pick<
+    WorkflowJudgement,
+    "registered" | "builderRowsUnread"
+  > = currentWorkflowJudgement()
 ): Promise<void> {
   if (documents.length === 0) return;
+  // The entities an unread Builder registry holds are unknown, so following would remove their
+  // review states (pins released, approvals lost) as though their workflows had been taken away.
+  if ((judgement.builderRowsUnread ?? []).length > 0) return;
   const followable = await reviewStatesFollowable(
     tx.getDrizzle(),
     adapter.getCapabilities().dialect
   );
   if (!followable) return;
   ensureReviewStateEventKinds();
-  const registered = [...workflows];
+  const registered = [...judgement.registered.values()];
   const ordered = [...documents].sort((a, b) =>
     documentKey(a).localeCompare(documentKey(b))
   );

@@ -61,7 +61,7 @@ export function itemBackByWrite(
 /** The records of that entry the write found and locked. */
 export interface TrashedForWrite {
   item: ItemBackByWrite;
-  /** Newest first (`trashedAt` desc, then `id`), as the list orders them. */
+  /** By `id`, the order they were locked in. */
   records: { id: string; deletedEventId: string | null }[];
   /** Whether any record's deletion took other entries with it. */
   tookOthers: boolean;
@@ -116,10 +116,11 @@ export async function findTrashedForWrite(
         ...(selected === undefined ? [] : [selected]),
       ],
     },
-    orderBy: [
-      { column: "trashedAt", direction: "desc" },
-      { column: "id", direction: "asc" },
-    ],
+    // Locked in `id` order, the order an emptying and the daily clean-up
+    // remove records in, so neither takes one entry's records in an order
+    // that crosses this write's. On MySQL it is also the order the lookup by
+    // slug and id scans, and so locks, them in.
+    orderBy: [{ column: "id", direction: "asc" }],
     forUpdate: true,
   });
   if (rows.length === 0) return undefined;

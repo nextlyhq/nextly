@@ -2150,6 +2150,9 @@ export class CollectionMutationService extends BaseService {
       previous: null,
       fields: eventFields,
       actor: eventActor,
+      // Marked as a restore for one back from the trash, as the trash's own
+      // restore marks the created event it records.
+      ...(args.untrashed ? { restoredFrom: "trash" as const } : {}),
     });
     // Emit the collection's curated create event too (a no-op unless it
     // declared `webhooks.emit`), so a form/PII collection created through the

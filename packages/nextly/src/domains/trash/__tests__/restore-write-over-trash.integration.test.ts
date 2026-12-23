@@ -79,6 +79,36 @@ vi.mock("../../releases/early-stop", async importOriginal => {
   };
 });
 
+/** The site's created events each write asked for, with the mark each carried. */
+const { createdAsked } = vi.hoisted(() => ({
+  createdAsked: [] as { id: unknown; restoredFrom: unknown }[],
+}));
+// Passed through to the real recorder. A restore write is held for its run,
+// which records no event of its own per entry (the run's end sends one for
+// every document it wrote), so what the write asked to record is read where
+// it asks.
+vi.mock("../../webhooks/record-mutation-event", async importOriginal => {
+  const original =
+    await importOriginal<
+      typeof import("../../webhooks/record-mutation-event")
+    >();
+  return {
+    ...original,
+    recordMutationEvent: (
+      ...args: Parameters<typeof original.recordMutationEvent>
+    ) => {
+      const [, asked] = args;
+      if (asked.type === "entry.created") {
+        createdAsked.push({
+          id: "id" in asked.resource ? asked.resource.id : undefined,
+          restoredFrom: asked.restoredFrom,
+        });
+      }
+      return original.recordMutationEvent(...args);
+    },
+  };
+});
+
 // Integration files share fixed system-table names, so this file keeps its
 // own slugs.
 const NOTES = "rwtrash_notes";
@@ -93,6 +123,7 @@ afterEach(async () => {
   await current?.destroy();
   current = undefined;
   releaseStops.length = 0;
+  createdAsked.length = 0;
   vi.unstubAllEnvs();
 });
 
@@ -342,6 +373,7 @@ describe.each(getConfiguredTestDialects())(
       await t.nextly.delete({ collection: NOTES, id });
       const [record] = await trashRecordsOf(t, id);
       expect(record?.deletedEventId).toEqual(expect.any(String));
+      const askedBefore = createdAsked.length;
 
       expect(await restoreWrite(t, backedUp(id), run)).toEqual({
         restored: true,
@@ -349,6 +381,11 @@ describe.each(getConfiguredTestDialects())(
       });
 
       expect((await live(t, NOTES, id))?.title).toBe("From the backup");
+      // The site's created event is marked as a restore from the trash, as
+      // the trash's own restore marks it.
+      expect(createdAsked.slice(askedBefore)).toEqual([
+        { id, restoredFrom: "trash" },
+      ]);
       // Out of the trash: no record holds the id, and the trash lists none.
       expect(await trashRecordsOf(t, id)).toEqual([]);
       const listed = await t.nextly.trash.list({ collection: NOTES });
@@ -400,6 +437,10 @@ describe.each(getConfiguredTestDialects())(
       expect((await live(t, NOTES, id))?.title).toBe("From the backup");
       expect((await historyOf(t, NOTES, id)).map(e => e.kind)).toEqual([
         "created",
+      ]);
+      // A plain create's event carries no restore mark.
+      expect(createdAsked.filter(asked => asked.id === id)).toEqual([
+        { id, restoredFrom: undefined },
       ]);
       // Another entry's record is not touched.
       expect(await trashRecordsOf(t, other)).toHaveLength(1);

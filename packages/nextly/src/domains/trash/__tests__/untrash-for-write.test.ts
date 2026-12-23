@@ -5,9 +5,10 @@
  *
  * What would separate a sound read from a broken one: a media file's record
  * of the same id, or a record kept for another collection made under the
- * slug, taken as the entry's; a lock not asked for; a deletion that took
- * others missed; and, of two records, the life of the earlier deletion
- * reopened because the two were trashed within one second.
+ * slug, taken as the entry's; a lock not asked for, or taken in another order
+ * than an emptying takes records in; a deletion that took others missed; and,
+ * of two records, the life of the earlier deletion reopened because the two
+ * were trashed within one second.
  *
  * @module domains/trash/__tests__/untrash-for-write.test
  */
@@ -70,7 +71,11 @@ function row(
 
 /** A transaction over `rows`, noting each read's options, delete and update. */
 function memoryTx(rows: Record<string, unknown>[]) {
-  const reads: { where?: Clause; forUpdate?: boolean }[] = [];
+  const reads: {
+    where?: Clause;
+    forUpdate?: boolean;
+    orderBy?: { column: string; direction?: string }[];
+  }[] = [];
   const deleted: unknown[] = [];
   const updated: { table: string; where: Clause }[] = [];
   const tx = {
@@ -122,6 +127,9 @@ describe("findTrashedForWrite", () => {
     expect(found?.tookOthers).toBe(false);
     expect(reads).toHaveLength(1);
     expect(reads[0].forUpdate).toBe(true);
+    // Locked by id alone, the order an emptying and the daily clean-up take
+    // records in, so neither crosses the write on one entry's records.
+    expect(reads[0].orderBy).toEqual([{ column: "id", direction: "asc" }]);
   });
 
   it("judges by the slug alone a collection with no registry id", async () => {

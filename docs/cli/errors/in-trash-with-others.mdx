@@ -7,11 +7,11 @@ description: "An entry written back under its own id is in the trash with other 
 
 An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written.
 
-Writing an entry back exactly as it was, under its own id, takes it out of the trash when the trash holds it, so it is never live and deleted at once. Its history goes on from its deletion, as a restore from the trash records it. That is refused for an entry whose deletion took other entries with it, through a Schema Builder relation set to delete them with it: the trash keeps those entries in the same record, and taking the record out would drop their kept copies without anyone being judged for emptying their collections. Nothing of the entry is written, and the message names no other collection.
+A write that brings an entry back by its id, exactly as it was, takes the entry's own record out of the trash, so the entry is not live and listed in the trash at once. Its history goes on from its deletion, as a restore from the trash records it. That is refused for an entry whose deletion took other entries with it, through a Schema Builder relation set to delete them with it: the trash keeps those entries in the same record, and taking the record out would drop their kept copies without anyone being judged for emptying their collections. Nothing of the entry is written, and the message names no other collection.
 
 ## Fix
 
-- Restore the entry from the trash with `nextly trash restore <id>`. That brings back the entries deleted with it too, as drafts where they had been published. Write it back again afterwards if the backup's values should replace what the trash kept.
+- Restore the entry from the trash with `nextly trash restore <id>`. That brings back the entries deleted with it too, as drafts where they had been published. Then run the write again if its values should replace what the trash kept.
 - Or, where the trash's copies are not wanted, remove them for good with `nextly trash empty --collection <slug>` and run the command again. That empties every deleted entry of the collection, so run it with `--dry-run` first to see what it takes; the person running it must be allowed to empty every collection the deletion took entries from.
 
 ## Example

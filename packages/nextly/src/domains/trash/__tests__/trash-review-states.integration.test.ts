@@ -16,7 +16,10 @@
  *   definition left standing;
  * - an entry the deletion took with it left as it was;
  * - the reconcile reaching past the documents restored: another entry's state is the next
- *   start's to follow, not a restore's.
+ *   start's to follow, not a restore's;
+ * - a reconcile run while a Builder registry could not be read, removing the states of entities
+ *   it could not see as though their workflows had been taken away, where a start holds back;
+ * - a reconcile written beside a restore that is then refused, left behind by the rollback.
  *
  * @module domains/trash/__tests__/trash-review-states.integration.test
  */
@@ -28,6 +31,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { defineCollection, text } from "../../../config";
 import { dispatchCollections } from "../../../dispatcher/handlers/collection-dispatcher";
+import { NextlyError } from "../../../errors/nextly-error";
+import { resetFilterRegistry } from "../../../filters";
+import { definePlugin } from "../../../plugins/plugin-context";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -36,10 +42,19 @@ import {
 } from "../../../plugins/test-nextly";
 import type { ServiceContainer } from "../../../services";
 import type { CollectionsHandler } from "../../../services/collections-handler";
+import {
+  addParticipant,
+  newSaveKey,
+  removeParticipant,
+  type ParticipantRunner,
+} from "../../public-addresses/participants";
+import { memoryParticipant } from "../../public-addresses/__tests__/memory-participant";
 import { VERSION_PINS_TABLE } from "../../versions/version-pins";
 import { defineWorkflow } from "../../workflows/define-workflow";
 import { workflowDefinitionHash } from "../../workflows/hash";
 import {
+  currentWorkflowJudgement,
+  publishWorkflowJudgement,
   publishWorkflows,
   type RegisteredWorkflow,
 } from "../../workflows/registry";
@@ -61,6 +76,8 @@ const PAGES = "trashrev_pages";
 // Schema Builder collections: a book is deleted with its author.
 const AUTHORS = "trashrev_authors";
 const BOOKS = "trashrev_books";
+// A Schema Builder collection with a public address, at /go/{handle}, deleted with its author.
+const LINKS = "trashrev_links";
 
 const APPROVE = {
   name: "approve",
@@ -198,18 +215,43 @@ const APPROVAL: ReviewApproval = {
 let current: TestNextly | undefined;
 /** The registry as the boot published it, put back after each case. */
 let booted: ReadonlyMap<string, RegisteredWorkflow> | undefined;
+/** The address participants a case joined, removed after it. */
+const joined: ParticipantRunner[] = [];
 afterEach(async () => {
+  // Published alone, the registry carries no unread Builder registry of its own.
   if (booted !== undefined) publishWorkflows(booted);
   booted = undefined;
+  for (const runner of joined.splice(0)) removeParticipant(runner);
   await current?.destroy();
   current = undefined;
+  resetFilterRegistry();
   vi.unstubAllEnvs();
 });
 
-/** Pages on `gated`. */
-async function boot(dialect: TestDialect): Promise<TestNextly> {
+/**
+ * A plugin standing in for the SEO plugin's settings: a link's address is /go/{handle}.
+ */
+const linkAddresses = definePlugin({
+  name: "@test/trash-review-addresses",
+  version: "1.0.0",
+  nextly: ">=0.0.0",
+  init(ctx) {
+    ctx.filters.add(
+      "publicAddress.template",
+      (value: string | undefined, context: { slug: string }) =>
+        context.slug === LINKS ? "/go/{handle}" : value
+    );
+  },
+});
+
+/** Pages on `gated`, with `plugins`. */
+async function boot(
+  dialect: TestDialect,
+  plugins: (typeof linkAddresses)[] = []
+): Promise<TestNextly> {
   current = await createTestNextly({
     dialect,
+    plugins,
     collections: [
       defineCollection({
         slug: PAGES,
@@ -243,6 +285,40 @@ function deploy(...entries: RegisteredWorkflow[]): void {
     new Map(entries.map(entry => [entry.workflow.slug, entry]))
   );
   booted ??= previous;
+}
+
+/**
+ * Registers `entries` as a start does that could not read the Builder's collections registry:
+ * a Builder collection's workflow is unknown to it, so none is attached.
+ */
+function deployUnreadBuilder(...entries: RegisteredWorkflow[]): void {
+  const previous = publishWorkflowJudgement({
+    ...currentWorkflowJudgement(),
+    registered: new Map(entries.map(entry => [entry.workflow.slug, entry])),
+    builderRowsUnread: ["dynamic_collections"],
+  });
+  booted ??= previous.registered;
+}
+
+/** A collection made in the Schema Builder; in development it applies at once. */
+async function builderCollection(
+  name: string,
+  fields: Record<string, unknown>[]
+): Promise<void> {
+  await dispatchCollections(
+    {} as ServiceContainer,
+    "createCollection",
+    {},
+    { name, label: name, fields }
+  );
+}
+
+/** An address participant keeping its record in memory, taking part until the case ends. */
+function joinAddresses(): ReturnType<typeof memoryParticipant> {
+  const participant = memoryParticipant();
+  addParticipant(participant.runner, "plugin:test");
+  joined.push(participant.runner);
+  return participant;
 }
 
 /** A never-published page, stored as a draft by trusted code. */
@@ -305,6 +381,37 @@ async function restore(t: TestNextly, id: string): Promise<boolean> {
   return (await t.nextly.trash.restore({ id })).item.restored;
 }
 
+/** Publishes a page as trusted code: "published", or the refusal it met. */
+async function publishing(t: TestNextly, id: string): Promise<unknown> {
+  return t.nextly
+    .update({
+      collection: PAGES,
+      id,
+      data: { status: "published", _overwrite: true },
+    } as never)
+    .then(
+      () => "published",
+      (error: unknown) => error
+    );
+}
+
+/** The workflow's publish gate holding a page's shared part back, as it refuses. */
+const NOT_APPROVED = {
+  statusCode: 400,
+  publicData: {
+    errors: [expect.objectContaining({ path: "shared", code: "NOT_APPROVED" })],
+  },
+};
+
+/** An entry made through the ordinary write; its id. */
+async function made(
+  t: TestNextly,
+  collection: string,
+  data: Record<string, unknown>
+): Promise<string> {
+  return String((await t.nextly.create({ collection, data })).item.id);
+}
+
 /** The kinds of a page's workflow events, oldest first. */
 async function workflowKinds(t: TestNextly, id: string): Promise<string[]> {
   return (await workflowEvents(t, PAGES, id)).map(event => event.kind);
@@ -336,24 +443,7 @@ describe.each(getConfiguredTestDialects())(
       // Published by trusted code, the page is held by the workflow's publish gate: under
       // `gated-copy` it has no approval, and it reads at that workflow's first stage, which does
       // not allow publishing.
-      const published = await t.nextly
-        .update({
-          collection: PAGES,
-          id,
-          data: { status: "published", _overwrite: true },
-        } as never)
-        .then(
-          () => "published",
-          (error: unknown) => error
-        );
-      expect(published).toMatchObject({
-        statusCode: 400,
-        publicData: {
-          errors: [
-            expect.objectContaining({ path: "shared", code: "NOT_APPROVED" }),
-          ],
-        },
-      });
+      expect(await publishing(t, id)).toMatchObject(NOT_APPROVED);
       const stored = (await t.nextly.findByID({
         collection: PAGES,
         id,
@@ -561,6 +651,127 @@ describe.each(getConfiguredTestDialects())(
       expect(
         (await workflowEvents(t, BOOKS, book)).map(event => event.kind)
       ).toContain("workflow-detached");
+    });
+
+    it("picks up a workflow attached while it was in the trash, held at that workflow's first stage", async () => {
+      const t = await boot(dialect);
+      // Pages went through no workflow when this one was deleted, so it kept no review state.
+      deploy();
+      const id = await page(t);
+      await trash(t, id);
+      deploy(registered(gated));
+
+      expect(await restore(t, id)).toBe(true);
+
+      // No state: it reads as `gated`'s first stage, and the gate holds its publish.
+      expect(await stateOf(t, partOf(PAGES, id, null))).toBeNull();
+      expect(await publishing(t, id)).toMatchObject(NOT_APPROVED);
+      expect(await workflowKinds(t, id)).not.toContain("workflow-detached");
+    });
+
+    it("is left as kept while a Builder registry cannot be read, as a start leaves it", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      const t = await boot(dialect);
+      await builderCollection(AUTHORS, [{ name: "name", type: "text" }]);
+      // Authors go through `gated`, as a start that read the Builder's registry registers them.
+      deploy(registered(gated, [PAGES, AUTHORS]));
+      const author = await made(t, AUTHORS, { name: "Ada" });
+      await seedState(t, partOf(AUTHORS, author, null), "approved", {
+        definitionHash: workflowDefinitionHash(gated),
+        approval: APPROVAL,
+      });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      // A start that could not read that registry attaches no workflow to authors.
+      deployUnreadBuilder(registered(gated));
+
+      expect(await t.nextly.trash.restore({ id: author })).toMatchObject({
+        item: { restored: true },
+      });
+
+      // Not taken for a workflow taken away: the state, its approval and history stay as kept,
+      // for the next start that reads the registry to follow.
+      expect(await stateOf(t, partOf(AUTHORS, author, null))).toMatchObject({
+        stage: "approved",
+        workflow: "gated",
+        approval: expect.objectContaining({ digest: "seeded" }),
+      });
+      expect(
+        (await workflowEvents(t, AUTHORS, author)).map(event => event.kind)
+      ).not.toContain("workflow-detached");
+    });
+
+    it("leaves nothing of what it followed where the restore is refused after it, and follows once when it goes through", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      const t = await boot(dialect, [linkAddresses]);
+      const addresses = joinAddresses();
+      await builderCollection(AUTHORS, [{ name: "name", type: "text" }]);
+      await builderCollection(LINKS, [
+        { name: "title", type: "text" },
+        { name: "handle", type: "text" },
+        {
+          name: "author",
+          type: "relationship",
+          options: {
+            target: AUTHORS,
+            relationType: "manyToOne",
+            onDelete: "cascade",
+          },
+        },
+      ]);
+      deploy(registered(gated, [PAGES, AUTHORS]));
+      const author = await made(t, AUTHORS, { name: "Ada" });
+      const link = await made(t, LINKS, {
+        title: "First",
+        handle: "x",
+        author,
+      });
+      await seedState(t, partOf(AUTHORS, author, null), "approved", {
+        definitionHash: workflowDefinitionHash(gated),
+        approval: APPROVAL,
+      });
+      await t.nextly.delete({ collection: AUTHORS, id: author });
+      // The link's claim let go by hand, as the delete lets it go, so the restore is judged alone.
+      await t.adapter.transaction(tx =>
+        addresses.runner.record(
+          [{ holder: { collection: LINKS, id: link }, holds: [] }],
+          tx,
+          newSaveKey()
+        )
+      );
+      // Meanwhile another link takes /go/x, and authors' workflow is taken away.
+      const second = await made(t, LINKS, { title: "Second", handle: "x" });
+      deploy(registered(gated));
+
+      const refused = await t.nextly.trash.restore({ id: author }).then(
+        () => "restored",
+        (error: unknown) => (NextlyError.is(error) ? error.code : error)
+      );
+
+      // Refused by the address, after the follow ran on the same transaction: rolled back whole,
+      // so no removal of its state is recorded and the record still keeps it.
+      expect(refused).toBe("DUPLICATE");
+      expect(
+        (await workflowEvents(t, AUTHORS, author)).map(event => event.kind)
+      ).not.toContain("workflow-detached");
+      expect(
+        (await t.nextly.trash.list({})).items.map(item => item.itemId)
+      ).toEqual([author]);
+
+      // Once the address is free the restore goes through, and its state is removed once.
+      await t.nextly.update({
+        collection: LINKS,
+        id: second,
+        data: { handle: "y", _overwrite: true },
+      } as never);
+      expect(await t.nextly.trash.restore({ id: author })).toMatchObject({
+        item: { restored: true },
+      });
+      expect(await stateOf(t, partOf(AUTHORS, author, null))).toBeNull();
+      expect(
+        (await workflowEvents(t, AUTHORS, author)).filter(
+          event => event.kind === "workflow-detached"
+        )
+      ).toHaveLength(1);
     });
   }
 );
