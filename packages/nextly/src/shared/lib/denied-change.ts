@@ -856,6 +856,10 @@ function provenancePairing(
   const idless = [...permitted.keys()].filter(
     index => rowId(permitted[index]) === undefined
   );
+  // Only where every row without an id is the caller's: a stored row put back without one (an
+  // own-id row with a blank id, or one saved before rows had ids) would take a caller's place.
+  const restoredIdless = restored.filter(row => rowId(row) === undefined);
+  if (restoredIdless.length !== idless.length) return byId;
   const idlessAt = new Map<number, number>();
   let next = 0;
   restored.forEach((row, index) => {
