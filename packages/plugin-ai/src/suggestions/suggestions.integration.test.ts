@@ -2238,29 +2238,50 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
-        "ends only its own claim: an accept whose claim lapsed and was taken again neither completes nor reopens the newer one",
+        "ends only its own claim: an accept whose claim lapsed and was taken again saves nothing, and leaves the suggestion to decide once, on every dialect",
         async () => {
           const db = site.suggestions().db;
           const table = db.table(suggestionsTable);
           /**
-           * Where the second claim stands once the first accept has ended.
-           * On PostgreSQL and MySQL it was made on a connection of its own,
-           * committed, and the first accept leaves it. On SQLite, one
-           * connection, it was made inside the first accept's transaction,
-           * which undid it with the save, and the first accept put its own
-           * claim back: open again, and no one's.
+           * The end every dialect shares once the first accept has ended:
+           * nothing of it saved, the suggestion not accepted and not the
+           * first person's, and still to decide, so one accept saves it,
+           * once. The second claim itself ends as any write another request
+           * makes while an accept's transaction is open does: PostgreSQL and
+           * MySQL make it on a connection of its own, where it commits and
+           * stands; SQLite's one connection takes it into the open
+           * transaction, which undoes it with the save, and the first
+           * accept puts the suggestion back open. A claim left standing
+           * lapses as any other, so neither end loses the suggestion.
            */
-          const expectTakenOrUndone = (
-            row: { state: string; reviewerId: string | null } | undefined
+          const expectStillToDecide = async (
+            entryId: string,
+            suggestionId: string,
+            held: string
           ) => {
-            if (dialect === "sqlite") {
-              expect(row).toMatchObject({ state: "waiting", reviewerId: null });
-            } else {
-              expect(row).toMatchObject({
-                state: "accepting",
-                reviewerId: "second-person",
-              });
-            }
+            expect((await read("notes", entryId))["alt"]).toBe(held);
+            const row = (await rowsOf(entryId))[0];
+            expect(row?.state).not.toBe("accepted");
+            expect(row?.reviewerId).not.toBe(site.ids.editor);
+            // Whatever claim is left on it lapses; then one accept saves it,
+            // in one save.
+            await db
+              .update(suggestionsTable, {
+                reviewedAt: new Date(
+                  Date.now() - ACCEPT_CLAIM_LEASE_MS - 60_000
+                ),
+              })
+              .where(eq(table.id, suggestionId));
+            const updatesBefore = noteUpdates.count;
+            const settled = await route(
+              "POST",
+              `suggestions/${suggestionId}/accept`,
+              { cookie: site.cookies.editor }
+            );
+            expect(settled.status, JSON.stringify(settled.json)).toBe(200);
+            expect((await read("notes", entryId))["alt"]).toBe(ANSWER);
+            expect((await rowsOf(entryId))[0]?.state).toBe("accepted");
+            expect(noteUpdates.count - updatesBefore).toBe(1);
           };
           /** Mid-save: the accept's claim lapses, and a second person claims it. */
           const takenDuringSave = (id: string, then?: () => never) => {
@@ -2282,8 +2303,8 @@ function describeSuggestions(dialect: TestDialect): void {
             return taken;
           };
           try {
-            // The first accept's save finishes late: it doesn't complete the
-            // second person's claim.
+            // The first accept's save finishes late: it doesn't complete
+            // what the second person claimed.
             const doneId = await entry("notes", "late done");
             await run("alt-suggestion", "notes", doneId, {
               user: site.ids.editor ?? "",
@@ -2295,12 +2316,10 @@ function describeSuggestions(dialect: TestDialect): void {
             });
             expect(first.claim).not.toBeNull();
             expect(late.status, JSON.stringify(late.json)).toBe(409);
-            // Its save went with it: the field holds what it held.
-            expect((await read("notes", doneId))["alt"]).toBe("late done");
-            expectTakenOrUndone((await rowsOf(doneId))[0]);
+            await expectStillToDecide(doneId, done, "late done");
 
-            // The first accept's save fails late: it doesn't reopen the
-            // second person's claim.
+            // The first accept's save fails late: nothing of it stands
+            // either.
             const failId = await entry("notes", "late fail");
             await run("alt-suggestion", "notes", failId, {
               user: site.ids.editor ?? "",
@@ -2314,8 +2333,7 @@ function describeSuggestions(dialect: TestDialect): void {
             });
             expect(second.claim).not.toBeNull();
             expect(failed.status).not.toBe(200);
-            expect((await read("notes", failId))["alt"]).toBe("late fail");
-            expectTakenOrUndone((await rowsOf(failId))[0]);
+            await expectStillToDecide(failId, fail, "late fail");
           } finally {
             noteSaving.during = undefined;
           }

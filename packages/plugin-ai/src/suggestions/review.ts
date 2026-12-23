@@ -523,6 +523,13 @@ export async function acceptSuggestion(
       // Accepted only while this accept's claim still holds it: one whose
       // lease lapsed during the save, and that was reopened or claimed
       // again, is someone else's to decide now, and the save goes with it.
+      // Another request's write to the suggestion while this transaction is
+      // open lands where its database puts it: on PostgreSQL and MySQL on a
+      // connection of its own, where it commits and stands; on SQLite, one
+      // connection, inside this transaction, which undoes it with the save,
+      // and the claim is then put back, open. Neither saves twice, and
+      // either way the suggestion is still to decide: a claim left standing
+      // lapses as any other does.
       if (!(await completeClaim(tx, id, claim))) throw lost;
       await recordAccepted(tx, row, decider.userId, saved);
       return saved;
