@@ -5,10 +5,12 @@
  * The tables are made the way that database has them: today's table for each Single, built by the
  * push's own builder and created by its DDL emitter, then the one column renamed to the name the
  * earlier release gave it (or a second column added beside it, the state a re-synced table is in),
- * with the shared rename and add-column renderers. Decoys stand beside the two real findings: a
- * field whose name starts in lower case, a translated field whose column is on the translations
- * table, and a Single with no capital-first field, each next to a column with a leading
- * underscore, so a check that matched on the column name alone would name them too.
+ * with the shared rename and add-column renderers. A translated field's column is on its
+ * translations table, made by the production companion builder, and where the earlier release's
+ * underscored column is left on the main table beside it, that is the third finding. Decoys stand
+ * beside the three: a field whose name starts in lower case and a Single with no capital-first
+ * field, each next to a column with a leading underscore, and a translated field with no leftover
+ * column, so a check that matched on the column name, or on translation, alone would name them too.
  *
  * Reached the way a start reaches it, through `ensureFirstRunSetup`'s already-initialized branch,
  * in both the production start's check and the development start's, since each reads the live
@@ -25,6 +27,11 @@ import {
   withFreshDatabase,
 } from "../../__tests__/helpers/fresh-database";
 import { perLanguageStorageSuite } from "../../__tests__/storage-layout";
+import {
+  companionTableOf,
+  deriveCompanionSpec,
+} from "../../domains/i18n/migration/derive-companion-spec";
+import { buildCompanionCreateOnlySql } from "../../domains/i18n/migration/generate-up";
 import { storesPerLanguage } from "../../domains/i18n/per-language-storage";
 import {
   countNulls,
@@ -39,8 +46,8 @@ import { resolveSingleTableName } from "../../domains/singles/services/resolve-s
 import { ensureFirstRunSetup } from "../first-run";
 import type { DeclaredSingle } from "../underscored-single-columns";
 
-// Written for per-language storage as every installation runs it (`storage-layout`): the
-// translated decoy's column is on the translations table, as it is on every site.
+// Written for per-language storage as every installation runs it (`storage-layout`): a translated
+// field's column is on the translations table, as it is on every site.
 perLanguageStorageSuite();
 
 afterEach(() => {
@@ -48,7 +55,7 @@ afterEach(() => {
 });
 
 // `SiteTitle` is the column to rename; `tagline` and `HeroText` are decoys (lower case first, and
-// translated, so `hero_text` lives on the translations table and never on this one).
+// translated with no leftover column on this table).
 const SITE_SETTINGS: DeclaredSingle = {
   slug: "site-settings",
   fields: [
@@ -67,12 +74,26 @@ const HOME: DeclaredSingle = {
   slug: "home",
   fields: [{ name: "headline", type: "text", localized: false }],
 };
-const SINGLES = [SITE_SETTINGS, BRAND, HOME];
+// `Intro` is translated, so it is read from the translations table, while the main table keeps
+// the earlier release's `_intro`: stranded.
+const ABOUT: DeclaredSingle = {
+  slug: "about",
+  fields: [{ name: "Intro", type: "text" }],
+};
+const SINGLES = [SITE_SETTINGS, BRAND, HOME, ABOUT];
 
 const SITE_TABLE = resolveSingleTableName(SITE_SETTINGS);
 const BRAND_TABLE = resolveSingleTableName(BRAND);
 const HOME_TABLE = resolveSingleTableName(HOME);
-const TABLES = [SITE_TABLE, BRAND_TABLE, HOME_TABLE];
+const ABOUT_TABLE = resolveSingleTableName(ABOUT);
+const TABLES = [
+  SITE_TABLE,
+  BRAND_TABLE,
+  HOME_TABLE,
+  ABOUT_TABLE,
+  companionTableOf(SITE_TABLE),
+  companionTableOf(ABOUT_TABLE),
+];
 
 /** Today's table for `single`, as the push builds and creates it. */
 async function createSingleTable(
@@ -152,21 +173,55 @@ async function addColumnLike(
   }
 }
 
+/**
+ * `single`'s translations table, as the localisation steps create it, where it has a translated
+ * field: the spec `deriveCompanionSpec` gives and the companion builder's CREATE TABLE.
+ */
+async function createTranslationsTable(
+  fresh: FreshDatabase,
+  single: DeclaredSingle
+): Promise<void> {
+  const spec = deriveCompanionSpec({
+    slug: single.slug,
+    dbName: resolveSingleTableName(single),
+    fields: (single.fields ?? []) as unknown as Parameters<
+      typeof deriveCompanionSpec
+    >[0]["fields"],
+    dialect: fresh.dialect,
+    defaultLocale: "en",
+    collectionLocalized: true,
+    builtBy: "codeFirst",
+  });
+  if (spec !== null) await fresh.exec(buildCompanionCreateOnlySql(spec));
+}
+
+/** Today's tables for every Single, each with its translations table where it has one. */
+async function createTodaysTables(
+  fresh: FreshDatabase,
+  single: DeclaredSingle
+): Promise<TableSpec> {
+  const spec = await createSingleTable(fresh, single);
+  await createTranslationsTable(fresh, single);
+  return spec;
+}
+
 /** The tables as a database set up by the earlier release has them, holding one row of values. */
 async function createEarlierReleaseTables(fresh: FreshDatabase): Promise<void> {
-  const site = await createSingleTable(fresh, SITE_SETTINGS);
+  const site = await createTodaysTables(fresh, SITE_SETTINGS);
   await renameColumn(fresh, site, "site_title", "_site_title");
   await addColumnLike(fresh, site, "tagline", "_tagline");
-  await addColumnLike(fresh, site, "title", "_hero_text");
   await fresh.exec(
     `INSERT INTO ${SITE_TABLE} (id, title, slug, _site_title) VALUES ('00000000-0000-4000-8000-000000000001', 'Site settings', 'site-settings', 'Old title')`
   );
 
-  const brand = await createSingleTable(fresh, BRAND);
+  const brand = await createTodaysTables(fresh, BRAND);
   await addColumnLike(fresh, brand, "brand_name", "_brand_name");
 
-  const home = await createSingleTable(fresh, HOME);
+  const home = await createTodaysTables(fresh, HOME);
   await addColumnLike(fresh, home, "headline", "_headline");
+
+  const about = await createTodaysTables(fresh, ABOUT);
+  await addColumnLike(fresh, about, "title", "_intro");
 }
 
 /** What a change to the database would move: the tables' shape and the row's stored value. */
@@ -261,6 +316,7 @@ describe.each(availableDialects())(
           expect(namedColumns(warning)).toEqual([
             `${SITE_TABLE}._site_title  (field "SiteTitle"; read as site_title)`,
             `${BRAND_TABLE}.brand_name and ${BRAND_TABLE}._brand_name both exist  (field "BrandName"; read as brand_name)`,
+            `${ABOUT_TABLE}._intro  (field "Intro"; read from ${companionTableOf(ABOUT_TABLE)}.intro)`,
           ]);
           expect(await databaseState(db)).toEqual(before);
           expect(before.rows).toBe(1);
@@ -272,7 +328,7 @@ describe.each(availableDialects())(
 
     it("stays quiet on tables today's release made", async () => {
       await fresh(async db => {
-        for (const single of SINGLES) await createSingleTable(db, single);
+        for (const single of SINGLES) await createTodaysTables(db, single);
 
         const logger = await boot(db);
 

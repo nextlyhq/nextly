@@ -2889,6 +2889,56 @@ describe("reloadNextlyConfig", () => {
     expect(deps.promptDispatcher).toBe(fakeDispatcher);
   });
 
+  it("hands the push a drop judgement that names a Single column an earlier release made under the wrong name", async () => {
+    // The dispatcher a reload builds when the caller gives none, from the reloaded Singles. A
+    // translated Single, laid out as every installation lays its Singles out: `HeroText` is read
+    // from the translations table, and the main table's `_hero_text` is one the push plans to drop.
+    // A Single without a slug rides along, as a config mid-edit can hold one, and names nothing.
+    const { reloadPromptDispatcher } = await import("../reload-config");
+    const dispatcher = reloadPromptDispatcher(
+      {
+        singles: [
+          { fields: [{ name: "Other", type: "text" }] },
+          {
+            slug: "site-settings",
+            localized: true,
+            fields: [{ name: "HeroText", type: "text" }],
+          },
+        ],
+      },
+      "sqlite"
+    );
+
+    // Asked, with nobody to answer, about that drop.
+    const refusal = await dispatcher
+      .dispatch({
+        candidates: [],
+        events: [
+          {
+            id: "destructive_drop:single_site_settings._hero_text",
+            kind: "destructive_drop",
+            tableName: "single_site_settings",
+            columnName: "_hero_text",
+            columnType: "text",
+            tableRowCount: 1,
+            applicableResolutions: ["confirm_drop", "abort"],
+          },
+        ],
+        classification: "interactive",
+        channel: "terminal",
+      })
+      .then(
+        () => null,
+        (e: unknown) => e as Error
+      );
+
+    // Listed without a count, as the event carries none here.
+    expect(refusal?.message).toContain(
+      "column single_site_settings._hero_text: "
+    );
+    expect(refusal?.message).toContain("under the wrong name");
+  });
+
   describe("component support", () => {
     it("includes component table names in the batched introspect call", async () => {
       loadConfigSpy.mockResolvedValue({

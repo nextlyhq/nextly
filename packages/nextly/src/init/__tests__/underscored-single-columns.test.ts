@@ -16,6 +16,7 @@ import {
   findUnderscoredSingleColumns,
   formatUnderscoredSingleColumnsWarning,
   type LiveColumnNames,
+  strandedDropReason,
   underscoredColumnHint,
   type UnderscoredSingleColumn,
 } from "../underscored-single-columns";
@@ -153,7 +154,11 @@ describe("findUnderscoredSingleColumns", () => {
     expect(found).toEqual([VISIT_COUNT_FOUND]);
   });
 
-  it("leaves a translated field alone: its column is on the translations table", async () => {
+  it("finds a translated field's values stranded in an underscored column on the main table", async () => {
+    const read = reader({
+      single_site_settings: ["id", "_hero_text", "_price", "_visit_count"],
+    });
+
     const found = await findUnderscoredSingleColumns(
       [
         siteSettings([
@@ -164,9 +169,48 @@ describe("findUnderscoredSingleColumns", () => {
         ]),
       ],
       "sqlite",
-      reader({
-        single_site_settings: ["id", "_hero_text", "_price", "_visit_count"],
-      })
+      read
+    );
+
+    // Read from the translations table, so stranded rather than one to rename on the main table.
+    expect(found).toEqual([
+      {
+        table: "single_site_settings",
+        field: "HeroText",
+        column: "hero_text",
+        underscored: "_hero_text",
+        kind: "stranded",
+        translationsTable: "single_site_settings_locales",
+      },
+      {
+        table: "single_site_settings",
+        field: "Price",
+        column: "price",
+        underscored: "_price",
+        kind: "stranded",
+        translationsTable: "single_site_settings_locales",
+      },
+      VISIT_COUNT_FOUND,
+    ]);
+    // Only the main table is read: the stranded column is there.
+    expect(read).toHaveBeenCalledWith(["single_site_settings"]);
+  });
+
+  it("reports nothing stranded where the main table holds no underscored column", async () => {
+    const found = await findUnderscoredSingleColumns(
+      [siteSettings([{ name: "HeroText", type: "text" }, VISIT_COUNT])],
+      "sqlite",
+      reader({ single_site_settings: ["id", "_visit_count"] })
+    );
+
+    expect(found).toEqual([VISIT_COUNT_FOUND]);
+  });
+
+  it("leaves a translated field whose name starts in lower case alone", async () => {
+    const found = await findUnderscoredSingleColumns(
+      [siteSettings([{ name: "heroText", type: "text" }, VISIT_COUNT])],
+      "sqlite",
+      reader({ single_site_settings: ["id", "_hero_text", "_visit_count"] })
     );
 
     expect(found).toEqual([VISIT_COUNT_FOUND]);
@@ -232,17 +276,14 @@ describe("findUnderscoredSingleColumns", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it("reads nothing when every capital-first field keeps its column elsewhere", async () => {
-    const read = reader({ single_home: ["id", "_hero_text"] });
+  it("reads nothing when no capital-first field keeps a column on either table", async () => {
+    const read = reader({ single_home: ["id", "_shown"] });
 
     const found = await findUnderscoredSingleColumns(
       [
         {
           slug: "home",
-          fields: [
-            { name: "HeroText", type: "text" },
-            { name: "Shown", type: "number", virtual: true },
-          ],
+          fields: [{ name: "Shown", type: "number", virtual: true }],
         },
       ],
       "sqlite",
@@ -305,6 +346,32 @@ describe("formatUnderscoredSingleColumnsWarning", () => {
     expect(warning).not.toContain("under the migration lock");
   });
 
+  it("names a translated field's column made under the wrong name, and what to check before a drop", () => {
+    const warning = formatUnderscoredSingleColumnsWarning([
+      {
+        table: "single_site_settings",
+        field: "HeroText",
+        column: "hero_text",
+        underscored: "_hero_text",
+        kind: "stranded",
+        translationsTable: "single_site_settings_locales",
+      },
+    ]);
+
+    expect(warning).toContain(
+      '  single_site_settings._hero_text  (field "HeroText"; read from single_site_settings_locales.hero_text)'
+    );
+    expect(warning).toContain("under the wrong name");
+    expect(warning).toContain("never wrote to");
+    expect(warning).toContain("before agreeing to drop");
+    expect(warning).toContain("under the migration lock");
+    // Nextly never wrote to the column, so the warning claims no values in it.
+    expect(warning).not.toContain("only copy");
+    // Nothing here is one to rename or to choose between.
+    expect(warning).not.toContain("both exist");
+    expect(warning).not.toContain('"read as"');
+  });
+
   it("says it changed nothing and names no command to run", () => {
     const warning = formatUnderscoredSingleColumnsWarning([fixable, conflict]);
 
@@ -312,6 +379,50 @@ describe("formatUnderscoredSingleColumnsWarning", () => {
     expect(warning).toContain("single_brand._brand_name");
     expect(warning).toContain("Nothing was changed.");
     expect(warning).not.toMatch(/`nextly [a-z]/);
+  });
+});
+
+describe("strandedDropReason", () => {
+  const reasonOf = strandedDropReason(
+    [
+      siteSettings([
+        { name: "HeroText", type: "text" },
+        { name: "heroBlurb", type: "text" },
+        VISIT_COUNT,
+      ]),
+    ],
+    "sqlite"
+  );
+
+  it("names a dropped column as one an earlier release made under the wrong name for a translated field", () => {
+    const reason = reasonOf("single_site_settings", "_hero_text");
+
+    expect(reason).toContain('"HeroText"');
+    expect(reason).toContain("single_site_settings_locales.hero_text");
+    expect(reason).toContain("under the wrong name");
+    expect(reason).toContain("check it for values");
+  });
+
+  it.each([
+    // The field's column is on the main table: that pair is a rename, not values never moved.
+    [
+      "a main-table field's underscored column",
+      "single_site_settings",
+      "_visit_count",
+    ],
+    ["the translated field's own name", "single_site_settings", "hero_text"],
+    [
+      "a lower-case-first field's underscored name",
+      "single_site_settings",
+      "_hero_blurb",
+    ],
+    [
+      "the same name on a table no declared Single has",
+      "single_builder_page",
+      "_hero_text",
+    ],
+  ])("says nothing of %s", (_what, table, column) => {
+    expect(reasonOf(table, column)).toBe(undefined);
   });
 });
 

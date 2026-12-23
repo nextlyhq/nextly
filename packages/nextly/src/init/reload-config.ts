@@ -212,7 +212,10 @@ import { planFieldGroupReload } from "./field-group-reload-plan";
 import { clearLiveSnapshots, setLiveSnapshot } from "./schema-snapshot-cache";
 import { bootSeedingFollows } from "./seed-permissions";
 import { rewrittenSlugs, unwrittenSlugs } from "./sync-outcome";
-import { underscoredColumnHint } from "./underscored-single-columns";
+import {
+  strandedDropReason,
+  underscoredColumnHint,
+} from "./underscored-single-columns";
 
 // Service-resolver shape. Defaulted to the real getService at runtime;
 // tests inject a lighter-weight resolver to avoid pulling DI internals.
@@ -1914,7 +1917,10 @@ function advancedEntities<Entity extends { slug?: string }>(
  * the rest of the apply. Most reloads ask nothing, and the prompt brings the
  * CLI's prompt and error reporting with it.
  */
-function terminalPromptDispatcher(): PromptDispatcher {
+function terminalPromptDispatcher(
+  /** What a drop's listing says of a column (`strandedDropReason`): the reload's own Singles'. */
+  dropReason?: (table: string, column: string) => string | undefined
+): PromptDispatcher {
   let loaded: Promise<PromptDispatcher> | undefined;
   return {
     async dispatch(args) {
@@ -1926,11 +1932,43 @@ function terminalPromptDispatcher(): PromptDispatcher {
         ({ ClackTerminalPromptDispatcher }) =>
           new ClackTerminalPromptDispatcher(undefined, {
             asksAboutTypeChanges: false,
+            dropReason,
           })
       );
       return (await loaded).dispatch(args);
     },
   };
+}
+
+/**
+ * The dispatcher a reload hands its push when the caller gives none: the terminal's, told of the
+ * reloaded configuration's Singles, so a drop of one's column an earlier release made under the
+ * wrong name is named as such wherever the push asks or refuses for its consent
+ * (`strandedDropReason`). A Single without a slug names no table, so it is left out; a reload
+ * with no configuration in hand tells it of none.
+ */
+export function reloadPromptDispatcher(
+  config:
+    | {
+        singles?: readonly {
+          slug?: string;
+          dbName?: string;
+          fields?: unknown[];
+          status?: boolean;
+          localized?: boolean;
+        }[];
+      }
+    | undefined,
+  dialect: SupportedDialect
+): PromptDispatcher {
+  return terminalPromptDispatcher(
+    strandedDropReason(
+      (config?.singles ?? []).flatMap(single =>
+        single.slug === undefined ? [] : [{ ...single, slug: single.slug }]
+      ),
+      dialect
+    )
+  );
 }
 
 /** What a reload is asked with. */
@@ -3627,7 +3665,9 @@ async function applyReloadHolding(
   // pipeline/index.ts) so we can thread MySQL databaseName + the
   // resolved adapter into the F3 PushSchemaPipeline at this site.
   // F8 will collapse both seams into the unified pipeline.
-  const promptDispatcher = opts?.dispatcher ?? terminalPromptDispatcher();
+  // The terminal's, told of this reload's Singles, unless the caller gives one.
+  const promptDispatcher =
+    opts?.dispatcher ?? reloadPromptDispatcher(newConfig, dialect);
   const apply = createApplyDesiredSchema({
     applyPipeline: (desiredArg, sourceArg, channelArg) => {
       const pipeline = new PushSchemaPipeline({

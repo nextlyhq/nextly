@@ -404,6 +404,36 @@ describe("ClackTerminalPromptDispatcher - non-TTY", () => {
     expect(mockConfirm).not.toHaveBeenCalled();
   });
 
+  it("refuses a drop with what the caller knows of the column", async () => {
+    // The development start tells it a Single's column an earlier release made under the wrong name.
+    const dispatcher = new ClackTerminalPromptDispatcher(() => {}, {
+      dropReason: (table, column) =>
+        table === "dc_posts" && column === "excerpt"
+          ? "made under the wrong name"
+          : undefined,
+    });
+
+    const error = await dispatcher
+      .dispatch({
+        candidates: [],
+        events: [dropEvent("excerpt"), dropEvent("byline")],
+        classification: "interactive",
+        channel: "terminal",
+      })
+      .then(
+        () => null,
+        (e: unknown) => e as Error
+      );
+
+    expect(error?.message).toContain(
+      "column dc_posts.excerpt (3 non-empty values): made under the wrong name"
+    );
+    // A drop it says nothing of is listed as before.
+    expect(error?.message).toMatch(
+      /column dc_posts\.byline \(3 non-empty values\)(?!:)/
+    );
+  });
+
   it("refuses every drop when the consent names only one, naming the other", async () => {
     await withEnv({ NEXTLY_ACCEPT_DATA_LOSS: "dc_posts.excerpt" }, async () => {
       const { dispatcher } = listingDispatcher();
@@ -707,6 +737,27 @@ describe("ClackTerminalPromptDispatcher - destructive_drop events", () => {
     // Listed above the question, with what the column holds.
     expect(printed).toContain(
       "  - column dc_posts.excerpt (3 non-empty values)"
+    );
+  });
+
+  it("lists a drop with what the caller knows of the column, before asking", async () => {
+    mockConfirm.mockResolvedValue(false);
+    const printed: string[] = [];
+    const dispatcher = new ClackTerminalPromptDispatcher(
+      line => printed.push(line),
+      { dropReason: () => "made under the wrong name" }
+    );
+
+    const result = await dispatcher.dispatch({
+      candidates: [],
+      events: [dropEvent("excerpt")],
+      classification: "interactive",
+      channel: "terminal",
+    });
+
+    expect(result.proceed).toBe(false);
+    expect(printed).toContain(
+      "  - column dc_posts.excerpt (3 non-empty values): made under the wrong name"
     );
   });
 

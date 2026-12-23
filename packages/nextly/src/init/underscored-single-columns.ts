@@ -9,21 +9,33 @@
  * naming a column the table does not have, and nothing says why. Where the development server
  * later re-synced the table, it added `site_title` beside the old column, and both now stand.
  *
+ * A translated field is read from its translations table today, so its underscored column on the
+ * main table is a leftover nothing reads (`stranded`). Nextly never wrote to it, so it normally
+ * holds nothing, but the localisation upgrade matched only `site_title` and never looked at it,
+ * and the development push plans to drop it as an undeclared column.
+ *
  * So the operator is told at startup which columns, on which tables, and the name each is read
  * as. Reporting only; nothing here changes the database. It runs in the same bounded pass on the
  * initialized-boot path as the retired access rules' warning (`retired-access-rules`), and reads
- * only the catalog of the declared Singles' own tables, in one read, or nothing at all when no
+ * only the catalog of the declared Singles' main tables, in one read, or nothing at all when no
  * declared Single has a column to compare.
  *
  * The same pair is named where `nextly migrate` refuses with drift and where the development
- * start asks to confirm a rename: {@link underscoredColumnHint} is the one line both print.
+ * start asks to confirm a rename: {@link underscoredColumnHint} is the one line both print. A
+ * stranded column is named wherever its drop is put to the data-loss consent, the development
+ * push's and `nextly migrate`'s: {@link strandedDropReason} is the one reason both give.
  *
  * @module init/underscored-single-columns
  */
 
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
+import { companionTableOf } from "../domains/i18n/migration/derive-companion-spec";
 import { storesPerLanguage } from "../domains/i18n/per-language-storage";
+import {
+  type LaidOutEntity,
+  translatableColumns,
+} from "../domains/i18n/per-language-storage-layout";
 import { toSnakeCase } from "../domains/schema/field-rules";
 import { buildDesiredTableFromFields } from "../domains/schema/pipeline/diff/build-from-fields";
 import { resolveSingleTableName } from "../domains/singles/services/resolve-single-table-name";
@@ -42,8 +54,8 @@ export type DeclaredSingle = Pick<
 export type LiveColumnNames = ReadonlyMap<string, ReadonlySet<string>>;
 
 /** A column found under the name an earlier release gave it. */
-export interface UnderscoredSingleColumn {
-  /** The Single's main table. */
+export type UnderscoredSingleColumn = {
+  /** The Single's main table, where the underscored column stands. */
   table: string;
   /** The field, as declared. */
   field: string;
@@ -51,12 +63,25 @@ export interface UnderscoredSingleColumn {
   column: string;
   /** The name the earlier release gave it: `column` with a leading underscore. */
   underscored: string;
-  /**
-   * `fixable`: only the underscored name stands, so renaming it is the whole repair.
-   * `conflict`: both names stand, and which one holds the values is the operator's to judge.
-   */
-  kind: "fixable" | "conflict";
-}
+} & (
+  | {
+      /**
+       * `fixable`: the field's column is on the main table and only the underscored name stands,
+       * so renaming it is the whole repair. `conflict`: both names stand there, and which one
+       * holds the values is the operator's to judge.
+       */
+      kind: "fixable" | "conflict";
+    }
+  | {
+      /**
+       * `stranded`: the field is translatable, so it is read from `translationsTable`, and the
+       * values the earlier release kept in the underscored column on the main table were never
+       * moved there. The field reads empty, and that column holds the only copy of its values.
+       */
+      kind: "stranded";
+      translationsTable: string;
+    }
+);
 
 /** A pair of columns on one table: the one the code reads, and the one standing in its place. */
 export interface ColumnPair {
@@ -73,12 +98,14 @@ const CAPITAL_FIRST = /^[A-Z]/;
 /** The prefix every Single's table name carries (`resolveSingleTableName` enforces it). */
 const SINGLE_TABLE_PREFIX = "single_";
 
-/** A capital-first field whose column today's builder puts on its Single's main table. */
-interface ComparedColumn {
-  table: string;
-  field: string;
-  column: string;
-}
+/**
+ * A capital-first field compared, by where its column belongs today: on the Single's main table,
+ * or, for a translated field, on its translations table.
+ */
+type ComparedColumn = { table: string; field: string; column: string } & (
+  | { on: "main" }
+  | { on: "translations"; translationsTable: string }
+);
 
 /** `column` as the earlier release named it. */
 function underscoredNameOf(column: string): string {
@@ -96,17 +123,17 @@ function isNamedField(field: unknown): field is { name: string } {
 }
 
 /**
- * The columns today's builder puts on a Single's main table, lower case: the push's own builder,
- * given the Single as the push gives it, so the columns compared are the ones a read addresses.
- * A translated field (its column is on the translations table), a field that keeps no column on
- * the row and the system columns are then sorted by the rules that lay the table out, not by
- * rules of their own here.
+ * Where a Single's columns belong today, lower case: those the push's own builder puts on its main
+ * table, given the Single as the push gives it, and those its translations table holds, from the
+ * one answer to which columns are translatable (`translatableColumns`, which the localisation
+ * upgrade's `valuesKeptOnMain` reads too). A field that keeps no column on either table and the
+ * system columns are then sorted by the rules that lay the tables out, not by rules of their own.
  */
-function mainTableColumns(
+function columnPlaces(
   table: string,
   single: DeclaredSingle,
   dialect: SupportedDialect
-): Set<string> {
+): { main: Set<string>; translatable: Set<string> } {
   try {
     const spec = buildDesiredTableFromFields(
       table,
@@ -120,18 +147,31 @@ function mainTableColumns(
         localized: storesPerLanguage(single),
       }
     );
-    return new Set(spec.columns.map(column => column.name.toLowerCase()));
+    const entity: LaidOutEntity = {
+      kind: "single",
+      slug: single.slug,
+      tableName: table,
+      fields: (single.fields ?? []) as LaidOutEntity["fields"],
+      localized: single.localized,
+      status: single.status === true,
+    };
+    return {
+      main: new Set(spec.columns.map(column => column.name.toLowerCase())),
+      translatable: new Set(
+        translatableColumns(entity, dialect).map(column => column.toLowerCase())
+      ),
+    };
   } catch {
-    // A Single whose table cannot be built is refused, naming why, by the push and the migration
-    // that would build it. There is no table here to compare it with; the others still are.
-    return new Set();
+    // A Single whose tables cannot be built is refused, naming why, by the push and the migration
+    // that would build them. There is no table here to compare it with; the others still are.
+    return { main: new Set(), translatable: new Set() };
   }
 }
 
 /**
- * The columns to compare: on each declared Single's main table, each top-level field whose name
- * starts with a capital and whose column today's builder puts there. The builder is asked only
- * for a Single with such a field.
+ * The columns to compare: on each declared Single, each top-level field whose name starts with a
+ * capital and whose column belongs on the main table today, or, failing that, on its translations
+ * table. The builders are asked only for a Single with such a field.
  */
 function comparedColumns(
   singles: readonly DeclaredSingle[],
@@ -146,24 +186,37 @@ function comparedColumns(
       slug: single.slug,
       dbName: single.dbName,
     });
-    const onMain = mainTableColumns(table, single, dialect);
+    const places = columnPlaces(table, single, dialect);
     return capitals.flatMap(({ name }): ComparedColumn[] => {
       const column = toSnakeCase(name);
       // An underscored name today's table declares itself, such as the system column
       // `_revision` beside a field `Revision`, stands there by design.
-      return onMain.has(column) && !onMain.has(underscoredNameOf(column))
-        ? [{ table, field: name, column }]
+      if (places.main.has(underscoredNameOf(column))) return [];
+      if (places.main.has(column)) {
+        return [{ table, field: name, column, on: "main" }];
+      }
+      return places.translatable.has(column)
+        ? [
+            {
+              table,
+              field: name,
+              column,
+              on: "translations",
+              translationsTable: companionTableOf(table),
+            },
+          ]
         : [];
     });
   });
 }
 
 /**
- * Which declared Singles' columns stand under the name an earlier release gave them: `_c` where
- * the field is read as `c`, alone (fixable) or beside `c` (a conflict).
+ * Which declared Singles' columns stand under the name an earlier release gave them: `_c` on the
+ * main table where the field is read as `c` there, alone (fixable) or beside `c` (a conflict), or
+ * where it is read from the translations table (stranded).
  *
- * `readLiveColumns` is asked once, for every compared table at the same time, and not at all when
- * nothing is compared: a site with no capital-first field on a Single's main table pays nothing
+ * `readLiveColumns` is asked once, for every compared main table at the same time, and not at all
+ * when nothing is compared: a site with no capital-first field that keeps a column pays nothing
  * for this at start. Only the declared Singles are compared. A Single made in the Schema Builder
  * is not in the configuration, and its names never had a capital.
  */
@@ -183,13 +236,26 @@ export async function findUnderscoredSingleColumns(
     const columns = live.get(entry.table.toLowerCase());
     const underscored = underscoredNameOf(entry.column);
     if (columns === undefined || !columns.has(underscored)) return [];
-    return [
-      {
-        ...entry,
-        underscored,
-        kind: columns.has(entry.column) ? "conflict" : "fixable",
-      },
-    ];
+    const found = {
+      table: entry.table,
+      field: entry.field,
+      column: entry.column,
+      underscored,
+    };
+    return entry.on === "translations"
+      ? [
+          {
+            ...found,
+            kind: "stranded",
+            translationsTable: entry.translationsTable,
+          },
+        ]
+      : [
+          {
+            ...found,
+            kind: columns.has(entry.column) ? "conflict" : "fixable",
+          },
+        ];
   });
 }
 
@@ -233,8 +299,66 @@ export function formatUnderscoredSingleColumnsWarning(
       "  both exist."
     );
   }
+  // A translated field's leftover: named with where the field is read from, and what to check
+  // before its drop is agreed to. Nextly never wrote to the column, so nothing here claims values.
+  const stranded = found.filter(
+    (entry): entry is Extract<UnderscoredSingleColumn, { kind: "stranded" }> =>
+      entry.kind === "stranded"
+  );
+  if (stranded.length > 0) {
+    lines.push(
+      "",
+      ...stranded.map(
+        entry =>
+          `  ${entry.table}.${entry.underscored}  (field "${entry.field}"; read from ${entry.translationsTable}.${entry.column})`
+      ),
+      "",
+      "  These fields are translated, so each is read from its translations table instead.",
+      "  Each column shown was created on the main table by an earlier release, under the wrong name.",
+      "  Nextly never wrote to it, so it normally holds nothing: check it for values written by",
+      "  other means before agreeing to drop it. A future release moves any value it holds and",
+      "  removes it, under the migration lock."
+    );
+  }
   lines.push("", "  Nothing was changed.");
   return lines.join("\n");
+}
+
+/**
+ * What a data-loss judgement prints beside a planned drop of a stranded column (a declared
+ * Single's translated field, read from its translations table, whose underscored column an
+ * earlier release made on the main table), or undefined for any other column. The development
+ * push's prompt and refusal and `nextly migrate`'s ask it of each column a change drops, so both
+ * give the same reason; it is derived from the start check's own comparison, and needs no read:
+ * a drop being planned is what shows the column stands. Built on its first question, so a run
+ * that drops nothing builds no table. `singles` absent, as a configuration declaring none gives
+ * it, is no Single: every column gets no reason.
+ */
+export function strandedDropReason(
+  singles: readonly DeclaredSingle[] | undefined,
+  dialect: SupportedDialect
+): (table: string, column: string) => string | undefined {
+  let byColumn:
+    | Map<string, ComparedColumn & { on: "translations" }>
+    | undefined;
+  return (table, column) => {
+    byColumn ??= new Map(
+      comparedColumns(singles ?? [], dialect).flatMap(entry =>
+        entry.on === "translations"
+          ? [
+              [
+                `${entry.table}.${underscoredNameOf(entry.column)}`.toLowerCase(),
+                entry,
+              ] as const,
+            ]
+          : []
+      )
+    );
+    const entry = byColumn.get(`${table}.${column}`.toLowerCase());
+    return entry === undefined
+      ? undefined
+      : `an earlier release created it under the wrong name for the field "${entry.field}", which is read from ${entry.translationsTable}.${entry.column}. Nextly never wrote to it, so it normally holds nothing, but check it for values written by other means first`;
+  };
 }
 
 /**

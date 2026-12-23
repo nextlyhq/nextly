@@ -74,6 +74,26 @@ function refusedRename({
 }
 
 /**
+ * A column drop as the data-loss judgement lists it: the column and its non-empty values, and
+ * what the caller knows of it (`dropReason`) as its reason, where it says anything.
+ */
+function dropDeletion(
+  drop: DestructiveDropEvent,
+  dropReason:
+    | ((table: string, column: string) => string | undefined)
+    | undefined
+): Deletion {
+  const reason = dropReason?.(drop.tableName, drop.columnName);
+  return {
+    kind: "column",
+    table: drop.tableName,
+    column: drop.columnName,
+    count: nonEmptyValuesOf(drop),
+    ...(reason === undefined ? {} : { reason }),
+  };
+}
+
+/**
  * The drops the rename candidates leave in the plan: each candidate's source
  * column that no confirmed rename consumed, once. `answered` are those the
  * prompt asked about and was told "drop and add"; `unasked` are those it
@@ -226,7 +246,15 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
   constructor(
     private readonly print: (line: string) => void = line =>
       consoleLogger.warn(line),
-    private readonly options: { asksAboutTypeChanges?: boolean } = {}
+    private readonly options: {
+      asksAboutTypeChanges?: boolean;
+      /**
+       * What the caller knows of a column a drop would delete, printed beside it in the listing
+       * and the refusal (a Deletion's `reason`): the development push names a Single's column an
+       * earlier release made under the wrong name (`strandedDropReason`). Undefined says nothing.
+       */
+      dropReason?: (table: string, column: string) => string | undefined;
+    } = {}
   ) {}
 
   /**
@@ -283,12 +311,7 @@ export class ClackTerminalPromptDispatcher implements PromptDispatcher {
     const named = consent.given !== null && consent.given.targets !== "all";
     const verdict = await judgeDataLoss({
       deletions: [
-        ...drops.map(drop => ({
-          kind: "column" as const,
-          table: drop.tableName,
-          column: drop.columnName,
-          count: nonEmptyValuesOf(drop),
-        })),
+        ...drops.map(drop => dropDeletion(drop, this.options.dropReason)),
         ...chosen,
       ],
       consent,
