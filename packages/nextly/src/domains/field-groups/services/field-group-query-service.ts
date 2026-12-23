@@ -11,6 +11,7 @@ import type { RelatedRowReadContext } from "../../../services/collections/relate
 import { TRUSTS_EVERY_COLLECTION } from "../../../services/collections/trust-grant";
 import type { FieldGroupRegistryService } from "../../../services/field-groups/field-group-registry-service";
 import { BaseService } from "../../../shared/base-service";
+import { selectionKeepsField } from "../../../shared/lib/field-selection";
 import {
   type FieldGroupReach,
   reachesPasswordField,
@@ -194,8 +195,8 @@ export interface PopulateComponentDataParams {
   currentDepth?: number;
 
   /**
-   * Field selection whitelist for optimization.
-   * When provided, only component fields with `select[fieldName] === true` are populated.
+   * The read's field selection, so only the component fields its answer keeps are populated
+   * (`fieldGroupFieldsToPopulate`).
    */
   select?: Record<string, boolean>;
 
@@ -400,7 +401,11 @@ function fieldGroupFieldsAt(
 
 /**
  * The field-group fields a populate of `fields` reads at this level: those
- * {@link fieldGroupFieldsAt} finds, narrowed to the ones `select` names when it names any. Both
+ * {@link fieldGroupFieldsAt} finds, narrowed to the ones the answer to a read with `select` keeps
+ * (`selectionKeepsField`, the rule the answer itself is shaped by). Asking that rule rather than
+ * reading `select` here matters both ways: `{ body: false }` keeps every field group, so each one
+ * is populated, and `{ "gallery.caption": true }` keeps `gallery`, whose value would otherwise come
+ * back unpopulated. Both
  * populate paths read exactly these, and a caller asks the same function whether a read populates
  * any field group at all, so work done only for that population (the languages its translations
  * skip) is not paid by a read that populates none.
@@ -409,10 +414,9 @@ export function fieldGroupFieldsToPopulate(
   fields: readonly FieldConfig[],
   select?: Record<string, boolean>
 ): FieldGroupFieldConfig[] {
-  const fieldGroups = fieldGroupFieldsAt(fields);
-  // An absent or empty selection selects every field.
-  if (!select || Object.keys(select).length === 0) return fieldGroups;
-  return fieldGroups.filter(field => select[field.name] === true);
+  return fieldGroupFieldsAt(fields).filter(field =>
+    selectionKeepsField(select, field.name)
+  );
 }
 
 /**

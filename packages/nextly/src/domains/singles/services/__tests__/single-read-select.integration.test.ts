@@ -220,7 +220,8 @@ describe.each(getConfiguredTestDialects())(
       const whole = await nextly.findSingle({ slug: PLAIN });
       const selected = await nextly.findSingle({
         slug: PLAIN,
-        // A `false` entry is ignored, as on a collection read.
+        // The `true` entry chooses; a `false` for a field it did not choose
+        // changes nothing, as on a collection read.
         select: { headline: true, notes: false },
       });
 
@@ -235,7 +236,7 @@ describe.each(getConfiguredTestDialects())(
       );
     }, 120_000);
 
-    it("answers the whole document when the selection includes nothing", async () => {
+    it("answers every field but the ones an all-false selection leaves out", async () => {
       const nextly = await boot(dialect);
       const whole = await nextly.findSingle({ slug: PLAIN });
       const allFalse = await nextly.findSingle({
@@ -244,7 +245,10 @@ describe.each(getConfiguredTestDialects())(
       });
       const empty = await nextly.findSingle({ slug: PLAIN, select: {} });
 
-      expect(allFalse).toEqual(whole);
+      // `headline` was there to leave out, so its absence is the selection's.
+      expect(whole).toHaveProperty("headline", "Hello");
+      const { headline: _left, ...rest } = whole;
+      expect(allFalse).toEqual(rest);
       expect(empty).toEqual(whole);
     }, 120_000);
 

@@ -172,14 +172,20 @@ export interface FindArgs<TSlug extends CollectionSlug = CollectionSlug>
   sort?: string | string[];
 
   /**
-   * Specific fields to include/exclude.
+   * Specific fields to include or leave out, meaning the same on every door
+   * (the Direct API, REST and the operations).
    *
-   * Set field to `true` to include, `false` to exclude.
-   * By default, all non-hidden fields are included.
+   * With a `true` entry, only the fields named `true`. With `false` entries
+   * alone, every field the read returns except those. A `false` entry beside
+   * `true` ones leaves its path out of what they chose, and changes nothing
+   * for a field they did not choose. The id and the system timestamps are
+   * always returned, and a field the read leaves out by its own rules (a field
+   * read rule, a password) stays out whatever this says.
    *
    * @example
    * ```typescript
    * select: { title: true, content: true, author: true }
+   * select: { body: false } // everything but `body`
    * ```
    */
   select?: Record<string, boolean>;
@@ -281,7 +287,8 @@ export interface FindByIDArgs<TSlug extends CollectionSlug = CollectionSlug>
   translations?: "all";
 
   /**
-   * Specific fields to include/exclude.
+   * Specific fields to include or leave out: `true` includes, `false` leaves
+   * out, by the same rule as `find`'s `select`.
    */
   select?: Record<string, boolean>;
 

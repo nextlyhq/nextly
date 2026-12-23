@@ -197,6 +197,7 @@ import {
   parseRichTextStyles,
   isTruthyParam,
   parseFallbackParam,
+  parseSelectParam,
   parseStatusParam,
   parseTranslationsParam,
   requireParam,
@@ -1054,6 +1055,9 @@ const SINGLES_METHODS: Record<string, MethodHandler<SinglesServices>> = {
         // permissions of the account that issued it.
         authenticatedScope: readAuthenticatedScope(),
         depth: toNumber(p.depth),
+        // `?select=`, read as the collection routes read it, so a Single
+        // answers the same fields for the same selection on every door.
+        select: parseSelectParam(p.select),
         // `?locale=` selects the content language; `?fallback-locale=none`
         // disables fallback so an untranslated field reads empty (admin editor relies on
         // this); `?translation-status=1` attaches the per-locale `_translations` map for

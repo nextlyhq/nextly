@@ -99,10 +99,13 @@ export interface FindSingleArgs<TSlug extends SingleSlug = SingleSlug>
   status?: "published" | "draft" | "all";
 
   /**
-   * The fields to answer with, meaning what it means on a collection read: a
-   * field named `true` is included, a `false` entry is ignored, and a
-   * selection that includes nothing answers the whole document. The id and
-   * the system timestamps are always answered.
+   * The fields to answer with, meaning what it means on a collection read and
+   * on every door: with a `true` entry, only the fields named `true`; with
+   * `false` entries alone, every field except those; `{}`, the whole
+   * document. A `false` entry beside `true` ones leaves its path out of what
+   * they chose (`{ author: true, "author.email": false }`). The id and the
+   * system timestamps are always answered, and a field the read leaves out
+   * by its own rules stays out whatever this says.
    *
    * Where no read hook or field read rule needs the rest of the document, the
    * read takes only the selected fields' columns, so a field whose column the

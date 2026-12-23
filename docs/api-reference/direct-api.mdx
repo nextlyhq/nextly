@@ -1130,14 +1130,28 @@ await nextly.find({
 
 ## Selecting fields
 
-Use `select` to whitelist or blacklist fields on the response. `true` includes, `false` excludes:
+Use `select` to choose the fields on the response. `true` includes a field and `false` leaves it out:
 
 ```typescript
+// Only these fields
 await nextly.find({
   collection: "posts",
   select: { title: true, slug: true, publishedAt: true },
 });
+
+// Every field except `body`
+await nextly.find({
+  collection: "posts",
+  select: { body: false },
+});
 ```
+
+- With at least one `true` entry, the response has only the fields named `true`.
+- With only `false` entries, it has every field you may read except those.
+- With both, the `true` entries choose. A `false` entry for a field they didn't choose changes nothing: `{ title: true, body: false }` returns `title` alone. A `false` dot path inside a chosen field leaves that part out: `{ author: true, "author.email": false }`.
+- `{}` returns the whole document, as leaving `select` out does.
+
+The `id` and the system timestamps (`createdAt`, `updatedAt` and, with a publish lifecycle, `firstPublishedAt`) are in every response, even if you name them `false`. `select` only removes fields: a field you may not read, or a password, stays out whatever it says. `findByID` and `findSingle` take the same `select`, and REST's `?select=` parameter (a JSON object such as `{"body":false}`) means the same thing.
 
 ## Depth
 

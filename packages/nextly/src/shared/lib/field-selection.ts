@@ -1,24 +1,34 @@
 /**
  * What a read's `select` means, for every read that takes one.
  *
- * One meaning for a collection's entries and a Single's document: a field
- * named `true` is included, a `false` entry is ignored, and a selection with no
- * `true` entry (empty or all `false`) leaves the document whole. The id and the
- * system timestamps are always kept. Collections and Singles both shape their
- * answers here, so a selection cannot come to mean one thing on one read and
- * another on the other.
+ * One meaning for a collection's entries and a Single's document, on every
+ * door (the Direct API, REST and the operations), which all reach the reads
+ * that shape their answers here:
+ *
+ * - a selection with at least one `true` entry keeps only those fields, and a
+ *   `false` entry then leaves its path out too, so a `false` for a field the
+ *   `true` entries did not choose changes nothing;
+ * - a selection with only `false` entries keeps every field except those;
+ * - an empty or absent selection leaves the document whole.
+ *
+ * The id and the system timestamps are always kept. A selection only ever
+ * removes fields from what the read already prepared, so it cannot bring back
+ * a field the read's own rules left out.
+ *
+ * `false` used to be ignored here, so `{ body: false }` returned `body`: the
+ * one field the caller had said to leave out.
  *
  * @module shared/lib/field-selection
  */
 
 import { SYSTEM_TIMESTAMP_KEYS } from "./case-conversion";
 
-/** A read's field selection: field names (or dot paths) to `true` to include them. */
+/** A read's field selection: field names (or dot paths) to `true` to include them, `false` to leave them out. */
 export type FieldSelection = Record<string, boolean>;
 
 /**
  * The paths a selection includes, in the order it names them; empty when it
- * includes none, which leaves the document whole.
+ * includes none, which leaves every field not named `false`.
  */
 export function selectedFieldPaths(
   select: FieldSelection | undefined
@@ -26,6 +36,16 @@ export function selectedFieldPaths(
   if (!select) return [];
   return Object.entries(select)
     .filter(([, include]) => include)
+    .map(([field]) => field);
+}
+
+/** The paths a selection leaves out (its `false` entries), in the order it names them. */
+export function omittedFieldPaths(
+  select: FieldSelection | undefined
+): string[] {
+  if (!select) return [];
+  return Object.entries(select)
+    .filter(([, include]) => !include)
     .map(([field]) => field);
 }
 
@@ -40,22 +60,44 @@ export function selectedTopLevelFields(
 }
 
 /**
- * Apply a field selection to one entry.
+ * Whether the answer to a read with `select` carries the top-level field
+ * `name` at all, by the same rule {@link applyFieldSelection} answers with.
  *
- * Filters an entry object to only include fields specified in the select parameter.
- * The `id` field is always included regardless of selection.
- * Supports nested field selection using dot notation (e.g., "author.name").
+ * For the work a read does per field before it shapes the answer (populating
+ * a field group, say): it can skip a field this says is gone, and must do the
+ * work for every field this keeps, or the answer would carry it unprepared.
+ * A field only partly left out (`author.bio: false`) is still kept.
+ */
+export function selectionKeepsField(
+  select: FieldSelection | undefined,
+  name: string
+): boolean {
+  if (!select) return true;
+  const chosen = selectedTopLevelFields(select);
+  if (chosen.size > 0 && !chosen.has(name)) return false;
+  return select[name] !== false;
+}
+
+/** The keys every answer keeps, whatever the selection says. */
+const ALWAYS_KEPT: ReadonlySet<string> = new Set([
+  "id",
+  ...SYSTEM_TIMESTAMP_KEYS,
+]);
+
+/**
+ * Apply a field selection to one entry, by the rule in this module's comment.
  *
- * @param entry - The entry object to filter
- * @param select - Object with field names as keys and boolean values (true = include)
- * @returns Filtered entry with only selected fields
+ * Supports nested paths in dot notation (`author.name`), inside an object and
+ * inside each row of a list. The entry passed in is never changed: the answer
+ * is a new object wherever it differs.
  *
  * @example
  * ```typescript
  * const entry = { id: '1', title: 'Hello', content: 'World', author: { id: '2', name: 'John' } };
- * const select = { title: true, 'author.name': true };
- * const result = applyFieldSelection(entry, select);
- * // Result: { id: '1', title: 'Hello', author: { id: '2', name: 'John' } }
+ * applyFieldSelection(entry, { title: true, 'author.name': true });
+ * // { id: '1', title: 'Hello', author: { id: '2', name: 'John' } }
+ * applyFieldSelection(entry, { content: false });
+ * // { id: '1', title: 'Hello', author: { id: '2', name: 'John' } }
  * ```
  */
 export function applyFieldSelection(
@@ -63,13 +105,31 @@ export function applyFieldSelection(
   select: FieldSelection
 ): Record<string, unknown> {
   const selectedFields = selectedFieldPaths(select);
+  const omitted = omittedFieldPaths(select);
 
-  // If no fields selected, return entry as-is
-  if (selectedFields.length === 0) {
+  // Nothing named either way: the document as it is.
+  if (selectedFields.length === 0 && omitted.length === 0) {
     return entry;
   }
 
-  // Build result with only selected fields
+  // The true entries choose; with none, every field starts in the answer.
+  let result =
+    selectedFields.length > 0
+      ? includedFields(entry, selectedFields)
+      : { ...entry };
+
+  // Then each false entry leaves its path out of what was chosen.
+  for (const path of omitted) {
+    result = withoutPath(result, path.split("."), true);
+  }
+  return result;
+}
+
+/** The entry reduced to the id, the system timestamps and `paths`. */
+function includedFields(
+  entry: Record<string, unknown>,
+  paths: readonly string[]
+): Record<string, unknown> {
   const result: Record<string, unknown> = {};
 
   // Always include id
@@ -87,7 +147,7 @@ export function applyFieldSelection(
     }
   }
 
-  for (const fieldPath of selectedFields) {
+  for (const fieldPath of paths) {
     if (fieldPath === "id") {
       // Already handled above
       continue;
@@ -102,6 +162,47 @@ export function applyFieldSelection(
   }
 
   return result;
+}
+
+/**
+ * `record` without the value at `segments`, copied along the path so the
+ * caller's objects are never changed. Inside a list the path is left out of
+ * each row. An `id` is never left out: the document's own (and its system
+ * timestamps) at the top level, and a nested object's, which an included path
+ * keeps too.
+ */
+function withoutPath(
+  record: Record<string, unknown>,
+  segments: readonly string[],
+  topLevel: boolean
+): Record<string, unknown> {
+  const [head, ...rest] = segments;
+  if (!Object.prototype.hasOwnProperty.call(record, head)) return record;
+
+  if (rest.length === 0) {
+    if (head === "id" || (topLevel && ALWAYS_KEPT.has(head))) return record;
+    const { [head]: _left, ...kept } = record;
+    return kept;
+  }
+
+  const value = record[head];
+  if (Array.isArray(value)) {
+    return {
+      ...record,
+      [head]: value.map(item =>
+        isRecord(item) ? withoutPath(item, rest, false) : item
+      ),
+    };
+  }
+  if (isRecord(value)) {
+    return { ...record, [head]: withoutPath(value, rest, false) };
+  }
+  return record;
+}
+
+/** Whether a value is an object a path can descend into. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 /** Copy one dot path (e.g. "author.name") from `entry` into `result`. */

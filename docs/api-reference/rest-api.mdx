@@ -1389,19 +1389,23 @@ is returned first, from either read.
 
 ### select
 
-Whitelist of fields to include. Two spellings, both accepted:
+The fields to include, or to leave out. Two spellings, both accepted:
 
 ```
-?select=id,title,publishedAt          # comma-separated
-?select={"id":true,"title":true}      # JSON object (URL-encode it)
+?select=id,title,publishedAt          # comma-separated: these fields
+?select={"id":true,"title":true}      # JSON object (URL-encode it): these fields
+?select={"body":false}                # JSON object: every field except body
 ```
 
-The `id` and the system timestamps come back whether or not they are named.
+`true` includes a field and `false` leaves it out, as in the Direct API (see
+[Selecting fields](/docs/api-reference/direct-api#selecting-fields) for the whole
+rule). The `id` and the system timestamps come back whether or not they are named.
+Collection reads and a Single's read take it alike.
 
 A `select` the API cannot read is a `400`, rather than a response carrying every
 field — a projection that is silently discarded looks exactly like one that was
-never asked for. Naming no fields at all is unreadable for the same reason; omit
-the parameter to get every field.
+never asked for. `{}` names no fields either way and is unreadable for the same
+reason; omit the parameter to get every field.
 
 ### richTextFormat
 

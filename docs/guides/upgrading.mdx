@@ -153,6 +153,22 @@ Define the field group in `nextly.config.ts` with `defineFieldGroup`, or change 
 Builder. `nextly.fieldGroups.find()` and `nextly.fieldGroups.findBySlug()` are unchanged, and so are
 the field groups you already have.
 
+### `select: { field: false }` now leaves the field out
+
+This applies whatever release your site runs now. A Direct API read (`find`, `findByID`,
+`findSingle`) that passes `false` entries in `select` now leaves those fields out of the response,
+as the docs always said. Before, `false` was ignored: `select: { body: false }` returned `body`, and
+a selection of `false` entries alone returned the whole document.
+
+- `select: { body: false }` now returns every field except `body`.
+- `select: { title: true, body: false }` returns `title` alone, as before.
+- `select: {}` still returns the whole document.
+
+If your code passes `false` and uses the field it names, remove that entry. REST's `?select=` now
+means the same: an all-`false` selection such as `{"body":false}` used to be refused with a 400 and
+now returns every field except those, and a Single's REST read now honours `?select=`. See
+[Selecting fields](/docs/api-reference/direct-api#selecting-fields).
+
 ### From 0.0.2-alpha.78 or earlier
 
 Since 0.0.2-alpha.79, every site keeps its translatable fields per language, including a site with

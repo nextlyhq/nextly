@@ -30,7 +30,18 @@
  */
 export type SelectRequest =
   | { kind: "all" }
-  | { kind: "fields"; fields: Record<string, true> }
+  | {
+      kind: "fields";
+      /** The fields it includes: its `true` entries, empty when it has none. */
+      fields: Record<string, true>;
+      /**
+       * The whole map, `false` entries kept: what a read is handed. A `false`
+       * entry leaves its field out, and a map of `false` entries alone means
+       * every field but those (`shared/lib/field-selection`, the rule every
+       * read shapes its answer by).
+       */
+      selection: Record<string, boolean>;
+    }
   | { kind: "unreadable"; reason: string };
 
 /**
@@ -84,10 +95,10 @@ function fromCommaList(value: string): SelectRequest {
         '"id,title", or a JSON object naming them, such as {"title":true}'
     );
   }
-  return {
-    kind: "fields",
-    fields: Object.fromEntries(names.map(n => [n, true])),
-  };
+  const fields: Record<string, true> = Object.fromEntries(
+    names.map(n => [n, true])
+  );
+  return { kind: "fields", fields, selection: { ...fields } };
 }
 
 /**
@@ -100,21 +111,23 @@ function fromCommaList(value: string): SelectRequest {
  */
 function fromFieldMap(map: Record<string, unknown>): SelectRequest {
   const fields: Record<string, true> = {};
+  const selection: Record<string, boolean> = {};
   for (const [name, wanted] of Object.entries(map)) {
     if (typeof wanted !== "boolean") {
       return unreadable(
         `select values must be true or false; the value for "${name}" is neither`
       );
     }
+    selection[name] = wanted;
     if (wanted) fields[name] = true;
   }
 
-  if (Object.keys(fields).length === 0) {
-    return unreadable(
-      "select named no fields to return; omit it to return every field"
-    );
+  // An empty map names nothing either way. A map of `false` entries alone is
+  // a request (every field but those), so only this is refused.
+  if (Object.keys(selection).length === 0) {
+    return unreadable("select named no fields; omit it to return every field");
   }
-  return { kind: "fields", fields };
+  return { kind: "fields", fields, selection };
 }
 
 /**
@@ -124,10 +137,10 @@ function fromFieldMap(map: Record<string, unknown>): SelectRequest {
  * whether it is JSON at all, rather than by looking for a comma: a JSON object
  * containing one is still JSON.
  *
- * `false` entries select nothing, because the read path filters them out before
- * applying the projection — so `{"title":false}` counted as a selection, chose
- * no field, and a projection choosing nothing returns the whole document. A
- * caller who wrote it meaning "everything except the title" got the opposite.
+ * A `false` entry leaves its field out, as on every other door: the read is
+ * handed the whole map (`selection`), so `{"title":false}` answers everything
+ * except the title. That map used to be refused here, while the Direct API
+ * answered it with the whole document, title included.
  */
 export function readSelectParam(raw: string | undefined): SelectRequest {
   if (raw === undefined || raw.trim() === "") return { kind: "all" };

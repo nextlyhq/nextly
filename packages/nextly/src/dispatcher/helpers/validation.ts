@@ -92,7 +92,9 @@ export const parseSelectParam = (
       logContext: { param: "select" },
     });
   }
-  return request.kind === "fields" ? request.fields : undefined;
+  // The whole map, `false` entries kept: a `false` entry leaves its field out
+  // on this door as on every other one.
+  return request.kind === "fields" ? request.selection : undefined;
 };
 
 /**

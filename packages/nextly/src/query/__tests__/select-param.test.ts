@@ -8,6 +8,7 @@ describe("encodeSelectParam / readSelectParam round trip", () => {
     expect(readSelectParam(written)).toEqual({
       kind: "fields",
       fields: { id: true, title: true, slug: true },
+      selection: { id: true, title: true, slug: true },
     });
   });
 
@@ -16,7 +17,11 @@ describe("encodeSelectParam / readSelectParam round trip", () => {
     url.searchParams.set("select", encodeSelectParam(["id", "title"]));
     expect(
       readSelectParam(new URL(url.href).searchParams.get("select") ?? undefined)
-    ).toEqual({ kind: "fields", fields: { id: true, title: true } });
+    ).toEqual({
+      kind: "fields",
+      fields: { id: true, title: true },
+      selection: { id: true, title: true },
+    });
   });
 
   it("writes nothing for an empty selection", () => {
@@ -42,6 +47,7 @@ describe("readSelectParam - what a caller is actually asking", () => {
     expect(readSelectParam("id,title,slug")).toEqual({
       kind: "fields",
       fields: { id: true, title: true, slug: true },
+      selection: { id: true, title: true, slug: true },
     });
   });
 
@@ -49,6 +55,7 @@ describe("readSelectParam - what a caller is actually asking", () => {
     expect(readSelectParam("title")).toEqual({
       kind: "fields",
       fields: { title: true },
+      selection: { title: true },
     });
   });
 
@@ -56,6 +63,7 @@ describe("readSelectParam - what a caller is actually asking", () => {
     expect(readSelectParam("id, title")).toEqual({
       kind: "fields",
       fields: { id: true, title: true },
+      selection: { id: true, title: true },
     });
   });
 
@@ -75,10 +83,20 @@ describe("readSelectParam - what a caller is actually asking", () => {
   });
 
   it("refuses a projection that names no fields", () => {
-    // `{}` and `{"title":false}` both selected nothing, and a projection that
-    // selects nothing is answered with the whole document.
+    // `{}` names nothing either way, and reads as asking for nothing while
+    // being answered with everything: omitting the parameter says that.
     expect(readSelectParam("{}").kind).toBe("unreadable");
-    expect(readSelectParam('{"title":false}').kind).toBe("unreadable");
+  });
+
+  it("reads an all-false map as every field but the ones it names", () => {
+    // `false` leaves a field out, on this door as on the Direct API. This map
+    // used to be refused, so `{"body":false}` worked on one door and not the
+    // other.
+    expect(readSelectParam('{"body":false,"notes":false}')).toEqual({
+      kind: "fields",
+      fields: {},
+      selection: { body: false, notes: false },
+    });
   });
 
   it("refuses values that are not booleans", () => {
@@ -100,9 +118,12 @@ describe("readSelectParam - what a caller is actually asking", () => {
   it("keeps the fields a caller did ask for alongside ones it did not", () => {
     // The control for the case above: `false` IS a boolean, so a map mixing
     // wanted and unwanted fields is a readable request, not a malformed one.
+    // `fields` is what it includes; `selection` keeps the `false` entry, so
+    // the read leaves that path out by the rule every read shares.
     expect(readSelectParam('{"title":true,"body":false}')).toEqual({
       kind: "fields",
       fields: { title: true },
+      selection: { title: true, body: false },
     });
   });
 
