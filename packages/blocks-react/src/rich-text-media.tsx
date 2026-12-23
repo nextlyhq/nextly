@@ -329,22 +329,42 @@ const VIDEO_LINKS: Readonly<Record<string, (id: string) => string>> = {
 };
 
 /**
+ * The link a stored provider and id stand for, or nothing. Building it never throws:
+ * `encodeURIComponent` refuses a string holding half of a surrogate pair, which stored JSON can
+ * carry, and such an id is no provider's, so it names no link and the pasted link is read
+ * instead, rather than the exception failing the page.
+ */
+function linkOf(provider: string, id: string): string | undefined {
+  if (!Object.hasOwn(VIDEO_LINKS, provider) || id === "") return undefined;
+  try {
+    return VIDEO_LINKS[provider]?.(id);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Which video a stored video node plays: from its provider and id, as the editor draws it, or
  * else from the link the author pasted, read by the same table. Only a YouTube or Vimeo video
  * counts; any other answer, an unknown provider, an id outside the provider's alphabet, or a link
  * on another host (a look-alike, `javascript:`, `data:`) is no video at all.
  */
 function videoOf(node: RichTextNode): EmbedMatch | undefined {
-  const provider = text(node.provider);
-  const id = text(node.videoId);
-  const link =
-    Object.hasOwn(VIDEO_LINKS, provider) && id !== ""
-      ? VIDEO_LINKS[provider]?.(id)
-      : undefined;
+  const link = linkOf(text(node.provider), text(node.videoId));
   const match = detectEmbed(link) ?? detectEmbed(node.url);
   return match !== undefined && Object.hasOwn(VIDEO_LINKS, match.provider)
     ? match
     : undefined;
+}
+
+/**
+ * Whether a stored video node draws a player: the answer {@link VideoView} draws by, asked by the
+ * content model too, so a video that draws is interactive content (a link may not hold it, and a
+ * passage holding it is interactive) and a refused one, which draws nothing, is not. The frame's
+ * own origin check never refuses what the provider table builds, so the two cannot part.
+ */
+export function drawsVideo(node: RichTextNode): boolean {
+  return videoOf(node) !== undefined;
 }
 
 /** The dedupe key for the one video rule set a page needs. */

@@ -1482,6 +1482,67 @@ describe("rich-text videos", () => {
     expect(html).not.toContain("javascript");
   });
 
+  it("reads the pasted link where the stored id is half of a surrogate pair", () => {
+    // Valid JSON, and a string `encodeURIComponent` throws on: refused as an id, not as the page.
+    const { container } = render(
+      <RichText
+        value={video({
+          url: "https://vimeo.com/76979871",
+          provider: "vimeo",
+          videoId: "\ud800",
+        })}
+      />
+    );
+    expect(container.querySelector("iframe")?.getAttribute("src")).toBe(
+      "https://player.vimeo.com/video/76979871?dnt=1"
+    );
+  });
+
+  /** A paragraph holding a link to `https://example.com/a` around these. */
+  const linked = (children: readonly Record<string, unknown>[]) =>
+    doc([
+      {
+        type: "paragraph",
+        children: [{ type: "link", url: "https://example.com/a", children }],
+      },
+    ] as unknown as RichTextValue["root"]["children"]);
+
+  it("draws a video inside a link with no anchor around the player", () => {
+    // An `<a>` may not hold an `<iframe>`: the link draws its children alone, as around a button.
+    const { container } = render(
+      <RichText
+        value={linked([
+          { type: "text", text: "Watch " },
+          { type: "video", version: 1, ...YOUTUBE },
+        ])}
+      />
+    );
+    expect(container.querySelector("iframe")?.getAttribute("src")).toBe(
+      "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"
+    );
+    expect(container.querySelector("a")).toBeNull();
+    expect(container.textContent).toContain("Watch");
+  });
+
+  it("keeps a link standing around a video that draws nothing", () => {
+    const { container } = render(
+      <RichText
+        value={linked([
+          { type: "text", text: "Read" },
+          {
+            type: "video",
+            version: 1,
+            provider: "unknown",
+            url: "javascript:alert(1)",
+          },
+        ])}
+      />
+    );
+    expect(container.querySelector("iframe")).toBeNull();
+    const link = container.querySelector('a[href="https://example.com/a"]');
+    expect(link?.textContent).toBe("Read");
+  });
+
   /** What must draw nothing at all: no frame, no link, and nothing of the stored address. */
   const REFUSED: readonly (readonly [string, Record<string, unknown>])[] = [
     [
@@ -1518,6 +1579,10 @@ describe("rich-text videos", () => {
     [
       "a provider other than a video's",
       { url: "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC" },
+    ],
+    [
+      "half of a surrogate pair as the id",
+      { provider: "youtube", videoId: "\ud800" },
     ],
   ];
 
