@@ -138,7 +138,19 @@ export async function recordUsage(
     record.awaitsReview &&
     record.suggestionId !== null
   ) {
-    await settleRunOf(ledger.db, record.suggestionId, recorded.runId);
+    try {
+      await settleRunOf(ledger.db, record.suggestionId, recorded.runId);
+    } catch (error) {
+      // The row is written, and the run is answered with it. The row stays
+      // waiting until its suggestion's next decision settles it; where that
+      // decision already came, the log names the row left waiting.
+      ledger.logger.error("An AI run's row could not be settled", {
+        kind: "ai-run-row-not-settled",
+        runId: recorded.runId,
+        suggestionId: record.suggestionId,
+        error: errorName(error),
+      });
+    }
   }
   return recorded;
 }

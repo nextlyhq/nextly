@@ -1,4 +1,4 @@
-import type { PluginContext } from "@nextlyhq/plugin-sdk";
+import type { PluginContext, PluginTransaction } from "@nextlyhq/plugin-sdk";
 import { eq } from "@nextlyhq/plugin-sdk/db";
 import type { PluginInsert } from "@nextlyhq/plugin-sdk/schema";
 
@@ -154,7 +154,8 @@ export async function writeLedgerRow(
  * discarded, so a decision changes neither the month's spend nor its runs.
  */
 export async function updateRunResult(
-  db: PluginContext["db"],
+  // A transaction where the decision is written beside what it settles.
+  db: PluginContext["db"] | PluginTransaction,
   runId: string,
   result: Extract<LedgerResult, "kept" | "discarded">
 ): Promise<boolean> {

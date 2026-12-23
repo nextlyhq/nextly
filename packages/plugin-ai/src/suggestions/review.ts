@@ -108,25 +108,32 @@ export function suggestionView(row: SuggestionRow): AISuggestionView {
 /**
  * How a route's caller is named on a content read or write: as the person
  * (a key's owner, narrowed to the key's own scope where they came on one),
- * with the request, in `language` where one is named.
+ * with the request, in `language` where one is named. The person is the
+ * route caller's canonical identity, the verified claims their credential
+ * carried included, so a field rule that reads a claim judges them as their
+ * own read and save do.
  */
-function asCallerIn(
+async function asCallerIn(
   ctx: PluginRouteContext,
   req: Request,
   language: string | null
-): ServiceOpts {
-  if (ctx.user === null) {
+): Promise<ServiceOpts> {
+  if (ctx.user === null || ctx.caller === null) {
     throw NextlyError.authRequired({
       logContext: { reason: "ai-suggestion-no-caller" },
     });
   }
+  const identity = await ctx.caller.identity();
   return {
     as: "user",
-    user: ctx.user,
+    // The same person, typed as the services take them: everything else the
+    // identity carries (its verified claims) travels with it, as core reads
+    // a caller's claims from the properties beside the id.
+    user: { ...identity.user, id: ctx.user.id, email: ctx.user.email },
     request: req,
-    ...(ctx.authenticatedScope === undefined
+    ...(identity.authenticatedScope === undefined
       ? {}
-      : { authenticatedScope: ctx.authenticatedScope }),
+      : { authenticatedScope: identity.authenticatedScope }),
     ...(language === null ? {} : { locale: language }),
   };
 }
@@ -155,7 +162,7 @@ async function readTargetAs(
   const entry: unknown = await ctx.services.collections.findEntryById(
     row.collection,
     row.entryId,
-    { ...asCallerIn(ctx, req, row.language), withWorkingDraft: true }
+    { ...(await asCallerIn(ctx, req, row.language)), withWorkingDraft: true }
   );
   if (!isRecord(entry)) throw notFound();
   return entry;
@@ -448,7 +455,7 @@ export async function acceptSuggestion(
       row.collection,
       row.entryId,
       acceptedValues(row, entry[REV]),
-      asCallerIn(ctx, req, row.language)
+      await asCallerIn(ctx, req, row.language)
     );
     assertStored(row, entry[row.field], written);
   } catch (error) {

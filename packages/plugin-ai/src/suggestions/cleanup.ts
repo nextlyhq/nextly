@@ -31,7 +31,9 @@ const BATCH = 500;
 
 /**
  * Removes one batch of expired suggestions, each guarded by the state it was
- * read in, and marks discarded the runs of the open ones it removed.
+ * read in, and marks discarded the runs of the open ones it removed, in the
+ * same transaction: a removal whose runs couldn't be settled is undone, so
+ * the next pass finds those suggestions again and settles them then.
  */
 async function removeExpired(
   db: SuggestionSite["db"],
@@ -43,17 +45,19 @@ async function removeExpired(
   const accepted = page.filter(row => row.state === "accepted");
   // Only the runs of the suggestions it removed: one a person accepted after
   // it was read stays, and its run is theirs to settle.
-  const removed = new Set(
-    await removeStillOpen(
-      db,
-      open.map(row => row.id)
-    )
-  );
-  for (const row of open) {
-    if (row.runId !== null && removed.has(row.id)) {
-      await updateRunResult(db, row.runId, "discarded");
+  await db.transaction(async tx => {
+    const removed = new Set(
+      await removeStillOpen(
+        tx,
+        open.map(row => row.id)
+      )
+    );
+    for (const row of open) {
+      if (row.runId !== null && removed.has(row.id)) {
+        await updateRunResult(tx, row.runId, "discarded");
+      }
     }
-  }
+  });
   await removeSuggestionsIn(
     db,
     accepted.map(row => row.id),

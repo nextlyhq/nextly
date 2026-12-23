@@ -1,7 +1,6 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import type { AIRunTarget } from "nextly/ai-contract";
 
-import { updateRunResult } from "../ledger/record";
 import { runHasNoReader, targetNotFound } from "../pipeline/errors";
 import type { StepDeps } from "../pipeline/steps/deps";
 import type { AnsweredBy, HandedAnswer, PipelineRun } from "../pipeline/types";
@@ -224,7 +223,8 @@ export async function keepRunSuggestion(
   const { site, task, target } = placeOf(run, deps);
   const entry = await editorViewOf(run, target, task);
   const columns = attributionColumnsOf(run, answeredBy);
-  const { kept, replaced } = await keepSuggestion(site.db, site.dialect, {
+  // The runs of the suggestions it replaces are settled as it keeps this one.
+  const { kept } = await keepSuggestion(site.db, site.dialect, {
     collection: target.collection,
     entryId: target.id,
     field: target.field,
@@ -234,11 +234,6 @@ export async function keepRunSuggestion(
     contentHash: contentHashOf(entry[target.field]),
     ...columns,
   });
-  for (const older of replaced) {
-    if (older.runId !== null) {
-      await updateRunResult(site.db, older.runId, "discarded");
-    }
-  }
   await writeActivity(
     site.audit,
     SUGGESTION_AUDIT_KINDS.made,

@@ -8,7 +8,11 @@
  *
  * @module suggestions/visibility
  */
-import { NextlyError, type PluginRouteContext } from "@nextlyhq/plugin-sdk";
+import {
+  addressableFields,
+  NextlyError,
+  type PluginRouteContext,
+} from "@nextlyhq/plugin-sdk";
 
 /**
  * How a field's value is judged: as one value, as a container of configured
@@ -39,7 +43,9 @@ function shapeOfConfig(field: Record<string, unknown>): ValueShape {
   const type = field["type"];
   if (typeof type === "string" && WITH_CHILD_FIELDS.has(type)) {
     const children = new Map<string, ValueShape>();
-    for (const child of Array.isArray(field["fields"]) ? field["fields"] : []) {
+    // Its children as core stores them: a presentational group's fields sit
+    // beside their siblings, so they are children here too.
+    for (const child of addressableFields(field["fields"])) {
       if (isRecord(child) && typeof child["name"] === "string") {
         children.set(child["name"], shapeOfConfig(child));
       }
@@ -62,7 +68,9 @@ function shapeOfConfig(field: Record<string, unknown>): ValueShape {
  * The shape of `field` in `collection`, read from the collection's record
  * as the system reads it: what the site records of it, not its content. A
  * field the record doesn't list is judged as a container of unknown
- * children, the strictest reading.
+ * children, the strictest reading. Found among the fields core addresses at
+ * the entry's level, a presentational group's included, as the run that
+ * proposed it found it.
  */
 export async function fieldShapeOf(
   ctx: PluginRouteContext,
@@ -76,8 +84,8 @@ export async function fieldShapeOf(
       throw error;
     });
   const fields = isRecord(record) ? record["fields"] : undefined;
-  const config = (Array.isArray(fields) ? fields : []).find(
-    each => isRecord(each) && each["name"] === field
+  const config = addressableFields(fields).find(
+    (each: unknown) => isRecord(each) && each["name"] === field
   );
   return isRecord(config) ? shapeOfConfig(config) : UNKNOWN;
 }
@@ -87,9 +95,10 @@ export async function fieldShapeOf(
  * field, by `shape`: one value is shown whole; in a container, every key it
  * holds is one the read answers there, and each is judged by its own shape.
  * A list's rows are judged one by one, since a row's read rules see that
- * row alone: a proposed row against the read's row with the same id, and a
- * row with none (or one the read doesn't show) against the keys every row of
- * the read answers. Where the read holds nothing to judge a container by (an
+ * row alone: a proposed row against the read's rows with the same id (what
+ * every one of them shows, since a repeater keeps the ids its rows declare
+ * and two may share one), and a row with none (or one the read doesn't show)
+ * against the keys every row of the read answers. Where the read holds nothing to judge a container by (an
  * empty list, no value) a proposal that adds keys is held back: it can't be
  * shown to be readable.
  */
@@ -109,7 +118,13 @@ export function shownWithin(
         typeof id === "string" || typeof id === "number"
           ? byId.get(String(id))
           : undefined;
-      return shownWithin(row, same ?? common, shape);
+      // Rows sharing the id are all it could be: it may show only what every
+      // one of them shows, never what the last of them happens to.
+      return shownWithin(
+        row,
+        same === undefined ? common : shownByEvery(same),
+        shape
+      );
     });
   }
   if (isRecord(proposed)) {
@@ -130,16 +145,21 @@ function childShape(shape: ValueShape, key: string): ValueShape {
     : UNKNOWN;
 }
 
-/** The read's rows by their id, for a proposed row to be judged against its own. */
+/**
+ * The read's rows by their id, every row holding each, for a proposed row to
+ * be judged against its own: a repeater keeps the ids its rows declare, so
+ * one id may name several rows.
+ */
 function shownRowsById(
   rows: readonly unknown[]
-): Map<string, Record<string, unknown>> {
-  const byId = new Map<string, Record<string, unknown>>();
+): Map<string, Record<string, unknown>[]> {
+  const byId = new Map<string, Record<string, unknown>[]>();
   for (const row of rows) {
     if (!isRecord(row)) continue;
     const id = row["id"];
     if (typeof id === "string" || typeof id === "number") {
-      byId.set(String(id), row);
+      const key = String(id);
+      byId.set(key, [...(byId.get(key) ?? []), row]);
     }
   }
   return byId;

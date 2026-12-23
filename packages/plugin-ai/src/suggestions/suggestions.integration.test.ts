@@ -31,6 +31,7 @@ import { createDynamicHandlers } from "nextly/runtime";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
+import * as ledgerRecord from "../ledger/record";
 import { updateRunResult } from "../ledger/record";
 import { newRunId } from "../ledger/run-id";
 import { noteRunStart } from "../ledger/started-by";
@@ -54,6 +55,7 @@ import { activityWords } from "./activity";
 import { cleanUpSuggestions } from "./cleanup";
 import { aiOriginsOfEntry, recordVersionOrigin } from "./origins";
 import { suggestionsOf, type SuggestionSite } from "./started";
+import * as suggestionStore from "./store";
 import {
   ACCEPT_CLAIM_LEASE_MS,
   claimForAccept,
@@ -279,6 +281,33 @@ function describeSuggestions(dialect: TestDialect): void {
           .select(usageTable)
           .where(eq(db.table(usageTable).id, runId))
           .first();
+      }
+
+      /** What a draft run made `entryId`'s `versions` with, recorded as a run records it. */
+      async function recordDraftOrigin(
+        entryId: string,
+        versions: { versionNo: number; locale: string | null }[]
+      ) {
+        await recordVersionOrigin(site.suggestions(), {
+          collection: "notes",
+          entryId,
+          language: null,
+          via: "draft",
+          attribution: {
+            taskOwner: OWNER,
+            taskName: "alt-draft",
+            taskVersion: 2,
+            provider: "stub",
+            model: "small",
+            personId: site.ids.editor ?? null,
+            agentId: null,
+            agentName: null,
+            startedBy: "api",
+            madeByKeyId: null,
+            runId: null,
+          },
+          versions,
+        });
       }
 
       /** An entry's versions, newest first, as the system reads them. */
@@ -848,6 +877,113 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "reads a suggestion's field with the caller's verified claims, as their own read does",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "notes",
+            overrideAccess: true,
+            data: {
+              title: "A heron",
+              alt: "claims",
+              memo: "kept for the plan",
+            },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          const { kept } = await keepSuggestion(
+            site.suggestions().db,
+            site.suggestions().dialect,
+            {
+              ...seedOf(id, "memo"),
+              proposedValue: { value: "a proposed memo" },
+              contentHash: hashOf("kept for the plan"),
+            }
+          );
+          const list = `suggestions?collection=notes&entry=${id}`;
+          const detail = `suggestions/${kept.id}`;
+          const listedAs = async (cookie: string | undefined) =>
+            (
+              (await route("GET", list, { cookie })).json["items"] as Record<
+                string,
+                unknown
+              >[]
+            ).map(item => item["id"]);
+          // The control: the claim reaches the field's rule on the caller's
+          // own read, which leaves the field out.
+          const segments = ["collections", "notes", "entries", id];
+          const own = await createDynamicHandlers().GET(
+            new Request(`${ORIGIN}/api/${segments.join("/")}`, {
+              headers: {
+                origin: ORIGIN,
+                cookie: site.cookies.readerSuspended ?? "",
+              },
+            }),
+            { params: Promise.resolve({ params: segments }) }
+          );
+          expect(own.status).toBe(200);
+          expect(Object.hasOwn(await own.json(), "memo")).toBe(false);
+          // So the suggestion's list and detail leave it out too.
+          expect(await listedAs(site.cookies.readerSuspended)).not.toContain(
+            kept.id
+          );
+          expect(
+            (
+              await route("GET", detail, {
+                cookie: site.cookies.readerSuspended,
+              })
+            ).status
+          ).toBe(404);
+          // The same person with no such claim reads the field, and sees it.
+          expect(await listedAs(site.cookies.reader)).toContain(kept.id);
+        },
+        SLOW
+      );
+
+      it(
+        "judges a field inside a presentational group by its own shape, as the entry stores it",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "notes",
+            overrideAccess: true,
+            data: { title: "A heron", alt: "extras", payload: {} },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          // A property new to a JSON value, whose field sits in a group with
+          // no name: one value, readable whole by whoever reads the field.
+          const { kept } = await keepSuggestion(
+            site.suggestions().db,
+            site.suggestions().dialect,
+            {
+              ...seedOf(id, "payload"),
+              proposedValue: { value: { summary: "New content" } },
+              contentHash: hashOf({}),
+            }
+          );
+          const listed = await route(
+            "GET",
+            `suggestions?collection=notes&entry=${id}`,
+            { cookie: site.cookies.reader }
+          );
+          expect(
+            (listed.json["items"] as Record<string, unknown>[]).map(
+              item => item["id"]
+            )
+          ).toEqual([kept.id]);
+          expect(
+            (
+              await route("GET", `suggestions/${kept.id}`, {
+                cookie: site.cookies.reader,
+              })
+            ).status
+          ).toBe(200);
+        },
+        SLOW
+      );
+
+      it(
         "judges each proposed list row by the caller's read of that row, so a secret one row hides isn't shown through another",
         async () => {
           const made = await site.t.nextly.create({
@@ -1155,26 +1291,7 @@ function describeSuggestions(dialect: TestDialect): void {
             versionNo: index + 1,
             locale: null,
           }));
-          await recordVersionOrigin(site.suggestions(), {
-            collection: "notes",
-            entryId: id,
-            language: null,
-            via: "draft",
-            attribution: {
-              taskOwner: OWNER,
-              taskName: "alt-draft",
-              taskVersion: 2,
-              provider: "stub",
-              model: "small",
-              personId: site.ids.editor ?? null,
-              agentId: null,
-              agentName: null,
-              startedBy: "api",
-              madeByKeyId: null,
-              runId: null,
-            },
-            versions,
-          });
+          await recordDraftOrigin(id, versions);
           const numbers: unknown[] = [];
           const metas: Record<string, unknown>[] = [];
           for (let page = 1; page <= 10; page += 1) {
@@ -1310,6 +1427,89 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "replaces an open suggestion only with its run marked discarded, both or neither",
+        async () => {
+          const id = await entry("notes", "replaced together");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const older = await openOne("notes", id);
+          const olderRun = (older["attribution"] as { runId: string }).runId;
+          expect((await ledgerRow(olderRun))?.result).toBe("waiting");
+          // The ledger refuses the one write that marks the older run.
+          const failing = vi
+            .spyOn(ledgerRecord, "updateRunResult")
+            .mockRejectedValueOnce(new Error("the ledger is unavailable"));
+          try {
+            await expect(
+              keepSuggestion(
+                site.suggestions().db,
+                site.suggestions().dialect,
+                // For the same target: its field and its language.
+                {
+                  ...seedOf(id, "alt"),
+                  language: (older["language"] as string | null) ?? null,
+                }
+              )
+            ).rejects.toThrow("the ledger is unavailable");
+          } finally {
+            failing.mockRestore();
+          }
+          // Nothing of the replacement stands: the older suggestion is still
+          // the open one, and its run is still waiting on it.
+          expect((await rowsOf(id)).map(row => row.id)).toEqual([older["id"]]);
+          expect((await ledgerRow(olderRun))?.result).toBe("waiting");
+        },
+        SLOW
+      );
+
+      it(
+        "removes an expired suggestion only with its run marked discarded, both or neither",
+        async () => {
+          const id = await entry("notes", "expired together");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("notes", id);
+          const runId = (suggestion["attribution"] as { runId: string }).runId;
+          const db = site.suggestions().db;
+          await db
+            .update(suggestionsTable, {
+              createdAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
+            })
+            .where(eq(db.table(suggestionsTable).id, String(suggestion["id"])));
+          const failing = vi
+            .spyOn(ledgerRecord, "updateRunResult")
+            .mockRejectedValueOnce(new Error("the ledger is unavailable"));
+          try {
+            await expect(
+              cleanUpSuggestions(
+                { db },
+                new Date(),
+                new Date(Date.now() + 60_000)
+              )
+            ).rejects.toThrow("the ledger is unavailable");
+          } finally {
+            failing.mockRestore();
+          }
+          // Still there for the next pass, its run still waiting on it.
+          expect((await rowsOf(id)).map(row => row.id)).toEqual([
+            suggestion["id"],
+          ]);
+          expect((await ledgerRow(runId))?.result).toBe("waiting");
+          // The next pass removes it and settles its run.
+          await cleanUpSuggestions(
+            { db },
+            new Date(),
+            new Date(Date.now() + 60_000)
+          );
+          expect(await rowsOf(id)).toEqual([]);
+          expect((await ledgerRow(runId))?.result).toBe("discarded");
+        },
+        SLOW
+      );
+
+      it(
         "leaves the run of a suggestion accepted during the clean-up to its accept",
         async () => {
           const id = await entry("notes", "late");
@@ -1349,8 +1549,19 @@ function describeSuggestions(dialect: TestDialect): void {
       it(
         "goes into this site's backup and never an export, and a restore brings it back by id",
         async () => {
-          // A suggestion and a version origin, at least, from the cases above.
+          // A suggestion and a version origin of its own, so it stands alone.
+          const id = await entry("notes", "backed up");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("notes", id);
+          await recordDraftOrigin(id, [{ versionNo: 1, locale: null }]);
           const db = site.suggestions().db;
+          const own = await db
+            .select(versionOrigins)
+            .where(eq(db.table(versionOrigins).entryId, id))
+            .all();
+          expect(own).toHaveLength(1);
           const allOf = async () => ({
             suggestions: (await db.select(suggestionsTable).all())
               .map(row => row.id)
@@ -1360,8 +1571,8 @@ function describeSuggestions(dialect: TestDialect): void {
               .sort(),
           });
           const held = await allOf();
-          expect(held.suggestions.length).toBeGreaterThan(0);
-          expect(held.origins.length).toBeGreaterThan(0);
+          expect(held.suggestions).toContain(suggestion["id"]);
+          expect(held.origins).toContain(own[0]?.id);
           const ours = (part: { plugin: string; name: string }) =>
             part.plugin === AI_PLUGIN_NAME &&
             (part.name === "suggestions" || part.name === "version_origins");
@@ -1527,6 +1738,63 @@ function describeSuggestions(dialect: TestDialect): void {
             row => row.state === "waiting"
           );
           expect(open.map(row => row.id)).toEqual([kept.id]);
+        },
+        SLOW
+      );
+
+      it(
+        "answers a run's recorded row even where bringing it in line with its suggestion fails",
+        async () => {
+          const id = await entry("notes", "settle fails");
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const runId = newRunId();
+          const { kept } = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "alt"),
+            runId,
+          });
+          const deps = {
+            runtime: site.runtime(),
+            site: pipelineSiteOf(site.runtime()),
+          };
+          noteRunStart(deps, { startedBy: "api", jobId: null });
+          const failing = vi
+            .spyOn(suggestionStore, "settleRunOf")
+            .mockRejectedValueOnce(new Error("the ledger is unavailable"));
+          let recorded: Awaited<ReturnType<typeof recordUsage>>;
+          let settleCalls = 0;
+          try {
+            recorded = await recordUsage(
+              {
+                task: { owner: OWNER, name: "alt-suggestion", version: 2 },
+                role: "fast",
+                provider: "stub",
+                model: "small",
+                usage: {
+                  model: "small",
+                  tokensIn: 5,
+                  tokensOut: 3,
+                  estimatedCostMicroUsd: null,
+                },
+                result: "answered",
+                code: null,
+                leftOutFields: 0,
+                personId: site.ids.editor ?? null,
+                agentId: null,
+                runId,
+                awaitsReview: true,
+                suggestionId: kept.id,
+              },
+              deps
+            );
+          } finally {
+            settleCalls = failing.mock.calls.length;
+            failing.mockRestore();
+          }
+          // The row was written, and the run is told so, its id with it.
+          expect(settleCalls).toBe(1);
+          expect(recorded.runId).toBe(runId);
+          expect((await ledgerRow(runId))?.result).toBe("waiting");
         },
         SLOW
       );
@@ -2423,7 +2691,12 @@ async function personIn(
 }
 
 /** A session cookie for `userId`, as signing in makes one. */
-async function sessionOf(userId: string, name: string, email: string) {
+async function sessionOf(
+  userId: string,
+  name: string,
+  email: string,
+  claims?: Record<string, unknown>
+) {
   const token = await signAccessToken(
     buildClaims({
       userId,
@@ -2432,6 +2705,8 @@ async function sessionOf(userId: string, name: string, email: string) {
       image: null,
       roleIds: [],
       sessionEpoch: 0,
+      // Verified claims beside the identity, which a field's rule may read.
+      ...(claims === undefined ? {} : { customFields: claims }),
     }),
     process.env.NEXTLY_SECRET ?? ""
   );
@@ -2649,6 +2924,24 @@ async function startSite(dialect: TestDialect): Promise<Site> {
               },
             ],
           },
+          {
+            // Read by every caller but one whose session's verified claims
+            // say their plan is suspended.
+            name: "memo",
+            type: "text" as const,
+            access: {
+              read: (args: { req?: { user?: unknown } }) =>
+                (args.req?.user as { plan?: unknown } | undefined)?.plan !==
+                "suspended",
+            },
+          },
+          {
+            // Presentational only: no name, so its JSON field is stored
+            // beside the entry's other fields.
+            type: "group" as const,
+            label: "Extras",
+            fields: [{ name: "payload", type: "json" as const }],
+          },
         ],
       },
     ],
@@ -2770,6 +3063,12 @@ async function startSite(dialect: TestDialect): Promise<Site> {
         editor: await sessionOf(editorId, "Edith Editor", "editor@words.test"),
         fickle: await sessionOf(fickleId, "Fran Fickle", "fickle@words.test"),
         reader: await sessionOf(readerId, "Rita Reader", "reader@words.test"),
+        readerSuspended: await sessionOf(
+          readerId,
+          "Rita Reader",
+          "reader@words.test",
+          { plan: "suspended" }
+        ),
         translator: await sessionOf(
           translatorId,
           "Tomas Translator",

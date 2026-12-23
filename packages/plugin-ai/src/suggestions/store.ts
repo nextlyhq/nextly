@@ -87,8 +87,10 @@ const KEEP_TRIES = 3;
  * Keeps a new suggestion, `waiting`, and removes any open one for the same
  * target (collection, entry, field, language) in the same transaction: one
  * open suggestion per field and language, the newer replacing the older, so
- * a person never weighs two AI answers for one field. Answers the row kept
- * and the open rows it replaced, whose runs the caller marks discarded.
+ * a person never weighs two AI answers for one field. The runs of those it
+ * replaced are marked discarded in that transaction too, so a replacement
+ * and their settling stand or fall together: no run is left waiting on a
+ * suggestion that is gone. Answers the row kept and the rows it replaced.
  *
  * The one open suggestion per target is the database's to keep: the new row
  * carries the target's open key ({@link openKeyOf}), unique among open rows.
@@ -137,6 +139,11 @@ function keepOnce(
       )
     );
     const replaced = found.filter(row => gone.has(row.id));
+    for (const older of replaced) {
+      if (older.runId !== null) {
+        await updateRunResult(tx, older.runId, "discarded");
+      }
+    }
     await tx.insert(suggestionsTable, {
       ...input,
       id,
