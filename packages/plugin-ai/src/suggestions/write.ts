@@ -223,6 +223,16 @@ async function editorViewOf(
   return entry as Record<string, unknown>;
 }
 
+/** The id an entry is stored under, as a read of it answers it, or undefined. */
+function storedIdOf(
+  entry: Record<string, unknown> | undefined
+): string | undefined {
+  const id = entry?.["id"];
+  return typeof id === "string" || typeof id === "number"
+    ? String(id)
+    : undefined;
+}
+
 /** The started site, which {@link checkResultPlace} made sure of. */
 function siteOf(deps: StepDeps): SuggestionSite {
   const site = suggestionsOf(deps.runtime);
@@ -276,10 +286,15 @@ export async function keepRunSuggestion(
     });
   }
   const columns = attributionColumnsOf(run, answeredBy);
+  // Kept under the id the entry is stored under, as the run's admitted read
+  // answers it: a database that compares ids without their case (MySQL)
+  // lets another spelling name the same entry, and one field must have one
+  // open key however a run spelled it.
+  const entryId = storedIdOf(snapshots.get(run)?.entry) ?? target.id;
   // The runs of the suggestions it replaces are settled as it keeps this one.
   const { kept } = await keepSuggestion(site.db, site.dialect, {
     collection: target.collection,
-    entryId: target.id,
+    entryId,
     field: target.field,
     language: target.locale,
     // Wrapped, so null and plain text read back alike on every database.
@@ -293,7 +308,7 @@ export async function keepRunSuggestion(
     run.request.personId,
     factsOf(attributionOf(columns), {
       collection: target.collection,
-      entryId: target.id,
+      entryId,
       field: target.field,
       language: target.locale,
       suggestionId: kept.id,

@@ -2954,6 +2954,32 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "keeps a suggestion under the id its entry is stored under, whatever spelling the run named",
+        async () => {
+          await startedSuggestions();
+          const id = await entry("notes", "spelled alt");
+          const spelled = id.toUpperCase();
+          expect(spelled).not.toBe(id);
+          const ran = await run("alt-suggestion", "notes", spelled, {
+            user: site.ids.editor ?? "",
+          });
+          if (dialect === "mysql") {
+            // MySQL compares ids without their case, so the run names the
+            // entry; its suggestion is kept under the entry's own id, one
+            // open key for the field however the run spelled it.
+            expect(ran).toEqual({ code: null, status: null });
+            const rows = await rowsOf(id);
+            expect(rows.map(row => row.entryId)).toEqual([id]);
+          } else {
+            // Elsewhere the spelling names no entry at all.
+            expect(ran.code).toBe("AI_TARGET_NOT_FOUND");
+            expect(await rowsOf(id)).toEqual([]);
+          }
+        },
+        SLOW
+      );
+
+      it(
         "lists each open suggestion in the state its field is in now, as its detail does, without waiting for a review",
         async () => {
           const { db, dialect } = await startedSuggestions();
