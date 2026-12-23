@@ -509,6 +509,15 @@ describe("keepDeniedAtStored, a resend inside rows that repeat an id", () => {
 });
 
 describe("storedProvenance: the rows the restoration put back, and the update's own", () => {
+  it("takes a row past the rows the rules left, which no restoration put back, for the caller's", () => {
+    // Fails closed: told as stored, the row's values would skip the rules that judge a writer's.
+    const restored = { rows: [{ id: "a" }, { id: "b" }, { n: 2.5 }] };
+    const permitted = { rows: [{ id: "a" }, { id: "b" }] };
+    expect([...storedProvenance(restored, permitted, new Set()).paths]).toEqual(
+      []
+    );
+  });
+
   const denyRowsField = (field: string) => deniesInRowsOf("rows", field);
 
   it("records only the stored row put back, never the caller's new row", async () => {

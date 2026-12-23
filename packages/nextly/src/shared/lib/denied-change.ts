@@ -1026,10 +1026,13 @@ function storedListPaths(
   let next = 0;
   before.forEach((row, index) => {
     const at = `${prefix}[${index}]`;
-    if (walk.restoredRows.has(at) || next >= after.length) {
+    if (walk.restoredRows.has(at)) {
       recordStored(walk, at, row);
       return;
     }
+    // A row past the rows the rules left, which no restoration recorded putting back, is taken
+    // for the caller's: told as stored, its values would skip the rules that judge a writer's own.
+    if (next >= after.length) return;
     storedPaths(row, after[next++], at, walk);
   });
 }
@@ -1886,8 +1889,10 @@ function rowsInShapeOf(
   like: readonly unknown[],
   where: ShapePlace
 ): unknown[] {
-  // `rows` is the stored side (live, or the row a save replaces), as the save pairs them: a list
-  // stored without ids pairs by place, whatever ids `like` has since been given.
+  // `rows`, the value being lined up, is taken as the stored side: for live, and for the row a save
+  // replaces, it is, as the save pairs them, so a list stored without ids pairs by place whatever
+  // ids `like` has since been given. For the pending change and a caller's payload, both held or
+  // sent, the pairing only chooses which row's shape each of their rows is lined up to.
   const likeAt = new Map(pairRowsById(rows, like).kept);
   return rows.map((row, index) => {
     const at = likeAt.get(index);

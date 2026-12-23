@@ -269,6 +269,13 @@ export interface SaveComponentDataParams {
   exact?: boolean;
 
   /**
+   * See `assignRepeaterRowIds`'s `malformedIds`: `"keep"` for a write restoring a version, which
+   * writes the row ids the version holds, as the entry's own rows keep theirs. A restore's write
+   * (`exact`) keeps them too.
+   */
+  malformedIds?: "refuse" | "keep";
+
+  /**
    * The write of the part every language shares, on its own: each instance's
    * shared values and its structures are stored, and no language's text. A
    * text this write holds, or leaves out, inside a group or a repeater says
@@ -416,6 +423,8 @@ interface WriteScope {
   ) => Promise<Record<string, unknown>[]>;
   /** A restore's write: see {@link SaveComponentDataParams.exact}. */
   exact?: boolean;
+  /** See {@link SaveComponentDataParams.malformedIds}. */
+  malformedIds?: "refuse" | "keep";
   /** See {@link SaveComponentDataParams.sharedPartAlone}. */
   sharedPartAlone?: boolean;
   /** See {@link SaveComponentDataParams.languageGoesWith}. */
@@ -540,6 +549,18 @@ function judgingOf(
 }
 
 /**
+ * How this write treats a row id no text keeps (`assignRepeaterRowIds`'s `malformedIds`): a
+ * restore's write (`exact`) and a write restoring a version keep every one; any other refuses one
+ * its writer introduced.
+ */
+function malformedIdsInScope(): "refuse" | "keep" {
+  const scope = writeScope.getStore();
+  return scope?.exact === true || scope?.malformedIds === "keep"
+    ? "keep"
+    : "refuse";
+}
+
+/**
  * Refuse, in a restore's write ({@link SaveComponentDataParams.exact}), an
  * instance id that is given but is no UUID: the write keeps only a UUID
  * (`keptInstanceId`) and would store the instance under another id, and each
@@ -606,7 +627,12 @@ function newWriteScope(
   access: FieldGroupWriteAccess,
   connection: Pick<
     WriteScope,
-    "locale" | "select" | "exact" | "sharedPartAlone" | "languageGoesWith"
+    | "locale"
+    | "select"
+    | "exact"
+    | "malformedIds"
+    | "sharedPartAlone"
+    | "languageGoesWith"
   >
 ): WriteScope {
   // One grants resolver for the whole write, read on its own connection, so
@@ -1276,6 +1302,7 @@ export class FieldGroupMutationService extends BaseService {
       locale: params.locale,
       select: (tableName: string, options: SelectOptions) =>
         this.adapter.select<Record<string, unknown>>(tableName, options),
+      malformedIds: params.malformedIds,
     };
     await writeScope.run(
       newWriteScope(undefined, params.access, connection),
@@ -1494,6 +1521,7 @@ export class FieldGroupMutationService extends BaseService {
       select: (tableName: string, options: SelectOptions) =>
         tx.select<Record<string, unknown>>(tableName, options),
       exact: params.exact === true,
+      malformedIds: params.malformedIds,
       sharedPartAlone: params.sharedPartAlone === true,
       languageGoesWith: params.languageGoesWith !== false,
     };
@@ -3396,9 +3424,10 @@ export class FieldGroupMutationService extends BaseService {
     // with the stored instance's rows on an update and fresh on a create.
     // The instance's own id is not a field and is left as the save path set
     // it.
-    // A restore's write (`exact`) writes what a version holds: never refused for a row id.
+    // A restore's write (`exact`), and a write restoring a version, write what they hold: never
+    // refused for a row id (`malformedIdsInScope`).
     assignRepeaterRowIds(instance, stored, componentFields, reach, {
-      malformedIds: writeScope.getStore()?.exact === true ? "keep" : "refuse",
+      malformedIds: malformedIdsInScope(),
     });
     return "written";
   }

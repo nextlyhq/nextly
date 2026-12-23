@@ -5775,6 +5775,9 @@ export class SingleMutationService extends BaseService {
             // the caller and trust the Single's own fields are judged with,
             // a visitor by the same Public role as the Single's gate.
             access: fieldGroupWriteAccessOf(options, this.fieldRuleVisitor),
+            // A version restore writes the row ids the version holds, inside instances as on the
+            // Single's own rows: never refused for one (`restorePolicyOf`).
+            malformedIds: restorePolicyOf(options.sourceVersionNo),
             // The Single's write, on its transaction, so a field inside an
             // instance that reads the library judges it as the Single's own.
             // Its language and top-level payload go with it, so such a field
@@ -8762,7 +8765,10 @@ export class SingleMutationService extends BaseService {
         Array.isArray(value) ? value : value === null ? [] : [value]
       ).map(String);
     }
-    assignRepeaterRowIds(data, undefined, fieldConfigs, reach);
+    // A restore from a backup writes what the backup holds: never refused for a row id it carries.
+    assignRepeaterRowIds(data, undefined, fieldConfigs, reach, {
+      malformedIds: "keep",
+    });
     coerceDateFieldsToDate(data, fieldConfigs);
     const row = restorableRowOf(
       keysToSnakeCase(serializeJsonFields(data, fieldConfigs)) as Record<

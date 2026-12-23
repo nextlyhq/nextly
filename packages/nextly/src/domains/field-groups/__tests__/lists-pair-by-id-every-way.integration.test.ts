@@ -123,6 +123,10 @@ describeEachDialect("lists pair by id", dialect => {
         fields: [fieldGroup({ name: "lead", components: ["gem", "pearl"] })],
       }),
       fieldGroup({ name: "stand", component: "stand" }),
+      // Instances holding a list of instances with a protected value; and the same list, which the
+      // holding field group's own rule keeps from the writer.
+      fieldGroup({ name: "decks", component: "deck", repeatable: true }),
+      fieldGroup({ name: "vaults", component: "vault", repeatable: true }),
     ];
 
     beforeAll(async () => {
@@ -147,6 +151,29 @@ describeEachDialect("lists pair by id", dialect => {
           defineFieldGroup({
             slug: "pearl",
             fields: [text({ name: "words" })],
+          }),
+          defineFieldGroup({
+            slug: "deck",
+            fields: [
+              text({ name: "label" }),
+              fieldGroup({
+                name: "badges",
+                component: "card",
+                repeatable: true,
+              }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "vault",
+            fields: [
+              text({ name: "label" }),
+              fieldGroup({
+                name: "badges",
+                component: "card",
+                repeatable: true,
+                access: { update: notTheWriter },
+              }),
+            ],
           }),
           defineFieldGroup({
             slug: "stand",
@@ -456,6 +483,49 @@ describeEachDialect("lists pair by id", dialect => {
           );
         }
       );
+
+      it("gives a copy of an instance, sent under a repeat of its id, nothing of the stored one's protected values", async () => {
+        const path = await made(entity, {
+          decks: [{ label: "one", badges: [{ words: "b", secret: "S" }] }],
+        });
+        const writer = await documentRequests(t, WRITER);
+        const [deck] = (await writer.read(path, "en", "&draft=1"))
+          .decks as Doc[];
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          decks: [deck, { ...deck, label: "copy", badges: [] }],
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        const after = await live(path, "decks");
+        const copy = after.find(row => row.label === "copy");
+        expect(copy?.badges ?? []).toEqual([]);
+      });
+
+      it("saves the rest where an instance's own rule keeps a list of it, sent without ids, from the writer", async () => {
+        const path = await made(entity, {
+          vaults: [{ label: "one", badges: [{ words: "b", secret: "S" }] }],
+        });
+        const before = await live(path, "vaults");
+        const writer = await documentRequests(t, WRITER);
+        const [vault] = (await writer.read(path, "en", "&draft=1"))
+          .vaults as Doc[];
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          vaults: [
+            {
+              ...vault,
+              label: "edited",
+              badges: (vault.badges as Doc[]).map(({ id: _id, ...row }) => row),
+            },
+          ],
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        const [after] = await live(path, "vaults");
+        expect(after.label).toBe("edited");
+        expect(after.badges).toEqual(before[0]?.badges);
+      });
 
       it("refuses a field group's own list resent without ids beside a protected stored instance", async () => {
         const path = await made(entity, {

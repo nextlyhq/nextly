@@ -63,6 +63,11 @@ interface RowIdWalk {
   newId: () => string;
   /** See {@link RowIdOptions.malformedIds}. */
   malformedIds: "refuse" | "keep";
+  /**
+   * Every id the stored value, and each document of `alsoStored`, holds at any depth: built the
+   * first time a malformed id is met, which is rare, so no ordinary write pays for it.
+   */
+  storedIds: () => ReadonlySet<string>;
 }
 
 /** How a write gives its rows ids. */
@@ -77,6 +82,12 @@ export interface RowIdOptions {
    * the system holds and keeps every such id.
    */
   malformedIds?: "refuse" | "keep";
+  /**
+   * Other documents the system holds whose row ids count as stored for that check, as the stored
+   * value's own do wherever they sit in it: a held change being published holds rows its earlier
+   * save kept, whose live rows may since have gone.
+   */
+  alsoStored?: readonly unknown[];
 }
 
 /**
@@ -95,12 +106,39 @@ export function assignRepeaterRowIds(
   reach: FieldGroupReach,
   options: RowIdOptions = {}
 ): void {
+  let storedIds: Set<string> | undefined;
   const walk: RowIdWalk = {
     reach,
     newId: options.newId ?? randomUUID,
     malformedIds: options.malformedIds ?? "refuse",
+    storedIds: () => {
+      if (storedIds === undefined) {
+        storedIds = new Set();
+        for (const held of [stored, ...(options.alsoStored ?? [])]) {
+          collectIds(held, storedIds);
+        }
+      }
+      return storedIds;
+    },
   };
   assignLevel(data, stored, fields, walk, true, new WeakSet(), "");
+}
+
+/**
+ * Every string `id` `value` holds, at any depth, a container stored as JSON text read as its value:
+ * the ids the system holds for a row, wherever the row sits, so one moved under another parent, or
+ * under a parent given a fresh id, is still known.
+ */
+function collectIds(value: unknown, into: Set<string>): void {
+  const held = parsedValue(value);
+  if (Array.isArray(held)) {
+    for (const item of held) collectIds(item, into);
+    return;
+  }
+  if (!isPlainRecord(held)) return;
+  const id = rowId(held);
+  if (id !== undefined) into.add(id);
+  for (const key of Object.keys(held)) collectIds(held[key], into);
 }
 
 /**
@@ -280,7 +318,7 @@ function assignRows(
   rows.forEach((row, index) => {
     if (!isPlainRecord(row)) return;
     const at = `${path}[${String(index)}]`;
-    refuseIntroducedMalformedId(row, storedById, walk, at);
+    refuseIntroducedMalformedId(row, walk, at);
     const { id, partner } = rowIdentity(row, index, previous, {
       fields,
       instanceFields: instanceFieldsFor(walk.reach),
@@ -297,14 +335,14 @@ function assignRows(
 
 /**
  * Refuse a sent row whose id holds a control character or half of a surrogate pair
- * (`isMalformedRowId`) where the writer introduced it: the stored list does not carry it, and the
- * walk refuses (`malformedIds`). One the stored list carries is the system's own, read and sent
- * back as it was, and kept, so a row saved under such an id before stays savable, publishable and
- * restorable.
+ * (`isMalformedRowId`) where the writer introduced it: nothing the system holds carries it
+ * (`storedIds`, anywhere in the stored value, not only in the list at the row's place), and the
+ * walk refuses (`malformedIds`). One the system holds is its own, read and sent back as it was,
+ * and kept, so a row saved under such an id before stays savable, publishable and restorable,
+ * moved under another parent included.
  */
 function refuseIntroducedMalformedId(
   row: Record<string, unknown>,
-  storedById: ReadonlyMap<string, unknown>,
   walk: RowIdWalk,
   at: string
 ): void {
@@ -313,7 +351,7 @@ function refuseIntroducedMalformedId(
     walk.malformedIds === "refuse" &&
     given !== undefined &&
     isMalformedRowId(given) &&
-    !storedById.has(given)
+    !walk.storedIds().has(given)
   ) {
     refuseMalformedRowId(at);
   }
@@ -406,16 +444,10 @@ function assignInstances(
     // its id. Sent, the id is kept (a repeat in the list names a copy, which gets its own); sent
     // without one, the instance gets a fresh id, never a stored instance's by its place.
     const used = new Set<string>();
-    const storedById = new Map(
-      storedList.flatMap(stored => {
-        const id = rowId(stored);
-        return id === undefined ? [] : [[id, stored] as const];
-      })
-    );
     value.forEach((instance, index) => {
       if (!isPlainRecord(instance)) return;
       const at = `${path}[${String(index)}]`;
-      refuseIntroducedMalformedId(instance, storedById, walk, at);
+      refuseIntroducedMalformedId(instance, walk, at);
       const candidate = storedInstanceFor(instance, index, storedList);
       const given = rowId(instance);
       const id = given !== undefined && !used.has(given) ? given : walk.newId();

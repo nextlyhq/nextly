@@ -320,6 +320,79 @@ describe("assignRepeaterRowIds", () => {
     }
   });
 
+  it("keeps a stored such id the list at the row's place does not hold, as one held elsewhere in the value", () => {
+    // Rows that declare their own `id` pair by place, so reordering them puts a nested row beside
+    // another parent's stored list; a parent without an id that gets a fresh one loses its own.
+    const authored = [
+      {
+        name: "codes",
+        type: "repeater",
+        fields: [
+          { name: "id", type: "number" },
+          {
+            name: "lines",
+            type: "repeater",
+            fields: [{ name: "label", type: "text" }],
+          },
+        ],
+      },
+    ];
+    const data = {
+      codes: [
+        { id: 2, lines: [] },
+        { id: 1, lines: [{ id: "x\u0007", label: "kept" }] },
+      ],
+    };
+    assignRepeaterRowIds(
+      data,
+      {
+        codes: [
+          { id: 1, lines: [{ id: "x\u0007", label: "kept" }] },
+          { id: 2, lines: [] },
+        ],
+      },
+      authored,
+      NO_FIELD_GROUPS,
+      { newId: counter() }
+    );
+    expect(
+      (data.codes[1] as { lines: Array<{ id: unknown }> }).lines[0]?.id
+    ).toBe("x\u0007");
+    const nested = [
+      {
+        name: "lines",
+        type: "repeater",
+        fields: [
+          {
+            name: "items",
+            type: "repeater",
+            fields: [{ name: "text", type: "text" }],
+          },
+        ],
+      },
+    ];
+    const value = { lines: [{ items: [{ id: "bad\u0001", text: "one" }] }] };
+    assignRepeaterRowIds(
+      value,
+      { lines: [{ items: [{ id: "bad\u0001", text: "one" }] }] },
+      nested,
+      NO_FIELD_GROUPS,
+      { newId: counter() }
+    );
+    expect(
+      (value.lines[0] as { items: Array<{ id: unknown }> }).items[0]?.id
+    ).toBe("bad\u0001");
+  });
+
+  it("keeps such an id another document the system holds carries (`alsoStored`)", () => {
+    const data = { lines: [{ id: "x\u0007", label: "held" }] };
+    assignRepeaterRowIds(data, { lines: [] }, LINES, NO_FIELD_GROUPS, {
+      newId: counter(),
+      alsoStored: [{ lines: [{ id: "x\u0007", label: "held" }] }],
+    });
+    expect(rowsOf(data)[0]?.id).toBe("x\u0007");
+  });
+
   it("keeps every such id on a restore or a field rewrite", () => {
     const data = { lines: [{ id: "\ud800x", label: "x" }] };
     assignRepeaterRowIds(data, undefined, LINES, NO_FIELD_GROUPS, {

@@ -208,6 +208,7 @@ import {
   assignRepeaterRowIds,
   reachesRepeaterField,
   restorePolicyOf,
+  type RowIdOptions,
 } from "../../../shared/lib/repeater-row-ids";
 import { issuesTheReaderMaySee } from "../../../shared/lib/unreadable-field-issues";
 import { recordWriteReceipt } from "../../../shared/lib/write-receipt";
@@ -3634,6 +3635,8 @@ export class CollectionMutationService extends BaseService {
       savedSlug?: unknown;
       /** See `assignRepeaterRowIds`'s `malformedIds`: `"keep"` for a restore or a field rewrite. */
       malformedIds?: "refuse" | "keep";
+      /** See `assignRepeaterRowIds`'s `alsoStored`: a held change being published. */
+      alsoStored?: readonly unknown[];
     }
   ): {
     manyToManyData: Record<string, string[]>;
@@ -3656,6 +3659,7 @@ export class CollectionMutationService extends BaseService {
     // whose write gives their rows ids.
     assignRepeaterRowIds(data, rowIds.stored, fields, rowIds.reach, {
       malformedIds: rowIds.malformedIds,
+      alsoStored: rowIds.alsoStored,
     });
 
     const manyToManyData: Record<string, string[]> = {};
@@ -7955,7 +7959,9 @@ export class CollectionMutationService extends BaseService {
     finalData: Record<string, unknown>,
     fields: T[],
     /** The write's transaction-bound executor, when it holds a connection. */
-    executor?: unknown
+    executor?: unknown,
+    /** How the rows' ids are given: see `assignRepeaterRowIds`'s options. */
+    rowIds: RowIdOptions = {}
   ): Promise<{
     manyToManyFields: T[];
     manyToManyData: Record<string, string[]>;
@@ -7990,7 +7996,7 @@ export class CollectionMutationService extends BaseService {
     // fresh id, and one sent twice keeps it only the first time. Before the
     // field groups placed on the entry go to their own tables, whose write
     // gives their rows ids.
-    assignRepeaterRowIds(finalData, undefined, fields, reach);
+    assignRepeaterRowIds(finalData, undefined, fields, reach, rowIds);
 
     // Only a UI-built many-to-many routes through a junction table. Code-first
     // `hasMany: true` is a JSON array on the parent column, and is converted
@@ -15395,6 +15401,9 @@ export class CollectionMutationService extends BaseService {
         stored: args.live,
         reach: await this.passwordReach(fields, tx.getDrizzle()),
         savedSlug: args.live.slug,
+        // The pending change holds rows its own save kept, whose live rows may since have gone:
+        // a row id it holds is the system's, never refused here as the publisher's.
+        alsoStored: [pendingDocument],
       }
     );
     // Rebuild the companion payload from the promoted document, and do it
@@ -15960,6 +15969,8 @@ export class CollectionMutationService extends BaseService {
       componentLocale: string | undefined;
       /** See `SaveComponentDataParams.sharedPartAlone`. */
       sharedPartAlone?: boolean;
+      /** See `SaveComponentDataParams.malformedIds`: `"keep"` for a version restore. */
+      malformedIds?: "refuse" | "keep";
       manyToManyData: Record<string, string[]>;
       /** Who the write is made as, for each instance's own field rules. */
       caller: {
@@ -15987,6 +15998,7 @@ export class CollectionMutationService extends BaseService {
         data: componentData,
         locale: args.componentLocale,
         ...(args.sharedPartAlone ? { sharedPartAlone: true } : {}),
+        malformedIds: args.malformedIds,
         // A component instance is validated by its own pass inside the
         // field-group service, so the request has to travel with it for a
         // field rule nested in a field group to see the same `user` a
@@ -20461,6 +20473,8 @@ export class CollectionMutationService extends BaseService {
               manyToManyFields,
               componentFieldData,
               componentLocale: params.locale,
+              // A version restore writes the row ids the version holds, in instances too.
+              malformedIds: restorePolicyOf(params.sourceVersionNo),
               manyToManyData,
               caller: params,
               // The entry's write, so a field inside an instance that reads
@@ -26123,8 +26137,11 @@ export class CollectionMutationService extends BaseService {
     const executor = tx.getDrizzle<RelationshipDbExecutor>();
     const [first, ...others] = args.documents;
     const data = detachData(first.values);
+    // A restore from a backup writes what the backup holds: never refused for a row id it carries.
     const { manyToManyFields, manyToManyData, componentFieldData } =
-      await this.prepareCreateWritePayload(data, fields, executor);
+      await this.prepareCreateWritePayload(data, fields, executor, {
+        malformedIds: "keep",
+      });
     this.serializeJsonFieldValues(data, fields);
     this.serializeHasManyRelationships(data, fields);
     coerceDateFieldsToDate(data, fields);
@@ -26307,10 +26324,12 @@ export class CollectionMutationService extends BaseService {
     if (locale === null || document.language === null) return {};
     const executor = tx.getDrizzle();
     const data = detachData(document.values);
+    // A restore from a backup writes what the backup holds: never refused for a row id it carries.
     const { componentFieldData } = await this.prepareCreateWritePayload(
       data,
       fields,
-      executor
+      executor,
+      { malformedIds: "keep" }
     );
     this.serializeJsonFieldValues(data, fields);
     this.serializeHasManyRelationships(data, fields);

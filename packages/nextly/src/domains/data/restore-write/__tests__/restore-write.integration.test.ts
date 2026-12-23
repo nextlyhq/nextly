@@ -97,6 +97,8 @@ const STORIES = "rw_stories";
 const BOARD = "rw_board";
 // A collection whose list of steps names its rows by a number of its own.
 const STEPS = "rw_steps";
+/** A repeater whose rows the system names, each by an id of its own. */
+const LINES = "rw_lines";
 const LANGUAGES = { locales: ["en", "de"], defaultLocale: "en" };
 
 /** The run, for the site's first person: its super-admin. */
@@ -218,6 +220,14 @@ async function boot(dialect: TestDialect): Promise<TestNextly> {
         slug: NOTES,
         status: true,
         fields: [text({ name: "title" })],
+      }),
+      defineCollection({
+        slug: LINES,
+        status: true,
+        fields: [
+          text({ name: "title" }),
+          repeater({ name: "lines", fields: [text({ name: "caption" })] }),
+        ],
       }),
       defineCollection({
         slug: STEPS,
@@ -3651,6 +3661,36 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     expect(
       await t.nextly.findByID({ collection: POSTS, id, locale: "de" })
     ).toMatchObject({ seo: { id: instance, metaTitle: "Hallo SEO" } });
+  });
+
+  it("puts back a row under an id no text keeps, which a backup holds as it was stored", async () => {
+    // Saved before such ids were refused: the backup holds it, and the restore writes what it
+    // holds, never refusing it as a writer's own.
+    const t = await boot(dialect);
+    const id = "5e6f7a8b-9c0d-4ebf-8a1b-2c3d4e5f6a7b";
+    const { versions: _none, ...base } = postInTwoLanguages(id);
+    const lines = [{ id: "bell\u0007", caption: "kept" }];
+    const entry: RestoredEntry = {
+      ...base,
+      slug: LINES,
+      values: { slug: "lines" },
+      languages: {
+        en: {
+          ...base.languages.en,
+          status: null,
+          values: { title: "Lines", lines },
+        },
+        de: {
+          ...base.languages.de,
+          status: null,
+          values: { title: "Linien", lines },
+        },
+      },
+    };
+    expect(await restore(t, entry)).toEqual({ restored: true, id });
+    expect(await t.nextly.findByID({ collection: LINES, id })).toMatchObject({
+      lines: [{ id: "bell\u0007", caption: "kept" }],
+    });
   });
 
   it("puts back a list whose rows its own id field names by number, in every language", async () => {

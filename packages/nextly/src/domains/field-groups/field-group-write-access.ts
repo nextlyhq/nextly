@@ -1193,8 +1193,8 @@ async function keepProtectedNestedInstances(
 ): Promise<void> {
   for (const [sentRow, storedRow] of pairs) {
     const slug = field.slugOf(storedRow);
-    const inner =
-      slug === undefined ? undefined : params.fieldGroupFields.get(slug);
+    if (slug === undefined) continue;
+    const inner = params.fieldGroupFields.get(slug);
     if (!inner) continue;
     await keepProtectedStoredInstances({
       ...params,
@@ -1202,11 +1202,40 @@ async function keepProtectedNestedInstances(
       stored: storedRow,
       heldIn: field.heldOf(storedRow),
       fields: inner,
-      // `written` names the entity's own fields: inside an instance of one it writes, every field
-      // is written, and judged so.
-      written: undefined,
+      // The instance's own fields its field group's rules leave in the update, as the entity's own
+      // rules decide them on the document: one they remove whole is not written, and never refused
+      // for its ids. Absent on a restore or a field rewrite, which refuse nothing for ids.
+      written:
+        params.idlessCopies === "keep"
+          ? undefined
+          : await writtenByOwnRules(sentRow, slug, params.access),
     });
   }
+}
+
+/**
+ * The fields of `instance`, an instance of the field group `slug`, its own update rules leave in
+ * it: the instance's counterpart of the entity's own rules, which `keepDeniedAtStoredOnUpdate`
+ * asks of the document before any refusal for ids.
+ */
+async function writtenByOwnRules(
+  instance: Record<string, unknown>,
+  slug: string,
+  access: FieldGroupWriteAccess
+): Promise<ReadonlySet<string>> {
+  const left = detachData(instance);
+  await applyFieldWriteAccess({
+    kind: "fieldGroup",
+    slug,
+    data: left,
+    operation: "update",
+    user: access.user,
+    authenticatedScope: access.authenticatedScope,
+    overrideAccess: false,
+    id: typeof instance.id === "string" ? instance.id : undefined,
+    grants: access.grants,
+  });
+  return new Set(Object.keys(left));
 }
 
 /**
@@ -1230,13 +1259,20 @@ function keptPairs(
     if (shape.zone && !isStoredBlock(sent, row, shape.slugOf)) return [];
     return [[sent, row]];
   }
-  const byId = new Map(
-    storedRows.flatMap(row =>
-      typeof row.id === "string" ? [[row.id, row] as const] : []
-    )
-  );
+  // By id and occurrence, as a list's rows pair everywhere: the first instance sent under an id is
+  // the first stored one carrying it, and a repeat past them is a copy, a new instance, which
+  // takes nothing of a stored one, a value its writer may not change least of all.
+  const byId = new Map<string, Record<string, unknown>[]>();
+  for (const row of storedRows) {
+    if (typeof row.id !== "string") continue;
+    byId.set(row.id, [...(byId.get(row.id) ?? []), row]);
+  }
+  const claimed = new Map<string, number>();
   return rowsOf(value).flatMap(sent => {
-    const row = typeof sent.id === "string" ? byId.get(sent.id) : undefined;
+    if (typeof sent.id !== "string") return [];
+    const occurrence = claimed.get(sent.id) ?? 0;
+    claimed.set(sent.id, occurrence + 1);
+    const row = byId.get(sent.id)?.[occurrence];
     return row === undefined
       ? []
       : [[sent, row] as [Record<string, unknown>, Record<string, unknown>]];
