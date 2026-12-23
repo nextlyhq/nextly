@@ -10,6 +10,10 @@ import { z } from "zod";
 import { ROLE_AUDIT_KINDS } from "../keys/audit";
 import type { AIProviderKind, AIRoleModel, ResolvedOptions } from "../options";
 import { settings } from "../schema/tables";
+import {
+  recordSettingsChange,
+  type SettingsChangeBy,
+} from "../settings/activity";
 
 import { checkRoleModel } from "./models";
 
@@ -36,12 +40,9 @@ export const ROLE_MAPPING: z.ZodType<AIRoleModel> = z.strictObject({
   fallback: z.strictObject(TARGET).optional(),
 });
 
-/** Who changed a role, and through which door, for the activity log. */
-export interface RoleChange {
+/** Which role changed, who changed it and through which door. */
+export interface RoleChange extends SettingsChangeBy {
   readonly role: AIModelRole;
-  readonly actorUserId: string | null;
-  readonly via: "settings" | "api" | "cli";
-  readonly request?: Request;
 }
 
 /** What the store reaches: the plugin's database and the activity log. */
@@ -195,22 +196,16 @@ export function createRoleStore(
           if ((await replace()) === 0) throw insertFailed;
         }
       }
-      await deps.audit()?.write({
-        kind: ROLE_AUDIT_KINDS.set,
-        actorUserId: change.actorUserId,
-        ...(change.request === undefined ? {} : { request: change.request }),
-        metadata: {
-          role: change.role,
-          provider: mapping.provider,
-          model: mapping.model,
-          ...(mapping.fallback === undefined
-            ? {}
-            : {
-                fallbackProvider: mapping.fallback.provider,
-                fallbackModel: mapping.fallback.model,
-              }),
-          via: change.via,
-        },
+      await recordSettingsChange(deps.audit(), ROLE_AUDIT_KINDS.set, change, {
+        role: change.role,
+        provider: mapping.provider,
+        model: mapping.model,
+        ...(mapping.fallback === undefined
+          ? {}
+          : {
+              fallbackProvider: mapping.fallback.provider,
+              fallbackModel: mapping.fallback.model,
+            }),
       });
     },
 
@@ -220,12 +215,12 @@ export function createRoleStore(
         .delete(settings)
         .where(eq(table.key, settingKey(change.role)));
       if (removed > 0) {
-        await deps.audit()?.write({
-          kind: ROLE_AUDIT_KINDS.cleared,
-          actorUserId: change.actorUserId,
-          ...(change.request === undefined ? {} : { request: change.request }),
-          metadata: { role: change.role, via: change.via },
-        });
+        await recordSettingsChange(
+          deps.audit(),
+          ROLE_AUDIT_KINDS.cleared,
+          change,
+          { role: change.role }
+        );
       }
     },
   };

@@ -11,6 +11,7 @@
  * @module next-blocks-route
  */
 import {
+  compileSiteTokenSheet,
   hashId,
   mayPaginateList,
   type BlockDocument,
@@ -74,7 +75,7 @@ import {
 import { withFontVersions } from "./next-font-versions";
 import { routedFormsFor } from "./next-forms";
 import { checkedLayoutsProvider } from "./next-layouts";
-import { nextLinkFor } from "./next-link";
+import { nextLinkFor, withBasePath } from "./next-link";
 import {
   MEDIA_TAG_COLLECTION,
   inRequestLanguage,
@@ -308,6 +309,35 @@ async function configuredSiteStylesFor(
 }
 
 /**
+ * The site's font faces as their own stylesheet, and the name of its bytes,
+ * as a published page of the route `config` builds draws them: the site
+ * style read as that route reads it, each self-hosted font at its file's
+ * current version, through the one emitter the site sheet uses. For the
+ * stylesheet's own route (`fontsStylesheet`), which serves these bytes by
+ * that name. Empty where the site self-hosts no font.
+ *
+ * @experimental
+ */
+export async function siteFontsSheet(
+  config: BlocksPageConfig
+): Promise<{ readonly css: string; readonly contentHash: string }> {
+  const site = await withFontVersions(
+    await configuredSiteStylesFor(config, true, undefined, () =>
+      Promise.resolve(false)
+    ),
+    config,
+    readerFor(config),
+    { window: undefined }
+  );
+  return (
+    compileSiteTokenSheet({ fonts: site?.fonts ?? [] }).fonts ?? {
+      css: "",
+      contentHash: "",
+    }
+  );
+}
+
+/**
  * The read terms a page is drawn under: with the site's styles reconciled as
  * the renderer reconciles them, so the preparation it reuses has each
  * component copy wearing the block style its style property names.
@@ -487,6 +517,8 @@ export function blocksRouteParts(
     skipLinkLabel: _skipLinkLabel,
     links: _links,
     linkPrefetch: _linkPrefetch,
+    // Read off `bound` where the page is drawn, never forwarded.
+    fontsStylesheet: _fontsStylesheet,
     notFound,
     ...routeConfig
   } = bound;
@@ -1011,6 +1043,11 @@ export function blocksRouteParts(
         ...(bindings === undefined
           ? {}
           : { bindings, onBindingIssues: bindingIssueLog(context) }),
+        // The site's fonts from their own stylesheet, where the route links
+        // them (`fontsStylesheetOf`).
+        ...(await fontsStylesheetOf(bound, () =>
+          showsDrafts(config, entry, context)
+        )),
       };
       const main = routeMainLandmark(bound, context.locale, () =>
         ownMainTarget(document, page.prepared, definitions)
@@ -1085,6 +1122,21 @@ async function softLinkOf(
       (await drafts()) ? false : (bound.linkPrefetch ?? "auto")
     ),
   };
+}
+
+/**
+ * Where the page links the site's fonts from (`fontsStylesheet`), the app's
+ * base path included, since a `<link>` the page draws gets none from Next.js.
+ * None for a page that shows drafts (`showsDrafts`): the stylesheet serves
+ * the published fonts, so a draft's keep to the inline sheet.
+ */
+async function fontsStylesheetOf(
+  bound: Pick<BlocksPageConfig, "fontsStylesheet">,
+  drafts: () => Promise<boolean>
+): Promise<{ readonly fontsStylesheet?: (contentHash: string) => string }> {
+  const href = bound.fontsStylesheet;
+  if (href === undefined || (await drafts())) return {};
+  return { fontsStylesheet: contentHash => withBasePath(href(contentHash)) };
 }
 
 /**

@@ -225,12 +225,26 @@ export class ApprovalRequests {
    * Record a run held for its person's approval, and changes nothing else;
    * or, when the same caller holds the same plan already, that request.
    *
-   * @throws NextlyError (`INVALID_INPUT`) for a request holding nothing.
+   * @throws NextlyError (`INVALID_INPUT`) for a request holding nothing, or
+   *   holding an operation that hands a secret over beside any other.
    */
   async hold(input: HoldRequest): Promise<ApprovalRequestRow> {
     if (input.items.length === 0) {
       throw NextlyError.invalidInput({
         message: "An approval request holds at least one operation.",
+      });
+    }
+    // A run that hands a secret over is the request's only item, whichever
+    // way it was asked for: the secret then answers one decision on one
+    // operation, and such a request never runs as a long plan's data run.
+    if (
+      input.items.length !== 1 &&
+      input.items.some(item => item.handsOver === true)
+    ) {
+      throw NextlyError.invalidInput({
+        message:
+          "An approval request holding an operation that hands a secret over holds that operation alone.",
+        logContext: { reason: "approval-hands-over-with-others" },
       });
     }
     const dedupeKey = dedupeKeyOf(input.caller, input.items);

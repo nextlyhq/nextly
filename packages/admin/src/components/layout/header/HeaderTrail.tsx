@@ -270,14 +270,25 @@ const BACK_STEP_COMPACT = "min-w-0";
  * and the first to shrink (its whole name a tooltip); then the way back, at a
  * hundredth of that (`BACK_STEP_WIDE`); then Content, short, at a thousandth.
  * Each keeps a floor that holds a few letters, so none is drawn over the next.
+ * A name no longer than the floor holds (`SHORT_LABEL`) is never cut short,
+ * so it keeps its own width and no floor: a floor wider than "AI" would pad
+ * the step with blank space after its "/".
  */
 const GROUP_STEP = "min-w-12 max-w-40 shrink";
 const CONTENT_STEP = "min-w-12 shrink-[0.001]";
+const SHORT_STEP = "shrink-0";
+
+/** The longest name, in characters, the 3rem floor holds whole at the trail's 13px. */
+const SHORT_LABEL = 6;
 const CURRENT_STEP = "min-w-16";
 
 /** An outer step's size: Content's, or a group's (`GROUP_STEP`). */
 function outerStepClass(step: BarTrailStep): string {
-  return step.opensMenu === true ? CONTENT_STEP : GROUP_STEP;
+  if (step.opensMenu === true) return CONTENT_STEP;
+  const text = labelText(step);
+  return text !== undefined && text.length <= SHORT_LABEL
+    ? SHORT_STEP
+    : GROUP_STEP;
 }
 
 /** A step's label as text, for a tooltip, where it is text. */

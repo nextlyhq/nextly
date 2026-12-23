@@ -82,6 +82,8 @@ const THING_GROUPS: ReadonlySet<string> = new Set(["repair", "setup"]);
  */
 const CORE_GROUP_SINGULARS: Readonly<Record<string, string>> = Object.freeze({
   agents: "agent",
+  // An agent's own requests for keys a person makes on the approval page.
+  "api-keys": "api-key",
   approvals: "approval",
   backups: "backup",
   events: "event",

@@ -117,6 +117,20 @@ export {
   type PluginNoticeKindDeclaration,
 } from "./domains/notices/notice-kinds";
 
+// A plugin's emails to the site's owners: declared once with
+// `defineSuperAdminEmail`, listed in `contributes.superAdminEmails`, and sent
+// through `ctx.notify.superAdmins`. Re-exported by the plugin SDK.
+// @experimental
+export {
+  defineSuperAdminEmail,
+  type PluginNotifyApi,
+  type SuperAdminEmailDeclaration,
+  type SuperAdminEmailInput,
+  type SuperAdminEmailProblem,
+  type SuperAdminEmailResult,
+  type SuperAdminEmailSkipReason,
+} from "./domains/email/plugin-super-admin-email";
+
 // ============================================================
 // INITIALIZATION API
 // ============================================================

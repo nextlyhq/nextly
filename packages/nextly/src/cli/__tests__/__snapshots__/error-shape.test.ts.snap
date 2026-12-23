@@ -1950,6 +1950,13 @@ exports[`each code, as a command ends with it > OPERATION_OUTSIDE_PROJECT 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/operation-outside-project  (OPERATION_OUTSIDE_PROJECT)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_PAGE_ONLY 1`] = `
+"✗ \`nextly api-keys request\` runs only once a person approves it on the site's approval page, and this run was not that approval's. Nothing was changed.
+  Why:  Some acts hand control over, such as making an API key, so they wait for the one yes an agent can't give itself: a person's approval on the approval page, on every site, staging and preview included.
+  Next: Run it through the site's command door with \`--site <name>\`, so it is held for the approval page, then approve it there.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-page-only  (OPERATION_PAGE_ONLY)"
+`;
+
 exports[`each code, as a command ends with it > OPERATION_PLAN_CHANGED 1`] = `
 "✗ What \`nextly events abandon\` would change, or set off, has changed since its plan was made. Nothing was changed.
   Why:  A run bound to a plan goes ahead only while its target and what it sets off are as the plan found them, and the plan's fingerprint no longer matches.

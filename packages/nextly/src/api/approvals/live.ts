@@ -152,6 +152,8 @@ export function approvedRunDepsOn(site: ApprovedRunSite): ApprovedRunDeps {
         caller: actor.caller,
         site: actor.site,
         activity: actor.activity,
+        // The person's keys, made under this request's approval, for an item that hands one over.
+        ...(actor.apiKeys === undefined ? {} : { apiKeys: actor.apiKeys }),
         // Only the plans this request's approval covers go ahead past the page.
         approval: approvedRunApprovals(
           actor.credential,

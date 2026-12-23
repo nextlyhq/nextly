@@ -11,6 +11,8 @@ import type { ApprovalRequests } from "../../domains/agent-access/approvals/appr
 import type {
   Door,
   OperationAccess,
+  OperationApiKeysContext,
+  OperationHandOver,
   OperationPlan,
   OperationSite,
   RunPerson,
@@ -66,6 +68,19 @@ export interface OperationRunRequest {
    */
   readonly boundTo?: { readonly planId: string; readonly fingerprint: string };
   /**
+   * The approved request this run is the server's run of, and how it runs:
+   * while the person's decision on the approval page is answered
+   * (`page-decision`), or as a step of a long plan's data run (`data-run`).
+   * Only a `page-decision` run may run a page-only operation. Set only by the
+   * server's runner of an approved request, never from a caller's input.
+   *
+   * @experimental
+   */
+  readonly approvedRun?: {
+    readonly requestId: string;
+    readonly via: "page-decision" | "data-run";
+  };
+  /**
    * The configuration file the caller named (`--config`), handed to project
    * work only (`OperationContext.configPath`).
    */
@@ -109,6 +124,14 @@ export interface OperationRunDependencies {
    * @experimental
    */
   readonly approvals?: OperationApprovalsDependency;
+  /**
+   * The API keys of the person the door's caller acts for, held to them by
+   * the door: what an operation that hands a secret over is handed. Left out
+   * by a door that makes no keys.
+   *
+   * @experimental
+   */
+  readonly apiKeys?: OperationApiKeysContext;
 }
 
 /**
@@ -206,6 +229,15 @@ export interface OperationRunOutcome {
   readonly job?: OperationJob;
   /** For a list: where its page ended, from the `meta` of its `{ items, meta }` result. */
   readonly page?: OperationRunPage;
+  /**
+   * The secret a done run of an operation that hands one over handed over
+   * (`OperationRunContext.handOver`): never part of `result`, so only a
+   * caller that reads this field on purpose (the approval page's decision)
+   * passes it on. Absent from every other outcome, a failed one included.
+   *
+   * @experimental
+   */
+  readonly handOver?: OperationHandOver;
 }
 
 /**

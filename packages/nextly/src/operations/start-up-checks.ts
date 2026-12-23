@@ -954,6 +954,87 @@ const personOnlyMarkProblems: DefinitionCheck = op =>
         `its person-only mark is ${quoted(op.personOnly)}; it may only be true, or left out`,
       ];
 
+/** Why a page-only operation could be run past the approval page, one reason each. */
+function pageOnlyShapeProblems(op: OperationDefinition): string[] {
+  const problems: string[] = [];
+  // Only the site's command door holds a run for the approval page: on any
+  // other door it would have no way to run at all, or would run past it.
+  if (
+    !Array.isArray(op.doors) ||
+    op.doors.length !== 1 ||
+    op.doors[0] !== "site"
+  ) {
+    problems.push(
+      "it runs only once approved on the approval page, so its one door is the site's"
+    );
+  }
+  if (op.level !== "critical") {
+    problems.push(
+      `it runs only once approved on the approval page, so it is critical, not ${quoted(op.level)}`
+    );
+  }
+  // A long operation's run is recorded with its input before anything
+  // decides it, and is let go by a data run, never by the page's decision.
+  if (op.long !== false) {
+    problems.push(
+      "it runs only once approved on the approval page, so it is not long-running"
+    );
+  }
+  if (typeof op.plan !== "function") {
+    problems.push(
+      "it runs only once approved on the approval page, which shows its plan, and it has no plan()"
+    );
+  }
+  if (op.chatExposed === true) {
+    problems.push(
+      "it runs only once approved on the approval page, so chat apps never see it"
+    );
+  }
+  if (op.personOnly === true) {
+    problems.push(
+      "it is kept for a person, whose own sign-in the approval page has no part in, and runs only once approved on the page"
+    );
+  }
+  return problems;
+}
+
+/**
+ * The page-only and hand-over marks: each yes, or left out. A page-only
+ * operation runs on the site's door alone, is critical, never long, has a
+ * plan and is kept from chat apps; one that hands a secret over is
+ * page-only, so the secret reaches only the approving person, and is core's,
+ * since a run that hands a secret over is given a way to make one.
+ */
+const pageOnlyMarkProblems: DefinitionCheck = op => [
+  ...yesOrLeftOut("page-only", op.pageOnly),
+  ...yesOrLeftOut("hand-over", op.handsOver),
+  ...(op.pageOnly === true ? pageOnlyShapeProblems(op) : []),
+  ...(op.handsOver === true ? handOverProblems(op) : []),
+];
+
+/** Why a mark named `name` is not a yes or left out, if it isn't. */
+function yesOrLeftOut(name: string, mark: unknown): string[] {
+  return mark === undefined || mark === true
+    ? []
+    : [`its ${name} mark is ${quoted(mark)}; it may only be true, or left out`];
+}
+
+/** Why an operation that hands a secret over may not, one reason each. */
+function handOverProblems(op: OperationDefinition): string[] {
+  const problems: string[] = [];
+  if (op.pageOnly !== true) {
+    problems.push(
+      "it hands a secret over, so it runs only once approved on the approval page, and is not marked page-only"
+    );
+  }
+  if (op.source?.kind !== "core") {
+    problems.push(
+      "it hands a secret over, which only Nextly's own operations may"
+    );
+  }
+  return problems;
+}
+
 /**
  * What it does to content: reads it, at the read level, or writes it, above it; or left out. A
  * write declared at the read level would let an agent change content under a read's approval.
@@ -1040,6 +1121,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   secretMarkProblems,
   secretInputsProblems,
   personOnlyMarkProblems,
+  pageOnlyMarkProblems,
   contentMarkProblems,
   positionalProblems,
   exampleShapeProblems,
