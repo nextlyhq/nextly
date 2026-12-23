@@ -738,11 +738,11 @@ function heldTextShares(
  * Called once on the held document, before it is recorded, answered or split, so every copy of the
  * save carries the same ids.
  *
- * One instance of a field group (a field holding one, not a list) held with no id is named too,
- * since a language's held text is kept by its instance's id (`heldOverlayOf`): the id of the
- * instance `before` (the held document the save replaced) holds for the field where it is that
- * instance (`isStoredOne`: of its field group, under no id), and a new one where it is put in its
- * place, so its text is never laid on another.
+ * Where drafts are kept by part, one instance of a field group (a field holding one, not a list)
+ * held with no id is named too, since a language's held text is kept by its instance's id
+ * (`heldOverlayOf`): the id of the instance `before` (the held document the save replaced) holds
+ * for the field where it is that instance (`isStoredOne`: of its field group, under no id), and a
+ * new one where it is put in its place, so its text is never laid on another.
  */
 export function withRowIds(
   document: Record<string, unknown>,
@@ -783,9 +783,15 @@ function withInstancesNamed(
   // A field naming one field group or several.
   const { single, many } = extractFieldGroupReferences(field);
   if (single === undefined && many === undefined) return value;
-  return (field as { repeatable?: unknown }).repeatable === true
-    ? withListIds(value, field.name, newId)
-    : withInstanceId(value, before, newId, many !== undefined);
+  if ((field as { repeatable?: unknown }).repeatable === true) {
+    return withListIds(value, field.name, newId);
+  }
+  // One instance is named only where a language's text is kept apart from the structure, by the
+  // instance's id. Kept whole, each language's draft names it alone, and two languages naming one
+  // new instance differently would hold two.
+  return draftsKeptByPart()
+    ? withInstanceId(value, before, newId, many !== undefined)
+    : value;
 }
 
 /** A field-group list's rows with an id on each that names none of its own. */
@@ -893,41 +899,45 @@ export async function storePartDrafts(
 }
 
 /**
+ * What a write publishing a held change in one language hands its field-group save: kept by
+ * part, a record of the ids the change gave new instances (`givenIds`), so each keeps the id the
+ * change gave it where it is free, and a language published later finds its held text, kept by
+ * that id, under it. Nothing for any other write.
+ */
+export function publishedChangeIds(promotesHeldChange: boolean): {
+  givenIds?: Map<string, string>;
+} {
+  return promotesHeldChange && draftsKeptByPart()
+    ? { givenIds: new Map<string, string>() }
+    : {};
+}
+
+/**
  * A language's held draft `snapshot` as text keyed the way a stored version keeps it: each field
  * group instance's text by field name, not by the id of the instance it was written for
  * (`heldOverlayOf`), so a version made of the draft holds no key only a held draft reads. Laid on
- * `structures`, the shared draft's values, where it holds the field; else a field's text held for
- * one instance alone is that instance's. Text held for an instance the structure no longer holds
- * is left out, as a publish leaves it.
+ * the structure the draft's text goes on: `structures`, the shared draft's values, where it holds
+ * the field, else `live`, the document as it stands. Text held for an instance that structure does
+ * not hold is left out, as a publish leaves it: which instance it was is never guessed.
  */
 export function heldDraftAsText(
   snapshot: Record<string, unknown>,
   keys: PartKeys,
-  structures: Record<string, unknown>
+  structures: Record<string, unknown>,
+  live: Record<string, unknown>
 ): Record<string, unknown> {
   let out = snapshot;
   for (const [name, shape] of keys.structured) {
     if (!Object.hasOwn(snapshot, name)) continue;
     const held = snapshot[name];
-    const structure = Object.hasOwn(structures, name)
-      ? splitSharedStructure(structures[name], shape).structure
-      : soleInstanceOf(held, shape);
+    const from = Object.hasOwn(structures, name) ? structures : live;
+    const { structure } = splitSharedStructure(from[name], shape);
     const text = heldOverlayOn(held, structure, shape);
     if (text === held) continue;
     if (out === snapshot) out = { ...snapshot };
     out[name] = text;
   }
   return out;
-}
-
-/**
- * The one instance a group's held text names, as a structure to lay it on, where it names exactly
- * one; nothing to lay it on otherwise.
- */
-function soleInstanceOf(held: unknown, shape: SharedStructureShape): unknown {
-  if (shape.kind !== "group" || !isPlainObject(held)) return undefined;
-  const ids = Object.keys(held);
-  return ids.length === 1 ? { id: ids[0] } : undefined;
 }
 
 /**

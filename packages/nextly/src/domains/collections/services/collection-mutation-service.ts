@@ -263,6 +263,7 @@ import {
   restoredHistory,
   restoredRevision,
   type RunVersion,
+  documentBeforeRestore,
   setAsideWorkingDrafts,
   storeRestoredHistory,
   storeRestoredWorkingDrafts,
@@ -554,6 +555,7 @@ import {
   partKeysOf,
   partsPromoted,
   partsWritten,
+  publishedChangeIds,
   SHARED_DRAFT_SLOT,
   sharedFieldsJudged,
   storePartDrafts,
@@ -22154,6 +22156,10 @@ export class CollectionMutationService extends BaseService {
               manyToManyFields,
               componentFieldData,
               componentLocale: params.locale,
+              // A held change published in one language: a new instance keeps
+              // the id the change gave it where it is free, so a language
+              // published later finds its held text under it.
+              ...publishedChangeIds(promotedDraft),
               manyToManyData,
               caller: params,
               // The entry's write, so a field inside an instance that reads
@@ -26745,13 +26751,10 @@ export class CollectionMutationService extends BaseService {
     // Its pending changes kept in its history and cleared, so the editor
     // shows what the restore wrote; then the backup's own, where it brings any.
     if (held) {
-      await setAsideWorkingDrafts(
-        tx,
-        this.versionCapture,
-        ref,
-        run.runId,
-        fields
-      );
+      await setAsideWorkingDrafts(tx, this.versionCapture, ref, run.runId, {
+        fields,
+        live: documentBeforeRestore(previous),
+      });
     }
     await storeRestoredWorkingDrafts(tx, ref, entry.workingDrafts);
     // A version naming the run, in each language: of an entry the collection

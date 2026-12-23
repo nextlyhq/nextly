@@ -2823,7 +2823,6 @@ export class FieldGroupMutationService extends BaseService {
           {
             existing: existingRow,
             givenId: instanceId,
-            replacesTheOne: prepared.replacesTheOne,
             tableName: meta.tableName,
             split: { schema, main, companion, sharedStructures },
             componentFields,
@@ -3061,8 +3060,6 @@ export class FieldGroupMutationService extends BaseService {
       existing: { id: string; tableName: string } | undefined;
       /** The id a new instance was given; see `newInstanceId`. */
       givenId?: unknown;
-      /** Put in place of the field's one stored instance (`prepareZoneBlock`). */
-      replacesTheOne?: boolean;
       tableName: string;
       split: Pick<
         Awaited<
@@ -3118,7 +3115,6 @@ export class FieldGroupMutationService extends BaseService {
       const row = this.buildInsertRow({
         data: split.main,
         id: await this.newInstanceId(store, params.tableName, params.givenId, {
-          replacesTheOne: params.replacesTheOne === true,
           owner: params.parent,
         }),
         componentFields,
@@ -3149,11 +3145,11 @@ export class FieldGroupMutationService extends BaseService {
 
   /**
    * The id a new instance is inserted under. A restore's write keeps the UUID it was given
-   * (`keptInstanceId`). The shared part alone keeps one only where it is free in the table
-   * (`usableGivenInstanceId`), and never for an instance put in place of the field's one stored
-   * instance: the languages' held text there is the stored instance's, and under the id the held
-   * change gave the new one each language's change would lay that text onto it. A fresh id
-   * otherwise.
+   * (`keptInstanceId`). Any other write keeps a given UUID only where it is free in the table
+   * (`usableGivenInstanceId`), and a fresh id otherwise. So does an instance put in place of the
+   * field's one stored instance: a language's held text is kept by the id of the instance it was
+   * written for (`heldOverlayOn`), so the text held for the stored one is never laid on it, and a
+   * language published after another finds its text under the id its change gave the instance.
    *
    * In a publish (`givenIds`), every write keeps a given UUID by the same rule, stores an instance
    * given any other id under a new UUID, and records the id the instance went under where it is not
@@ -3162,16 +3158,12 @@ export class FieldGroupMutationService extends BaseService {
    * it free: the second insert is refused by the table's primary key, and that publish fails and
    * rolls back, its records with it (they live only in its memory). Nothing is lost, and publishing
    * again stores the instance under a new id.
-   *
-   * An instance put in place of the field's one stored instance is stored under a fresh id, as
-   * above, and recorded too: a language's held text is kept by the id of the instance it was
-   * written for (`heldOverlayOn`), so only text written for the new instance is laid on it.
    */
   private async newInstanceId(
     store: Pick<TransactionContext, "selectOne">,
     tableName: string,
     given: unknown,
-    options: { replacesTheOne?: boolean; owner?: InstanceOwner } = {}
+    options: { owner?: InstanceOwner } = {}
   ): Promise<string> {
     const scope = writeScope.getStore();
     const givenIds = scope?.givenIds;
@@ -3184,10 +3176,7 @@ export class FieldGroupMutationService extends BaseService {
       typeof given === "string" &&
       given !== ""
     ) {
-      const stored =
-        options.replacesTheOne === true
-          ? crypto.randomUUID()
-          : await usableGivenInstanceId(store, tableName, given);
+      const stored = await usableGivenInstanceId(store, tableName, given);
       if (stored !== given)
         givenIds.set(givenIdKey(options.owner, given), stored);
       return stored;
@@ -3195,7 +3184,6 @@ export class FieldGroupMutationService extends BaseService {
     const kept = keptInstanceId(given);
     if (kept === undefined) return crypto.randomUUID();
     if (writeScope.getStore()?.exact === true) return kept;
-    if (options.replacesTheOne === true) return crypto.randomUUID();
     return usableGivenInstanceId(store, tableName, kept);
   }
 

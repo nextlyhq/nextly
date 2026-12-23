@@ -54,6 +54,35 @@ describe("applyComponentReadAccess", () => {
     expect(JSON.stringify(entry)).toContain('"b"');
   });
 
+  // Broken by judging a language's held text, kept by instance id, as one instance: no key is a
+  // field's name, so the rule on `secret` would find nothing to remove.
+  it("judges a held draft's text of a one-instance field, kept by instance id, entry by entry", async () => {
+    const card = [
+      { name: "title", type: "text" },
+      { name: "secret", type: "text", access: denied },
+    ];
+    registerFieldFunctions("fieldGroup", "card", card);
+    const entry = {
+      hero: {
+        "1f0c2b5e-0000-4000-8000-0000000000aa": { title: "a", secret: "S-1" },
+        "1f0c2b5e-0000-4000-8000-0000000000bb": { title: "b", secret: "S-2" },
+      },
+    };
+
+    await applyComponentReadAccess(
+      entry,
+      fields({ name: "hero", type: "component", component: "card" }),
+      new Map([["card", fields(...card)]]),
+      caller
+    );
+
+    expect(JSON.stringify(entry)).not.toMatch(/S-\d/);
+    expect(entry.hero).toEqual({
+      "1f0c2b5e-0000-4000-8000-0000000000aa": { title: "a" },
+      "1f0c2b5e-0000-4000-8000-0000000000bb": { title: "b" },
+    });
+  });
+
   it("judges a live single component by its declared component, whatever type it claims", async () => {
     registerFieldFunctions("fieldGroup", "card", [
       { name: "title", type: "text" },

@@ -779,7 +779,10 @@ export function heldOverlayOn(
   const parsed = valueOf(structure);
   if (shape.kind === "group") {
     const instance = instanceHeld(parsed);
-    if (!isPlainRecord(instance)) return held;
+    // No instance to lay it on: text kept for an instance is none of the field's.
+    if (!isPlainRecord(instance)) {
+      return keyedByInstance(held, shape) ? {} : held;
+    }
     const levelShape = shapeOfRow(instance, shape);
     if (!keyedByInstance(held, shape)) {
       return innerByStep(held, instance, levelShape, heldOverlayOn);

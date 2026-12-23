@@ -178,6 +178,7 @@ import {
   restoredHistory,
   restoredRevision,
   type RunVersion,
+  documentBeforeRestore,
   setAsideWorkingDrafts,
   storeRestoredHistory,
   storeRestoredWorkingDrafts,
@@ -383,6 +384,7 @@ import {
   holdsPendingChange,
   partKeysOf,
   partsWritten,
+  publishedChangeIds,
   SHARED_DRAFT_SLOT,
   sharedFieldsJudged,
   storePartDrafts,
@@ -5757,6 +5759,10 @@ export class SingleMutationService extends BaseService {
             fields: fieldConfigs,
             data,
             locale: options.locale,
+            // A held change published in one language: a new instance keeps
+            // the id the change gave it where it is free, so a language
+            // published later finds its held text under it.
+            ...publishedChangeIds(promotedDraft),
             // A component instance is validated by its own pass inside the
             // field-group service, so the request has to travel with it for a
             // field rule nested in a field group to see the same `user` a
@@ -8100,7 +8106,10 @@ export class SingleMutationService extends BaseService {
         this.versionCapture,
         { ...ref, entryId: held.id },
         run.runId,
-        singleMeta.fields
+        {
+          fields: singleMeta.fields,
+          live: documentBeforeRestore(held.previous),
+        }
       );
     }
     await storeRestoredWorkingDrafts(tx, ref, entry.workingDrafts);

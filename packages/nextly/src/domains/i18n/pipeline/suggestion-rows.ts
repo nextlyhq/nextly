@@ -277,37 +277,25 @@ function stepsHeld(steps: readonly UnitSegment[]): readonly UnitSegment[] {
  * id.
  */
 function draftHoldsRow(value: unknown, steps: readonly UnitSegment[]): boolean {
-  let from: unknown = value;
-  for (const step of steps) {
-    if ("node" in step) return true;
-    const level = parsedValue(from);
-    const at = "row" in step ? step.row : step.field;
-    if (Array.isArray(level)) {
-      const index = rowKeys(level).indexOf(at);
-      if (index === -1) return false;
-      from = level[index];
-    } else {
-      const held = heldAt(level, at);
-      if (held === undefined) return false;
-      from = held.value;
-    }
+  const [step, ...rest] = steps;
+  if (step === undefined || "node" in step) return true;
+  const level = parsedValue(value);
+  const at = "row" in step ? step.row : step.field;
+  if (Array.isArray(level)) {
+    const index = rowKeys(level).indexOf(at);
+    return index !== -1 && draftHoldsRow(level[index], rest);
   }
-  return true;
-}
-
-/**
- * What a held draft's level holds of the field `at`: its value by the field's name, or, in a
- * language's held text of a field group holding one instance, kept by the instance's id
- * (`heldOverlayOf`), the value an instance's text holds. A suggestion's address names no instance,
- * so any instance's holding it keeps the suggestion, as a held draft's records are kept.
- */
-function heldAt(level: unknown, at: string): { value: unknown } | undefined {
-  if (!isPlainObject(level)) return undefined;
-  if (Object.hasOwn(level, at)) return { value: level[at] };
-  const instance = Object.values(level).find(
-    entry => isPlainObject(entry) && Object.hasOwn(entry, at)
+  if (!isPlainObject(level)) return false;
+  if (Object.hasOwn(level, at)) return draftHoldsRow(level[at], rest);
+  // A language's held text of a field group holding one instance is kept by the instance's id
+  // (`heldOverlayOf`). A suggestion's address names no instance, so the draft holds what it leads
+  // to where any instance's text does, as a held draft's records are kept.
+  return Object.values(level).some(
+    entry =>
+      isPlainObject(entry) &&
+      Object.hasOwn(entry, at) &&
+      draftHoldsRow(entry[at], rest)
   );
-  return isPlainObject(instance) ? { value: instance[at] } : undefined;
 }
 
 /** A document's working draft, as it is stored. */

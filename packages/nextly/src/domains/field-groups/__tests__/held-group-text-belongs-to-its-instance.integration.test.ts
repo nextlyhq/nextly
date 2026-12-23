@@ -219,13 +219,115 @@ describeEachDialectAndStorage(
             kind: "card",
             words: "Z de",
           });
-          // Published, German keeps Z's text.
+          // Published, English has Z back with its text and German keeps Z's.
           expect((await by.publish(path, { locales: "all" })).status).toBe(200);
+          expect(blockOf(await by.read(path, "en"))).toEqual({
+            id: z,
+            kind: "card",
+            words: "Z en",
+          });
           expect(blockOf(await by.read(path, "de"))).toEqual({
             id: z,
             kind: "card",
             words: "Z de",
           });
+        }
+      );
+
+      // Kept by part only under per-language storage. Broken by storing the replacement under an id
+      // other than the one the held change named it by, which German's held text is kept under.
+      it.skipIf(!perLanguageStorage)(
+        `${kind}: an id-less instance of the other kind, published in English with the shared part, keeps German's held text`,
+        async () => {
+          const { path } = await published(kind);
+          await by.ok(
+            by.save(path, "en", {
+              block: { _componentType: "tile", words: "T en" },
+            })
+          );
+          const named = blockOf(await held(path, "en"));
+          await by.ok(
+            by.save(path, "de", {
+              block: { _componentType: "tile", id: named?.id, words: "T de" },
+            })
+          );
+          const english = await by.publish(path, {
+            locales: ["en"],
+            shared: true,
+          });
+          expect(english.status, JSON.stringify(english.json)).toBe(200);
+          const live = blockOf(await by.read(path, "en"));
+          expect(live).toEqual({ id: named?.id, kind: "tile", words: "T en" });
+          expect(blockOf(await held(path, "de"))).toEqual({
+            id: named?.id,
+            kind: "tile",
+            words: "T de",
+          });
+          expect((await by.publish(path, { locales: ["de"] })).status).toBe(
+            200
+          );
+          expect(blockOf(await by.read(path, "de"))).toEqual({
+            id: named?.id,
+            kind: "tile",
+            words: "T de",
+          });
+        }
+      );
+
+      // Kept whole, each language's draft holds the document: an instance held with no id is not
+      // named, so two languages' instances are one, put in the stored one's place once.
+      it.skipIf(perLanguageStorage)(
+        `${kind}: kept whole, an id-less instance of the other kind saved in two languages goes live as one`,
+        async () => {
+          const { path, z } = await published(kind);
+          for (const locale of ["en", "de"]) {
+            await by.ok(
+              by.save(path, locale, {
+                block: { _componentType: "tile", words: `T ${locale}` },
+              })
+            );
+          }
+          expect((await by.publish(path, { locales: "all" })).status).toBe(200);
+          const en = blockOf(await by.read(path, "en"));
+          expect(en).toMatchObject({ kind: "tile", words: "T en" });
+          expect(en?.id).not.toBe(z);
+          expect(blockOf(await by.read(path, "de"))).toEqual({
+            id: en?.id,
+            kind: "tile",
+            words: "T de",
+          });
+        }
+      );
+
+      // Kept by part only under per-language storage. Broken by storing the replacement under an id
+      // other than the one German's held text is kept by.
+      it.skipIf(!perLanguageStorage)(
+        `${kind}: an instance put in another's place and published one language at a time keeps each language's text`,
+        async () => {
+          const { path, z } = await published(kind);
+          const x = randomUUID();
+          await by.ok(by.save(path, "en", { block: card("X en", x) }));
+          await by.ok(by.save(path, "de", { block: card("X de", x) }));
+          // English goes live alone, through an ordinary save that publishes.
+          await by.ok(by.save(path, "en", { status: "published" }));
+          expect(blockOf(await by.read(path, "en"))).toEqual({
+            id: x,
+            kind: "card",
+            words: "X en",
+          });
+          // German's held text is still the new card's, and goes live with German.
+          expect(blockOf(await held(path, "de"))).toEqual({
+            id: x,
+            kind: "card",
+            words: "X de",
+          });
+          await by.ok(by.save(path, "de", { status: "published" }));
+          expect(blockOf(await by.read(path, "de"))).toEqual({
+            id: x,
+            kind: "card",
+            words: "X de",
+          });
+          expect(x).not.toBe(z);
         }
       );
 
@@ -352,6 +454,12 @@ describeEachDialectAndStorage(
           await by.ok(by.save(path, "de", { block: card("X de", x) }));
           const copy = await by.send("POST", `${path}/duplicate`, {});
           expect(copy.status, JSON.stringify(copy.json)).toBeLessThan(300);
+          const copyPath = `collections/held_group_pages/entries/${String(copy.doc.id)}`;
+          // The copy is of the live entry: an instance of its own, and none of the source's held
+          // change.
+          const copied = blockOf(await held(copyPath, "en"));
+          expect(copied).toMatchObject({ kind: "card", words: "Z en" });
+          expect(copied?.id).not.toBe(x);
           expect(blockOf(await held(path, "de"))).toEqual({
             id: x,
             kind: "card",

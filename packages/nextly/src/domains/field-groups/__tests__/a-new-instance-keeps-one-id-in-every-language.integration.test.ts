@@ -13,7 +13,7 @@
  * - a stored zone instance replaced by a new one, the new one carrying the same client-made id in
  *   both languages: the default language's text was lost. A one-instance field's held language
  *   text is kept by the id of the instance it was written for, so a publish lays it on that
- *   instance alone, and the replacement, stored under an id of its own, carries every language's.
+ *   instance alone, and the replacement, stored under the id it was given, carries every language's.
  *
  * And the id itself: a client-made id no instance uses is kept, so the answer names the instance
  * the client sent; one that belongs to another document never attaches that document's instance
@@ -400,13 +400,15 @@ describeEachDialectAndStorage(
             status: "published",
           })
         );
-        await heldInBothThenPublished(path, "block", randomUUID());
+        const given = randomUUID();
+        await heldInBothThenPublished(path, "block", given);
 
-        // One new instance in every language, under an id of its own, carrying each one's text.
+        // One new instance in every language, under the id the client gave it, carrying each one's
+        // text.
         const live = await liveInBoth(path, "block");
-        expect(live.en).toEqual([{ id: live.de[0]?.id, words: "new en" }]);
-        expect(live.de).toEqual([{ id: live.de[0]?.id, words: "new de" }]);
-        expect(live.de[0]?.id).not.toBe(stored?.id);
+        expect(live.en).toEqual([{ id: given, words: "new en" }]);
+        expect(live.de).toEqual([{ id: given, words: "new de" }]);
+        expect(given).not.toBe(stored?.id);
       });
     }
   }

@@ -712,18 +712,59 @@ describe("heldDraftAsText", () => {
       block: { [X]: { words: "X de" }, [Y]: { words: "Y de" } },
     };
     expect(
-      heldDraftAsText(language, keys, { block: { id: Y, words: null } })
+      heldDraftAsText(
+        language,
+        keys,
+        { block: { id: Y, words: null } },
+        { block: { id: X } }
+      )
     ).toEqual({ title: "eins", block: { words: "Y de" } });
   });
 
-  it("takes the one instance a group's text names where no shared draft holds the field", () => {
+  // Broken by guessing the instance from the held text: text held for X is never laid on Y.
+  it("lays it on the live instance where no shared draft holds the field, and on nothing else", () => {
+    const held = { block: { [X]: { words: "X de" } } };
+    expect(heldDraftAsText(held, keys, {}, { block: { id: X } })).toEqual({
+      block: { words: "X de" },
+    });
+    expect(heldDraftAsText(held, keys, {}, { block: { id: Y } })).toEqual({
+      block: {},
+    });
+    // A field the shared draft cleared holds no instance: the text is laid on none.
     expect(
-      heldDraftAsText({ block: { [X]: { words: "X de" } } }, keys, {})
-    ).toEqual({ block: { words: "X de" } });
+      heldDraftAsText(held, keys, { block: null }, { block: { id: X } })
+    ).toEqual({ block: {} });
+  });
+
+  it("puts back a group's text inside a group with no id, by the live structure", () => {
+    const nested: PartKeys = {
+      language: new Set(),
+      shared: new Set(),
+      structured: new Map([
+        [
+          "layout",
+          {
+            kind: "group" as const,
+            texts: [],
+            inner: { hero: { kind: "group", texts: ["title"], inner: {} } },
+          },
+        ],
+      ]),
+    };
+    expect(
+      heldDraftAsText(
+        { layout: { hero: { [X]: { title: "Unsaved" } } } },
+        nested,
+        {},
+        { layout: { hero: { id: X, title: "Live" } } }
+      )
+    ).toEqual({ layout: { hero: { title: "Unsaved" } } });
   });
 
   it("leaves a text held before it was kept by instance as it is", () => {
     const legacy = { block: { words: "old de" } };
-    expect(heldDraftAsText(legacy, keys, { block: { id: Y } })).toEqual(legacy);
+    expect(heldDraftAsText(legacy, keys, { block: { id: Y } }, {})).toEqual(
+      legacy
+    );
   });
 });

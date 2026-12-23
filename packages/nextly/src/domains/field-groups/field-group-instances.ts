@@ -242,9 +242,14 @@ export async function forEachFieldGroupInstance(
   ): Promise<void> {
     // A field that isn't repeatable holds one instance, whichever field groups it offers.
     const alone = (field as { repeatable?: unknown }).repeatable !== true;
+    // A language's held draft keeps such a field's text by the id of the instance it was written
+    // for (`heldOverlayOf`): each entry is an instance's text, judged as that instance.
+    const instances = alone
+      ? rows.flatMap(row => heldTextByInstance(row, field) ?? [row])
+      : rows;
     for (const { slug, instance } of componentInstances(
       field,
-      rows,
+      instances,
       options.declaredComponentDecides
     )) {
       if (slug === null) {
@@ -274,6 +279,44 @@ export async function forEachFieldGroupInstance(
       }
     }
   }
+
+  /**
+   * The entries of `row` where it is a language's held text kept by instance id rather than an
+   * instance: it names no id and no field group, holds an object under each key, and no key is a
+   * name the field's field groups give a field. Undefined otherwise, and where those names cannot
+   * be read, so the value is judged as it is.
+   */
+  function heldTextByInstance(
+    row: Record<string, unknown>,
+    field: FieldConfig
+  ): Record<string, unknown>[] | undefined {
+    const keys = Object.keys(row);
+    if (
+      keys.length === 0 ||
+      Object.hasOwn(row, "id") ||
+      readFieldGroupType(row) !== undefined
+    ) {
+      return undefined;
+    }
+    const names = new Set<string>();
+    for (const slug of fieldGroupSlugList(field)) {
+      const inner = componentFields.get(slug);
+      if (!inner) return undefined;
+      for (const name of instanceFieldNames(inner)) names.add(name);
+    }
+    if (keys.some(key => names.has(key))) return undefined;
+    const entries = keys.map(key => row[key]);
+    return entries.every(isRecord) ? entries : undefined;
+  }
+}
+
+/** The names an instance keeps its fields under: its fields', through layout containers. */
+function instanceFieldNames(fields: readonly FieldConfig[]): string[] {
+  return fields.flatMap(field => {
+    const name = nameOf(field);
+    if (name !== undefined) return [name];
+    return instanceFieldNames(subFieldsOf(field) ?? []);
+  });
 }
 
 /**

@@ -274,6 +274,16 @@ export async function storeRestoredHistory(
 }
 
 /**
+ * The document as it stood before a restore wrote over it, in any language it was read in: the
+ * structure a held language's text is laid on is every language's. Empty where none was read.
+ */
+export function documentBeforeRestore(
+  previous: ReadonlyMap<string | null, Record<string, unknown>> | null
+): Record<string, unknown> {
+  return previous?.values().next().value ?? {};
+}
+
+/**
  * Set aside the working drafts a document the target holds has, as a restore
  * writes over it: each, the shared one and each language's, is kept in the
  * document's history as a version named as a restore's undo point
@@ -288,10 +298,15 @@ export async function setAsideWorkingDrafts(
   ref: VersionRef,
   runId: string,
   /**
-   * The document's fields. Where its drafts are kept by part, each language's held text of a field
-   * group instance is put back by field name in the version (`heldDraftAsText`), by their keys.
+   * The document's fields, and the document as it stood before the restore wrote over it. Where
+   * its drafts are kept by part, each language's held text of a field group instance is put back
+   * by field name in the version (`heldDraftAsText`): laid on the shared draft's structure, else
+   * on the one it stood with.
    */
-  fields: Parameters<typeof partKeysOf>[0]
+  document: {
+    fields: Parameters<typeof partKeysOf>[0];
+    live: Record<string, unknown>;
+  }
 ): Promise<void> {
   const repository = new VersionsRepository(tx);
   // As they stand now: the delete below removes the rows as they stand.
@@ -301,7 +316,7 @@ export async function setAsideWorkingDrafts(
   if (drafts.length === 0) return;
   // Read on the restore's own transaction, which may have changed the registry it reads.
   const keys = draftsKeptByPart()
-    ? await partKeysOf(fields, { executor: tx.getDrizzle() })
+    ? await partKeysOf(document.fields, { executor: tx.getDrizzle() })
     : undefined;
   const shared = drafts.find(draft => draft.locale === null);
   const structures = snapshotRecord(shared?.snapshot);
@@ -312,7 +327,7 @@ export async function setAsideWorkingDrafts(
       status: "draft",
       snapshot:
         keys !== undefined && draft.locale !== null
-          ? heldDraftAsText(snapshot, keys, structures)
+          ? heldDraftAsText(snapshot, keys, structures, document.live)
           : snapshot,
       createdBy: draft.createdBy,
       importRunId: runId,
