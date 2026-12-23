@@ -11,11 +11,13 @@
  */
 import { Button, Card, Label } from "@nextlyhq/plugin-sdk/admin";
 import {
+  useCallback,
   useEffect,
   useId,
   useRef,
   useState,
   type JSX,
+  type ReactNode,
   type RefObject,
 } from "react";
 
@@ -233,6 +235,49 @@ function EditButtons({
   );
 }
 
+/** Said in the open form when another was asked for while this one holds typed text. */
+function HeldNote({ held }: { held: boolean }): JSX.Element | null {
+  if (!held) return null;
+  return (
+    <p role="status" className="text-sm text-muted-foreground">
+      Finish this instruction first, or cancel it.
+    </p>
+  );
+}
+
+/** The form's state, as {@link useInstructionForm} keeps it. */
+type FormState = ReturnType<typeof useInstructionForm>;
+
+/** The instruction's text box with its counter and what sits beside it, and why it was refused. */
+function InstructionText({
+  state,
+  beside,
+}: {
+  state: FormState;
+  beside: ReactNode;
+}): JSX.Element {
+  const textId = useId();
+  const refusalId = useId();
+  const refused = state.problem !== null;
+  return (
+    <div className="grid gap-1.5">
+      <Label htmlFor={textId}>Instruction</Label>
+      <CountedText
+        id={textId}
+        name="The instruction"
+        value={state.text}
+        rows={4}
+        placeholder="For example: Keep it under two sentences."
+        textRef={state.textBox}
+        {...(refused ? { refusalId } : {})}
+        onChange={state.type}
+        beside={beside}
+      />
+      {refused ? <Refusal id={refusalId}>{state.problem}</Refusal> : null}
+    </div>
+  );
+}
+
 /** The add or edit form's body. */
 function InstructionFormBody({
   form,
@@ -244,6 +289,8 @@ function InstructionFormBody({
   onRemove,
   onCancel,
   onTyped,
+  held,
+  boxRef,
 }: {
   form: InstructionForm;
   instructions: readonly DraftInstruction[];
@@ -256,32 +303,24 @@ function InstructionFormBody({
   onCancel: () => void;
   /** Whether text not yet put in the draft is typed in the form; false once it closes. */
   onTyped: (typed: boolean) => void;
+  /** Whether another form was asked for while this one holds typed text. */
+  held: boolean;
+  boxRef: RefObject<HTMLDivElement | null>;
 }): JSX.Element {
   const forId = useId();
-  const textId = useId();
-  const refusalId = useId();
   const editing = form.kind === "edit" ? form.target : null;
   const state = useInstructionForm(editing, instructions, types, onDone);
   useTypedReport(state.typed, onTyped);
-  // Adding: the counter, then Cancel and Add instruction, on one line.
-  // Editing: the counter and the instruction's history.
-  const beside =
-    editing === null ? (
-      <KeepButtons editing={false} onCancel={onCancel} onDone={state.done} />
-    ) : (
-      <SavedHistory
-        target={saved.find(each => sameTarget(each, editing))}
-        types={types}
-        text={state.text}
-        revision={revision}
-        onRestore={restored => {
-          state.type(restored);
-          state.textBox.current?.focus();
-        }}
-      />
-    );
+  const restore = (restored: string) => {
+    state.type(restored);
+    state.textBox.current?.focus();
+  };
   return (
-    <div className="grid gap-3 border-t border-border bg-muted/40 px-4 py-4 sm:px-5">
+    <div
+      ref={boxRef}
+      className="grid gap-3 border-t border-border bg-muted/40 px-4 py-4 sm:px-5"
+    >
+      <HeldNote held={held} />
       <TargetPicker
         id={forId}
         pickerRef={state.picker}
@@ -291,32 +330,145 @@ function InstructionFormBody({
         types={types}
         onChoose={state.setChosen}
       />
-      <div className="grid gap-1.5">
-        <Label htmlFor={textId}>Instruction</Label>
-        <CountedText
-          id={textId}
-          name="The instruction"
-          value={state.text}
-          rows={4}
-          placeholder="For example: Keep it under two sentences."
-          textRef={state.textBox}
-          {...(state.problem === null ? {} : { refusalId })}
-          onChange={state.type}
-          beside={beside}
+      {editing === null ? (
+        // Adding: the counter, then Cancel and Add instruction, on one line.
+        <InstructionText
+          state={state}
+          beside={
+            <KeepButtons
+              editing={false}
+              onCancel={onCancel}
+              onDone={state.done}
+            />
+          }
         />
-        {state.problem === null ? null : (
-          <Refusal id={refusalId}>{state.problem}</Refusal>
-        )}
-      </div>
-      {editing === null ? null : (
-        <EditButtons
-          onRemove={() => onRemove(editing)}
-          onCancel={onCancel}
-          onDone={state.done}
-        />
+      ) : (
+        // Editing: the counter and the instruction's history, then
+        // Remove instruction, Cancel and Update instruction.
+        <>
+          <InstructionText
+            state={state}
+            beside={
+              <SavedHistory
+                target={saved.find(each => sameTarget(each, editing))}
+                types={types}
+                text={state.text}
+                revision={revision}
+                onRestore={restore}
+              />
+            }
+          />
+          <EditButtons
+            onRemove={() => onRemove(editing)}
+            onCancel={onCancel}
+            onDone={state.done}
+          />
+        </>
       )}
     </div>
   );
+}
+
+/** One instruction's row: what it is for, its text, and Edit. */
+function InstructionRow({
+  name,
+  text,
+  editId,
+  onEdit,
+}: {
+  name: string;
+  text: string;
+  editId: string;
+  onEdit: () => void;
+}): JSX.Element {
+  return (
+    <li className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 px-4 py-3.5 sm:px-5">
+      <div className="grid min-w-0 gap-0.5">
+        <p className="text-sm font-medium text-foreground">{name}</p>
+        <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">
+          {text}
+        </p>
+      </div>
+      <Button
+        id={editId}
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label={`Edit the instruction for ${name}`}
+        onClick={onEdit}
+      >
+        Edit
+      </Button>
+    </li>
+  );
+}
+
+/** Below the list: that there are none yet, when there are none, and Add instruction. */
+function ListFooter({
+  empty,
+  addId,
+  onAdd,
+}: {
+  empty: boolean;
+  addId: string;
+  onAdd: () => void;
+}): JSX.Element {
+  return (
+    <div
+      className={
+        empty ? "px-4 py-3 sm:px-5" : "border-t border-border px-4 py-3 sm:px-5"
+      }
+    >
+      {empty ? (
+        <p className="mb-3 text-sm text-muted-foreground">
+          No instructions yet.
+        </p>
+      ) : null}
+      <Button
+        id={addId}
+        type="button"
+        variant="outline"
+        size="sm"
+        className="gap-1.5"
+        onClick={onAdd}
+      >
+        <PlusIcon />
+        Add instruction
+      </Button>
+    </div>
+  );
+}
+
+/**
+ * Whether the open form holds typed text, told to the page as well. While it
+ * does, Edit and Add instruction don't open another form over it, which would
+ * lose the text: the open form says so and takes focus instead.
+ */
+function useHeldForm(
+  form: InstructionForm | null,
+  onForm: (form: InstructionForm | null) => void,
+  onFormTyped: (typed: boolean) => void
+) {
+  const [typedHere, setTypedHere] = useState(false);
+  const [held, setHeld] = useState(false);
+  const formBox = useRef<HTMLDivElement>(null);
+  const reportTyped = useCallback(
+    (typed: boolean) => {
+      setTypedHere(typed);
+      onFormTyped(typed);
+    },
+    [onFormTyped]
+  );
+  const open = (next: InstructionForm) => {
+    if (form !== null && typedHere) {
+      setHeld(true);
+      formBox.current?.querySelector("textarea")?.focus();
+      return;
+    }
+    setHeld(false);
+    onForm(next);
+  };
+  return { held, formBox, reportTyped, open, release: () => setHeld(false) };
 }
 
 /**
@@ -351,8 +503,14 @@ export function InstructionsList({
   const base = useId();
   const addId = `${base}-add`;
   const editId = (index: number) => `${base}-edit-${String(index)}`;
-  const focusById = (id: string) => {
-    // After the form closes and the button is drawn again.
+  const holding = useHeldForm(form, onForm, onFormTyped);
+  /** After a form closes, focus goes back to the button that opened it, once drawn again. */
+  const returnFocus = (closed: InstructionForm) => {
+    const index =
+      closed.kind === "add"
+        ? -1
+        : instructions.findIndex(each => sameTarget(each, closed.target));
+    const id = index < 0 ? addId : editId(index);
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   };
   const body = (current: InstructionForm) => (
@@ -363,90 +521,52 @@ export function InstructionsList({
       saved={saved}
       types={types}
       revision={revision}
-      onTyped={onFormTyped}
+      onTyped={holding.reportTyped}
+      held={holding.held}
+      boxRef={holding.formBox}
       onDone={instruction => {
+        holding.release();
         onDone(instruction);
         focusHeading();
       }}
       onRemove={target => {
+        holding.release();
         onRemove(target);
         focusHeading();
       }}
       onCancel={() => {
+        holding.release();
         onForm(null);
-        if (current.kind === "add") {
-          focusById(addId);
-          return;
-        }
-        const index = instructions.findIndex(each =>
-          sameTarget(each, current.target)
-        );
-        focusById(index < 0 ? addId : editId(index));
+        returnFocus(current);
       }}
     />
   );
+  const rows = instructions.map((each, index) =>
+    form?.kind === "edit" && sameTarget(form.target, each) ? (
+      <li key={targetKey(each)}>{body(form)}</li>
+    ) : (
+      <InstructionRow
+        key={targetKey(each)}
+        name={targetName(types, each)}
+        text={each.text}
+        editId={editId(index)}
+        onEdit={() => holding.open({ kind: "edit", target: each })}
+      />
+    )
+  );
   return (
     <Card className="overflow-hidden">
-      {instructions.length === 0 ? null : (
-        <ul className="m-0 list-none divide-y divide-border p-0">
-          {instructions.map((each, index) =>
-            form?.kind === "edit" && sameTarget(form.target, each) ? (
-              <li key={targetKey(each)}>{body(form)}</li>
-            ) : (
-              <li
-                key={targetKey(each)}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 px-4 py-3.5 sm:px-5"
-              >
-                <div className="grid min-w-0 gap-0.5">
-                  <p className="text-sm font-medium text-foreground">
-                    {targetName(types, each)}
-                  </p>
-                  <p className="whitespace-pre-wrap break-words text-sm text-muted-foreground">
-                    {each.text}
-                  </p>
-                </div>
-                <Button
-                  id={editId(index)}
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={`Edit the instruction for ${targetName(types, each)}`}
-                  onClick={() => onForm({ kind: "edit", target: each })}
-                >
-                  Edit
-                </Button>
-              </li>
-            )
-          )}
-        </ul>
+      {rows.length === 0 ? null : (
+        <ul className="m-0 list-none divide-y divide-border p-0">{rows}</ul>
       )}
       {form?.kind === "add" ? (
         body(form)
       ) : (
-        <div
-          className={
-            instructions.length === 0
-              ? "px-4 py-3 sm:px-5"
-              : "border-t border-border px-4 py-3 sm:px-5"
-          }
-        >
-          {instructions.length === 0 ? (
-            <p className="mb-3 text-sm text-muted-foreground">
-              No instructions yet.
-            </p>
-          ) : null}
-          <Button
-            id={addId}
-            type="button"
-            variant="outline"
-            size="sm"
-            className="gap-1.5"
-            onClick={() => onForm({ kind: "add" })}
-          >
-            <PlusIcon />
-            Add instruction
-          </Button>
-        </div>
+        <ListFooter
+          empty={instructions.length === 0}
+          addId={addId}
+          onAdd={() => holding.open({ kind: "add" })}
+        />
       )}
     </Card>
   );

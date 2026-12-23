@@ -98,6 +98,8 @@ function answers(
     instructions?: Partial<InstructionsAnswer>;
     neverSend?: NeverSendAnswer["fields"];
     neverSendFails?: boolean;
+    /** A version's cached answer, still being read again. */
+    versionStale?: boolean;
   } = {}
 ): void {
   const instructions: InstructionsAnswer = {
@@ -144,7 +146,9 @@ function answers(
       refetch: () => {
         refetched.push(path);
       },
-      fetching: false,
+      fetching:
+        options.versionStale === true &&
+        path.startsWith("/instructions/version"),
     } as unknown as ReturnType<typeof usePluginRoute>;
   });
 }
@@ -526,6 +530,56 @@ describe("the instructions for collections and fields", () => {
     expect(guard()).toBe("asks");
   });
 
+  it("keeps a form holding typed text open when another is asked for, saying so", () => {
+    answers();
+    renderIn("light", <AIInstructionsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Add instruction" }));
+    const text = screen.getByRole("textbox", { name: "Instruction" });
+    fireEvent.change(text, { target: { value: "One sentence." } });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Edit the instruction for Menu items",
+      })
+    );
+    // Still the add form, its text kept, with focus back in it.
+    const kept = screen.getByRole("textbox", {
+      name: "Instruction",
+    }) as HTMLTextAreaElement;
+    expect(kept.value).toBe("One sentence.");
+    expect(screen.getByRole("combobox", { name: "For" })).toBeTruthy();
+    expect(document.activeElement).toBe(kept);
+    expect(
+      screen.getByText("Finish this instruction first, or cancel it.")
+    ).toBeTruthy();
+    // With nothing typed, Edit opens the other form at once.
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Edit the instruction for Menu items",
+      })
+    );
+    const editing = screen.getByRole("textbox", {
+      name: "Instruction",
+    }) as HTMLTextAreaElement;
+    expect(editing.value).toBe("Name dishes exactly as the menu does.");
+    expect(
+      screen.queryByText("Finish this instruction first, or cancel it.")
+    ).toBeNull();
+    // An edit holding a change keeps Add instruction from replacing it.
+    fireEvent.change(editing, { target: { value: "Never change a price." } });
+    fireEvent.click(screen.getByRole("button", { name: "Add instruction" }));
+    expect(
+      (
+        screen.getByRole("textbox", {
+          name: "Instruction",
+        }) as HTMLTextAreaElement
+      ).value
+    ).toBe("Never change a price.");
+    expect(
+      screen.getByRole("button", { name: "Remove instruction" })
+    ).toBeTruthy();
+  });
+
   it("refuses an instruction over 2,000 characters, or an empty one, in the server's words", () => {
     answers();
     renderIn("light", <AIInstructionsPage />);
@@ -730,6 +784,33 @@ describe("the brand voice's history", () => {
         body: { text: "An older voice." },
       },
     ]);
+  });
+});
+
+describe("an older version", () => {
+  it("is read afresh each time it opens, and never restored from an answer still being read again", () => {
+    answers({ versionStale: true });
+    renderIn("light", <AIInstructionsPage />);
+    // Found first: the page behind an open dialog leaves the accessibility tree.
+    const box = voiceBox();
+    fireEvent.click(screen.getByRole("button", { name: "History (3)" }));
+    fireEvent.click(
+      screen.getAllByRole("button", {
+        name: /View the version of/,
+      })[0] as HTMLElement
+    );
+    expect(read).toHaveBeenCalledWith(
+      expect.objectContaining({
+        path: expect.stringMatching(/^\/instructions\/version\?/) as unknown,
+        staleTime: 0,
+      })
+    );
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).queryByText("An older voice.")).toBeNull();
+    expect(within(dialog).getByText("Reading…")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Restore" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(box.value).toBe(VOICE);
   });
 });
 

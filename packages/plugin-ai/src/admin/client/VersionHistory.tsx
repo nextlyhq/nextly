@@ -32,6 +32,7 @@ import {
 
 import { HistoryIcon } from "./instruction-parts";
 import { Refusal } from "./parts";
+import { isFresh, useAIRead } from "./reads";
 
 /** When a version was saved, as the history writes it: `12 Nov, 10:12`. */
 function savedWhen(iso: string): string {
@@ -75,11 +76,15 @@ function VersionDialog({
   onRestore: (text: string) => void;
   onClose: () => void;
 }): JSX.Element {
-  const read = usePluginRoute<InstructionVersionAnswer>({
-    plugin: AI_PACKAGE,
-    path: AI_ROUTES.version(part, version),
-  });
-  const text = read.data?.text ?? null;
+  // Read afresh each time it opens, and shown only once fresh. A version is
+  // named by its part and number alone, and an instruction removed and made
+  // again numbers its versions anew, so a cached answer may hold the removed
+  // one's text.
+  const read = useAIRead<InstructionVersionAnswer>(
+    AI_ROUTES.version(part, version),
+    { fresh: true }
+  );
+  const text = isFresh(read) ? (read.data?.text ?? null) : null;
   return (
     <Dialog open onOpenChange={next => (next ? undefined : onClose())}>
       <DialogContent size="lg">
