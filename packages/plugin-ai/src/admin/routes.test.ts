@@ -116,9 +116,10 @@ describe("GET /admin-view/models", () => {
     const openai = view.providers[0];
     expect(openai?.candidates.embedding?.length).toBeGreaterThan(0);
     // A model listed for a role can serve it: no embedding model writes.
-    expect(openai?.candidates.writer).not.toEqual(
-      expect.arrayContaining([...(openai?.candidates.embedding ?? [])])
-    );
+    const writer = openai?.candidates.writer ?? [];
+    const embedding = new Set(openai?.candidates.embedding ?? []);
+    expect(writer.length).toBeGreaterThan(0);
+    expect(writer.filter(model => embedding.has(model))).toEqual([]);
   });
 
   it("says whether keys can be saved here, by a seal it throws away", async () => {
@@ -182,6 +183,17 @@ describe("GET /admin-view/people", () => {
       })
     );
     expect(view.people).toEqual({ u1: "Ada Lovelace", u2: null, u3: null });
+  });
+
+  it("answers null for an id that names an object's own property, never dropping it", async () => {
+    const view = await answer<PeopleView>(
+      "/admin-view/people",
+      "http://site.test/x?ids=__proto__,constructor",
+      context({ people: [] })
+    );
+    expect(Object.hasOwn(view.people, "__proto__")).toBe(true);
+    expect(view.people.__proto__).toBeNull();
+    expect(view.people.constructor).toBeNull();
   });
 
   it("refuses an id that is not one, before anything is read", async () => {

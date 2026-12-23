@@ -190,10 +190,12 @@ export function adminViewRoutes(options: ResolvedOptions): PluginRoute[] {
           ids.length === 0
             ? []
             : await ctx.services.users.listUsersByIds(ids, { as: "system" });
-        const people: Record<string, string | null> = {};
-        for (const id of ids) people[id] = null;
-        for (const person of found) people[String(person.id)] = person.name;
-        const view: PeopleView = { people };
+        // Built from entries, so every id asked for is a key of its own: an
+        // id like `__proto__` set by assignment would hit the inherited
+        // setter and be dropped from the answer.
+        const named = new Map<string, string | null>(ids.map(id => [id, null]));
+        for (const person of found) named.set(String(person.id), person.name);
+        const view: PeopleView = { people: Object.fromEntries(named) };
         return respondDoc(view, PRIVATE);
       },
     },
