@@ -628,6 +628,35 @@ export function anyFieldGroupHasAccessRule(
   return false;
 }
 
+/**
+ * Whether the field group `slug`'s own fields, as this registry holds their
+ * rules (their groups' and lists' fields too), declare a create or update
+ * rule that can refuse a write: any but one written as `true`. The rules
+ * the save applies to an instance of it, so a check before the save that
+ * asks this asks what the save will.
+ */
+export function fieldGroupHasWriteRule(slug: string): boolean {
+  const fns = getFieldFunctions("fieldGroup", slug);
+  return fns !== undefined && nestedHasRefusingWriteRule(fns);
+}
+
+/** Whether any of `fns`, at any depth, holds a create or update rule that can refuse. */
+function nestedHasRefusingWriteRule(
+  fns: Record<string, FieldFunctions>
+): boolean {
+  return Object.values(fns).some(
+    entry =>
+      canRefuse(entry.access?.create) ||
+      canRefuse(entry.access?.update) ||
+      (entry.fields !== undefined && nestedHasRefusingWriteRule(entry.fields))
+  );
+}
+
+/** Whether a rule can refuse: one is set, and it isn't written as `true`. */
+function canRefuse(rule: FieldAccessFn | undefined): boolean {
+  return typeof rule === "function" && literalRules.get(rule) !== true;
+}
+
 function nestedHasAccessCallback(
   fns: Record<string, FieldFunctions>,
   operation: "create" | "update" | "read"

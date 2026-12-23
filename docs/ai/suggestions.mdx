@@ -101,7 +101,7 @@ A draft never changes what is live, whatever the collection's hooks do to the sa
 
 ### Fields AI can't fill yet
 
-A field group whose own fields declare edit rules (`access.update`), at any depth, or a group or list holding one, can't be filled by AI yet: the save applies those rules by itself, part by part, and the checks before it don't. A draft into such a field, and an accept of a suggestion for one, is refused before anything is written ("AI can't fill this field yet, because some of its parts have their own edit rules."), and a suggestion stays open. A field group whose fields have no rules of their own is filled as any field is.
+A field group whose own fields declare edit rules (`access.create` or `access.update`), at any depth, or a group or list holding one, can't be filled by AI yet: the save applies those rules by itself, part by part, and the checks before it don't. A draft into such a field, and an accept of a suggestion for one, is refused before anything is written ("AI can't fill this field yet, because some of its parts have their own edit rules."), and a suggestion stays open. A run for such a field is refused before any model is asked. A field group whose fields have no rules of their own, or only rules written as `true`, is filled as any field is. The check is the plugin SDK's experimental `fieldPartsHaveEditRules`, which may go away once core judges those rules for each part itself.
 
 ## What is recorded
 

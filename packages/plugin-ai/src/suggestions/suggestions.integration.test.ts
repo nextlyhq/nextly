@@ -2783,7 +2783,7 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
-        "refuses an accept into a field group whose parts have edit rules of their own, at its top or nested in a group, and saves nothing; one whose parts have none is accepted",
+        "refuses a suggestion run before any model is asked, and an accept with nothing saved, into a field group whose parts have edit rules of their own, at its top, nested in a group, or contributed by a plugin; one whose parts have none is accepted",
         async () => {
           const suggestions = await startedSuggestions();
           const made = await site.t.nextly.create({
@@ -2795,6 +2795,7 @@ function describeSuggestions(dialect: TestDialect): void {
               ruled: { label: "old label", code: "old code" },
               nested: { details: { label: "old label", code: "old code" } },
               open: { label: "old label" },
+              pluginPart: { label: "old label", code: "old code" },
             },
           } as never);
           const id = String(
@@ -2828,8 +2829,20 @@ function describeSuggestions(dialect: TestDialect): void {
           const asked: [string, unknown][] = [
             ["ruled", { label: "new label", code: "new code" }],
             ["nested", { details: { label: "new label", code: "new code" } }],
+            ["pluginPart", { label: "new label", code: "new code" }],
           ];
           for (const [field, value] of asked) {
+            // A run for the field is refused before any model is asked.
+            const sent = site.models.requests.length;
+            const refusedRun = await run(
+              "alt-suggestion",
+              "kits",
+              id,
+              { user: site.ids.editor ?? "" },
+              field
+            );
+            expect(refusedRun.code, field).toBe("FORBIDDEN");
+            expect(site.models.requests.length, field).toBe(sent);
             const { suggestionId, answer } = await accept(field, value);
             expect(answer.status, JSON.stringify(answer.json)).toBe(403);
             expect(JSON.stringify(answer.json)).toContain(
@@ -3513,6 +3526,11 @@ async function startSite(dialect: TestDialect): Promise<Site> {
             component: "kit_nested",
           },
           { name: "open", type: "component" as const, component: "kit_open" },
+          {
+            name: "pluginPart",
+            type: "component" as const,
+            component: "kit_plugin_ruled",
+          },
         ],
       },
       {
@@ -3744,6 +3762,21 @@ async function startSite(dialect: TestDialect): Promise<Site> {
         version: "1.0.0",
         nextly: ">=0.0.0",
         contributes: {
+          // Contributed by the plugin alone, never in the site's own config:
+          // one of its fields no one may update.
+          fieldGroups: [
+            {
+              slug: "kit_plugin_ruled",
+              fields: [
+                { name: "label", type: "text" as const },
+                {
+                  name: "code",
+                  type: "text" as const,
+                  access: { update: () => false },
+                },
+              ],
+            },
+          ] as never,
           aiTasks: [
             task("alt-suggestion", "suggestion"),
             task("alt-draft", "draft"),

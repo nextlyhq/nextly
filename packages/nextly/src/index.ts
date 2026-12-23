@@ -1198,6 +1198,14 @@ export type { PluginDeleteCheck } from "./plugins/entry-delete-access";
 // puts the document live, and each named field's update rule.
 export { mayWriteEntry } from "./plugins/entry-write-access";
 export type { PluginWriteCheck } from "./plugins/entry-write-access";
+// Whether a field holds a field group whose fields have edit rules of their
+// own, which the save applies by itself and the write checks above don't ask
+// yet: for a caller that must store a value whole. Here for
+// `@nextlyhq/plugin-sdk` to publish.
+export {
+  fieldPartsHaveEditRules,
+  type FieldPartsCheck,
+} from "./plugins/field-parts-rules";
 
 // Auth extensibility (D71/D57) — pluggable strategies + auth-flow hooks +
 // challenge protocol. @experimental until a first-party plugin exercises it (D55).

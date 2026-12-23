@@ -167,7 +167,44 @@ const NESTED = defineFieldGroup({
   ],
 });
 
-/** Drafts, and field groups whose parts have edit rules, and one whose parts don't. */
+/** A field group one of whose fields no one may create, only change. */
+const CREATE_RULED = defineFieldGroup({
+  slug: "aid_create_ruled",
+  fields: [
+    text({ name: "label" }),
+    text({ name: "code", access: { create: false } }),
+  ],
+});
+
+/** A field group whose field's rule lets everyone change it. */
+const OPEN_RULE = defineFieldGroup({
+  slug: "aid_open_rule",
+  fields: [text({ name: "label", access: { update: true } })],
+});
+
+/** A field group holding another, whose field no one may update. */
+const OUTER = defineFieldGroup({
+  slug: "aid_outer",
+  fields: [fieldGroup({ name: "core", component: "aid_ruled" } as never)],
+});
+
+/** A field group a plugin contributes, not the site, one of whose fields no one may update. */
+const PLUGIN_RULED = defineFieldGroup({
+  slug: "aid_plugin_ruled",
+  fields: [
+    text({ name: "label" }),
+    text({ name: "code", access: { update: () => false } }),
+  ],
+});
+
+/**
+ * While armed, the next save of `aid_parts` closes its `guarded` field's
+ * update rule as a `beforeUpdate` hook runs, before the save's own field
+ * rules are applied.
+ */
+const guardFlip = { armed: false, closed: false };
+
+/** Drafts, and field groups whose parts have edit rules, and ones whose parts don't. */
 const PARTS = defineCollection({
   slug: "aid_parts",
   status: true,
@@ -175,9 +212,20 @@ const PARTS = defineCollection({
   fields: [
     text({ name: "title" }),
     text({ name: "alt" }),
+    // Open until the stub plugin's `beforeUpdate` hook closes it, mid-save.
+    text({ name: "guarded", access: { update: () => !guardFlip.closed } }),
     fieldGroup({ name: "ruled", component: "aid_ruled" } as never),
     fieldGroup({ name: "nested", component: "aid_nested" } as never),
+    fieldGroup({ name: "createRuled", component: "aid_create_ruled" } as never),
+    fieldGroup({ name: "wrapper", component: "aid_outer" } as never),
+    fieldGroup({ name: "pluginRuled", component: "aid_plugin_ruled" } as never),
+    // A list whose rows hold a field group whose parts have edit rules.
+    repeater({
+      name: "kitRows",
+      fields: [fieldGroup({ name: "part", component: "aid_ruled" } as never)],
+    }),
     fieldGroup({ name: "badge", component: "aid_badge" } as never),
+    fieldGroup({ name: "openRule", component: "aid_open_rule" } as never),
   ],
 });
 
@@ -282,6 +330,8 @@ function stubAI() {
     provides: ["ai"],
     contributes: {
       services: { ai: () => provider },
+      // Contributed by the plugin alone, never in the site's own config.
+      fieldGroups: [PLUGIN_RULED],
       permissions: Object.values(DECLARED).map(p => ({ ...p })),
       aiTasks: [
         {
@@ -305,6 +355,15 @@ function stubAI() {
         if (!retryOnce.armed) return;
         retryOnce.armed = false;
         throw new VersionConflictError();
+      });
+      // Closes `aid_parts`' guarded field to updates, once armed, as a save
+      // of it runs its `beforeUpdate` hooks: before its field rules.
+      ctx.hooks.on("beforeUpdate", "aid_parts", hook => {
+        if (guardFlip.armed) {
+          guardFlip.armed = false;
+          guardFlip.closed = true;
+        }
+        return (hook as { data?: Record<string, unknown> }).data;
       });
       // A site's hook on a collection built in the admin, which adds a value
       // to its many-to-many (kept in a table of its own) as a save is made.
@@ -391,7 +450,7 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
             RETRY,
             PARTS,
           ],
-          fieldGroups: [BADGE, RULED, NESTED],
+          fieldGroups: [BADGE, RULED, NESTED, CREATE_RULED, OPEN_RULE, OUTER],
           localization: { locales: ["en", "fr"], defaultLocale: "en" },
           seedPublic: true,
           plugins: [ai.plugin],
@@ -597,19 +656,69 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         ]);
       });
 
-      it("refuses a draft into a field group whose parts have edit rules of their own, at its top or nested in a group, before anything is written; one whose parts have none saves", async () => {
+      it("refuses a run into a field holding a field group whose parts have edit rules of their own before the provider is asked, and a draft save of one before anything is written; one whose parts have none, or only open rules, saves", async () => {
         const made = (await t.nextly.create({
           overrideAccess: true,
           collection: "aid_parts",
           data: { title: "t", alt: "before", status: "published" },
         } as never)) as unknown as { item: { id: string | number } };
         const id = String(made.item.id);
-        const asked: [string, Record<string, unknown>][] = [
+        const ruled: [string, Record<string, unknown> | unknown[]][] = [
+          // A rule on the group's own field.
           ["ruled", { label: "new label", code: "new code" }],
+          // On a field of a group inside the field group.
           ["nested", { details: { label: "new label", code: "new code" } }],
+          // A create rule, judged where the save adds the instance.
+          ["createRuled", { label: "new label", code: "new code" }],
+          // On a field group inside the field group.
+          ["wrapper", { core: { label: "new label", code: "new code" } }],
+          // On a field group a plugin contributes, not the site's config.
+          ["pluginRuled", { label: "new label", code: "new code" }],
+          // On a field group in a list's rows.
+          ["kitRows", [{ part: { label: "new label", code: "new code" } }]],
         ];
-        for (const [field, value] of asked) {
-          const outcome = await runAs(
+        for (const [field, value] of ruled) {
+          // The run naming the field is refused as it is admitted: the
+          // provider is never asked.
+          let asked = false;
+          const refusal = await runAs(
+            "editor",
+            "aid_parts",
+            id,
+            async () => {
+              asked = true;
+              return undefined;
+            },
+            undefined,
+            field
+          ).then(
+            () => null,
+            (error: unknown) => (NextlyError.is(error) ? error : null)
+          );
+          expect(refusal?.code, field).toBe("FORBIDDEN");
+          expect(refusal?.publicMessage).toContain(
+            "AI can't fill this field yet, because some of its parts have their own edit rules."
+          );
+          expect(asked, field).toBe(false);
+          // A draft of a run admitted for another field may not save it
+          // either: refused before anything is written.
+          const outcome = await runAs("editor", "aid_parts", id, request =>
+            writerOf(request).save({ [field]: value })
+          );
+          expect(outcome, field).toEqual({ refused: "FORBIDDEN" });
+          expect(
+            JSON.stringify((await read("aid_parts", id, true))[field] ?? null),
+            field
+          ).not.toContain("new label");
+        }
+        // The controls: a field group whose parts have no rules of their own,
+        // and one whose field's rule is written as open.
+        const opened: [string, Record<string, unknown>, string][] = [
+          ["badge", { rank: 2 }, "rank"],
+          ["openRule", { label: "an open label" }, "label"],
+        ];
+        for (const [field, value, key] of opened) {
+          const saved = await runAs(
             "editor",
             "aid_parts",
             id,
@@ -617,26 +726,46 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
             undefined,
             field
           );
-          expect(outcome).toEqual({ refused: "FORBIDDEN" });
-          // Nothing of it written, not even the part the editor may change.
+          expect(saved, field).toHaveProperty("saved");
           expect(
-            JSON.stringify((await read("aid_parts", id, true))[field] ?? null)
-          ).not.toContain("new label");
+            (
+              (await read("aid_parts", id, true))[field] as Record<
+                string,
+                unknown
+              >
+            )?.[key]
+          ).toBe(value[key]);
         }
-        // The control: a field group whose parts have no rules of their own.
-        const saved = await runAs(
-          "editor",
-          "aid_parts",
-          id,
-          request => writerOf(request).save({ badge: { rank: 2 } }),
-          undefined,
-          "badge"
-        );
-        expect(saved).toHaveProperty("saved");
-        expect(
-          ((await read("aid_parts", id, true))["badge"] as { rank?: unknown })
-            ?.rank
-        ).toBe(2);
+      });
+
+      it("undoes a draft save whose field the rules closed during the save, the values it did write with it", async () => {
+        const made = (await t.nextly.create({
+          overrideAccess: true,
+          collection: "aid_parts",
+          data: {
+            title: "t",
+            alt: "before",
+            guarded: "old guard",
+            status: "published",
+          },
+        } as never)) as unknown as { item: { id: string | number } };
+        const id = String(made.item.id);
+        guardFlip.armed = true;
+        let outcome: Outcome;
+        try {
+          outcome = await runAs("editor", "aid_parts", id, request =>
+            writerOf(request).save({ guarded: "new guard", alt: "new alt" })
+          );
+        } finally {
+          guardFlip.armed = false;
+          guardFlip.closed = false;
+        }
+        // The control: the rule did close during the save.
+        expect(outcome).toEqual({ refused: "FORBIDDEN" });
+        // Nothing of the save stands, not even the field the rules let by.
+        const draft = await read("aid_parts", id, true);
+        expect(draft["alt"]).toBe("before");
+        expect(draft["guarded"]).toBe("old guard");
       });
 
       it("names the versions an update recorded on the plugin facade alone, never in a REST or Direct API answer", async () => {

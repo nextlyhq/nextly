@@ -1465,6 +1465,20 @@ export { mayDeleteEntry, mayWriteEntry } from "nextly";
 export type { PluginDeleteCheck, PluginWriteCheck } from "nextly";
 
 /**
+ * @experimental Whether one field of a collection holds a field group, itself
+ * or among its groups and lists, whose fields declare a create or update
+ * rule at any depth: rules the save applies to each instance by itself,
+ * keeping a refused part as stored while it saves the rest, and which
+ * `mayWriteEntry` doesn't ask yet. For a caller that must store a value
+ * whole, such as an AI result, to refuse such a field up front. Asked of the
+ * field-group service's schemas and the field-function registry, the sources
+ * the save reads. May go away once core judges field-group child rules
+ * through its per-field write refusals.
+ */
+export { fieldPartsHaveEditRules } from "nextly";
+export type { FieldPartsCheck } from "nextly";
+
+/**
  * Admin UI contributions (P5, D19–D23) — `contributes.admin` author surface.
  * The component-registration runtime lives on `@nextlyhq/plugin-sdk/admin`.
  *

@@ -37,6 +37,7 @@ import {
   type AIProvider,
   type AIRunTarget,
 } from "./ai-contract";
+import { refuseRuledFieldParts } from "./ai-run-field-parts";
 import { refuseSharedInLanguage } from "./ai-run-language";
 import { createAIService, type AIService } from "./ai-service";
 import { aiQuietPluginsOfBoot, aiTurnedOff } from "./ai-switch";
@@ -170,6 +171,10 @@ export function aiService(): AIService {
           target,
           [target.field]
         );
+        // A result for a field whose parts have edit rules of their own
+        // couldn't be stored whole: refused before the provider is asked,
+        // for a suggestion as for a draft.
+        await refuseRuledFieldParts(target.collection, [target.field]);
       }
     },
     // The same decision, read as yes or no: a status asks it for every task

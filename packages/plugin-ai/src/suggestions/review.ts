@@ -1,6 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 
 import {
+  fieldPartsHaveEditRules,
   mayWriteEntry,
   NextlyError,
   type PluginRouteContext,
@@ -8,7 +9,6 @@ import {
   type ServiceOpts,
 } from "@nextlyhq/plugin-sdk";
 import { isUniqueViolation } from "@nextlyhq/plugin-sdk/schema";
-import { fieldPartsHaveEditRules } from "nextly/ai-contract";
 
 import { updateRunResult } from "../ledger/record";
 
@@ -32,12 +32,7 @@ import {
   type ClaimHolder,
   type SuggestionRow,
 } from "./store";
-import {
-  fieldConfigOf,
-  fieldShapeOf,
-  shownWithin,
-  type ValueShape,
-} from "./visibility";
+import { fieldShapeOf, shownWithin, type ValueShape } from "./visibility";
 
 /** The document version key a read answers and a write hands back. */
 const REV = "_rev";
@@ -519,7 +514,7 @@ export async function acceptSuggestion(
   // the field's update rule in the suggestion's language). A refusal claims
   // nothing, saves nothing and runs no hook; the suggestion stays open.
   await requireWritable(ctx, row);
-  await requireFillable(site, ctx, row);
+  await requireFillable(row);
   // A staleness check, not an access decision: the person's right to make
   // this write was asked just above. Where their view of the entry wasn't
   // its editable one, a pending edit they haven't seen would be written
@@ -637,13 +632,12 @@ async function requireEditableViewShown(
  * per-field write refusals (`entryWriteRefusals`), when `mayWriteEntry`
  * judges them too.
  */
-async function requireFillable(
-  site: SuggestionSite,
-  ctx: PluginRouteContext,
-  row: SuggestionRow
-): Promise<void> {
-  const config = await fieldConfigOf(ctx, row.collection, row.field);
-  if (!fieldPartsHaveEditRules(config, site.fieldGroups())) return;
+async function requireFillable(row: SuggestionRow): Promise<void> {
+  const ruled = await fieldPartsHaveEditRules({
+    collection: row.collection,
+    field: row.field,
+  });
+  if (!ruled) return;
   throw new NextlyError({
     code: "FORBIDDEN",
     publicMessage:
