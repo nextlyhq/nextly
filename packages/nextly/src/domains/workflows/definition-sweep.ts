@@ -31,6 +31,7 @@ import type {
   WhereCondition,
 } from "@nextlyhq/adapter-drizzle/types";
 
+import { getService } from "../../di/service-access";
 import { REVIEW_STATES_TABLE } from "../../schemas/review-states";
 import { recordContentEvent } from "../content-events/record";
 import type { WriteEventDeps } from "../content-events/write-event";
@@ -477,7 +478,8 @@ export async function followWorkflowDefinitions(
  *
  * The workflows are those of `judgement`, the one in force, and nothing is followed where it could
  * not read a Builder registry, as a start then holds its own follow back: the states stay as kept,
- * for the next start or `nextly migrate` to follow.
+ * for the next start or `nextly migrate` to follow. So are those of a Builder collection or Single
+ * the judgement has not judged under the slug it has now (`judgedUnderSlugNow`).
  */
 export async function followWorkflowsForDocuments(
   tx: TransactionContext,
@@ -485,7 +487,7 @@ export async function followWorkflowsForDocuments(
   documents: readonly ReviewDocument[],
   judgement: Pick<
     WorkflowJudgement,
-    "registered" | "builderRowsUnread"
+    "registered" | "builderRowsUnread" | "fallbacks"
   > = currentWorkflowJudgement()
 ): Promise<void> {
   if (documents.length === 0) return;
@@ -498,46 +500,110 @@ export async function followWorkflowsForDocuments(
   );
   if (!followable) return;
   ensureReviewStateEventKinds();
-  const registered = [...judgement.registered.values()];
   const ordered = [...documents].sort((a, b) =>
     documentKey(a).localeCompare(documentKey(b))
   );
   for (const document of ordered) {
-    const scope = {
-      scopeKind: document.scopeKind,
-      scopeSlug: document.scopeSlug,
-    };
-    const entry: WhereCondition[] = [
-      { column: "entryId", op: "=", value: document.entryId },
-    ];
-    await detachOutside(tx, registered, [
-      { column: "scopeKind", op: "=", value: document.scopeKind },
-      { column: "scopeSlug", op: "=", value: document.scopeSlug },
-      ...entry,
-    ]);
-    // The workflow its collection or Single is attached to now, as the sweep finds it.
-    const attached = registered.filter(each =>
-      scopesOf(each).some(
-        candidate =>
-          candidate.scopeKind === scope.scopeKind &&
-          candidate.scopeSlug === scope.scopeSlug
-      )
-    );
-    for (const each of attached) {
-      await followSwitched(tx, each, scope, entry);
-      await followScope(
-        tx,
-        each,
-        scope,
-        definitionHashBeforeRenames(each.workflow),
-        entry
-      );
-      await withdrawDocumentApprovalsUnderEarlierDefinitions(
-        tx,
-        adapter,
-        each,
-        document
-      );
-    }
+    await followDocument(tx, adapter, judgement, document);
   }
+}
+
+/**
+ * The sweep's steps for one document, on `tx`, under `judgement`: see
+ * {@link followWorkflowsForDocuments}. Nothing where the judgement attaches no workflow to its
+ * collection or Single and has not judged it under the slug it has now.
+ */
+async function followDocument(
+  tx: TransactionContext,
+  adapter: WriteEventDeps["adapter"],
+  judgement: Pick<WorkflowJudgement, "registered" | "fallbacks">,
+  document: ReviewDocument
+): Promise<void> {
+  const registered = [...judgement.registered.values()];
+  const scope = {
+    scopeKind: document.scopeKind,
+    scopeSlug: document.scopeSlug,
+  };
+  // The workflow its collection or Single is attached to now, as the sweep finds it.
+  const attached = registered.filter(each =>
+    scopesOf(each).some(
+      candidate =>
+        candidate.scopeKind === scope.scopeKind &&
+        candidate.scopeSlug === scope.scopeSlug
+    )
+  );
+  if (
+    attached.length === 0 &&
+    !(await judgedUnderSlugNow(tx, judgement, document))
+  ) {
+    return;
+  }
+  const entry: WhereCondition[] = [
+    { column: "entryId", op: "=", value: document.entryId },
+  ];
+  await detachOutside(tx, registered, [
+    { column: "scopeKind", op: "=", value: document.scopeKind },
+    { column: "scopeSlug", op: "=", value: document.scopeSlug },
+    ...entry,
+  ]);
+  for (const each of attached) {
+    await followSwitched(tx, each, scope, entry);
+    await followScope(
+      tx,
+      each,
+      scope,
+      definitionHashBeforeRenames(each.workflow),
+      entry
+    );
+    await withdrawDocumentApprovalsUnderEarlierDefinitions(
+      tx,
+      adapter,
+      each,
+      document
+    );
+  }
+}
+
+/**
+ * Whether `judgement`, attaching no workflow to the collection or Single `document` is in, has
+ * judged it under the slug it has now. A Schema Builder entity's own registry row names its
+ * workflow, and a judgement of that row either attaches it or names the entity as fallen back
+ * from it. One that does neither was published before the entity came under this slug (it was
+ * renamed since), so its attaching nothing is no answer, and following would remove the entity's
+ * review states as a detached workflow's. An entity the code owns, and a Builder one that names
+ * no workflow, are answered by the judgement as it stands. The row is read on `tx`.
+ */
+async function judgedUnderSlugNow(
+  tx: TransactionContext,
+  judgement: Pick<WorkflowJudgement, "fallbacks">,
+  document: ReviewDocument
+): Promise<boolean> {
+  if (
+    judgement.fallbacks.some(
+      fallback =>
+        fallback.kind === document.scopeKind &&
+        fallback.slug === document.scopeSlug
+    )
+  ) {
+    return true;
+  }
+  const executor = tx.getDrizzle();
+  const row =
+    document.scopeKind === "single"
+      ? await getService("singleRegistryService").getSingleBySlug(
+          document.scopeSlug,
+          executor
+        )
+      : await getService("collectionRegistryService").getCollectionBySlug(
+          document.scopeSlug,
+          executor
+        );
+  // A row made in the Builder (or handed to it) is judged by the workflow it names, as a start
+  // judges it (`workflowSidesOf`); a code or plugin row is the configuration's to answer.
+  const namesOwnWorkflow =
+    row !== null &&
+    row.source === "ui" &&
+    typeof row.workflow === "string" &&
+    row.workflow !== "";
+  return !namesOwnWorkflow;
 }

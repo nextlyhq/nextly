@@ -19,6 +19,8 @@
  *   start's to follow, not a restore's;
  * - a reconcile run while a Builder registry could not be read, removing the states of entities
  *   it could not see as though their workflows had been taken away, where a start holds back;
+ * - a Builder collection renamed since the workflows in force were judged, its states removed
+ *   because they name it by its earlier slug;
  * - a reconcile written beside a restore that is then refused, left behind by the rollback.
  *
  * @module domains/trash/__tests__/trash-review-states.integration.test
@@ -41,7 +43,9 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import type { ServiceContainer } from "../../../services";
+import type { Logger } from "../../../shared/types";
 import type { CollectionsHandler } from "../../../services/collections-handler";
+import { DynamicCollectionRegistryService } from "../../dynamic-collections/services/dynamic-collection-registry-service";
 import {
   addParticipant,
   newSaveKey,
@@ -57,6 +61,7 @@ import {
   publishWorkflowJudgement,
   publishWorkflows,
   type RegisteredWorkflow,
+  workflowAttachedTo,
 } from "../../workflows/registry";
 import type { ReviewApproval } from "../../workflows/review-state-repository";
 import { takeWorkflowStep, type WorkflowCaller } from "../../workflows/steps";
@@ -78,6 +83,16 @@ const AUTHORS = "trashrev_authors";
 const BOOKS = "trashrev_books";
 // A Schema Builder collection with a public address, at /go/{handle}, deleted with its author.
 const LINKS = "trashrev_links";
+// A Schema Builder collection on the built-in Review workflow, and the slug it is renamed to.
+const JOTS = "trashrev_jots";
+const JOTS_RENAMED = "trashrev_scribbles";
+
+const SILENT = {
+  debug: () => {},
+  info: () => {},
+  warn: () => {},
+  error: () => {},
+} as unknown as Logger;
 
 const APPROVE = {
   name: "approve",
@@ -303,13 +318,14 @@ function deployUnreadBuilder(...entries: RegisteredWorkflow[]): void {
 /** A collection made in the Schema Builder; in development it applies at once. */
 async function builderCollection(
   name: string,
-  fields: Record<string, unknown>[]
+  fields: Record<string, unknown>[],
+  more: Record<string, unknown> = {}
 ): Promise<void> {
   await dispatchCollections(
     {} as ServiceContainer,
     "createCollection",
     {},
-    { name, label: name, fields }
+    { name, label: name, fields, ...more }
   );
 }
 
@@ -772,6 +788,47 @@ describe.each(getConfiguredTestDialects())(
           event => event.kind === "workflow-detached"
         )
       ).toHaveLength(1);
+    });
+
+    it("keeps the state of an entry whose Builder collection was renamed since, while the workflows in force name it by its earlier slug", async () => {
+      vi.stubEnv("NODE_ENV", "development");
+      const t = await boot(dialect);
+      // Jots go through the built-in Review workflow, named in the Schema Builder.
+      await builderCollection(JOTS, [{ name: "body", type: "text" }], {
+        status: true,
+        versions: true,
+        workflow: "review",
+      });
+      const review = workflowAttachedTo("collection", JOTS);
+      expect(review?.workflow.slug).toBe("review");
+      const jot = await made(t, JOTS, { body: "Hello" });
+      if ((await stateOf(t, partOf(JOTS, jot, null))) === null) {
+        await seedState(t, partOf(JOTS, jot, null), "inReview", {
+          definitionHash: review?.definitionHash ?? "",
+        });
+      }
+      const before = await stateOf(t, partOf(JOTS, jot, null));
+      await t.nextly.delete({ collection: JOTS, id: jot });
+      // Renamed while the jot is in the trash, through the registry: the workflows in force still
+      // name the collection by its earlier slug until a start or a Builder save judges them again.
+      await new DynamicCollectionRegistryService(
+        t.adapter,
+        SILENT
+      ).updateCollectionMetadata(JOTS, { slug: JOTS_RENAMED });
+      expect(workflowAttachedTo("collection", JOTS_RENAMED)).toBeUndefined();
+
+      expect(await t.nextly.trash.restore({ id: jot })).toMatchObject({
+        item: { restored: true },
+      });
+
+      // Its own row still names Review, so its state is no detached workflow's: kept as it was.
+      expect(await stateOf(t, partOf(JOTS_RENAMED, jot, null))).toMatchObject({
+        stage: before?.stage,
+        workflow: "review",
+      });
+      expect(
+        (await workflowEvents(t, JOTS_RENAMED, jot)).map(event => event.kind)
+      ).not.toContain("workflow-detached");
     });
   }
 );
