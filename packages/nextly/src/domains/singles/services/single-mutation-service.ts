@@ -960,10 +960,24 @@ export class SingleMutationService extends BaseService {
         live,
         views
       ),
+      // Each container's shape read with the components it places, as the write splits it, and
+      // both copies with the field groups inside their containers tagged with their types, as a
+      // held draft records them.
       ...structuredSharesChanged(
-        args.companion?.localizedFields ?? [],
-        intended,
-        live,
+        await withComponentShapes(
+          args.companion?.localizedFields ?? [],
+          tx.getDrizzle()
+        ),
+        tagNestedComponentTypes(
+          intended,
+          args.fieldConfigs,
+          slug => args.componentSchemas?.get(slug)?.fields
+        ) as Record<string, unknown>,
+        tagNestedComponentTypes(
+          live,
+          args.fieldConfigs,
+          slug => args.componentSchemas?.get(slug)?.fields
+        ) as Record<string, unknown>,
         judged
       ),
     ];

@@ -9093,6 +9093,36 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * A language's own committed status, read on `tx`: its translation's `_status` where the
+   * collection's translations carry one, the main row then standing for the shared part; the main
+   * row's `mainStatus` otherwise.
+   */
+  private async ownLanguageStatusOn(
+    tx: TransactionContext,
+    args: {
+      collectionName: string;
+      entryId: string;
+      locale: string | undefined;
+      mainStatus: unknown;
+    }
+  ): Promise<unknown> {
+    const companion = await this.fileManager.loadCompanionSchema(
+      args.collectionName,
+      tx.getDrizzle()
+    );
+    if (!companion?.hasStatus || args.locale === undefined) {
+      return args.mainStatus;
+    }
+    const statuses = await readCompanionLocaleStatusAll(
+      tx.getDrizzle<Parameters<typeof readCompanionLocaleStatusAll>[0]>(),
+      companion.table,
+      args.entryId,
+      cachedCompanionReadiness(this.adapter, companion.companionTableName)
+    );
+    return statuses.get(args.locale) ?? null;
+  }
+
+  /**
    * What a write that changes a shared value does while some language of the entry is live: its
    * main row published, or any translation's own status (`isDocumentAlreadyPublic`), read on `tx`
    * under the row lock its caller holds. Every live language shows a shared value, so the write
@@ -9302,8 +9332,12 @@ export class CollectionMutationService extends BaseService {
         comparison.live,
         comparison.views
       ),
+      // Each container's shape read with the components it places, as the write splits it.
       ...structuredSharesChanged(
-        companion?.localizedFields ?? [],
+        await withComponentShapes(
+          companion?.localizedFields ?? [],
+          tx.getDrizzle()
+        ),
         intended,
         comparison.live,
         against.judged
@@ -29263,6 +29297,15 @@ export class CollectionMutationService extends BaseService {
       // publish of the shared part, read under the lock the row read above took. This path names
       // no locale, so it writes the default language, whose status is the main row's.
       const defaultLanguage = this.localization?.defaultLocale;
+      // The default language's own status: its translation's where the collection publishes each
+      // language on its own, the main row then standing for the shared part; the main row's
+      // otherwise. Read under the row lock, as the entry's own save reads it.
+      const ownStatus = await this.ownLanguageStatusOn(tx, {
+        collectionName: params.collectionName,
+        entryId,
+        locale: defaultLanguage,
+        mainStatus: existingEntry.status,
+      });
       const sharedEdit = await this.sharedEditWhileLive(tx, {
         collection,
         collectionName: params.collectionName,
@@ -29277,7 +29320,7 @@ export class CollectionMutationService extends BaseService {
         },
         takesDown:
           defaultLanguage !== undefined &&
-          existingEntry.status === "published" &&
+          ownStatus === "published" &&
           typeof finalData.status === "string" &&
           finalData.status !== "published"
             ? { locale: defaultLanguage }
@@ -29342,7 +29385,7 @@ export class CollectionMutationService extends BaseService {
           (collection as { localized?: boolean }).localized === true &&
           defaultLanguage !== undefined &&
           !(
-            existingEntry.status === "published" &&
+            ownStatus === "published" &&
             typeof finalData.status === "string" &&
             finalData.status !== "published"
           ) &&
