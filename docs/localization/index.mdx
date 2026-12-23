@@ -406,7 +406,11 @@ language can then be published alone. It works on entries and Singles, in both s
   structure in every language takes its live rows back, each with the language's text: its pending
   text where it holds some, its live text otherwise.
 - **Judged as it is written.** The values put back are built first, and your field rules judge
-  those very values, on each language's whole document, in that language.
+  those very values on the document they land in. Kept whole, that is the discarding language's
+  own pending change, judged in that language alone. Kept by part, the shared draft shows in every
+  language, so the rules of every configured language are asked, each on that language's whole
+  document: a discard can be refused there even where a save in the one language would pass, which
+  is deliberate, as for a publish of the shared part.
 - **Kept by part** (`experimental.perLanguageStorage`), shared edits wait in the one shared draft
   every language shares, so the discard also puts back shared edits saved from other languages.
   The shared draft goes once nothing is left in it.

@@ -37,9 +37,11 @@ that language alone can publish it.
   language's own values, live and the other languages as they are. It takes `_rev` or
   `_overwrite` in the query, and updating the language is enough.
 - Only what the caller may write is put back: the values are built first and their field rules
-  judge those very values, on each language's whole document. A field they may not write, or a
-  field group kept per language, is left and named with its reason; one they may not read is
-  counted, not named.
+  judge those very values. Kept whole, that is in the discarding language alone; kept by part,
+  where the shared draft shows in every language, each configured language's rules are asked on
+  its whole document, so a discard can be refused where a save in one language would pass. A
+  field they may not write, or a field group kept per language, is left and named with its
+  reason; one they may not read is counted, not named.
 - A list keeping one structure in every language takes its live rows back, each with the
   language's text.
 - Kept by part, the shared draft every language shares goes once nothing is left in it.
