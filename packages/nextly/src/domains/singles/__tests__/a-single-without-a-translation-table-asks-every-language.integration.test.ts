@@ -308,8 +308,9 @@ describe.each(
           door === "the publish route"
             ? await editor.publish(path, { locales: ["en"], shared: true })
             : await editor.publish(path, { locales: "all", shared: true });
-        if (door === "the publish route" && !translated) {
-          // Languages of a Single not marked translated are published together, never one at a time.
+        if (door === "the publish route") {
+          // A Single without a translations table keeps one status, marked translated or not, so
+          // its languages are published together, never one at a time.
           expect(answer.status, JSON.stringify(answer.json)).toBe(400);
           expect(await priceIn(path, "en")).toBe(10);
           expect(await priceIn(path, "fr")).toBe(10);

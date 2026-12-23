@@ -14363,11 +14363,17 @@ export class CollectionMutationService extends BaseService {
       args.storedBefore.get(null) ?? [...args.storedBefore.values()][0];
     if (live === undefined) return;
     // Every language that shows the shared part once this publish is done: each one where
-    // everything moves, else the chosen ones and those already live.
+    // everything moves, else the chosen ones and those already live. Where no language keeps a
+    // status of its own, the entry's one status is every language's, so a publish moving the
+    // shared part shows it in every language.
+    const everyLanguageShows =
+      movesShared(args.caller.parts) &&
+      !this.keepsStatusPerLanguageOf(args.collection);
     const showing = (this.localization?.locales ?? [])
       .map(language => language.code)
       .filter(
         locale =>
+          everyLanguageShows ||
           movesLanguage(args.caller.parts, locale) ||
           args.prior.get(locale) === "published"
       );
@@ -14463,19 +14469,36 @@ export class CollectionMutationService extends BaseService {
           )
         );
       },
-      ask: (locale, shown, standing) =>
-        withRuleLanguage(writeLanguagesFor(this.localization, locale), () =>
-          this.sharedChangeIssuesIn(args.context(locale), {
-            collectionName: args.collectionName,
-            entryId: args.storedId,
-            snapshot: shown,
-            restoreCtx: args.restoreCtx,
-            standing,
-            user: args.user,
-            authenticatedScope: args.authenticatedScope,
-            grants: args.grants,
-          })
-        ),
+      ask: async (locale, shown, standing) => {
+        // The field groups' schemas the change is read and judged by: the write's, or where it
+        // resolved none, read on the transaction, so a field group the change holds is read
+        // whole and asked its own rules too.
+        const context = args.context(locale);
+        const schemas =
+          context.splitComponentSchemas ??
+          args.restoreCtx.componentSchemas ??
+          (await resolveComponentSchemas(
+            args.fields as unknown as FieldConfig[],
+            tx.getDrizzle()
+          ));
+        return withRuleLanguage(
+          writeLanguagesFor(this.localization, locale),
+          () =>
+            this.sharedChangeIssuesIn(
+              { ...context, splitComponentSchemas: schemas },
+              {
+                collectionName: args.collectionName,
+                entryId: args.storedId,
+                snapshot: shown,
+                restoreCtx: { ...args.restoreCtx, componentSchemas: schemas },
+                standing,
+                user: args.user,
+                authenticatedScope: args.authenticatedScope,
+                grants: args.grants,
+              }
+            )
+        );
+      },
     });
     if (issues.length > 0) throw NextlyError.validation({ errors: issues });
   }
@@ -14697,6 +14720,26 @@ export class CollectionMutationService extends BaseService {
       componentSchemas: args.componentSchemas ?? null,
       restoreContext: args.restoreCtx,
     });
+    // A field group the save patches, merged onto the instance it patches: the held change's,
+    // or, where none is held, the live one, so the change holds the whole instance a rule reads,
+    // its untouched children included.
+    const instances = Object.fromEntries(
+      args.fields.flatMap(field =>
+        isFieldGroupField(field)
+          ? Object.hasOwn(document, field.name)
+            ? [[field.name, document[field.name]]]
+            : Object.hasOwn(comparison.live, field.name)
+              ? [[field.name, comparison.live[field.name]]]
+              : []
+          : []
+      )
+    );
+    const patched = mergeComponentPatches(
+      instances,
+      args.save.components,
+      args.fields as unknown as FieldConfig[],
+      args.componentSchemas ?? null
+    );
     // The system `title` and `slug`, which no declared field names, as the write sends them.
     const system = inFieldShape(
       namedFieldShapes(this.sharedJudgedFields(args.fields)),
@@ -14705,9 +14748,11 @@ export class CollectionMutationService extends BaseService {
     return Object.fromEntries(
       names.map(name => [
         name,
-        Object.hasOwn(mergedPromoteData, name)
-          ? mergedPromoteData[name]
-          : system[name],
+        Object.hasOwn(patched, name)
+          ? patched[name]
+          : Object.hasOwn(mergedPromoteData, name)
+            ? mergedPromoteData[name]
+            : system[name],
       ])
     );
   }
@@ -15433,7 +15478,10 @@ export class CollectionMutationService extends BaseService {
     }
     const state: PartsState = {
       configured,
-      translated: collection.localized === true,
+      // Languages are published one at a time only where each keeps a status of its own
+      // (`keepsStatusPerLanguageIn`): with one status for every language, as with no translations
+      // table, the entry is published whole.
+      translated: this.keepsStatusPerLanguageOf(collection),
       defaultLocale,
       sharedLive: args.row.status === "published",
       languages,

@@ -3,17 +3,18 @@
  * translations table, and so no status of its own in any language: its one status is every
  * language's, and its shared values show in every language once it is live. A publish of chosen
  * parts that moves the shared part over such a document puts a shared change live in every
- * language, so every language's field rules are asked of it, not only the chosen language's.
+ * language, so every language's field rules are asked of it: not only the chosen language's, and
+ * not only the default language's, through which the shared part's own promotion is judged. A site
+ * with three languages tells the two apart: German is neither chosen nor the default.
  *
  * Two shapes, as a site writes them: marked translated, and not marked translated with a
  * localized field group. Run on per-language storage, every installation's layout, so each case
- * is production-reachable: there the shared draft is promoted with the default language's change,
- * so English's rule is asked of it. Changes kept whole, a layout tests alone still run, are left
- * out here.
+ * is production-reachable.
  *
- * The price's rule lets the French editor change it where English is not among the languages
+ * The price's rule lets the French editor change it where German is not among the languages
  * asked, and an editor allowed everywhere always; both hold every publish permission, so only the
- * field rule can refuse. Each case reads what an English and a French reader see afterwards.
+ * field rule can refuse. Each case reads what an English, a French and a German reader see
+ * afterwards.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -40,7 +41,7 @@ import {
 } from "../../../plugins/test-nextly";
 import { documentRequests } from "../../field-groups/__tests__/helpers/document-requests";
 
-/** May change the price where English is not among the languages asked. */
+/** May change the price where German is not among the languages asked. */
 const FR_EDITOR = "pc-fr-editor";
 /** May change the price in every language. */
 const EVERYWHERE = "pc-everywhere";
@@ -53,7 +54,7 @@ const priceRule = ({
 }: {
   user?: { id?: unknown } | null;
   locales?: readonly string[];
-}) => user?.id === EVERYWHERE || !(locales ?? []).includes("en");
+}) => user?.id === EVERYWHERE || !(locales ?? []).includes("de");
 
 /** The price and a code every language shares, beside a field group kept per language. */
 const fields = [
@@ -71,12 +72,15 @@ const SHAPES = ["translated", "not translated"] as const;
 type Shape = (typeof SHAPES)[number];
 const HOLDERS = ["an entry", "a Single"] as const;
 type Holder = (typeof HOLDERS)[number];
+/** French chosen with the shared part, or every language. */
+const DOORS = ["French with the shared part", "every language"] as const;
+type Door = (typeof DOORS)[number];
 
 const collectionOf = (shape: Shape) =>
   shape === "translated" ? "pc_pages_t" : "pc_pages_p";
-/** One Single per shape and caller: a Single is one document. */
-const singleOf = (shape: Shape, caller: string) =>
-  `pc_home_${shape === "translated" ? "t" : "p"}_${caller === EVERYWHERE ? "e" : "f"}`;
+/** One Single per shape, caller and door: a Single is one document. */
+const singleOf = (shape: Shape, caller: string, door: Door) =>
+  `pc_home_${shape === "translated" ? "t" : "p"}_${caller === EVERYWHERE ? "e" : "f"}_${door === "every language" ? "a" : "c"}`;
 const shapeOf = (shape: Shape) => ({
   ...(shape === "translated" ? { localized: true } : {}),
   status: true,
@@ -93,7 +97,7 @@ describe.each(getConfiguredTestDialects())(
       t = await createTestNextly({
         dialect,
         perLanguageStorage: true,
-        localization: { locales: ["en", "fr"], defaultLocale: "en" },
+        localization: { locales: ["en", "fr", "de"], defaultLocale: "en" },
         fieldGroups: [
           defineFieldGroup({
             slug: "pc_blurb",
@@ -109,19 +113,23 @@ describe.each(getConfiguredTestDialects())(
           })
         ),
         singles: SHAPES.flatMap(shape =>
-          CALLERS.map(caller =>
-            defineSingle({
-              slug: singleOf(shape, caller),
-              ...shapeOf(shape),
-              access,
-            })
+          CALLERS.flatMap(caller =>
+            DOORS.map(door =>
+              defineSingle({
+                slug: singleOf(shape, caller, door),
+                ...shapeOf(shape),
+                access,
+              })
+            )
           )
         ),
       });
       expect(t.adapter.dialect).toBe(dialect);
       const slugs = [
         ...SHAPES.map(collectionOf),
-        ...SHAPES.flatMap(shape => CALLERS.map(c => singleOf(shape, c))),
+        ...SHAPES.flatMap(shape =>
+          CALLERS.flatMap(c => DOORS.map(door => singleOf(shape, c, door)))
+        ),
       ];
       for (const id of CALLERS) {
         await userWhoMay(t, id, "read", slugs);
@@ -139,10 +147,11 @@ describe.each(getConfiguredTestDialects())(
     async function livePricedTen(
       what: Holder,
       shape: Shape,
-      caller: string
+      caller: string,
+      door: Door
     ): Promise<string> {
       const everywhere = await documentRequests(t, EVERYWHERE);
-      let path = `singles/${singleOf(shape, caller)}`;
+      let path = `singles/${singleOf(shape, caller, door)}`;
       if (what === "an entry") {
         const created = await everywhere.ok(
           everywhere.send(
@@ -176,23 +185,28 @@ describe.each(getConfiguredTestDialects())(
     const priceIn = async (path: string, locale: string) =>
       (await (await documentRequests(t, EVERYWHERE)).read(path, locale)).price;
 
+    // A held price change, published with the shared part. With one status for every language, a
+    // document has no languages to publish one at a time: French chosen alone is refused whoever
+    // asks, and a publish of every language asks every language's rule, German's included.
     it.each(
       HOLDERS.flatMap(what =>
         SHAPES.flatMap(shape =>
-          CALLERS.map(caller => ({ what, shape, caller }))
+          CALLERS.flatMap(caller =>
+            DOORS.map(door => ({ what, shape, caller, door }))
+          )
         )
       )
     )(
-      "asks every language's rule when $caller publishes French with the shared part over $what ($shape)",
-      async ({ what, shape, caller }) => {
-        const path = await livePricedTen(what, shape, caller);
+      "asks every language's rule when $caller publishes $door over $what ($shape)",
+      async ({ what, shape, caller, door }) => {
+        const path = await livePricedTen(what, shape, caller, door);
         const editor = await documentRequests(t, caller);
         const held = await editor.save(path, "fr", { price: 5 });
+        expect(held.status, JSON.stringify(held.json)).toBeLessThan(300);
         const answer = await editor.publish(path, {
-          locales: ["fr"],
+          locales: door === "every language" ? "all" : ["fr"],
           shared: true,
         });
-        expect(held.status, JSON.stringify(held.json)).toBeLessThan(300);
         const named = (
           (
             answer.json.error as
@@ -200,12 +214,15 @@ describe.each(getConfiguredTestDialects())(
               | undefined
           )?.data?.errors ?? []
         ).map(issue => `${issue.path} ${issue.code}`);
-        if (shape === "not translated") {
-          // Languages of a document not marked translated are published together, never one at a
-          // time, whoever asks.
+        if (door === "French with the shared part") {
+          // Its languages are published together, never one at a time, whoever asks.
           expect(answer.status, JSON.stringify(answer.json)).toBe(400);
-          expect(await priceIn(path, "en")).toBe(10);
-          expect(await priceIn(path, "fr")).toBe(10);
+          expect(JSON.stringify(answer.json)).toContain(
+            "publish the entry whole"
+          );
+          for (const locale of ["en", "fr", "de"]) {
+            expect(await priceIn(path, locale)).toBe(10);
+          }
           return;
         }
         if (caller === FR_EDITOR) {
@@ -215,8 +232,9 @@ describe.each(getConfiguredTestDialects())(
           expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
         }
         const price = caller === EVERYWHERE ? 5 : 10;
-        expect(await priceIn(path, "en")).toBe(price);
-        expect(await priceIn(path, "fr")).toBe(price);
+        for (const locale of ["en", "fr", "de"]) {
+          expect(await priceIn(path, locale)).toBe(price);
+        }
       }
     );
   }
