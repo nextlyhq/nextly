@@ -7,6 +7,8 @@ import { updateRunResult } from "../ledger/record";
 import { suggestions, versionOrigins } from "../schema/tables";
 import { TASK_NAME } from "../task-name";
 
+import { removeStillOpenHolding } from "./store";
+
 /**
  * How suggestions and the record of what AI made each version with go into
  * an archive: as the usage ledger does, in this site's own backups, so a
@@ -95,9 +97,10 @@ async function heldIds(
 
 /**
  * Removes the site's open suggestions that hold an open key one of `rows`
- * holds under another id, and marks their runs discarded in the same
- * transaction, as a replacement does: no run is left waiting on a
- * suggestion that is gone.
+ * holds under another id, and marks their runs discarded, in one
+ * transaction: the clashing rows are read there, and removed only while
+ * still open and still holding that key, so one accepted meanwhile stays; a
+ * run is discarded only for a row actually removed, as a replacement does.
  */
 async function replaceOpenClashes(
   ctx: PluginContext,
@@ -107,30 +110,25 @@ async function replaceOpenClashes(
     (row): row is { id: string; openKey: string } => row.openKey !== null
   );
   if (keyed.length === 0) return;
-  const columns = ctx.db.table(suggestions);
-  const held = await ctx.db
-    .select(suggestions)
-    .where(
-      inArray(
-        columns.openKey,
-        keyed.map(row => row.openKey)
-      )
-    )
-    .all();
   const archivedIdOf = new Map(keyed.map(row => [row.openKey, row.id]));
-  const clashing = held.filter(
-    row => row.openKey !== null && archivedIdOf.get(row.openKey) !== row.id
-  );
-  if (clashing.length === 0) return;
   await ctx.db.transaction(async tx => {
-    await tx.delete(suggestions).where(
-      inArray(
-        tx.table(suggestions).id,
-        clashing.map(row => row.id)
+    const held = await tx
+      .select(suggestions)
+      .where(
+        inArray(
+          tx.table(suggestions).openKey,
+          keyed.map(row => row.openKey)
+        )
       )
+      .all();
+    const clashing = held.flatMap(row =>
+      row.openKey !== null && archivedIdOf.get(row.openKey) !== row.id
+        ? [{ id: row.id, openKey: row.openKey, runId: row.runId }]
+        : []
     );
+    const removed = new Set(await removeStillOpenHolding(tx, clashing));
     for (const row of clashing) {
-      if (row.runId !== null) {
+      if (row.runId !== null && removed.has(row.id)) {
         await updateRunResult(tx, row.runId, "discarded");
       }
     }

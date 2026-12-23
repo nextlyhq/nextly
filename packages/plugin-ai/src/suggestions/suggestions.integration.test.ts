@@ -60,6 +60,7 @@ import * as suggestionStore from "./store";
 import {
   ACCEPT_CLAIM_LEASE_MS,
   claimForAccept,
+  completeClaim,
   keepSuggestion,
   moveSuggestion,
   openKeyOf,
@@ -1242,6 +1243,8 @@ function describeSuggestions(dialect: TestDialect): void {
       it(
         "pages a document's kept suggestions past one page, losing none, with honest page facts",
         async () => {
+          // The package started first, so the test stands alone.
+          await startedSuggestions();
           const id = await entry("notes", "many kept");
           const db = site.suggestions().db;
           const dialect = site.suggestions().dialect;
@@ -1285,6 +1288,8 @@ function describeSuggestions(dialect: TestDialect): void {
       it(
         "pages a document's open suggestions past one page, losing none of its targets",
         async () => {
+          // The package started first, so the test stands alone.
+          await startedSuggestions();
           const made = await site.t.nextly.create({
             collection: "wide",
             overrideAccess: true,
@@ -1318,6 +1323,8 @@ function describeSuggestions(dialect: TestDialect): void {
       it(
         "pages an entry's AI origins past one page, losing none, with honest page facts",
         async () => {
+          // The package started first, so the test stands alone.
+          await startedSuggestions();
           const id = await entry("notes", "many origins");
           const versions = Array.from({ length: 105 }, (_, index) => ({
             versionNo: index + 1,
@@ -1816,6 +1823,8 @@ function describeSuggestions(dialect: TestDialect): void {
       it(
         "answers a run's recorded row even where bringing it in line with its suggestion fails",
         async () => {
+          // The package started first, so the test stands alone.
+          await startedSuggestions();
           const id = await entry("notes", "settle fails");
           const db = site.suggestions().db;
           const dialect = site.suggestions().dialect;
@@ -3087,6 +3096,43 @@ function describeSuggestions(dialect: TestDialect): void {
             state: "waiting",
             reviewerId: null,
           });
+        },
+        SLOW
+      );
+
+      it(
+        "removes, of the rows a restore found clashing, only those still open and holding the key they were read with",
+        async () => {
+          const suggestions = await startedSuggestions();
+          const db = suggestions.db;
+          const openId = await entry("notes", "still open");
+          const open = await keepSuggestion(db, suggestions.dialect, {
+            ...seedOf(openId, "alt"),
+          });
+          const decidedId = await entry("notes", "decided meanwhile");
+          const decided = await keepSuggestion(db, suggestions.dialect, {
+            ...seedOf(decidedId, "alt"),
+          });
+          // Read with their open keys; then the second is accepted.
+          const read = [open.kept, decided.kept].map(row => ({
+            id: row.id,
+            openKey: String(row.openKey),
+          }));
+          const claim = await claimForAccept(db, decided.kept.id, {
+            reviewerId: site.ids.editor ?? "",
+            reviewedAt: new Date(),
+          });
+          expect(claim).not.toBeNull();
+          if (claim !== null) {
+            expect(await completeClaim(db, decided.kept.id, claim)).toBe(true);
+          }
+          const removed = await suggestionStore.removeStillOpenHolding(
+            db,
+            read
+          );
+          expect(removed).toEqual([open.kept.id]);
+          expect(await rowsOf(openId)).toEqual([]);
+          expect((await rowsOf(decidedId))[0]?.state).toBe("accepted");
         },
         SLOW
       );

@@ -491,6 +491,37 @@ export async function removeStillOpen(
 }
 
 /**
+ * Removes those of `rows` still open and still holding the open key they
+ * were read with, in one guarded statement, and answers the ids it removed:
+ * one accepted, claimed or reopened under another key since it was read is
+ * left as it is.
+ */
+export async function removeStillOpenHolding(
+  db: Db,
+  rows: readonly { readonly id: string; readonly openKey: string }[]
+): Promise<string[]> {
+  if (rows.length === 0) return [];
+  const table = db.table(suggestionsTable);
+  const ids = rows.map(row => row.id);
+  await db.delete(suggestionsTable).where(
+    allOf(
+      inArray(table.id, ids),
+      inArray(
+        table.openKey,
+        rows.map(row => row.openKey)
+      ),
+      openNow(db)
+    )
+  );
+  const left = await db
+    .select(suggestionsTable)
+    .where(inArray(table.id, ids))
+    .all();
+  const stayed = new Set(left.map(row => row.id));
+  return ids.filter(id => !stayed.has(id));
+}
+
+/**
  * Brings a run's ledger row in line with what has become of its suggestion
  * by now, once the row is written: discarded where the suggestion is gone
  * (replaced by a newer run's, dismissed or expired), kept where a person's
