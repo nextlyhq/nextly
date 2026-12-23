@@ -5,7 +5,12 @@ import {
   setPerLanguageStorage,
 } from "../../i18n/per-language-storage";
 import { text } from "../../../config";
-import { resolveDraftHold, type DraftHoldInput } from "../draft-hold";
+import {
+  inFieldShape,
+  mayChangeShared,
+  resolveDraftHold,
+  type DraftHoldInput,
+} from "../draft-hold";
 
 // A case that stands in for an earlier release's layout leaves the one every installation runs.
 afterEach(() => _resetPerLanguageStorage());
@@ -100,5 +105,63 @@ describe("resolveDraftHold", () => {
     expect(
       resolveDraftHold({ ...base(), namedStatus: "published" })
     ).toMatchObject({ hold: false, eligible: true });
+  });
+});
+
+// Whether a save can change a shared value, by what the storage keeps translated whole rather
+// than by what a field declares.
+describe("mayChangeShared", () => {
+  const fields = [
+    { name: "title", type: "text" },
+    {
+      type: "group",
+      label: "Display",
+      fields: [{ name: "subtitle", type: "text" }],
+    },
+    {
+      name: "topics",
+      type: "relationship",
+      localized: true,
+      options: { relationType: "manyToMany", target: "topics" },
+    },
+    { name: "hero", type: "component", component: "hero" },
+    { name: "secret", type: "password" },
+  ];
+  const translatedWhole = new Set(["title"]);
+
+  it("says a save of fields the storage keeps translated whole changes nothing shared", () => {
+    expect(mayChangeShared(fields, new Set(["title"]), translatedWhole)).toBe(
+      false
+    );
+    // Its status is judged as a publish, its password kept as a hash.
+    expect(
+      mayChangeShared(fields, new Set(["status", "secret"]), translatedWhole)
+    ).toBe(false);
+  });
+
+  it("says a text laid out in a group with no name, or links marked translated, may change a shared value", () => {
+    expect(
+      mayChangeShared(fields, new Set(["subtitle"]), translatedWhole)
+    ).toBe(true);
+    expect(mayChangeShared(fields, new Set(["topics"]), translatedWhole)).toBe(
+      true
+    );
+    expect(mayChangeShared(fields, new Set(["hero"]), translatedWhole)).toBe(
+      true
+    );
+  });
+});
+
+// A record's own keys alone: a name an object inherits is no value it holds.
+describe("inFieldShape", () => {
+  it("reads no value for a field named as an inherited key the record does not hold", () => {
+    expect(
+      inFieldShape([{ name: "constructor", json: false }], { title: "x" })
+    ).toEqual({});
+    expect(
+      inFieldShape([{ name: "constructor", json: false }], {
+        constructor: "held",
+      })
+    ).toEqual({ constructor: "held" });
   });
 });

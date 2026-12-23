@@ -19,7 +19,6 @@ import { NextlyError } from "../../errors/nextly-error";
 import { addressableFields } from "../../shared/addressable-fields";
 import { toSnakeCase } from "../../shared/lib/case-conversion";
 import { isJsonFieldType } from "../collections/services/collection-utils";
-import { isFieldLocalized } from "../i18n/classify-fields";
 import {
   type SharedStructureShape,
   sameStructure,
@@ -28,6 +27,7 @@ import {
 
 import { isDraftSplitEligible } from "./draft-split-eligibility";
 import type { ComponentSchemas } from "./restore-snapshot";
+import { differingFields, type SharedViews } from "./shared-publish-base";
 import { workingDraftLocale } from "./working-draft-locale";
 
 export interface DraftHoldInput {
@@ -123,8 +123,12 @@ export function inFieldShape(
   for (const field of fields) {
     // Spelled as the write spells a column (`toSnakeCase`), so every name shape matches.
     const column = toSnakeCase(field.name);
-    const key =
-      field.name in record ? field.name : column in record ? column : undefined;
+    // Its own keys only: a name an object inherits, such as `constructor`, is no value it holds.
+    const key = Object.hasOwn(record, field.name)
+      ? field.name
+      : Object.hasOwn(record, column)
+        ? column
+        : undefined;
     if (key === undefined) continue;
     const value = record[key];
     shaped[field.name] =
@@ -173,13 +177,17 @@ export function comparedSharedFields(
 }
 
 /**
- * Whether a save setting the keys `touched` can change a shared value at all: it sets a field that
- * is not translated, or a field group, which holds shared instances whatever it translates. A save
- * of translated values alone cannot, and is judged without reading the live document.
+ * Whether a save setting the keys `touched` can change a shared value at all: it sets a field the
+ * storage does not keep translated whole, or a field group, which holds shared instances whatever
+ * it translates. A save of translated values alone cannot, and is judged without reading the live
+ * document. `translatedWhole` is the storage's answer (`translatedAsStored(...).whole`), so a field
+ * stored on the shared row is never taken for a translated one by what it declares: one laid out in
+ * a group with no name, or a relation kept in a junction marked translated.
  */
 export function mayChangeShared(
   fields: readonly unknown[],
-  touched: ReadonlySet<string>
+  touched: ReadonlySet<string>,
+  translatedWhole: ReadonlySet<string>
 ): boolean {
   return addressableFields(fields).some(field => {
     const { name, type } = field as { name?: unknown; type?: unknown };
@@ -189,7 +197,7 @@ export function mayChangeShared(
     }
     return (
       isFieldGroupField(field as Parameters<typeof isFieldGroupField>[0]) ||
-      !isFieldLocalized(field as Parameters<typeof isFieldLocalized>[0], true)
+      !translatedWhole.has(name)
     );
   });
 }
@@ -208,12 +216,45 @@ export function structuredSharesChanged(
 ): string[] {
   return refs.flatMap(ref => {
     const shape = ref.sharedStructure;
-    if (shape === undefined || !(ref.name in intended)) return [];
+    if (shape === undefined || !Object.hasOwn(intended, ref.name)) return [];
     if (names !== undefined && !names.has(ref.name)) return [];
     const after = splitSharedStructure(intended[ref.name], shape).structure;
     const before = splitSharedStructure(live[ref.name], shape).structure;
     return sameStructure(after, before) ? [] : [ref.name];
   });
+}
+
+/**
+ * The shared fields a language's change kept whole edits against the live document, as a publish
+ * of it writes them: each shared field it holds compared through its view (`differingFields`), and
+ * each structured container by its shared structure alone, whose text is the language's. One
+ * judgement for an entry and a Single, each reading its own live document (`comparison`).
+ */
+export function wholeChangeSharedEdits(args: {
+  /** The live document, its shared fields and the view each is compared through. */
+  comparison: {
+    shared: readonly string[];
+    views: SharedViews;
+    live: Readonly<Record<string, unknown>>;
+  };
+  fields: readonly unknown[];
+  /** The translations table's fields, each container's shape read with its components. */
+  refs: readonly { name: string; sharedStructure?: SharedStructureShape }[];
+  /** The language's change, holding the whole document. */
+  change: Readonly<Record<string, unknown>>;
+}): string[] {
+  const { comparison, change } = args;
+  return [
+    ...differingFields(
+      comparedSharedFields(comparison.shared, args.fields).filter(name =>
+        Object.hasOwn(change, name)
+      ),
+      change,
+      comparison.live,
+      comparison.views
+    ),
+    ...structuredSharesChanged(args.refs, change, comparison.live),
+  ];
 }
 
 /** A JSON value stored as text, decoded; text that is not JSON as it is. */

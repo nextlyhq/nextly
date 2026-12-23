@@ -95,11 +95,15 @@ export function sharedFieldsEdited(
       value instanceof Date ? value.toISOString() : (value ?? null)
     );
   return fields.flatMap(field => {
-    if (field.translatable || !(field.name in pending)) return [];
+    // Own keys only, here and below: a name an object inherits is no value it holds.
+    if (field.translatable || !Object.hasOwn(pending, field.name)) return [];
     // Spelled as the write spells a column (`toSnakeCase`), so every name shape matches.
     const column = toSnakeCase(field.name);
-    const key =
-      field.name in live ? field.name : column in live ? column : undefined;
+    const key = Object.hasOwn(live, field.name)
+      ? field.name
+      : Object.hasOwn(live, column)
+        ? column
+        : undefined;
     if (key === undefined) return [];
     return comparable(pending[field.name]) === comparable(live[key])
       ? []
