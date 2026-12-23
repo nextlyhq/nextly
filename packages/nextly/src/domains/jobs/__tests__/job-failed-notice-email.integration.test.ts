@@ -3,12 +3,19 @@
  * send it: summed up once an hour, never one email per failure.
  *
  * Three background jobs fail for good inside one UTC clock hour, each raising
- * the alert for the super admin and the person who may manage background
- * jobs. Each of those two has one summary job queued for the hour, set to run
- * a minute after the hour ends; a jobs pass before then sends nothing, and the
- * pass after it sends each of them exactly one email naming the three
- * failures. The editor, who may not manage jobs, holds no alert and is sent
- * nothing.
+ * the alert, a system alert, for the super admin and the person whose role
+ * receives system alerts and may manage background jobs. Each of those two
+ * has one summary job queued for the hour, set to run a minute after the hour
+ * ends; a jobs pass before then sends nothing, and the pass after it sends
+ * each of them exactly one email naming the three failures. Nobody else holds
+ * an alert or is sent anything: not a person with the built-in Admin role,
+ * which may manage background jobs but was never given "Receive system
+ * alerts", not a person given that permission alone, who may not open the
+ * jobs screen, and not an editor.
+ *
+ * With the site's "Email system alerts" off, or `NEXTLY_SYSTEM_ALERT_EMAILS`
+ * set to `off` while the setting is on, the same failures are still recorded
+ * for both, and no summary is sent.
  *
  * The clock is held (`Date` only) at chosen instants inside an hour that has
  * not begun yet, so the three failures cannot straddle a real hour boundary
@@ -24,6 +31,8 @@ process.env.NEXTLY_SECRET =
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { container } from "../../../di/container";
+import { MetaService } from "../../meta/services/meta-service";
+import { consoleLogger } from "../../../shared/types";
 import { seedPermissionsAndRolePresets } from "../../../init/seed-permissions";
 import { definePlugin } from "../../../plugins/plugin-context";
 import {
@@ -56,6 +65,7 @@ let current: TestNextly | undefined;
 
 afterEach(async () => {
   vi.useRealTimers();
+  vi.unstubAllEnvs();
   await current?.destroy();
   current = undefined;
   sent.length = 0;
@@ -120,39 +130,80 @@ function directOf(t: TestNextly) {
   };
 }
 
+/** The ids of these permissions, by slug. */
+async function permissionIds(
+  t: TestNextly,
+  slugs: readonly string[]
+): Promise<Map<string, string>> {
+  const rows = await t.adapter.select<{ id: unknown; slug: unknown }>(
+    "permissions",
+    {
+      columns: ["id", "slug"],
+      where: { and: [{ column: "slug", op: "IN", value: [...slugs] }] },
+    }
+  );
+  return new Map(rows.map(row => [String(row.slug), String(row.id)]));
+}
+
+/** A role holding exactly these permissions, given to `userId`. */
+async function giveRole(
+  t: TestNextly,
+  userId: string,
+  name: string,
+  permissionIds: readonly string[]
+): Promise<void> {
+  const role = await directOf(t).roles.create({
+    data: {
+      name,
+      slug: name.toLowerCase().replace(/\s+/g, "-"),
+      permissionIds: [...permissionIds],
+    },
+  });
+  await directOf(t).users.update({
+    id: userId,
+    data: { roles: [role.item.id] },
+  });
+}
+
 /**
  * The people of one site: its super admin (the first account), a person
- * whose role may manage background jobs, and an editor whose role may not.
+ * whose role receives system alerts and may manage background jobs, a person
+ * with the built-in Admin role, a person given "Receive system alerts" alone,
+ * and an editor whose role may do none of it.
  */
 async function people(t: TestNextly) {
   const admin = await seedLiveAuthor(t);
   const keeper = await seedLiveAuthor(t);
+  const adminRole = await seedLiveAuthor(t);
+  const receiveOnly = await seedLiveAuthor(t);
   const editor = await seedLiveAuthor(t);
   await seedPermissionsAndRolePresets();
-  const [manage] = await t.adapter.select<{ id: unknown }>("permissions", {
+  const ids = await permissionIds(t, [
+    "manage-background-jobs",
+    "receive-system-alerts",
+  ]);
+  // Positive control: both permissions the alert asks exist, so an email
+  // missing for the keeper is the email's doing, not the fixture's.
+  expect(ids.size).toBe(2);
+  await giveRole(t, keeper, "Jobs keeper", [...ids.values()]);
+  await giveRole(t, receiveOnly, "Alerts only", [
+    String(ids.get("receive-system-alerts")),
+  ]);
+  // The built-in Admin role, as the preset seeding left it.
+  const [preset] = await t.adapter.select<{ id: unknown }>("roles", {
     columns: ["id"],
-    where: {
-      and: [{ column: "slug", op: "=", value: "manage-background-jobs" }],
-    },
+    where: { and: [{ column: "slug", op: "=", value: "admin" }] },
   });
-  // Positive control: the permission the audience names exists, so an
-  // email missing for the keeper is the email's doing, not the fixture's.
-  expect(manage).toBeDefined();
-  const role = await directOf(t).roles.create({
-    data: {
-      name: "Jobs keeper",
-      slug: "jobs-keeper",
-      permissionIds: [String(manage?.id)],
-    },
-  });
+  expect(preset).toBeDefined();
   await directOf(t).users.update({
-    id: keeper,
-    data: { roles: [role.item.id] },
+    id: adminRole,
+    data: { roles: [String(preset?.id)] },
   });
   expect(await isSuperAdmin(admin)).toBe(true);
-  expect(await isSuperAdmin(keeper)).toBe(false);
-  expect(await isSuperAdmin(editor)).toBe(false);
-  return { admin, keeper, editor };
+  for (const other of [keeper, adminRole, receiveOnly, editor]) {
+    expect(await isSuperAdmin(other)).toBe(false);
+  }
+  return { admin, keeper, adminRole, receiveOnly, editor };
 }
 
 /** Each person's address, by id. */
@@ -260,12 +311,43 @@ async function jobsPass(t: TestNextly) {
   });
 }
 
+/** Store the site's "Email system alerts" setting as a person's change would. */
+async function storeAlertEmails(t: TestNextly, enabled: boolean) {
+  await new MetaService(t.adapter, consoleLogger).set("system-alerts.emails", {
+    changeId: `test-${String(enabled)}`,
+    enabled,
+    changedAt: new Date().toISOString(),
+    changedBy: null,
+  });
+}
+
+/**
+ * Three failures in an hour that has not begun (`hoursAhead` from now), then
+ * a jobs pass after it ends: the alerts each person holds, and the summary
+ * emails sent to whom.
+ */
+async function failThreeAndSend(t: TestNextly, hoursAhead = 2) {
+  const windowStart = (Math.floor(Date.now() / HOUR) + hoursAhead) * HOUR;
+  const windowEnd = windowStart + HOUR;
+  sent.length = 0;
+  vi.useFakeTimers({ toFake: ["Date"], now: windowStart + 5 * MINUTE });
+  const registry = failingRegistry();
+  for (const minute of [5, 25, 45]) {
+    vi.setSystemTime(windowStart + minute * MINUTE);
+    await failOne(t, registry);
+  }
+  const alerts = await openAlerts(t);
+  vi.setSystemTime(windowEnd + NOTICE_SUMMARY_SEND_DELAY_MS + 1000);
+  await jobsPass(t);
+  return { alerts, emailed: summaryEmailsTo() };
+}
+
 describe.each(getConfiguredTestDialects())(
   "the failed job alert's email (%s)",
   dialect => {
     it("sends each person who receives the alert one summary for three failures in one hour, once the hour has ended", async () => {
       const t = await boot(dialect);
-      const { admin, keeper, editor } = await people(t);
+      const { admin, keeper, adminRole, receiveOnly, editor } = await people(t);
       await sendEmail(t);
       const to = await addresses(t);
       // Read before the clock is held: an hour that has not begun yet.
@@ -280,11 +362,13 @@ describe.each(getConfiguredTestDialects())(
         await failOne(t, registry);
       }
 
-      // Positive control: three open alerts each for the two who receive it,
-      // none for the editor, so what follows is about the email alone.
+      // Three open alerts each for the two who receive it, and none for
+      // anyone else: the Admin role and the permission alone included.
       const alerts = await openAlerts(t);
       expect(alerts.get(admin)).toBe(3);
       expect(alerts.get(keeper)).toBe(3);
+      expect(alerts.has(adminRole)).toBe(false);
+      expect(alerts.has(receiveOnly)).toBe(false);
       expect(alerts.has(editor)).toBe(false);
 
       // One summary job per person for the hour, not one per failure, set to
@@ -314,7 +398,9 @@ describe.each(getConfiguredTestDialects())(
       vi.setSystemTime(windowEnd + NOTICE_SUMMARY_SEND_DELAY_MS + 1000);
       await jobsPass(t);
       expect(summaryEmailsTo()).toEqual([to.get(admin), to.get(keeper)].sort());
-      expect(summaryEmailsTo()).not.toContain(to.get(editor));
+      for (const other of [adminRole, receiveOnly, editor]) {
+        expect(summaryEmailsTo()).not.toContain(to.get(other));
+      }
       for (const message of sent.filter(each =>
         String(each.subject).startsWith(`${JOB_FAILED_NOTICE.label}:`)
       )) {
@@ -326,6 +412,36 @@ describe.each(getConfiguredTestDialects())(
         "done",
         "done",
       ]);
+    });
+
+    it("records the alerts and sends no summary while Email system alerts is off", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      await sendEmail(t);
+      await storeAlertEmails(t, false);
+      const { alerts, emailed } = await failThreeAndSend(t);
+      // The Inbox items stay: only the email stops.
+      expect(alerts.get(admin)).toBe(3);
+      expect(alerts.get(keeper)).toBe(3);
+      expect(emailed).toEqual([]);
+    });
+
+    it("sends no summary under NEXTLY_SYSTEM_ALERT_EMAILS=off though the setting is on", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      await sendEmail(t);
+      await storeAlertEmails(t, true);
+      vi.stubEnv("NEXTLY_SYSTEM_ALERT_EMAILS", "off");
+      const { alerts, emailed } = await failThreeAndSend(t);
+      expect(alerts.get(admin)).toBe(3);
+      expect(alerts.get(keeper)).toBe(3);
+      expect(emailed).toEqual([]);
+      // The control: the same site with the variable removed sends both, for
+      // a later hour of its own.
+      vi.unstubAllEnvs();
+      vi.useRealTimers();
+      const again = await failThreeAndSend(t, 5);
+      expect(again.emailed).toHaveLength(2);
     });
   }
 );

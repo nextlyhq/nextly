@@ -52,6 +52,11 @@ export const SYSTEM_RESOURCES = [
   // Its one permission, `manage-ai-access`, changes the setting; only owners
   // hold it unless a role is given it.
   "ai-access",
+  // Who receives the site's system alerts: a background job that failed for
+  // good, scheduled work that isn't running, email that isn't sending. Its one
+  // permission, `receive-system-alerts`, is owners' only by default, so a
+  // client's own content admins are not sent the site's failures.
+  "system-alerts",
 ] as const;
 
 export type SystemResource = (typeof SYSTEM_RESOURCES)[number];
@@ -114,6 +119,14 @@ export const NEWLY_RESERVED_SLUG_NOTES: ReadonlyMap<string, string> = new Map([
     "This name became a reserved system resource when sites gained their AI access setting. " +
       "An installation that already has a collection or Single with this slug must rename it: " +
       "the manage-ai-access permission is seeded under this name, so a content entity sharing it " +
+      "would have its own permissions treated as system-owned and preset roles would silently " +
+      "lose access to it.",
+  ],
+  [
+    "system-alerts",
+    "This name became a reserved system resource when system alerts gained their own permission. " +
+      "An installation that already has a collection or Single with this slug must rename it: " +
+      "the receive-system-alerts permission is seeded under this name, so a content entity sharing it " +
       "would have its own permissions treated as system-owned and preset roles would silently " +
       "lose access to it.",
   ],

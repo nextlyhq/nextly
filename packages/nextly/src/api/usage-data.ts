@@ -46,13 +46,13 @@ import { siteNoticeVersionInForce } from "../domains/usage-data/notice-version";
 import {
   changeUsageSwitch,
   readUsageSwitch,
-  usageSwitchTransaction,
 } from "../domains/usage-data/switch";
 import { getCachedNextly } from "../init";
 
 import { readJsonBody } from "./read-json-body";
 import { respondData, respondMutation } from "./response-shapes";
 import { signedInPersonWith } from "./signed-in-person";
+import { siteSwitchChangeDeps } from "./site-switch-change-deps";
 import { withErrorHandler } from "./with-error-handler";
 import { nextlyValidationFromZod } from "./zod-to-nextly-error";
 
@@ -114,14 +114,10 @@ export const updateUsageData = withErrorHandler(async (req: Request) => {
 
   await getCachedNextly();
   const { changed, state } = await changeUsageSwitch(
-    {
-      meta: getService("metaService"),
-      // One transaction for the switch and its activity row, so the row
-      // commits with the change and one that cannot be written undoes it,
-      // run again by the adapter when it loses a deadlock.
-      transaction: usageSwitchTransaction(getService("adapter")),
-      recordChange: recordUsageSwitchChange,
-    },
+    // One transaction for the switch and its activity row, so the row commits
+    // with the change and one that cannot be written undoes it, run again by
+    // the adapter when it loses a deadlock.
+    siteSwitchChangeDeps(recordUsageSwitchChange),
     {
       enabled: parsed.data.enabled,
       actor: actorFromAuthContext(auth),
