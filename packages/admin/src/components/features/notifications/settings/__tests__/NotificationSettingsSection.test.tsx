@@ -577,6 +577,33 @@ describe("the Notifications section", () => {
     expect(server.asked.filter(each => each.startsWith("PATCH"))).toEqual([]);
   });
 
+  it("locks a critical kind's In the app on where the site turned its email off, saying why", async () => {
+    server.emailSetUp = true;
+    renderSection([
+      // As the server reads it while the kind's site switch is off ("Email
+      // system alerts", say): In the app on and locked, Email left as chosen.
+      {
+        ...STOPPED,
+        siteEmail: "off",
+        locked: { inApp: true, email: false },
+      },
+    ]);
+    const critical = await screen.findByRole("switch", {
+      name: "Release stopped: In the app",
+    });
+    expect(critical).toBeDisabled();
+    const row = critical.closest("tr")!;
+    expect(
+      within(row).getByText(
+        "Critical alerts always reach your Inbox while their email is turned off for this site"
+      )
+    ).toBeVisible();
+    expect(within(row).getByText("Turned off for this site")).toBeVisible();
+    expect(
+      screen.queryByText("Critical alerts always reach you one way")
+    ).toBeNull();
+  });
+
   it.each([
     ["sends email", true],
     ["predates saying so", undefined],
