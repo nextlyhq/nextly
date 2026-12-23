@@ -42,26 +42,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function shapeOfConfig(field: Record<string, unknown>): ValueShape {
   const type = field["type"];
   if (typeof type === "string" && WITH_CHILD_FIELDS.has(type)) {
-    const children = new Map<string, ValueShape>();
-    // Its children as core stores them: a presentational group's fields sit
-    // beside their siblings, so they are children here too.
-    for (const child of addressableFields(field["fields"])) {
-      if (isRecord(child) && typeof child["name"] === "string") {
-        children.set(child["name"], shapeOfConfig(child));
-      }
-    }
-    return { kind: "fields", children };
+    return { kind: "fields", children: childShapesOf(field["fields"]) };
   }
-  // A component's fields live in the components registry, not here.
-  if (
-    type === "component" ||
-    type === "fieldGroup" ||
+  return holdsComponent(field) ? UNKNOWN : ONE_VALUE;
+}
+
+/**
+ * A container's children by name, each with its own shape, as core stores
+ * them: a presentational group's fields sit beside their siblings, so they
+ * are children here too.
+ */
+function childShapesOf(fields: unknown): Map<string, ValueShape> {
+  const children = new Map<string, ValueShape>();
+  for (const child of addressableFields(fields)) {
+    if (isRecord(child) && typeof child["name"] === "string") {
+      children.set(child["name"], shapeOfConfig(child));
+    }
+  }
+  return children;
+}
+
+/** Whether a field holds a component's value, whose fields live in the components registry, not here. */
+function holdsComponent(field: Record<string, unknown>): boolean {
+  return (
+    field["type"] === "component" ||
+    field["type"] === "fieldGroup" ||
     field["component"] !== undefined ||
     field["components"] !== undefined
-  ) {
-    return UNKNOWN;
-  }
-  return ONE_VALUE;
+  );
 }
 
 /**
