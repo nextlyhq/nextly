@@ -109,7 +109,11 @@ describe("noticing the config's providers at start", () => {
       removed: [],
     };
     expect(told.record).toHaveBeenCalledWith(change);
-    expect(told.notify).toHaveBeenCalledWith(change);
+    // With the set the change led to, whose address hashes name the change.
+    expect(told.notify).toHaveBeenCalledWith(
+      change,
+      seenSetOf(options(OPENAI, MISTRAL))
+    );
     // The last seen is the new set alone.
     expect(store.keys()).toEqual([generationKey(2)]);
   });
@@ -123,11 +127,14 @@ describe("noticing the config's providers at start", () => {
       options({ ...LOCAL, baseURL: "https://models.example.com/v1" }),
       told
     );
-    expect(told.notify).toHaveBeenCalledWith({
-      added: [],
-      readdressed: [{ id: "ollama", kind: "openai-compatible" }],
-      removed: [],
-    });
+    expect(told.notify).toHaveBeenCalledWith(
+      {
+        added: [],
+        readdressed: [{ id: "ollama", kind: "openai-compatible" }],
+        removed: [],
+      },
+      seenSetOf(options({ ...LOCAL, baseURL: "https://models.example.com/v1" }))
+    );
   });
 
   it("records a removed provider without telling the owners: content goes nowhere new", async () => {

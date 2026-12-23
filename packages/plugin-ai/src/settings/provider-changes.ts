@@ -132,10 +132,11 @@ export interface ProviderChangeDeps {
   record(change: ProviderChange): Promise<void>;
   /**
    * Tells the site's owners, called only where the change adds a provider or
-   * changes an address. Who is told, and on which sites, is the step's own
-   * decision; for now the step sends nothing (`emailNotSentYet`).
+   * changes an address, with the set the change led to (its address hashes
+   * name the change). Who is told, and on which sites, is the step's own
+   * decision: core's, through `ctx.notify`.
    */
-  notify(change: ProviderChange): Promise<void>;
+  notify(change: ProviderChange, now: SeenSet): Promise<void>;
 }
 
 /**
@@ -176,7 +177,7 @@ export async function noticeProviderChanges(
     throw error;
   }
   if (change.added.length > 0 || change.readdressed.length > 0) {
-    await deps.notify(change);
+    await deps.notify(change, now);
   }
   await store.prune(generation);
   return "recorded";
