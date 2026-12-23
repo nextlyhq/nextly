@@ -569,8 +569,9 @@ export class VersionsRepository {
       { returning: [] }
     );
     // Told to a write watching its own document's versions, so it knows the
-    // version it recorded rather than guessing the newest.
-    noteVersionRecorded(input.ref, {
+    // version it recorded rather than guessing the newest, once this insert's
+    // transaction commits.
+    await noteVersionRecorded(input.ref, {
       versionNo: input.versionNo ?? null,
       isAutosave: input.isAutosave,
       locale: input.locale ?? null,

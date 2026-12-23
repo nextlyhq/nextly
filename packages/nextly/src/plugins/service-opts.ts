@@ -18,6 +18,7 @@ import {
 } from "../direct-api/namespaces/helpers";
 import type { DirectAPIConfig } from "../direct-api/types";
 import type { MutationResult } from "../direct-api/types/shared";
+import { getAdapterFromDI } from "../dispatcher/helpers/di";
 import type { UpdateDryRun } from "../domains/collections/services/update-dry-run";
 import { withCurrentLanguages } from "../domains/i18n/configured-locales";
 import { isLocaleSelector } from "../domains/i18n/locale-selector";
@@ -34,6 +35,7 @@ import { holdsFieldOfType } from "../domains/versions/tag-component-types";
 import {
   watchVersions,
   type RecordedVersion,
+  type VersionCommits,
 } from "../domains/versions/version-watch";
 import { NextlyError } from "../errors/nextly-error";
 import { collectingWarnings } from "../hooks/side-effect-warnings";
@@ -54,6 +56,7 @@ import {
   type ReadLock,
   runReadsInTransaction,
 } from "../shared/lib/read-transaction-scope";
+import { afterCommit } from "../shared/lib/run-adapter-transaction";
 import type { AuthUser } from "../types/auth";
 
 import type { PluginSingleRecord } from "./plugin-singles";
@@ -1266,7 +1269,8 @@ function translateServiceOpts(
         // cannot hide one from the request waiting on it.
         // An update watches its own document's versions, so it can say which
         // it recorded: what a caller attributes to its save names exactly that
-        // version, never the newest by the time it looks.
+        // version, never the newest by the time it looks, and never one of an
+        // attempt of its transaction that rolled back and was tried again.
         const watched =
           prop === "updateEntry" && dry === undefined
             ? await watchVersions(
@@ -1275,7 +1279,8 @@ function translateServiceOpts(
                   scopeSlug: args[0] as string,
                   entryId: String(args[1]),
                 },
-                () => collectingWarnings(call)
+                () => collectingWarnings(call),
+                versionCommits()
               )
             : { result: await collectingWarnings(call), versions: undefined };
         const { result, warnings } = watched.result;
@@ -1304,6 +1309,21 @@ function translateServiceOpts(
         );
     },
   });
+}
+
+/**
+ * How a plugin update's version watch waits for the transaction a version was
+ * inserted in: the site's database adapter, whose commit hold drops an
+ * attempt that rolls back. None before the services are registered, where
+ * every version counts as it is inserted.
+ */
+function versionCommits(): VersionCommits | undefined {
+  const adapter = getAdapterFromDI();
+  if (adapter === undefined) return undefined;
+  return {
+    afterCommit: effect => afterCommit(adapter, effect),
+    transactionOpenInFlow: () => adapter.transactionOpenInFlow(),
+  };
 }
 
 /**

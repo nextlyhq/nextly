@@ -55,6 +55,7 @@ import { ServiceContainer } from "../../../services/index";
 import { seedBuilderCollection } from "../../../plugins/__tests__/seed-builder-entity";
 import { withDraftOnlyWrite } from "../../versions/draft-only-write";
 import { resolveVersionsConfig } from "../../versions/resolve-config";
+import { VersionConflictError } from "../../versions/version-conflict";
 import type { AIProvider, AIProviderRunRequest } from "../ai-contract";
 import { aiService } from "../ai-wiring";
 
@@ -194,6 +195,20 @@ const FRENCH_ONLY = defineCollection({
   ],
 });
 
+/**
+ * While set, the next write of `aid_retry` loses its version-number race once,
+ * after its version is inserted, and its transaction is tried again whole.
+ */
+const retryOnce = { armed: false };
+
+/** Drafts, and an in-transaction handler that can make a write try again. */
+const RETRY = defineCollection({
+  slug: "aid_retry",
+  status: true,
+  versions: { drafts: true },
+  fields: [text({ name: "title" }), text({ name: "alt" })],
+});
+
 /** No lifecycle: every save is live. */
 const PLAIN = defineCollection({
   slug: "aid_plain",
@@ -246,6 +261,14 @@ function stubAI() {
       ],
     },
     init(ctx) {
+      // Runs inside each write's transaction, after its version is inserted:
+      // armed, it throws the conflict a lost version-number race throws, and
+      // the write's transaction is rolled back and tried again whole.
+      ctx.hooks.onInTransaction("aid_retry", () => {
+        if (!retryOnce.armed) return;
+        retryOnce.armed = false;
+        throw new VersionConflictError();
+      });
       // A site's hook on a collection built in the admin, which adds a value
       // to its many-to-many (kept in a table of its own) as a save is made.
       ctx.hooks.on("beforeChange", "aid_ui", hook => {
@@ -319,7 +342,7 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         ai = stubAI();
         t = await createTestNextly({
           ...(dialect === "sqlite" ? {} : { dialect }),
-          collections: [SPLIT, HISTORY, PLAIN, LOCAL, TAGS, FRENCH_ONLY],
+          collections: [SPLIT, HISTORY, PLAIN, LOCAL, TAGS, FRENCH_ONLY, RETRY],
           fieldGroups: [BADGE],
           localization: { locales: ["en", "fr"], defaultLocale: "en" },
           seedPublic: true,
@@ -568,6 +591,39 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
         expect(body).toHaveProperty("item");
         expect(body).not.toHaveProperty("versions");
         expect(body["item"]).not.toHaveProperty("versions");
+      });
+
+      it("names only the versions of the attempt that committed, when a save's transaction is tried again", async () => {
+        const collections = wrapCollectionsForPlugin(
+          t.getService("collectionService")
+        );
+        // An entry not yet published, and one published, whose saves take
+        // different paths through the update.
+        for (const status of ["draft", "published"] as const) {
+          const id = await entry("aid_retry", status);
+          retryOnce.armed = true;
+          const facade = await collections.updateEntry(
+            "aid_retry",
+            id,
+            { alt: `tried twice (${status})`, _overwrite: true },
+            { as: "system" }
+          );
+          // The control: the first attempt did lose its race, so the save's
+          // transaction was tried again.
+          expect(retryOnce.armed).toBe(false);
+          const versions = (await t.nextly.versions.list({
+            collection: "aid_retry",
+            id,
+            overrideAccess: true,
+          } as never)) as unknown as {
+            items: { versionNo: number | null }[];
+          };
+          // Exactly the version the committed attempt recorded: the one the
+          // rolled-back attempt inserted is gone with it.
+          expect(facade.versions).toEqual([
+            { versionNo: versions.items[0]?.versionNo, locale: null },
+          ]);
+        }
       });
 
       it("reads an editor's view of an entry: the working draft for one who may update it, the live row for one who may read but not update", async () => {
