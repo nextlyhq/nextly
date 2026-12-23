@@ -13,6 +13,7 @@ import type { JsonValue as JobJsonValue } from "../direct-api/types/jobs";
 import type { GeneratedTypes } from "../direct-api/types/shared";
 import type { PluginAuditFilterDeclaration } from "../domains/audit/plugin-audit-filters";
 import type { PluginAuditKindDeclaration } from "../domains/audit/plugin-audit-kinds";
+import type { SuperAdminEmailDeclaration } from "../domains/email/plugin-super-admin-email";
 import type { RegisteredEmailProvider } from "../domains/email/provider-definition";
 import type { EmailSampleRecords } from "../domains/email/sample-records";
 import type { WrittenDocument } from "../domains/email/written/document";
@@ -1210,6 +1211,20 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * kinds.
    */
   notices?: AnyPluginNoticeKind[];
+  /**
+   * @experimental The emails this plugin may send the site's owners (its super
+   * admins), each declared with `defineSuperAdminEmail` from
+   * `@nextlyhq/plugin-sdk`: its event, what happened (`label`), why owners must
+   * know (`why`), and how many may go in 24 hours (`perDay`, 1 to 3). Declaring
+   * one is what creates `ctx.notify`; owners see each in Settings, where they
+   * can turn it off.
+   *
+   * Startup refuses, naming the plugin and the place in the list: an event
+   * that isn't lowercase letters, digits and hyphens (1 to 48), one declared
+   * twice, a label or reason missing or on more than one line, a `perDay`
+   * outside 1 to 3, and more than 5 events.
+   */
+  superAdminEmails?: SuperAdminEmailDeclaration[];
   /**
    * @experimental The admin's strings this plugin's components show, by
    * interface language and then by key: `{ en: { "acme-shop.cart.title": "Cart" } }`.
