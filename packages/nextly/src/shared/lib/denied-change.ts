@@ -40,7 +40,13 @@ import { NextlyError } from "../../errors";
 
 import { detachData } from "./detach";
 import type { ValidationIssue } from "./entry-validation";
-import { pairRowsById, rowId, type RowKey, storedIndexOf } from "./row-pairing";
+import {
+  malformedRowIdAt,
+  pairRowsById,
+  rowId,
+  type RowKey,
+  storedIndexOf,
+} from "./row-pairing";
 
 // Every pairing of rows (denied changes, kept passwords, saved row ids) reads a row's id from the
 // one pairing's own reader.
@@ -406,6 +412,26 @@ function listIdlessBesideKept(
     if (inner !== undefined) return inner;
   }
   return undefined;
+}
+
+/**
+ * Refuse a save carrying a row whose id holds half of a surrogate pair (`malformedRowIdAt`): such
+ * an id cannot be kept as text, and giving the row another one behind its sender's back would let
+ * a later resend of it double.
+ */
+export function refuseMalformedRowIds(data: unknown): void {
+  const path = malformedRowIdAt(data);
+  if (path === undefined) return;
+  throw NextlyError.validation({
+    errors: [
+      {
+        path,
+        code: "ROW_ID_INVALID",
+        message:
+          "Row ids must be valid text: this row's id holds half of a character pair. Send the id from the last read, or leave a new row's id out.",
+      },
+    ],
+  });
 }
 
 /**

@@ -32,23 +32,46 @@ export interface RowPairs {
 export type RowKey = (row: unknown) => string | undefined;
 
 /**
- * A row's own identity, where it carries one: a non-empty, well-formed string `id`. An empty `id`
- * names no row, and neither does one holding half of a surrogate pair, which no text encoding
- * keeps: a row sending either is a row sent without an id, and is saved under a fresh one.
+ * A row's own identity, where it carries one: a non-empty string `id`. An empty `id` names no
+ * row, so a row sending one is a row sent without an id.
  */
 export function rowId(row: unknown): string | undefined {
-  if (typeof row !== "object" || row === null || Array.isArray(row)) {
-    return undefined;
-  }
-  const id = (row as { id?: unknown }).id;
-  return typeof id === "string" && id !== "" && !HALF_PAIR.test(id)
-    ? id
+  return typeof row === "object" &&
+    row !== null &&
+    !Array.isArray(row) &&
+    typeof (row as { id?: unknown }).id === "string" &&
+    (row as { id: string }).id !== ""
+    ? (row as { id: string }).id
     : undefined;
 }
 
-/** Half of a surrogate pair with no other half. */
+/** Half of a surrogate pair with no other half: no text encoding keeps it. */
 const HALF_PAIR =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * The path of the first row in `data`, at any depth, whose `id` is a string holding half of a
+ * surrogate pair, or `undefined`. A save refuses such a row rather than give it another id behind
+ * its sender's back, which a later resend of the same row would double.
+ */
+export function malformedRowIdAt(data: unknown, path = ""): string | undefined {
+  if (Array.isArray(data)) {
+    for (const [index, row] of data.entries()) {
+      const at = `${path}[${String(index)}]`;
+      const id = (row as { id?: unknown } | null)?.id;
+      if (typeof id === "string" && HALF_PAIR.test(id)) return at;
+      const inner = malformedRowIdAt(row, at);
+      if (inner !== undefined) return inner;
+    }
+    return undefined;
+  }
+  if (typeof data !== "object" || data === null) return undefined;
+  for (const [key, value] of Object.entries(data)) {
+    const inner = malformedRowIdAt(value, path ? `${path}.${key}` : key);
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
 
 /**
  * The rows of `sent` paired with the rows of `stored`, by the rule in the module comment. `keyOf`
