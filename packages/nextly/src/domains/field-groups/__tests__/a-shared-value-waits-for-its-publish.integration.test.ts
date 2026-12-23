@@ -150,6 +150,21 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       update: () => true,
       publish: oneLanguagePublish,
     };
+    // A save that only takes the document down to a draft also stamps a shared value, as a hook
+    // keeping an archive date would.
+    const archiveHooks = {
+      beforeChange: [
+        ({ data }: { data?: unknown }): unknown => {
+          const sent = (data ?? {}) as Record<string, unknown>;
+          const statusOnly = Object.keys(sent).every(
+            key => key === "status" || key.startsWith("_")
+          );
+          return sent.status === "draft" && statusOnly
+            ? { ...sent, sharedFlag: "archived" }
+            : sent;
+        },
+      ],
+    };
 
     beforeAll(async () => {
       t = await createTestNextly({
@@ -191,8 +206,22 @@ describeEachDialect("a shared value waits for its publish", dialect => {
             ...shape,
             access: { create: () => true, ...access },
           }),
+          defineCollection({
+            slug: "wait_archive",
+            ...shape,
+            access: { create: () => true, ...access },
+            hooks: archiveHooks,
+          }),
         ],
-        singles: [defineSingle({ slug: "wait_home", ...shape, access })],
+        singles: [
+          defineSingle({ slug: "wait_home", ...shape, access }),
+          defineSingle({
+            slug: "wait_archive_home",
+            ...shape,
+            access,
+            hooks: archiveHooks,
+          }),
+        ],
         localization: { locales: ["en", "fr", "de"], defaultLocale: "en" },
       });
       await superAdminUser(t, MAKER);
@@ -1498,6 +1527,133 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           ).toBeGreaterThanOrEqual(400);
         }
         expect(await tone()).toBe("live");
+      }
+    );
+
+    // A translated Schema Builder Single laid out with a group with no name: its shared value
+    // waits as any shared value does, for one who may only save and for a publish of French alone.
+    it("a French save never changes a builder Single's shared value laid out in a group with no name", async () => {
+      await seedBuilderSingle(t.adapter, {
+        slug: "wait_display",
+        status: true,
+        localized: true,
+        versions: {
+          enabled: true,
+          drafts: {
+            enabled: true,
+            autosave: { enabled: false, intervalMs: 2000 },
+          },
+          maxPerDoc: false,
+        },
+        fields: [
+          { name: "headline", type: "text", localized: true },
+          {
+            type: "group",
+            label: "Display",
+            fields: [{ name: "showtitle", type: "checkbox", localized: false }],
+          },
+        ],
+      });
+      const displaySaver = await documentRequests(
+        t,
+        await userWhoMay(t, `display-${SAVER}`, "read", ["wait_display"]).then(
+          async id => {
+            await grantTo(t, id, "update", ["wait_display"]);
+            return id;
+          }
+        )
+      );
+      const path = "singles/wait_display";
+      await by.ok(
+        by.save(path, "en", {
+          headline: "one",
+          showtitle: true,
+          status: "published",
+        })
+      );
+      const shown = async () => (await by.read(path, "en")).showtitle;
+      expect(await shown()).toBe(true);
+      const saved = await displaySaver.save(path, "fr", {
+        headline: "un",
+        showtitle: false,
+        status: "draft",
+      });
+      expect(saved.status, JSON.stringify(saved.json)).toBeLessThan(300);
+      expect(await shown()).toBe(true);
+      const refused = await displaySaver.publish(path, {
+        locales: ["fr"],
+        shared: true,
+      });
+      expect(
+        refused.status,
+        JSON.stringify(refused.json)
+      ).toBeGreaterThanOrEqual(400);
+      const alone = await by.publish(path, { locales: ["fr"] });
+      if (!perLanguageStorage) {
+        expect(JSON.stringify(alone.json)).toContain("SHARED_EDITS_PENDING");
+      }
+      expect(await shown()).toBe(true);
+      const published = await by.publish(path, {
+        locales: ["fr"],
+        shared: true,
+      });
+      expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+        300
+      );
+      expect(await shown()).toBe(false);
+    });
+
+    // Taking every language down at once leaves none live to show a shared value a hook stamps in
+    // the same save, so the save is made; taking one language down while another stays live is
+    // still refused, and that language's published shared value is unchanged.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["every language", "French alone"] as const).map(down => ({
+          what,
+          down,
+        }))
+      )
+    )(
+      "judges taking $what down with a shared change by the languages left live: $down",
+      async ({ what, down }) => {
+        let path = "singles/wait_archive_home";
+        if (what === "an entry") {
+          const created = await by.ok(
+            by.send(
+              "POST",
+              "collections/wait_archive/entries?locale=en&fallback-locale=none",
+              { title: "one", status: "published" }
+            )
+          );
+          path = `collections/wait_archive/entries/${String(created.id)}`;
+        }
+        await by.ok(
+          by.save(path, "en", {
+            title: "one",
+            sharedFlag: "live",
+            status: "published",
+          })
+        );
+        await by.ok(by.save(path, "fr", { title: "un", status: "published" }));
+        const published = async (locale: string) =>
+          by.send("GET", `${path}?locale=${locale}&fallback-locale=none`);
+        expect((await published("fr")).doc.sharedFlag).toBe("live");
+        const answer = await by.save(
+          path,
+          down === "every language" ? "*" : "fr",
+          { status: "draft" }
+        );
+        if (down === "every language") {
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          // No language is published any more: a visitor reads the shared value nowhere.
+          for (const locale of ["en", "fr"]) {
+            expect((await published(locale)).status).toBe(404);
+          }
+        } else {
+          expect(answer.status, JSON.stringify(answer.json)).toBe(409);
+          expect((await published("en")).doc.sharedFlag).toBe("live");
+          expect((await published("fr")).doc.sharedFlag).toBe("live");
+        }
       }
     );
   });

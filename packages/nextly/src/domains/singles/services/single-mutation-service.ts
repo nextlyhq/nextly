@@ -4988,6 +4988,12 @@ export class SingleMutationService extends BaseService {
             ownLanguageStatus === "published" &&
             typeof namedSingleStatus === "string" &&
             namedSingleStatus !== "published";
+          // A save moving every language at once (`EVERY_LOCALE`) takes them all down in this
+          // transaction when it names another status: none stays live to show a shared value.
+          const takesEveryLanguageDown =
+            sweepAllLocales &&
+            typeof namedSingleStatus === "string" &&
+            namedSingleStatus !== "published";
           // Another language live besides the one written: what still shows a shared value once
           // this one is taken down.
           const liveElsewhere = [...liveTranslations].some(
@@ -5033,6 +5039,7 @@ export class SingleMutationService extends BaseService {
             ).length > 0;
           const sharedEdited =
             singleMeta.localized === true &&
+            !takesEveryLanguageDown &&
             (takesLanguageDown ? liveElsewhere : liveAnywhere) &&
             (await sharedChangeOfSave());
           if (sharedEdited && takesLanguageDown) {
@@ -5153,6 +5160,7 @@ export class SingleMutationService extends BaseService {
             continuesHeldDraft:
               singleMeta.localized === true &&
               !takesLanguageDown &&
+              !takesEveryLanguageDown &&
               namedSingleStatus !== "published" &&
               !changesLiveShared &&
               (await continuesHeldWork()),
