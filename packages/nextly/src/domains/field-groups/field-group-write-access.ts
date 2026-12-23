@@ -119,24 +119,10 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   if (params.access.overrideAccess) {
     return { storedPaths: new Set(), storedValues: new Map(), putBack };
   }
-  // The fields the entity's own rules leave in the update as sent, for the create rules' guard,
-  // which runs before anything is put back: a field they remove whole is not written
-  // (`keepDeniedAtStored` leaves it out), so nothing in it is refused.
-  let ownLeft: ReadonlySet<string> | undefined;
-  const writtenFields = async (): Promise<ReadonlySet<string>> => {
-    if (ownLeft === undefined) {
-      const left = detachData(params.data);
-      await params.ownRules(left);
-      ownLeft = new Set(Object.keys(left));
-    }
-    return ownLeft;
-  };
-  if (params.idlessCopies !== "keep" && anyFieldGroupHasAccessRule("create")) {
-    await refuseBlankedIdlessInstances({
-      ...params,
-      written: await writtenFields(),
-    });
-  }
+  // The update as sent: the create rules' guard judges the instances it sends.
+  const asSent = { ...params.data };
+  // The ids guards of the entity's own fields, asked once every stored instance is put back.
+  const guards: IdGuard[] = [];
   if (anyFieldGroupHasAccessRule("update")) {
     const fieldGroupFields = await resolveFieldGroupFields(
       params.fields,
@@ -151,20 +137,26 @@ export async function keepDeniedAtStoredOnUpdate(params: {
       fieldGroupFields,
       access: withGrants(params.access, params.executor),
       idlessCopies: params.idlessCopies,
-      // Asked of the document as `keepDeniedAtStored` below judges it, its stored instances put
-      // back: the save and the id guard take one verdict.
-      written:
-        params.idlessCopies === "keep"
-          ? undefined
-          : async document => {
-              const left = detachData(document);
-              await params.ownRules(left);
-              return new Set(Object.keys(left));
-            },
+      guardsOut: guards,
       translations: params.storedIn
         ? translationsOf(params.storedIn, params.fields, fieldGroupFields)
         : undefined,
     });
+  }
+  const create =
+    params.idlessCopies !== "keep" && anyFieldGroupHasAccessRule("create");
+  if (create || guards.length > 0) {
+    // The fields the entity's own rules leave in the document as it will be written, its stored
+    // instances put back, as `keepDeniedAtStored` below judges it: one they remove whole is not
+    // written, so nothing in it is refused, and the save and each guard take one verdict.
+    const left = detachData(params.data);
+    await params.ownRules(left);
+    const written = new Set(Object.keys(left));
+    // The create rules' guard first, so a list both kinds of rule judge is named by it.
+    if (create) {
+      await refuseBlankedIdlessInstances({ ...params, data: asSent, written });
+    }
+    for (const guard of guards) guard(written);
   }
   // The field groups the entity reaches, read only where the update sends an instance in a list of
   // one without its id, inside a field group's own fields possibly: nothing else is asked of them.
@@ -913,6 +905,11 @@ async function keepProtectedStoredInstances(params: {
    * Absent, every field is.
    */
   written?: (data: Record<string, unknown>) => Promise<ReadonlySet<string>>;
+  /**
+   * Where the caller asks the verdict itself (the entity's own rules, with the create rules'
+   * guard before these): each field's guard is handed here instead of asked.
+   */
+  guardsOut?: IdGuard[];
 }): Promise<void> {
   // Each field's id guard waits until every field's stored instances are put back, then all ask one
   // verdict of the value as written.
@@ -920,6 +917,10 @@ async function keepProtectedStoredInstances(params: {
   for (const field of directFieldGroupFields(params.fields)) {
     const guard = await keepProtectedInField(field, params);
     if (guard !== undefined) guards.push(guard);
+  }
+  if (params.guardsOut !== undefined) {
+    params.guardsOut.push(...guards);
+    return;
   }
   if (guards.length === 0) return;
   const written = await params.written?.(params.data);
@@ -1237,6 +1238,8 @@ async function keepProtectedNestedInstances(
       stored: storedRow,
       heldIn: field.heldOf(storedRow),
       fields: inner,
+      // Its guards ask its own verdict, never the entity's.
+      guardsOut: undefined,
       // The instance's own fields its field group's rules leave in it as it will be written, as the
       // entity's own rules decide them on the document: one they remove whole is not written, and
       // never refused for its ids. Absent on a restore or a field rewrite, which refuse nothing.

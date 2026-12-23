@@ -68,6 +68,15 @@ interface RowIdWalk {
    * the first time a malformed id is met, which is rare, so no ordinary write pays for it.
    */
   storedIds: () => ReadonlySet<string>;
+  /** See {@link RowIdOptions.deferred}. */
+  deferred?: DeferredRowId[];
+}
+
+/** A row id the walk would refuse, kept for a judgement made later: see `settleDeferredRowIds`. */
+export interface DeferredRowId {
+  /** The row's path in the document, for the refusal to name. */
+  at: string;
+  id: string;
 }
 
 /**
@@ -94,6 +103,38 @@ export interface RowIdOptions {
    * that check: it holds rows its earlier save kept, whose live rows may since have gone.
    */
   alsoHeld?: () => ReadonlySet<string>;
+  /**
+   * Where a write learns only later which held change it saves onto: each id it would refuse is
+   * recorded here instead, the row keeping it, and `settleDeferredRowIds` refuses each that
+   * change does not hold once it is read, before anything is written.
+   */
+  deferred?: DeferredRowId[];
+}
+
+/**
+ * Whether `value` holds, anywhere, a string `id` no text keeps (`isMalformedRowId`): a check made
+ * of nothing but the value, so a write asks for the row ids a held change holds only where an id
+ * could need them.
+ */
+export function holdsMalformedRowId(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(holdsMalformedRowId);
+  if (!isPlainRecord(value)) return false;
+  const id = rowId(value);
+  if (id !== undefined && isMalformedRowId(id)) return true;
+  return Object.values(value).some(holdsMalformedRowId);
+}
+
+/**
+ * Refuse each of `deferred` that the held change a write saves onto does not hold (`held`), or
+ * every one where it saves onto none: the refusal the walk recorded instead of making.
+ */
+export function settleDeferredRowIds(
+  deferred: readonly DeferredRowId[],
+  held?: () => ReadonlySet<string>
+): void {
+  for (const { at, id } of deferred) {
+    if (held?.().has(id) !== true) refuseMalformedRowId(at);
+  }
 }
 
 /**
@@ -122,6 +163,7 @@ export function assignRepeaterRowIds(
     newId: options.newId ?? randomUUID,
     malformedIds: options.malformedIds ?? "refuse",
     storedIds,
+    deferred: options.deferred,
   };
   assignLevel(data, stored, fields, walk, true, new WeakSet(), "");
 }
@@ -486,6 +528,7 @@ function settleIntroducedMalformedId(
     return;
   }
   if (walk.malformedIds === "renew") delete row.id;
+  else if (walk.deferred !== undefined) walk.deferred.push({ at, id: given });
   else refuseMalformedRowId(at);
 }
 
