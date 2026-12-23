@@ -27,6 +27,9 @@ import {
   type ManifestEntry,
 } from "../../domains/field-groups/migration/manifest";
 import { recordedAITasks } from "../../domains/ai/ai-task-list";
+import { CollectionRegistryService } from "../../domains/collections/services/collection-registry-service";
+import { FieldGroupRegistryService } from "../../domains/field-groups/services/field-group-registry-service";
+import { SingleRegistryService } from "../../domains/singles/services/single-registry-service";
 import { MIGRATION_MARKER_VERSION } from "../../domains/field-groups/migration/state";
 import { TTYRequiredError } from "../../domains/schema/pipeline/prompt-dispatcher/errors";
 import { STORAGE_FORMAT } from "../../schemas/storage-format";
@@ -2890,24 +2893,67 @@ describe("reloadNextlyConfig", () => {
   });
 
   it("hands the push a drop judgement that names a Single column an earlier release made under the wrong name", async () => {
-    // The dispatcher a reload builds when the caller gives none, from the reloaded Singles. A
-    // translated Single, laid out as every installation lays its Singles out: `HeroText` is read
-    // from the translations table, and the main table's `_hero_text` is one the push plans to drop.
-    // A Single without a slug rides along, as a config mid-edit can hold one, and names nothing.
-    const { reloadPromptDispatcher } = await import("../reload-config");
-    const dispatcher = reloadPromptDispatcher(
-      {
+    // A reload given no dispatcher builds one from the Singles it reloaded and constructs the push
+    // with it, so the dispatcher asked here is the one the push holds: a reload that stopped
+    // building it from those Singles, or stopped handing it over, fails. A translated Single, laid
+    // out as every installation lays its Singles out: `HeroText` is read from the translations
+    // table, and the main table's `_hero_text` is one the push plans to drop. A Single without a
+    // slug rides along, as a config mid-edit can hold one, and names nothing. `views` stays on the
+    // main table, which lacks it, so the reload has a change to push and constructs the push.
+    loadConfigSpy.mockResolvedValue({
+      config: {
         singles: [
           { fields: [{ name: "Other", type: "text" }] },
           {
             slug: "site-settings",
             localized: true,
-            fields: [{ name: "HeroText", type: "text" }],
+            fields: [
+              { name: "HeroText", type: "text" },
+              { name: "views", type: "number" },
+            ],
           },
         ],
       },
-      "sqlite"
+    });
+    introspectSpy.mockResolvedValue(
+      buildSnapshot([
+        {
+          name: "single_site_settings",
+          columns: reservedColumns("single_site_settings"),
+        },
+      ])
     );
+    // The registry records no translated entity yet, so nothing is leaving translation: a reload
+    // with a translated entity reads it before the push, and this file's adapter answers no query.
+    const recordedShapes = [
+      CollectionRegistryService,
+      SingleRegistryService,
+      FieldGroupRegistryService,
+    ].map(service =>
+      vi
+        .spyOn(service.prototype, "getAllTranslationShapes")
+        .mockResolvedValue([])
+    );
+    const { reloadNextlyConfig } = await import("../reload-config");
+    try {
+      await reloadNextlyConfig({
+        resolver: buildResolver({
+          singleSyncResult: {
+            created: [],
+            updated: ["site-settings"],
+            unchanged: [],
+          },
+        }),
+      });
+    } finally {
+      for (const spy of recordedShapes) spy.mockRestore();
+    }
+
+    expect(pipelineCtorSpy).toHaveBeenCalledTimes(1);
+    const deps = pipelineCtorSpy.mock.calls[0]?.[0] as {
+      promptDispatcher: PromptDispatcher;
+    };
+    const dispatcher = deps.promptDispatcher;
 
     // Asked, with nobody to answer, about that drop.
     const refusal = await dispatcher

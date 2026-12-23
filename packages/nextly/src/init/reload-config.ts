@@ -1947,7 +1947,7 @@ function terminalPromptDispatcher(
  * (`strandedDropReason`). A Single without a slug names no table, so it is left out; a reload
  * with no configuration in hand tells it of none.
  */
-export function reloadPromptDispatcher(
+function reloadPromptDispatcher(
   config:
     | {
         singles?: readonly {
