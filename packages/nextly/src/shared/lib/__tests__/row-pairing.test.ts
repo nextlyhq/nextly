@@ -150,10 +150,49 @@ describe("pairRowsById, a row sent without an id", () => {
   });
 });
 
+describe("pairRowsById, many repeats of one id", () => {
+  it("hands the stored rows carrying the id out in turn, and a repeat past them is new", () => {
+    const count = 20_000;
+    const stored = Array.from({ length: count }, (_, i) => ({ id: "r", v: i }));
+    const sent = Array.from({ length: count + 2 }, () => ({ id: "r" }));
+    const pairs = pairRowsById(stored, sent);
+    expect(pairs.kept).toHaveLength(count);
+    expect(pairs.kept.every(([s, t], i) => s === i && t === i)).toBe(true);
+    expect(pairs.created).toEqual([count, count + 1]);
+    expect(pairs.deleted).toEqual([]);
+  });
+
+  it("pairs repeats of several ids each in their own turn", () => {
+    const stored = [{ id: "a" }, { id: "b" }, { id: "a" }, { id: "b" }];
+    const sent = [
+      { id: "b" },
+      { id: "a" },
+      { id: "b" },
+      { id: "a" },
+      { id: "a" },
+    ];
+    expect(pairRowsById(stored, sent)).toEqual({
+      kept: [
+        [1, 0],
+        [0, 1],
+        [3, 2],
+        [2, 3],
+      ],
+      created: [4],
+      deleted: [],
+    });
+  });
+});
+
 describe("isMalformedRowId", () => {
-  it("tells an id holding half of a surrogate pair from whole text", () => {
+  it("tells an id holding half of a surrogate pair or a control character from whole text", () => {
     expect(isMalformedRowId("\ud800x")).toBe(true);
     expect(isMalformedRowId("x\udc00")).toBe(true);
+    expect(isMalformedRowId("a\u0000a")).toBe(true);
+    expect(isMalformedRowId("a\nb")).toBe(true);
+    expect(isMalformedRowId("del\u007F")).toBe(true);
+    expect(isMalformedRowId("c1\u009F")).toBe(true);
+    expect(isMalformedRowId("ä é ñ 中")).toBe(false);
     expect(isMalformedRowId("ü😀")).toBe(false);
     expect(isMalformedRowId("a.b")).toBe(false);
   });

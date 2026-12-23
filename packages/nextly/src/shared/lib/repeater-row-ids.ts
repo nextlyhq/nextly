@@ -70,7 +70,7 @@ export interface RowIdOptions {
   /** For tests: writes take a random UUID. */
   newId?: () => string;
   /**
-   * A sent row whose id holds half of a surrogate pair (`isMalformedRowId`), an id no text keeps:
+   * A sent row whose id holds a control character or half of a surrogate pair (`isMalformedRowId`):
    * refused (`"refuse"`, a save) where the stored list does not carry it, since giving the row
    * another id behind its sender's back would let a later resend of it double; one the stored
    * list carries is the system's own and kept. A restore or a field rewrite (`"keep"`) writes what
@@ -294,10 +294,11 @@ function assignRows(
 }
 
 /**
- * Refuse a sent row whose id holds half of a surrogate pair (`isMalformedRowId`) where the writer
- * introduced it: the stored list does not carry it, and the walk refuses (`malformedIds`). One the
- * stored list carries is the system's own, read and sent back as it was, and kept, so a row saved
- * under such an id before stays savable, publishable and restorable.
+ * Refuse a sent row whose id holds a control character or half of a surrogate pair
+ * (`isMalformedRowId`) where the writer introduced it: the stored list does not carry it, and the
+ * walk refuses (`malformedIds`). One the stored list carries is the system's own, read and sent
+ * back as it was, and kept, so a row saved under such an id before stays savable, publishable and
+ * restorable.
  */
 function refuseIntroducedMalformedId(
   row: Record<string, unknown>,
