@@ -34,7 +34,7 @@ import type {
   PublishPart,
   PublishScope,
 } from "./publish-gate";
-import { publishGate } from "./publish-gate";
+import { publishCallerOf, publishGate } from "./publish-gate";
 import type { PublishDirection } from "./publish-parts";
 
 /** A save's own facts the gate's question is built from. */
@@ -199,7 +199,11 @@ export async function judgeStatusSave(
  */
 export const WITHOUT_REVIEW_KEY = "_withoutReview";
 
-const WithoutReview = z
+/**
+ * A publish made without review, as a request names it: its reason, and nothing else. Exported so
+ * a change made outside a save (a field rewrite) names one in the same shape.
+ */
+export const WithoutReview = z
   .object({ reason: z.string().trim().min(1).max(2000) })
   .strict();
 
@@ -224,5 +228,36 @@ export function withoutReviewOfBody(
           "A publish made without review names its reason: { reason: string }.",
       },
     ],
+  });
+}
+
+/**
+ * Asks the gate whether a field rewrite may change a document's live copy in place
+ * (`refuseLiveChange`), on the rewrite's transaction under its row lock and before anything is
+ * written: the part it changes (the language a translated field is rewritten in, else the shared
+ * part), who makes it, and the publish without review it names. Throws the refusal. The one ask an
+ * entry's rewrite and a Single's make.
+ */
+export async function refuseLiveRewrite(
+  tx: TransactionContext,
+  rewrite: {
+    scope: PublishScope;
+    entryId: string;
+    translatedIn: string | null;
+    caller: Parameters<typeof publishCallerOf>[0];
+    withoutReview: { reason: string } | undefined;
+  }
+): Promise<void> {
+  await publishGate().refuseLiveChange?.(tx, {
+    scope: rewrite.scope,
+    entryId: rewrite.entryId,
+    part:
+      rewrite.translatedIn === null
+        ? { kind: "shared" }
+        : { kind: "language", locale: rewrite.translatedIn },
+    caller: publishCallerOf(rewrite.caller),
+    ...(rewrite.withoutReview === undefined
+      ? {}
+      : { withoutReview: rewrite.withoutReview }),
   });
 }

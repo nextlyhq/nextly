@@ -33,10 +33,12 @@ import { webhookActorOf, type RequestActor } from "../../auth/request-actor";
 import { NextlyError } from "../../errors/nextly-error";
 import type { ValidationPublicData } from "../../errors/public-data";
 import type {
+  LiveChange,
   PublishCaller,
   PublishGate,
   PublishGateQuestion,
   PublishGateRefusal,
+  PublishGateRefusalCode,
   PublishGateVerdict,
   PublishPart,
 } from "../collections/services/publish-gate";
@@ -522,7 +524,80 @@ async function refuseChangedSinceApproval(
       changed.push(part);
     }
   }
-  if (changed.length > 0) throw changedSinceApprovalRefusal(changed);
+  if (changed.length > 0) {
+    throw refusalError(
+      changed.map(part => ({
+        part,
+        code: "NOT_APPROVED" as const,
+        message: `${partName(part)} changed since it was approved.`,
+      }))
+    );
+  }
+}
+
+/**
+ * Refuses a change written straight to a live copy outside any publish (a field rewrite) under a
+ * workflow: no approval covers content changed in place, so only a publish without review, with a
+ * reason, lets it, judged as a publish's is (`bypassOf`), and recorded as one. Nothing where no
+ * workflow governs the document. Reads only on `tx`, under the change's row lock.
+ */
+async function refuseLiveChangeOnLock(
+  adapter: DrizzleAdapter,
+  tx: TransactionContext,
+  change: LiveChange
+): Promise<void> {
+  const registered = workflowAttachedTo(change.scope.kind, change.scope.slug);
+  if (!registered || !governs(change.scope)) return;
+  const executor = tx.getDrizzle();
+  const question: PublishGateQuestion = {
+    scope: change.scope,
+    entryId: change.entryId,
+    direction: "publish",
+    parts: [change.part],
+    live: { languages: [], shared: false },
+    caller: change.caller,
+    ...(change.withoutReview === undefined
+      ? {}
+      : { withoutReview: change.withoutReview }),
+  };
+  const bypass = await bypassOf(question, async userId =>
+    holdsWithoutReview(
+      await actorForUser(userId, { executor }),
+      change.scope.slug
+    )
+  );
+  const { localized } = await documentTableOn(documentOf(question), executor);
+  const part = partKey(change.part, localized);
+  if (bypass.kind === "allowed") {
+    // Gone past review, as a publish without review is: recorded with its reason.
+    ensureReviewStateEventKinds();
+    await recordWriteEvent(
+      tx,
+      { adapter },
+      {
+        subject: {
+          kind: change.scope.kind,
+          slug: change.scope.slug,
+          id: change.entryId,
+        },
+        kind: REVIEW_STATE_EVENT_KINDS.publishedWithoutReview,
+        actor: actorOf(question),
+        note: bypass.reason,
+        parts: eventParts([part]),
+        definitionHash: registered.definitionHash,
+      }
+    );
+    return;
+  }
+  throw refusalError([
+    bypass.kind === "refused"
+      ? { part, code: "WITHOUT_REVIEW_REFUSED", message: bypass.message }
+      : {
+          part,
+          code: "NOT_APPROVED",
+          message: `${partWith(part, "is")} under a workflow: changing the live copy in place needs a publish without review, with a reason.`,
+        },
+  ]);
 }
 
 /**
@@ -557,19 +632,23 @@ export async function stillApprovedOn(
 }
 
 /**
- * The refusal of a move whose written values changed a part away from what its approval approved:
- * one issue per part, shaped as the gate's refusals reach a caller (`NOT_APPROVED`, the shared
- * part by its own path, a language by its code).
+ * A refusal raised after `judge` answered, on the move's own transaction: one issue per part,
+ * shaped as the gate's refusals reach a caller (the shared part by its own path, a language by
+ * its code).
  */
-function changedSinceApprovalRefusal(
-  parts: readonly (string | null)[]
+function refusalError(
+  held: readonly {
+    part: string | null;
+    code: PublishGateRefusalCode;
+    message: string;
+  }[]
 ): NextlyError {
-  const errors: ValidationPublicData["errors"] = parts.map(part => {
-    const message = `${partName(part)} changed since it was approved.`;
-    return part === null
-      ? { path: "shared", code: "NOT_APPROVED", message }
-      : { path: part, code: "NOT_APPROVED", locale: part, message };
-  });
+  const errors: ValidationPublicData["errors"] = held.map(
+    ({ part, code, message }) =>
+      part === null
+        ? { path: "shared", code, message }
+        : { path: part, code, locale: part, message }
+  );
   return NextlyError.validation({ errors });
 }
 
@@ -674,5 +753,7 @@ export function workflowPublishGate(adapter: DrizzleAdapter): PublishGate {
   return {
     refusals: question => earlyRefusals(adapter, question),
     judge: (tx, question) => judgeOnLock(adapter, tx, question),
+    refuseLiveChange: (tx, change) =>
+      refuseLiveChangeOnLock(adapter, tx, change),
   };
 }

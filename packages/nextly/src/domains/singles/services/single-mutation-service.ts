@@ -142,6 +142,7 @@ import { fieldTrustOf } from "../../collections/services/collection-query-servic
 import { publishCallerOf } from "../../collections/services/publish-gate";
 import {
   judgeStatusSave,
+  refuseLiveRewrite,
   refuseStatusSaveEarly,
   sharedDraftPendingOn,
   type StatusSave,
@@ -3294,9 +3295,10 @@ export class SingleMutationService extends BaseService {
         singleMeta.fields,
         singleMeta.tableName
       );
-      // The values the save writes beside its status, as the request names them, before any hook:
-      // told to the publish gate early and under the lock alike, so a save that publishes new
-      // values is judged as putting them live even where the Single holds no pending draft.
+      // The values the save writes beside its status, as the request names them, before any hook
+      // (a value a hook adds is the site's own code, not the caller's, and is not judged): told to
+      // the publish gate early and under the lock alike, so a save that publishes new values is
+      // judged as putting them live even where the Single holds no pending draft.
       const gateWrittenKeys = valueKeysOf(data, "single");
       // A language the body says a value was translated from must be one it may be, as the caller
       // may know of it: asked once they may update the Single, and before any hook.
@@ -9703,6 +9705,18 @@ export class SingleMutationService extends BaseService {
       // Reduced as a save reduces it: a populated reference stores its id.
       stored: value => singleRewritePayload(singleMeta.fields, field, value),
     });
+    // A change to the live copy outside any publish: what governs publishing is asked, under
+    // the row lock and before anything is written, whether published content may change in
+    // place. A workflow lets it only past review, since no approval covers it.
+    if (decided.liveChanges) {
+      await refuseLiveRewrite(tx, {
+        scope: { kind: "single", slug },
+        entryId,
+        translatedIn,
+        caller: call,
+        withoutReview: call.request.withoutReview,
+      });
+    }
     const localized = companion !== null;
     // Read before the live copy moves: a language change already behind on
     // another field keeps its base (`moveRewrittenDraftBases`).

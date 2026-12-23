@@ -833,6 +833,7 @@ import { type PartsState, publishValueIssues } from "./publish-parts";
 import { requiresEveryLanguage } from "./require-every-language";
 import {
   judgeStatusSave,
+  refuseLiveRewrite,
   refusePublishEarly,
   refuseStatusSaveEarly,
   type StatusSave,
@@ -6671,6 +6672,18 @@ export class CollectionMutationService extends BaseService {
     );
     const decided = await this.decideRewriteValues(tx, args, ref, translatedIn);
     const { liveChanges, drafts } = decided;
+    // A change to the live copy outside any publish: what governs publishing is asked, under
+    // the row lock and before anything is written, whether published content may change in
+    // place. A workflow lets it only past review, since no approval covers it.
+    if (liveChanges) {
+      await refuseLiveRewrite(tx, {
+        scope: { kind: "collection", slug: params.collectionName },
+        entryId: params.entryId,
+        translatedIn,
+        caller: params,
+        withoutReview: args.call.request.withoutReview,
+      });
+    }
     // Whether each language's pending change was already behind the live
     // shared values on a field other than this one, read before the live
     // copy moves: such a change keeps its base (`moveRewrittenDraftBases`).
@@ -18514,7 +18527,8 @@ export class CollectionMutationService extends BaseService {
       );
       // The values the save writes beside its status, as the request names them: told to the gate
       // early and under the lock alike, so a save that publishes new values is judged as putting
-      // them live even where the entry holds no pending draft.
+      // them live even where the entry holds no pending draft. Read before any hook runs: a value
+      // a hook adds comes from the site's own code, not from the caller, and is not judged.
       const gateWrittenKeys = valueKeysOf(body, "collection");
       const earlySave = this.statusSaveOf(
         params,
@@ -26861,9 +26875,9 @@ export class CollectionMutationService extends BaseService {
         );
       }
 
-      // The values this item writes beside its status, as the request names them, before any hook:
-      // told to the publish gate so an item that publishes new values is judged as putting them
-      // live. See updateEntry.
+      // The values this item writes beside its status, as the request names them, before any hook
+      // (a value a hook adds is the site's own code, not the caller's): told to the publish gate so
+      // an item that publishes new values is judged as putting them live. See updateEntry.
       const gateWrittenKeys = valueKeysOf(body, "collection");
       let currentData: Record<string, unknown> = { ...body };
 

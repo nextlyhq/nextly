@@ -26,6 +26,7 @@ import { isFieldGroupField } from "../../collections/fields/guards";
 import { isVirtualField } from "../../collections/fields/virtual";
 import { NextlyError } from "../../errors";
 import { DOCUMENT_VERSION_KEY } from "../../lib/system-columns";
+import { WithoutReview } from "../collections/services/save-door-gate";
 import type { ValidationIssue } from "../../shared/lib/entry-validation";
 import type { SanitizedLocalizationConfig } from "../i18n/config/types";
 import { isLocaleSelector } from "../i18n/locale-selector";
@@ -80,6 +81,13 @@ interface FieldRewriteRequestBase {
    * kept as the history event's note. Required.
    */
   readonly reason: string;
+  /**
+   * A publish without review, with its reason. A rewrite that changes the live
+   * copy of a document under a workflow changes published content in place,
+   * which no approval covers, so it is refused without one; it is let through
+   * only for a caller who may publish without review, and recorded as such.
+   */
+  readonly withoutReview?: { readonly reason: string };
 }
 
 /** @experimental A rewrite of one field of one collection entry. */
@@ -135,6 +143,7 @@ const REQUEST_FIELDS = {
     }),
   ]),
   reason: z.string().trim().min(1).max(MAX_REWRITE_REASON),
+  withoutReview: WithoutReview.optional(),
 };
 
 const REQUEST = z.union([
@@ -147,7 +156,7 @@ const REQUEST = z.union([
 ]);
 
 const REQUEST_REFUSAL =
-  "A field rewrite names one entry (`collection` and `id`) or one Single (`single`), one top-level `field`, the `expectedVersion` the entry was read at, the new value as `set: { value }` or `set: { from(current, copy) }`, and a `reason` of at most 4,000 characters; `locale` is optional.";
+  "A field rewrite names one entry (`collection` and `id`) or one Single (`single`), one top-level `field`, the `expectedVersion` the entry was read at, the new value as `set: { value }` or `set: { from(current, copy) }`, and a `reason` of at most 4,000 characters; `locale` and `withoutReview: { reason }` are optional.";
 
 /**
  * A request as the write path takes it, or `INVALID_INPUT` saying what one

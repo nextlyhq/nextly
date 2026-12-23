@@ -94,6 +94,18 @@ export interface PublishGateQuestion {
   writtenKeys?: readonly string[];
 }
 
+/**
+ * A change written straight to a document's live copy outside any publish (a field rewrite): the
+ * part it changes, who makes it, and the publish without review it names, if any.
+ */
+export interface LiveChange {
+  scope: PublishScope;
+  entryId: string;
+  part: PublishPart;
+  caller: PublishCaller;
+  withoutReview?: { reason: string };
+}
+
 /** Why a gate holds a part back. */
 export type PublishGateRefusalCode = "NOT_APPROVED" | "WITHOUT_REVIEW_REFUSED";
 
@@ -138,6 +150,13 @@ export interface PublishGate {
     tx: TransactionContext,
     question: PublishGateQuestion
   ): Promise<PublishGateVerdict>;
+  /**
+   * Refuses a change written straight to a document's live copy outside any publish (a field
+   * rewrite), asked on the change's own transaction once its row is locked and before anything
+   * is written, where what governs publishing does not let live content change in place. Throws
+   * the refusal. Optional: a gate without it lets every such change through, as no gate does.
+   */
+  refuseLiveChange?(tx: TransactionContext, change: LiveChange): Promise<void>;
 }
 
 /** The verdict that holds nothing back and has nothing to finish. */
