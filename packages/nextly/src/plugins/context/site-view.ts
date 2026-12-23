@@ -80,4 +80,16 @@ export interface PluginSiteView {
    * transaction included, and never reads the variable itself.
    */
   readonly productionAddresses: readonly string[];
+  /**
+   * The hostnames this site is served from, lower-case and without a port,
+   * each once: its own origin (`NEXT_PUBLIC_APP_URL`, else the request's
+   * known address), the origins in `NEXTLY_ALLOWED_ORIGINS` and
+   * `NEXTLY_PRODUCTION_ADDRESSES`, Vercel's addresses for the deployment,
+   * and the host of each storage adapter's public address: its bucket, or
+   * the CDN or custom domain in front of it. For a plugin that accepts an
+   * address from outside and must refuse one on the site's own domains,
+   * where anyone who can upload a file can put content the site appears to
+   * publish. Read at each ask, with no database. Frozen.
+   */
+  readonly ownHosts: readonly string[];
 }

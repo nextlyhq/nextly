@@ -99,6 +99,15 @@ describe("accessWords", () => {
     ]);
   });
 
+  it("words fetching public documents from addresses it is handed", () => {
+    expect(accessWords({ access: { publicDocuments: true } })).toEqual([
+      "fetches public documents from any address on the internet it is handed",
+    ]);
+    expect(accessWords({ access: { publicDocuments: false } })).toEqual([
+      "declares no access beyond its own data",
+    ]);
+  });
+
   it("words each email it may send the site's owners, with why", () => {
     expect(
       accessWords({
@@ -194,6 +203,22 @@ describe("accessWords", () => {
 });
 
 describe("consentNeeded", () => {
+  it("names fetching public documents until the app lists the plugin for it", () => {
+    const declaration = { access: { publicDocuments: true } };
+    expect(consentNeeded(declaration, "@acme/p", NO_PLUGIN_CONSENT)).toEqual([
+      "publicDocuments",
+    ]);
+    expect(
+      consentNeeded(
+        declaration,
+        "@acme/p",
+        pluginConsentFromConfig({
+          security: { publicDocumentPlugins: ["@acme/p"] },
+        })
+      )
+    ).toEqual([]);
+  });
+
   it("names each kind a declaration asks for that the app does not list the plugin for", () => {
     const declaration = { access: { rawSql: true, login: true } };
     expect(consentNeeded(declaration, "@acme/p", NO_PLUGIN_CONSENT)).toEqual([
@@ -234,7 +259,11 @@ describe("consentNeeded", () => {
 describe("consentLines", () => {
   /** The line the site's own start refusal names, for a plugin asking for `capabilities`. */
   const lineTheStartNames = (
-    capabilities: { db?: { rawSql: boolean }; auth?: { login: boolean } },
+    capabilities: {
+      db?: { rawSql: boolean };
+      auth?: { login: boolean };
+      publicDocuments?: boolean;
+    },
     consent = NO_PLUGIN_CONSENT
   ): unknown => {
     try {
@@ -259,6 +288,16 @@ describe("consentLines", () => {
     const [line] = consentLines(["login"], "@acme/p", NO_PLUGIN_CONSENT);
     expect(line).toBe('auth: { loginPlugins: ["@acme/p"] }');
     expect(line).toBe(lineTheStartNames({ auth: { login: true } }));
+  });
+
+  it("is the line the site's start refusal names, for fetching public documents", () => {
+    const [line] = consentLines(
+      ["publicDocuments"],
+      "@acme/p",
+      NO_PLUGIN_CONSENT
+    );
+    expect(line).toBe('security: { publicDocumentPlugins: ["@acme/p"] }');
+    expect(line).toBe(lineTheStartNames({ publicDocuments: true }));
   });
 
   it("keeps the names the app lists already, so pasting the line loses none", () => {

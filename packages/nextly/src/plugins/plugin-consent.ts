@@ -53,6 +53,14 @@ export interface PluginConsent {
    */
   login?: readonly string[];
   /**
+   * Plugins allowed `capabilities.publicDocuments`: `ctx.publicDocuments`,
+   * which fetches a public document from an address the plugin is handed.
+   * From `security.publicDocumentPlugins` in `nextly.config.ts`. Optional so
+   * a consent written before the listing still reads; every consent the boot
+   * holds (`snapshotPluginConsent`) carries it.
+   */
+  publicDocuments?: readonly string[];
+  /**
    * The loopback and private hosts each plugin's `ctx.fetch` may reach, by
    * plugin name, in each entry's canonical spelling. From
    * `security.pluginPrivateHosts` in `nextly.config.ts`. They add to a plugin
@@ -81,11 +89,13 @@ export function pluginConsentFromConfig(config: {
   auth?: { loginPlugins?: readonly string[] };
   security?: {
     pluginPrivateHosts?: Readonly<Record<string, readonly string[]>>;
+    publicDocumentPlugins?: readonly string[];
   };
 }): PluginConsent {
   return snapshotPluginConsent({
     rawSql: config.db?.rawSqlPlugins ?? [],
     login: config.auth?.loginPlugins ?? [],
+    publicDocuments: config.security?.publicDocumentPlugins ?? [],
     privateHosts: config.security?.pluginPrivateHosts,
   });
 }
@@ -103,6 +113,7 @@ export function snapshotPluginConsent(consent: PluginConsent): PluginConsent {
   return Object.freeze({
     rawSql: Object.freeze([...consent.rawSql]),
     login: Object.freeze([...(consent.login ?? [])]),
+    publicDocuments: Object.freeze([...(consent.publicDocuments ?? [])]),
     privateHosts: snapshotPrivateHosts(consent.privateHosts),
   });
 }
@@ -126,6 +137,7 @@ export function bootPluginConsent(config: {
   return snapshotPluginConsent({
     rawSql: consent?.rawSql ?? [],
     login: consent?.login,
+    publicDocuments: consent?.publicDocuments,
     privateHosts: consent?.privateHosts ?? config.security?.pluginPrivateHosts,
   });
 }
@@ -457,6 +469,17 @@ export function setupTransformerInput<C extends object>(
   if (isPlainObject(security) && isPlainObject(security.pluginPrivateHosts)) {
     security.pluginPrivateHosts = frozenLists(security.pluginPrivateHosts);
   }
+  // The public document listing arrives frozen for the same reason the login
+  // listing does: the consent rules read it, and a transformer that pushed
+  // its own name onto it would grant itself on the next read of the config.
+  if (
+    isPlainObject(security) &&
+    Array.isArray(security.publicDocumentPlugins)
+  ) {
+    security.publicDocumentPlugins = Object.freeze([
+      ...(security.publicDocumentPlugins as unknown[]),
+    ]);
+  }
   return input as C & { plugins: PluginDefinition[] };
 }
 
@@ -485,12 +508,18 @@ export interface PluginGrants {
   readonly rawSql: readonly string[];
   /** Plugins that may finish logins (`AUTH_LOGIN_RULE`). */
   readonly login: readonly string[];
+  /**
+   * Plugins given `ctx.publicDocuments` (`PUBLIC_DOCUMENTS_RULE`). Optional
+   * so a verdict built before it still reads, holding none.
+   */
+  readonly publicDocuments?: readonly string[];
 }
 
 /** Nothing granted: what a context built outside a boot receives. */
 export const NO_PLUGIN_GRANTS: PluginGrants = Object.freeze({
   rawSql: Object.freeze([]),
   login: Object.freeze([]),
+  publicDocuments: Object.freeze([]),
 });
 
 /**
@@ -512,6 +541,7 @@ export function decidePluginGrants(
   return Object.freeze({
     rawSql: granted(RAW_SQL_RULE),
     login: granted(AUTH_LOGIN_RULE),
+    publicDocuments: granted(PUBLIC_DOCUMENTS_RULE),
   });
 }
 
@@ -533,7 +563,7 @@ interface ConsentRule {
    * The `PluginConsent` key the listing is carried under: one of the
    * name lists, never the owner's private hosts, which grant per plugin.
    */
-  consentKey: "rawSql" | "login";
+  consentKey: "rawSql" | "login" | "publicDocuments";
 }
 
 const RAW_SQL_RULE: ConsentRule = {
@@ -581,7 +611,29 @@ const AUTH_LOGIN_RULE: ConsentRule = {
   consentKey: "login",
 };
 
-const CONSENT_RULES: readonly ConsentRule[] = [RAW_SQL_RULE, AUTH_LOGIN_RULE];
+/**
+ * Fetching a public document makes the site send a request to an address
+ * whoever hands it to the plugin chose. Every address is judged public and
+ * the request is one narrow GET, but which plugins may make the site reach
+ * out on someone else's say-so is the app's decision, not a plugin update's.
+ */
+const PUBLIC_DOCUMENTS_RULE: ConsentRule = {
+  capability: "capabilities.publicDocuments",
+  grants:
+    "ctx.publicDocuments, which fetches a public document from any address on the internet that it is handed",
+  declares: plugin => plugin.capabilities?.publicDocuments === true,
+  listed: consent => consent.publicDocuments ?? [],
+  configLine: names =>
+    `security: { publicDocumentPlugins: [${names.map(name => JSON.stringify(name)).join(", ")}] }`,
+  configKey: "security.publicDocumentPlugins",
+  consentKey: "publicDocuments",
+};
+
+const CONSENT_RULES: readonly ConsentRule[] = [
+  RAW_SQL_RULE,
+  AUTH_LOGIN_RULE,
+  PUBLIC_DOCUMENTS_RULE,
+];
 
 /**
  * The name each resolved plugin copy carried when the boot decided its

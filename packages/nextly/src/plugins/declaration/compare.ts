@@ -344,6 +344,12 @@ function compareAccess(
       "decides who is signed in",
       "capabilities.auth.login or a determineUser auth hook"
     ),
+    ...compareFlag(
+      access.publicDocuments === true,
+      reach.fetchesPublicDocuments,
+      "fetches public documents from addresses it is handed",
+      "capabilities.publicDocuments"
+    ),
     ...compareSuperAdminEmails(
       access.superAdminEmails ?? [],
       definition.contributes?.superAdminEmails ?? []

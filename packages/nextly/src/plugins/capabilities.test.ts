@@ -744,6 +744,10 @@ describe("validateCapabilities: the manifest shape", () => {
       { capabilities: { net: { outbound: "api.stripe.com" } } },
     ],
     ["secrets as a string", { capabilities: { secrets: "apiKey" } }],
+    [
+      "publicDocuments as a string",
+      { capabilities: { publicDocuments: "true" } },
+    ],
     ["an empty provided name", { provides: [""] }],
     [
       "a requires range that is not a range",
@@ -762,6 +766,7 @@ describe("validateCapabilities: the manifest shape", () => {
           capabilities: {
             net: { outbound: ["api.stripe.com"] },
             db: { rawSql: false },
+            publicDocuments: true,
           },
           provides: ["acme/payments"],
           requires: {},

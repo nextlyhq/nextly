@@ -675,6 +675,32 @@ export interface SecurityConfig {
    * ```
    */
   pluginPrivateHosts?: Readonly<Record<string, readonly string[]>>;
+
+  /**
+   * @experimental Plugins allowed to fetch public documents, by name.
+   *
+   * A plugin that declares `capabilities.publicDocuments` reads a public
+   * document, such as the JSON file a service publishes about itself, from
+   * an address it is handed rather than one its manifest names, through
+   * `ctx.publicDocuments`. Core holds every such request to one GET over
+   * https to port 443, with no redirect followed, to an address it judged
+   * public, within small size and time limits. The address is still chosen
+   * by whoever hands it to the plugin, so declaring the capability is not
+   * enough: the app lists the plugin here too, and an enabled plugin that
+   * declares it without being listed refuses the boot, naming the line to
+   * add.
+   *
+   * Not a sandbox, as for `auth.loginPlugins`: the listing keeps the grant
+   * in the app's code review, so a plugin update cannot add it quietly.
+   * Read from this config before any plugin's `setup` runs.
+   *
+   * @default []
+   * @example
+   * ```ts
+   * security: { publicDocumentPlugins: ["@acme/plugin-directory"] }
+   * ```
+   */
+  publicDocumentPlugins?: readonly string[];
 }
 
 /**

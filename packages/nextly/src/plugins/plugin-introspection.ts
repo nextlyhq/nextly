@@ -74,6 +74,11 @@ export interface PluginInfo {
     rawSql: boolean;
     /** Whether it may finish logins, signing in an account it names. */
     completesLogins: boolean;
+    /**
+     * Whether it may fetch public documents from addresses it is handed
+     * (`capabilities.publicDocuments`).
+     */
+    fetchesPublicDocuments: boolean;
     secrets: string[];
     provides: string[];
     /** Capability → the version range its provider must satisfy. */
@@ -103,6 +108,7 @@ export function manifestSummary(
     // the plugin a login finisher too, and `nextly plugins info` must show
     // the operator what the boot actually grants.
     completesLogins: isLoginCapable(plugin),
+    fetchesPublicDocuments: capabilities.publicDocuments === true,
     secrets: capabilities.secrets ?? [],
     provides: plugin.provides ?? [],
     requires: plugin.requires ?? {},

@@ -1,8 +1,9 @@
 /**
- * Building one plugin's `ctx.fetch`.
+ * Building one plugin's `ctx.fetch`, and its `ctx.publicDocuments`.
  *
  * Present only for a plugin whose manifest declares the hosts it calls, so a
  * plugin that never asked for the network does not have a way to reach it.
+ * `ctx.publicDocuments` is present only for a plugin the boot granted it.
  *
  * @module plugins/plugin-fetch-provider
  * @since 1.0.0
@@ -22,6 +23,10 @@ import {
   describedTimeout,
   isOutboundTimeout,
 } from "./runtime/outbound-timeout";
+import {
+  createPublicDocuments,
+  type PluginPublicDocuments,
+} from "./runtime/public-document";
 import { sendVetted } from "./runtime/transport";
 
 /** Resolver errors that mean the name has no address, not that asking failed. */
@@ -152,5 +157,26 @@ export function createPluginFetchFor(
     allowLoopback: loopbackAllowed(),
     userAgent: `nextly-plugin/${plugin.name}`,
     timeoutSeconds: declaredTimeoutSeconds(plugin),
+  });
+}
+
+/**
+ * The `ctx.publicDocuments` a plugin the boot granted it gets.
+ *
+ * Built from the same resolver and transport as `ctx.fetch`, and nothing
+ * else: no development loopback exception and no owner's private hosts, so a
+ * document is fetched from a public address in every environment. A test
+ * reaches a local server only through a stand-in it injects itself. The
+ * caller decides the grant (`decidePluginGrants`); `name` is the boot name,
+ * which the `User-Agent` carries so the other end can tell which plugin
+ * asked.
+ */
+export function createPluginPublicDocumentsFor(
+  name: string
+): PluginPublicDocuments {
+  return createPublicDocuments({
+    resolve: resolveAll,
+    send: sendVetted,
+    userAgent: `nextly-plugin/${name}`,
   });
 }

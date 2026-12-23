@@ -62,6 +62,7 @@ function info(overrides: Partial<PluginInfo> = {}): PluginInfo {
       outbound: [],
       rawSql: false,
       completesLogins: false,
+      fetchesPublicDocuments: false,
       secrets: [],
       provides: [],
       requires: {},
@@ -405,6 +406,7 @@ describe("pluginInfoLines", () => {
           timeoutSeconds: 120,
           rawSql: true,
           completesLogins: true,
+          fetchesPublicDocuments: true,
           secrets: ["apiKey"],
           provides: ["acme/payments"],
           requires: { "acme/webhooks": ">=2.0.0" },
@@ -419,6 +421,7 @@ describe("pluginInfoLines", () => {
     expect(kv["outbound time limit"]).toBe("120 seconds");
     expect(kv.schemaVersion).toBe("3");
     expect(kv["finishes logins"]).toBe("declared");
+    expect(kv["fetches public documents"]).toBe("declared");
     expect(items(lines)).toEqual(
       expect.arrayContaining([
         "api.stripe.com",

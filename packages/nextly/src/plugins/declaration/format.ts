@@ -240,9 +240,9 @@ const SUPER_ADMIN_EMAIL = z
 
 /**
  * What the plugin may access, in the words of `capabilities` (`outbound`,
- * `timeoutSeconds`, `secrets`, `rawSql`, `login`) plus the content it reads
- * and writes, the public addresses it adds to the site, and the emails it may
- * send the site's owners.
+ * `timeoutSeconds`, `secrets`, `rawSql`, `login`, `publicDocuments`) plus the
+ * content it reads and writes, the public addresses it adds to the site, and
+ * the emails it may send the site's owners.
  */
 const ACCESS = z
   .object({
@@ -262,6 +262,9 @@ const ACCESS = z
     secrets: uniqueList(text).optional(),
     rawSql: z.boolean().optional(),
     login: z.boolean().optional(),
+    // Optional, so it keeps format 1: left out, the plugin fetches no public
+    // documents.
+    publicDocuments: z.boolean().optional(),
     // Optional, so it keeps format 1: left out, the plugin emails no owner.
     superAdminEmails: z
       .array(SUPER_ADMIN_EMAIL)

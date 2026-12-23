@@ -196,6 +196,32 @@ describe("comparing a declaration with the plugin's definition", () => {
       /declaration's access says the plugin decides who is signed in/,
     ],
     [
+      "fetching public documents the declaration leaves out",
+      {},
+      {
+        capabilities: {
+          net: { outbound: ["api.example.com"] },
+          secrets: ["apiKey"],
+          publicDocuments: true,
+        },
+      },
+      "access",
+      /fetches public documents from addresses it is handed/,
+    ],
+    [
+      "fetching public documents the declaration claims and the definition lacks",
+      {
+        access: {
+          outbound: ["api.example.com"],
+          secrets: ["apiKey"],
+          publicDocuments: true,
+        },
+      },
+      {},
+      "access",
+      /declaration's access says the plugin fetches public documents/,
+    ],
+    [
       "a table only the declaration lists",
       { tables: ["seo_redirects", "seo_logs"] },
       {},
