@@ -229,12 +229,17 @@ describe("a built-in field's settings, opened from its chip", () => {
   it("opens a Single's title fully read-only: its built-in fields are never saved", async () => {
     const user = userEvent.setup();
     render(<Harness kind="single" />);
-    const panel = await openAdvancedFromChip(user, "Title");
+    await user.click(
+      screen.getByRole("button", { name: "Open settings for title" })
+    );
+    // General first, where it opens: nothing there changes.
+    const panel = screen.getByRole("dialog");
+    expect(within(panel).getByLabelText(/^Label$/)).toBeDisabled();
+    await user.click(within(panel).getByRole("tab", { name: "Advanced" }));
 
     expect(
       within(panel).getByRole("switch", { name: "Unique" })
     ).toBeDisabled();
-    expect(within(panel).getByLabelText(/^Label$/)).toBeDisabled();
     expect(countText()).toBe("No unsaved changes");
   });
 

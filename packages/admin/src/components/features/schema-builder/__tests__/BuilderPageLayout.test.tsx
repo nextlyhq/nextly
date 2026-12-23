@@ -153,7 +153,8 @@ describe("BuilderPageLayout", () => {
   it("opens the settings overlay from the toolbar", async () => {
     const user = userEvent.setup();
     const { onActiveChange } = renderLayout();
-    await user.click(screen.getByRole("button", { name: /settings/i }));
+    // By its exact name: each built-in field's chip opens its own settings too.
+    await user.click(screen.getByRole("button", { name: "Settings" }));
     expect(onActiveChange).toHaveBeenCalledWith({ kind: "settings" });
   });
 
