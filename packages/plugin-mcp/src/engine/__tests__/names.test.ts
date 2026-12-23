@@ -1,7 +1,7 @@
 /**
- * Tool names: the shape every served name has, the table's two-way map, a
- * served tool with no row refusing start-up by name, and old names kept for
- * at least one minor release.
+ * Tool names: the shape every served name has, the table's two-way map, an
+ * operation the table doesn't curate passed over rather than served, and old
+ * names kept for at least one minor release.
  */
 import { describe, expect, it } from "vitest";
 
@@ -121,39 +121,53 @@ describe("the adapter's table maps names and operations both ways", () => {
     expect(ids).toContain("entries.get");
   });
 
-  it("refuses to start with a served tool that has no row, naming the tool", () => {
+  it("passes over an operation with no row, serving the rest", () => {
     const table = FIXTURE_TABLE.filter(row => row.name !== "get_entry");
-    expect(() =>
-      toolSetWithTable(
-        fixtureSource(FIXTURE_OPERATIONS),
-        { door: "chat" },
-        table
-      )
-    ).toThrow(
-      /The tool "get_entry" \(operation "entries\.get"\) has no row in the adapter's tool table/
+    const toolSet = toolSetWithTable(
+      fixtureSource(FIXTURE_OPERATIONS),
+      { door: "chat" },
+      table
     );
+    const names = toolSet.tools.map(tool => tool.name);
+    expect(names).not.toContain("get_entry");
+    // The control: the rest of the curated tools are still served.
+    expect(names).toContain("find_entries");
+    expect(toolSet.passedOver).toEqual(["entries.get"]);
   });
 
-  it("refuses a row that names no operation yet, and one that names another", () => {
+  it("passes over an operation whose row names no operation yet, or another", () => {
     const pending = FIXTURE_TABLE.map(row =>
       row.name === "get_entry" ? { name: "get_entry", operation: null } : row
     );
-    expect(() =>
-      toolSetWithTable(fixtureSource([GET_ENTRY]), { door: "chat" }, pending)
-    ).toThrow(
-      /its row in the adapter's tool table names no operation yet; set it to "entries\.get"/
+    const unfilled = toolSetWithTable(
+      fixtureSource([GET_ENTRY]),
+      { door: "chat" },
+      pending
     );
+    expect(unfilled.tools).toEqual([]);
+    expect(unfilled.passedOver).toEqual(["entries.get"]);
 
     const wrong = FIXTURE_TABLE.map(row =>
       row.name === "get_entry"
         ? { name: "get_entry", operation: "entries.find" }
         : row
     );
-    expect(() =>
-      toolSetWithTable(fixtureSource([GET_ENTRY]), { door: "chat" }, wrong)
-    ).toThrow(
-      /is served by operation "entries\.get", but its row in the adapter's tool table names "entries\.find"/
+    const misnamed = toolSetWithTable(
+      fixtureSource([GET_ENTRY]),
+      { door: "chat" },
+      wrong
     );
+    expect(misnamed.tools).toEqual([]);
+    expect(misnamed.passedOver).toEqual(["entries.get"]);
+
+    // The control: the row as written serves it.
+    expect(
+      toolSetWithTable(
+        fixtureSource([GET_ENTRY]),
+        { door: "chat" },
+        FIXTURE_TABLE
+      ).tools.map(tool => tool.name)
+    ).toEqual(["get_entry"]);
   });
 
   it("allows a row whose operation doesn't exist yet", () => {
@@ -161,18 +175,40 @@ describe("the adapter's table maps names and operations both ways", () => {
     expect(() => fixtureToolSet()).not.toThrow();
   });
 
-  it("refuses two operations behind one name, naming both", () => {
+  it("serves only the operation a row names when two answer to its name", () => {
     const twin = { ...KIND_OPERATIONS.get_thing, id: "things.twin" };
     const source = {
       ...fixtureSource([KIND_OPERATIONS.get_thing!, twin]),
       toolNameOf: () => "get_thing",
     };
+    const toolSet = toolSetWithTable(source, { door: "chat" }, [
+      { name: "get_thing", operation: "things.get" },
+    ]);
+    expect(toolSet.tools.map(tool => tool.operation.id)).toEqual([
+      "things.get",
+    ]);
+    expect(toolSet.passedOver).toEqual(["things.twin"]);
+  });
+
+  it("refuses a curated tool's old name that another curated tool holds, naming both", () => {
+    const holder = {
+      ...KIND_OPERATIONS.get_thing!,
+      toolNameAliases: [
+        { name: "get_entry", addedIn: "1.2.0", removableFrom: "1.3.0" },
+      ],
+    };
+    const source = {
+      ...fixtureSource([holder, GET_ENTRY]),
+      toolNameOf: (operation: { id: string }) =>
+        operation.id === "things.get" ? "get_thing" : "get_entry",
+    };
     expect(() =>
       toolSetWithTable(source, { door: "chat" }, [
         { name: "get_thing", operation: "things.get" },
+        { name: "get_entry", operation: "entries.get" },
       ])
     ).toThrow(
-      /"get_thing" is claimed by both "things\.get" and "things\.twin"/
+      /"get_entry" is claimed by both "entries\.get" and "things\.get"/
     );
   });
 });

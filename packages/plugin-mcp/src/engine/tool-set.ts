@@ -149,6 +149,12 @@ export interface ToolSet<Caller> {
   /** Every tool the door serves, in the order the operations were given. */
   readonly tools: readonly ServedTool[];
   /**
+   * The IDs of the operations marked for agents on this door that the
+   * adapter's table does not curate, in the order given: passed over, so
+   * they get no tool and no call reaches them.
+   */
+  readonly passedOver: readonly string[];
+  /**
    * Answers `tools/list` and `tools/call` on `server` for one caller. Call it
    * before the server connects; it declares the tools capability.
    */
@@ -665,27 +671,57 @@ function requestIdFor(binding: ToolBinding<unknown>): string {
 }
 
 /**
+ * Whether `table` curates `operation` under `name`: a row of that name that
+ * names the operation's ID. A door serves only what its table curates, so a
+ * tool is opt-in: an operation marked for agents with no row, a row that
+ * names no operation yet, or a row naming another operation, all leave the
+ * operation passed over rather than stop the door. Every command core adds
+ * for its own command line can be marked for agents without the MCP doors
+ * refusing to start over it; `__tests__/core-operations.test.ts` lists the
+ * core operations each door passes over, so a new one is seen in review, and
+ * holds each row that names an operation to one that exists, so a renamed or
+ * removed operation is caught there.
+ */
+function curates(
+  table: ReadonlyMap<string, ToolTableRow>,
+  name: string,
+  operation: AgentOperation
+): boolean {
+  return table.get(name)?.operation === operation.id;
+}
+
+/**
  * The operations `door` serves, each with its tool name, and, on a door that
  * withholds them, the ones that need the approval page, by every name they
  * answer to. A withheld operation gets no tool: a call naming it is refused
- * with where to do it instead, and it never runs.
+ * with where to do it instead, and it never runs. Only what `table` curates is
+ * either: every other operation marked for agents on the door is passed over,
+ * so a call naming it is answered as a tool that doesn't exist.
  */
 function splitWithheld<Caller>(
   source: OperationSource<Caller>,
-  door: Door
+  door: Door,
+  table: readonly ToolTableRow[]
 ): {
   readonly named: readonly {
     readonly name: string;
     readonly operation: AgentOperation;
   }[];
   readonly withheld: ReadonlyMap<string, AgentOperation>;
+  readonly passedOver: readonly string[];
 } {
   const withholds = withholdsApprovalPageOperations(door);
+  const rows = new Map(table.map(row => [row.name, row]));
   const named: { name: string; operation: AgentOperation }[] = [];
   const withheld = new Map<string, AgentOperation>();
+  const passedOver: string[] = [];
   for (const operation of source.operations) {
     if (!servedOn(operation, door)) continue;
     const name = source.toolNameOf(operation);
+    if (!curates(rows, name, operation)) {
+      passedOver.push(operation.id);
+      continue;
+    }
     if (withholds && needsApprovalPage(operation)) {
       withheld.set(name, operation);
       for (const alias of operation.toolNameAliases ?? []) {
@@ -695,7 +731,7 @@ function splitWithheld<Caller>(
       named.push({ name, operation });
     }
   }
-  return { named, withheld };
+  return { named, withheld, passedOver };
 }
 
 /**
@@ -885,10 +921,11 @@ function approvalPageAnswer(
 }
 
 /**
- * Builds a door's tools from `source`, once. Throws (`INVALID_INPUT`) with
- * every problem found when any tool can't be served: no row in the table, a
- * bad name, a schema that can't describe itself. Every tool is checked
- * against the adapter's own table, which no door can replace.
+ * Builds a door's tools from `source`, once: a tool for each operation the
+ * adapter's own table curates, which no door can replace, and every other
+ * operation marked for agents passed over (`passedOver`). Throws
+ * (`INVALID_INPUT`) with every problem found when a curated tool can't be
+ * served: a bad name or old name, a schema that can't describe itself.
  */
 export function buildToolSet<Caller>(
   source: OperationSource<Caller>,
@@ -911,7 +948,11 @@ export function toolSetWithTable<Caller>(
 ): ToolSet<Caller> {
   const maxInputElements =
     options.maxInputElements ?? DEFAULT_MAX_INPUT_ELEMENTS;
-  const { named, withheld } = splitWithheld(source, options.door);
+  const { named, withheld, passedOver } = splitWithheld(
+    source,
+    options.door,
+    table
+  );
 
   const names = nameMapOf(named, table);
   const problems = [
@@ -1293,6 +1334,7 @@ export function toolSetWithTable<Caller>(
   return Object.freeze({
     door: options.door,
     tools: Object.freeze(tools),
+    passedOver: Object.freeze(passedOver),
     serve(server: Server, binding: ToolBinding<Caller>): void {
       const allowed = (operation: AgentOperation): boolean =>
         binding.allows?.(operation) ?? true;

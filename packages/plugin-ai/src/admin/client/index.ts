@@ -1,8 +1,8 @@
 "use client";
 
 /**
- * `@nextlyhq/plugin-ai/admin`: the AI settings pages, Settings › AI › Models
- * and Usage, registered with the admin under the component paths the
+ * `@nextlyhq/plugin-ai/admin`: the AI settings pages, Settings › AI › Models,
+ * Usage and Instructions, registered with the admin under the component paths the
  * plugin's settings pages name.
  *
  * The registration is what makes the pages render: a page names its
@@ -15,8 +15,9 @@
  */
 import { registerComponents } from "@nextlyhq/plugin-sdk/admin";
 
-import { MODELS_PAGE, USAGE_PAGE } from "../contract";
+import { INSTRUCTIONS_PAGE, MODELS_PAGE, USAGE_PAGE } from "../contract";
 
+import { AIInstructionsPage } from "./InstructionsPage";
 import { AIModelsPage } from "./ModelsPage";
 import { AIUsagePage } from "./UsagePage";
 
@@ -24,7 +25,9 @@ import { AIUsagePage } from "./UsagePage";
 registerComponents({
   [MODELS_PAGE.component]: AIModelsPage,
   [USAGE_PAGE.component]: AIUsagePage,
+  [INSTRUCTIONS_PAGE.component]: AIInstructionsPage,
 });
 
+export { AIInstructionsPage } from "./InstructionsPage";
 export { AIModelsPage } from "./ModelsPage";
 export { AIUsagePage } from "./UsagePage";
