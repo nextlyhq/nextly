@@ -167,19 +167,38 @@ async function addProvider(t: TestNextly): Promise<string> {
   return created.item.id;
 }
 
+/** Someone who may open and change the email settings. */
+async function emailSettingsPerson(t: TestNextly, id: string): Promise<string> {
+  await userWhoMay(t, id, "read", ["email-providers"]);
+  await grantTo(t, id, "update", ["email-providers"]);
+  return id;
+}
+
+/**
+ * Someone who receives system alerts and may open and change the email
+ * settings: who the alert reaches beside the super admins.
+ */
+async function alertReceiver(t: TestNextly, id: string): Promise<string> {
+  await emailSettingsPerson(t, id);
+  await grantTo(t, id, "receive", ["system-alerts"]);
+  return id;
+}
+
 /** The people the alert is about: who gets it and who does not. */
 async function people(t: TestNextly): Promise<{
   admin: string;
   settings: string;
   editor: string;
+  changer: string;
 }> {
   return {
     admin: await superAdminUser(t, "ens-admin"),
-    settings: await userWhoMay(t, "ens-settings", "update", [
-      "email-providers",
-    ]),
+    settings: await alertReceiver(t, "ens-settings"),
     // May read the email settings, not change them.
     editor: await userWhoMay(t, "ens-editor", "read", ["email-providers"]),
+    // May change the email settings, and was never given "Receive system
+    // alerts", as the built-in Admin role is: Needs attention, no alert.
+    changer: await emailSettingsPerson(t, "ens-changer"),
   };
 }
 
@@ -345,7 +364,7 @@ describe.each(getConfiguredTestDialects())(
   (dialect: TestDialect) => {
     it("alerts the email settings people, not an editor, when the provider refuses every email, until one is sent", async () => {
       const t = await boot(dialect);
-      const { admin, settings, editor } = await people(t);
+      const { admin, settings, editor, changer } = await people(t);
 
       behaviour.refusals = 2;
       await queueOne(t);
@@ -358,8 +377,11 @@ describe.each(getConfiguredTestDialects())(
         expect(Boolean(alert.critical)).toBe(true);
       }
       expect(await alerted(t, editor)).toBe(false);
+      // A system alert: changing the email settings alone does not bring it.
+      expect(await alerted(t, changer)).toBe(false);
       expect(await needsAttention(admin)).toBe(2);
       expect(await needsAttention(settings)).toBe(2);
+      expect(await needsAttention(changer)).toBe(2);
       expect(await needsAttention(editor)).toBeNull();
 
       // The provider is fixed: the next email goes out, and both agree.
@@ -443,11 +465,11 @@ describe.each(getConfiguredTestDialects())(
       await queueOne(t);
       const first = await openAlertOf(t, admin);
 
-      const late = await userWhoMay(t, "ens-late", "read", ["email-providers"]);
+      const late = await emailSettingsPerson(t, "ens-late");
       await queueOne(t);
       expect(await alerted(t, late)).toBe(false);
 
-      await grantTo(t, late, "update", ["email-providers"]);
+      await grantTo(t, late, "receive", ["system-alerts"]);
       await queueOne(t);
       // The same outage: the admin still has the one alert, and the person
       // granted since has it too, with the same start.
@@ -1185,9 +1207,7 @@ describe.each(getConfiguredTestDialects())(
       behaviour.refusals = 1;
       await queueOne(t);
       await openAlertOf(t, admin);
-      const late = await userWhoMay(t, "ens-race", "update", [
-        "email-providers",
-      ]);
+      const late = await alertReceiver(t, "ens-race");
 
       // A check that read the queue before an email went out, and records
       // only after that email's own check has run.
