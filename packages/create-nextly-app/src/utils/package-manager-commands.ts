@@ -31,16 +31,21 @@ export function scriptRunner(packageManager: PackageManager): string {
  * The prefix that executes a dependency's binary directly, for commands a project has no script
  * for. Each manager resolves binaries through its OWN installation layout, which is why this
  * cannot be `npx` everywhere: under Yarn PnP there is no `.bin` directory for npx to look in.
+ *
+ * Each runs only the project's installed copy and fetches nothing where there is none: `npx --no`
+ * (a bare `npx` would fetch and run the registry's newest), `pnpm exec`, `yarn` and `bun run` (not
+ * `bunx`, which fetches). These are the spellings the permission rules `nextly agents setup` writes
+ * for coding tools allow, so a command an agent types from the project's guide matches them.
  */
 export function binaryRunner(packageManager: PackageManager): string {
   switch (packageManager) {
     case "npm":
-      return "npx";
+      return "npx --no";
     case "yarn":
       return "yarn";
     case "pnpm":
       return "pnpm exec";
     case "bun":
-      return "bunx";
+      return "bun run";
   }
 }

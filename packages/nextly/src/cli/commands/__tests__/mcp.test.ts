@@ -110,6 +110,57 @@ function refusals(stderr: string): string[] {
   return stderr.split("\n").filter(line => line.startsWith("✗ nextly mcp · "));
 }
 
+describe("`nextly mcp` started in a folder inside the project", () => {
+  it(
+    "works from the root of a project Nextly set up, as the coding tools' entries name it from",
+    async () => {
+      // AI turned off in the root's configuration: a refusal naming it shows that file was read.
+      const p = project('{ ai: "off" }', CORE_VERSION);
+      const deep = join(p.cwd, "src", "deep");
+      mkdirSync(deep, { recursive: true });
+      // Without Nextly's record, a folder inside is taken as given: the root's file is not found.
+      const unanchored = await mcp(deep, p.env);
+      expect(unanchored.stderr).not.toMatch(/AI is turned off by `ai: "off"`/);
+
+      writeFileSync(
+        join(p.cwd, ".nextly-agents.json"),
+        JSON.stringify({ version: 1, files: {} })
+      );
+      const ran = await mcp(deep, p.env);
+      expect(ran.stdout).toBe("");
+      expect(refusals(ran.stderr)).toEqual([
+        expect.stringMatching(
+          /AI is turned off by `ai: "off"` in the Nextly config.*\(MCP_AI_TURNED_OFF\)$/
+        ),
+      ]);
+    },
+    NEXTLY_RUN_TIMEOUT * 2
+  );
+
+  it(
+    "reads the environment files of that root, before anything is loaded",
+    async () => {
+      // AI turned off in the root's `.env` alone: a refusal naming it shows that file was read.
+      const p = project("{}", CORE_VERSION);
+      const deep = join(p.cwd, "src", "deep");
+      mkdirSync(deep, { recursive: true });
+      writeFileSync(join(p.cwd, ".env"), "NEXTLY_AI=off\n");
+      writeFileSync(
+        join(p.cwd, ".nextly-agents.json"),
+        JSON.stringify({ version: 1, files: {} })
+      );
+      const ran = await mcp(deep, { ...p.env, NEXTLY_AI: undefined });
+      expect(ran.stdout).toBe("");
+      expect(refusals(ran.stderr)).toEqual([
+        expect.stringMatching(
+          /AI is turned off by `NEXTLY_AI=off`.*\(MCP_AI_TURNED_OFF\)$/
+        ),
+      ]);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
+});
+
 describe("`nextly mcp` with nobody to ask", () => {
   it(
     "refuses under NEXTLY_AI=off, naming it, before the package is loaded",

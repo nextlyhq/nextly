@@ -66,10 +66,15 @@ const [manager, ...args] = process.argv.slice(2);
 appendFileSync(process.env.FAKE_PM_LOG, JSON.stringify({ manager, args, cwd: process.cwd() }) + "\\n");
 const versions = ${JSON.stringify(FAKE_VERSIONS)};
 const lockfiles = ${JSON.stringify(LOCKFILES)};
-// The project's own nextly, as each runner spells it: npx, bunx and yarn put
-// it first, pnpm after exec. Run for real where a test names the CLI to run.
+// The project's own nextly, as each runner spells it: yarn puts it first,
+// npx after --no, pnpm after exec and bun after run. Run for real where a
+// test names the CLI to run.
 const nextlyAt =
-  args[0] === "nextly" ? 1 : args[0] === "exec" && args[1] === "nextly" ? 2 : -1;
+  args[0] === "nextly"
+    ? 1
+    : ["exec", "--no", "run"].includes(args[0]) && args[1] === "nextly"
+      ? 2
+      : -1;
 // Files a test has the project's nextly commands leave behind, as opening
 // a SQLite database does.
 if (nextlyAt > 0 && process.env.FAKE_NEXTLY_WRITES) {

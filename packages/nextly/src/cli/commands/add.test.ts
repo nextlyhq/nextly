@@ -65,6 +65,10 @@ const install = vi.hoisted(() => ({
   consent: undefined as
     | { rawSql: string[]; login: string[]; privateHosts: object }
     | undefined,
+  // Each run of the coding tools' refresh, and the document and exit code it ends with.
+  refreshes: [] as string[][],
+  refreshDocument: "",
+  refreshCode: 0,
 }));
 
 vi.mock("../utils/config-loader", async () => ({
@@ -154,6 +158,18 @@ vi.mock("node:child_process", async importOriginal => {
     // Node itself, in a process of its own.
     ...(await importOriginal<typeof import("node:child_process")>()),
     spawn: (command: string, args: string[]) => {
+      // The coding tools' refresh, run once the plugin is added: its document on standard output.
+      if (args.includes("agents") && args.includes("setup")) {
+        install.refreshes.push([command, ...args]);
+        const refresh = Object.assign(new EventEmitter(), {
+          stdout: new EventEmitter(),
+        });
+        setImmediate(() => {
+          refresh.stdout.emit("data", Buffer.from(install.refreshDocument));
+          refresh.emit("close", install.refreshCode);
+        });
+        return refresh;
+      }
       install.runs.push([command, ...args]);
       install.steps.push(`install ${args.at(-1)}`);
       const child = new EventEmitter();
@@ -349,6 +365,9 @@ describe("nextly plugins add", () => {
     install.typesFile = "./src/types/generated/nextly-types.ts";
     install.writesInto = undefined;
     install.consent = undefined;
+    install.refreshes = [];
+    install.refreshDocument = "";
+    install.refreshCode = 0;
     projectOf = () => project;
     output = [];
     printed = [];
@@ -1498,6 +1517,136 @@ export function acmePlugin() {
       await installed(PLAIN);
       await run("@acme/p", { yes: true });
       expect(await how()).toBe("--yes, no terminal");
+    });
+  });
+
+  describe("the coding tools' rules, once the plugin is added", () => {
+    /** The rule changes the refresh's document gives. */
+    const CHANGES = [
+      { action: "add", what: "allow Bash(npx --no nextly forms list *)" },
+      { action: "remove", what: "allow Bash(npx --no nextly forms *)" },
+    ];
+
+    /** Nextly's record of a coding tool it set up, and the project's nextly bin a refresh runs. */
+    async function setUpCodingTools(): Promise<string> {
+      await writeFile(
+        join(project, ".nextly-agents.json"),
+        JSON.stringify({
+          version: 1,
+          files: {
+            ".claude/settings.json": {
+              "permissions.allow": ["Bash(npx --no nextly forms *)"],
+            },
+          },
+        })
+      );
+      const nextly = join(project, "node_modules", "nextly");
+      await mkdir(nextly, { recursive: true });
+      await writeFile(
+        join(nextly, "package.json"),
+        JSON.stringify({
+          name: "nextly",
+          version: "0.0.2-alpha.105",
+          bin: { nextly: "./cli.mjs" },
+        })
+      );
+      install.refreshDocument = JSON.stringify({
+        result: {
+          tools: [
+            {
+              files: [
+                {
+                  file: ".claude/settings.json",
+                  status: "edit",
+                  byHand: null,
+                  written: true,
+                  changes: CHANGES,
+                },
+              ],
+            },
+          ],
+          skipped: [],
+          leftAlone: [],
+          drift: null,
+        },
+        errors: [],
+      });
+      return join(nextly, "cli.mjs");
+    }
+
+    it("brings them up to date where Nextly set them up, saying each rule, as text and in the document", async () => {
+      await installed(PLAIN);
+      const bin = await setUpCodingTools();
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.exitCode).toBe(0);
+      expect(install.refreshes).toEqual([
+        [
+          process.execPath,
+          bin,
+          "agents",
+          "setup",
+          "--refresh",
+          "--yes",
+          "--json",
+        ],
+      ]);
+      expect(outcome.plan.codingTools).toEqual({
+        kind: "refreshed",
+        files: [{ file: ".claude/settings.json", changes: CHANGES }],
+        leftAlone: [],
+        drift: null,
+      });
+      expect(printed.join("")).toContain(
+        [
+          "Coding tools: Nextly's entries brought up to date:",
+          "  .claude/settings.json:",
+          "    + allow Bash(npx --no nextly forms list *)",
+          "    - allow Bash(npx --no nextly forms *)",
+        ].join("\n")
+      );
+    });
+
+    it("says how to set them up where Nextly set up none, and runs nothing", async () => {
+      await installed(PLAIN);
+      const outcome = await run("@acme/p", { yes: true });
+      expect(install.refreshes).toEqual([]);
+      expect(outcome.plan.codingTools).toEqual({ kind: "not-set-up" });
+      expect(printed.join("")).toContain(
+        "No coding tool here was set up by Nextly. `npx --no nextly agents setup` sets them up, with this plugin's commands."
+      );
+    });
+
+    it("leaves the plugin added where the refresh fails, saying how to run it again", async () => {
+      await installed(PLAIN);
+      await setUpCodingTools();
+      install.refreshCode = 1;
+      install.refreshDocument = "";
+      const outcome = await run("@acme/p", { yes: true });
+      expect(outcome.exitCode).toBe(0);
+      expect(outcome.plan.applied?.status).toBe("done");
+      expect(outcome.plan.codingTools).toEqual({ kind: "failed", code: 1 });
+    });
+
+    it("runs no refresh for a plan that was only shown", async () => {
+      await installed(PLAIN);
+      await setUpCodingTools();
+      const outcome = await run("@acme/p", { plan: true });
+      expect(install.refreshes).toEqual([]);
+      expect(outcome.plan.codingTools).toBeUndefined();
+    });
+
+    it("says in the plan to approve that the refresh adding the plugin's rules follows, only where Nextly set them up", async () => {
+      const note =
+        "Once it is added, the coding tools Nextly set up are brought up to date (`nextly agents setup --refresh`), so the plugin's commands get their permission rules: an allow rule for each that changes nothing, an ask rule for each that changes a live site.";
+      await installed(PLAIN);
+      const none = await run("@acme/p", { plan: true });
+      expect(none.plan.notes).not.toContain(note);
+
+      await setUpCodingTools();
+      printed = [];
+      const planned = await run("@acme/p", { plan: true });
+      expect(planned.plan.notes).toContain(note);
+      expect(printed.join("")).toContain(note);
     });
   });
 

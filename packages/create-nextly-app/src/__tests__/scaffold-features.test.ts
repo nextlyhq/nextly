@@ -49,7 +49,7 @@ afterEach(async () => {
 
 describe("create-nextly-app --yes --features page-builder,seo,forms", () => {
   it.each([
-    ["npm", "npx"],
+    ["npm", "npx --no"],
     ["pnpm", "pnpm exec"],
   ] as const)(
     "with %s, adds each feature after the install, in the project",

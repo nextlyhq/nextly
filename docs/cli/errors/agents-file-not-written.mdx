@@ -1,0 +1,24 @@
+---
+title: AGENTS_FILE_NOT_WRITTEN
+description: "`nextly agents setup` could not write one of the coding tools' files, so it stopped there; the files written before it stay."
+---
+
+## Cause
+
+`nextly agents setup` could not write one of the coding tools' files, so it stopped there; the files written before it stay.
+
+`nextly agents setup` writes each coding tool's files in the project folder, one after another. The system refused one of them, so the command stopped there. The files written before it stay as written; the message names them.
+
+## Fix
+
+- Make the named file, or its folder, writable.
+- Run `nextly agents setup` again: it plans from the files as they now stand and adds only what is still missing.
+
+## Example
+
+```text
+✗ .claude/settings.json could not be written, so setup stopped there. Written before it: .mcp.json.
+  Why:  Each coding tool's file is written in the project folder; the system refused this one, often for a folder that is not writable.
+  Next: Make .claude/settings.json writable, then run `nextly agents setup` again: it adds only what is still missing.
+  Docs: https://nextlyhq.com/docs/cli/errors/agents-file-not-written  (AGENTS_FILE_NOT_WRITTEN)
+```

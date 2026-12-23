@@ -2,7 +2,8 @@
  * `nextly info`: what a bug report or an agent needs to know about the project in one place.
  * Nextly's version and every installed Nextly package's, Node, the package manager, the operating
  * system, the configuration file, the mode, the database the run would use as the run's line names
- * it (never a credential), the plugins, and the collections and Singles counted.
+ * it (never a credential), the plugins, the collections and Singles counted, and the version the
+ * coding tools' Nextly server starts where Nextly set them up, said where it isn't the project's.
  *
  * Project work: it reads the project's files and configuration, never a site's data, opens no
  * database and writes nothing. Outside a project it reports what it can and says there is none.
@@ -22,6 +23,8 @@ import {
   readMode,
   runDatabaseTarget,
 } from "../../../cli/environment";
+import { projectRecord, serverStateOf } from "../../../cli/agents-setup/drift";
+import { driftLine } from "../../../cli/agents-setup/record";
 import { getCoreVersion } from "../../../plugins/core-version";
 import { defineOperation } from "../../definition";
 
@@ -60,6 +63,14 @@ const OUTPUT = z.object({
   /** Counted from the configuration, its plugins' included; null outside a project. */
   collections: z.number().int().nullable(),
   singles: z.number().int().nullable(),
+  /**
+   * The coding tools Nextly set up (`nextly agents setup`), from its record: the version their
+   * `nextly` server starts (the one that differs, where one does) and whether it is this project's.
+   * Null where Nextly set up none.
+   */
+  codingTools: z
+    .object({ server: z.string(), matches: z.boolean() })
+    .nullable(),
 });
 
 type Info = z.output<typeof OUTPUT>;
@@ -161,6 +172,14 @@ function contentText(info: Info): string {
   return `${counted(info.collections, "collection", "collections")}, ${counted(info.singles, "Single", "Singles")}`;
 }
 
+/** The coding tools' server, as a person reads it: its version, or the line saying it is behind. */
+function codingToolsText(info: Info): string {
+  if (info.codingTools === null) return "none set up by Nextly";
+  return info.codingTools.matches
+    ? `Nextly server ${info.codingTools.server}`
+    : driftLine(info.codingTools.server, info.nextly.version);
+}
+
 /** Each fact `info` reports, as a person reads it: a name, then its value. */
 function infoText(info: Info): string[] {
   const rows: [string, string][] = [
@@ -175,9 +194,18 @@ function infoText(info: Info): string[] {
     ["Target", info.target?.line ?? "not read"],
     ["Plugins", pluginsText(info)],
     ["Content", contentText(info)],
+    ["Coding tools", codingToolsText(info)],
   ];
   const width = Math.max(...rows.map(([name]) => name.length));
   return rows.map(([name, value]) => `${name.padEnd(width)}  ${value}`);
+}
+
+/** The coding tools' server in `folder`, from Nextly's record, or null where it set up none. */
+function codingToolsOf(folder: string): Info["codingTools"] {
+  const record = projectRecord(folder);
+  return record === undefined
+    ? null
+    : (serverStateOf(record, getCoreVersion()) ?? null);
 }
 
 export const infoOperation = defineOperation({
@@ -188,7 +216,7 @@ export const infoOperation = defineOperation({
   summary:
     "Show versions, config, mode, database target and counts, for bug reports",
   description:
-    "Reports Nextly's version and every installed Nextly package's, Node, the package manager, the operating system, the configuration file, the mode, the database the run would use as its line names it (never a user name or password), the plugins, and the collections and Singles counted. Reads the project's files and configuration; opens no database and changes nothing. Outside a project it reports what it can and says there is none.",
+    "Reports Nextly's version and every installed Nextly package's, Node, the package manager, the operating system, the configuration file, the mode, the database the run would use as its line names it (never a user name or password), the plugins, the collections and Singles counted, and the version the coding tools' Nextly server starts where `nextly agents setup` set them up, saying when it isn't the project's. Reads the project's files and configuration; opens no database and changes nothing. Outside a project it reports what it can and says there is none.",
   input: z.object({}),
   output: OUTPUT,
   level: "read",
@@ -229,6 +257,7 @@ export const infoOperation = defineOperation({
       plugins: project === undefined ? [] : [...project.facts.plugins],
       collections: project?.facts.collections ?? null,
       singles: project?.facts.singles ?? null,
+      codingTools: codingToolsOf(folder),
     };
   },
   text: infoText,

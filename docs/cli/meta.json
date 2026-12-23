@@ -9,6 +9,7 @@
     "users-create",
     "ai",
     "mcp",
+    "agents-setup",
     "errors"
   ]
 }

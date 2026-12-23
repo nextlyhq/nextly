@@ -68,10 +68,10 @@ const MIGRATIONS = "src/db/migrations";
 
 /** How each manager runs a binary of the project's, as the fakes log it. */
 const RUNNERS: Record<Manager, string[]> = {
-  npm: ["npx"],
+  npm: ["npx", "--no"],
   pnpm: ["pnpm", "exec"],
   yarn: ["yarn"],
-  bun: ["bunx"],
+  bun: ["bun", "run"],
 };
 
 /** Scaffolds a Blank project with `manager` from `templates`; its folder. */
