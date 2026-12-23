@@ -127,6 +127,38 @@ describe("the field groups a field reaches", () => {
   });
 });
 
+describe("every spelling of a field group reference", () => {
+  const ruled = sourcesOf({ ruled: [{ name: "code", type: "text" }] }, [
+    "ruled",
+  ]);
+  const open = sourcesOf({ open: [{ name: "label", type: "text" }] }, []);
+  const spellings: [string, unknown][] = [
+    ["component", "SLUG"],
+    ["fieldGroup", "SLUG"],
+    ["componentSlug", "SLUG"],
+    ["components", ["SLUG"]],
+    ["fieldGroups", ["SLUG"]],
+  ];
+  /** A field referencing `slug` under `key`, spaced as a stored one may be. */
+  const referencing = (key: string, value: unknown, slug: string) => ({
+    name: "part",
+    type: "component",
+    [key]: JSON.parse(JSON.stringify(value).replace("SLUG", ` ${slug} `)),
+  });
+
+  it.each(spellings)(
+    "finds a ruled field group referenced as %s, and none behind an open one",
+    async (key, value) => {
+      expect(
+        await reachesRuledFieldGroup(referencing(key, value, "ruled"), ruled)
+      ).toBe(true);
+      expect(
+        await reachesRuledFieldGroup(referencing(key, value, "open"), open)
+      ).toBe(false);
+    }
+  );
+});
+
 describe("a field group's own write rules, as the registry holds them", () => {
   afterEach(() => {
     clearFieldFunctions();

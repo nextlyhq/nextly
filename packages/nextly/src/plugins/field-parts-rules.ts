@@ -17,6 +17,7 @@
  */
 import { getService } from "../di";
 import type { FieldGroupDataService } from "../domains/field-groups/services/field-group-data-service";
+import { extractFieldGroupReferences } from "../domains/field-groups/storage/field-group-field-type";
 import { NextlyError } from "../errors/nextly-error";
 import type { CollectionsHandler } from "../services/collections-handler";
 import { addressableFields } from "../shared/addressable-fields";
@@ -90,7 +91,7 @@ export async function reachesRuledFieldGroup(
 ): Promise<boolean> {
   const config = asRecord(field);
   if (config === undefined) return false;
-  for (const slug of fieldGroupSlugsOf(config)) {
+  for (const slug of fieldGroupSlugsOf(field)) {
     if (await fieldGroupRuled(slug, sources, seen)) return true;
   }
   for (const child of childFieldsOf(config)) {
@@ -127,14 +128,12 @@ function childFieldsOf(field: Record<string, unknown>): readonly unknown[] {
   return Array.isArray(fields) ? fields : [];
 }
 
-/** The field groups a field holds, by slug (`component`, or `components`). */
-function fieldGroupSlugsOf(field: Record<string, unknown>): string[] {
-  const one = field["component"];
-  const many = field["components"];
-  return [
-    ...(typeof one === "string" ? [one] : []),
-    ...(Array.isArray(many)
-      ? many.filter((slug): slug is string => typeof slug === "string")
-      : []),
-  ];
+/**
+ * The field groups a field holds, by slug, as core reads every spelling of
+ * a reference (`component`, `fieldGroup` or `componentSlug`, and
+ * `components` or `fieldGroups`), with its trimming and precedence.
+ */
+function fieldGroupSlugsOf(field: unknown): string[] {
+  const { single, many } = extractFieldGroupReferences(field);
+  return [...(single === undefined ? [] : [single]), ...(many ?? [])];
 }
