@@ -682,7 +682,8 @@ describe("the Usage page", () => {
     expect(vi.mocked(URL.createObjectURL).mock.calls[0]?.[0]).toBeInstanceOf(
       Blob
     );
-    expect(clicked.mock.contexts[0]?.download).toBe(`ai-usage-${earlier}.csv`);
+    const link = clicked.mock.contexts[0] as HTMLAnchorElement | undefined;
+    expect(link?.download).toBe(`ai-usage-${earlier}.csv`);
     expect(
       screen.queryByRole("heading", { name: "Monthly budgets" })
     ).toBeNull();

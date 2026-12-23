@@ -27,6 +27,7 @@ import {
   type PricesAnswer,
   type SettingsStatus,
   type UsageAnswer,
+  type UsageLine,
 } from "../contract";
 
 import { useDraftOpen } from "./fresh-draft";
