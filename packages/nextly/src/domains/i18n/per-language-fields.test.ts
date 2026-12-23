@@ -8,14 +8,20 @@ import { describe, expect, it } from "vitest";
 import {
   keepsContentPerLanguage,
   keepsContentPerLanguageIn,
+  keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
   reachesLocalizedFieldGroupIn,
   type FieldGroupDefinition,
 } from "./per-language-fields";
 import {
   _resetPerLanguageStorage,
+  publishesPerLanguage,
   setPerLanguageStorage,
 } from "./per-language-storage";
+import {
+  localizedFieldRefs,
+  type CompanionFieldLike,
+} from "./runtime/companion-schema-build";
 
 const group = (component: string) => ({
   type: "component",
@@ -175,4 +181,87 @@ describe("keepsContentPerLanguageIn", () => {
     expect(keeps).toBe(true);
     expect(reads).toEqual(["plain", "outer", "inner"]);
   });
+});
+
+describe("keepsStatusPerLanguageIn", () => {
+  const headline = { type: "text", name: "headline", localized: true };
+  const price = { type: "number", name: "price" };
+  /** A group with no name, which only lays out what it holds, as the Schema Builder saves it. */
+  const laidOut = (...fields: { type: string; name?: string }[]) => ({
+    type: "group",
+    fields,
+  });
+  const shapes: { name: string; fields: { type: string; name?: string }[] }[] =
+    [
+      { name: "a translatable field at the top", fields: [price, headline] },
+      {
+        name: "every translatable field in a group with no name",
+        fields: [price, laidOut(headline)],
+      },
+      {
+        name: "a localized field group in a group with no name",
+        fields: [price, laidOut(group("inner"))],
+      },
+      {
+        name: "a localized field group at the top",
+        fields: [price, group("inner")],
+      },
+    ];
+  const layouts = [
+    ["kept-whole only", () => setPerLanguageStorage(false)],
+    ["production-reachable", () => _resetPerLanguageStorage()],
+  ] as const;
+
+  // The status of each language lives in the translations table the runtime builds: from the
+  // fields at the top of the definition (`localizedFieldRefs`). The decision about who may move a
+  // language's own status reads the same.
+  it.each(
+    layouts.flatMap(([reach, use]) =>
+      shapes.map(shape => ({ reach, use, shape }))
+    )
+  )(
+    "[$reach] agrees with the translations table the runtime builds: $shape.name",
+    ({ use, shape }) => {
+      use();
+      const entity = { localized: true, status: true, fields: shape.fields };
+      const runtimeBuildsOne =
+        publishesPerLanguage(entity) &&
+        localizedFieldRefs(shape.fields as CompanionFieldLike[]).length > 0;
+      expect(keepsStatusPerLanguageIn(entity)).toBe(runtimeBuildsOne);
+    }
+  );
+
+  it.each(layouts)(
+    "[%s] a translatable field laid out in a group with no name keeps no status of its own in a language",
+    (_, use) => {
+      use();
+      expect(
+        keepsStatusPerLanguageIn({
+          localized: true,
+          status: true,
+          fields: [price, laidOut(headline)],
+        })
+      ).toBe(false);
+      expect(
+        keepsStatusPerLanguageIn({
+          localized: true,
+          status: true,
+          fields: [price, headline],
+        })
+      ).toBe(true);
+    }
+  );
+
+  it.each(layouts)(
+    "[%s] a localized field group in a group with no name still keeps content per language",
+    (_, use) => {
+      use();
+      expect(
+        keepsContentPerLanguageIn(
+          { fields: [price, laidOut(group("inner"))] },
+          known
+        )
+      ).toBe(true);
+    }
+  );
 });
