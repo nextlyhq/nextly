@@ -110,11 +110,6 @@ describe("a kind's declared intent", () => {
       { intent: "operational", critical: "yes" },
     ],
     ["resolve on an activity kind", { resolve: async () => new Set() }],
-    // A site switch could turn off the only channel a critical alert has left.
-    [
-      "a site email switch on a critical alert",
-      { intent: "operational", critical: true, siteEmail: async () => "on" },
-    ],
     // Which items are critical is asked only of a critical kind.
     [
       "criticalWhen on an alert that is not critical",
@@ -168,6 +163,18 @@ describe("a kind's declared intent", () => {
 
   it("accepts a site email switch on an alert that is not critical", () => {
     const alert = cast({ intent: "operational", siteEmail: async () => "on" });
+    expect(defineNoticeKind(alert)).toBe(alert);
+  });
+
+  // A critical alert may have one too: while it is off, a person's settings
+  // hold its In the app on, so it still reaches them one way. That rule is
+  // covered in `notice-settings.test.ts`.
+  it("accepts a site email switch on a critical alert", () => {
+    const alert = cast({
+      intent: "operational",
+      critical: true,
+      siteEmail: async () => "off",
+    });
     expect(defineNoticeKind(alert)).toBe(alert);
   });
 

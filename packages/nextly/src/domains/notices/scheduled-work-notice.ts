@@ -1,7 +1,8 @@
 /**
  * The alert scheduled work raises when it is late or not running: one for
- * the site, for every super admin and everyone who may manage background
- * jobs, the people who can press Run now.
+ * the site, a system alert, for everyone who receives system alerts and may
+ * manage background jobs (`notices/system-alerts`; super admins by default),
+ * the people who can press Run now.
  *
  * A warning while it is late (a job has waited more than 15 minutes), and
  * critical once a scheduled release or publish was missed. Its words say
@@ -20,8 +21,9 @@
  * reports it anew. It cannot be marked Done while it is open, and it clears
  * itself once a pass has run and nothing due is left over.
  *
- * Its email is off unless a person turns it on. Turned on, it is sent once
- * per incident, straight through the email provider, never through the job
+ * Its email is off unless a person turns it on, and goes only while the
+ * site's "Email system alerts" is on. Turned on, it is sent once per
+ * incident, straight through the email provider, never through the job
  * queue that is not running (`email/scheduled-work-email`).
  *
  * Registered by the jobs registration (`register-jobs`).
@@ -35,6 +37,11 @@ import { container } from "../../di/container";
 import type { WidgetScope } from "../widgets/widget-scope";
 
 import { defineNoticeKind, type OperationalNoticeKind } from "./notice-kinds";
+import {
+  JOBS_SCREEN,
+  SYSTEM_ALERTS_AUDIENCE,
+  systemAlertSiteEmail,
+} from "./system-alerts";
 
 /** The one subject of the alert: the site's scheduled work. */
 export const SCHEDULED_WORK_SUBJECT = "site";
@@ -177,8 +184,14 @@ export const SCHEDULED_WORK_NOTICE: OperationalNoticeKind<ScheduledWorkNoticeDat
             .map(id => [id, BACKGROUND_JOBS_PATH])
         )
       ),
-    // Every super admin, and everyone who may manage background jobs.
-    audience: { action: "manage", resource: "background-jobs" },
+    // A system alert, for those of its holders who can open the jobs screen
+    // it links to and press Run now there.
+    audience: SYSTEM_ALERTS_AUDIENCE,
+    alsoHolding: JOBS_SCREEN,
+    // Its email goes only while the site's "Email system alerts" is on. A
+    // critical kind may have a site switch: while it is off, the person's
+    // In the app is held on (`notice-settings`), so it still reaches them.
+    siteEmail: systemAlertSiteEmail,
     // Fixed once scheduled work runs with nothing due left over. Without a
     // database to ask, none: an alert is never closed on a guess.
     resolve: subjectsFixedIn,
