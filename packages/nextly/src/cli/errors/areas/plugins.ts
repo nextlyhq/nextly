@@ -1229,12 +1229,13 @@ export function pluginAddNeedsApproval(
 const CONSENT_KIND_WORDS = {
   rawSql: "reach the database directly",
   login: "decide who is signed in",
+  aiAppPasses: "let AI apps act for the people who connect them",
 } as const;
 
 /**
  * The plugin asks for access only the app's own config grants, direct
- * database access or deciding who is signed in, and the config does not list
- * it: each kind with the exact line to add. The command never adds the line,
+ * database access, deciding who is signed in or issuing AI-app passes, and
+ * the config does not list it: each kind with the exact line to add. The command never adds the line,
  * so it changed nothing.
  */
 export function pluginAddNeedsConsent(
