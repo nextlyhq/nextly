@@ -181,6 +181,10 @@ const WRITES = [
   "plugins uninstall",
   "plugins update",
   "prune",
+  "releases add",
+  "releases create",
+  "releases publish",
+  "releases schedule",
   "setup token",
   "setup-token",
   "sites add",
@@ -194,6 +198,7 @@ const WRITES = [
   "users create",
   "users create-admin",
   "users:create-admin",
+  "versions restore",
   "webhooks:prune",
   "workflow:move-stranded",
 ];
@@ -234,6 +239,9 @@ const READS = [
   "plugins info",
   "plugins list",
   "plugins search",
+  "releases",
+  "releases get",
+  "releases list",
   "setup",
   "sites",
   "sites list",
@@ -243,6 +251,8 @@ const READS = [
   "trash list",
   "users",
   "whoami",
+  "versions",
+  "versions list",
   "workflow:stranded",
 ];
 

@@ -44,6 +44,22 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
   ["jobs", "get", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
   ["jobs", "cancel", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
   ["jobs", "resume", "0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
+  ["releases", "list"],
+  ["releases", "get", "an-id"],
+  ["releases", "create", "--name", "Launch"],
+  ["releases", "add", "an-id", "notes", "1"],
+  [
+    "releases",
+    "schedule",
+    "an-id",
+    "--at",
+    "2027-01-05T09:00:00+01:00",
+    "--timezone",
+    "UTC",
+  ],
+  ["releases", "publish", "an-id"],
+  ["versions", "list", "notes", "1"],
+  ["versions", "restore", "notes", "1", "2"],
 ];
 
 /**
