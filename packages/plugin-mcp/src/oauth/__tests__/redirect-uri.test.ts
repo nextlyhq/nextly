@@ -12,8 +12,8 @@ import {
 
 describe("a return address", () => {
   it.each([
-    ["https://claude.ai/api/mcp/auth_callback", false],
-    ["https://chatgpt.com/connector_platform_oauth_redirect", false],
+    ["https://chat.example/api/mcp/auth_callback", false],
+    ["https://assistant.example/connector_oauth_redirect", false],
     ["https://app.example/cb?app=1", false],
     ["http://127.0.0.1:33418/", true],
     ["http://localhost:8787/callback", true],
@@ -58,7 +58,7 @@ describe("a return address", () => {
 
 describe("matching a requested return address", () => {
   const listed = [
-    "https://claude.ai/api/mcp/auth_callback",
+    "https://chat.example/api/mcp/auth_callback",
     "http://127.0.0.1:33418/",
     "http://localhost:8787/callback",
     "http://[::1]:7000/cb?x=1",
@@ -69,11 +69,11 @@ describe("matching a requested return address", () => {
   });
 
   it.each([
-    "https://claude.ai/api/mcp/auth_callbacks",
-    "https://claude.ai/api/mcp/auth_callbac",
-    "https://claude.ai/api/mcp/auth_callback/",
-    "https://claude.ai/api/mcp/auth_callback?x=1",
-    "https://claude.ai:8443/api/mcp/auth_callback",
+    "https://chat.example/api/mcp/auth_callbacks",
+    "https://chat.example/api/mcp/auth_callbac",
+    "https://chat.example/api/mcp/auth_callback/",
+    "https://chat.example/api/mcp/auth_callback?x=1",
+    "https://chat.example:8443/api/mcp/auth_callback",
   ])("refuses %s, one character or part off", requested => {
     expect(redirectMatches(listed, requested)).toBe(false);
   });

@@ -13,8 +13,8 @@ const SITE = new Set(["cms.example.com", "media.example.net"]);
 
 describe("a client ID", () => {
   it.each([
-    "https://claude.ai/oauth/claude-code-client-metadata",
-    "https://chatgpt.com/oauth/codex/client.json",
+    "https://chat.example/oauth/cli-client-metadata",
+    "https://assistant.example/oauth/agent/client.json",
     "https://app.example:8443/client.json",
     "https://xn--exmple-cua.com/client.json",
     // A host that merely ends in the site's letters is not under it.
@@ -40,15 +40,15 @@ describe("a client ID", () => {
     ['https://app.example/"client"', "characters"],
     ["https://app.example/clïent.json", "characters"],
     // A backslash: a browser reads it as a slash, so this goes to
-    // evil.example while a reader stopping at `@` sees claude.ai.
-    ["https://evil.example\\@claude.ai/client.json", "characters"],
+    // evil.example while a reader stopping at `@` sees app.example.
+    ["https://evil.example\\@app.example/client.json", "characters"],
     ["https://app.example/client\u0000.json", "characters"],
     ["nextly-app-short", "unrecognised"],
     ["my-client", "unrecognised"],
     ["http://app.example/client.json", "not-https"],
     ["cursor://app.example/client.json", "not-https"],
-    // A user name before the host: claude.ai is the user, evil.example the host.
-    ["https://claude.ai@evil.example/client.json", "user-name"],
+    // A user name before the host: app.example is the user, evil.example the host.
+    ["https://app.example@evil.example/client.json", "user-name"],
     ["https://user:pass@app.example/client.json", "user-name"],
     ["https://@app.example/client.json", "user-name"],
     ["https://app.example/client.json#top", "fragment"],

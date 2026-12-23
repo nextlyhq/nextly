@@ -13,7 +13,7 @@ import { siteHostsOf } from "../site-hosts";
 
 describe("an app's name", () => {
   it.each([
-    ["Claude", "Claude"],
+    ["Chat Helper", "Chat Helper"],
     ["  Grok   Build ", "Grok Build"],
     ["Line\nbreak\tand tab", "Line break and tab"],
     // A right-to-left override would make the rest read backwards.
@@ -57,23 +57,23 @@ describe("what consent leads with", () => {
   const documentApp: KnownApp = {
     id: "a-1",
     kind: "metadata-document",
-    clientId: "https://claude.ai/oauth/claude-code-client-metadata",
-    name: "Claude Code",
-    host: "claude.ai",
+    clientId: "https://chat.example/oauth/cli-client-metadata",
+    name: "Chat CLI",
+    host: "chat.example",
     redirectUris: [
-      "https://claude.ai/api/mcp/auth_callback",
+      "https://chat.example/api/mcp/auth_callback",
       "http://localhost:5000/cb",
     ],
   };
 
   it("names the publisher and the return host, and says when they are the same", () => {
     expect(
-      consentFacts(documentApp, "https://claude.ai/api/mcp/auth_callback")
+      consentFacts(documentApp, "https://chat.example/api/mcp/auth_callback")
     ).toEqual({
       kind: "metadata-document",
-      name: "Claude Code",
-      publishedBy: "claude.ai",
-      returnsTo: "claude.ai",
+      name: "Chat CLI",
+      publishedBy: "chat.example",
+      returnsTo: "chat.example",
       hostsDiffer: false,
       returnsOnlyHere: false,
     });
@@ -83,7 +83,7 @@ describe("what consent leads with", () => {
     expect(
       consentFacts(documentApp, "http://localhost:61000/cb")
     ).toMatchObject({
-      publishedBy: "claude.ai",
+      publishedBy: "chat.example",
       returnsTo: "localhost:61000",
       hostsDiffer: true,
     });
