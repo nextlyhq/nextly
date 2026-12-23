@@ -1209,6 +1209,71 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "judges a new row's nested list against each row of the read alone, so a book one shelf shows lends nothing to another",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "notes",
+            overrideAccess: true,
+            data: {
+              title: "A heron",
+              alt: "shelves",
+              shelves: [
+                { books: [{ visibility: "public", secret: "open" }] },
+                { books: [{ visibility: "private", secret: "closed" }] },
+              ],
+            },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          const stored = (await read("notes", id))["shelves"] as {
+            books: { id?: unknown }[];
+          }[];
+          const shownBook = stored[0]?.books[0]?.id;
+          const { db, dialect } = await startedSuggestions();
+          const list = `suggestions?collection=notes&entry=${id}`;
+          const listedFor = async () =>
+            (
+              (await route("GET", list, { cookie: site.cookies.reader })).json[
+                "items"
+              ] as Record<string, unknown>[]
+            ).map(item => item["id"]);
+          // A new shelf holding the first shelf's book with a secret: the
+          // second shelf's book leaves its secret out, so it isn't shown.
+          const leak = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "shelves"),
+            proposedValue: {
+              value: [
+                {
+                  books: [
+                    {
+                      id: shownBook,
+                      visibility: "public",
+                      secret: "restricted",
+                    },
+                  ],
+                },
+              ],
+            },
+          });
+          expect(await listedFor()).not.toContain(leak.kept.id);
+          const detail = await route("GET", `suggestions/${leak.kept.id}`, {
+            cookie: site.cookies.reader,
+          });
+          expect(detail.status).toBe(404);
+          // The control: the same book without its secret is shown.
+          const fine = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "shelves"),
+            proposedValue: {
+              value: [{ books: [{ id: shownBook, visibility: "public" }] }],
+            },
+          });
+          expect(await listedFor()).toEqual([fine.kept.id]);
+        },
+        SLOW
+      );
+
+      it(
         "lets a translator dismiss a suggestion in the language their rules allow, and not one in another",
         async () => {
           const made = await site.t.nextly.create({
@@ -4240,6 +4305,29 @@ async function startSite(dialect: TestDialect): Promise<Site> {
               {
                 name: "meta",
                 type: "group" as const,
+                fields: [
+                  { name: "visibility", type: "text" as const },
+                  {
+                    name: "secret",
+                    type: "text" as const,
+                    access: {
+                      read: ({ data }: { data?: Record<string, unknown> }) =>
+                        data?.["visibility"] === "public",
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            // A list whose rows hold a list of books, each book's secret
+            // readable only where the book says it is public.
+            name: "shelves",
+            type: "repeater" as const,
+            fields: [
+              {
+                name: "books",
+                type: "repeater" as const,
                 fields: [
                   { name: "visibility", type: "text" as const },
                   {

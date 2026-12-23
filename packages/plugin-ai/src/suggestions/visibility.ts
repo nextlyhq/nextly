@@ -103,10 +103,10 @@ export async function fieldShapeOf(
  * field, by `shape`: one value is shown whole; in a container, every key it
  * holds is one the read answers there, and each is judged by its own shape.
  * A list's rows are judged one by one, since a row's read rules see that
- * row alone: a proposed row against the read's rows with the same id (what
- * every one of them shows, since a repeater keeps the ids its rows declare
- * and two may share one), and a row with none (or one the read doesn't show)
- * against the keys every row of the read answers. Where the read holds nothing to judge a container by (an
+ * row alone: a proposed row against each of the read's rows with the same id
+ * (a repeater keeps the ids its rows declare, and two may share one), and a
+ * row with none (or one the read doesn't show) against each row of the read,
+ * every one of them judged alone, at every depth. Where the read holds nothing to judge a container by (an
  * empty list, no value) a proposal that adds keys is held back: it can't be
  * shown to be readable.
  */
@@ -119,20 +119,21 @@ export function shownWithin(
   if (Array.isArray(proposed)) {
     if (!Array.isArray(shown)) return proposed.length === 0;
     const byId = shownRowsById(shown);
-    const common = keysEveryRowShows(shown);
     return proposed.every(row => {
       const id = isRecord(row) ? row["id"] : undefined;
       const same =
         typeof id === "string" || typeof id === "number"
           ? byId.get(String(id))
           : undefined;
-      // Rows sharing the id are all it could be: it may show only what every
-      // one of them shows, never what the last of them happens to.
-      return shownWithin(
-        row,
-        same === undefined ? common : shownByEvery(same),
-        shape
-      );
+      // Every row it could be: those sharing its id, else every row of the
+      // read. It may show only what each of them shows, each judged alone, so
+      // what one row's rules show (at its top, or in a list it holds) never
+      // lends anything to another's. With no row to judge it by, it can't be
+      // shown to be readable.
+      const candidates: readonly unknown[] = same ?? shown;
+      return candidates.length === 0
+        ? shownWithin(row, undefined, shape)
+        : candidates.every(candidate => shownWithin(row, candidate, shape));
     });
   }
   if (isRecord(proposed)) {
@@ -171,40 +172,4 @@ function shownRowsById(
     }
   }
   return byId;
-}
-
-/**
- * What every row of a list's read shows, at every depth: what a proposed row
- * no row of the read speaks for may hold. A key one row's rules leave out,
- * at its top or inside a group or a list it holds, is not in it, so a value
- * for it can't be shown to be readable in a new row.
- */
-function keysEveryRowShows(rows: readonly unknown[]): unknown {
-  return shownByEvery(rows);
-}
-
-/**
- * What every one of `values` shows: of objects, the keys all of them hold,
- * each with what all of their values show; of lists, their rows taken
- * together, as one list's are; of plain values, the first, which is judged
- * as one value; and of values of different kinds, nothing.
- */
-function shownByEvery(values: readonly unknown[]): unknown {
-  if (values.length === 0) return undefined;
-  if (values.every(isRecord)) {
-    const records = values as Record<string, unknown>[];
-    const [first, ...rest] = records;
-    const common: Record<string, unknown> = {};
-    for (const key of Object.keys(first ?? {})) {
-      if (rest.every(record => Object.hasOwn(record, key))) {
-        common[key] = shownByEvery(records.map(record => record[key]));
-      }
-    }
-    return common;
-  }
-  if (values.every(Array.isArray)) return (values as unknown[][]).flat();
-  if (values.some(value => isRecord(value) || Array.isArray(value))) {
-    return undefined;
-  }
-  return values[0];
 }

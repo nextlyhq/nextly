@@ -55,3 +55,94 @@ describe("a proposed list row, judged by the read's rows with its id", () => {
     ).toBe(false);
   });
 });
+
+/** A list's rows, each holding a list of children, each child its secret. */
+const PARENTS: ValueShape = {
+  kind: "fields",
+  children: new Map<string, ValueShape>([
+    ["id", ONE],
+    ["children", ROWS],
+  ]),
+};
+
+describe("a proposed row with no id, holding a list of its own", () => {
+  it("is shown only where each row of the read shows it, each judged alone", () => {
+    // The second parent's child leaves its secret out: a child the first
+    // parent shows lends nothing to the second.
+    const shown = [
+      {
+        id: "a",
+        children: [{ id: "x", visibility: "public", secret: "open" }],
+      },
+      { id: "b", children: [{ id: "y", visibility: "private" }] },
+    ];
+    expect(
+      shownWithin(
+        [
+          {
+            children: [{ id: "x", visibility: "public", secret: "restricted" }],
+          },
+        ],
+        shown,
+        PARENTS
+      )
+    ).toBe(false);
+    // The control: the child shown with its secret under both parents.
+    expect(
+      shownWithin(
+        [{ children: [{ id: "x", visibility: "public", secret: "new" }] }],
+        [
+          {
+            id: "a",
+            children: [{ id: "x", visibility: "public", secret: "open" }],
+          },
+          {
+            id: "b",
+            children: [{ id: "x", visibility: "public", secret: "open" }],
+          },
+        ],
+        PARENTS
+      )
+    ).toBe(true);
+  });
+
+  it("is judged the same two lists down", () => {
+    const DEEP: ValueShape = {
+      kind: "fields",
+      children: new Map<string, ValueShape>([
+        ["id", ONE],
+        ["parents", PARENTS],
+      ]),
+    };
+    const shown = [
+      {
+        id: "top",
+        parents: [
+          {
+            id: "a",
+            children: [{ id: "x", visibility: "public", secret: "open" }],
+          },
+          { id: "b", children: [{ id: "y", visibility: "private" }] },
+        ],
+      },
+    ];
+    expect(
+      shownWithin(
+        [
+          {
+            id: "top",
+            parents: [
+              {
+                children: [
+                  { id: "x", visibility: "public", secret: "restricted" },
+                ],
+              },
+            ],
+          },
+        ],
+        shown,
+        DEEP
+      )
+    ).toBe(false);
+  });
+});
