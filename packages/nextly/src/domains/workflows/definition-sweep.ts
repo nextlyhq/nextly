@@ -45,6 +45,7 @@ import {
   currentWorkflowJudgement,
   type RegisteredWorkflow,
   type WorkflowJudgement,
+  workflowFollowHeldBack,
 } from "./registry";
 import {
   ensureReviewStateEventKinds,
@@ -488,9 +489,9 @@ export async function followWorkflowsForDocuments(
   > = currentWorkflowJudgement()
 ): Promise<void> {
   if (documents.length === 0) return;
-  // The entities an unread Builder registry holds are unknown, so following would remove their
-  // review states (pins released, approvals lost) as though their workflows had been taken away.
-  if ((judgement.builderRowsUnread ?? []).length > 0) return;
+  // Held back as a start's sweep is, by the same question: the entities an unread Builder
+  // registry holds are unknown, so following would remove their review states.
+  if (workflowFollowHeldBack(judgement)) return;
   const followable = await reviewStatesFollowable(
     tx.getDrizzle(),
     adapter.getCapabilities().dialect

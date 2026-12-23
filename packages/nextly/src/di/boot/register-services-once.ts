@@ -27,6 +27,7 @@ import { pluginSettingsSecrets } from "../../domains/plugins/settings-service";
 import { startAddressPhase } from "../../domains/public-addresses/address-phase";
 import type { ConsentRefusal } from "../../domains/schema/ownership/schema-version-check";
 import { followRegisteredWorkflows } from "../../domains/workflows/follow-registered";
+import { workflowFollowHeldBack } from "../../domains/workflows/registry";
 import { recheckReleasesInWorkflowScopes } from "../../domains/workflows/release-recheck-signal";
 import {
   getHookRegistry,
@@ -673,7 +674,7 @@ export async function registerServicesOnce(
         // earlier definition are withdrawn (`followRegisteredWorkflows`). Not where a Builder
         // registry could not be read: the entities it holds are unknown, and following would remove
         // their review state as though their workflows had been taken away.
-        if ((judgement.builderRowsUnread ?? []).length > 0) {
+        if (workflowFollowHeldBack(judgement)) {
           resolvedLogger.warn?.(
             `Review state was not brought into line with the workflows at this start: ${(judgement.builderRowsUnread ?? []).join(", ")} could not be read. The next start, or \`nextly migrate\`, does it.`
           );
