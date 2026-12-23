@@ -233,8 +233,9 @@ function rowKeptBack(
   stored: unknown
 ): boolean {
   // Plain values have no row of their own to put back: the whole list,
-  // judged as a whole, is all there is to judge.
-  if (proposed.every(isPlainLeaf)) return false;
+  // judged as a whole, is all there is to judge. An emptied list proposes
+  // no row, and its dropped rows are still judged below.
+  if (proposed.length > 0 && proposed.every(isPlainLeaf)) return false;
   const before = Array.isArray(previous) ? previous : [];
   const after = Array.isArray(stored) ? stored : [];
   return (

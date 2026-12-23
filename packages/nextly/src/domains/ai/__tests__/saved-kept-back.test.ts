@@ -215,6 +215,30 @@ describe("a part the proposal changed, stored as it was before", () => {
     ).toBe(true);
   });
 
+  it("is kept back where the proposal empties a list and the save put a row back", () => {
+    expect(
+      savedKeptBack(
+        [],
+        [
+          { id: "a", label: "protected" },
+          { id: "b", label: "plain" },
+        ],
+        [{ id: "a", label: "protected" }]
+      )
+    ).toBe(true);
+    // The control: the list stored empty, as proposed.
+    expect(
+      savedKeptBack(
+        [],
+        [
+          { id: "a", label: "plain" },
+          { id: "b", label: "plain" },
+        ],
+        []
+      )
+    ).toBe(false);
+  });
+
   it("counts a field named like a store's own key as authored, outside a field-group instance", () => {
     // A plain group's own `createdAt` and `id`, left out and put back.
     expect(
