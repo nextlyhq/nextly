@@ -17,12 +17,14 @@
  * The guard replaces `net.Socket#connect`, which every TCP connection the
  * process opens goes through, whatever made it: core's plugin transport
  * (`node:http` with a pinned lookup), the platform's `fetch`, a database
- * driver or a usage-data sender. A connection to any other address is
- * refused before a name is looked up, and recorded. Two controls show it
- * cannot pass by seeing nothing: the stub provider's own connections are
- * recorded through it, and the last case sends to Nextly's addresses, and
- * through the package's own transport to a provider at an address the guard
- * does not allow, and each is refused, the provider receiving nothing.
+ * driver or a usage-data sender. Every HTTP request needs one. A connection
+ * to any other address is refused before a name is looked up, and recorded.
+ * (A name lookup on its own sends no content, and is not watched.) Two
+ * controls show it cannot pass by seeing nothing: the stub provider's own
+ * connections are recorded through it, and the last case sends to Nextly's
+ * addresses, and through the package's own transport to a provider at an
+ * address the guard does not allow, and each is refused, the provider
+ * receiving nothing.
  */
 import { get as httpsGet } from "node:https";
 import { Socket } from "node:net";
@@ -396,20 +398,20 @@ describe.each(getConfiguredTestDialects())(
       "runs Test my key through core and the route, reaching the stub provider alone",
       async () => {
         const before = stubConnections();
-        const passedLines = (report: AIKeyTestReport) =>
+        const roleLines = (report: AIKeyTestReport) =>
           report.checks
             .filter(check => check.kind === "role")
             .map(check => `${check.role}:${check.result}`)
             .sort();
         // What `nextly ai test` asks of core.
         const viaCore = await site.nextly.ai.test({ user: { id: ownerId } });
-        expect(passedLines(viaCore)).toEqual(["fast:passed", "writer:passed"]);
+        expect(roleLines(viaCore)).toEqual(["fast:passed", "writer:passed"]);
         expect(viaCore.checks.filter(c => c.result === "failed")).toEqual([]);
         // What the AI settings' Test my key button sends.
         const viaRoute = await route("POST", "test");
         expect(viaRoute.status, viaRoute.text).toBe(200);
         const report = (viaRoute.json as { report: AIKeyTestReport }).report;
-        expect(passedLines(report)).toEqual(["fast:passed", "writer:passed"]);
+        expect(roleLines(report)).toEqual(["fast:passed", "writer:passed"]);
         // Each check reached the stub provider, through the guard, with the
         // key setup saved; nothing else was asked for.
         expect(stub.requests.map(request => request.model).sort()).toEqual([
