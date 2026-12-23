@@ -833,6 +833,34 @@ const LEDGER: Record<string, Entry> = {
     "Withdraws the caller's own waiting request: the change is the request's own record, kept on it, and its Inbox item is taken away.",
     "src/api/__tests__/approvals-operations.integration.test.ts"
   ),
+  // A site's releases, worked from the terminal through the releases
+  // service the admin uses, as the person who runs them.
+  "releases.create": exempt(
+    "own-suite",
+    "Runs `nextly.releases.create` as the person, which records its `release-created` content event in the transaction of the change.",
+    "src/domains/releases/__tests__/release-history-events.integration.test.ts"
+  ),
+  "releases.add": exempt(
+    "own-suite",
+    "Runs `nextly.releases.addMembers` as the person, which records the documents added as a content event in the transaction of the change.",
+    "src/domains/releases/__tests__/release-history-events.integration.test.ts"
+  ),
+  "releases.schedule": exempt(
+    "own-suite",
+    "Runs `nextly.releases.schedule` as the person, which records the release scheduled as a content event in the transaction of the change.",
+    "src/domains/releases/__tests__/release-history-events.integration.test.ts"
+  ),
+  "releases.publish": exempt(
+    "own-suite",
+    "Runs `nextly.releases.publishNow` as the person, which records Publish now as that person and the run that follows as the system.",
+    "src/domains/releases/__tests__/release-history-events.integration.test.ts"
+  ),
+  // An old version restored into an entry's draft from the terminal.
+  "versions.restore": exempt(
+    "own-suite",
+    "Runs `nextly.versions.restore` as the person, which writes the draft through the draft save and leaves the restore's event in the document's history, naming the version it came from.",
+    "src/domains/versions/__tests__/restore-records-an-unchanged-restore.integration.test.ts"
+  ),
   // An agent's request for an API key, made by its person on the approval page.
   "api-keys.request": exempt(
     "own-suite",
