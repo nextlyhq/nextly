@@ -222,6 +222,10 @@ import { readComponentSubtrees } from "../../field-groups/read-component-subtree
 import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group-mutation-service";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
+import {
+  leaveOutAbsentNested,
+  withoutUntouchedNewInstances,
+} from "../../field-groups/untouched-new-instances";
 import { resolveLocalizedFieldNames } from "../../i18n/classify-fields";
 import {
   COMPANION_LOCALE_COLUMN,
@@ -6359,6 +6363,42 @@ export class SingleMutationService extends BaseService {
                 singleComponentSchemas
               );
             }
+            // A new field-group instance nobody filled in is left out of the held change, in both
+            // layouts, before anything else reads it: nothing of it is recorded, judged or
+            // published.
+            pending = await withoutUntouchedNewInstances(pending, {
+              fields: fieldConfigs,
+              replaces,
+              live: existingDraft ? liveDocument : undefined,
+              // Kept by part, another language holding a change may hold text on a held
+              // instance.
+              othersMayHoldText: async () =>
+                singleParts !== undefined &&
+                (await draftRepo.listWorkingDraftLocales(draftRef)).some(
+                  locale =>
+                    locale !== SHARED_DRAFT_SLOT && locale !== singleDraftLocale
+                ),
+              fieldsOf: componentResolver,
+              // The instance write's own answer, with this held write's caller, language and
+              // context (`componentWrite`): the names it leaves absent.
+              judgeAbsent: async candidates => {
+                const absent = new Set<string>();
+                await this.fieldGroupDataService?.validateComponentDataInTransaction(
+                  tx,
+                  {
+                    ...componentWrite(
+                      stripSingleComponentTags(
+                        candidates,
+                        fieldConfigs,
+                        componentResolver
+                      )
+                    ),
+                    absent,
+                  }
+                );
+                return absent;
+              },
+            });
             // Kept by part, each field-group list instance the save holds is
             // named by an id as soon as the held document is whole: before its
             // field rules judge it, as an entry's held save judges the document
@@ -6451,21 +6491,28 @@ export class SingleMutationService extends BaseService {
               this.fieldGroupDataService &&
               Object.keys(attemptComponentFields).length > 0
             ) {
+              // A field group placed directly in an instance that the write leaves absent is left
+              // out of the held change too, so it goes live as the direct write stores it.
+              const nestedAbsent = new Set<string>();
               await this.fieldGroupDataService.validateComponentDataInTransaction(
                 tx,
-                componentWrite(
-                  stripSingleComponentTags(
-                    Object.fromEntries(
-                      Object.keys(attemptComponentFields).map(name => [
-                        name,
-                        pending[name],
-                      ])
-                    ),
-                    fieldConfigs,
-                    componentResolver
-                  )
-                )
+                {
+                  ...componentWrite(
+                    stripSingleComponentTags(
+                      Object.fromEntries(
+                        Object.keys(attemptComponentFields).map(name => [
+                          name,
+                          pending[name],
+                        ])
+                      ),
+                      fieldConfigs,
+                      componentResolver
+                    )
+                  ),
+                  absent: nestedAbsent,
+                }
               );
+              leaveOutAbsentNested(pending, nestedAbsent);
             }
             // Where the held values came from, recorded as the language's
             // draft: what is live keeps its own record until a publish. A held

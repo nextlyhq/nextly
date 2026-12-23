@@ -14,7 +14,6 @@ import {
   Button,
   PageFrame,
   PageHeader,
-  usePluginRoute,
 } from "@nextlyhq/plugin-sdk/admin";
 import { useRef, useState, type JSX } from "react";
 
@@ -32,6 +31,7 @@ import {
 
 import { useDraftOpen } from "./fresh-draft";
 import { Refusal, Section } from "./parts";
+import { isFresh, useAIRead } from "./reads";
 import {
   budgetNotice,
   budgetsWith,
@@ -64,19 +64,6 @@ import { sendWrite } from "./writes";
 /** The page's intro, as the AI settings' wording has it. */
 const INTRO =
   "What AI on this site costs, estimated from each provider’s prices.";
-
-/** A route of the package's, read as the page takes it. */
-function useAIRead<T extends object>(
-  path: string,
-  options: { enabled?: boolean; fresh?: boolean } = {}
-) {
-  return usePluginRoute<T>({
-    plugin: AI_PACKAGE,
-    path,
-    ...(options.enabled === undefined ? {} : { enabled: options.enabled }),
-    ...(options.fresh ? { staleTime: 0 } : {}),
-  });
-}
 
 /** The owner's prices with one model's set or removed, as the prices route takes them. */
 function pricesWith(
@@ -162,22 +149,6 @@ function UsageReadFailure({
         Try again
       </Button>
     </div>
-  );
-}
-
-/** Whether a read in hand is finished and succeeded: not being read again, not failed. */
-function isFresh(read: {
-  data?: unknown;
-  fetching: boolean;
-  error: Error | null;
-}): boolean {
-  // Offline, a read waits (paused) rather than runs, and says it isn't
-  // fetching: what is in hand may be older than the last save.
-  return (
-    read.data !== undefined &&
-    !read.fetching &&
-    read.error === null &&
-    navigator.onLine !== false
   );
 }
 

@@ -307,8 +307,13 @@ import { readComponentSubtreesByLocale } from "../../field-groups/read-component
 import {
   fieldGroupWriteAccessOf,
   type FieldGroupWriteAccess,
+  type SaveComponentDataParams,
 } from "../../field-groups/services/field-group-mutation-service";
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
+import {
+  leaveOutAbsentNested,
+  withoutUntouchedNewInstances,
+} from "../../field-groups/untouched-new-instances";
 import {
   isFieldLocalized,
   resolveLocalizedFieldNames,
@@ -16918,12 +16923,55 @@ export class CollectionMutationService extends BaseService {
   private async validateHeldComponents(
     tx: TransactionContext,
     ctx: WorkingDraftWriteContext,
-    draftDocument: Record<string, unknown>
+    draftDocument: Record<string, unknown>,
+    /** Filled with what the write leaves absent; see `SaveComponentDataParams.absent`. */
+    absent?: Set<string>
   ): Promise<void> {
-    const { collection, draftLocale, fields, params, splitComponentSchemas } =
-      ctx;
     const heldComponentNames = Object.keys(ctx.componentFieldData ?? {});
     if (!this.fieldGroupDataService || heldComponentNames.length === 0) return;
+    await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+      ...this.heldComponentWrite(
+        tx,
+        ctx,
+        Object.fromEntries(
+          heldComponentNames.map(name => [name, draftDocument[name]])
+        )
+      ),
+      ...(absent ? { absent } : {}),
+    });
+  }
+
+  /**
+   * The new field-group instances nobody filled in among `candidates` (by field name) that the
+   * instance write leaves absent, asked of the validate-only write the held save judges with
+   * (`heldComponentWrite`): its caller, language and context, so absence is the write's own
+   * answer. A candidate another rule refuses is refused here, as the save would refuse it.
+   */
+  private async heldAbsentInstances(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext,
+    candidates: Record<string, unknown>
+  ): Promise<ReadonlySet<string>> {
+    const absent = new Set<string>();
+    if (!this.fieldGroupDataService) return absent;
+    await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+      ...this.heldComponentWrite(tx, ctx, candidates),
+      absent,
+    });
+    return absent;
+  }
+
+  /**
+   * The validate-only component write a held save judges `data` (field-group values by field name)
+   * with: its parent row, its language, its caller and their access, and the held write itself.
+   */
+  private heldComponentWrite(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext,
+    data: Record<string, unknown>
+  ): SaveComponentDataParams {
+    const { collection, draftLocale, fields, params, splitComponentSchemas } =
+      ctx;
     // The language the held instances are judged in: the draft's key, or,
     // for a document with no languages, the one the request named. Instance
     // rows and the library they read are kept per language whether or not
@@ -16933,14 +16981,12 @@ export class CollectionMutationService extends BaseService {
     // whether it reaches here as the request's or as the draft's key, which
     // every document has now that each keeps its values per language.
     const judgedIn = draftLocale || params.locale || undefined;
-    await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+    return {
       parentId: params.entryId,
       parentTable: collectionTableName(collection, params.collectionName),
       fields: fields as unknown as FieldConfig[],
       data: stripSingleComponentTags(
-        Object.fromEntries(
-          heldComponentNames.map(name => [name, draftDocument[name]])
-        ),
+        data,
         fields as unknown as FieldConfig[],
         componentSlug => splitComponentSchemas?.get(componentSlug)?.fields
       ),
@@ -16969,7 +17015,7 @@ export class CollectionMutationService extends BaseService {
           null
         )
       ),
-    });
+    };
   }
 
   /**
@@ -17103,8 +17149,31 @@ export class CollectionMutationService extends BaseService {
     // shape. `patchedDocument` overlaid the current patch onto the live
     // relations and REPLACED a single component whole, so a partial
     // patch is captured here (touched keys only) and merged onto the
-    const { draftDocument: accumulated, replaces } =
-      await this.buildAccumulatedDraft(tx, ctx, existingDraft);
+    const { draftDocument: built, replaces } = await this.buildAccumulatedDraft(
+      tx,
+      ctx,
+      existingDraft
+    );
+    // A new field-group instance nobody filled in is left out of the held change, in both
+    // layouts, before anything else reads it: nothing of it is recorded, judged or published.
+    const accumulated = await withoutUntouchedNewInstances(built, {
+      // The stored definitions, read as the config shape the field-group walks take.
+      fields: fields as unknown as FieldConfig[],
+      replaces,
+      live:
+        existingDraft === undefined
+          ? undefined
+          : () => this.liveDocumentOf(tx, ctx),
+      // Kept by part, another language holding a change may hold text on a held instance.
+      othersMayHoldText: async () =>
+        byPart &&
+        (await draftRepo.listWorkingDraftLocales(draftRef)).some(
+          locale => locale !== SHARED_DRAFT_SLOT && locale !== draftLocale
+        ),
+      fieldsOf: slug =>
+        this.fieldGroupDataService?.getComponentFields(slug, tx.getDrizzle()),
+      judgeAbsent: candidates => this.heldAbsentInstances(tx, ctx, candidates),
+    });
     // Each field-group list instance the save holds is named by an id before the save is recorded,
     // answered or split: kept by part, its text is kept by that id in every copy, and either way a
     // new instance is held as the new row it is, so its publish pairs it with no stored row.
@@ -17121,7 +17190,11 @@ export class CollectionMutationService extends BaseService {
     );
     if (refusedBy) return { refusedBy };
     await this.judgeHeldFieldGroups(tx, ctx, draftDocument, replaces);
-    await this.validateHeldComponents(tx, ctx, draftDocument);
+    // Judged as the publish will write it: a field group placed directly in an instance that the
+    // write leaves absent is left out of the held change too.
+    const nestedAbsent = new Set<string>();
+    await this.validateHeldComponents(tx, ctx, draftDocument, nestedAbsent);
+    leaveOutAbsentNested(draftDocument, nestedAbsent);
     // The response and hooks see the draft as an ordinary read, so
     // shape the accumulated snapshot through the current schema the
     // same way the read overlay does. The persisted `draftDocument`

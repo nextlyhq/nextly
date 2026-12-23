@@ -219,6 +219,20 @@ describe("consentNeeded", () => {
     ).toEqual([]);
   });
 
+  it("names issuing AI-app passes until the app lists the plugin for it", () => {
+    const declaration = { access: { aiAppPasses: true } };
+    expect(consentNeeded(declaration, "@acme/p", NO_PLUGIN_CONSENT)).toEqual([
+      "aiAppPasses",
+    ]);
+    expect(
+      consentNeeded(
+        declaration,
+        "@acme/p",
+        pluginConsentFromConfig({ auth: { aiAppPassPlugins: ["@acme/p"] } })
+      )
+    ).toEqual([]);
+  });
+
   it("names nothing for a declaration that asks for neither, or none", () => {
     expect(
       consentNeeded(
@@ -234,7 +248,10 @@ describe("consentNeeded", () => {
 describe("consentLines", () => {
   /** The line the site's own start refusal names, for a plugin asking for `capabilities`. */
   const lineTheStartNames = (
-    capabilities: { db?: { rawSql: boolean }; auth?: { login: boolean } },
+    capabilities: {
+      db?: { rawSql: boolean };
+      auth?: { login?: boolean; aiAppPasses?: boolean };
+    },
     consent = NO_PLUGIN_CONSENT
   ): unknown => {
     try {
@@ -259,6 +276,12 @@ describe("consentLines", () => {
     const [line] = consentLines(["login"], "@acme/p", NO_PLUGIN_CONSENT);
     expect(line).toBe('auth: { loginPlugins: ["@acme/p"] }');
     expect(line).toBe(lineTheStartNames({ auth: { login: true } }));
+  });
+
+  it("is the line the site's start refusal names, for issuing AI-app passes", () => {
+    const [line] = consentLines(["aiAppPasses"], "@acme/p", NO_PLUGIN_CONSENT);
+    expect(line).toBe('auth: { aiAppPassPlugins: ["@acme/p"] }');
+    expect(line).toBe(lineTheStartNames({ auth: { aiAppPasses: true } }));
   });
 
   it("keeps the names the app lists already, so pasting the line loses none", () => {
