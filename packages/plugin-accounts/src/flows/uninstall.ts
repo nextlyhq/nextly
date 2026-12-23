@@ -11,6 +11,11 @@ const BATCH = 500;
  * them: each is reported deleted to core, so core erases it from the audit
  * trail, a page of accounts to a transaction, and other plugins are told of
  * each, as of any account deleted. Answers how many it reported.
+ *
+ * The accounts are announced before the tables are dropped, so an uninstall
+ * that stops in between and runs again announces the same accounts again,
+ * under new event ids; subscribers absorb that by acting idempotently per
+ * account, as the event's documentation asks.
  */
 export async function reportEveryAccountDeleted(
   deps: Pick<FlowDeps, "db" | "events" | "principals">,

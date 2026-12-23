@@ -46,10 +46,12 @@ export interface AccountsEventPayloads {
   /**
    * An account is gone: other plugins remove or anonymise what they hold for
    * it. Durable: subscribe with `ctx.events.onDurable` to be handed it at
-   * least once, retried after a handler fails or the server stops. A handler
-   * may be handed the same event again, so it must be safe to run twice:
-   * de-duplicate on the event's id, or make the removal idempotent. A plain
-   * `ctx.events.on` listener hears it once, best-effort.
+   * least once, retried after a handler fails or the server stops. What a
+   * handler does must be safe to run twice for the same account: the same
+   * event can come again, and an uninstall stopped part-way and run again
+   * announces its accounts again under new event ids, so de-duplicating on
+   * the event's id alone is not enough. A plain `ctx.events.on` listener
+   * hears it once, best-effort.
    */
   "nextlyhq-plugin-accounts.account.deleted": { accountId: string };
   /** Staff, or the site's own code, deactivated an account: it signs in nowhere until reactivated. */
