@@ -212,11 +212,14 @@ function redactUrlsIn(text: string): string {
  * or quote, so the URL runs to the last `@` on its line; and a space after
  * its query has started may sit inside a query value, so it runs to the end
  * of the line (a quote there is the message's own, closing the URL it
- * quotes). A line ends at a line break, the next URL and a held safe form.
+ * quotes). A line ends at a line break, a held safe form, and a URL that
+ * starts a new word, after a space or a quote. A scheme inside this URL's
+ * login or query, as in `?password=https://…`, is part of this URL's secret,
+ * never the start of another URL shown in its own safe form.
  */
 function urlEnd(text: string, authority: number): number {
   const rest = text.slice(authority);
-  const next = rest.search(/[\r\n\uE000]|[a-z][a-z0-9+.-]*:\/\//i);
+  const next = rest.search(/[\r\n\uE000]|(?<=[\s'"`])[a-z][a-z0-9+.-]*:\/\//i);
   const lineEnd = next < 0 ? text.length : authority + next;
   const tokenEnd = (from: number) => {
     const space = text.slice(from, lineEnd).search(/[\s'"`]/);

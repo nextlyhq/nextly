@@ -110,6 +110,22 @@ describe("scrubbed: the one function every printed line goes through", () => {
     );
   });
 
+  it("reads a URL inside a query value as part of the string, not a URL of its own", () => {
+    expect(
+      scrubbed(
+        "could not open postgres://db.example/app?password=https://private.example/secret-tail",
+        []
+      )
+    ).toBe("could not open postgres://db.example/app?***");
+  });
+
+  it("reads a URL-shaped password before the @ as part of the string, not a URL of its own", () => {
+    const password = "https://private.example/secret-tail";
+    expect(
+      scrubbed(`could not open postgres://${USER}:${password}@${HOST}/app`, [])
+    ).toBe(`could not open postgres://***@${HOST}/app`);
+  });
+
   it("masks a connection string that is no URL whole, and never throws", () => {
     expect(
       scrubbed("could not read fake-pass-only", [], "fake-pass-only")
