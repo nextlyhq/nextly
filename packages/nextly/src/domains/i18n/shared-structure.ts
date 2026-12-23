@@ -64,6 +64,10 @@ export interface SharedStructureShape {
    * Set where the field holds field-group instances (a component field, a zone), each with an id
    * the system gives it: a language's held draft keeps a one-instance group's text by that id
    * (`heldOverlayOf`). An ordinary group's `id`, where it declares one, is a field like any other.
+   * Not set for a field offering one field group whose instance is a row of its own, at the top
+   * level or placed directly in another field group: a write updates that stored row in place
+   * whatever id it is sent under, so the instance is the field's one, and its text stays kept by
+   * field name.
    */
   fieldGroup?: true;
 }
@@ -190,6 +194,11 @@ export function hasTranslationColumn(
 interface ComponentReach {
   fieldsOf: ComponentFieldsOf;
   open: ReadonlySet<string>;
+  /**
+   * The level is a field group's own fields, whose field groups are each stored as a row of their
+   * own; inside a group or a repeater they are part of its value.
+   */
+  rowed?: boolean;
 }
 
 /**
@@ -250,7 +259,12 @@ function childShape(
   // text of any language's: shared whole with the rest of the structure.
   if (child.localized === false) return null;
   if (components && componentSlugsOf(child).length > 0) {
-    return componentStructureShape(child, components.fieldsOf, components.open);
+    return componentStructureShape(
+      child,
+      components.fieldsOf,
+      components.open,
+      components.rowed === true
+    );
   }
   if (isStructureContainer(child)) {
     // A container inside keeps the one structure too, whatever its own flag says: no level of a
@@ -261,7 +275,7 @@ function childShape(
       child.type,
       child.fields ?? [],
       open,
-      components
+      components && { ...components, rowed: false }
     );
     open.delete(child);
     return nested;
@@ -402,7 +416,9 @@ function componentSlugsOf(field: StructuredField): string[] {
 export function componentStructureShape(
   field: StructuredField,
   fieldsOf: ComponentFieldsOf,
-  open: ReadonlySet<string> = new Set()
+  open: ReadonlySet<string> = new Set(),
+  /** Its instance is a row of its own: a field of the document, or one placed in a field group. */
+  rowed = true
 ): SharedStructureShape | null {
   const slugs = componentSlugsOf(field);
   if (slugs.length === 0) return null;
@@ -419,6 +435,7 @@ export function componentStructureShape(
     const shape = shapeOfLevel(kind, fields, new WeakSet(), {
       fieldsOf,
       open: new Set([...open, slug]),
+      rowed: true,
     });
     // A type whose fields translate nothing keeps an empty shape: it still says what an instance
     // of it holds, so one changed to it reads none of another type's text.
@@ -439,12 +456,17 @@ export function componentStructureShape(
       inner[name] ??= nested;
     }
   }
+  // One field group's instance stored as a row is written in place, whatever id it is sent under.
+  const inPlace =
+    rowed &&
+    kind === "group" &&
+    extractFieldGroupReferences(field).many === undefined;
   return {
     kind,
     texts,
     inner,
     ...(slugs.length > 1 ? { byType } : {}),
-    fieldGroup: true,
+    ...(inPlace ? {} : { fieldGroup: true as const }),
   };
 }
 

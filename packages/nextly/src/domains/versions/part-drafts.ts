@@ -968,13 +968,21 @@ function withInstanceId(
   const instance = instanceHeld(value);
   if (!isPlainObject(instance)) return value;
   const stored = instanceHeld(before);
-  const id = namesNoInstance(instance)
-    ? (storedIdFor(instance, stored, offersSeveral) ?? newId())
-    : !isUuid(instance.id)
-      ? idOfClientNamed(instance, scope)
-      : offersSeveral
-        ? idOfItsOwnKind(instance, stored, scope)
-        : instance.id;
+  // A field offering one field group writes its one stored instance in place, whatever id it is
+  // sent under (`saveSingleComponentInTx`): held, it is that instance, under that instance's id.
+  // One offering several puts an instance it is sent in the stored one's place as a new one.
+  const inPlace = offersSeveral
+    ? undefined
+    : storedIdFor(instance, stored, false);
+  const id =
+    inPlace ??
+    (namesNoInstance(instance)
+      ? (storedIdFor(instance, stored, offersSeveral) ?? newId())
+      : !isUuid(instance.id)
+        ? idOfClientNamed(instance, scope)
+        : offersSeveral
+          ? idOfItsOwnKind(instance, stored, scope)
+          : instance.id);
   if (id === instance.id) return value;
   const named = { ...instance, id };
   return Array.isArray(value) ? [named] : named;

@@ -77,6 +77,23 @@ describeEachDialectAndStorage(
           fieldGroup({ name: "block", components: ["card", "tile"] }),
         ],
       };
+      // A field of one field group, which a write keeps as its one stored instance whatever id it
+      // is sent under: at the top level, and inside an ordinary group.
+      const panelShape = {
+        localized: true,
+        status: true,
+        versions: { drafts: true },
+        fields: [
+          text({ name: "title" }),
+          fieldGroup({ name: "panel", component: "card" }),
+          group({
+            name: "frame",
+            fields: [fieldGroup({ name: "panel", component: "card" })],
+          }),
+          // A field group placing one of its own: the inner instance a row of its own too.
+          fieldGroup({ name: "shell", component: "shell" }),
+        ],
+      };
       t = await createTestNextly({
         dialect,
         perLanguageStorage,
@@ -91,9 +108,15 @@ describeEachDialectAndStorage(
             localized: true,
             fields: [text({ name: "words" })],
           }),
+          defineFieldGroup({
+            slug: "shell",
+            localized: true,
+            fields: [fieldGroup({ name: "panel", component: "card" })],
+          }),
         ],
         collections: [
           defineCollection({ slug: "held_group_pages", ...shape }),
+          defineCollection({ slug: "held_panel_pages", ...panelShape }),
           // An ordinary group declaring a field of its own named `id`: no field-group instance.
           defineCollection({
             slug: "held_group_boxes",
@@ -109,9 +132,14 @@ describeEachDialectAndStorage(
             ],
           }),
         ],
-        singles: Array.from({ length: SINGLES }, (_, n) =>
-          defineSingle({ slug: `held_group_home_${n + 1}`, ...shape })
-        ),
+        singles: [
+          ...Array.from({ length: SINGLES }, (_, n) =>
+            defineSingle({ slug: `held_group_home_${n + 1}`, ...shape })
+          ),
+          ...[1, 2].map(n =>
+            defineSingle({ slug: `held_panel_home_${n}`, ...panelShape })
+          ),
+        ],
         localization: { locales: ["en", "de"], defaultLocale: "en" },
       });
       await superAdminUser(t, MAKER);
@@ -254,6 +282,114 @@ describeEachDialectAndStorage(
         });
       }
     );
+
+    let panels = 0;
+    /** A document with a panel at the top level and in its frame, live in both languages. */
+    async function panelsLive(kind: "entry" | "Single") {
+      const values = (words: string, at?: Doc) => ({
+        panel: { ...(at ? { id: one(at.panel)?.id } : {}), words },
+        frame: {
+          panel: {
+            ...(at ? { id: one((at.frame as Doc).panel)?.id } : {}),
+            words: `${words} framed`,
+          },
+        },
+        shell: {
+          ...(at ? { id: one(at.shell)?.id } : {}),
+          panel: {
+            ...(at ? { id: innerOf(at)?.id } : {}),
+            words: `${words} inside`,
+          },
+        },
+      });
+      let path: string;
+      if (kind === "Single") {
+        path = `singles/held_panel_home_${++panels}`;
+        await by.ok(
+          by.save(path, "en", {
+            title: "one",
+            ...values("P en"),
+            status: "published",
+          })
+        );
+      } else {
+        const created = await by.ok(
+          by.send(
+            "POST",
+            "collections/held_panel_pages/entries?locale=en&fallback-locale=none",
+            {
+              title: "one",
+              slug: `held-panel-${++made}`,
+              ...values("P en"),
+              status: "published",
+            }
+          )
+        );
+        path = `collections/held_panel_pages/entries/${String(created.id)}`;
+      }
+      const en = await by.read(path, "en");
+      await by.ok(
+        by.save(path, "de", {
+          title: "eins",
+          ...values("P de", en),
+          status: "published",
+        })
+      );
+      return {
+        path,
+        top: String(one(en.panel)?.id),
+        shell: String(one(en.shell)?.id),
+        inner: String(innerOf(en)?.id),
+      };
+    }
+
+    /** The panel inside a document's shell, as read. */
+    const innerOf = (doc: Doc) => one(one(doc.shell)?.panel);
+
+    // A field of one field group writes its one stored instance in place, whatever id it is sent
+    // under, so the id a held change sends is not the one that goes live. Broken by keeping a
+    // language's held text under the id sent: once English publishes, German's text is kept under
+    // an id no instance has, and German's publish puts none of it live.
+    for (const kind of ["entry", "Single"] as const) {
+      it(`${kind}: a field of one field group sent under another id keeps each language's text, published one at a time`, async () => {
+        const { path, top, shell, inner } = await panelsLive(kind);
+        const sent = {
+          id: randomUUID(),
+          framed: randomUUID(),
+          inner: randomUUID(),
+        };
+        const values = (words: string) => ({
+          panel: { id: sent.id, words },
+          frame: { panel: { id: sent.framed, words: `${words} framed` } },
+          // The shell under its own id, the panel inside it under another.
+          shell: {
+            id: shell,
+            panel: { id: sent.inner, words: `${words} inside` },
+          },
+        });
+        await by.ok(by.save(path, "en", values("new en")));
+        await by.ok(by.save(path, "de", values("new de")));
+        await by.ok(by.save(path, "en", { status: "published" }));
+        await by.ok(by.save(path, "de", { status: "published" }));
+        for (const [locale, words] of [
+          ["en", "new en"],
+          ["de", "new de"],
+        ] as const) {
+          const doc = await by.read(path, locale);
+          expect(one(doc.panel), locale).toMatchObject({ id: top, words });
+          expect(innerOf(doc), locale).toMatchObject({
+            id: inner,
+            words: `${words} inside`,
+          });
+          // Inside an ordinary group the field group is part of the group's value, and keeps the
+          // id it is sent under.
+          expect(one((doc.frame as Doc).panel), locale).toMatchObject({
+            id: sent.framed,
+            words: `${words} framed`,
+          });
+        }
+      });
+    }
 
     for (const kind of ["entry", "Single"] as const) {
       // Kept by part only under per-language storage.
