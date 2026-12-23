@@ -15,6 +15,11 @@
  * follows, is the form's (`onDiscard`), and their words are in
  * `shared-changes-copy`.
  *
+ * The note shows where the editor's read says shared changes wait, which it
+ * says even when the only shared field changed is one the author may not
+ * read: the read names no field, and the publish would otherwise be refused
+ * with no word of why. A discard then keeps that field, counted and unnamed.
+ *
  * @module components/features/entries/shared-changes/SharedChangesNote
  */
 import {

@@ -7095,6 +7095,10 @@ export class CollectionQueryService extends BaseService {
           // where it can matter: a localized entry with something live, whose
           // change this read has just shown. A boolean, so no value of the
           // change reaches the caller beyond what the read already showed.
+          // Told even where the only shared field the change edits is one
+          // the caller may not read: it names no field, and without it a
+          // caller would be refused the language's publish with no word of
+          // why.
           if (
             !draftsKeptByPart() &&
             typeof draftLocale === "string" &&

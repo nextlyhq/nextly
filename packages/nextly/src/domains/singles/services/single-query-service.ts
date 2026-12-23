@@ -1146,7 +1146,9 @@ export class SingleQueryService extends BaseService {
    * keeps a language's change whole, for a change this read has just shown. Beside it, that the
    * change is kept whole, so a discard is worded for this language's held shared values rather than
    * for a shared draft every language saves into. Booleans, so no value of the change reaches the
-   * caller beyond what the read showed; nothing where the question does not arise.
+   * caller beyond what the read showed; nothing where the question does not arise. Told even where
+   * the only shared field the change edits is one the caller may not read: it names no field, and
+   * without it a caller would be refused the language's publish with no word of why.
    */
   private async keptWholeSignal(args: {
     slug: string;
