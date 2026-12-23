@@ -259,6 +259,21 @@ export interface AIProviderTaskDeclaration {
   readonly resultGoesTo: "suggestion" | "draft" | "caller";
   /** Whether a run's answer may be reused for the same input. */
   readonly cacheable: boolean;
+  /**
+   * @experimental Whether the task may be run over many entries in one bulk
+   * job; false when the task doesn't say.
+   */
+  readonly bulk: boolean;
+  /**
+   * @experimental The task's own estimate of one item's size, in tokens, so
+   * a budget can be checked before a run or a bulk job starts: a hint, not a
+   * limit. `null` when the task gives none, and a provider estimates as it
+   * would for any run.
+   */
+  readonly costHint: {
+    readonly inputTokens: number;
+    readonly outputTokens: number;
+  } | null;
   /** What the task needs of a model beyond its role; false when not declared. */
   readonly abilities: {
     /** The answer must follow the output shape exactly. */
@@ -389,6 +404,23 @@ export interface AIProviderRunRequest {
    * one. Absent, or false, when they didn't. Core only passes it on.
    */
   fresh?: boolean;
+  /**
+   * @experimental The caller asks only whether a saved answer exists for
+   * this run: core admitted it exactly as a real run, its reader reads as
+   * the caller as a run's does, and the provider gathers what a run would
+   * send and looks for a saved answer, then answers `{ cached: boolean }`
+   * as the output with no usage. A probe calls no model, writes no result
+   * and records no ledger row; core emits no usage event for it. Absent when
+   * the run is a real one.
+   */
+  probe?: true;
+  /**
+   * @experimental The most the caller lets the run take, in milliseconds,
+   * checked by core to be a whole number within its own most. The provider
+   * holds its call to the lesser of this and its own limit. Absent when the
+   * caller set none.
+   */
+  deadlineMs?: number;
   /**
    * @experimental The declaration of the task this run is for. Here, on the
    * run, rather than on {@link AITaskRef}: a ref is also what the task list
@@ -751,6 +783,12 @@ export interface AITaskStatus {
   owner: string;
   name: string;
   role: AIModelRole;
+  /**
+   * @experimental Whether the task may be run over many entries in one bulk
+   * job, as it declares; false when it doesn't say. Whether this caller may
+   * run bulk jobs is `AIStatus.permissions.bulk`.
+   */
+  bulk: boolean;
   available: boolean;
   /** Present when the task is not available. */
   reason?: AITaskUnavailableReason;

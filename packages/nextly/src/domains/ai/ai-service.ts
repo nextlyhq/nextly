@@ -64,7 +64,12 @@ import {
 } from "./ai-contract";
 // How a run started, kept in a file of its own: attribution only, never
 // authority, decided in that one place.
-import { askedOfRun, type AIRunFreshness } from "./run-asked";
+import {
+  askedOfRun,
+  checkRunBounds,
+  type AIRunBounds,
+  type AIRunFreshness,
+} from "./run-asked";
 import { runAttribution, type RunAttribution } from "./run-attribution";
 
 /**
@@ -293,7 +298,7 @@ export interface AITaskName {
 }
 
 /** What a run or a stream is asked to do. */
-export interface AIRunArgs extends AIRunFreshness {
+export interface AIRunArgs extends AIRunFreshness, AIRunBounds {
   task: AITaskName;
   input: unknown;
   target?: AIRunTarget | null;
@@ -446,6 +451,9 @@ const providerStatusSchema = z.object({
 
 /** A finished run's answer: the output, checked by the task's own shape later, and its usage. */
 const runOutcomeSchema = z.object({ output: z.unknown(), usage: usageSchema });
+
+/** A probe's answer: whether a saved answer exists, and nothing else. */
+const probeAnswerSchema = z.object({ cached: z.boolean() }).strict();
 
 /** An embedding's answer: one vector of numbers per text, and its usage. */
 const embedOutcomeSchema = z.object({
@@ -824,7 +832,7 @@ function providerRequest(
     lease: RunLease;
     checked: CheckedAnswers;
   },
-  kind: "run" | "stream"
+  kind: "run" | "stream" | "probe"
 ): AIProviderRunRequest {
   const { asked, reader, recheck, lease, checked } = run;
   // The lease is asked again once the caller has been: the run may have
@@ -851,9 +859,9 @@ function providerRequest(
       : { declaration: shapes.providerDeclaration }),
     ...(content === undefined ? {} : { content }),
     recheckCaller: recheckAsked,
-    // A stream's text is not checked against the output shape, so it has no
-    // answer to check.
-    ...(shapes === undefined || kind === "stream"
+    // A stream's text is not checked against the output shape, and a probe
+    // gets no answer, so neither has an answer to check.
+    ...(shapes === undefined || kind !== "run"
       ? {}
       : {
           checkAnswer: (output: unknown) =>
@@ -1044,6 +1052,9 @@ export function createAIService(deps: AIServiceDeps): AIService {
     args: AIRunArgs,
     admission: Admission
   ): Promise<AdmittedTask> {
+    // How far the run goes and how long it may take, checked before the
+    // provider is reached at all.
+    checkRunBounds(args);
     const provider = admittedProvider(admission);
     const task = findTask(args.task);
     await requirePermission(caller, "use", provider);
@@ -1302,6 +1313,42 @@ export function createAIService(deps: AIServiceDeps): AIService {
     return { [Symbol.asyncIterator]: () => iterator };
   }
 
+  /**
+   * A probe: admitted exactly as a run (every check a run's admission makes,
+   * and the caller asked again before the provider is), its request carrying
+   * `probe` and a reader that reads as the caller, so it can learn nothing a
+   * run couldn't. The provider answers whether a saved answer exists. Nothing
+   * is spent, so no usage event is emitted however it ends, and the usage
+   * handed back is none, whatever the provider said.
+   */
+  async function probe(
+    caller: AICaller,
+    args: AIRunArgs
+  ): Promise<AIRunOutput> {
+    const lease = openLease();
+    const admission: Admission = { providerFailed: false };
+    try {
+      const asked = askedCaller(caller);
+      const admitted = await admitTask(caller, args, admission);
+      if (asked !== null) await recheck(asked.captured);
+      const outcome = readAnswer(
+        runOutcomeSchema,
+        await admitted.provider.run(
+          providerRequest(
+            args,
+            admitted,
+            { asked, reader: runReader, recheck, lease, checked: new Map() },
+            "probe"
+          )
+        )
+      );
+      const { cached } = readAnswer(probeAnswerSchema, outcome.output);
+      return { output: { cached }, usage: NO_USAGE };
+    } finally {
+      closeLease(lease);
+    }
+  }
+
   return {
     async status(caller, options = {}) {
       const reason = notConfigured();
@@ -1330,7 +1377,13 @@ export function createAIService(deps: AIServiceDeps): AIService {
                 : true,
             };
       const tasks = deps.tasks().map((task): AITaskStatus => {
-        const base = { owner: task.owner, name: task.name, role: task.role };
+        const base = {
+          owner: task.owner,
+          name: task.name,
+          role: task.role,
+          // As the task declares it, read from what its provider is told.
+          bulk: deps.declaration?.(task)?.providerDeclaration.bulk === true,
+        };
         if (reason !== undefined) {
           return { ...base, available: false, reason: "not-configured" };
         }
@@ -1377,6 +1430,7 @@ export function createAIService(deps: AIServiceDeps): AIService {
 
     run(caller, given) {
       const args = fixedArgs(given);
+      if (args.probe === true) return probe(caller, args);
       const lease = openLease();
       const checked: CheckedAnswers = new Map();
       let asked: AskedCaller | null = null;
@@ -1432,6 +1486,13 @@ export function createAIService(deps: AIServiceDeps): AIService {
 
     async stream(caller, given) {
       const args = fixedArgs(given);
+      if (given.probe !== undefined) {
+        // A probe asks whether a saved answer exists; a stream has none.
+        throw NextlyError.invalidInput({
+          message:
+            "An AI stream can't be a probe. Run the task as a probe instead.",
+        });
+      }
       // A stream nobody reads to its end or stops never ends, so its reader
       // is closed after its longest life whatever happens to the stream.
       const lease = openLease();
