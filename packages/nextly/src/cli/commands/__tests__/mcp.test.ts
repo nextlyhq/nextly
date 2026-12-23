@@ -136,6 +136,29 @@ describe("`nextly mcp` started in a folder inside the project", () => {
     },
     NEXTLY_RUN_TIMEOUT * 2
   );
+
+  it(
+    "reads the environment files of that root, before anything is loaded",
+    async () => {
+      // AI turned off in the root's `.env` alone: a refusal naming it shows that file was read.
+      const p = project("{}", CORE_VERSION);
+      const deep = join(p.cwd, "src", "deep");
+      mkdirSync(deep, { recursive: true });
+      writeFileSync(join(p.cwd, ".env"), "NEXTLY_AI=off\n");
+      writeFileSync(
+        join(p.cwd, ".nextly-agents.json"),
+        JSON.stringify({ version: 1, files: {} })
+      );
+      const ran = await mcp(deep, { ...p.env, NEXTLY_AI: undefined });
+      expect(ran.stdout).toBe("");
+      expect(refusals(ran.stderr)).toEqual([
+        expect.stringMatching(
+          /AI is turned off by `NEXTLY_AI=off`.*\(MCP_AI_TURNED_OFF\)$/
+        ),
+      ]);
+    },
+    NEXTLY_RUN_TIMEOUT
+  );
 });
 
 describe("`nextly mcp` with nobody to ask", () => {

@@ -8,6 +8,7 @@ import type { Command } from "commander";
 
 import { declareFirstLine, startLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
+import { entersSetUpProject } from "../project-entry";
 import { SITE_HELP } from "../render/site-flag";
 import { declareRunsUntilStopped } from "../usage-data/runs-until-stopped";
 
@@ -22,8 +23,8 @@ import { declareRunsUntilStopped } from "../usage-data/runs-until-stopped";
 export function registerMcpCommand(program: Command): void {
   declareRunsUntilStopped(
     declareFirstLine(
-      program
-        .command("mcp")
+      // Started in a folder inside a project Nextly set up, it works from the project's root.
+      entersSetUpProject(program.command("mcp"))
         .description(
           "Serve Nextly's agent tools to a coding tool over standard input and output, as this project's local owner (experimental)"
         )

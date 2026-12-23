@@ -70,6 +70,7 @@ import { addExitCodesHelp } from "./exit-codes";
 import { declareFirstLine, ownLine } from "./first-line";
 import { printFirstLine } from "./first-line-print";
 import { beginLocalOwnerRun } from "./local-owner/setup-only";
+import { enterSetUpProject } from "./project-entry";
 import { addOperationCommands } from "./render/build";
 import { outputModeOf } from "./render/output-mode";
 import { agentDetectedIn, jsonHintFor, promptsOff } from "./render/terminal";
@@ -206,6 +207,9 @@ ${pc.bold("Documentation:")}
   refuseHelpForUnknownCommands(program);
 
   program.hook("preAction", async (thisCommand, actionCommand) => {
+    // A command that works from the root of a set-up project enters it first, so the environment
+    // files read next are the project's (`project-entry.ts`).
+    await enterSetUpProject(thisCommand, actionCommand);
     // First, before anything a command loads: only an action reaches this
     // hook, so `--help`, `--version` and an unknown command never run it.
     await options.beforeAction?.(thisCommand);

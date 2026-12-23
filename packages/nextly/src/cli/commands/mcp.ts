@@ -22,7 +22,6 @@
  * @module cli/commands/mcp
  * @experimental
  */
-import { resolve } from "node:path";
 import { Writable, type Readable } from "node:stream";
 
 import type { Command } from "commander";
@@ -33,7 +32,6 @@ import {
   type AILockSources,
 } from "../../domains/ai/ai-switch";
 import { getCoreVersion } from "../../plugins/core-version";
-import { folderWithRecord } from "../agents-setup/drift";
 import type { GlobalOptions } from "../context";
 import { databaseText } from "../database-target";
 import { runTargetOf, type RunTarget } from "../door-client/target";
@@ -240,30 +238,6 @@ function reportRefusal(error: unknown, command: Command, deps: McpDeps): 1 | 2 {
   return refusalExitCode(error);
 }
 
-/** The program `command` belongs to, which holds the global options. */
-function programOf(command: Command): Command {
-  let at = command;
-  while (at.parent !== null) at = at.parent;
-  return at;
-}
-
-/**
- * Enters the project a coding tool's entry belongs to, where `--cwd` names none: started in a
- * folder inside a project `nextly agents setup` set up (a coding tool may start its servers from
- * whichever folder it was opened in), the run works from the project's root, the folder holding
- * Nextly's record. The configuration, the environment, a relative database path and the entry's
- * `--config`, which names the file from that root, are then read as from the root.
- */
-function enterSetUpProject(command: Command): void {
-  const program = programOf(command);
-  if (program.getOptionValueSource("cwd") === "cli") return;
-  const here = process.cwd();
-  const root = folderWithRecord(here);
-  if (root === undefined || root === resolve(here)) return;
-  process.chdir(root);
-  program.setOptionValueWithSource("cwd", root, "implied");
-}
-
 /**
  * Runs `nextly mcp` for the parsed `command`, and answers the exit code: 0 once the coding tool
  * closed its end (or after an install a person asked for), else the refusal's.
@@ -271,7 +245,6 @@ function enterSetUpProject(command: Command): void {
 export async function runMcp(command: Command, deps: McpDeps): Promise<number> {
   const out = claimStandardOutput();
   try {
-    enterSetUpProject(command);
     const globals = command.optsWithGlobals<
       GlobalOptions & { site?: string }
     >();
