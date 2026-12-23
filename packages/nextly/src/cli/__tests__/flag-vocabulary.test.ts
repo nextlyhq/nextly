@@ -399,13 +399,23 @@ describe("--dry-run and --apply by what a command does", () => {
 
 describe("every global option reaches every command", () => {
   /**
-   * The commands that run an action: a command with subcommands only
-   * dispatches, and `version`, which has no action, answers as `--version`
-   * does, before any option could matter.
+   * The commands that run: a command with subcommands only dispatches, and
+   * `version`, which has no action, answers as `--version` does, before any
+   * option could matter. Left out by name, so a leaf that lost its action by
+   * mistake fails the check below rather than dropping out of this walk.
    */
-  const runnable = commandPaths(program).filter(path => {
-    const command = commandAt(program, path);
-    return command.commands.length === 0 && hasAction(command);
+  const runnable = commandPaths(program).filter(
+    path =>
+      commandAt(program, path).commands.length === 0 &&
+      path.join(" ") !== "version"
+  );
+
+  it("finds an action on every command it walks", () => {
+    expect(
+      runnable
+        .filter(path => !hasAction(commandAt(program, path)))
+        .map(path => path.join(" "))
+    ).toEqual([]);
   });
 
   it.each(runnable.map(path => [path.join(" "), path] as const))(

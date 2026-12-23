@@ -228,7 +228,7 @@ export function commandPathOf(
  * start line, or, for a command that prints its own at once, any line but
  * Commander's refusal (the arguments never reached it). A parent that only
  * holds subcommands (`hasAction`) answers with its help, and `version`, which
- * has neither an action nor subcommands, with the version.
+ * has no action, with the version.
  */
 export function wrongFirstLine(
   program: Command,
@@ -238,14 +238,13 @@ export function wrongFirstLine(
   if (line === undefined) return "printed nothing";
   if (line.startsWith("error:")) return `refused before it ran: ${line}`;
   const command = commandAt(program, path);
+  // `version` has no action: the program answers it as it answers `--version`.
+  if (path.join(" ") === "version") {
+    return line === program.version()
+      ? undefined
+      : `expected the version ${String(program.version())}, got: ${line}`;
+  }
   if (!hasAction(command)) {
-    // A command with neither an action nor subcommands is `version`, which the
-    // program answers as it answers `--version`.
-    if (command.commands.length === 0) {
-      return line === program.version()
-        ? undefined
-        : `expected the version ${String(program.version())}, got: ${line}`;
-    }
     return line.startsWith("Usage:")
       ? undefined
       : `expected its help, got: ${line}`;

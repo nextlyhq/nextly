@@ -9,6 +9,8 @@
  * @since 1.0.0
  */
 
+import { EventEmitter } from "node:events";
+
 import { Command, Option } from "commander";
 import pc from "picocolors";
 
@@ -381,7 +383,8 @@ function registerCommands(program: Command): void {
 function registerVersionCommand(program: Command): void {
   program.command("version").description("Show version number");
   program.on("command:version", () => {
-    program.emit("option:version");
+    // A Command is an EventEmitter, whose `emit` Commander's typings leave out.
+    EventEmitter.prototype.emit.call(program, "option:version");
   });
 }
 

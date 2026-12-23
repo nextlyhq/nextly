@@ -152,6 +152,10 @@ describe("the list refuses to start, naming the plugin", () => {
     ],
     ["a command core registers by hand", ["codemods", "audit"]],
     ["a lasting form of a core command", ["types", "audit"]],
+    // `version` prints the CLI's version, and `versions` is a core group with
+    // no singular: neither may lead a plugin's command.
+    ["the version command", ["version", "audit"]],
+    ["a core group with no singular", ["versions", "audit"]],
   ])("on a core noun: %s", async (_case, command) => {
     const problems = await refusal([
       pagesPlugin([exportWith({ id: "pages.leak", command })]),
