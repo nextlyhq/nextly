@@ -9,6 +9,7 @@
     "security-helpers",
     "lifecycle",
     "services",
+    "run-kinds",
     "ai-tasks",
     "caching",
     "permissions",
