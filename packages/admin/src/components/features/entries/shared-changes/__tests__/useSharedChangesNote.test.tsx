@@ -148,3 +148,45 @@ describe("the confirmation the form mounts", () => {
     );
   });
 });
+
+describe("what the note and its confirmation show", () => {
+  it.each([
+    [
+      "by part",
+      {},
+      "Discards the shared changes you can edit, including ones saved from other languages. Each language's own changes stay.",
+    ],
+    [
+      "whole",
+      { _sharedChangesKeptWhole: true },
+      "Resets the shared fields you can edit in French's pending change back to their live values. Its other changes stay.",
+    ],
+  ] as const)(
+    "say their own words only, kept %s: no value of any language, and no editor or time, whatever the read carries",
+    async (_kept, layout, promise) => {
+      const user = userEvent.setup();
+      // A read holding what a reader of one language may not see: another
+      // language's values, who changed the document and when.
+      const read = {
+        id: "1",
+        _sharedChangesPending: true,
+        ...layout,
+        title: "Bonjour le monde",
+        price: 42,
+        _translations: { es: { title: "Hola", status: "draft" } },
+        updatedBy: { name: "Zoe Martin", email: "zoe@example.com" },
+        updatedAt: "2026-12-20T10:00:00.000Z",
+      };
+      render(<Editor document={read} mayDiscard unsaved={false} />);
+      expect(screen.getByRole("note").textContent).toBe(
+        "Shared changes wait for a publish that includes Shared.Discard shared changes"
+      );
+      await user.click(
+        screen.getByRole("button", { name: "Discard shared changes" })
+      );
+      expect(screen.getByRole("alertdialog").textContent).toBe(
+        `Discard shared changes in French?${promise}CancelDiscard shared changes`
+      );
+    }
+  );
+});

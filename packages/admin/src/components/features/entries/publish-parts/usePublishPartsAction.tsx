@@ -72,6 +72,8 @@ export interface PublishPartsActionProps {
   onDiscardSharedChanges?: () => void;
   /** See `PublishPartsDialogProps.sharedDiscardOffer`. */
   sharedDiscardOffer?: SharedDiscardOffer;
+  /** See `PublishPartsDialogProps.fieldLabelOf`. */
+  fieldLabelOf?: (name: string) => string;
 }
 
 export interface PublishPartsAction {
@@ -162,6 +164,7 @@ export function usePublishPartsAction({
   onPublished,
   onDiscardSharedChanges,
   sharedDiscardOffer,
+  fieldLabelOf,
 }: PublishPartsActionProps): PublishPartsAction {
   const canPublish = useCan(`publish-${target?.slug ?? ""}`);
   // The workflow's say, read from the same review state the header reads: what holds each part,
@@ -248,6 +251,7 @@ export function usePublishPartsAction({
         asksReason={opening.asksReason}
         onDiscardSharedChanges={onDiscardSharedChanges}
         sharedDiscardOffer={sharedDiscardOffer}
+        fieldLabelOf={fieldLabelOf}
       />
     );
 

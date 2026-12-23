@@ -37,6 +37,7 @@ import {
   removedEntityHasNoTable,
 } from "@admin/components/features/entries/removed-from-code-notice";
 import { RemovedFromCodeNotice } from "@admin/components/features/entries/RemovedFromCodeNotice";
+import { fieldLabelIn } from "@admin/components/features/entries/shared-changes/shared-changes-copy";
 import { useScheduleDocumentAction } from "@admin/components/features/releases/ScheduleDocumentAction";
 import { ScheduledReleaseBanner } from "@admin/components/features/releases/ScheduledReleaseBanner";
 import {
@@ -279,6 +280,8 @@ export default function SingleEditPage({
     target: slug && document ? { kind: "single", slug } : undefined,
     document,
     shown: () => shownCopy.current?.(),
+    // Refusals that name fields say them by label, as the form does.
+    fieldLabelOf: fieldLabelIn(schema?.fields ?? []),
     lifecycleEnabled: schema?.status,
     translated: localizationEnabled && schema?.localized === true,
     locales,

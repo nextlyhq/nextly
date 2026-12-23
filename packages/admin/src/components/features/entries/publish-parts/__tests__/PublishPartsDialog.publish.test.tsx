@@ -363,6 +363,55 @@ describe("the parts listed", () => {
     ).toBeNull();
   });
 
+  it("says a refusal over shared changes in the admin's words, naming the language and the fields by label, never the server's sentence", async () => {
+    // As the server sends it: one issue per language, its fields by name in
+    // the path, and a sentence written for the API.
+    api.publishParts.mockRejectedValue(
+      parseApiError(
+        {
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Validation failed.",
+            requestId: "r1",
+            data: {
+              errors: [
+                {
+                  path: "tagline, heroImage",
+                  code: "SHARED_EDITS_PENDING",
+                  locale: "en",
+                  message:
+                    "English (en)'s pending change also edits tagline, heroImage, which every language shares: publish the shared part with it (`shared: true`).",
+                },
+              ],
+            },
+          },
+        },
+        400
+      )
+    );
+    const fieldLabelOf = (name: string) =>
+      ({ tagline: "Tagline", heroImage: "Hero image" })[name] ?? name;
+    open({ fieldLabelOf });
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Shared changes from English are waiting to be published: Tagline and Hero image. Publish English with Shared fields, or discard the shared changes."
+    );
+    expect(alert).not.toHaveTextContent("shared: true");
+    expect(alert).not.toHaveTextContent("tagline,");
+  });
+
+  it("names no field in that refusal where the page gives no labels", async () => {
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.")
+    );
+    open();
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Shared changes are waiting to be published. Publish with Shared fields, or discard the shared changes."
+    );
+    expect(alert).not.toHaveTextContent("tagline");
+  });
+
   it("marks the language on screen, and no other part", async () => {
     serve(ENGLISH_ALONE);
     open();

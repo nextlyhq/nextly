@@ -6,7 +6,7 @@
  * @module components/features/entries/shared-changes/useSharedChangesNote
  */
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { toast } from "@admin/components/ui";
 import { reloadDocument } from "@admin/hooks/useSharedFieldsRecovery";
@@ -18,6 +18,7 @@ import {
 import { versionApi, type VersionScope } from "@admin/services/versionApi";
 
 import {
+  fieldLabelIn,
   sharedChangesDiscardedMessage,
   sharedChangesKeptOf,
   sharedDiscardOfferOf,
@@ -43,13 +44,7 @@ function useDiscardSharedChanges(args: {
   const { scope, locale, queryKey, version, fields } = args;
   const queryClient = useQueryClient();
   // A field by its label where it has one, else by its name.
-  const labelOf = useCallback(
-    (name: string): string => {
-      const label = fields.find(field => field.name === name)?.label;
-      return typeof label === "string" && label !== "" ? label : name;
-    },
-    [fields]
-  );
+  const labelOf = useMemo(() => fieldLabelIn(fields), [fields]);
 
   return useCallback(async () => {
     if (scope === null) return;

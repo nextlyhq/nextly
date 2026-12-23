@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   SAVE_FIRST,
   discardSharedChangesDescription,
+  fieldLabelIn,
+  sharedEditsPendingMessage,
   sharedChangesDiscardedMessage,
   sharedChangesKeptOf,
   sharedDiscardOfferOf,
@@ -110,5 +112,37 @@ describe("what the editor offers the publish dialog", () => {
     expect(
       sharedDiscardOfferOf({ pending: false, mayDiscard: true, unsaved: false })
     ).toBeUndefined();
+  });
+});
+
+describe("what the publish dialog says of a refusal over shared changes", () => {
+  it("names the language and the fields, by label", () => {
+    expect(
+      sharedEditsPendingMessage({ language: "French", fields: ["Price"] })
+    ).toBe(
+      "Shared changes from French are waiting to be published: Price. Publish French with Shared fields, or discard the shared changes."
+    );
+    expect(
+      sharedEditsPendingMessage({
+        language: "French",
+        fields: ["Price", "Slug", "Gallery"],
+      })
+    ).toContain(": Price, Slug and Gallery.");
+  });
+
+  it("says it without the fields or the language where none are known", () => {
+    expect(sharedEditsPendingMessage({ fields: [] })).toBe(
+      "Shared changes are waiting to be published. Publish with Shared fields, or discard the shared changes."
+    );
+  });
+
+  it("names a field by its label, and by its name where it has none", () => {
+    const labelOf = fieldLabelIn([
+      { name: "price", label: "Price" },
+      { name: "slug", label: "" },
+    ]);
+    expect(labelOf("price")).toBe("Price");
+    expect(labelOf("slug")).toBe("slug");
+    expect(labelOf("gallery")).toBe("gallery");
   });
 });

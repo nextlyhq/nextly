@@ -90,6 +90,8 @@ export interface UseDocumentPublishingOptions {
   editorPath: string;
   /** The editor's copy, so a part changed since it was read is refused. */
   shown: () => ShownCopy | undefined;
+  /** A field of the document by its label, for refusals that name fields. */
+  fieldLabelOf?: (name: string) => string;
 }
 
 export interface DocumentPublishing
@@ -158,17 +160,11 @@ function useSharedDiscardBridge() {
   return { asked, request, offer, setOffer };
 }
 
-export function useDocumentPublishing({
-  target,
-  document,
-  lifecycleEnabled,
-  translated,
-  locales,
-  currentLocale,
-  defaultLocale,
-  editorPath,
-  shown,
-}: UseDocumentPublishingOptions): DocumentPublishing {
+export function useDocumentPublishing(
+  options: UseDocumentPublishingOptions
+): DocumentPublishing {
+  const { target, document, lifecycleEnabled, translated, locales } = options;
+  const { currentLocale, defaultLocale, editorPath, shown } = options;
   // A publish refused over the language's shared changes asks the editor to
   // discard them, where the editor offers that.
   const sharedDiscard = useSharedDiscardBridge();
@@ -215,6 +211,7 @@ export function useDocumentPublishing({
     onPublished,
     onDiscardSharedChanges: sharedDiscard.request,
     sharedDiscardOffer: sharedDiscard.offer,
+    fieldLabelOf: options.fieldLabelOf,
   });
   const smartPublish = useSmartPublish({
     target: lifecycleEnabled === true ? target : undefined,

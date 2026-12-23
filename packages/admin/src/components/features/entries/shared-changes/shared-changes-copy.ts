@@ -62,6 +62,39 @@ export function discardSharedChangesDescription(
     : "Discards the shared changes you can edit, including ones saved from other languages. Each language's own changes stay.";
 }
 
+/**
+ * A top-level field by its label where it has one, else by its name: how the
+ * editor's words name the fields a shared change touches. One reading for the
+ * discard's outcome and the publish dialog's refusal.
+ */
+export function fieldLabelIn(
+  fields: readonly { name?: unknown; label?: unknown }[]
+): (name: string) => string {
+  return name => {
+    const label = fields.find(field => field.name === name)?.label;
+    return typeof label === "string" && label !== "" ? label : name;
+  };
+}
+
+/**
+ * What the publish dialog says when a language is refused over its shared
+ * changes (`SHARED_EDITS_PENDING`), in the admin's own words: the language by
+ * name and the fields by label, where each is known, and never the server's
+ * sentence, which names fields and flags as the API spells them.
+ */
+export function sharedEditsPendingMessage(args: {
+  /** The language refused, by name; absent where the refusal names none. */
+  language?: string;
+  /** The shared fields its change edits, by label; empty where none are known. */
+  fields: readonly string[];
+}): string {
+  const from = args.language === undefined ? "" : ` from ${args.language}`;
+  const named = args.fields.length > 0 ? `: ${fieldList(args.fields)}` : "";
+  const publish =
+    args.language === undefined ? "Publish" : `Publish ${args.language}`;
+  return `Shared changes${from} are waiting to be published${named}. ${publish} with Shared fields, or discard the shared changes.`;
+}
+
 /** Why a shared field's change stays, in plain words. */
 const KEPT_BECAUSE: Readonly<Record<KeptSharedChangeReason, string>> = {
   "may-not-write": "you can't edit this field",

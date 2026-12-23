@@ -51,6 +51,7 @@ import {
 import {
   apiErrorMessage,
   validationIssues,
+  type ValidationIssue,
 } from "@admin/lib/api/parseApiError";
 import {
   refusedAsChangedSince,
@@ -70,6 +71,7 @@ import { useReturnFocusOnClose } from "../../releases/dialog-opener";
 import type { LanguageLabel } from "../publishAllOutcomes";
 import {
   DISCARD_SHARED_CHANGES,
+  sharedEditsPendingMessage,
   type SharedDiscardOffer,
 } from "../shared-changes/shared-changes-copy";
 
@@ -162,6 +164,11 @@ export interface PublishPartsDialogProps {
    * so the dialog offers none either rather than a button that only closes.
    */
   sharedDiscardOffer?: SharedDiscardOffer;
+  /**
+   * A field of the document by its label, for refusals that name fields.
+   * Absent, a refusal over shared changes names no field.
+   */
+  fieldLabelOf?: (name: string) => string;
 }
 
 /** The request that asks what publishing every language would do. */
@@ -240,6 +247,28 @@ function isAbort(error: unknown): boolean {
 }
 
 /** Whether the server refuses to publish a chosen language without the shared fields. */
+/**
+ * The admin's own sentence for a language refused over its shared changes,
+ * from what the refusal names (its language and the fields, by name), never
+ * the server's: that one spells fields and flags as the API does.
+ */
+function sharedEditsSaid(
+  labelOf: LanguageLabel,
+  fieldLabelOf: ((name: string) => string) | undefined
+): (issue: ValidationIssue) => string | undefined {
+  return issue => {
+    if (issue.code !== SHARED_EDITS_PENDING) return undefined;
+    const names = (issue.path ?? "")
+      .split(",")
+      .map(name => name.trim())
+      .filter(name => name !== "");
+    return sharedEditsPendingMessage({
+      language: issue.locale === undefined ? undefined : labelOf(issue.locale),
+      fields: fieldLabelOf === undefined ? [] : names.map(fieldLabelOf),
+    });
+  };
+}
+
 function needsShared(refusal: unknown): boolean {
   return validationIssues(refusal).some(
     issue => issue.code === SHARED_EDITS_PENDING
@@ -754,7 +783,11 @@ export function PublishPartsDialog(
   // What the server refuses, by part: from the move when it was refused, else from the
   // description, which is refused for the same reasons the move would be.
   const refusal = move.error ?? parts.error;
-  const refused = refusalsByPart(refusal, [...languages, SHARED_PATH]);
+  const refused = refusalsByPart(
+    refusal,
+    [...languages, SHARED_PATH],
+    sharedEditsSaid(labelOf, props.fieldLabelOf)
+  );
   // What holds Publish where a workflow governs the document, each with its fix. A field it
   // lists is said there, and not again among the general refusals.
   const problems = problemsOf(review, direction, {
