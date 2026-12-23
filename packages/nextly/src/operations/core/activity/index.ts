@@ -9,9 +9,10 @@
  * `agents`, `for` and `door`, a list written with commas.
  *
  * `export` is always `critical`: every row names a person, so the file is
- * personal data leaving the site, and an agent asking for one waits for a
- * person's approval on the approval page. Each export is recorded in the log
- * before the file is made.
+ * personal data leaving the site. It is kept for a person, as the Activity
+ * log screen's own export is: an agent pass and an API key are refused it,
+ * never held for the approval page, whose request would keep a copy of the
+ * file. Each export is recorded in the log before the file is made.
  *
  * @module operations/core/activity
  * @experimental
@@ -162,7 +163,7 @@ const activityExportOperation = defineOperation({
   aliases: [],
   summary: "Export the activity log as CSV or JSON",
   description:
-    "Exports the activity log's rows you may see, with the Activity log screen's filters, as one CSV or JSON file, written to standard output. Every row names a person, so an export is personal data leaving the site: it is critical, and an agent's export waits for a person's approval on the approval page. Each export is recorded in the log. IP addresses and browsers only for an owner. Needs read-activity-log.",
+    "Exports the activity log's rows you may see, with the Activity log screen's filters, as one CSV or JSON file, written to standard output. Every row names a person, so an export is personal data leaving the site: it is critical, and kept for a person's own sign-in, as the Activity log screen's export is; an agent pass and an API key are refused. Each export is recorded in the log. IP addresses and browsers only for an owner. Needs read-activity-log.",
   input: EXPORT_INPUT,
   output: EXPORT_OUTPUT,
   // Personal data leaves the site in every export, whatever its filters.
@@ -176,6 +177,9 @@ const activityExportOperation = defineOperation({
   },
   doors: ["local", "site"],
   permission: VIEW_ACTIVITY_LOG,
+  // A person's own act: an agent's export, held for the page and approved,
+  // would leave the whole file stored on the request.
+  personOnly: true,
   dryRun: true,
   long: false,
   examples: [

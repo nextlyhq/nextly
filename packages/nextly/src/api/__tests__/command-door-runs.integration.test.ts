@@ -540,19 +540,15 @@ for (const dialect of getConfiguredTestDialects()) {
       );
     });
 
-    it("holds an agent's export of the activity log for the page, as exporting personal data", async () => {
+    it("refuses an agent's export of the activity log, kept for a person, recording nothing", async () => {
       await storeLevel("full");
-      const held = await serve(
+      const refused = await serve(
         { operation: "activity.export", input: { format: "csv" } },
         tokens.pass
       );
-      expect(held.status).toBe(202);
-      expect(held.body).toMatchObject({
-        status: "held",
-        exitCode: 5,
-        approval: { state: "waiting", link: expect.any(String) as unknown },
-      });
-      // Held, not run: no export was recorded, and no file was made.
+      // Refused, never held: an approved request would keep the whole file.
+      expect(refused.status).not.toBe(202);
+      expect(codeOf(refused)).toBe("OPERATION_KEPT_FOR_PERSON");
       const exported = await t.adapter.select<{ id: string }>("audit_log", {
         columns: ["id"],
         where: {
