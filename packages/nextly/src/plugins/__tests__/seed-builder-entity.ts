@@ -52,9 +52,12 @@ const RESERVED_COLLECTION = new Set([...RESERVED, "created_by"]);
 
 export interface SeedBuilderCollectionOptions {
   slug: string;
-  /** User-defined fields (reserved names are dropped, as the real create flow does). */
+  /**
+   * User-defined fields (reserved names are dropped, as the real create flow does). A group with
+   * no name only lays its fields out, as the Builder makes one.
+   */
   fields: Array<
-    { name: string; type: string; source?: string } & Record<string, unknown>
+    { name?: string; type: string; source?: string } & Record<string, unknown>
   >;
   /** Draft/Published flag — adds a `status` system column when true. */
   status?: boolean;
@@ -117,8 +120,10 @@ export async function seedBuilderCollection(
   // Only non-reserved fields are user-defined; the schema service auto-adds
   // id/title/slug/timestamps/created_by (and status when hasStatus).
   const userFields = opts.fields
-    .map(f => ({ ...f, name: f.name.toLowerCase() }))
-    .filter(f => !RESERVED_COLLECTION.has(f.name))
+    .map(f =>
+      typeof f.name === "string" ? { ...f, name: f.name.toLowerCase() } : f
+    )
+    .filter(f => typeof f.name !== "string" || !RESERVED_COLLECTION.has(f.name))
     // Tag as a user field so the reconciler can tell user vs plugin provenance.
     .map(f => ({ source: "ui", ...f })) as unknown as FieldDefinition[];
 
@@ -218,8 +223,10 @@ export async function seedBuilderSingle(
   const tableName = `single_${slug}`;
 
   const userFields = opts.fields
-    .map(f => ({ ...f, name: f.name.toLowerCase() }))
-    .filter(f => !RESERVED.has(f.name))
+    .map(f =>
+      typeof f.name === "string" ? { ...f, name: f.name.toLowerCase() } : f
+    )
+    .filter(f => typeof f.name !== "string" || !RESERVED.has(f.name))
     .map(f => ({ source: "ui", ...f })) as unknown as FieldDefinition[];
 
   const schemaService = new DynamicCollectionSchemaService(
@@ -274,8 +281,10 @@ export async function seedBuilderComponent(
   const dialect = adapter.getCapabilities().dialect;
 
   const userFields = opts.fields
-    .map(f => ({ ...f, name: f.name.toLowerCase() }))
-    .filter(f => !RESERVED.has(f.name))
+    .map(f =>
+      typeof f.name === "string" ? { ...f, name: f.name.toLowerCase() } : f
+    )
+    .filter(f => typeof f.name !== "string" || !RESERVED.has(f.name))
     .map(f => ({ source: "ui", ...f })) as unknown as FieldConfig[];
 
   const schemaService = new FieldGroupSchemaService(dialect);

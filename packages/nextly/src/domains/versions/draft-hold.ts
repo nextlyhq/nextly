@@ -16,6 +16,7 @@
 import { isFieldGroupField } from "../../collections/fields/guards";
 import type { FieldConfig } from "../../collections/fields/types";
 import { NextlyError } from "../../errors/nextly-error";
+import { addressableFields } from "../../shared/addressable-fields";
 import { isJsonFieldType } from "../collections/services/collection-utils";
 import { isFieldLocalized } from "../i18n/classify-fields";
 
@@ -123,7 +124,8 @@ export function inFieldShape(
 export function namedFieldShapes(
   fields: readonly unknown[]
 ): { name: string; json: boolean }[] {
-  return fields.flatMap(field => {
+  // A group with no name stores its fields at this level: each is named here.
+  return addressableFields(fields).flatMap(field => {
     const { name, type } = field as { name?: unknown; type?: unknown };
     return typeof name === "string" && typeof type === "string"
       ? [
@@ -149,7 +151,7 @@ export function comparedSharedFields(
   fields: readonly unknown[]
 ): string[] {
   const passwords = new Set(
-    fields.flatMap(field => {
+    addressableFields(fields).flatMap(field => {
       const { name, type } = field as { name?: unknown; type?: unknown };
       return type === "password" && typeof name === "string" ? [name] : [];
     })
@@ -166,7 +168,7 @@ export function mayChangeShared(
   fields: readonly unknown[],
   touched: ReadonlySet<string>
 ): boolean {
-  return fields.some(field => {
+  return addressableFields(fields).some(field => {
     const { name, type } = field as { name?: unknown; type?: unknown };
     if (typeof name !== "string" || typeof type !== "string") return false;
     if (!touched.has(name) || name === "status" || type === "password") {

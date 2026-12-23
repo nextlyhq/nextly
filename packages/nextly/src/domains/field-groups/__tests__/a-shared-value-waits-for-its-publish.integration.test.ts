@@ -1082,5 +1082,84 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       );
       expect(await board()).toEqual({ label: "two", topics: [second] });
     });
+
+    // A shared value laid out in a group with no name is stored on the row as any shared value is,
+    // and waits as one does. Only the Schema Builder makes such a group, so a Builder entry shows
+    // it: one who may only save neither changes it live nor puts it live.
+    it("a French save never changes a builder entry's shared value laid out in a group with no name", async () => {
+      await seedBuilderCollection(t.adapter, {
+        slug: "wait_sections",
+        status: true,
+        localized: true,
+        versions: {
+          enabled: true,
+          drafts: {
+            enabled: true,
+            autosave: { enabled: false, intervalMs: 2000 },
+          },
+          maxPerDoc: false,
+        },
+        fields: [
+          { name: "headline", type: "text", localized: true },
+          {
+            type: "group",
+            label: "Display",
+            fields: [{ name: "showtitle", type: "checkbox", localized: false }],
+          },
+        ],
+      });
+      // One who may read and save the Builder collection, and not publish it.
+      const sectionsSaver = await documentRequests(
+        t,
+        await userWhoMay(t, `sections-${SAVER}`, "read", [
+          "wait_sections",
+        ]).then(async id => {
+          await grantTo(t, id, "update", ["wait_sections"]);
+          return id;
+        })
+      );
+      const created = await by.ok(
+        by.send(
+          "POST",
+          "collections/wait_sections/entries?locale=en&fallback-locale=none",
+          { headline: "one", showtitle: true, status: "published" }
+        )
+      );
+      const path = `collections/wait_sections/entries/${String(created.id)}`;
+      const shown = async () => (await by.read(path, "en")).showtitle;
+      expect(await shown()).toBe(true);
+      const saved = await sectionsSaver.save(path, "fr", {
+        headline: "un",
+        showtitle: false,
+        status: "draft",
+      });
+      expect(saved.status, JSON.stringify(saved.json)).toBeLessThan(300);
+      expect(await shown()).toBe(true);
+      const refused = await sectionsSaver.publish(path, {
+        locales: ["fr"],
+        shared: true,
+      });
+      expect(
+        refused.status,
+        JSON.stringify(refused.json)
+      ).toBeGreaterThanOrEqual(400);
+      expect(await shown()).toBe(true);
+      // A publish of French alone leaves it waiting: kept whole, French's change holds it, so that
+      // publish is refused until it includes the shared part.
+      const alone = await by.publish(path, { locales: ["fr"] });
+      if (!perLanguageStorage) {
+        expect(JSON.stringify(alone.json)).toContain("SHARED_EDITS_PENDING");
+      }
+      expect(await shown()).toBe(true);
+      // A publish with the shared part puts it live: it was held, not lost.
+      const published = await by.publish(path, {
+        locales: ["fr"],
+        shared: true,
+      });
+      expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+        300
+      );
+      expect(await shown()).toBe(false);
+    });
   });
 });
