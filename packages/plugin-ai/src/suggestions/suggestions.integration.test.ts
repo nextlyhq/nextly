@@ -2852,6 +2852,60 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "sends a suggestion's run the entry as its caller could edit it, the pending draft where one is held, and keeps it against that same read",
+        async () => {
+          // Published, with a pending edit held as its draft: the title the
+          // task reads, and the alt text it suggests a value for.
+          const id = await entry("articles", "live alt");
+          await site.t.nextly.update({
+            collection: "articles",
+            id,
+            overrideAccess: true,
+            data: {
+              title: "A drafted heron",
+              alt: "drafted alt",
+              _overwrite: true,
+            },
+          } as never);
+          const sent = site.models.requests.length;
+          expect(
+            await run("alt-suggestion", "articles", id, {
+              user: site.ids.editor ?? "",
+            })
+          ).toEqual({ code: null, status: null });
+          const asked = JSON.stringify(
+            site.models.requests[sent]?.body ?? null
+          );
+          expect(asked).toContain("A drafted heron");
+          expect(asked).not.toContain("A heron");
+          // Its baseline is that same read: current against the draft.
+          const suggestion = await openOne("articles", id);
+          const shown = await route(
+            "GET",
+            `suggestions/${String(suggestion["id"])}`,
+            { cookie: site.cookies.editor }
+          );
+          expect(shown.json).toMatchObject({
+            state: "waiting",
+            currentValue: "drafted alt",
+            currentHash: hashOf("drafted alt"),
+          });
+
+          // The control: with no pending draft, the live entry is what the
+          // run is sent.
+          const plain = await entry("articles", "plain alt");
+          const before = site.models.requests.length;
+          await run("alt-suggestion", "articles", plain, {
+            user: site.ids.editor ?? "",
+          });
+          expect(
+            JSON.stringify(site.models.requests[before]?.body ?? null)
+          ).toContain("A heron");
+        },
+        SLOW
+      );
+
+      it(
         "accepts from an editor whose view of the entry is its working draft, the editable view itself",
         async () => {
           const suggestions = await startedSuggestions();

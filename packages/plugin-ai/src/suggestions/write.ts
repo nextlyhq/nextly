@@ -16,14 +16,31 @@ import { keepSuggestion } from "./store";
 const AGENT_NAME_MAX = 191;
 
 /**
- * Each suggestion run's baseline: the content hash of its target field as
- * its caller could edit it when the run was admitted, before a model was
- * asked. A suggestion is kept against this, not against the field as it
- * stands once the answer arrives, so an edit made while the model answers is
- * newer than the suggestion: it is kept outdated, and accepting it asks for
- * the value the person was shown. Held per run, and gone with it.
+ * Each suggestion run's target as its caller could edit it when the run was
+ * admitted, before a model was asked (the working draft where one is held
+ * and they may edit it), and the content hash of its target field there:
+ * the snapshot the run's model is sent ({@link admittedEditorView}) and the
+ * baseline its suggestion is kept against. One read for both, so a
+ * suggestion is current only against the value its model read. An edit made
+ * while the model answers is newer than the suggestion: it is kept
+ * outdated, and accepting it asks for the value the person was shown. Held
+ * per run, and gone with it.
  */
-const baselines = new WeakMap<PipelineRun, string>();
+const snapshots = new WeakMap<
+  PipelineRun,
+  { readonly entry: Record<string, unknown>; readonly baseline: string }
+>();
+
+/**
+ * The target of a suggestion run as its caller could edit it when the run
+ * was admitted, as {@link checkResultPlace} read it, or undefined for any
+ * other run.
+ */
+export function admittedEditorView(
+  run: PipelineRun
+): Record<string, unknown> | undefined {
+  return snapshots.get(run)?.entry;
+}
 
 /** Field names no AI result is ever written to: the entry's own bookkeeping. */
 const SYSTEM_FIELDS: ReadonlySet<string> = new Set([
@@ -138,7 +155,10 @@ export async function checkResultPlace(
     // The baseline is taken here, before anything is sent or paid for, from
     // the same editor's view a review reads.
     const view = await editorViewOf(run, target, task);
-    baselines.set(run, contentHashOf(view[target.field]));
+    snapshots.set(run, {
+      entry: view,
+      baseline: contentHashOf(view[target.field]),
+    });
   }
   if (run.task.resultGoesTo === "draft") {
     const drafts = run.request.drafts;
@@ -227,7 +247,7 @@ function placeOf(
  * Keeps a run's checked answer as a suggestion beside its target's field:
  * the proposed value, the field's content hash as the run's caller could
  * edit it before the model was asked (in the run's language, its
- * {@link baselines} entry), the run, and what made it. The entry is read
+ * {@link snapshots} entry), the run, and what made it. The entry is read
  * again first, so a result for an entry that has gone is refused. A waiting
  * one for the same field and language is replaced, its run marked
  * discarded. Writes nothing to the entry. One activity row says a suggestion
@@ -241,7 +261,7 @@ export async function keepRunSuggestion(
 ): Promise<string> {
   const { site, task, target } = placeOf(run, deps);
   await editorViewOf(run, target, task);
-  const baseline = baselines.get(run);
+  const baseline = snapshots.get(run)?.baseline;
   if (baseline === undefined) {
     // Only a run whose result place was never checked has none. Kept against
     // the field as it stands now, it could pass for current over an edit it
