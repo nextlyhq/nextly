@@ -35,11 +35,15 @@ export const TOP_LEVEL_VERBS: readonly string[] = Object.freeze([
   "undo",
 ]);
 
-/** The commands that tell a person or an agent what the CLI can do. */
+/**
+ * The commands that tell a person or an agent what the CLI can do, and
+ * `version`, which prints the CLI's own version as `--version` does.
+ */
 export const DISCOVERY_COMMANDS: readonly string[] = Object.freeze([
   "commands",
   "info",
   "completion",
+  "version",
 ]);
 
 /** Group nouns that have no plural, so they take no singular alias either. */
@@ -76,13 +80,14 @@ const THING_GROUPS: ReadonlySet<string> = new Set(["repair", "setup"]);
 
 /**
  * Core's plural group nouns, each with the singular it also answers to
- * (`nextly agent list` runs `nextly agents list`). A core group not written
- * here is refused, so a new group cannot ship in the singular or without the
- * alias people will type.
+ * (`nextly agent list` runs `nextly agents list`), or `null` for the one group
+ * whose singular means something else. A core group not written here is
+ * refused, so a new group cannot ship in the singular, and leaving out its
+ * alias is a decision written here rather than an oversight.
  *
  * @internal
  */
-export const CORE_GROUP_SINGULARS: Readonly<Record<string, string>> =
+export const CORE_GROUP_SINGULARS: Readonly<Record<string, string | null>> =
   Object.freeze({
     agents: "agent",
     // An agent's own requests for keys a person makes on the approval page.
@@ -100,7 +105,9 @@ export const CORE_GROUP_SINGULARS: Readonly<Record<string, string>> =
     translations: "translation",
     types: "type",
     users: "user",
-    versions: "version",
+    // No singular: `nextly version` prints the CLI's version, as `<tool> version`
+    // does in every comparable CLI, rather than opening an entry's history.
+    versions: null,
     webhooks: "webhook",
     widgets: "widget",
     workflows: "workflow",
@@ -118,20 +125,24 @@ const UNPLURALED: ReadonlySet<string> = new Set([
 
 /** The plural each core singular belongs to, to name it in a refusal. */
 const PLURAL_OF: ReadonlyMap<string, string> = new Map(
-  Object.entries(CORE_GROUP_SINGULARS).map(([plural, singular]) => [
-    singular,
-    plural,
-  ])
+  Object.entries(CORE_GROUP_SINGULARS).flatMap(([plural, singular]) =>
+    singular === null ? [] : [[singular, plural] as const]
+  )
 );
+
+/** Whether `noun` is one of core's plural groups, whether or not it takes a singular. */
+function isCorePluralGroup(noun: string): boolean {
+  return Object.hasOwn(CORE_GROUP_SINGULARS, noun);
+}
 
 /**
  * The singular a group noun also answers to, or undefined for a group that
- * takes none: a mass noun, an exempt group, a plugin's own noun, or a word that
- * is not a core group.
+ * takes none: a mass noun, an exempt group, a plugin's own noun, `versions`,
+ * or a word that is not a core group.
  */
 export function singularAliasOf(noun: string): string | undefined {
-  return Object.hasOwn(CORE_GROUP_SINGULARS, noun)
-    ? CORE_GROUP_SINGULARS[noun]
+  return isCorePluralGroup(noun)
+    ? (CORE_GROUP_SINGULARS[noun] ?? undefined)
     : undefined;
 }
 
@@ -143,7 +154,7 @@ export function isCoreNoun(word: string): boolean {
   return (
     STANDALONE.has(word) ||
     UNPLURALED.has(word) ||
-    singularAliasOf(word) !== undefined ||
+    isCorePluralGroup(word) ||
     PLURAL_OF.has(word)
   );
 }
@@ -158,7 +169,7 @@ function groupNounProblem(
   }
   // A plugin names its own group (CO-23's `seo`) or shares the noun of a
   // collection it defines, neither of which core's table can know.
-  if (fromPlugin || UNPLURALED.has(noun) || singularAliasOf(noun)) {
+  if (fromPlugin || UNPLURALED.has(noun) || isCorePluralGroup(noun)) {
     return undefined;
   }
   const plural = PLURAL_OF.get(noun);

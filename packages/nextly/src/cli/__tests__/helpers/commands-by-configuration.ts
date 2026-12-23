@@ -112,6 +112,10 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ],
   ["generate:widget", "writes a widget's files, reading no configuration"],
   ["generate:schema", "a placeholder that does nothing"],
+  [
+    "version",
+    "prints the CLI's version, as --version does, reading no configuration",
+  ],
   ["events report", "reads the event tables alone"],
   ["events abandon", "writes the event tables alone"],
   ["i18n:convert-zoned-dates", "reads what the database records alone"],

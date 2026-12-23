@@ -137,6 +137,8 @@ export const COMMAND_KINDS: Readonly<Record<string, CommandKind>> = {
   "users create-admin": "setup",
   "users:clear-plaintext-passwords": "super-admin",
   "users:create-admin": "setup",
+  // Prints the CLI's version, as `--version` does; it runs no action, so the rule never reaches it.
+  version: "setup",
   "webhooks:prune": "person",
   // Says who the command line acts as, or why no one, and chooses: it must answer, and replace a
   // choice that can no longer act, so it resolves the person itself.

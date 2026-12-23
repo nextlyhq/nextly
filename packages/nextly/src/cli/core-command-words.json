@@ -54,6 +54,7 @@
   "users",
   "users:clear-plaintext-passwords",
   "users:create-admin",
+  "version",
   "webhooks:prune",
   "whoami",
   "workflow",

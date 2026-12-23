@@ -62,13 +62,14 @@ const COMPLETION_REQUESTS: readonly (readonly string[])[] = [
 ];
 
 /**
- * `--version`, `--help`, an unknown command (alone and asked for its help),
- * every command's `--help`, and the completion requests, each as the
- * arguments after `nextly`.
+ * `--version` and `version`, `--help`, an unknown command (alone and asked for
+ * its help), every command's `--help`, and the completion requests, each as
+ * the arguments after `nextly`.
  */
 export function answerOnlyInvocations(program: Command): string[][] {
   return [
     ["--version"],
+    ["version"],
     ["--help"],
     [UNKNOWN_COMMAND],
     [UNKNOWN_COMMAND, "--help"],

@@ -22,6 +22,7 @@ import { DRY_RUN_HELP } from "../dry-run";
 import { createProgram } from "../program";
 
 import { commandAt, commandPaths } from "./helpers/answer-only-invocations";
+import { hasAction } from "./helpers/first-line-invocations";
 
 // A run reaches the program's telemetry hook; nothing here is reported. The run's defaults read
 // agent detection from the same module; every run here is a person's.
@@ -255,6 +256,8 @@ const READS = [
   "trash",
   "trash list",
   "users",
+  // Prints the CLI's version, as `--version` does.
+  "version",
   "whoami",
   "workflow:stranded",
   "workflows",
@@ -395,10 +398,15 @@ describe("--dry-run and --apply by what a command does", () => {
 });
 
 describe("every global option reaches every command", () => {
-  /** The commands that run: a command with subcommands only dispatches. */
-  const runnable = commandPaths(program).filter(
-    path => commandAt(program, path).commands.length === 0
-  );
+  /**
+   * The commands that run an action: a command with subcommands only
+   * dispatches, and `version`, which has no action, answers as `--version`
+   * does, before any option could matter.
+   */
+  const runnable = commandPaths(program).filter(path => {
+    const command = commandAt(program, path);
+    return command.commands.length === 0 && hasAction(command);
+  });
 
   it.each(runnable.map(path => [path.join(" "), path] as const))(
     "nextly %s",

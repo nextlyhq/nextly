@@ -350,8 +350,14 @@ describe("a collection's own command", () => {
     });
   });
 
-  // From the table itself, so a pair core adds is held too.
-  it.each(Object.entries(CORE_GROUP_SINGULARS))(
+  // From the table itself, so a pair core adds is held too. A group with no
+  // singular (`versions`, since `nextly version` is the CLI's version) has no
+  // pair to hold.
+  it.each(
+    Object.entries(CORE_GROUP_SINGULARS).flatMap(([plural, singular]) =>
+      singular === null ? [] : [[plural, singular] as const]
+    )
+  )(
     "is under %s alone, never its singular %s, which another may be called",
     async (plural, singular) => {
       const alone = programOf([collection(plural)]);

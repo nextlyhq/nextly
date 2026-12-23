@@ -132,6 +132,8 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "telemetry status": [],
     upgrade: [],
     users: [],
+    // Answers with the version, as `--version` does: no action, so no first line of its own.
+    version: [],
     "users create": ["--role", "admin"],
     "users create-admin": [],
     "users:clear-plaintext-passwords": [],
@@ -225,7 +227,8 @@ export function commandPathOf(
  * `● LIVE database …` or `● no database …`), its
  * start line, or, for a command that prints its own at once, any line but
  * Commander's refusal (the arguments never reached it). A parent that only
- * holds subcommands (`hasAction`) answers with its help.
+ * holds subcommands (`hasAction`) answers with its help, and `version`, which
+ * has neither an action nor subcommands, with the version.
  */
 export function wrongFirstLine(
   program: Command,
@@ -236,6 +239,13 @@ export function wrongFirstLine(
   if (line.startsWith("error:")) return `refused before it ran: ${line}`;
   const command = commandAt(program, path);
   if (!hasAction(command)) {
+    // A command with neither an action nor subcommands is `version`, which the
+    // program answers as it answers `--version`.
+    if (command.commands.length === 0) {
+      return line === program.version()
+        ? undefined
+        : `expected the version ${String(program.version())}, got: ${line}`;
+    }
     return line.startsWith("Usage:")
       ? undefined
       : `expected its help, got: ${line}`;

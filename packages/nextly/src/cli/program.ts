@@ -198,6 +198,7 @@ ${pc.bold("Documentation:")}
     );
 
   // Register all commands
+  registerVersionCommand(program);
   registerCommands(program);
   // Then a command for each operation on the list, run through the one run path as the person
   // the command line acts as. The runner loads only when a built command runs.
@@ -365,6 +366,23 @@ function registerCommands(program: Command): void {
 
   // Sets up the coding tools in use: each one's MCP file and its permission rules (experimental).
   registerAgentsSetupCommand(program);
+}
+
+/**
+ * `nextly version`: prints exactly what `nextly --version` prints, and as fast.
+ *
+ * The command has no action of its own. Commander runs the program's hooks
+ * only for a command with an action, so this one runs none of them: not the
+ * environment step, the first line or the usage data, none of which
+ * `--version` runs either. Commander instead tells the program the command was
+ * given, and the program answers by firing its own `--version` handler, so the
+ * two cannot print different things.
+ */
+function registerVersionCommand(program: Command): void {
+  program.command("version").description("Show version number");
+  program.on("command:version", () => {
+    program.emit("option:version");
+  });
 }
 
 /**

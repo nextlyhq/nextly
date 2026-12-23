@@ -96,6 +96,9 @@ const REGISTERED_BY_HAND: readonly string[] = [
   "users create-admin",
   "users:clear-plaintext-passwords",
   "users:create-admin",
+  // Answers from the program alone, as `--version` does: through the run path it would read the
+  // environment files and load the runner first.
+  "version",
   "webhooks:prune",
   "whoami",
   "workflow:move-stranded",

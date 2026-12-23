@@ -26,6 +26,7 @@ import {
   MASS_NOUNS,
   TOP_LEVEL_VERBS,
   commandNameProblems,
+  isCoreNoun,
   singularAliasOf,
 } from "../names";
 
@@ -208,7 +209,6 @@ describe("the plural groups' singulars", () => {
       "translations",
       "types",
       "users",
-      "versions",
       "webhooks",
       "widgets",
       "workflows",
@@ -223,6 +223,25 @@ describe("the plural groups' singulars", () => {
           plurals.includes(singular)
       );
     expect(clashes).toEqual([]);
+  });
+});
+
+describe("the versions group and the version command", () => {
+  it("gives versions no singular, so no group answers to version", () => {
+    // `nextly version` prints the CLI's version, as in every comparable CLI,
+    // rather than opening entry history as the plural rule would make it.
+    expect(singularAliasOf("versions")).toBeUndefined();
+    expect(DISCOVERY_COMMANDS).toContain("version");
+  });
+
+  it("keeps versions a core plural group and version a word that stands alone", () => {
+    expect(problemsOf(["versions", "list"])).toEqual([]);
+    expect(problemsOf(["version"])).toEqual([]);
+    expect(problemsOf(["version", "list"])).toEqual([
+      '"version" stands alone as a command, so it cannot lead a group',
+    ]);
+    expect(isCoreNoun("versions")).toBe(true);
+    expect(isCoreNoun("version")).toBe(true);
   });
 });
 
