@@ -48,11 +48,13 @@ import { createDynamicHandlers } from "../../../routeHandler";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 import type { CollectionService } from "../../collections/services/collection-service";
 import { WITHOUT_REVIEW_KEY } from "../../collections/services/save-door-gate";
+import { ContentEventsRepository } from "../../content-events/repository";
 import { defineWorkflow } from "../define-workflow";
 import { PUBLISH_WITHOUT_REVIEW } from "../permissions";
+import { REVIEW_STATE_EVENT_KINDS } from "../review-state-events";
 import { takeWorkflowStep, type WorkflowCaller } from "../steps";
 
-import { person, stateOf } from "./helpers/step-harness";
+import { person } from "./helpers/step-harness";
 
 /** Draft → Review → Approved, which allows publishing. */
 const gated = defineWorkflow({
@@ -103,7 +105,7 @@ const TARGETS: readonly Target[] = [
 /** Table names of this file's own, so files sharing these slugs never share a table. */
 const ENTRIES = { true: "pv_pages", false: "pv_plain" } as const;
 /** Singles are one document each, so every case gets Singles of its own. */
-const SINGLE_CASES = 12;
+const SINGLE_CASES = 16;
 const singleSlug = (translated: boolean, slot: number) =>
   `pv_${translated ? "t" : "u"}${slot}`;
 
@@ -372,7 +374,7 @@ describe.each(
         : { title: read.title };
     }
 
-    /** The newest content version a reader of one part holds (`_rev`), as a step is told it. */
+    /** The version a read of one part of the document names (`_rev`), as a rewrite gives it. */
     async function revisionOf(doc: Live, part: string | null): Promise<string> {
       const locale = part !== null ? { locale: part } : {};
       const read = (await (doc.target.kind === "collection"
@@ -392,6 +394,27 @@ describe.each(
       return String(read._rev);
     }
 
+    /**
+     * One part as the document's review read shows it: the version and revision a step is taken
+     * against, as the admin takes one from what it showed.
+     */
+    async function shownPart(
+      doc: Live,
+      part: string | null
+    ): Promise<{ version: string; revision: number }> {
+      const review = (await t.nextly.workflows.reviewState({
+        document:
+          doc.target.kind === "collection"
+            ? { collection: doc.slug, id: doc.id }
+            : { single: doc.slug },
+      } as never)) as unknown as { parts: Doc[] };
+      const shown = review.parts.find(each => each.part === part);
+      return {
+        version: String(shown?.version),
+        revision: Number(shown?.revision ?? 0),
+      };
+    }
+
     /** Submits and approves each of `parts` (null: the shared part) as they stand now. */
     async function approve(doc: Live, parts: readonly (string | null)[]) {
       for (const part of parts) {
@@ -399,23 +422,15 @@ describe.each(
           ["submit", { kind: "system" }],
           ["approve", rita],
         ] as const) {
-          const document = {
-            scopeKind: doc.target.kind,
-            scopeSlug: doc.slug,
-            entryId: doc.id,
-          };
-          const state = await stateOf(t, { ...document, part });
           await takeWorkflowStep(t.adapter, {
-            document,
+            document: {
+              scopeKind: doc.target.kind,
+              scopeSlug: doc.slug,
+              entryId: doc.id,
+            },
             step,
             parts: [part],
-            seen: [
-              {
-                part,
-                revision: state?.revision ?? 0,
-                version: await revisionOf(doc, part),
-              },
-            ],
+            seen: [{ part, ...(await shownPart(doc, part)) }],
             caller,
           });
         }
@@ -606,15 +621,84 @@ describe.each(
           expect(await visitorSees(doc)).toEqual(live0(target));
         });
 
-        it("control: a field rewrite naming a publish without review, with a reason, goes past", async () => {
+        it("control: a field rewrite naming a publish without review, with a reason, goes past and is recorded", async () => {
           const doc = await liveDocument(target);
           await rewriteTitle(doc, {
             withoutReview: { reason: "Correcting a legal notice" },
           });
           expect((await visitorSees(doc)).title).toBe("Rewritten title");
+          // Recorded as a publish without review is, with its reason, in the document's history.
+          const { items } = await new ContentEventsRepository(t.adapter, {
+            debug: () => undefined,
+            info: () => undefined,
+            warn: () => undefined,
+            error: () => undefined,
+          }).listForSubject(
+            { kind: doc.target.kind, slug: doc.slug, id: doc.id },
+            { limit: 100 }
+          );
+          const recorded = (items as unknown as Doc[]).filter(
+            item =>
+              item.kind === REVIEW_STATE_EVENT_KINDS.publishedWithoutReview.name
+          );
+          // The set-up publish is recorded too, under its own reason.
+          expect(recorded.map(item => item.note).sort()).toEqual([
+            "Correcting a legal notice",
+            "Set up as published",
+          ]);
+        });
+
+        it("control: a field rewrite that changes only a pending draft is not asked about review", async () => {
+          const doc = await liveDocument(target);
+          const held = await rest("PATCH", `${doc.path}${doc.en}`, publisher, {
+            title: "Held title",
+            _overwrite: true,
+          });
+          expect(held.status).toBe(200);
+          // The live copy keeps its value; only the draft's moves.
+          const result = (await t.nextly.rewriteField({
+            ...(doc.target.kind === "collection"
+              ? { collection: doc.slug as never, id: doc.id }
+              : { single: doc.slug as never }),
+            field: "title",
+            ...(doc.target.translated ? { locale: "en" } : {}),
+            expectedVersion: await revisionOf(
+              doc,
+              doc.target.translated ? "en" : null
+            ),
+            set: {
+              from: (current: unknown, copy: { form: string }) =>
+                copy.form === "draft" ? "Rewritten draft" : current,
+            },
+            reason: "Correcting a typo in the draft",
+          } as never)) as { item: { copies: { form: string }[] } };
+          expect(result.item.copies.length).toBeGreaterThan(0);
+          expect(result.item.copies.every(copy => copy.form === "draft")).toBe(
+            true
+          );
+          expect(await visitorSees(doc)).toEqual(live0(target));
         });
 
         if (target.translated) {
+          it("a field rewrite of a shared value that changes the live copy is held by the shared part", async () => {
+            const doc = await liveDocument(target);
+            const refusal = await thrownRefusal(
+              t.nextly.rewriteField({
+                ...(doc.target.kind === "collection"
+                  ? { collection: doc.slug as never, id: doc.id }
+                  : { single: doc.slug as never }),
+                field: "code",
+                expectedVersion: await revisionOf(doc, null),
+                set: { value: "rewritten-code" },
+                reason: "Correcting a code",
+              } as never)
+            );
+            expect(refusal).toMatch(
+              /^VALIDATION_ERROR .*"path":"shared".*"NOT_APPROVED"/
+            );
+            expect(await visitorSees(doc)).toEqual(live0(target));
+          });
+
           it("a publish that writes a new shared value is held by the shared part", async () => {
             const doc = await liveDocument(target);
             const answer = await rest(
