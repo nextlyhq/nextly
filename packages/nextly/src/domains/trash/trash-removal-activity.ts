@@ -29,7 +29,11 @@ import {
 } from "../audit/system-run";
 import { recordEntryActivity } from "../webhooks/record-mutation-event";
 
-import type { DeletedWithEntry, TrashListItem } from "./trash-records";
+import type {
+  CollectionNow,
+  DeletedWithEntry,
+  TrashListItem,
+} from "./trash-records";
 
 /** The title the clean-up's row carries. */
 const PURGE_TITLE = "Trash clean-up";
@@ -49,11 +53,14 @@ export async function recordEmptied(
   actor: RequestActor,
   deletedWith: ReadonlyMap<string, readonly DeletedWithEntry[]>,
   /**
-   * The slug each entry's collection has now: a rename since the delete
-   * moved that collection's activity rows to it, so these join them. One
+   * The collection each entry is in now: a rename since the delete moved
+   * that collection's activity rows to its slug now, so these join them. One
    * gone since, or not looked up, is recorded under the slug it was kept by.
    */
-  slugsNow: ReadonlyMap<DeletedWithEntry, string | undefined> = new Map()
+  collectionsNow: ReadonlyMap<
+    DeletedWithEntry,
+    CollectionNow | undefined
+  > = new Map()
 ): Promise<void> {
   for (const item of removed) {
     await recordEntryActivity(tx, {
@@ -72,7 +79,7 @@ export async function recordEmptied(
     for (const member of deletedWith.get(item.id) ?? []) {
       await recordEntryActivity(tx, {
         action: "delete",
-        collection: slugsNow.get(member) ?? member.collection,
+        collection: collectionsNow.get(member)?.slug ?? member.collection,
         entryId: member.entryId,
         data: {},
         trash: "emptied",

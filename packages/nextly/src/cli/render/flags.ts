@@ -46,6 +46,7 @@ export type FlaggedOperation = Pick<
       | "raise"
       | "effects"
       | "retiredFlags"
+      | "secretInputs"
     >
   >;
 

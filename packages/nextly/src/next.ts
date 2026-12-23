@@ -431,6 +431,19 @@ const ROOT_FILES = [
 ] as const;
 
 /**
+ * The neutral prefix a site's own generated files are served under, such as
+ * a stylesheet a plugin writes for every page: forwarded, path and all, to
+ * the API handler, where a plugin route mounted at the root under `/_site/`
+ * answers. Core knows nothing of what is served there. Like the root files,
+ * the site's own (a `public/_site` file, a page, a rewrite of its own) comes
+ * first; an `app/_site` folder is private to Next and serves nothing.
+ */
+const SITE_FILES_SOURCE = "/_site/:path*";
+
+/** An address under {@link SITE_FILES_SOURCE}, to ask whether the site rewrites them itself. */
+const SITE_FILES_SAMPLE = "/_site/file.css";
+
+/**
  * The IndexNow key file: a key of 32 lower-case hex characters, served at the
  * site's root, where the protocol requires it to prove the whole host. Like
  * the files above, the site's own (a `public/` file, a route, a rewrite of
@@ -529,6 +542,34 @@ function sectionFileSource(
   // non-capturing group: any folder but the ones the site rewrites.
   const names = [...claimed].map(folder => folder.replace(/\./g, "\\."));
   return `/:section((?:(?!(?:${names.join("|")})/)[^/]+))/${file}`;
+}
+
+/**
+ * The source of the forward of `/_site/`, around the site's own rules: none
+ * where a rule of the site's reaches any address under it (`/_site/:file`, a
+ * catch-all), and otherwise every address but those under a folder the site
+ * rewrites itself (`/_site/assets/:path*`), whichever phase its rule is in:
+ * Next asks `afterFiles` before `fallback`, so a forward of ours there would
+ * win over the site's own fallback.
+ */
+function siteFilesSource(
+  theirs: readonly string[],
+  matches: (source: string, path: string) => boolean
+): string | null {
+  const claimed = new Set<string>();
+  for (const source of theirs) {
+    if (matches(source, SITE_FILES_SAMPLE)) return null;
+    const folder = /^\/_site\/([^/]+)(?:\/|$)/.exec(source)?.[1];
+    if (folder === undefined) continue;
+    // A folder pattern can't be left out by name: the whole of `/_site/` is
+    // left to the site.
+    if (!PLAIN_FOLDER.test(folder)) return null;
+    claimed.add(folder);
+  }
+  if (claimed.size === 0) return SITE_FILES_SOURCE;
+  // Any address under `/_site/` but one in a folder the site rewrites.
+  const names = [...claimed].map(folder => folder.replace(/\./g, "\\."));
+  return `/_site/:path((?!(?:${names.join("|")})(?:/|$)).*)`;
 }
 
 /** A key file's address, to ask whether the site rewrites such addresses itself. */
@@ -720,6 +761,24 @@ function withRootFileRewrites(
             destination: `${apiRoute}${KEY_FILE_ROUTE_PREFIX}/:key`,
           },
         ];
+    // The site's generated files under `/_site/`, on the same terms: shaped
+    // around the folders under it the site rewrites itself (`siteFilesSource`).
+    const siteSource = siteFilesSource(
+      all.flatMap(rule =>
+        typeof rule.source === "string" ? [rule.source] : []
+      ),
+      matches
+    );
+    const siteFileRewrites =
+      siteSource === null
+        ? []
+        : [
+            {
+              source: siteSource,
+              // The whole address under `/_site/`, as the source captured it.
+              destination: `${apiRoute}/_site/${siteSource === SITE_FILES_SOURCE ? ":path*" : ":path"}`,
+            },
+          ];
     // The feed files, on the same terms: the root's left to a site that
     // rewrites it itself, each folder's to a site that rewrites that folder's,
     // and all of them where the site turns them off.
@@ -743,6 +802,7 @@ function withRootFileRewrites(
         ...(phases.afterFiles ?? []),
         ...rootRewrites,
         ...keyFileRewrites,
+        ...siteFileRewrites,
         ...feedFileRewrites,
         ...llmsFileRewrites,
       ],

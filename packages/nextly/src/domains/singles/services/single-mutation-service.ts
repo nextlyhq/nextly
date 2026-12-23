@@ -387,6 +387,7 @@ import {
   sharedFieldsJudged,
   storePartDrafts,
   withPendingChange,
+  withRowIds,
 } from "../../versions/part-drafts";
 import {
   leftOverRefused,
@@ -3670,7 +3671,9 @@ export class SingleMutationService extends BaseService {
       });
       // For a conditional write made whole, what this pass takes out or keeps
       // is recorded, and refuses it once every hook has run.
-      const { storedPaths, storedValues } =
+      // `putBack`: the instances this pass put back in place of a removal it refused, which a held
+      // change holds as it held them (`keepDeniedFieldGroupsInDraft`).
+      const { storedPaths, storedValues, putBack } =
         await storedFieldRead.fieldAccessPass(
           options.context,
           { kind: "single", slug },
@@ -6353,6 +6356,12 @@ export class SingleMutationService extends BaseService {
                 singleComponentSchemas
               );
             }
+            // Kept by part, each field-group list instance the save holds is
+            // named by an id as soon as the held document is whole: before its
+            // field rules judge it, as an entry's held save judges the document
+            // with its ids, and before it is recorded, answered or split, so
+            // its text is kept by that id in every copy.
+            if (singleParts) pending = withRowIds(pending, fieldConfigs);
             // Every value the writer may not change inside a container, kept
             // as this draft's predecessor holds it: the pass before this
             // transaction kept it as it is live, which would undo what
@@ -6398,6 +6407,9 @@ export class SingleMutationService extends BaseService {
             await keepDeniedFieldGroupsInDraft({
               draft: pending,
               replaces,
+              putBack,
+              // What the publish writes over, which tells a stored instance from a new one.
+              live: await liveDocument(),
               // The field groups the save wrote, and the containers it
               // wrote whole, which can hold field groups inline.
               names: [

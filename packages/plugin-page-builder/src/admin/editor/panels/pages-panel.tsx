@@ -424,6 +424,15 @@ function groupsOfAnswer(
   }));
 }
 
+/** The groups on screen, with the search they were read for. */
+interface ShownGroups {
+  readonly query: string;
+  readonly groups: readonly PagesGroup[];
+}
+
+/** No groups, one array, so drawing it again changes nothing. */
+const NO_GROUPS: readonly PagesGroup[] = [];
+
 /**
  * The pages for a search, a group per page collection, each read in pages
  * of the route's largest size and each going on by itself.
@@ -437,7 +446,13 @@ function groupsOfAnswer(
  * under a search it was not for.
  */
 function usePagesList(query: string): PagesList {
-  const [groups, setGroups] = React.useState<readonly PagesGroup[]>([]);
+  // The groups on screen, with the search they were read for: rows for
+  // another search are never shown, worked out while drawing rather than
+  // cleared as each key is typed.
+  const [shown, setShown] = React.useState<ShownGroups>({
+    query,
+    groups: NO_GROUPS,
+  });
   const [state, setState] = React.useState<PagesList["state"]>("loading");
   const [generation, setGeneration] = React.useState(0);
   const [newPageCollection, setNewPageCollection] = React.useState<
@@ -477,11 +492,12 @@ function usePagesList(query: string): PagesList {
 
   const setGroup = React.useCallback(
     (collection: string, change: (group: PagesGroup) => PagesGroup) =>
-      setGroups(earlier =>
-        earlier.map(group =>
+      setShown(earlier => ({
+        ...earlier,
+        groups: earlier.groups.map(group =>
           group.collection === collection ? change(group) : group
-        )
-      ),
+        ),
+      })),
     []
   );
 
@@ -524,15 +540,18 @@ function usePagesList(query: string): PagesList {
 
   // Rows for another search are retired the moment the search changes, not
   // when the new answer lands: until then they would be acted on under it.
-  const shownFor = React.useRef(query);
+  // Retired while drawing (below), so typing changes no state: clearing them
+  // from this effect on every key left an update waiting after each key's
+  // drawing, and keys typed faster than React gets a turn between them piled
+  // those up until React refused the next key's update as a runaway loop
+  // ("Maximum update depth exceeded"), and the search lost that key. They go
+  // from state here, once the pause is over and this search's read starts.
   React.useEffect(() => {
-    if (shownFor.current !== query) {
-      shownFor.current = query;
-      setGroups([]);
-      setState("loading");
-    }
     const timer = setTimeout(() => {
       abandon();
+      setShown(earlier =>
+        earlier.query === query ? earlier : { query, groups: NO_GROUPS }
+      );
       setState("loading");
       const { signal, answer } = ask({});
       answer
@@ -546,7 +565,7 @@ function usePagesList(query: string): PagesList {
           }
           const read = groupsOfAnswer(body);
           shownAnswer.current += 1;
-          setGroups(read);
+          setShown({ query, groups: read });
           setState("ready");
           // The plugin's own Pages, named whatever the search: kept from the
           // first answer, so the button never moves as the author types.
@@ -570,6 +589,9 @@ function usePagesList(query: string): PagesList {
     };
   }, [ask, abandon, readGroup, generation, query]);
 
+  // What is on screen belongs to this search, or nothing does yet.
+  const current = shown.query === query;
+  const groups = current ? shown.groups : NO_GROUPS;
   const items = React.useMemo(
     () => groups.flatMap(group => group.items),
     [groups]
@@ -578,7 +600,7 @@ function usePagesList(query: string): PagesList {
     groups,
     items,
     newPageCollection,
-    state,
+    state: current ? state : "loading",
     loadMore: collection =>
       readGroup(
         collection,

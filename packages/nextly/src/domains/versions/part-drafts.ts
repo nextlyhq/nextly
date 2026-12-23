@@ -25,14 +25,18 @@
  * @module domains/versions/part-drafts
  */
 
+import { randomUUID } from "node:crypto";
+
 import { isServicesRegistered } from "../../di/service-access";
 import { addressableFields } from "../../shared/addressable-fields";
+import { isPlainObject } from "../../shared/lib/plain-copy";
 import { SYSTEM_TEXT_FIELD_NAMES } from "../collections/system-text-fields";
 import {
   instanceHeld,
   isAnother,
   withUnnamedFromLive,
 } from "../field-groups/one-instance";
+import { newRowsOf } from "../field-groups/row-standing";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import { resolveLocalizedFieldNames } from "../i18n/classify-fields";
 import { perLanguageFieldNames } from "../i18n/per-language-fields";
@@ -43,6 +47,7 @@ import {
   type ComponentFieldsOf,
   overlayOver,
   placesComponent,
+  rowKeys,
   sameShare,
   sameStructure,
   sharedStructureShape,
@@ -493,7 +498,16 @@ export function combinedDraft(
     combined[name] = assembleSharedStructure(
       structure,
       [inLanguage ? overlayOver(language[name], text, shape) : text],
-      shape
+      shape,
+      // Where a language's text is laid on the field, a new row's text no part holds stays unset,
+      // as a change kept whole holds it: its save fills a default there. The shared part on its
+      // own carries no language's text, and its new rows keep `null` for each, as before: unset,
+      // a row holding nothing but its kind would read as no row at all, and the text its language
+      // holds would lose the row it belongs on. A stored row reads as today, its live text or
+      // `null`; so does every row for a reader with no live document to hand.
+      inLanguage && Object.hasOwn(source.live, name)
+        ? newRowsOf(name, source.live[name], shape)
+        : undefined
     );
   }
   return combined;
@@ -547,6 +561,56 @@ function structuredShares(
 }
 
 /**
+ * `document` with an id on each instance of a field-group list placed on the document that names
+ * none of its own (no id, or one an earlier instance of its list already carries).
+ *
+ * A held change is split by row id: each instance's structure to the shared part, its text to the
+ * language's, keyed by that id (`splitSharedStructure`). An instance with no id has no key to keep
+ * its text by, so it stayed whole in the shared part, whose text no reader or publish takes, and
+ * went live empty. Such an instance matches no stored row, so the save writes it as a new one
+ * (`rowStanding`): giving it a fresh id here keeps its text the language's, paired with its
+ * structure in both parts, as an instance the editor sent with an id of its own.
+ *
+ * Only these instances. A repeater's rows are given ids by the write's own rule before this
+ * (`assignRepeaterRowIds`), which pairs an unchanged row with the stored one rather than calling
+ * it new, and so are rows and instances held inside a field group, by its own table's write. One
+ * instance of a field group (a group, not a list) keeps its text by field name and needs none.
+ *
+ * Called once on the held document, before it is recorded, answered or split, so every copy of the
+ * save carries the same ids.
+ */
+export function withRowIds(
+  document: Record<string, unknown>,
+  fields: readonly PartField[],
+  newId: () => string = randomUUID
+): Record<string, unknown> {
+  let out = document;
+  // Read as `unknown`, as `partKeysOf` reads them, so the guard narrows each to a field
+  // stored under a name. The walk already returns only those, a field with no name being one that
+  // lays out others, which it descends through; the guard says so to the type checker as well.
+  const reached: readonly unknown[] = addressableFields(fields);
+  const named = reached.filter(isNamedPartField);
+  for (const field of named) {
+    // A field-group list: a field naming one field group or several, repeatable.
+    const { single, many } = extractFieldGroupReferences(field);
+    if (single === undefined && many === undefined) continue;
+    if ((field as { repeatable?: unknown }).repeatable !== true) continue;
+    const name = field.name;
+    const rows = document[name];
+    if (!Array.isArray(rows)) continue;
+    const ids = rowKeys(rows);
+    if (ids.every(key => key !== undefined)) continue;
+    if (out === document) out = { ...document };
+    out[name] = rows.map((row, index) =>
+      isPlainObject(row) && ids[index] === undefined
+        ? { ...row, id: newId() }
+        : row
+    );
+  }
+  return out;
+}
+
+/**
  * Store `document`, the whole document after a held save in `locale`, as its
  * two drafts, on the caller's handle: its shared values in the shared draft
  * and its language values in `locale`'s draft. A structured field is split
@@ -574,9 +638,10 @@ export async function storePartDrafts(
 ): Promise<void> {
   const touches = (part: ReadonlySet<string>) =>
     touchesPart(input.touched, part);
+  const { document } = input;
   const structured = structuredSharesChanged(input.touched, input.keys, {
     before: input.before,
-    after: input.document,
+    after: document,
   });
   // Each row records the part it holds (`draftSlotParts`).
   if (
@@ -585,8 +650,8 @@ export async function storePartDrafts(
     touches(input.keys.shared)
   ) {
     const next = {
-      ...pick(input.document, input.keys.shared),
-      ...structuredShares(input.document, input.keys, "structure"),
+      ...pick(document, input.keys.shared),
+      ...structuredShares(document, input.keys, "structure"),
     };
     const { structured: shapes } = input.keys;
     // Every language's part is read only where the stored shared one still holds text.
@@ -618,8 +683,8 @@ export async function storePartDrafts(
       ref: input.ref,
       locale: input.locale,
       snapshot: {
-        ...pick(input.document, input.keys.language),
-        ...structuredShares(input.document, input.keys, "overlay"),
+        ...pick(document, input.keys.language),
+        ...structuredShares(document, input.keys, "overlay"),
       },
       createdBy: input.createdBy,
       parts: draftSlotParts(input.locale),

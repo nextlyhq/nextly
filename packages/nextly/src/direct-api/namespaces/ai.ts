@@ -39,6 +39,7 @@ import type {
   AIRunArgs,
   AIRunOutput,
 } from "../../domains/ai/ai-service";
+import { withAISettings } from "../../domains/ai/ai-settings-summary";
 import { onAIUsage } from "../../domains/ai/ai-usage-events";
 import { aiService } from "../../domains/ai/ai-wiring";
 import { NextlyError } from "../../errors/nextly-error";
@@ -126,6 +127,14 @@ export interface AICallerArgs {
 /** @experimental What a status is asked about: who, and optionally which content. */
 export interface AIStatusArgs extends AICallerArgs {
   target?: AIRunTarget;
+  /**
+   * @experimental Also answer the AI settings in summary (`settings`), for a
+   * caller who may manage them: each provider and where its key comes from,
+   * each role's model, the budgets and this month's spend. Read from config
+   * and the site's records: nothing is sent and nothing is spent. Left out
+   * for anyone else, and where AI is not configured.
+   */
+  settings?: boolean;
 }
 
 /** @experimental `nextly.ai.*`. */
@@ -271,8 +280,14 @@ export function createAINamespace(ctx: NextlyContext): AINamespace {
   }
 
   return {
-    status: async args =>
-      aiService().status(callerOf(args), { target: args?.target }),
+    status: async args => {
+      const status = await aiService().status(callerOf(args), {
+        target: args?.target,
+      });
+      // Only when asked: a summary reads the AI package's records, which
+      // the plain status, read on every admin screen, has no need of.
+      return args?.settings === true ? withAISettings(status) : status;
+    },
     tasks: async args =>
       (await aiService().status(callerOf(args), { target: args?.target }))
         .tasks,

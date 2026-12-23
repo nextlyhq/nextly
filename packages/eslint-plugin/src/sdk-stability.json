@@ -10,6 +10,7 @@
       "AITaskPerson",
       "AITaskResultTarget",
       "AITaskShape",
+      "AI_SETTINGS_SUMMARY_SCHEMA",
       "Action",
       "AddressHolder",
       "AddressableField",

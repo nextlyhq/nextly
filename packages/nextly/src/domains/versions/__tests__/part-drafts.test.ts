@@ -545,6 +545,97 @@ describe("one instance of several component types, live in a list", () => {
     ).toMatchObject({ _componentType: "hero", title: null });
   });
 
+  // A new row's text no part holds is unset, not `null`: `null` is a value set empty, and its save
+  // fills a default only where a value is unset, as for a change kept whole.
+  // A new row's text no part holds is unset where a language's text is laid on it, not `null`:
+  // `null` is a value set empty, and its save fills a default only where a value is unset, as for
+  // a change kept whole. The shared part on its own lays no language's text, and its new rows read
+  // `null` as before: a row holding nothing but its kind would read as no row.
+  it("leaves a new instance's text no part holds unset under a language's text, and null otherwise", async () => {
+    const keys = await keysOf();
+    const live = { lead: [hero("Hola")] };
+    const another = { id: "i2", _componentType: "hero", size: 3 };
+    const combined = (
+      language: Record<string, unknown> | undefined,
+      liveNow: Record<string, unknown> = live
+    ) =>
+      leadOf(
+        combinedDraft(
+          {},
+          {
+            shared: row({ lead: another }),
+            ...(language ? { language: row({ lead: language }) } : {}),
+          },
+          { keys, live: liveNow }
+        )
+      );
+    // Put in place of the live one, and with none live, under a language's text.
+    expect(combined({ size: 3 })).toEqual(another);
+    expect(combined({ size: 3 }, { lead: [] })).toEqual(another);
+    // What a language holds is laid on it, a text it sets empty included.
+    expect(combined({ title: "Nuevo" })).toEqual({
+      ...another,
+      title: "Nuevo",
+    });
+    expect(combined({ title: "" })).toEqual({ ...another, title: null });
+    // The shared part on its own: `null`, as before.
+    expect(combined(undefined)).toEqual({ ...another, title: null });
+    // The stored instance: its live text, or `null` where it has none, as before.
+    expect(
+      leadOf(
+        combinedDraft({}, { shared: row({ lead: structure }) }, { keys, live })
+      )
+    ).toEqual(hero("Hola"));
+    expect(
+      leadOf(
+        combinedDraft(
+          {},
+          { shared: row({ lead: structure }) },
+          {
+            keys,
+            live: { lead: [structure] },
+          }
+        )
+      )
+    ).toEqual({ ...structure, title: null });
+  });
+
+  // A field offering one field group still names each instance's and matches it by id: a block
+  // under another id is a new row, as the save makes it, not the live block filled in.
+  it("tells a new block of a field offering one field group by its id", async () => {
+    // Named before it is passed, as `lead` above is: a field config carries keys, `components`
+    // among them, that the shape `partKeysOf` reads does not declare.
+    const onlyHero = { type: "component", name: "lead", components: ["hero"] };
+    const keys = await partKeysOf([onlyHero], { components });
+    const another = { id: "i2", _componentType: "hero", size: 3 };
+    expect(
+      leadOf(
+        combinedDraft(
+          {},
+          {
+            shared: row({ lead: another }),
+            language: row({ lead: { size: 3 } }),
+          },
+          { keys, live: { lead: [hero("Hola")] } }
+        )
+      )
+    ).toEqual(another);
+  });
+
+  it("reads every instance as before for a reader with no live document to hand", async () => {
+    const keys = await keysOf();
+    const another = { id: "i2", _componentType: "hero", size: 3 };
+    expect(
+      leadOf(
+        combinedDraft(
+          {},
+          { shared: row({ lead: another }) },
+          { keys, live: {} }
+        )
+      )
+    ).toEqual({ ...another, title: null });
+  });
+
   it("changes neither part where a save sends the instance the list holds", async () => {
     const changed = async (after: unknown) =>
       partsWritten({
