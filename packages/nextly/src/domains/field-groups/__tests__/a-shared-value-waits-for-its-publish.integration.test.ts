@@ -137,6 +137,12 @@ describeEachDialect("a shared value waits for its publish", dialect => {
             text({ name: "tone", localized: false }),
           ],
         }),
+        // A field group placed inside a named group: stored inline in the group's value, its
+        // caption each language's and its tone shared.
+        group({
+          name: "panel",
+          fields: [fieldGroup({ name: "note", component: "wait_note" })],
+        }),
       ],
     };
     const access = {
@@ -163,6 +169,13 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           defineFieldGroup({
             slug: "wait_badge",
             fields: [text({ name: "tone", localized: false })],
+          }),
+          defineFieldGroup({
+            slug: "wait_note",
+            fields: [
+              text({ name: "caption" }),
+              text({ name: "tone", localized: false }),
+            ],
           }),
           defineFieldGroup({
             slug: "wait_card",
@@ -1387,6 +1400,104 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           300
         );
         expect(await liveFlag(path)).toBe("live");
+      }
+    );
+
+    // The default language's own status decides whether a save takes it down: with English alone
+    // unpublished, a save naming a draft holds its shared change; with English live, the same
+    // save takes it down while French shows the shared value, and is refused.
+    it.each(HOLDERS)(
+      "judges taking %s's default language down by that language's own status",
+      async what => {
+        const save = async (path: string, flag: string) => {
+          if (what === "the Single") {
+            return (
+              await by.save(path, "en", { sharedFlag: flag, status: "draft" })
+            ).status;
+          }
+          const service = t.getService("collectionService");
+          return service
+            .withTransaction(tx =>
+              service.updateEntryInTransaction(
+                tx,
+                "wait_pages",
+                path.split("/").pop() as string,
+                { sharedFlag: flag, status: "draft", _overwrite: true },
+                { overrideAccess: true } as never
+              )
+            )
+            .then(
+              () => 200,
+              (error: { statusCode?: number }) => error.statusCode ?? 500
+            );
+        };
+        const path = await liveInEnglishAndFrench(what);
+        const english = await by.send("POST", `${path}/unpublish`, {
+          locales: ["en"],
+          _overwrite: true,
+        });
+        expect(english.status, JSON.stringify(english.json)).toBeLessThan(300);
+        expect(await save(path, "held")).toBeLessThan(300);
+        expect((await by.read(path, "fr")).sharedFlag).toBe("live");
+        const live = await liveInEnglishAndFrench(what);
+        expect(await save(live, "changed")).toBe(409);
+        expect((await by.read(live, "fr")).sharedFlag).toBe("live");
+      }
+    );
+
+    // Inside a named group, a field group's caption is each language's and its tone shared: a
+    // French publish carrying a pending caption alone is French's to make, while one carrying a
+    // pending tone is asked as a publish of the shared part.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["its caption", "its shared tone"] as const).map(pending => ({
+          what,
+          pending,
+        }))
+      )
+    )(
+      "judges a French publish of $what's nested field group by what it changes: $pending",
+      async ({ what, pending }) => {
+        const path = await liveInEnglishAndFrench(what);
+        for (const locale of ["en", "fr"]) {
+          await by.ok(
+            by.save(path, locale, {
+              panel: { note: { caption: `C-${locale}`, tone: "live" } },
+              status: "published",
+            })
+          );
+        }
+        const tone = async () =>
+          (
+            (await by.read(path, "en")).panel as
+              | { note?: { tone?: unknown } }
+              | undefined
+          )?.note?.tone;
+        expect(await tone()).toBe("live");
+        // French is live, so its save is held as its pending change.
+        await by.ok(
+          by.save(path, "fr", {
+            panel: {
+              note:
+                pending === "its caption"
+                  ? { caption: "C-fr-2", tone: "live" }
+                  : { caption: "C-fr", tone: "held" },
+            },
+          })
+        );
+        const frenchPublisher = await documentRequests(t, FRENCH_PUBLISHER);
+        const french = await frenchPublisher.save(path, "fr", {
+          status: "published",
+        });
+        if (pending === "its caption") {
+          expect(french.status, JSON.stringify(french.json)).toBeLessThan(300);
+        } else {
+          expect(
+            french.status,
+            JSON.stringify(french.json)
+          ).toBeGreaterThanOrEqual(400);
+        }
+        expect(await tone()).toBe("live");
       }
     );
   });
