@@ -960,6 +960,9 @@ async function refuseBlankedIdlessInstances(params: {
     const sent = name === undefined ? undefined : params.data[name];
     if (name === undefined || !Array.isArray(sent)) return [];
     if (!params.written.has(name)) return [];
+    // A field holding one instance takes one sent without an id for the stored one (`isStoredOne`),
+    // as `refuseIdlessBesidePutBack` does: it is never a resend whose ids were stripped.
+    if ((field as { repeatable?: unknown }).repeatable !== true) return [];
     const storedIds = new Set(rowsOf(params.stored[name]).map(row => row.id));
     const resend =
       storedIds.size > 0 &&

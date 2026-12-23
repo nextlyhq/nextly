@@ -271,8 +271,10 @@ describeEachDialect("lists pair by id", dialect => {
         const { id: _id, ...read } = one(
           (await writer.read(path, "en", "&draft=1")).lead
         ) as Doc;
-        const answer = await writer.publish(path, {
+        // Saved as published: the payload laid over the held change and judged as its publish.
+        const answer = await writer.save(path, "en", {
           lead: [{ ...read, words: "new" }],
+          status: "published",
         });
         expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
         const after = await live(path, "lead");
