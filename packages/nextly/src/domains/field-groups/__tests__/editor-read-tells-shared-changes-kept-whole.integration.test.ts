@@ -44,7 +44,7 @@ describeEachDialect("shared changes told to the editor's read", dialect => {
     let t: TestNextly;
     let by: Awaited<ReturnType<typeof documentRequests>>;
     let singles = 0;
-    const SINGLES = 6;
+    const SINGLES = 8;
 
     const shape = {
       localized: true,
@@ -144,6 +144,53 @@ describeEachDialect("shared changes told to the editor's read", dialect => {
           expect(english).not.toHaveProperty("_sharedChangesKeptWhole");
 
           // The refusal the read derives from answers the same.
+          const alone = await by.publish(path, { locales: ["fr"] });
+          expect(
+            alone.status,
+            JSON.stringify(alone.json)
+          ).toBeGreaterThanOrEqual(400);
+          expect(JSON.stringify(alone.json)).toContain("SHARED_EDITS_PENDING");
+        }
+      );
+
+      // Broken by asking only where the read language is itself live: French, never published,
+      // holds a change that edits a shared value while English is live, and its publish alone is
+      // refused all the same.
+      it.each(HOLDERS)(
+        "tells the editor's read of French, live nowhere yet, that its held change edits a shared value of %s while English is live, as the refusal says",
+        async what => {
+          let path: string;
+          if (what === "an entry") {
+            const created = await by.ok(
+              by.send(
+                "POST",
+                "collections/kept_pages/entries?locale=en&fallback-locale=none",
+                { title: "one", sharedFlag: "live", status: "published" }
+              )
+            );
+            path = `collections/kept_pages/entries/${String(created.id)}`;
+          } else {
+            path = `singles/kept_home_${++singles}`;
+            await by.ok(
+              by.save(path, "en", {
+                title: "one",
+                sharedFlag: "live",
+                status: "published",
+              })
+            );
+          }
+          // English alone is live; French's first save changes a shared value too.
+          await by.ok(
+            by.save(path, "fr", { title: "deux", sharedFlag: "held" })
+          );
+
+          const french = await draftRead(path, "fr");
+          expect(french).toMatchObject({
+            title: "deux",
+            sharedFlag: "held",
+            _sharedChangesPending: true,
+            _sharedChangesKeptWhole: true,
+          });
           const alone = await by.publish(path, { locales: ["fr"] });
           expect(
             alone.status,
