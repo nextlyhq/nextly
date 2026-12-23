@@ -70,7 +70,12 @@ export function useSetPluginSuperAdminEmail(): UseMutationResult<
     PluginSuperAdminEmailChoice
   >({
     mutationFn: choice => setPluginSuperAdminEmail(choice),
-    onSuccess: item => {
+    onSuccess: async item => {
+      // A read of the list sent before this change would answer with the
+      // state before it and put that back over the saved one: stop it first.
+      await queryClient.cancelQueries({
+        queryKey: pluginSuperAdminEmailKeys.all(),
+      });
       queryClient.setQueryData<PluginSuperAdminEmailSetting[] | undefined>(
         pluginSuperAdminEmailKeys.all(),
         list => withSetting(list, item)

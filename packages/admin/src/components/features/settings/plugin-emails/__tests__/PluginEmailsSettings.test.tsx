@@ -210,4 +210,42 @@ describe("turning an email off or on", () => {
     expect(toggle.getAttribute("aria-describedby")).toBe(alert.id);
     expect(toastSuccess).not.toHaveBeenCalled();
   });
+
+  it("ties each refused switch to its own reason, even where plugin and event names run together alike", async () => {
+    // "@acme/a" with "b-c" and "@acme/a-b" with "c" join into one string.
+    const first = {
+      ...ACME_ONE,
+      plugin: "@acme/a",
+      event: "b-c",
+      label: "First",
+    };
+    const second = {
+      ...ACME_ONE,
+      plugin: "@acme/a-b",
+      event: "c",
+      label: "Second",
+    };
+    listSpy.mockResolvedValue([first, second]);
+    setSpy.mockImplementation((choice: { plugin: string }) =>
+      Promise.reject(new Error(`Refused for ${choice.plugin}.`))
+    );
+    render(<PluginEmailsSettings />);
+    const firstSwitch = await screen.findByRole("switch", {
+      name: "Send: First",
+    });
+    const secondSwitch = screen.getByRole("switch", { name: "Send: Second" });
+    fireEvent.click(firstSwitch);
+    fireEvent.click(secondSwitch);
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+
+    const reasonOf = (toggle: HTMLElement) =>
+      document.getElementById(toggle.getAttribute("aria-describedby") ?? "")
+        ?.textContent;
+    expect(reasonOf(firstSwitch)).toBe(
+      `${PLUGIN_EMAILS_WORDS.notSaved} Refused for @acme/a.`
+    );
+    expect(reasonOf(secondSwitch)).toBe(
+      `${PLUGIN_EMAILS_WORDS.notSaved} Refused for @acme/a-b.`
+    );
+  });
 });

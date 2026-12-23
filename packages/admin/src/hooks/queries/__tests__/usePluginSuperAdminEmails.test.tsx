@@ -110,4 +110,46 @@ describe("useSetPluginSuperAdminEmail", () => {
       ])
     );
   });
+
+  it("keeps the saved answer when an older read of the list comes back after it", async () => {
+    const client = newClient();
+    // A list cached earlier, read again in the background as the page opens.
+    client.setQueryData(
+      ["pluginSuperAdminEmails"],
+      [row("@acme/a", "changed")]
+    );
+    let answerOlderRead: (rows: unknown) => void = () => undefined;
+    listSpy.mockReturnValue(
+      new Promise(resolve => {
+        answerOlderRead = resolve;
+      })
+    );
+    setSpy.mockResolvedValue(row("@acme/a", "changed", false));
+    const { result } = renderHook(
+      () => ({
+        list: usePluginSuperAdminEmails(true),
+        set: useSetPluginSuperAdminEmail(),
+      }),
+      { wrapper: wrapperWith(client) }
+    );
+    await waitFor(() => expect(listSpy).toHaveBeenCalled());
+
+    await act(() =>
+      result.current.set.mutateAsync({
+        plugin: "@acme/a",
+        event: "changed",
+        enabled: false,
+      })
+    );
+    // The read sent before the change answers with the list as it was.
+    await act(async () => {
+      answerOlderRead([row("@acme/a", "changed")]);
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(result.current.list.isFetching).toBe(false));
+
+    expect(result.current.list.data).toEqual([
+      row("@acme/a", "changed", false),
+    ]);
+  });
 });

@@ -10,7 +10,7 @@
  * @module components/features/settings/plugin-emails/PluginEmailsSettings
  */
 import { Button, FormSection, Switch } from "@nextlyhq/ui";
-import type { JSX } from "react";
+import { useId, type JSX } from "react";
 
 import { toast } from "@admin/components/ui/toaster";
 import {
@@ -128,7 +128,10 @@ function PluginEmailRow({
   const saving = set.isPending;
   const shown = saving ? set.variables.enabled : email.enabled;
   const name = PLUGIN_EMAILS_WORDS.switchName(email.label);
-  const errorId = `plugin-email-error-${email.plugin}-${email.event}`;
+  // One id per row from React, not built from the plugin and event names:
+  // "@acme/a" with "b-c" and "@acme/a-b" with "c" would join into one, and
+  // one switch would then be described by another row's reason.
+  const errorId = useId();
 
   return (
     <div className="flex flex-col gap-2">
