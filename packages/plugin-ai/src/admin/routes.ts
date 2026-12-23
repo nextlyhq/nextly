@@ -1,4 +1,5 @@
 import {
+  addressableFields,
   NextlyError,
   respondDoc,
   type PluginRoute,
@@ -8,6 +9,7 @@ import { AI_MODEL_ROLES, type AIModelRole } from "nextly/ai-contract";
 
 import { MANAGE_AI_SETTINGS } from "../keys/routes";
 import { sealedValuesOf } from "../keys/sealing";
+import { AI_PLUGIN_NAME } from "../name";
 import {
   AI_PROVIDER_KINDS,
   type AIProviderKind,
@@ -26,6 +28,8 @@ import { checkRoleModel } from "../roles/models";
 import {
   AI_ROUTES,
   PEOPLE_PER_READ,
+  type ContentTypeView,
+  type ContentView,
   type ModelsView,
   type ModelsViewProvider,
   type PeopleView,
@@ -148,6 +152,96 @@ function peopleIds(req: Request): string[] {
   return ids;
 }
 
+/** Collections are listed this many at a time, until the registry has no more. */
+const COLLECTIONS_PER_READ = 100;
+
+/** At most this many Singles are listed: far more than a site declares. */
+const MOST_SINGLES = 500;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A registry record's top-level field names, as core addresses them. */
+function fieldNamesOf(fields: unknown): string[] {
+  // An unnamed layout container's fields sit beside its siblings, so they
+  // are listed at this level, as a run and the never-send list read them.
+  return addressableFields(fields).flatMap((field: unknown) =>
+    isRecord(field) && typeof field["name"] === "string" ? [field["name"]] : []
+  );
+}
+
+/** A non-empty string, or null. */
+function nonEmpty(value: unknown): string | null {
+  return typeof value === "string" && value !== "" ? value : null;
+}
+
+/** One collection record as the page lists it; null for one it doesn't offer. */
+function collectionView(record: unknown): ContentTypeView | null {
+  if (!isRecord(record)) return null;
+  const slug = nonEmpty(record["slug"]);
+  // The package's own collections hold its settings, never a task's content.
+  if (slug === null || record["source"] === `plugin:${AI_PLUGIN_NAME}`) {
+    return null;
+  }
+  const labels = record["labels"];
+  const plural = isRecord(labels) ? nonEmpty(labels["plural"]) : null;
+  return {
+    slug,
+    label: plural ?? nonEmpty(record["label"]) ?? slug,
+    kind: "collection",
+    fields: fieldNamesOf(record["fields"]),
+  };
+}
+
+/**
+ * The site's collections with their top-level fields' names: configuration,
+ * read as nobody in particular, never an entry. Paged until the registry
+ * says there are no more, and stopped on an empty page too, so it can't
+ * loop.
+ */
+async function collectionViews(
+  ctx: PluginRouteContext
+): Promise<ContentTypeView[]> {
+  const views: ContentTypeView[] = [];
+  for (let page = 1; ; page += 1) {
+    const listed = await ctx.services.collections.listCollections(
+      { page, limit: COLLECTIONS_PER_READ, sortBy: "slug", sortOrder: "asc" },
+      {}
+    );
+    const data: unknown[] = Array.isArray(listed.data) ? listed.data : [];
+    for (const record of data) {
+      const view = collectionView(record);
+      if (view !== null) views.push(view);
+    }
+    if (data.length === 0 || listed.pagination.hasMore !== true) return views;
+  }
+}
+
+/** The site's Singles with their top-level fields' names, the package's own left out. */
+async function singleViews(
+  ctx: PluginRouteContext
+): Promise<ContentTypeView[]> {
+  const singles = await ctx.services.singles.list({ limit: MOST_SINGLES });
+  return singles.data
+    .filter(single => single.source !== `plugin:${AI_PLUGIN_NAME}`)
+    .map(
+      (single): ContentTypeView => ({
+        slug: single.slug,
+        label: nonEmpty(single.label) ?? single.slug,
+        kind: "single",
+        fields: fieldNamesOf(single.fields),
+      })
+    );
+}
+
+/** The site's collections, then its Singles, as the Instructions page's pickers offer them. */
+async function contentTypes(ctx: PluginRouteContext): Promise<ContentView> {
+  return {
+    types: [...(await collectionViews(ctx)), ...(await singleViews(ctx))],
+  };
+}
+
 /**
  * The read-only routes the AI settings pages compose their screens from,
  * beside the routes that own each part, each asking for "Manage AI settings"
@@ -159,6 +253,9 @@ function peopleIds(req: Request): string[] {
  *   what the Add provider guide says about each kind.
  * - `GET /admin-view/people?ids=`: the names of the people the usage page
  *   and the saved keys name, by id.
+ * - `GET /admin-view/content`: the site's collections and Singles, by slug
+ *   and name, and their top-level fields' names, which the Instructions
+ *   page's instruction and never-send pickers offer. No entry is read.
  */
 export function adminViewRoutes(options: ResolvedOptions): PluginRoute[] {
   return [
@@ -198,6 +295,13 @@ export function adminViewRoutes(options: ResolvedOptions): PluginRoute[] {
         const view: PeopleView = { people: Object.fromEntries(named) };
         return respondDoc(view, PRIVATE);
       },
+    },
+    {
+      method: "GET",
+      path: AI_ROUTES.contentView,
+      requiredPermission: MANAGE_AI_SETTINGS,
+      handler: async (_req, ctx) =>
+        respondDoc(await contentTypes(ctx), PRIVATE),
     },
   ];
 }

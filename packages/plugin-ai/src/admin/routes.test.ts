@@ -2,8 +2,9 @@
  * The AI settings pages' read-only routes and where the pages are hosted:
  * each configured provider's warnings, address (never a credential) and
  * models for each role; whether keys can be saved here; what the Add provider
- * guide says of each kind; people's names by id; and the "AI" Settings group
- * with its two pages, each opened only by those who manage the AI settings.
+ * guide says of each kind; people's names by id; the site's collections,
+ * Singles and their top-level fields; and the "AI" Settings group with its
+ * three pages, each opened only by those who manage the AI settings.
  */
 import type { PluginRoute, PluginRouteContext } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
@@ -11,7 +12,7 @@ import { describe, expect, it } from "vitest";
 import { aiPlugin } from "../plugin";
 import { resolveOptions } from "../options";
 
-import type { ModelsView, PeopleView } from "./contract";
+import type { ContentView, ModelsView, PeopleView } from "./contract";
 import { adminViewRoutes } from "./routes";
 
 const OPTIONS = resolveOptions({
@@ -218,10 +219,142 @@ describe("GET /admin-view/people", () => {
   });
 });
 
+/** A route context whose registry lists `pages` of collections, and `singles`. */
+function contentContext(
+  pages: unknown[][],
+  singles: unknown[],
+  asked: unknown[] = []
+): PluginRouteContext {
+  return {
+    services: {
+      collections: {
+        listCollections: (options: { page: number }, context: unknown) => {
+          asked.push({ ...options, context });
+          const data = pages[options.page - 1] ?? [];
+          return Promise.resolve({
+            data,
+            pagination: { hasMore: options.page < pages.length },
+          });
+        },
+      },
+      singles: {
+        list: () => Promise.resolve({ data: singles, total: singles.length }),
+      },
+    },
+  } as unknown as PluginRouteContext;
+}
+
+describe("GET /admin-view/content", () => {
+  it("lists every collection, page after page, and every Single, by slug and name, with their top-level fields", async () => {
+    const asked: unknown[] = [];
+    const view = await answer<ContentView>(
+      "/admin-view/content",
+      "http://site.test/x",
+      contentContext(
+        [
+          [
+            {
+              slug: "menu-items",
+              label: "Menu item",
+              labels: { singular: "Menu item", plural: "Menu items" },
+              fields: [
+                { name: "name", type: "text" },
+                // An unnamed layout container's fields sit beside the others.
+                {
+                  type: "row",
+                  fields: [{ name: "price", type: "number" }],
+                },
+              ],
+            },
+          ],
+          [{ slug: "posts", label: "Post", fields: [] }],
+        ],
+        [
+          {
+            slug: "homepage",
+            label: "Homepage",
+            source: "code",
+            fields: [{ name: "hero", type: "text" }],
+          },
+        ],
+        asked
+      )
+    );
+    expect(view.types).toEqual([
+      {
+        slug: "menu-items",
+        label: "Menu items",
+        kind: "collection",
+        fields: ["name", "price"],
+      },
+      { slug: "posts", label: "Post", kind: "collection", fields: [] },
+      {
+        slug: "homepage",
+        label: "Homepage",
+        kind: "single",
+        fields: ["hero"],
+      },
+    ]);
+    // Configuration, read as no one in particular, one page at a time.
+    expect(asked).toHaveLength(2);
+    expect(asked[0]).toMatchObject({ page: 1, context: {} });
+  });
+
+  it("leaves out the package's own collections and Singles, which hold its settings", async () => {
+    const view = await answer<ContentView>(
+      "/admin-view/content",
+      "http://site.test/x",
+      contentContext(
+        [
+          [
+            {
+              slug: "ai-instructions",
+              source: "plugin:@nextlyhq/plugin-ai",
+              fields: [{ name: "text", type: "textarea" }],
+            },
+            { slug: "posts", fields: [{ name: "title", type: "text" }] },
+          ],
+        ],
+        [
+          {
+            slug: "ai-thing",
+            label: "AI thing",
+            source: "plugin:@nextlyhq/plugin-ai",
+            fields: [],
+          },
+        ]
+      )
+    );
+    expect(view.types.map(type => type.slug)).toEqual(["posts"]);
+  });
+
+  it("stops at an empty page even when the registry says there is more", async () => {
+    let reads = 0;
+    const ctx = {
+      services: {
+        collections: {
+          listCollections: () => {
+            reads += 1;
+            return Promise.resolve({ data: [], pagination: { hasMore: true } });
+          },
+        },
+        singles: { list: () => Promise.resolve({ data: [], total: 0 }) },
+      },
+    } as unknown as PluginRouteContext;
+    const view = await answer<ContentView>(
+      "/admin-view/content",
+      "http://site.test/x",
+      ctx
+    );
+    expect(view.types).toEqual([]);
+    expect(reads).toBe(1);
+  });
+});
+
 describe("the AI settings in the admin", () => {
   const definition = aiPlugin({ providers: [{ kind: "openai" }] });
 
-  it("hosts Models and Usage in Settings' AI group, after People, for those who manage AI settings", () => {
+  it("hosts Models, Usage and Instructions in Settings' AI group, after People, for those who manage AI settings", () => {
     expect(definition.contributes?.admin?.settingsGroups).toEqual([
       { id: "ai", label: "AI", after: "people" },
     ]);
@@ -245,11 +378,21 @@ describe("the AI settings in the admin", () => {
         component: "@nextlyhq/plugin-ai/admin#AIUsagePage",
         requiredPermission: "manage-ai-settings",
       },
+      {
+        address: "/admin/settings/ai/instructions",
+        label: "Instructions",
+        component: "@nextlyhq/plugin-ai/admin#AIInstructionsPage",
+        requiredPermission: "manage-ai-settings",
+      },
     ]);
   });
 
   it("asks for Manage AI settings on every route the pages read", () => {
-    const paths = ["/admin-view/models", "/admin-view/people"];
+    const paths = [
+      "/admin-view/models",
+      "/admin-view/people",
+      "/admin-view/content",
+    ];
     for (const path of paths) {
       const declared = definition.contributes?.routes?.find(
         each => each.path === path
