@@ -190,6 +190,12 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       versions: { drafts: true, maxPerDoc: false as const },
       fields: [
         text({ name: "title" }),
+        // A shared field the rule lets change in French alone, refused in English.
+        text({
+          name: "guarded",
+          localized: false,
+          access: { update: ruledUpdate },
+        }),
         group({
           name: "banner",
           access: { update: ruledUpdate },
@@ -2795,6 +2801,70 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         });
         expect(french.status, JSON.stringify(french.json)).toBeLessThan(300);
         expect(await liveFlag(path)).toBe("live");
+      }
+    );
+
+    // A status publish of French putting a shared change live, in what it sends or in the held
+    // change it promotes, is asked English's field rule for it, as a publish of the shared part
+    // is; one changing French's own values alone asks no shared field's rule.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (
+          [
+            "its own values alone",
+            "a shared value held already",
+            "a shared value in the publish",
+          ] as const
+        ).map(change => ({ what, change }))
+      )
+    )(
+      "judges a French status publish of $what with $change by English's field rule too",
+      async ({ what, change }) => {
+        const { path, everywhere } = await ruledPath(what);
+        for (const locale of ["en", "fr"]) {
+          await everywhere.ok(
+            everywhere.save(path, locale, {
+              title: locale === "en" ? "one" : "un",
+              guarded: "live",
+              status: "published",
+            })
+          );
+        }
+        const publisher = await documentRequests(t, RULED_PUBLISHER);
+        await publisher.ok(
+          publisher.save(path, "fr", {
+            title: "deux",
+            ...(change === "a shared value held already"
+              ? { guarded: "held" }
+              : {}),
+          })
+        );
+        const french = await publisher.save(path, "fr", {
+          ...(change === "a shared value in the publish"
+            ? { guarded: "brought" }
+            : {}),
+          status: "published",
+        });
+        const guarded = async () => (await by.read(path, "en")).guarded;
+        expect(await guarded()).toBe("live");
+        if (change === "its own values alone") {
+          expect(french.status, JSON.stringify(french.json)).toBeLessThan(300);
+          expect((await by.read(path, "fr")).title).toBe("deux");
+        } else {
+          expect(
+            french.status,
+            JSON.stringify(french.json)
+          ).toBeGreaterThanOrEqual(400);
+        }
+        // One the rule lets change it in every language publishes it.
+        if (change !== "its own values alone") {
+          const all = await everywhere.save(path, "fr", {
+            guarded: "everywhere",
+            status: "published",
+          });
+          expect(all.status, JSON.stringify(all.json)).toBeLessThan(300);
+          expect(await guarded()).toBe("everywhere");
+        }
       }
     );
   });

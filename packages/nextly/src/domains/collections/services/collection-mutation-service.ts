@@ -564,7 +564,6 @@ import {
   partsPromoted,
   partsWritten,
   SHARED_DRAFT_SLOT,
-  sharedChangeIn,
   sharedFieldsJudged,
   storePartDrafts,
   translatedWhenSharedChanged,
@@ -688,6 +687,7 @@ import {
   type FilterConditionSources,
 } from "../query/filter-condition";
 import { withSystemTextFields } from "../system-text-fields";
+import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 
 import {
   PUBLISH_ALL_LOCALES,
@@ -6388,7 +6388,17 @@ export class CollectionMutationService extends BaseService {
    * or none.
    */
   private async promotionAccessIssues(
-    shared: ReleaseWriteContext,
+    shared: Pick<
+      ReleaseWriteContext,
+      | "fields"
+      | "finalData"
+      | "componentFieldData"
+      | "manyToManyData"
+      | "manyToManyFields"
+      | "splitComponentSchemas"
+      | "draftLocaleKey"
+      | "locale"
+    >,
     args: {
       collectionName: string;
       /** The entry's id as stored, read from its row. */
@@ -15630,32 +15640,189 @@ export class CollectionMutationService extends BaseService {
       manyToManyFields: args.manyToManyFields,
       locales: showing,
     });
-    const keys = await partKeysOf(args.fields, {
-      executor: tx.getDrizzle(),
+    await this.refuseSharedChangeWhereShown(tx, {
+      collectionName: args.collectionName,
+      storedId: args.storedId,
+      fields: args.fields,
+      change: sharedChange,
+      locales: showing,
+      documents,
+      fallback: live,
+      context: () => promotion.context,
+      restoreCtx: promotion.restoreContext,
+      user: args.caller.user,
+      authenticatedScope: args.caller.authenticatedScope,
+      grants,
     });
-    const issues: ValidationIssue[] = [];
-    for (const locale of showing) {
-      const ownLive = documents.get(locale) ?? live;
-      const refused = await withRuleLanguage(
-        writeLanguagesFor(this.localization, locale),
-        () =>
-          this.promotionAccessIssues(promotion.context, {
+  }
+
+  /**
+   * Refuses a change to the shared part a field rule forbids in a language that shows it, as each
+   * publish door of an entry asks it (`sharedChangeRefusalsWhereShown`): the change, as each
+   * language in `documents` is shown it, through the promotion's field-write gate
+   * (`promotionAccessIssues`), asked in that language.
+   */
+  private async refuseSharedChangeWhereShown(
+    tx: TransactionContext,
+    args: {
+      collectionName: string;
+      /** The entry's id as stored, which the rules are told. */
+      storedId: string;
+      fields: FieldDefinition[];
+      change: Record<string, unknown>;
+      /** Each language that shows the shared part. */
+      locales: readonly string[];
+      /** Their live documents, as read. */
+      documents: ReadonlyMap<string, Record<string, unknown>>;
+      /** The live document a language whose own was not read is judged on. */
+      fallback: Record<string, unknown>;
+      /** What the gate lays the change over, in the language asked. */
+      context: (
+        locale: string
+      ) => Parameters<CollectionMutationService["promotionAccessIssues"]>[0];
+      restoreCtx: RestoreSchemaContext;
+      user: UserContext | undefined;
+      authenticatedScope?: AuthenticatedScope;
+      grants: () => Promise<CallerGrants>;
+    }
+  ): Promise<void> {
+    const issues = await sharedChangeRefusalsWhereShown({
+      change: args.change,
+      locales: args.locales,
+      keys: await partKeysOf(args.fields, { executor: tx.getDrizzle() }),
+      liveIn: locale =>
+        Promise.resolve(args.documents.get(locale) ?? args.fallback),
+      ask: (locale, shown, live) =>
+        withRuleLanguage(writeLanguagesFor(this.localization, locale), () =>
+          this.promotionAccessIssues(args.context(locale), {
             collectionName: args.collectionName,
             entryId: args.storedId,
-            // Its repeaters, groups and field groups by their structure, with
-            // this language's live text on them, so no text counts as one it
-            // edits, whether the change is kept by part or whole.
-            snapshot: sharedChangeIn(sharedChange, { keys, live: ownLive }),
-            restoreCtx: promotion.restoreContext,
-            live: ownLive,
-            user: args.caller.user,
-            authenticatedScope: args.caller.authenticatedScope,
-            grants,
+            snapshot: shown,
+            restoreCtx: args.restoreCtx,
+            live,
+            user: args.user,
+            authenticatedScope: args.authenticatedScope,
+            grants: args.grants,
           })
-      );
-      issues.push(...refused.map(issue => ({ ...issue, locale })));
-    }
+        ),
+    });
     if (issues.length > 0) throw NextlyError.validation({ errors: issues });
+  }
+
+  /**
+   * Refuses a status publish of one language that puts a shared change live, in what it sends or
+   * in the held change it promotes, where a field rule forbids that change in another language
+   * that shows the shared part: asked as a publish of the shared part asks it
+   * (`refuseSharedChangeWhereShown`), the change laid over each other live language's document.
+   * Read on `tx` under the row lock.
+   */
+  private async refuseSharedChangeOfPublish(
+    tx: TransactionContext,
+    args: SharedSaveJudged & {
+      storedId: string;
+      tableName: string;
+      manyToManyFields: FieldDefinition[];
+      /** The key the language's draft is kept under. */
+      draftLocale: string | null;
+      /** Whether this publish promotes the held change (`promotesHeldDraft`). */
+      promotes: boolean;
+      /** The language the publish puts live, judged by the write's own gate. */
+      writtenLocale: string | undefined;
+      restoreCtx: RestoreSchemaContext;
+      user: UserContext | undefined;
+      authenticatedScope?: AuthenticatedScope;
+      grants: () => Promise<CallerGrants>;
+    }
+  ): Promise<void> {
+    const change = await this.sharedChangeGoingLive(tx, args);
+    if (change === undefined) return;
+    // Every other language live: each shows the shared part, and the change with it.
+    const statuses = await this.storedLanguageStatuses(
+      args.collectionName,
+      args.entryId,
+      tx
+    );
+    const others = [...(statuses ?? new Map<string, string | null>())]
+      .filter(
+        ([locale, status]) =>
+          status === "published" && locale !== args.writtenLocale
+      )
+      .map(([locale]) => locale);
+    if (others.length === 0) return;
+    const live = args.liveRow ?? {};
+    await this.refuseSharedChangeWhereShown(tx, {
+      collectionName: args.collectionName,
+      storedId: args.storedId,
+      fields: args.fields,
+      change,
+      locales: others,
+      documents: await this.languageDocumentsOnTx(tx, {
+        row: live,
+        collectionName: args.collectionName,
+        entryId: args.entryId,
+        tableName: args.tableName,
+        fields: args.fields,
+        manyToManyFields: args.manyToManyFields,
+        locales: others,
+      }),
+      fallback: live,
+      // The change alone, with nothing of the write laid over it: the write's own values were
+      // judged in its language by its own gate.
+      context: locale => ({
+        fields: args.fields,
+        finalData: {},
+        componentFieldData: {},
+        manyToManyData: {},
+        manyToManyFields: args.manyToManyFields,
+        splitComponentSchemas: args.componentSchemas ?? null,
+        draftLocaleKey: locale,
+        locale,
+      }),
+      restoreCtx: args.restoreCtx,
+      user: args.user,
+      authenticatedScope: args.authenticatedScope,
+      grants: args.grants,
+    });
+  }
+
+  /**
+   * The shared values a status publish of one language puts live, by field: those its own values
+   * change, and those the held change it promotes does, judged as a promotion judges them
+   * (`sharedFieldsChangedFrom`), the save's own values winning. None where nothing shared changes.
+   */
+  private async sharedChangeGoingLive(
+    tx: TransactionContext,
+    args: SharedSaveJudged & { draftLocale: string | null; promotes: boolean }
+  ): Promise<Record<string, unknown> | undefined> {
+    const draft = args.promotes
+      ? await new VersionsRepository(tx).findWorkingDraft(
+          {
+            scopeKind: "collection",
+            scopeSlug: args.collectionName,
+            entryId: args.entryId,
+          },
+          draftsKeptByPart() ? SHARED_DRAFT_SLOT : args.draftLocale
+        )
+      : undefined;
+    const document = draft ? snapshotRecord(draft.snapshot) : {};
+    const comparison = args.liveShared
+      ? await args.liveShared()
+      : await this.liveSharedOf(tx, { ...args, locale: args.locale ?? null });
+    const names = await this.sharedFieldsChangedFrom(tx, args, comparison, {
+      base: { ...comparison.live, ...document },
+      judged: new Set([...Object.keys(document), ...this.keysSaveSends(args)]),
+    });
+    if (names.length === 0) return undefined;
+    const values: Record<string, unknown> = {
+      ...document,
+      ...inFieldShape(
+        namedFieldShapes(this.sharedJudgedFields(args.fields)),
+        args.save.values
+      ),
+      ...args.save.components,
+      ...args.save.manyToMany,
+    };
+    return Object.fromEntries(names.map(name => [name, values[name]]));
   }
 
   /**
@@ -21302,8 +21469,10 @@ export class CollectionMutationService extends BaseService {
       // every publish, unpublish and republish on a draft-enabled collection
       // would pay for the roles and permissions queries to answer a question
       // nothing asks. Both tests are map reads.
+      // A translated entry's status publish may put a shared change live, whose field rules are
+      // asked in every language that shows it (`refuseSharedChangeOfPublish`), drafts or none.
       const promoteRulesCouldRun =
-        promotePossible &&
+        (promotePossible || documentLocalized) &&
         params.overrideAccess !== true &&
         this.promotionRulesCanAsk(params.collectionName);
       const promoteGrants = promoteRulesCouldRun
@@ -21923,6 +22092,49 @@ export class CollectionMutationService extends BaseService {
               )
             );
             writeFilters.push(...sharedPublishFilters);
+          }
+          // A status publish putting a shared change live is asked each other live language's
+          // field rules for that change, as a publish of the shared part is. Only where a field
+          // rule could ask (`promoteGrants`), and for a write that is not held.
+          if (
+            transitionNextStatus === "published" &&
+            documentLocalized &&
+            promoteGrants !== undefined &&
+            !storeAsWorkingDraft
+          ) {
+            await this.refuseSharedChangeOfPublish(tx, {
+              collection,
+              collectionName: params.collectionName,
+              entryId: params.entryId,
+              storedId: String(existingEntry.id),
+              tableName: collectionTableName(collection, params.collectionName),
+              fields,
+              manyToManyFields,
+              liveRow: preUpdateRow as Record<string, unknown> | undefined,
+              locale: localizedUpdate?.writeLocale ?? params.locale,
+              save: {
+                values: finalData,
+                components: componentFieldData,
+                manyToMany: manyToManyData,
+              },
+              componentSchemas: splitComponentSchemas,
+              liveShared,
+              draftLocale: draftLocaleKey,
+              promotes: promotesHeldDraft,
+              writtenLocale: languageWritten,
+              restoreCtx:
+                promoteRestoreCtx ??
+                promoteRestoreContext({
+                  collection,
+                  fields,
+                  collectionHasStatus,
+                  splitComponentSchemas,
+                  documentLocalized,
+                }),
+              user: params.user,
+              authenticatedScope: params.authenticatedScope,
+              grants: promoteGrants,
+            });
           }
 
           // A draft held before the `localized-component` rule names no

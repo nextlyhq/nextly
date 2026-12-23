@@ -312,6 +312,7 @@ import {
   type StoredTranslation,
 } from "../../i18n/stored-translation";
 import { translatedAsStored } from "../../i18n/translated-as-stored";
+import { sharedChangeRefusalsWhereShown } from "../../versions/shared-change-where-shown";
 import { stopReleasesHolding } from "../../releases/early-stop";
 import { liveColumnNames } from "../../schema/pipeline/diff/introspect-live";
 import {
@@ -5068,17 +5069,26 @@ export class SingleMutationService extends BaseService {
           // Whether the held change a publish promotes changes a shared value: kept by part, a
           // waiting shared draft whose values differ from the live ones; kept whole, the
           // language's own draft where its shared values do.
-          const promotedDraftChangesShared = async (): Promise<boolean> => {
+          // The held change a publish promotes: its language's draft, or kept by part the shared
+          // draft. None where none waits.
+          const promotedHeldChange = async (): Promise<Record<
+            string,
+            unknown
+          > | null> => {
             const draft = await new VersionsRepository(tx).findWorkingDraft(
               { scopeKind: "single", scopeSlug: slug, entryId: lockedSingleId },
               draftsKeptByPart()
                 ? SHARED_DRAFT_SLOT
                 : (singleLanguageWritten ?? null)
             );
-            if (draft === undefined) return false;
-            const document = snapshotRecord(draft.snapshot);
+            return draft === undefined ? null : snapshotRecord(draft.snapshot);
+          };
+          // The shared fields of what a publish writes over `document`, judged on the live
+          // document: the publish's own values over the held change, as the promotion writes them.
+          const sharedChangedOver = async (
+            document: Record<string, unknown>
+          ): Promise<string[]> => {
             const { live } = await liveShared();
-            // Judged on what the promotion writes: the publish's own values over the draft's.
             const values = inFieldShape(
               namedFieldShapes(fieldConfigs),
               mainPayload
@@ -5087,30 +5097,60 @@ export class SingleMutationService extends BaseService {
               ...Object.keys(values),
               ...Object.keys(attemptComponentFields),
             ]);
+            return this.sharedValuesSaveChanges(tx, {
+              singleMeta,
+              entryId: lockedSingleId,
+              companion: companionPhysicallyExists ? companion : null,
+              locale: singleLanguageWritten ?? null,
+              fieldConfigs,
+              componentSchemas: singleComponentSchemas,
+              save: {
+                values: mainPayload,
+                components: attemptComponentFields,
+                links: {},
+              },
+              liveShared,
+              values,
+              touched,
+              against: {
+                base: { ...live, ...document },
+                judged: new Set([...Object.keys(document), ...touched]),
+              },
+            });
+          };
+          const promotedDraftChangesShared = async (): Promise<boolean> => {
+            const document = await promotedHeldChange();
             return (
-              (
-                await this.sharedValuesSaveChanges(tx, {
-                  singleMeta,
-                  entryId: lockedSingleId,
-                  companion: companionPhysicallyExists ? companion : null,
-                  locale: singleLanguageWritten ?? null,
-                  fieldConfigs,
-                  componentSchemas: singleComponentSchemas,
-                  save: {
-                    values: mainPayload,
-                    components: attemptComponentFields,
-                    links: {},
-                  },
-                  liveShared,
-                  values,
-                  touched,
-                  against: {
-                    base: { ...live, ...document },
-                    judged: new Set([...Object.keys(document), ...touched]),
-                  },
-                })
-              ).length > 0
+              document !== null &&
+              (await sharedChangedOver(document)).length > 0
             );
+          };
+          // The shared values a status publish puts live, by field: its own values' and links', and
+          // the held change's it promotes, the publish's own winning. None where none changes.
+          const sharedChangeGoingLive = async (
+            promotes: boolean
+          ): Promise<Record<string, unknown> | undefined> => {
+            const document =
+              (promotes ? await promotedHeldChange() : null) ?? {};
+            const links = await this.sharedFieldsSaveChanges(tx, {
+              singleMeta,
+              entryId: lockedSingleId,
+              companion: companionPhysicallyExists ? companion : null,
+              locale: singleLanguageWritten ?? null,
+              fieldConfigs,
+              componentSchemas: singleComponentSchemas,
+              save: { values: {}, components: {}, links: manyToManyLinks },
+              liveShared,
+            });
+            const names = [...(await sharedChangedOver(document)), ...links];
+            if (names.length === 0) return undefined;
+            const values: Record<string, unknown> = {
+              ...document,
+              ...inFieldShape(namedFieldShapes(fieldConfigs), mainPayload),
+              ...attemptComponentFields,
+              ...manyToManyLinks,
+            };
+            return Object.fromEntries(names.map(name => [name, values[name]]));
           };
           // Whether this save continues work held for its language: the language holds a working
           // draft, or, kept by part, a shared draft waits and the save sends a value that may be
@@ -5604,6 +5644,58 @@ export class SingleMutationService extends BaseService {
               ],
               promoteGate
             );
+          }
+          // A status publish putting a shared change live is asked each other live language's
+          // field rules for that change, as a publish of the shared part is
+          // (`sharedChangeRefusalsWhereShown`), through the one promotion gate, with none of this
+          // write's own values laid over it: those were judged in its language above.
+          if (
+            !holdEdit &&
+            singleMeta.localized === true &&
+            companion &&
+            (updatePayload as Record<string, unknown>).status === "published" &&
+            !(options.overrideAccess === true && !options.routeAuthorized)
+          ) {
+            const others = [...liveTranslations]
+              .filter(
+                ([locale, status]) =>
+                  status === "published" && locale !== singleLanguageWritten
+              )
+              .map(([locale]) => locale);
+            const change =
+              others.length > 0
+                ? await sharedChangeGoingLive(promotesHeldDraft)
+                : undefined;
+            if (change !== undefined) {
+              await sharedChangeRefusalsWhereShown({
+                change,
+                locales: others,
+                keys: await partKeysOf(fieldConfigs, {
+                  executor: tx.getDrizzle(),
+                }),
+                liveIn: locale =>
+                  liveStoredDocument({
+                    tx,
+                    row: promotedInto,
+                    locale,
+                    companion,
+                    companionExists: companionPhysicallyExists,
+                    fieldGroupDataService: this.fieldGroupDataService,
+                    parentTable: singleMeta.tableName,
+                    fieldConfigs,
+                    slug,
+                  }),
+                ask: async (locale, shown) => {
+                  await withRuleLanguage({ locale, locales: [locale] }, () =>
+                    assertDraftsMayBePromoted([{ locale, snapshot: shown }], {
+                      ...promoteGate,
+                      callerData: undefined,
+                    })
+                  );
+                  return [];
+                },
+              });
+            }
           }
 
           // Skip the live-row UPDATE for a held edit; the pending change is
