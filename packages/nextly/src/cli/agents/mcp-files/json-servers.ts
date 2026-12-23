@@ -18,6 +18,7 @@ import {
   entryText,
   jsonServerEntry,
   NEXTLY_SERVER,
+  previousEntryText,
   type EntryTarget,
 } from "./entry";
 import type { EditMode, EntryChange, Owned, OwnedEdit } from "./file-edit";
@@ -35,13 +36,13 @@ export interface JsonServersInput extends EntryTarget {
   readonly mode: EditMode;
 }
 
-/** What a server entry runs, as a person reads it, for the plan's "update" line. */
+/** What a server entry runs, as the plan's "update" line shows it (`previousEntryText`). */
 function commandText(entry: Record<string, unknown>): string {
   const command = typeof entry.command === "string" ? entry.command : "";
   const args = Array.isArray(entry.args)
     ? entry.args.filter((arg): arg is string => typeof arg === "string")
     : [];
-  return [command, ...args].join(" ").trim() || "another command";
+  return previousEntryText(command, args);
 }
 
 /** The plan's line for the server, or undefined where nothing changes. */

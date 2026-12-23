@@ -19,7 +19,13 @@
  * unreported, a relative configuration the child would read from another folder, rule changes
  * that go unsaid, and a child that inherits a terminal it could wait on.
  */
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -224,7 +230,7 @@ describe("the coding tools' refresh after an upgrade", () => {
             changes: [],
             status:
               "left alone: Nextly can't edit it: its args are not on one line",
-            byHand: ['[mcp_servers.nextly]'],
+            byHand: ["[mcp_servers.nextly]"],
           },
         ],
         [],
@@ -379,6 +385,39 @@ describe("the coding tools' refresh after an upgrade", () => {
       /stopped \(EACCES\); the packages have moved/
     );
   });
+
+  it.skipIf(process.platform === "win32")(
+    "stops the refresh when the command is told to stop, waits for it, then ends as interrupted",
+    async () => {
+      // A refresh still at work: it would write a file a moment from now.
+      const late = join(project, "written-late.txt");
+      const script = join(project, "slow-refresh.cjs");
+      writeFileSync(
+        script,
+        `setTimeout(() => require("node:fs").writeFileSync(${JSON.stringify(late)}, "late"), 1500);\n`
+      );
+      const before = process.listeners("SIGTERM");
+      let interrupted = 0;
+      const running = nodeRunner(undefined, async () => {
+        interrupted += 1;
+      })([script], project);
+      // The command is told to stop: the listener the watch added, called as the signal would.
+      const added = process
+        .listeners("SIGTERM")
+        .filter(listener => !before.includes(listener));
+      expect(added).toHaveLength(1);
+      (added[0] as (signal: string) => void)("SIGTERM");
+      const ran = await running;
+      expect(ran.code).not.toBe(0);
+      expect(interrupted).toBe(1);
+      // It ended with the command: nothing is written after.
+      await new Promise(resolve => setTimeout(resolve, 2000));
+      expect(existsSync(late)).toBe(false);
+      // And the command listens no more once it has ended.
+      expect(process.listeners("SIGTERM")).toEqual(before);
+    },
+    15_000
+  );
 
   it("runs the child with its standard input closed, reading its standard output", async () => {
     // A script that ends 7 at the end of its input: with input closed, at once.

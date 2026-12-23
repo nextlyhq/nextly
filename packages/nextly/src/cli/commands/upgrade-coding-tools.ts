@@ -27,6 +27,7 @@ import { z } from "zod";
 
 import { setUpBefore } from "../agents-setup/plan";
 import { projectNextlyBin } from "../agents-setup/project-nextly";
+import { exitStopped, stopWithCommand } from "../utils/stop-with-command";
 
 /** The refresh as the person runs it themselves. */
 const REFRESH_COMMAND = "npx --no nextly agents setup --refresh";
@@ -351,18 +352,44 @@ export async function refreshCodingTools(
 /** Standard input closed, standard output read for the document, errors on this terminal. */
 const REFRESH_STDIO: StdioOptions = ["ignore", "pipe", "inherit"];
 
-/** A runner that starts Node itself with `stdio`, standard output read where it is a pipe. */
+/** What an interrupted run says as it ends: the coding tools' files may be part way. */
+const STOPPED =
+  "the coding tools' refresh was stopped, and may have changed some of their files and not others. Run `npx --no nextly agents setup --refresh` to bring them up to date.";
+
+/** Ends this command as interrupted once the refresh it waited for has stopped (exit 130). */
+async function endStopped(): Promise<void> {
+  await exitStopped(() => STOPPED);
+}
+
+/**
+ * A runner that starts Node itself with `stdio`, standard output read where it is a pipe. The
+ * refresh is stopped with this command: a request to end it (Ctrl+C, SIGTERM, a closed terminal)
+ * is passed to the refresh, its end is waited for, and the command then ends as interrupted
+ * (`whenStopped`), so no refresh goes on writing the coding tools' files after the command ended.
+ */
 export function nodeRunner(
-  stdio: StdioOptions = REFRESH_STDIO
+  stdio: StdioOptions = REFRESH_STDIO,
+  whenStopped: () => Promise<void> = endStopped
 ): CodingToolsRefreshDeps["runNode"] {
   return (args, cwd) =>
     new Promise(done => {
       const child = spawn(process.execPath, [...args], { cwd, stdio });
+      // It shares this process's group, so a signal is passed to it alone.
+      const watched = stopWithCommand(child, {
+        name: "the coding tools' refresh",
+        group: false,
+      });
       const chunks: Buffer[] = [];
       child.stdout?.on("data", (chunk: Buffer) => chunks.push(chunk));
-      const ended = (code: number) =>
+      // A process that fails to start may say so twice (its error, then its close): one end.
+      let finished = false;
+      const ended = async (code: number) => {
+        if (finished) return;
+        finished = true;
+        if (await watched.ended()) await whenStopped();
         done({ code, stdout: Buffer.concat(chunks).toString("utf8") });
-      child.on("error", () => ended(1));
-      child.on("close", code => ended(code ?? 1));
+      };
+      child.on("error", () => void ended(1));
+      child.on("close", code => void ended(code ?? 1));
     });
 }

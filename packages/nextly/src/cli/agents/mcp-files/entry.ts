@@ -68,3 +68,29 @@ export function jsonServerEntry(target: EntryTarget): JsonServerEntry {
     args: [...entryArgs(target)],
   };
 }
+
+/** An argument of a Nextly entry, this release's or an earlier one's: nothing a person chose. */
+const NEXTLY_ARGUMENT = /^(?:--no|--yes|-y|mcp|nextly(?:@[\w.+-]+)?)$/;
+
+/**
+ * What an entry already in a file runs, as a plan line shows it before Nextly changes it. A
+ * Nextly entry (`npx --no nextly@<version> mcp`, `npx nextly mcp`, a `--config` path) is shown
+ * whole; any other is shown by its program alone, since its arguments may carry a credential
+ * (`--token <secret>`), and the plan is printed, written by `--json` and logged by an upgrade.
+ */
+export function previousEntryText(
+  command: string,
+  args: readonly string[]
+): string {
+  const nextlys = args.every(
+    (arg, i) =>
+      NEXTLY_ARGUMENT.test(arg) ||
+      args[i - 1] === "--config" ||
+      arg === "--config"
+  );
+  if (command === MCP_ENTRY_COMMAND && nextlys) {
+    return [command, ...args].join(" ").trim();
+  }
+  const program = command.trim() === "" ? "another command" : command;
+  return args.length === 0 ? program : `${program} (its arguments not shown)`;
+}

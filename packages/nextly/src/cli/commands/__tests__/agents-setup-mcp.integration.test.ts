@@ -95,10 +95,11 @@ afterAll(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-/** Starts `command args` in the project, says `initialize` then `tools/list`, and answers both. */
+/** Starts `command args` in `cwd` (the project), says `initialize` then `tools/list`, and answers both. */
 async function speak(
   command: string,
-  args: readonly string[]
+  args: readonly string[],
+  cwd: string = project
 ): Promise<{
   readonly messages: unknown[];
   readonly stdout: string;
@@ -112,7 +113,7 @@ async function speak(
     NEXTLY_TELEMETRY_DISABLED: "1",
   };
   delete env.NEXTLY_AI;
-  const child = spawn(command, [...args], { cwd: project, env, stdio: "pipe" });
+  const child = spawn(command, [...args], { cwd, env, stdio: "pipe" });
   let stdout = "";
   let stderr = "";
   child.stderr.on("data", chunk => {
@@ -280,4 +281,15 @@ describe("each coding tool's MCP file starts the project's own nextly mcp", () =
     },
     60_000
   );
+
+  it("starts from a folder inside the project, as a coding tool opened there starts it", async () => {
+    const inside = join(project, "src", "app");
+    mkdirSync(inside, { recursive: true });
+    const entry = jsonEntry(".mcp.json");
+    const spoken = await speak(entry.command, entry.args, inside);
+    const init = spoken.messages.find(
+      m => (m as { id?: unknown }).id === 1
+    ) as { result?: { serverInfo?: { name?: string } } };
+    expect(init.result?.serverInfo?.name, spoken.stderr).toBeTruthy();
+  }, 60_000);
 });

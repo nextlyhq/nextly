@@ -25,6 +25,7 @@ import {
   entryText,
   MCP_ENTRY_COMMAND,
   NEXTLY_SERVER,
+  previousEntryText,
   type EntryTarget,
 } from "./entry";
 import type { EditMode, EntryChange, Owned, OwnedEdit } from "./file-edit";
@@ -196,6 +197,16 @@ function serverLines(target: EntryTarget): { command: string; args: string } {
   };
 }
 
+/** What the server table ran before Nextly's edit, as the plan shows it (`previousEntryText`). */
+function previousOf(
+  command: string | undefined,
+  args: readonly string[] | undefined
+): string {
+  return command === undefined && args === undefined
+    ? "nothing"
+    : previousEntryText(command ?? "", args ?? []);
+}
+
 /**
  * Nextly's server table brought up to date in place: its `command` and `args` lines replaced,
  * a missing one added under the header, every other line kept. Undefined where either holds a
@@ -218,7 +229,7 @@ function updatedServerTable(
     changed:
       command !== MCP_ENTRY_COMMAND ||
       JSON.stringify(args) !== JSON.stringify(entryArgs(target)),
-    before: [command ?? "", ...(args ?? [])].join(" ").trim() || "nothing",
+    before: previousOf(command, args),
   };
 }
 

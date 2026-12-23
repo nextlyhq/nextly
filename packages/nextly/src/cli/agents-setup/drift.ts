@@ -12,8 +12,8 @@
  * @module cli/agents-setup/drift
  * @experimental
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import {
   driftedPin,
@@ -85,4 +85,16 @@ export function warnOfCodingToolsDrift(
   const line =
     record === undefined ? undefined : driftLineFor(record, installed);
   if (line !== undefined) warn(line);
+}
+
+/**
+ * The project folder holding Nextly's record, `from` or the nearest folder above it, or undefined
+ * where none does: where `nextly agents setup` wrote the coding tools' entries, which name their
+ * configuration file from there.
+ */
+export function folderWithRecord(from: string): string | undefined {
+  for (let at = resolve(from); ; at = dirname(at)) {
+    if (existsSync(join(at, RECORD_FILE))) return at;
+    if (dirname(at) === at) return undefined;
+  }
 }

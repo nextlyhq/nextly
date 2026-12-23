@@ -153,6 +153,15 @@ describe("Nextly's tables in Codex's project config", () => {
     expect(owned).toEqual({});
   });
 
+  it("never shows the arguments of a server the person wrote, which may hold a credential", () => {
+    const before =
+      '[mcp_servers.nextly]\ncommand = "my-wrapper"\nargs = ["--token", "s3cr3t-value"]\n';
+    const { edit } = setup(before);
+    const said = JSON.stringify(edit.kind === "write" ? edit.changes : []);
+    expect(said).toContain("my-wrapper (its arguments not shown)");
+    expect(said).not.toContain("s3cr3t-value");
+  });
+
   it("takes out only a prompt table it owns, and never one the person wrote", () => {
     const before = [
       "[mcp_servers.nextly]",
@@ -240,7 +249,8 @@ describe("Nextly's tables in Codex's project config", () => {
     ]) {
       expect(setup(text).edit).toEqual({
         kind: "unreadable",
-        reason: "a key in it is written with escapes, which Nextly doesn't read",
+        reason:
+          "a key in it is written with escapes, which Nextly doesn't read",
       });
     }
     // An escape in a value is no key: another server's array of paths is edited around as before.

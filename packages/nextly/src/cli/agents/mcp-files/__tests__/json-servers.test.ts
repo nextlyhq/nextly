@@ -133,10 +133,24 @@ describe("Nextly's entry in a JSON MCP file", () => {
     expect(taken.edit.kind === "write" && taken.edit.changes).toEqual([
       {
         action: "update",
-        what: `the "nextly" server, written by hand: Nextly takes it over: node ./my-own-server.js → npx --no nextly@${VERSION} mcp`,
+        what: `the "nextly" server, written by hand: Nextly takes it over: node (its arguments not shown) → npx --no nextly@${VERSION} mcp`,
       },
     ]);
     expect(taken.owned).toEqual(OWNED);
+  });
+
+  it("never shows the arguments of a server the person wrote, which may hold a credential", () => {
+    const before = JSON.stringify({
+      mcpServers: {
+        nextly: { command: "my-wrapper", args: ["--token", "s3cr3t-value"] },
+      },
+    });
+    const taken = setup(before);
+    const said = JSON.stringify(
+      taken.edit.kind === "write" ? taken.edit.changes : []
+    );
+    expect(said).toContain("my-wrapper (its arguments not shown)");
+    expect(said).not.toContain("s3cr3t-value");
   });
 
   it("leaves a file it can't read as plain JSON alone", () => {
