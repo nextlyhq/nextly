@@ -391,5 +391,10 @@
   "AI_SETUP_PROVIDER_NEEDS_CONFIG": "`nextly ai setup` was asked for a provider it can't set up with a key alone, or one the site's config doesn't name, so it printed the config to add and changed nothing more.",
   "AI_SETUP_TURNED_OFF": "`nextly ai setup` ran on a site where AI is turned off, by `NEXTLY_AI=off` or `ai: \"off\"` in its config, so nothing was changed.",
   "AI_SETUP_SITE_HAS_NO_AI": "`nextly ai setup` or `nextly ai status` reached a site that offers no AI settings: it has no AI package, or one older than its settings.",
-  "AI_SETUP_FLAG_INVALID": "`nextly ai setup` was given a `--role` or `--budget` it can't read, so it stopped before anything was changed."
+  "AI_SETUP_FLAG_INVALID": "`nextly ai setup` was given a `--role` or `--budget` it can't read, so it stopped before anything was changed.",
+  "MCP_AI_TURNED_OFF": "`nextly mcp` was run where AI is turned off, by `NEXTLY_AI=off` or `ai: \"off\"` in the Nextly config, so no MCP server was started and nothing was loaded.",
+  "MCP_PACKAGE_MISSING": "`nextly mcp` found no `@nextlyhq/plugin-mcp` in the project, so no MCP server was started.",
+  "MCP_PACKAGE_VERSION": "`nextly mcp` found `@nextlyhq/plugin-mcp` in the project at another version than `nextly`, so no MCP server was started.",
+  "MCP_INSTALL_FAILED": "The package manager could not install `@nextlyhq/plugin-mcp` when `nextly mcp` offered it, so no MCP server was started.",
+  "MCP_LIVE_DATABASE": "`nextly mcp` was pointed at a database that is not on this machine, without `--site`, so no MCP server was started and nothing was read."
 }

@@ -4,6 +4,12 @@
  * in a type position makes the compiler error if any is missing.
  */
 import type {
+  AiAppConsent,
+  AiAppPasses,
+  AiAppPassRefusal,
+  AiAppPassResult,
+  AiAppPassTokens,
+  CheckedAiAppPass,
   AuthInput,
   AuthLimitAnswer,
   AuthOutcome,
@@ -12,6 +18,7 @@ import type {
   ChallengeDefinition,
   AuthHooks,
   AuthHookName,
+  PluginAuthApi,
 } from "@nextlyhq/plugin-sdk";
 
 type _AuthSurface = [
@@ -51,3 +58,60 @@ void _keyed;
 void _unkeyed;
 void _answer;
 export type { _AuthSurface };
+
+// The AI-app pass calls on `ctx.auth`, and what they answer. A refusal names
+// its reason; an accepted check names the connection and the person, never a
+// token.
+type _AiAppPassSurface = [
+  AiAppConsent,
+  AiAppPasses,
+  AiAppPassRefusal,
+  AiAppPassTokens,
+  CheckedAiAppPass,
+];
+const _refused: AiAppPassResult<{ pass: CheckedAiAppPass }> = {
+  ok: false,
+  reason: "revoked",
+};
+const _checked: AiAppPassResult<{ pass: CheckedAiAppPass }> = {
+  ok: true,
+  pass: {
+    credentialId: "ncc_00000000000000000000000000000001",
+    connectionId: "connection-1",
+    userId: "u1",
+    appName: null,
+    audience: "https://site.example/admin/api/mcp",
+    expiresAt: new Date(0),
+    clientId: "https://app.example/oauth/client.json",
+    scope: null,
+  },
+};
+declare const _auth: PluginAuthApi;
+const _check: Promise<AiAppPassResult<{ pass: CheckedAiAppPass }>> | undefined =
+  _auth.aiAppPasses?.check("token", {
+    audience: "https://site.example/admin/api/mcp",
+  });
+// Present only for a plugin that declares the capability.
+const _passes: AiAppPasses | undefined = _auth.aiAppPasses;
+// Revoking by token answers nothing whatever it was given (RFC 7009).
+const _revoke: Promise<void> | undefined = _passes?.revoke("token");
+// The code is exchanged by the app it was consented for, with its verifier,
+// and renewed by that client.
+const _issue: Promise<AiAppPassResult<AiAppPassTokens>> | undefined =
+  _passes?.issue("code", {
+    codeVerifier: "verifier",
+    clientId: "https://app.example/oauth/client.json",
+    redirectUri: "http://127.0.0.1:33418/callback",
+  });
+const _rotate: Promise<AiAppPassResult<AiAppPassTokens>> | undefined =
+  _passes?.rotate("refresh", {
+    clientId: "https://app.example/oauth/client.json",
+  });
+_passes?.registerAudience("https://site.example/admin/api/mcp");
+void _refused;
+void _checked;
+void _check;
+void _revoke;
+void _issue;
+void _rotate;
+export type { _AiAppPassSurface };

@@ -344,6 +344,12 @@ function compareAccess(
       "decides who is signed in",
       "capabilities.auth.login or a determineUser auth hook"
     ),
+    ...compareFlag(
+      access.aiAppPasses === true,
+      reach.issuesAiAppPasses,
+      "lets AI apps act for the people who connect them",
+      "capabilities.auth.aiAppPasses"
+    ),
     ...compareSuperAdminEmails(
       access.superAdminEmails ?? [],
       definition.contributes?.superAdminEmails ?? []

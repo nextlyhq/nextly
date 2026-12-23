@@ -20,8 +20,10 @@ It serves five tools: `get_initial_context`, `get_workflow`, `get_review_state`,
 npm install --save-exact @nextlyhq/plugin-mcp@alpha @nextlyhq/plugin-sdk@alpha
 ```
 
-Use the same version as your other Nextly packages. `@nextlyhq/plugin-sdk` is a peer dependency
-that a new Nextly project does not have.
+Use the same version as your other Nextly packages. `@nextlyhq/plugin-sdk` is an optional peer
+dependency that the endpoint needs and a new Nextly project does not have. A project that installs
+this package only for a coding tool's `nextly mcp`, which loads its `./stdio` export, needs neither
+the SDK nor the plugin in its config.
 
 ## Usage
 

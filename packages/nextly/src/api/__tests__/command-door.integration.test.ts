@@ -10,8 +10,11 @@
  * - Open, the door takes a bearer CLI sign-in and an agent pass, and is
  *   answered that no operation by the ID asked runs through it (what runs
  *   is held in `command-door-runs.integration.test.ts`). A signed-in person's session
- *   cookie alone is 401 with a bearer challenge; a chat-app pass, standing on
- *   the site, is 401.
+ *   cookie alone is 401 with a bearer challenge; an AI-app pass the site
+ *   issued, standing, is 401.
+ * - The same AI-app pass is refused by the rest of the API too: as a bearer
+ *   token at the REST API and as the admin's session cookie, where the
+ *   person's own session is let in.
  * - A browser request from another site is 403, and neither it nor a
  *   preflight to the door carries a CORS header, though `security.cors`
  *   allows that origin and the rest of the API answers it with one.
@@ -34,6 +37,10 @@ import {
   vi,
 } from "vitest";
 
+import {
+  CLIENT as AI_APP_CLIENT,
+  EXCHANGE as AI_APP_EXCHANGE,
+} from "../../auth/cli-credentials/__tests__/ai-app-client";
 import { createCliCredentialService } from "../../auth/cli-credentials/service";
 import {
   CURRENT_PROTOCOL_VERSION,
@@ -59,7 +66,6 @@ import { consoleLogger } from "../../shared/types";
 
 const SITE = "http://localhost";
 const SECRET = process.env.NEXTLY_SECRET ?? "";
-const CHAT_APP_PASS_ID = "ncc_00000000000000000000000000000c4b";
 const VERBS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"] as const;
 type Verb = (typeof VERBS)[number];
 
@@ -110,7 +116,7 @@ for (const dialect of getConfiguredTestDialects()) {
     let session: string;
     let signIn: string;
     let pass: string;
-    let chatAppPass: string;
+    let aiAppPass: string;
 
     /** Store `level` as the setting, as a change in Settings would. */
     async function storeLevel(level: string): Promise<void> {
@@ -172,34 +178,33 @@ for (const dialect of getConfiguredTestDialects()) {
       });
       if (!issued.ok) throw new Error(`pass refused: ${issued.reason}`);
       pass = issued.accessToken;
-      // Nothing issues chat-app passes yet: a standing row of that purpose
-      // and a token signed for it stand in for one.
-      const now = Date.now();
-      await store.insert({
-        id: CHAT_APP_PASS_ID,
-        purpose: "chat-app-pass",
+      // A real AI-app pass, begun on the person's consent and exchanged for
+      // its tokens, as the AI apps' door would.
+      const consent = await credentials.beginAiAppConsent({
         userId: rootId,
-        familyId: CHAT_APP_PASS_ID,
-        parentId: null,
-        agentName: "a chat app",
-        door: "chat-app",
-        machine: null,
-        refreshTokenHash: null,
-        refreshGeneration: 0,
-        sessionEpoch: 0,
-        createdAt: now,
-        lastUsedAt: null,
-        idleEndsAt: null,
-        endsAt: now + 60 * 60 * 1000,
-        revokedAt: null,
-        revokedReason: null,
+        connectionId: "command-door-connection",
+        appName: "An AI app",
+        audience: `${SITE}/admin/api/mcp`,
+        ...AI_APP_CLIENT,
+        // The person's epoch as it stands, as their admin session carries it.
+        sessionEpoch: (await credentials.sessionEpochOf(rootId)) ?? -1,
       });
-      chatAppPass = await signAccessToken(
-        { sub: rootId, cid: CHAT_APP_PASS_ID },
-        SECRET,
-        900,
-        "chatAppPass"
+      if (!consent.ok) throw new Error(`consent refused: ${consent.reason}`);
+      const aiApp = await credentials.issueAiAppPass(
+        consent.grantCode,
+        AI_APP_EXCHANGE,
+        [`${SITE}/admin/api/mcp`]
       );
+      if (!aiApp.ok) throw new Error(`AI-app pass refused: ${aiApp.reason}`);
+      aiAppPass = aiApp.accessToken;
+      // The control for the refusals below: the AI apps' door takes it.
+      const atItsDoor = await credentials.verifyAiAppPass(
+        aiAppPass,
+        `${SITE}/admin/api/mcp`
+      );
+      if (!atItsDoor.ok) {
+        throw new Error(`AI-app pass unverified: ${atItsDoor.reason}`);
+      }
     }, 180_000);
 
     afterAll(async () => {
@@ -242,7 +247,7 @@ for (const dialect of getConfiguredTestDialects()) {
       );
     });
 
-    it("takes a CLI sign-in and an agent pass by bearer, and refuses a session cookie and a chat-app pass", async () => {
+    it("takes a CLI sign-in and an agent pass by bearer, and refuses a session cookie and an AI-app pass", async () => {
       await storeLevel("read-only");
       for (const token of [signIn, pass]) {
         const response = await call("POST", bearer(token));
@@ -258,11 +263,33 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(cookieOnly.headers.get("www-authenticate")).toBe("Bearer");
       expect(cookieOnly.headers.get("cache-control")).toBe("no-store");
 
-      const chatApp = await call("POST", bearer(chatAppPass));
-      expect(chatApp.status).toBe(401);
-      expect(chatApp.headers.get("www-authenticate")).toBe(
+      const aiApp = await call("POST", bearer(aiAppPass));
+      expect(aiApp.status).toBe(401);
+      expect(aiApp.headers.get("www-authenticate")).toBe(
         'Bearer error="invalid_token"'
       );
+    });
+
+    it("refuses an AI-app pass at the REST API and as the admin's session, where the person's session is let in", async () => {
+      // A REST route a signed-in person may read: the AI access setting.
+      const route = ["ai-access"];
+      // The control: the person's own session reads the route.
+      const own = await call(
+        "GET",
+        { cookie: `nextly_session=${session}` },
+        route
+      );
+      expect(own.status).toBe(200);
+      // The pass as a bearer token: the REST API takes no AI-app pass.
+      const asBearer = await call("GET", bearer(aiAppPass), route);
+      expect(asBearer.status).toBe(401);
+      // The pass as the admin's session cookie: it is no session.
+      const asCookie = await call(
+        "GET",
+        { cookie: `nextly_session=${aiAppPass}` },
+        route
+      );
+      expect(asCookie.status).toBe(401);
     });
 
     it("makes an address wait after 10 refused tokens, with Retry-After", async () => {
@@ -270,7 +297,7 @@ for (const dialect of getConfiguredTestDialects()) {
       const address = { "x-forwarded-for": "198.51.100.23" };
       for (let i = 0; i < 10; i++) {
         const refused = await call("POST", {
-          ...bearer(chatAppPass),
+          ...bearer(aiAppPass),
           ...address,
         });
         expect(refused.status).toBe(401);
