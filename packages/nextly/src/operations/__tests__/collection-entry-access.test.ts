@@ -212,10 +212,9 @@ describe("core's versions operations, for the access step", () => {
       const action =
         op.permission.kind === "collection-entry" ? op.permission.action : "";
       expect(isStoredPermission(`${action}-${longest}`), op.id).toBe(true);
-      const input = {
-        ...op.examples[0].input,
-        collection: `${longest}c`,
-      };
+      // Each versions example is an object of its input's fields.
+      const example = op.examples[0].input as Record<string, unknown>;
+      const input = { ...example, collection: `${longest}c` };
       const parsed = await op.input["~standard"].validate(input);
       expect("issues" in parsed && parsed.issues, op.id).toBeTruthy();
     }
