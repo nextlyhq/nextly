@@ -254,8 +254,10 @@ function rowKeptBack(
  * Whether a row the previous list held, by its id, that no proposed row
  * stands for (by its id, or by its place where it sends none) is still
  * stored: a save stores a list as sent, and puts back a row whose removal
- * its rules refuse (one holding a value the caller may not change). A row
- * with no id has none to be found by.
+ * its rules refuse (one holding a value the caller may not change). Rows
+ * sharing an id are counted: one is put back where the stored list holds
+ * more rows with the id than the proposal's rows stand for. A row with no id
+ * has none to be found by.
  */
 function droppedRowKeptBack(
   proposed: readonly unknown[],
@@ -265,12 +267,14 @@ function droppedRowKeptBack(
   const paired = new Set(
     proposed.map((row, index) => rowMatching(row, proposed, index, before))
   );
+  const withId = (rows: Iterable<unknown>, id: unknown) =>
+    [...rows].filter(each => rowIdOf(each) === id).length;
   return before.some(row => {
     const id = rowIdOf(row);
     return (
       id !== undefined &&
       !paired.has(row) &&
-      after.some(each => rowIdOf(each) === id)
+      withId(after, id) > withId(paired, id)
     );
   });
 }

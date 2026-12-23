@@ -215,6 +215,52 @@ describe("a part the proposal changed, stored as it was before", () => {
     ).toBe(true);
   });
 
+  it("counts rows sharing an id by how many the proposal sent, where one is dropped", () => {
+    // One of two rows sharing an id dropped, and the other trimmed by a hook:
+    // stored as the save should, nothing kept back.
+    expect(
+      savedKeptBack(
+        [{ id: "same", label: " new " }],
+        [
+          { id: "same", label: "old" },
+          { id: "same", label: "second" },
+        ],
+        [{ id: "same", label: "new" }]
+      )
+    ).toBe(false);
+    // The dropped one put back: one more row with the id than sent.
+    expect(
+      savedKeptBack(
+        [{ id: "same", label: " new " }],
+        [
+          { id: "same", label: "old" },
+          { id: "same", label: "second" },
+        ],
+        [
+          { id: "same", label: "new" },
+          { id: "same", label: "second" },
+        ]
+      )
+    ).toBe(true);
+    // The control: both kept, both sent, nothing kept back.
+    expect(
+      savedKeptBack(
+        [
+          { id: "same", label: " new " },
+          { id: "same", label: "second" },
+        ],
+        [
+          { id: "same", label: "old" },
+          { id: "same", label: "second" },
+        ],
+        [
+          { id: "same", label: "new" },
+          { id: "same", label: "second" },
+        ]
+      )
+    ).toBe(false);
+  });
+
   it("is kept back where the proposal empties a list and the save put a row back", () => {
     expect(
       savedKeptBack(
