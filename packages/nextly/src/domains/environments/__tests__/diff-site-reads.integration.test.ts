@@ -139,10 +139,14 @@ async function install(dialect: TestDialect) {
   await account(n, "ada", "Ada", minute(1));
   await makeSuperAdmin(n, "ada");
   await account(n, "ed", "Ed", minute(2));
-  await giveRole(n, "ed", await role(n, "dsr-editor", [
+  await giveRole(
+    n,
+    "ed",
+    await role(n, "dsr-editor", [
       ["read", POSTS],
       ["read", DRAFTS],
-    ]));
+    ])
+  );
   await account(n, "sam", "Sam", minute(3));
   await giveRole(
     n,
@@ -397,8 +401,76 @@ describe.each(getConfiguredTestDialects())(
       expect(
         scopesOf(whole.result).find(scope => scope.slug === DRAFTS)
       ).toMatchObject({ readable: true, count: 2 });
-      const page = await onSite(list, "data.summary", { collection: DRAFTS }, ed);
+      const page = await onSite(
+        list,
+        "data.summary",
+        { collection: DRAFTS },
+        ed
+      );
       expect(scopesOf(page.result)[0]?.entries).toHaveLength(2);
+    });
+  }
+);
+
+const MENUS = "dsr_menus";
+
+describe.each(getConfiguredTestDialects())(
+  "a translated entry in the site summary (%s)",
+  dialect => {
+    // A difference in one translation is a difference: the summary hashes every language's
+    // value, not only the default language's.
+    it("changes an entry's hash when only its French text changes", async () => {
+      t = await createTestNextly({
+        dialect,
+        collections: [
+          defineCollection({
+            slug: MENUS,
+            dbName: "dsr_menus",
+            localized: true,
+            fields: [text({ name: "title", localized: true })],
+          }),
+        ],
+        localization: { locales: ["en", "fr"], defaultLocale: "en" },
+      });
+      const n = t;
+      await account(n, "ada", "Ada", minute(1));
+      await makeSuperAdmin(n, "ada");
+      const ada = localCaller(
+        adapterOf(n),
+        { kind: "person", person: personOf("ada", "Ada") },
+        { collections: [] }
+      );
+      const list = await assembleOperationList({ core: CORE_OPERATIONS });
+      const id = String(
+        (
+          await n.nextly.create({
+            collection: MENUS,
+            locale: "en",
+            data: { title: "Menu" },
+          })
+        ).item.id
+      );
+      const frenchTitle = async (title: string) =>
+        n.nextly.update({
+          collection: MENUS,
+          id,
+          locale: "fr",
+          data: { title, _overwrite: true },
+        });
+      const hashOfEntry = async () => {
+        const page = await onSite(
+          list,
+          "data.summary",
+          { collection: MENUS },
+          ada
+        );
+        expect(page.status).toBe("done");
+        return JSON.stringify(scopesOf(page.result)[0]?.entries[0]?.fields);
+      };
+      await frenchTitle("Carte");
+      const before = await hashOfEntry();
+      await frenchTitle("Carte du jour");
+      expect(await hashOfEntry()).not.toBe(before);
     });
   }
 );

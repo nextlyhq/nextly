@@ -51,11 +51,15 @@ that differ. Entries are matched by their id, which a copy between sites keeps.
 - **Changed**: on both, with a field whose value differs. The fields are named.
 - **Missing**: on the first site (`--from`) and not the second.
 
+Drafts are compared as well as published entries, and a translated field is compared in every
+language, so an edited draft or a changed translation shows as a change.
+
 Each site's schema version is shown beside its name, so a difference caused by an undeployed
 schema change is easy to spot.
 
-A collection that only one site has is shown as "only on" that site. Up to 20 entries of each
-kind are listed per collection. `--json` lists every one.
+A collection that appears on one site only is shown as "not on staging, or you may not read it
+there". It can't say which, because a site never names a collection you may not read. Up to 20
+entries of each kind are listed per collection. `--json` lists every one.
 
 ### What you may not read stays hidden
 
@@ -65,8 +69,8 @@ you what it holds.
 
 - A field you may read on one site but not the other is listed as "not compared", never as
   changed or the same.
-- A collection or Single you may not read on a site is shown as "not compared: you may not read it
-  on staging", with no count.
+- A collection or Single you may not read on a site is left out there, as your own lists in the
+  admin leave it out: no name and no count.
 
 An entry's own bookkeeping isn't compared: when it was created or last saved, and its revision.
 A save that changed nothing doesn't show up as a change.
@@ -119,8 +123,15 @@ Each fact is lined up for the two sites, and a `≠` marks each one that differs
 It never shows a secret, a key, an address or a connection string. Each site describes itself
 in a fixed set of facts with no place for one.
 
-Reading another site's setup needs the settings permission there (`read-settings`). Its roles
-also need the permission to read roles; without it, the roles show as "not readable".
+Reading a site's setup needs the settings permission there (`read-settings`). A few facts are
+told only to someone the admin would show them to, and show as "not readable" otherwise, marked
+`?`:
+
+- the roles, with the permission to read roles;
+- the email provider, with the permission to read email providers, or to a super admin;
+- the plugins and the storage kind, to a super admin, as System health shows them.
+
+A fact that is not readable on either site isn't compared, and the summary says how many weren't.
 
 ### Two sites sharing one storage folder
 

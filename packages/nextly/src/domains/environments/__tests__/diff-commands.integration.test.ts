@@ -151,7 +151,10 @@ function personOf(id: string, name: string): ResolvedPerson {
 /** The site's facts as the command door makes them for `caller`. */
 function factsFor(caller: RunCaller) {
   if (caller.kind !== "person") throw new Error("a person runs these reads");
-  return siteFactsFor(readAccessCaller({ user: { id: caller.person.id } }), caller);
+  return siteFactsFor(
+    readAccessCaller({ user: { id: caller.person.id } }),
+    caller
+  );
 }
 
 /** Every answer the two comparisons ask a site for, as `ed` reads content and `ada` reads setup. */

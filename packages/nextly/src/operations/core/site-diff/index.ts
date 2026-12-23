@@ -118,12 +118,24 @@ function entryOf(
     titleField !== null && typeof doc[titleField] === "string"
       ? doc[titleField]
       : null;
+  // Every language's values of a translated field, as a read with
+  // `translations: "all"` gives them (`_allLocales`, `{ field: { code: value } }`):
+  // hashed with the field, so a change in one translation is a change. Only a
+  // field the read gave, one the person may read, is looked up.
+  const languages: Record<string, unknown> =
+    typeof doc._allLocales === "object" && doc._allLocales !== null
+      ? (doc._allLocales as Record<string, unknown>)
+      : {};
+  const valueOf = (field: string): unknown =>
+    Object.hasOwn(languages, field)
+      ? { value: doc[field], languages: languages[field] }
+      : doc[field];
   return {
     entry: {
       id,
       title,
       fields: Object.fromEntries(
-        fields.map(field => [field, fieldHash(doc[field])])
+        fields.map(field => [field, fieldHash(valueOf(field))])
       ),
     },
     fields,

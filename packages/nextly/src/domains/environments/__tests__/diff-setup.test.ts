@@ -163,9 +163,13 @@ describe("compareSetup", () => {
         },
       }
     );
-    const byFact = Object.fromEntries(withheld.rows.map(each => [each.fact, each]));
+    const byFact = Object.fromEntries(
+      withheld.rows.map(each => [each.fact, each])
+    );
     // The plugins as one row, since no plugin of the other side can be lined up.
-    expect(withheld.rows.filter(each => each.fact.startsWith("Plugin"))).toEqual([
+    expect(
+      withheld.rows.filter(each => each.fact.startsWith("Plugin"))
+    ).toEqual([
       {
         fact: "Plugins",
         from: "@nextlyhq/plugin-form-builder, @nextlyhq/plugin-seo",
@@ -192,9 +196,17 @@ describe("compareSetup", () => {
   it("tells none set up from withheld for the email provider", () => {
     const none = compareSetup(
       { site: "a", setup: PRODUCTION },
-      { site: "b", setup: { ...PRODUCTION, email: { provider: { kind: null }, catchAllSet: false } } }
+      {
+        site: "b",
+        setup: {
+          ...PRODUCTION,
+          email: { provider: { kind: null }, catchAllSet: false },
+        },
+      }
     );
-    expect(none.rows.find(each => each.fact === "Email provider")).toMatchObject({
+    expect(
+      none.rows.find(each => each.fact === "Email provider")
+    ).toMatchObject({
       from: "Resend",
       to: "none",
       compared: true,
