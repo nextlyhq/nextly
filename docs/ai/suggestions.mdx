@@ -110,7 +110,7 @@ Every suggestion, and every version written from an AI result (a run's draft, or
 - the agent, where one acted for them;
 - how the run started, and the API key it came on, which is a record and never decides who may do anything.
 
-For a version, the record is kept against its number and language, with how it got there (`draft` or `accepted`) and, for an accepted suggestion, who accepted it: `GET /suggestions/origins` answers it, for the languages the caller may read the entry in. Where the field holds a value per language, the value is also recorded as a machine's, with the provider and model as its engine, as the site's translation provenance reads it.
+For a version, the record is kept against its number and language, with how it got there (`draft` or `accepted`) and, for an accepted suggestion, who accepted it: `GET /suggestions/origins` answers it to a caller who may read the entry, for the languages they may read it in. Where the field holds a value per language, the value is also recorded as a machine's, with the provider and model as its engine, as the site's translation provenance reads it.
 
 The activity log has a row for each suggestion made, draft written, suggestion accepted and suggestion dismissed. Its actor is the person (the one the run was for, or who accepted or dismissed), and its facts say what made it, which reads as **"AI (alt-text, gpt-5-mini) for Sara Malik"**, or **"Docs Agent for Sara Malik, using the site's AI"** where an agent acted. A row never holds the value proposed or anything from the entry.
 

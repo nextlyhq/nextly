@@ -185,11 +185,14 @@ export function suggestionRoutes(runtime: AIRuntime): PluginRoute[] {
       handler: async (req, ctx) => {
         const site = siteOf(runtime);
         const { collection, entry, page, limit } = documentNamed(req);
-        // Only the origins in a language the caller may read the entry in,
-        // each language asked of by their own read of the entry in it, as the
-        // suggestions list judges each suggestion in its own. Where none is
-        // theirs to see, the entry itself is asked of, so one they may not
-        // read at all is answered as missing.
+        // The entry first, as the caller reads it in the site's default
+        // language: one they may not read is answered as missing before
+        // anything of its origins is read, so how long the answer takes says
+        // nothing of them. Then only the origins in a language the caller
+        // may read the entry in, each language asked of by their own read of
+        // the entry in it, as the suggestions list judges each suggestion in
+        // its own.
+        await requireReadable(ctx, req, collection, entry);
         const languages = await languagesReadable(
           ctx,
           req,
@@ -197,9 +200,6 @@ export function suggestionRoutes(runtime: AIRuntime): PluginRoute[] {
           entry,
           await originLanguagesOf(site.db, collection, entry)
         );
-        if (languages.length === 0) {
-          await requireReadable(ctx, req, collection, entry);
-        }
         const origins = await aiOriginsOfEntry(
           site.db,
           collection,
