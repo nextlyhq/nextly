@@ -367,6 +367,34 @@ describe("nextly agents setup", () => {
     );
   });
 
+  it("names --config in the command its refusal says applies the plan, so the retry reads the same configuration", async () => {
+    useTools(".claude");
+    const config = "cms/nextly.config.ts";
+    const refused = await setup(
+      { json: true },
+      deps({ canAsk: false, config }).world,
+      "json"
+    );
+    expect(refused.errors).toMatchObject([
+      {
+        code: "AGENTS_SETUP_NEEDS_APPROVAL",
+        next: "Read the plan, then run `nextly agents setup --config cms/nextly.config.ts --json --yes` to apply it.",
+      },
+    ]);
+    // A refresh's refusal names it too.
+    await setup({ yes: true, rules: false }, deps({ config }).world);
+    const refresh = await setup(
+      { refresh: true },
+      deps({ canAsk: false, config: "other/nextly.config.ts" }).world
+    );
+    expect(refresh.errors).toMatchObject([
+      {
+        code: "AGENTS_SETUP_NEEDS_APPROVAL",
+        next: "Read the plan, then run `nextly agents setup --refresh --config other/nextly.config.ts --yes` to apply it.",
+      },
+    ]);
+  });
+
   it("shows the plan with --dry-run, Grok Build's warning in text and JSON, and changes nothing", async () => {
     useTools(".cursor");
     const before = tree(project);

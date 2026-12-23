@@ -393,9 +393,7 @@ async function plannedRun(
 
 /** Whether `file`, a path from the project folder, leads outside it: absolute, or up past it. */
 function leavesProject(file: string): boolean {
-  return (
-    isAbsolute(file) || normalize(file).split(/[\\/]/)[0] === ".."
-  );
+  return isAbsolute(file) || normalize(file).split(/[\\/]/)[0] === "..";
 }
 
 /**
@@ -419,9 +417,7 @@ async function approved(
   deps: AgentsSetupDeps
 ): Promise<boolean | CliError> {
   if (options.yes === true) return true;
-  const words = flags.refresh
-    ? "nextly agents setup --refresh --yes"
-    : retypedWithYes(options);
+  const words = retypedWithYes(options, flags.refresh, deps.config);
   if (mode === "json") return agentsSetupNeedsApproval("json", words);
   if (!deps.canAsk) return agentsSetupNeedsApproval("terminal", words);
   return deps.ask(flags.refresh ? REFRESH_QUESTION : SETUP_QUESTION);
@@ -479,15 +475,39 @@ export async function runAgentsSetup(
   return { exitCode: 0, result: reportOf(plan, sets, flags, applied) };
 }
 
-/** The command as typed, with `--yes`, for the refusal's next step. */
-function retypedWithYes(options: AgentsSetupOptions): string {
+/**
+ * The command as typed, with `--yes`, for the refusal's next step: the configuration file named
+ * with `--config` included, so the run it names reads the same configuration as the plan shown.
+ */
+function retypedWithYes(
+  options: AgentsSetupOptions,
+  refresh: boolean,
+  config: string | undefined
+): string {
+  if (refresh) {
+    return [
+      "nextly agents setup --refresh",
+      ...configWords(config),
+      "--yes",
+    ].join(" ");
+  }
   return [
     "nextly agents setup",
     ...(options.tools === undefined ? [] : [`--tools ${options.tools}`]),
     ...(options.rules === false ? ["--no-rules"] : []),
+    ...configWords(config),
     ...(options.json === true ? ["--json"] : []),
     "--yes",
   ].join(" ");
+}
+
+/** `--config` and its file, as a shell takes it (quoted where it holds anything but a plain path). */
+function configWords(config: string | undefined): string[] {
+  if (config === undefined) return [];
+  return [
+    "--config",
+    /^[\w./@:+-]+$/.test(config) ? config : JSON.stringify(config),
+  ];
 }
 
 /** A dry run's closing lines: each file it would write, and the package it would add first. */
@@ -570,8 +590,7 @@ const REFUSED_BEFORE_ANY_CHANGE: ReadonlySet<string> = new Set([
 
 /** The exit code a run that ended with `error` ends with: 2 for a refusal before anything changed. */
 function exitStatusOf(error: unknown): 1 | 2 {
-  return error instanceof CliError &&
-    REFUSED_BEFORE_ANY_CHANGE.has(error.code)
+  return error instanceof CliError && REFUSED_BEFORE_ANY_CHANGE.has(error.code)
     ? 2
     : 1;
 }

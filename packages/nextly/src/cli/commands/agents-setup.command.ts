@@ -10,17 +10,27 @@ import { withDryRun } from "../dry-run";
 import { declareFirstLine, startLine } from "../first-line";
 import { lazyAction } from "../lazy-action";
 import { FLAG_HELP } from "../render/flags";
+import { singularAliasOf } from "../render/names";
 
-/** The `nextly agents` group, made here: `agents setup` is its first command. */
+/**
+ * The `nextly agents` group, made here: `agents setup` is its first command. It answers to its
+ * singular from the start (`nextly agent setup`), as core's naming gives the `agents` group and
+ * as the operation list gives every plural group it builds, so the group's names stay the same
+ * when its commands move onto the list.
+ */
 function agentsGroup(program: Command): Command {
-  return (
-    program.commands.find(command => command.name() === "agents") ??
-    program
-      .command("agents")
-      .description(
-        "Set up the coding tools that work on this project (experimental)"
-      )
+  const existing = program.commands.find(
+    command => command.name() === "agents"
   );
+  if (existing !== undefined) return existing;
+  const group = program
+    .command("agents")
+    .description(
+      "Set up the coding tools that work on this project (experimental)"
+    );
+  const singular = singularAliasOf("agents");
+  if (singular !== undefined) group.alias(singular);
+  return group;
 }
 
 /** Register `nextly agents setup` under the `nextly agents` group. */
