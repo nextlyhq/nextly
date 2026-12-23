@@ -80,6 +80,36 @@ function resolve(
   });
 }
 
+describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules keep", () => {
+  const denySecret = (document: Record<string, unknown>) => {
+    for (const row of (document.lines ?? []) as Record<string, unknown>[]) {
+      delete row.secret;
+    }
+    return Promise.resolve();
+  };
+  const stored = { lines: [{ id: "s", secret: "kept" }] };
+  const update = { lines: [{ words: "new" }] };
+
+  it("refuses a save, asking for the rows' ids", async () => {
+    await expect(
+      keepDeniedAtStored({ update, stored, applyRules: denySecret })
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      publicData: { errors: [{ code: "ROW_ID_REQUIRED", path: "lines" }] },
+    });
+  });
+
+  it("keeps them beside the stored rows on a restore or a field rewrite, never refusing", async () => {
+    const { kept } = await keepDeniedAtStored({
+      update,
+      stored,
+      applyRules: denySecret,
+      idlessCopies: "keep",
+    });
+    expect(kept.lines).toEqual([{ id: "s", secret: "kept" }, { words: "new" }]);
+  });
+});
+
 describe("storedProvenance of a list with a row the caller adds without an id", () => {
   it("records only the stored row put back, never the caller's new row", () => {
     const putBack = { id: "s", secret: "kept" };

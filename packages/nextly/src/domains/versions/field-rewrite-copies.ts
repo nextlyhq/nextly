@@ -167,6 +167,8 @@ export async function refuseRewriteKeptByFieldRules(args: {
     ...args.rules,
     data: probe,
     stored: { [field]: structuredClone(args.current) },
+    // A field rewrite copies what the system holds, never refused for rows without ids.
+    idlessCopies: "keep",
   });
   if (Object.hasOwn(probe, field) && sameSharedValue(probe[field], written)) {
     return;

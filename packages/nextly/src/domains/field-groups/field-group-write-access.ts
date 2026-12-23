@@ -103,6 +103,8 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   storedIn?: StoredFieldGroupsInLanguages;
   /** What the writer may not read of the document they save; see {@link unreadBy}. */
   unread?: UnreadValues;
+  /** See `keepDeniedAtStored`'s `idlessCopies`: `"keep"` for a restore or a field rewrite. */
+  idlessCopies?: "refuse" | "keep";
 }): Promise<{
   storedPaths: ReadonlySet<string>;
   storedValues: ReadonlyMap<string, unknown>;
@@ -129,6 +131,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
       fields: params.fields,
       fieldGroupFields,
       access: withGrants(params.access, params.executor),
+      idlessCopies: params.idlessCopies,
       translations: params.storedIn
         ? translationsOf(params.storedIn, params.fields, fieldGroupFields)
         : undefined,
@@ -150,6 +153,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
       });
     },
     unread: params.unread,
+    idlessCopies: params.idlessCopies,
   });
   // The paths that now hold the row's own value, for the whole-number rule
   // to leave to the row: the write is judged after this, and a legacy
@@ -835,6 +839,8 @@ async function keepProtectedStoredInstances(params: {
   fieldGroupFields: FieldGroupFieldsBySlug;
   access: FieldGroupWriteAccess;
   translations?: (id: string) => Promise<Record<string, unknown>[]>;
+  /** See `keepDeniedAtStored`'s `idlessCopies`. */
+  idlessCopies?: "refuse" | "keep";
 }): Promise<void> {
   for (const field of directFieldGroupFields(params.fields)) {
     const name = nameOf(field);
@@ -855,7 +861,10 @@ async function keepProtectedStoredInstances(params: {
           params
         )
       : await keptInstanceList(name, sent, storedRows, slugOf, params);
-    if (!holdsOne) refuseIdlessBesidePutBack(name, sent, kept, storedRows);
+    refuseIdlessBesidePutBack(name, sent, kept, storedRows, {
+      holdsOne,
+      idlessCopies: params.idlessCopies,
+    });
     if (kept !== undefined) {
       params.data[name] = putBackAsHeld(kept, storedRows, params, {
         name,
@@ -889,9 +898,13 @@ function refuseIdlessBesidePutBack(
   name: string,
   sent: unknown,
   kept: unknown,
-  storedRows: readonly Record<string, unknown>[]
+  storedRows: readonly Record<string, unknown>[],
+  // A field holding one instance, and a restore or a field rewrite (`"keep"`), are never refused.
+  how: { holdsOne: boolean; idlessCopies: "refuse" | "keep" | undefined }
 ): void {
-  if (kept === undefined) return;
+  if (kept === undefined || how.holdsOne || how.idlessCopies === "keep") {
+    return;
+  }
   const rows = rowsOf(sent);
   // Only a resend that names no stored instance at all: where the update carries some instances'
   // ids, one without an id is an instance it adds, as the editor adds one.

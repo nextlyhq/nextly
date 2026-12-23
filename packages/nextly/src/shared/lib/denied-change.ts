@@ -301,6 +301,12 @@ export async function keepDeniedAtStored(input: {
   unread?: UnreadValues;
   /** Rows of `update` an earlier pass settled, which stay as they are. */
   settled?: WeakSet<object>;
+  /**
+   * Whether rows sent without ids beside stored rows the rules keep are refused (`"refuse"`, a
+   * save) or kept beside them (`"keep"`): a restore or a field rewrite, which writes what the
+   * system holds rather than what a client sent, keeps its pairing and is never refused.
+   */
+  idlessCopies?: "refuse" | "keep";
 }): Promise<{
   /** The document to write: the update, with denied values kept from the row. */
   kept: Record<string, unknown>;
@@ -342,7 +348,10 @@ export async function keepDeniedAtStored(input: {
   }
   // Rows sent without ids are new: where the rules keep stored rows the update leaves out beside
   // them, the list would hold both, so the save is refused and asked for the rows' ids instead.
-  const doubled = idlessBesideKept(input.update, out, stored, "");
+  const doubled =
+    input.idlessCopies === "keep"
+      ? undefined
+      : idlessBesideKept(input.update, out, stored, "");
   if (doubled !== undefined) refuseIdlessBesideKept(doubled);
   return {
     kept: input.unread ? await withUnread(out, input.unread) : out,

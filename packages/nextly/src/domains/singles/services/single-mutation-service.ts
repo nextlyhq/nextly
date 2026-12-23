@@ -8406,6 +8406,8 @@ export class SingleMutationService extends BaseService {
           };
     return stored => async data => {
       await keepDeniedAtStoredOnUpdate({
+        // A restore writes what a version holds, never refused for rows without ids.
+        idlessCopies: "keep",
         data,
         stored,
         ...(storedIn ? { storedIn } : {}),

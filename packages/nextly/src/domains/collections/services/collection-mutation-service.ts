@@ -5158,6 +5158,8 @@ export class CollectionMutationService extends BaseService {
     executor?: unknown;
     /** The caller's transaction, whose `executor` it is, for a write made inside one. */
     tx?: TransactionContext;
+    /** See `keepDeniedAtStored`'s `idlessCopies`: `"keep"` for a restore. */
+    idlessCopies?: "refuse" | "keep";
     /**
      * The paths that hold a value kept from the stored row because a rule
      * denies it to this writer, with the value each path holds, so the
@@ -5191,6 +5193,7 @@ export class CollectionMutationService extends BaseService {
       executor: args.executor,
     });
     return keepDeniedAtStoredOnUpdate({
+      idlessCopies: args.idlessCopies,
       data: args.data,
       stored: await storedIn.read(args.params.locale),
       storedIn,
@@ -27469,6 +27472,8 @@ export class CollectionMutationService extends BaseService {
             params,
             executor,
             tx,
+            // A restore writes what a version holds, never refused for rows without ids.
+            idlessCopies: "keep",
           });
           // And its field groups' instances, as their own writes judge an
           // update of an instance the entry holds.
