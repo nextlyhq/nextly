@@ -159,6 +159,14 @@ const notRunning: RecordForAudienceInput<ScheduledWorkNoticeData> = {
   actor: null,
 };
 
+const emailStopped: RecordForAudienceInput<EmailNotSendingNoticeData> = {
+  kind: EMAIL_NOT_SENDING_NOTICE,
+  subjectId: "email-sending",
+  occurrence: "2026-12-01T00:00:00.000Z",
+  data: { band: "some", since: "2026-12-01T00:00:00.000Z" },
+  actor: null,
+};
+
 let record: MockInstance<NoticesService["record"]>;
 
 beforeEach(() => {
@@ -190,49 +198,62 @@ describe("who a system alert reaches", () => {
   });
 
   it("records email that isn't sending for those holding Receive system alerts and the email settings' read", async () => {
-    await noticesService().recordForAudience<EmailNotSendingNoticeData>({
-      kind: EMAIL_NOT_SENDING_NOTICE,
-      subjectId: "email-sending",
-      occurrence: "2026-12-01T00:00:00.000Z",
-      data: { band: "some", since: "2026-12-01T00:00:00.000Z" },
-      actor: null,
-    });
+    await noticesService().recordForAudience(emailStopped);
     expect(recordedFor(record)).toEqual(["owner", "ops"]);
   });
 });
 
+/** The warning where nobody holds "Receive system alerts". */
+const NOBODY_HOLDS =
+  'No one receives system alerts; give "Receive system alerts" to a role.';
+
+/** The warning where its holders can't open the alert's screen, `screen`. */
+const cannotOpen = (screen: string) =>
+  `No one receives this system alert: the people with "Receive system alerts" can't open its screen; give them "${screen}" too.`;
+
 describe("a system alert nobody receives", () => {
-  it("records nothing, and says so once an hour at most", async () => {
+  it("records nothing, and says so once an hour at most for each kind", async () => {
     const logger = { warn: vi.fn<NoticesLogger["warn"]>() };
     const service = noticesService(logger, async () => []);
     const start = Date.parse("2026-12-01T10:00:00.000Z");
     vi.useFakeTimers({ toFake: ["Date"], now: start });
 
     await service.recordForAudience(failure);
-    // Another kind in the same hour: still the one line.
+    // The same kind again within the hour: no second line.
+    vi.setSystemTime(start + 30 * 60_000);
+    await service.recordForAudience(failure);
+    // Another kind within the hour: a line of its own.
     vi.setSystemTime(start + 59 * 60_000);
     await service.recordForAudience(notRunning);
     expect(record).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledTimes(1);
-    expect(logger.warn).toHaveBeenCalledWith(
-      'No one receives system alerts; give "Receive system alerts" to a role.',
-      { kind: "jobs.failed" }
-    );
+    expect(logger.warn.mock.calls).toEqual([
+      [NOBODY_HOLDS, { kind: "jobs.failed" }],
+      [NOBODY_HOLDS, { kind: "jobs.not-running" }],
+    ]);
 
-    // An hour after the first line, the next.
+    // An hour after the first kind's line, its next; the other kind's hour
+    // has not passed yet.
     vi.setSystemTime(start + 60 * 60_000);
     await service.recordForAudience(failure);
-    expect(logger.warn).toHaveBeenCalledTimes(2);
+    await service.recordForAudience(notRunning);
+    expect(logger.warn.mock.calls.slice(2)).toEqual([
+      [NOBODY_HOLDS, { kind: "jobs.failed" }],
+    ]);
   });
 
-  it("counts holders the screen check leaves out as nobody", async () => {
+  it("names the screen's permission, not Receive system alerts, when its holders can't open the alert's screen", async () => {
     const logger = { warn: vi.fn<NoticesLogger["warn"]>() };
     // A site whose only holder of the permission can open no screen.
     const onlyReceiveOnly = async (audience: NoticeAudience) =>
       (await holdersOf(audience)).filter(userId => userId === "receiveOnly");
-    await noticesService(logger, onlyReceiveOnly).recordForAudience(failure);
+    const service = noticesService(logger, onlyReceiveOnly);
+    await service.recordForAudience(failure);
+    await service.recordForAudience(emailStopped);
     expect(record).not.toHaveBeenCalled();
-    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn.mock.calls).toEqual([
+      [cannotOpen("manage-background-jobs"), { kind: "jobs.failed" }],
+      [cannotOpen("read-email-providers"), { kind: "email.not-sending" }],
+    ]);
   });
 });
 
@@ -299,7 +320,7 @@ describe("whether a system alert's email goes", () => {
     };
     setNextlyLogger(logger);
     try {
-      vi.stubEnv("NEXTLY_SYSTEM_ALERT_EMAILS", "no");
+      vi.stubEnv("NEXTLY_SYSTEM_ALERT_EMAILS", "maybe");
       storeSetting(true);
       expect(
         await noticesService().emailWanted("ops", registered("jobs.failed"))
@@ -323,8 +344,16 @@ describe("the environment override as it is read", () => {
     ["off", "off"],
     ["OFF", "off"],
     ["  off\n", "off"],
+    ["false", "off"],
+    ["FALSE", "off"],
+    ["0", "off"],
+    ["no", "off"],
+    [" No ", "off"],
     ["on", null],
     ["On", null],
+    ["true", null],
+    ["1", null],
+    ["YES", null],
     ["", null],
     ["   ", null],
   ])("reads %j as %j", (value, expected) => {

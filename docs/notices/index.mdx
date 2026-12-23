@@ -208,16 +208,20 @@ admins, who usually have the Admin role, therefore aren't sent the site's failur
 to give them the permission. Someone who loses either permission stops seeing these alerts at once,
 including ones already in their Inbox, and sees them again if it comes back.
 
-**When you upgrade** from an earlier release, people with the Admin role stop getting these alerts,
-and their open ones leave their Inbox: the permission is not given to anyone automatically. Each
-super admin gets one notice in For you, "System alerts now go only to people with “Receive system
-alerts”", linking to Roles. It is told once, only to super admins whose accounts existed before the
-upgrade, and is never emailed.
+**When you upgrade** from an earlier release, people with the Admin role stop getting these three
+alerts, in their Inbox and by email, and their open ones leave their Inbox: the permission is not
+given to anyone automatically. The dashboard's Needs attention is unchanged: it still lists email that
+isn't sending to everyone who may change the email settings. Each super admin gets one notice in For
+you, "System alerts now go only to people with “Receive system alerts”", linking to Roles. It is told
+once, only to super admins whose accounts existed before the upgrade, and is never emailed.
 
-**If nobody holds the permission** (every super admin deactivated, and no role given it), a system
-alert is recorded for nobody and the site logs, at most once an hour, `No one receives system alerts;
-give "Receive system alerts" to a role.` The failure is still shown where it happened, such as on the
-Background Jobs screen.
+**If nobody receives an alert**, it is recorded for nobody, and the site logs one warning for that
+alert at most once an hour. Where nobody holds the permission (every super admin deactivated, and no
+role given it), the warning is `No one receives system alerts; give "Receive system alerts" to a
+role.` Where people hold it but none may open the alert's screen, it names that screen's permission
+instead, such as `No one receives this system alert: the people with "Receive system alerts" can't
+open its screen; give them "manage-background-jobs" too.` The failure is still shown where it
+happened, such as on the Background Jobs screen.
 
 #### Email system alerts
 
@@ -231,11 +235,11 @@ A staging site often runs on a copy of production's database, which would carry 
 with it. So the setting can also be turned off where the site is deployed, with the environment
 variable `NEXTLY_SYSTEM_ALERT_EMAILS`:
 
-| Value       | What it does                                                                                  |
-| ----------- | --------------------------------------------------------------------------------------------- |
-| `off`       | System alert emails are off whatever the setting says. The setting can't be changed meanwhile |
-| `on`, unset | The setting decides                                                                           |
-| other       | Ignored, with one warning in the log; the setting decides                                     |
+| Value                           | What it does                                                                                  |
+| ------------------------------- | --------------------------------------------------------------------------------------------- |
+| `off`, `false`, `0`, `no`       | System alert emails are off whatever the setting says. The setting can't be changed meanwhile |
+| `on`, `true`, `1`, `yes`, unset | The setting decides                                                                           |
+| other                           | Ignored, with one warning in the log; the setting decides                                     |
 
 Values are read in any case, with spaces around them ignored. Removing the variable gives back
 whatever the setting held. The setting is one of the site's own, so an export, an import or a

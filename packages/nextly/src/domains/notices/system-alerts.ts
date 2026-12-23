@@ -74,16 +74,22 @@ export function isSystemAlertsAudience(
 }
 
 /**
- * How often an install says that nobody receives system alerts, at most: an
- * alert that finds no one may be reported on every pass of the jobs and every
- * read of an Inbox, and one line an hour is enough to be acted on.
+ * How often an install says that nobody receives a system alert, at most,
+ * for each kind: an alert that finds no one may be reported on every pass of
+ * the jobs and every read of an Inbox, and one line an hour is enough to be
+ * acted on, while another kind finding no one is news of its own.
  */
 const NOBODY_RECEIVES_WARN_EVERY_MS = 60 * 60 * 1000;
 
 /**
- * What an install says when a system alert reaches nobody: one warning, at
- * most once an hour whichever kind it was, naming the permission to give.
- * Each notices service keeps its own, so each install says it for itself.
+ * What an install says when a system alert reaches nobody: one warning per
+ * kind, at most once an hour each, naming what to give. Called with how many
+ * people hold "Receive system alerts" (`holders`) and the screen the alert
+ * links to (`screen`, the kind's `alsoHolding`). Where nobody holds the
+ * permission, it names the permission; where people hold it but none can
+ * open the screen, it names the screen's permission instead, since giving
+ * "Receive system alerts" to more roles would not help. Each notices service
+ * keeps its own, so each install says it for itself.
  *
  * @experimental
  */
@@ -91,16 +97,19 @@ export function nobodyReceivesWarning(
   logger:
     | { warn(message: string, context?: Record<string, unknown>): void }
     | undefined
-): (kind: string) => void {
-  let warnedAt: number | null = null;
-  return kind => {
+): (kind: string, holders: number, screen?: NoticeAudience) => void {
+  const warnedAt = new Map<string, number>();
+  return (kind, holders, screen) => {
     const now = Date.now();
-    if (warnedAt !== null && now - warnedAt < NOBODY_RECEIVES_WARN_EVERY_MS) {
+    const last = warnedAt.get(kind);
+    if (last !== undefined && now - last < NOBODY_RECEIVES_WARN_EVERY_MS) {
       return;
     }
-    warnedAt = now;
+    warnedAt.set(kind, now);
     logger?.warn(
-      'No one receives system alerts; give "Receive system alerts" to a role.',
+      holders === 0 || screen === undefined
+        ? 'No one receives system alerts; give "Receive system alerts" to a role.'
+        : `No one receives this system alert: the people with "Receive system alerts" can't open its screen; give them "${screen.action}-${screen.resource}" too.`,
       { kind }
     );
   };

@@ -61,14 +61,22 @@ export const SYSTEM_ALERTS_META_PREFIX = "system-alerts.";
 const SYSTEM_ALERT_EMAILS_KEY = `${SYSTEM_ALERTS_META_PREFIX}emails`;
 
 /**
+ * The values that turn the emails off: `off`, and the other spellings of "no"
+ * a deployment's environment commonly carries.
+ */
+const OFF_VALUES = ["off", "false", "0", "no"] as const;
+const TURNS_OFF: ReadonlySet<string> = new Set(OFF_VALUES);
+
+/**
  * The override's accepted values, parsed at the boundary: trimmed and in any
- * case. `off` turns the emails off; `on` leaves them to the setting.
+ * case. Each of {@link OFF_VALUES} turns the emails off; `on`, `true`, `1`
+ * and `yes` leave them to the setting.
  */
 const OverrideValue = z
   .string()
   .trim()
   .toLowerCase()
-  .pipe(z.enum(["on", "off"]));
+  .pipe(z.enum([...OFF_VALUES, "on", "true", "1", "yes"]));
 
 /**
  * The stored record, parsed at the database boundary. `changeId` is the
@@ -114,9 +122,10 @@ export interface SystemAlertEmailsReader {
 const warnedValues = new Set<string>();
 
 /**
- * The override as the environment sets it: `off`, or `null` where it leaves
- * the emails to the setting (no value, an empty one, `on`, or a value it does
- * not accept, which is warned about once).
+ * The override as the environment sets it: `off` for any of the values that
+ * turn the emails off ({@link OFF_VALUES}), or `null` where it leaves them to
+ * the setting (no value, an empty one, `on` or another spelling of yes, or a
+ * value it does not accept, which is warned about once).
  *
  * @experimental
  */
@@ -124,12 +133,12 @@ export function systemAlertEmailsOverride(env: Env): "off" | null {
   const raw = env[SYSTEM_ALERT_EMAILS_VARIABLE];
   if (raw === undefined || raw.trim() === "") return null;
   const parsed = OverrideValue.safeParse(raw);
-  if (parsed.success) return parsed.data === "off" ? "off" : null;
+  if (parsed.success) return TURNS_OFF.has(parsed.data) ? "off" : null;
   if (!warnedValues.has(raw)) {
     warnedValues.add(raw);
     getNextlyLogger().warn({
       kind: "system-alert-emails-invalid-override",
-      message: `${SYSTEM_ALERT_EMAILS_VARIABLE} accepts "off" or "on"; its value is ignored, so the "Email system alerts" setting decides.`,
+      message: `${SYSTEM_ALERT_EMAILS_VARIABLE} accepts "off", "false", "0" or "no" to turn system alert emails off, and "on", "true", "1" or "yes" to leave them to the setting; its value is ignored, so the "Email system alerts" setting decides.`,
     });
   }
   return null;

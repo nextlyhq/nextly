@@ -448,8 +448,8 @@ export class NoticesService {
   private tableKnownPresent = false;
   private warnedMissing = false;
 
-  /** Says, at most once an hour on this install, that nobody receives system alerts. */
-  private readonly warnNobodyReceives: (kind: string) => void;
+  /** Says, at most hourly per kind, that a system alert reaches nobody. */
+  private readonly warnNobodyReceives: ReturnType<typeof nobodyReceivesWarning>;
 
   /** Each person's notification settings, read and written on the same db. */
   private readonly settings: NoticeSettings;
@@ -619,7 +619,7 @@ export class NoticesService {
    *
    * A system alert that reaches nobody (no one holds "Receive system alerts"
    * and can open its screen) is recorded for nobody, and the install says so
-   * in its log at most once an hour; the area's own screen still shows the
+   * in its log at most once an hour for each kind; its own screen shows the
    * problem.
    *
    * @returns each person's write, with whom it was for, in no particular
@@ -644,11 +644,12 @@ export class NoticesService {
     if (!(await this.tablePresent())) return [];
     const also = input.kind.alsoHolding;
     const alsoHeld = also === undefined ? null : new Set(await holders(also));
-    const recipients = (await holders(audience)).filter(
+    const held = await holders(audience);
+    const recipients = held.filter(
       userId => alsoHeld === null || alsoHeld.has(userId)
     );
     if (recipients.length === 0 && isSystemAlertsAudience(audience)) {
-      this.warnNobodyReceives(input.kind.key);
+      this.warnNobodyReceives(input.kind.key, held.length, also);
     }
     const results: AudienceRecordResult[] = [];
     for (const userId of recipients) {

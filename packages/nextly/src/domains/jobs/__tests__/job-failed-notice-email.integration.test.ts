@@ -17,6 +17,12 @@
  * set to `off` while the setting is on, the same failures are still recorded
  * for both, and no summary is sent.
  *
+ * Who may see an alert is asked again at read time, so an item already
+ * stored is hidden from a person who may not see it now: one written for a
+ * person with the Admin role as the earlier release wrote it, and one whose
+ * person has since lost `manage-background-jobs`. Each is left out of their
+ * Inbox's list and counts, and their queued summary sends nothing.
+ *
  * The clock is held (`Date` only) at chosen instants inside an hour that has
  * not begun yet, so the three failures cannot straddle a real hour boundary
  * and every row the test writes is newer than those its fixtures wrote.
@@ -50,6 +56,7 @@ import {
   NOTICE_SUMMARY_SEND_DELAY_MS,
   type NoticeSummaryJobInput,
 } from "../../notices/notice-summary-queue";
+import type { NoticesService } from "../../notices/notices-service";
 import { seedLiveAuthor } from "../../releases/__tests__/helpers/live-author";
 import { JOB_FAILED_NOTICE } from "../job-failed-notice";
 import { JobRegistry, defineJob } from "../job-registry";
@@ -293,6 +300,50 @@ async function openAlerts(t: TestNextly): Promise<Map<string, number>> {
   return counts;
 }
 
+/** One person's failed job alerts as stored: what each was recorded about. */
+async function alertRowsOf(t: TestNextly, userId: string) {
+  const rows = await t.adapter.select<Record<string, unknown>>(NOTICES_TABLE, {
+    columns: ["subjectId", "occurrence", "data"],
+    where: {
+      and: [
+        { column: "kind", op: "=", value: JOB_FAILED_NOTICE.key },
+        { column: "userId", op: "=", value: userId },
+      ],
+    },
+  });
+  return rows.map(row => ({
+    subjectId: String(row.subjectId),
+    occurrence: String(row.occurrence),
+    data: parsed(row.data) as { slug: string; error: string },
+  }));
+}
+
+/**
+ * What `userId`'s Inbox shows of the failed job alert now, as its screens
+ * read it: the Alerts tab's rows and total, and the tab's count, each of
+ * this kind only, so another alert the held clock may raise is not counted.
+ * A kind the person may not see reads as empty: the read-time check.
+ */
+async function inboxOf(userId: string) {
+  const notices = container.get<NoticesService>("noticesService");
+  const scope = { userId, tab: "alerts" as const, kind: JOB_FAILED_NOTICE.key };
+  const page = await notices.find(scope);
+  return {
+    rows: page.rows.length,
+    total: page.total,
+    counted: await notices.count(scope),
+  };
+}
+
+/** The open alerts the Inbox's button counts for `userId`, of every kind. */
+async function buttonAlerts(userId: string): Promise<number> {
+  return (await container.get<NoticesService>("noticesService").counts(userId))
+    .alerts;
+}
+
+const SHOWN_ONE = { rows: 1, total: 1, counted: 1 };
+const SHOWN_NONE = { rows: 0, total: 0, counted: 0 };
+
 /** The summary emails of this kind the provider was handed, by address, sorted. */
 function summaryEmailsTo(): string[] {
   return sent
@@ -442,6 +493,82 @@ describe.each(getConfiguredTestDialects())(
       vi.useRealTimers();
       const again = await failThreeAndSend(t, 5);
       expect(again.emailed).toHaveLength(2);
+    });
+
+    it("hides an alert written for an Admin-role user the earlier way: their Inbox lists and counts none, and their summary sends nothing", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper, adminRole } = await people(t);
+      await sendEmail(t);
+      const to = await addresses(t);
+      const windowStart = (Math.floor(Date.now() / HOUR) + 2) * HOUR;
+      const windowEnd = windowStart + HOUR;
+      sent.length = 0;
+      vi.useFakeTimers({ toFake: ["Date"], now: windowStart + 5 * MINUTE });
+      await failOne(t, failingRegistry());
+
+      // The same alert written for the Admin-role user as the earlier
+      // release wrote it, for every holder of manage-background-jobs, its
+      // summary queued with it: what an upgraded site's database holds.
+      const [stored] = await alertRowsOf(t, admin);
+      expect(stored).toBeDefined();
+      const written = await container
+        .get<NoticesService>("noticesService")
+        .record({
+          kind: JOB_FAILED_NOTICE,
+          userId: adminRole,
+          subjectId: String(stored?.subjectId),
+          occurrence: String(stored?.occurrence),
+          data: stored?.data ?? { slug: SLUG, error: "" },
+          actor: null,
+        });
+      // Positive controls: the item and its summary job stand.
+      expect(written.created).toBe(true);
+      expect((await openAlerts(t)).get(adminRole)).toBe(1);
+      expect((await summaryJobs(t)).map(job => job.input.userId)).toContain(
+        adminRole
+      );
+
+      expect(await inboxOf(adminRole)).toEqual(SHOWN_NONE);
+      expect(await buttonAlerts(adminRole)).toBe(0);
+      expect(await inboxOf(admin)).toEqual(SHOWN_ONE);
+
+      vi.setSystemTime(windowEnd + NOTICE_SUMMARY_SEND_DELAY_MS + 1000);
+      await jobsPass(t);
+      expect(summaryEmailsTo()).toEqual([to.get(admin), to.get(keeper)].sort());
+    });
+
+    it("hides an alert from a person who loses manage-background-jobs: their Inbox lists and counts none, and their summary sends nothing", async () => {
+      const t = await boot(dialect);
+      const { admin, keeper } = await people(t);
+      await sendEmail(t);
+      const to = await addresses(t);
+      const windowStart = (Math.floor(Date.now() / HOUR) + 2) * HOUR;
+      const windowEnd = windowStart + HOUR;
+      sent.length = 0;
+      vi.useFakeTimers({ toFake: ["Date"], now: windowStart + 5 * MINUTE });
+      await failOne(t, failingRegistry());
+      // Positive controls: the keeper holds both, sees it, and has a summary
+      // queued for the hour.
+      expect(await inboxOf(keeper)).toEqual(SHOWN_ONE);
+      expect(
+        (await summaryJobs(t)).map(job => job.input.userId).sort()
+      ).toEqual([admin, keeper].sort());
+
+      // The keeper's role is changed to Receive system alerts alone.
+      const ids = await permissionIds(t, ["receive-system-alerts"]);
+      await giveRole(t, keeper, "Alerts kept", [
+        String(ids.get("receive-system-alerts")),
+      ]);
+
+      expect(await inboxOf(keeper)).toEqual(SHOWN_NONE);
+      expect(await buttonAlerts(keeper)).toBe(0);
+      expect(await inboxOf(admin)).toEqual(SHOWN_ONE);
+      // Hidden as it is read, not removed: the item still stands.
+      expect((await openAlerts(t)).get(keeper)).toBe(1);
+
+      vi.setSystemTime(windowEnd + NOTICE_SUMMARY_SEND_DELAY_MS + 1000);
+      await jobsPass(t);
+      expect(summaryEmailsTo()).toEqual([to.get(admin)]);
     });
   }
 );

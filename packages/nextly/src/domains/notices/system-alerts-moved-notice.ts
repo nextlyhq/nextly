@@ -71,7 +71,10 @@ export const SYSTEM_ALERTS_MOVED_NOTICE = defineNoticeKind<
   data: movedData,
   render: () => ({
     title: "System alerts now go only to people with “Receive system alerts”",
-    body: "Admins no longer get failed job, scheduled work or email alerts unless you give their role this permission in Roles. Super admins still get them.",
+    // What moved is the three alerts, in the Inbox and by email; the
+    // dashboard's Needs attention still lists email that isn't sending to
+    // whoever may change the email settings, so it is named as unchanged.
+    body: "Admins no longer get the failed job, scheduled work or email-not-sending alerts, in their Inbox or by email, unless you give their role this permission in Roles. Super admins still get them. Needs attention on the dashboard is unchanged.",
   }),
   link: ids =>
     Promise.resolve(new Map(ids.map(id => [id, ROLES_PATH] as const))),

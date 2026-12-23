@@ -5,7 +5,10 @@
  *
  * - Reading and changing both ask what a system alert's recipients hold,
  *   "Receive system alerts" AND `manage-background-jobs`: a person with
- *   either alone is refused, as is no one signed in.
+ *   either alone is refused, as is no one signed in. A super admin, who
+ *   holds both by the bypass, may do either.
+ * - A change takes `{ "enabled": boolean }` and nothing else: anything else
+ *   is refused as invalid before anything moves.
  * - Only a signed-in person may do either: an API key whose role holds both,
  *   a super-admin's full-access key and an agent pass are each refused.
  * - A change from another site's page is refused before anything moves.
@@ -107,6 +110,8 @@ for (const dialect of getConfiguredTestDialects()) {
     let jobsManager: { headers: Headers; id: string };
     /** Receives system alerts, and may not open the jobs screen. */
     let receiverOnly: { headers: Headers; id: string };
+    /** The install's first account, its super admin, signed in. */
+    let superAdmin: { headers: Headers; id: string };
     /** A role-based key whose role holds both. */
     let recipientKey: string;
     /** The super-admin's full-access key. */
@@ -213,6 +218,16 @@ for (const dialect of getConfiguredTestDialects()) {
       receiverOnly = await person(services, "ae-receiver-only", [
         "receive-system-alerts",
       ]);
+      const superRole = await services.roles.ensureSuperAdminRole();
+      superAdmin = {
+        headers: {
+          cookie: `nextly_session=${await signAccessToken(
+            await claimsFor(rootId, "root", superRole.id),
+            SECRET
+          )}`,
+        },
+        id: rootId,
+      };
       recipientKey = await keyOf(recipient.id, "role-based", recipient.roleId);
       superAdminKey = await keyOf(rootId, "full-access");
       agentPass = await signAccessToken(
@@ -293,6 +308,29 @@ for (const dialect of getConfiguredTestDialects()) {
         expect(await storedSetting()).toBeUndefined();
       }
     );
+
+    it("lets a super admin's session read and change it", async () => {
+      expect((await rest("GET", superAdmin.headers)).status).toBe(200);
+      const answer = await rest("PATCH", superAdmin.headers, {
+        enabled: false,
+      });
+      expect(answer.status).toBe(200);
+      expect(await storedSetting()).toMatchObject({
+        enabled: false,
+        changedBy: { type: "user", id: superAdmin.id },
+      });
+    });
+
+    it.each([
+      ["a value that is not a boolean", { enabled: "no" }],
+      ["a field it does not take", { enabled: false, extra: true }],
+    ])("refuses %s as invalid, and nothing moves", async (_name, body) => {
+      const rowsBefore = (await settingRows()).length;
+      const answer = await rest("PATCH", recipient.headers, body);
+      expect(answer.status).toBe(400);
+      expect(await storedSetting()).toBeUndefined();
+      expect(await settingRows()).toHaveLength(rowsBefore);
+    });
 
     it("refuses no one signed in", async () => {
       expect((await rest("GET", {})).status).toBe(401);
