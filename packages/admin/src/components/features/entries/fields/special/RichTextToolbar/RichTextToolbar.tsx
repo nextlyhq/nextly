@@ -384,8 +384,9 @@ export function RichTextToolbar({
         </>
       )}
 
-      {/* Insert Dropdown, with Insert image beside it as a button of its own: the commonest
-          thing added, one press away rather than inside the menu (which still lists it). */}
+      {/* The Add menu, with Add image beside it as a button of its own: the commonest
+          thing added, one press away rather than inside the menu (which still lists it).
+          Called Add, as the menu is: the editor's one word for putting something in. */}
       {hasMedia && (
         <>
           <Separator orientation="vertical" className="h-6 mx-1" />
@@ -393,7 +394,7 @@ export function RichTextToolbar({
             <ToolbarButton
               onClick={insertImage}
               disabled={disabled}
-              tooltip="Insert image"
+              tooltip="Add image"
             >
               <Image className="h-4 w-4" />
             </ToolbarButton>

@@ -107,7 +107,11 @@ const _rotate: Promise<AiAppPassResult<AiAppPassTokens>> | undefined =
   _passes?.rotate("refresh", {
     clientId: "https://app.example/oauth/client.json",
   });
-_passes?.registerAudience("https://site.example/admin/api/mcp");
+// A door registers its path, and reads back the audience core made of it, or
+// null on a site with no configured address.
+const _audience: string | null | undefined =
+  _passes?.registerAudience("/admin/api/mcp");
+void _audience;
 void _refused;
 void _checked;
 void _check;
