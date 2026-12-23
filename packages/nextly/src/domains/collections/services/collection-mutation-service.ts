@@ -355,9 +355,11 @@ import {
   storedLanguageCodes,
 } from "../../i18n/localization-source";
 import { COMPANION_DEFAULT_STATUS } from "../../i18n/migration/generate-up";
-import { reachesLocalizedFieldGroup } from "../../i18n/per-language-fields";
 import {
-  contentDiffersByLanguage,
+  keepsContentPerLanguage,
+  reachesLocalizedFieldGroup,
+} from "../../i18n/per-language-fields";
+import {
   publishesPerLanguage,
   storesPerLanguage,
 } from "../../i18n/per-language-storage";
@@ -6903,6 +6905,28 @@ export class CollectionMutationService extends BaseService {
    * depth, read on `tx` where one is given. None without the field-group
    * service, which a boot without field groups does not register.
    */
+  /**
+   * Whether the collection keeps any of its content per language (`keepsContentPerLanguage`): the
+   * answer its rules' language reads, so every shared check of an entry reads the same one. Its
+   * field groups read on `executor`, the caller's transaction handle where it holds one.
+   */
+  private keepsContentPerLanguageOf(
+    collection: unknown,
+    executor?: unknown
+  ): Promise<boolean> {
+    const service = this.fieldGroupDataService;
+    return keepsContentPerLanguage(
+      {
+        localized: (collection as { localized?: unknown }).localized,
+        fields: collectionFields(collection),
+      },
+      slug =>
+        service
+          ? service.getComponentDefinition(slug, executor)
+          : Promise.resolve(null)
+    );
+  }
+
   private reachesLocalizedFieldGroup(
     fields: readonly { type: string; name?: string }[],
     tx?: TransactionContext
@@ -9379,14 +9403,17 @@ export class CollectionMutationService extends BaseService {
        * values too, and folding them in would put them live with no publish.
        */
       folds?: { draftLocale: string | null };
+      /**
+       * Whether the entry keeps any of its content per language (`keepsContentPerLanguageOf`), the
+       * answer its rules' language reads.
+       */
+      keepsPerLanguage: boolean;
     }
   ): Promise<SharedEditWhileLive> {
-    // Keyed on whether the content differs by language, as the rules are (`contentDiffersByLanguage`):
-    // an entry not marked translated whose values are kept per language shows a shared value in
-    // every language too.
-    if (!contentDiffersByLanguage(args.collection as never)) {
-      return "none";
-    }
+    // Keyed on whether the entry keeps any content per language, as the rules' language is
+    // (`keepsContentPerLanguage`): an entry not marked translated that keeps a value per language
+    // shows its shared values in every language too.
+    if (!args.keepsPerLanguage) return "none";
     // Asked first: it is cheap, and a document live in no language other than the one taken down
     // shows the shared value nowhere.
     // A write taking every language down leaves none live to show the value.
@@ -9421,7 +9448,7 @@ export class CollectionMutationService extends BaseService {
 
   /**
    * Refuses a save of an entry with no Draft/Published lifecycle that changes a shared value where
-   * the content differs by language (`contentDiffersByLanguage`) and the person's update rules, told
+   * the entry keeps content per language (`keepsContentPerLanguage`) and the person's update rules, told
    * every language, do not allow it: such an entry has nothing to hold a change in for a publish,
    * so every save of it is live at once in every language. Asked on `tx` under the row lock, on the
    * whole document (`sharedFieldsSaveChanges`); each language's field rules are asked of the change
@@ -9434,9 +9461,11 @@ export class CollectionMutationService extends BaseService {
     args: SharedSaveJudged & {
       user: UserContext | undefined;
       authenticatedScope?: AuthenticatedScope;
+      /** Whether the entry keeps any of its content per language (`keepsContentPerLanguageOf`). */
+      keepsPerLanguage: boolean;
     }
   ): Promise<FilteredTransactionWrite[]> {
-    if (!contentDiffersByLanguage(args.collection as never)) return [];
+    if (!args.keepsPerLanguage) return [];
     if ((await this.sharedFieldsSaveChanges(tx, args)).length === 0) return [];
     const filtered: FilteredTransactionWrite[] = [];
     const denied = await withRuleLanguage(
@@ -19221,6 +19250,8 @@ export class CollectionMutationService extends BaseService {
     requestLocale?: string | null;
     /** The caller's transaction, whose connection the schemas are read on. */
     executor?: unknown;
+    /** Whether the entry keeps any of its content per language (`keepsContentPerLanguageOf`). */
+    keepsPerLanguage: boolean;
   }): Promise<{
     hold: boolean;
     componentSchemas: ComponentSchemas | null;
@@ -19249,9 +19280,7 @@ export class CollectionMutationService extends BaseService {
       collectionHasStatus,
       draftsVersioningEnabled: versionsConfig?.drafts?.enabled === true,
       documentLocalized,
-      contentDiffersByLanguage: contentDiffersByLanguage(
-        args.collection as never
-      ),
+      keepsContentPerLanguage: args.keepsPerLanguage,
       fields: args.fields as unknown as FieldConfig[],
       componentSchemas,
       namedStatus: args.namedStatus,
@@ -21788,10 +21817,13 @@ export class CollectionMutationService extends BaseService {
       // every publish, unpublish and republish on a draft-enabled collection
       // would pay for the roles and permissions queries to answer a question
       // nothing asks. Both tests are map reads.
+      // Whether the entry keeps any of its content per language, the answer its rules' language
+      // reads: read once here, before the transaction, for every shared check of this save.
+      const keepsPerLanguage = await this.keepsContentPerLanguageOf(collection);
       // A translated entry's status publish may put a shared change live, whose field rules are
       // asked in every language that shows it (`refuseSharedChangeOfPublish`), drafts or none.
       const promoteRulesCouldRun =
-        (promotePossible || contentDiffersByLanguage(collection as never)) &&
+        (promotePossible || keepsPerLanguage) &&
         params.overrideAccess !== true &&
         this.promotionRulesCanAsk(params.collectionName);
       const promoteGrants = promoteRulesCouldRun
@@ -22293,6 +22325,7 @@ export class CollectionMutationService extends BaseService {
             liveRow: preUpdateRow as Record<string, unknown> | undefined,
             locale: localizedUpdate?.writeLocale ?? params.locale,
             liveShared,
+            keepsPerLanguage,
             save: {
               values: finalData,
               components: componentFieldData,
@@ -22334,9 +22367,7 @@ export class CollectionMutationService extends BaseService {
             collectionHasStatus,
             draftsVersioningEnabled: versionsConfig?.drafts?.enabled === true,
             documentLocalized,
-            contentDiffersByLanguage: contentDiffersByLanguage(
-              collection as never
-            ),
+            keepsContentPerLanguage: keepsPerLanguage,
             fields: fields as unknown as FieldConfig[],
             componentSchemas: splitComponentSchemas,
             namedStatus: namesNoStatus ? undefined : transitionNextStatus,
@@ -22440,12 +22471,13 @@ export class CollectionMutationService extends BaseService {
                 componentSchemas: splitComponentSchemas,
                 user: params.user,
                 authenticatedScope: params.authenticatedScope,
+                keepsPerLanguage,
               });
             writeFilters.push(...everyLanguageFilters);
           }
           if (
             (transitionNextStatus === "published" || !collectionHasStatus) &&
-            contentDiffersByLanguage(collection as never) &&
+            keepsPerLanguage &&
             promoteGrants !== undefined &&
             !storeAsWorkingDraft
           ) {
@@ -30134,6 +30166,12 @@ export class CollectionMutationService extends BaseService {
         locale: defaultLanguage,
         mainStatus: existingEntry.status,
       });
+      // Whether the entry keeps any of its content per language, the answer its rules' language
+      // reads: read once, on the caller's transaction, for every shared check of this write.
+      const keepsPerLanguage = await this.keepsContentPerLanguageOf(
+        collection,
+        tx.getDrizzle()
+      );
       const sharedEdit = await this.sharedEditWhileLive(tx, {
         collection,
         collectionName: params.collectionName,
@@ -30141,6 +30179,7 @@ export class CollectionMutationService extends BaseService {
         fields,
         liveRow: existingEntry,
         locale: undefined,
+        keepsPerLanguage,
         save: {
           values: finalData,
           components: componentFieldData,
@@ -30208,6 +30247,7 @@ export class CollectionMutationService extends BaseService {
         namedStatus: finalData.status,
         liveStatus: existingEntry.status,
         changesLiveShared: sharedEdit === "hold",
+        keepsPerLanguage,
         // The default language holding a working draft already keeps the saves that do not
         // publish it in that draft, as the entry's own save does.
         continuesHeldDraft:
@@ -30272,20 +30312,21 @@ export class CollectionMutationService extends BaseService {
             componentSchemas: splitComponentSchemas,
             user: params.user,
             authenticatedScope: params.authenticatedScope,
+            keepsPerLanguage,
           });
         filteredWrites.push(...everyLanguageFilters);
       }
       // A publish putting a shared change live, or any save of an entry with no lifecycle, is
       // asked each other language's field rules for that change, as the entry's own save asks it
-      // (`refuseSharedChangeOfPublish`), on this transaction's connection, wherever the content
-      // differs by language (`contentDiffersByLanguage`, the question the rules' language is
+      // (`refuseSharedChangeOfPublish`), on this transaction's connection, wherever the entry keeps
+      // any content per language (`keepsContentPerLanguage`, the answer the rules' language is
       // decided by). This path writes the default language and promotes no held change. Where the
       // languages keep no status of their own (`publishesPerLanguage`), every language shows what
       // this write puts live.
       if (
         params.overrideAccess !== true &&
         (finalData.status === "published" || !collectionHasStatus) &&
-        contentDiffersByLanguage(collection as never) &&
+        keepsPerLanguage &&
         !storeAsWorkingDraft &&
         this.promotionRulesCanAsk(params.collectionName)
       ) {

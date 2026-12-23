@@ -35,11 +35,12 @@ export interface DraftHoldInput {
   draftsVersioningEnabled: boolean;
   documentLocalized: boolean;
   /**
-   * Whether the document's content differs by language (`contentDiffersByLanguage`), as the rules
-   * are told: translated, or kept per language though not marked translated. A shared value such a
-   * document shows in every language. Taken as `documentLocalized` where absent.
+   * Whether the document keeps any of its content per language (`keepsContentPerLanguage`), the
+   * answer the rules' language reads: a document not marked translated that keeps a value per
+   * language shows its shared values in every language too. Read as `documentLocalized` where a
+   * caller does not say.
    */
-  contentDiffersByLanguage?: boolean;
+  keepsContentPerLanguage?: boolean;
   fields: FieldConfig[];
   componentSchemas: ComponentSchemas | null;
   /** The entity's kind, for the eligibility rule only a Single applies. */
@@ -310,7 +311,7 @@ export function resolveDraftHold(input: DraftHoldInput): DraftHoldDecision {
     holdsShared &&
     !eligible &&
     input.collectionHasStatus &&
-    (input.contentDiffersByLanguage ?? input.documentLocalized);
+    (input.keepsContentPerLanguage ?? input.documentLocalized);
   return { hold, draftLocale, eligible, refusesSharedEdit };
 }
 
