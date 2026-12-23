@@ -412,12 +412,30 @@ export async function runPostInitTasks(): Promise<void> {
     } catch {
       // It never throws; a failure is its own to log.
     }
-    // The super admins of an upgraded site hear, once, that system alerts
-    // now reach only the people given "Receive system alerts". Never throws.
-    try {
-      await announceSystemAlertsMovedAtStart(getService("logger"));
-    } catch {
-      // The logger is not registered; the next start tries again.
-    }
+    // The steps that need the seeded permissions, which the request path's
+    // own boot runs too: see `runAfterSeedingTasks`.
+    await runAfterSeedingTasks();
+  }
+}
+
+/**
+ * The start's steps that need the seeded permissions and roles, run by both
+ * ways a site boots once its seeding is done: `getNextly`'s start, from
+ * {@link runPostInitTasks}, and a request to the route handlers that
+ * registers the services itself (`route-handler/auth-handler`), which never
+ * runs the post-init tasks. One list, so a step added here reaches a site
+ * however it booted. Each step is idempotent and never throws, so a process
+ * that boots both ways changes nothing the second time; none runs in
+ * `next build`, which writes nothing.
+ *
+ * - The super admins of an upgraded site hear, once, that system alerts now
+ *   reach only the people given "Receive system alerts".
+ */
+export async function runAfterSeedingTasks(): Promise<void> {
+  if (isNextBuildPhase()) return;
+  try {
+    await announceSystemAlertsMovedAtStart(getService("logger"));
+  } catch {
+    // The logger is not registered; the next start tries again.
   }
 }

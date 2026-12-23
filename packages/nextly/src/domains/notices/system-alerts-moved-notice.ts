@@ -13,7 +13,9 @@
  *   not. It is only recorded within {@link ANNOUNCE_FOR_MS} of the permission
  *   being made, well inside the 90 days the Inbox keeps an item, so it is
  *   never pruned and then told again.
- * - **When.** At each start, in the background (`init/post-init-tasks`), so
+ * - **When.** At each start, once the seeding is done, whichever way the
+ *   site boots (`runAfterSeedingTasks` in `init/post-init-tasks`, which
+ *   `getNextly`'s start and the route handlers' own cold boot both run), so
  *   it reaches an upgraded site however the permission was made: by
  *   `nextly migrate` on a deploy, or by the start itself.
  *
