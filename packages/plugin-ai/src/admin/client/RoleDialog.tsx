@@ -244,6 +244,19 @@ function unlistedOf(
     : saved;
 }
 
+/**
+ * The saved fallback to keep offering where the list doesn't name it; none
+ * once the first model is on its provider, where it could never answer.
+ */
+function offeredSavedFallback(
+  providers: readonly RoleChoiceProvider[],
+  current: SettingsRole,
+  first: Target | null
+): Target | null {
+  const saved = unlistedOf(providers, current?.fallback);
+  return saved !== null && saved.provider === first?.provider ? null : saved;
+}
+
 /** The provider a select's value names, a listed model's or another typed by name. */
 function providerOf(value: string): string | null {
   if (value.startsWith(OTHER)) return value.slice(OTHER.length);
@@ -347,8 +360,14 @@ export function RoleDialog({
     }
   };
 
+  // "Other … model" chosen for the fallback with no name typed yet: not
+  // "None", which would remove the saved fallback, so Save waits for a name.
+  const fallbackUnnamed =
+    takesFallback(role) &&
+    fallback.otherProvider !== null &&
+    fallback.first === null;
   const save = () => {
-    if (first === null) return;
+    if (first === null || fallbackUnnamed) return;
     void saver.run(() =>
       onSave(second === null ? first : { ...first, fallback: second })
     );
@@ -391,7 +410,7 @@ export function RoleDialog({
               providers={providers}
               first={first}
               choice={fallback}
-              unlisted={unlistedOf(providers, current?.fallback)}
+              unlisted={offeredSavedFallback(providers, current, first)}
               nameOf={nameOf}
             />
           ) : null}
@@ -402,7 +421,9 @@ export function RoleDialog({
           </Button>
           <Button
             type="button"
-            aria-disabled={first === null || saver.saving || undefined}
+            aria-disabled={
+              first === null || fallbackUnnamed || saver.saving || undefined
+            }
             onClick={save}
           >
             {saver.saving ? "Saving…" : "Save"}

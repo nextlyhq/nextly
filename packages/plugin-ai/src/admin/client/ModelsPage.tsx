@@ -322,89 +322,150 @@ function useModelsWrites(
 }
 
 /** The dialog open on the page, drawn from what the page read. */
-function ModelsDialogs({
-  dialog,
-  settingsFresh,
-  status,
-  view,
-  writes,
-  nameOf,
-  close,
-}: {
-  dialog: OpenDialog;
+/** What every dialog of the page is handed. */
+interface DialogParts {
   status: SettingsStatus;
   view: ModelsView | undefined;
   writes: ReturnType<typeof useModelsWrites>;
   nameOf: (provider: string) => string;
   close: () => void;
-  /** Whether the settings in hand are a finished, successful read. */
-  settingsFresh: boolean;
-}): JSX.Element | null {
-  const secretPresent = view?.secretPresent ?? true;
-  // A role draft starts from the mapping in hand and keeps what is chosen,
-  // so it opens only once the settings are freshly read (during the read
-  // after a save, the mapping in hand is the old one), then stays open.
-  const roleOpen = useDraftOpen(
-    dialog?.kind === "role" ? dialog : null,
-    settingsFresh
+}
+
+/** The key dialog for one provider. */
+function KeyDialogFor({
+  provider,
+  view,
+  writes,
+  nameOf,
+  close,
+}: DialogParts & { provider: SettingsProvider }): JSX.Element {
+  return (
+    <KeyDialog
+      name={nameOf(provider.id)}
+      askAgain={provider.key.askAgain}
+      replacing={provider.key.saved !== null}
+      variable={provider.key.variable}
+      secretPresent={view?.secretPresent ?? true}
+      onSave={key => writes.saveKey(provider.id, key)}
+      onClose={close}
+    />
   );
-  if (dialog === null) return null;
-  if (dialog.kind === "role" && !roleOpen) return null;
-  if (dialog.kind === "key") {
-    const { provider } = dialog;
-    return (
-      <KeyDialog
-        name={nameOf(provider.id)}
-        askAgain={provider.key.askAgain}
-        replacing={provider.key.saved !== null}
-        variable={provider.key.variable}
-        secretPresent={secretPresent}
-        onSave={key => writes.saveKey(provider.id, key)}
-        onClose={close}
-      />
-    );
-  }
-  if (dialog.kind === "remove") {
-    const { provider } = dialog;
-    return (
-      <RemoveKeyDialog
-        name={nameOf(provider.id)}
-        variable={provider.key.variable}
-        serverHasKey={
-          provider.key.serverKeyWins || provider.key.source === "environment"
-        }
-        onRemove={() => writes.removeKey(provider.id)}
-        onClose={close}
-      />
-    );
-  }
-  if (dialog.kind === "role") {
-    const { role } = dialog;
-    return (
-      <RoleDialog
-        role={role}
-        current={status.roles[role]}
-        providers={status.providers.map(provider => ({
-          id: provider.id,
-          name: providerName(provider.id, provider.kind),
-          models:
-            view?.providers.find(each => each.id === provider.id)?.candidates[
-              role
-            ] ?? [],
-        }))}
-        onSave={pick => writes.saveRole(role, pick)}
-        onClose={close}
-      />
-    );
-  }
+}
+
+/** The dialog that removes one provider's saved key. */
+function RemoveKeyDialogFor({
+  provider,
+  writes,
+  nameOf,
+  close,
+}: DialogParts & { provider: SettingsProvider }): JSX.Element {
+  return (
+    <RemoveKeyDialog
+      name={nameOf(provider.id)}
+      variable={provider.key.variable}
+      serverHasKey={
+        provider.key.serverKeyWins || provider.key.source === "environment"
+      }
+      onRemove={() => writes.removeKey(provider.id)}
+      onClose={close}
+    />
+  );
+}
+
+/** The dialog that chooses one role's model, from each provider's candidates for it. */
+function RoleDialogFor({
+  role,
+  status,
+  view,
+  writes,
+  close,
+}: DialogParts & { role: AIModelRole }): JSX.Element {
+  return (
+    <RoleDialog
+      role={role}
+      current={status.roles[role]}
+      providers={status.providers.map(provider => ({
+        id: provider.id,
+        name: providerName(provider.id, provider.kind),
+        models:
+          view?.providers.find(each => each.id === provider.id)?.candidates[
+            role
+          ] ?? [],
+      }))}
+      onSave={pick => writes.saveRole(role, pick)}
+      onClose={close}
+    />
+  );
+}
+
+/** The Add provider guide, with the kinds and key rules the page read. */
+function AddGuideFor({ status, view, close }: DialogParts): JSX.Element {
   return (
     <AddProviderGuide
       open
       kinds={view?.kinds ?? []}
       storedKeys={status.storedKeys}
-      secretPresent={secretPresent}
+      secretPresent={view?.secretPresent ?? true}
       onClose={close}
     />
+  );
+}
+
+/**
+ * A role's draft: it starts from the mapping in hand and keeps what is
+ * chosen, so it opens only once the settings are freshly read (during the
+ * read after a save, the mapping in hand is the old one), then stays open.
+ */
+function RoleDraft({
+  dialog,
+  settingsFresh,
+  ...parts
+}: DialogParts & {
+  dialog: Extract<OpenDialog, { kind: "role" }>;
+  settingsFresh: boolean;
+}): JSX.Element | null {
+  const open = useDraftOpen(dialog, settingsFresh);
+  return open ? <RoleDialogFor role={dialog.role} {...parts} /> : null;
+}
+
+/** The page's open dialog, if any. */
+function ModelsDialogs({
+  dialog,
+  settingsFresh,
+  ...parts
+}: DialogParts & {
+  dialog: OpenDialog;
+  /** Whether the settings in hand are a finished, successful read. */
+  settingsFresh: boolean;
+}): JSX.Element | null {
+  if (dialog === null) return null;
+  switch (dialog.kind) {
+    case "key":
+      return <KeyDialogFor provider={dialog.provider} {...parts} />;
+    case "remove":
+      return <RemoveKeyDialogFor provider={dialog.provider} {...parts} />;
+    case "role":
+      return (
+        <RoleDraft dialog={dialog} settingsFresh={settingsFresh} {...parts} />
+      );
+    case "add":
+      return <AddGuideFor {...parts} />;
+  }
+}
+
+/** Before the first settings arrive: being read, or why they couldn't be. */
+function FirstRead({
+  error,
+  retry,
+}: {
+  error: Error | null;
+  retry: () => void;
+}): JSX.Element {
+  if (error) return <ReadFailure error={error} retry={retry} />;
+  return (
+    <p role="status" className="text-sm text-muted-foreground">
+      Loading the AI settings…
+    </p>
   );
 }
 
@@ -463,14 +524,15 @@ export function AIModelsPage(): JSX.Element {
     <PageFrame type="form">
       <PageHeader title="AI models" description={INTRO} />
       <div className="grid gap-8">
-        {settings.error ? (
-          <ReadFailure error={settings.error} retry={settings.refetch} />
-        ) : status === null ? (
-          <p role="status" className="text-sm text-muted-foreground">
-            Loading the AI settings…
-          </p>
+        {status === null ? (
+          <FirstRead error={settings.error} retry={settings.refetch} />
         ) : (
           <>
+            {/* A later read that failed: said above the page, which stays,
+                open dialogs and their drafts with it. */}
+            {settings.error ? (
+              <ReadFailure error={settings.error} retry={settings.refetch} />
+            ) : null}
             <StatusCard
               facts={factsOf(status)}
               nameOf={nameOf}

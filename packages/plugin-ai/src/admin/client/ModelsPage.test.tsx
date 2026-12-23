@@ -148,6 +148,36 @@ beforeEach(() => {
   });
 });
 
+/** The Models page with the writer role on Anthropic, its fallback the one given. */
+function withWriterFallback(fallback: {
+  provider: string;
+  model: string;
+}): void {
+  const writer = {
+    ...STATUS.roles.writer,
+    secondProvider: true,
+    fallback: { ...fallback, tested: "known" },
+  };
+  read.mockImplementation(
+    ({ path }) =>
+      ({
+        data:
+          path === "/settings"
+            ? ({
+                ...STATUS,
+                roles: { ...STATUS.roles, writer },
+              } as unknown as SettingsStatus)
+            : path === "/admin-view/models"
+              ? VIEW
+              : { people: {} },
+        pending: false,
+        error: null,
+        refetch,
+        fetching: false,
+      }) as ReturnType<typeof usePluginRoute>
+  );
+}
+
 describe("the Models page", () => {
   it("draws the status, each provider and each role from the routes that own them", () => {
     renderIn("light", <AIModelsPage />);
@@ -700,6 +730,77 @@ describe("the Models page", () => {
     expect((screen.getByLabelText("Model") as HTMLSelectElement).value).toBe(
       chosen
     );
+  });
+
+  it("stops offering a saved fallback the list doesn't name once the first model is on its provider", () => {
+    withWriterFallback({ provider: "openai", model: "my-deployment" });
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change the model for Writer" })
+    );
+    const fallback = () =>
+      screen.getByLabelText("Fallback model (optional)") as HTMLSelectElement;
+    expect([...fallback().options].map(option => option.text)).toContain(
+      "my-deployment (current)"
+    );
+    fireEvent.change(screen.getByLabelText("Model"), {
+      target: { value: JSON.stringify(["openai", "gpt-5"]) },
+    });
+    expect(
+      screen.queryByLabelText("Fallback model (optional)") === null ||
+        ![...fallback().options].some(option =>
+          option.text.includes("my-deployment")
+        )
+    ).toBe(true);
+  });
+
+  it("holds Save while a fallback typed by name has no name, rather than drop the saved one", () => {
+    withWriterFallback({ provider: "openai", model: "gpt-5" });
+    renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change the model for Writer" })
+    );
+    fireEvent.change(screen.getByLabelText("Fallback model (optional)"), {
+      target: { value: "\u0000otheropenai" },
+    });
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(save);
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("keeps an open role draft when a background read fails, saying so with Try again", () => {
+    let failed = false;
+    read.mockImplementation(
+      ({ path }) =>
+        ({
+          data:
+            path === "/settings"
+              ? STATUS
+              : path === "/admin-view/models"
+                ? VIEW
+                : { people: {} },
+          pending: false,
+          error:
+            path === "/settings" && failed
+              ? new Error("The settings couldn’t be read.")
+              : null,
+          refetch,
+          fetching: false,
+        }) as ReturnType<typeof usePluginRoute>
+    );
+    const view = renderIn("light", <AIModelsPage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Change the model for Writer" })
+    );
+    failed = true;
+    view.rerender(
+      <div className="nextly-admin">
+        <AIModelsPage />
+      </div>
+    );
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
   });
 
   it("opens the Add provider guide, which adds nothing itself", () => {
