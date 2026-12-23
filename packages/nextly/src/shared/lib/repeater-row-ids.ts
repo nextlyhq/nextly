@@ -62,8 +62,19 @@ interface RowIdWalk {
   reach: FieldGroupReach;
   newId: () => string;
   /** See {@link RowIdOptions.malformedIds}. */
-  malformedIds: "refuse" | "keep";
+  malformedIds: MalformedRowIds;
+  /**
+   * Every id the stored value's rows carry at any depth, and the held change's (`alsoHeld`): built
+   * the first time a malformed id is met, which is rare, so no ordinary write pays for it.
+   */
+  storedIds: () => ReadonlySet<string>;
 }
+
+/**
+ * How a write treats a sent row whose id no text keeps and which the system does not hold: see
+ * {@link RowIdOptions.malformedIds}.
+ */
+export type MalformedRowIds = "refuse" | "keep" | "renew";
 
 /** How a write gives its rows ids. */
 export interface RowIdOptions {
@@ -74,9 +85,15 @@ export interface RowIdOptions {
    * refused (`"refuse"`, a save) where the stored list does not carry it, since giving the row
    * another id behind its sender's back would let a later resend of it double; one the stored
    * list carries is the system's own and kept. A restore or a field rewrite (`"keep"`) writes what
-   * the system holds and keeps every such id.
+   * the system holds and keeps every such id. A copy (`"renew"`) gives such a row a fresh id: its
+   * rows are new, and the id is the copied document's, never its writer's.
    */
-  malformedIds?: "refuse" | "keep";
+  malformedIds?: MalformedRowIds;
+  /**
+   * The row ids a held change being published carries (`heldRowIdsOf`), which count as stored for
+   * that check: it holds rows its earlier save kept, whose live rows may since have gone.
+   */
+  alsoHeld?: () => ReadonlySet<string>;
 }
 
 /**
@@ -95,12 +112,170 @@ export function assignRepeaterRowIds(
   reach: FieldGroupReach,
   options: RowIdOptions = {}
 ): void {
+  const storedIds = once(() => {
+    const ids = new Set(options.alsoHeld?.());
+    forEachRow(stored, fields, reach, true, row => addRowId(row, ids));
+    return ids;
+  });
   const walk: RowIdWalk = {
     reach,
     newId: options.newId ?? randomUUID,
     malformedIds: options.malformedIds ?? "refuse",
+    storedIds,
   };
   assignLevel(data, stored, fields, walk, true, new WeakSet(), "");
+}
+
+/**
+ * The ids the rows of `document`, a held change of a document of `fields`, carry at any depth, read
+ * the first time they are asked: its field groups placed on the document too, which a held change
+ * holds inline, each read by the fields `fieldsOf` names for it.
+ */
+export function heldRowIdsOf(
+  document: unknown,
+  fields: readonly NamedField[],
+  fieldsOf: FieldGroupReach["fieldsOf"]
+): () => ReadonlySet<string> {
+  return once(() => {
+    const ids = new Set<string>();
+    forEachRow(document, fields, { fieldsOf, direct: true }, true, row =>
+      addRowId(row, ids)
+    );
+    return ids;
+  });
+}
+
+/** `make`'s value, made the first time it is asked and kept. */
+function once<T>(make: () => T): () => T {
+  let made: { value: T } | undefined;
+  return () => (made ??= { value: make() }).value;
+}
+
+/** `row`'s id, where it carries one, added to `into`. */
+function addRowId(row: Record<string, unknown>, into: Set<string>): void {
+  const id = rowId(row);
+  if (id !== undefined) into.add(id);
+}
+
+/**
+ * Each row of `level` the system gives an id, at any depth, as {@link assignLevel} reaches them
+ * ({@link heldContainerOf}): a repeater's row (not one whose rows declare an `id` of their own)
+ * and an instance of a field-group list. A row moved under another parent, or under a parent given
+ * a fresh id, is found where it now is; a JSON value, or a text holding JSON, is content, and an
+ * `id` in it is never taken for a row's.
+ */
+function forEachRow(
+  level: unknown,
+  fields: readonly NamedField[],
+  reach: FieldGroupReach,
+  atEntry: boolean,
+  visit: (row: Record<string, unknown>) => void
+): void {
+  if (!isPlainRecord(level)) return;
+  const walkFields = (list: readonly NamedField[], open: WeakSet<object>) => {
+    for (const field of list) {
+      if (!field.name) {
+        if (!field.fields || open.has(field)) continue;
+        open.add(field);
+        walkFields(field.fields, open);
+        open.delete(field);
+      } else if (Object.hasOwn(level, field.name)) {
+        forEachRowHeld(
+          parsedValue(level[field.name]),
+          field,
+          reach,
+          atEntry,
+          visit
+        );
+      }
+    }
+  };
+  walkFields(fields, new WeakSet());
+}
+
+/** {@link forEachRow} through the value one named field holds. */
+function forEachRowHeld(
+  value: unknown,
+  field: NamedField,
+  reach: FieldGroupReach,
+  atEntry: boolean,
+  visit: (row: Record<string, unknown>) => void
+): void {
+  const held = heldContainerOf(field, reach, atEntry);
+  if (held?.kind === "group") {
+    forEachRow(value, held.fields, reach, false, visit);
+    return;
+  }
+  if (held === undefined || !Array.isArray(value)) {
+    // A field's one instance is no row of a list, but what it holds is walked.
+    if (held?.kind === "instances") {
+      forEachRowIn(value, held.references, reach, visit);
+    }
+    return;
+  }
+  for (const row of value) {
+    if (!isPlainRecord(row)) continue;
+    if (held.kind === "instances") {
+      visit(row);
+      forEachRowIn(row, held.references, reach, visit);
+    } else {
+      if (!held.authoredIds) visit(row);
+      forEachRow(row, held.fields, reach, false, visit);
+    }
+  }
+}
+
+/** {@link forEachRow} through what one field-group instance holds, by its field group's fields. */
+function forEachRowIn(
+  instance: unknown,
+  references: { single?: string; many?: string[] },
+  reach: FieldGroupReach,
+  visit: (row: Record<string, unknown>) => void
+): void {
+  if (!isPlainRecord(instance)) return;
+  const inner = instanceFields(instance, references, {
+    reach,
+    untypedZoneRows: "unknown",
+  });
+  if (inner !== undefined) forEachRow(instance, inner, reach, false, visit);
+}
+
+/**
+ * What one named field holds that the row-id walks descend into, the one answer both the walk
+ * giving ids ({@link assignHeld}) and the walk reading them ({@link forEachRow}) follow: a
+ * repeater's rows, which get no system id where they declare an `id` of their own; a group's
+ * fields; or field-group instances, except one placed directly on the entry where `reach` does
+ * not follow it, which the write of its own table gives ids. `undefined` for anything else.
+ */
+function heldContainerOf(
+  field: NamedField,
+  reach: FieldGroupReach,
+  atEntry: boolean
+):
+  | { kind: "rows"; fields: readonly NamedField[]; authoredIds: boolean }
+  | { kind: "group"; fields: readonly NamedField[] }
+  | { kind: "instances"; references: { single?: string; many?: string[] } }
+  | undefined {
+  // A container first: a reference rewritten into one keeps the slug it named, and its fields
+  // already say what it holds.
+  if (field.type === "repeater") {
+    const rowFields = field.fields ?? [];
+    return {
+      kind: "rows",
+      fields: rowFields,
+      authoredIds: declaresOwnId(rowFields),
+    };
+  }
+  if (field.type === "group" && field.fields) {
+    return { kind: "group", fields: field.fields };
+  }
+  const references = extractFieldGroupReferences(field);
+  if (references.single === undefined && references.many === undefined) {
+    return undefined;
+  }
+  return atEntry && reach.direct !== true
+    ? undefined
+    : { kind: "instances", references };
 }
 
 /**
@@ -172,14 +347,13 @@ function assignHeld(
   /** The field's path in the document, for a refusal to name. */
   place: { at: string }
 ): void {
-  // A container first: a reference rewritten into one keeps the slug it
-  // named, and its fields already say what it holds.
-  if (field.type === "repeater") {
-    const rowFields = field.fields ?? [];
+  const held = heldContainerOf(field, walk.reach, atEntry);
+  if (held?.kind === "rows") {
+    const rowFields = held.fields;
     // A repeater whose rows declare a field of their own named `id` keeps
     // that value as authored: its rows get no system id, and only what they
     // hold is walked.
-    const assign = declaresOwnId(rowFields) ? walkRowsOnly : assignRows;
+    const assign = held.authoredIds ? walkRowsOnly : assignRows;
     rewriteValue(level, name, value => {
       if (Array.isArray(value)) {
         assign(
@@ -194,8 +368,8 @@ function assignHeld(
     });
     return;
   }
-  if (field.type === "group" && field.fields) {
-    const groupFields = field.fields;
+  if (held?.kind === "group") {
+    const groupFields = held.fields;
     rewriteValue(level, name, value => {
       if (isPlainRecord(value)) {
         const storedGroup = isPlainRecord(previous) ? previous : undefined;
@@ -213,15 +387,9 @@ function assignHeld(
     });
     return;
   }
-  const references = extractFieldGroupReferences(field);
-  if (references.single === undefined && references.many === undefined) {
-    return;
-  }
-  // One placed directly on the entry is stored, and given its ids, by the
-  // write of its own table.
-  if (atEntry && walk.reach.direct !== true) return;
+  if (held?.kind !== "instances") return;
   rewriteValue(level, name, value => {
-    assignInstances(value, previous, references, walk, place.at);
+    assignInstances(value, previous, held.references, walk, place.at);
     return value;
   });
 }
@@ -280,7 +448,7 @@ function assignRows(
   rows.forEach((row, index) => {
     if (!isPlainRecord(row)) return;
     const at = `${path}[${String(index)}]`;
-    refuseIntroducedMalformedId(row, storedById, walk, at);
+    settleIntroducedMalformedId(row, walk, at);
     const { id, partner } = rowIdentity(row, index, previous, {
       fields,
       instanceFields: instanceFieldsFor(walk.reach),
@@ -296,27 +464,29 @@ function assignRows(
 }
 
 /**
- * Refuse a sent row whose id holds a control character or half of a surrogate pair
- * (`isMalformedRowId`) where the writer introduced it: the stored list does not carry it, and the
- * walk refuses (`malformedIds`). One the stored list carries is the system's own, read and sent
- * back as it was, and kept, so a row saved under such an id before stays savable, publishable and
- * restorable.
+ * A sent row whose id holds a control character or half of a surrogate pair (`isMalformedRowId`),
+ * where nothing the system holds carries it (`storedIds`, any row of the stored value, not only the
+ * list at the row's place): refused as its writer's (`"refuse"`), or, in a copy (`"renew"`), taken
+ * off so the row gets a fresh one. One the system holds is its own, read and sent back as it was,
+ * and kept, so a row saved under such an id before stays savable, publishable and restorable,
+ * moved under another parent included.
  */
-function refuseIntroducedMalformedId(
+function settleIntroducedMalformedId(
   row: Record<string, unknown>,
-  storedById: ReadonlyMap<string, unknown>,
   walk: RowIdWalk,
   at: string
 ): void {
   const given = rowId(row);
   if (
-    walk.malformedIds === "refuse" &&
-    given !== undefined &&
-    isMalformedRowId(given) &&
-    !storedById.has(given)
+    walk.malformedIds === "keep" ||
+    given === undefined ||
+    !isMalformedRowId(given) ||
+    walk.storedIds().has(given)
   ) {
-    refuseMalformedRowId(at);
+    return;
   }
+  if (walk.malformedIds === "renew") delete row.id;
+  else refuseMalformedRowId(at);
 }
 
 /**
@@ -406,16 +576,10 @@ function assignInstances(
     // its id. Sent, the id is kept (a repeat in the list names a copy, which gets its own); sent
     // without one, the instance gets a fresh id, never a stored instance's by its place.
     const used = new Set<string>();
-    const storedById = new Map(
-      storedList.flatMap(stored => {
-        const id = rowId(stored);
-        return id === undefined ? [] : [[id, stored] as const];
-      })
-    );
     value.forEach((instance, index) => {
       if (!isPlainRecord(instance)) return;
       const at = `${path}[${String(index)}]`;
-      refuseIntroducedMalformedId(instance, storedById, walk, at);
+      settleIntroducedMalformedId(instance, walk, at);
       const candidate = storedInstanceFor(instance, index, storedList);
       const given = rowId(instance);
       const id = given !== undefined && !used.has(given) ? given : walk.newId();

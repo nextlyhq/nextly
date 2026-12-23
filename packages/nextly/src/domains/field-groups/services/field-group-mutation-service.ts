@@ -67,6 +67,8 @@ import { isPlainObject } from "../../../shared/lib/plain-copy";
 import {
   assignRepeaterRowIds,
   reachesRepeaterField,
+  type MalformedRowIds,
+  type RowIdOptions,
 } from "../../../shared/lib/repeater-row-ids";
 import { issuesTheReaderMaySee } from "../../../shared/lib/unreadable-field-issues";
 import type { Logger } from "../../../shared/types";
@@ -270,6 +272,19 @@ export interface SaveComponentDataParams {
   exact?: boolean;
 
   /**
+   * See `assignRepeaterRowIds`'s `malformedIds`: `"keep"` for a write restoring a version, which
+   * writes the row ids the version holds, as the entry's own rows keep theirs, and `"renew"` for a
+   * copy's. A restore's write (`exact`) keeps them too.
+   */
+  malformedIds?: MalformedRowIds;
+
+  /**
+   * See `assignRepeaterRowIds`'s `alsoHeld`: the row ids a held change being published carries, its
+   * instances' included, which the publish writes as the system's own.
+   */
+  heldRowIds?: () => ReadonlySet<string>;
+
+  /**
    * The write of the part every language shares, on its own: each instance's
    * shared values and its structures are stored, and no language's text. A
    * text this write holds, or leaves out, inside a group or a repeater says
@@ -429,6 +444,10 @@ interface WriteScope {
   ) => Promise<Record<string, unknown>[]>;
   /** A restore's write: see {@link SaveComponentDataParams.exact}. */
   exact?: boolean;
+  /** See {@link SaveComponentDataParams.malformedIds}. */
+  malformedIds?: MalformedRowIds;
+  /** See {@link SaveComponentDataParams.heldRowIds}. */
+  heldRowIds?: () => ReadonlySet<string>;
   /** See {@link SaveComponentDataParams.sharedPartAlone}. */
   sharedPartAlone?: boolean;
   /** See {@link SaveComponentDataParams.givenIds}. */
@@ -555,6 +574,20 @@ function judgingOf(
 }
 
 /**
+ * How this write treats a row id no text keeps (`assignRepeaterRowIds`'s options): a restore's
+ * write (`exact`) and a write restoring a version keep every one, a copy renews one, and any other
+ * write refuses one its writer introduced; a publish counts its held change's ids as stored.
+ */
+function rowIdOptionsInScope(): RowIdOptions {
+  const scope = writeScope.getStore();
+  return {
+    malformedIds:
+      scope?.exact === true ? "keep" : (scope?.malformedIds ?? "refuse"),
+    alsoHeld: scope?.heldRowIds,
+  };
+}
+
+/**
  * Refuse, in a restore's write ({@link SaveComponentDataParams.exact}), an
  * instance id that is given but is no UUID: the write keeps only a UUID
  * (`keptInstanceId`) and would store the instance under another id, and each
@@ -664,6 +697,8 @@ function newWriteScope(
     | "locale"
     | "select"
     | "exact"
+    | "malformedIds"
+    | "heldRowIds"
     | "sharedPartAlone"
     | "givenIds"
     | "languageGoesWith"
@@ -1336,6 +1371,8 @@ export class FieldGroupMutationService extends BaseService {
       locale: params.locale,
       select: (tableName: string, options: SelectOptions) =>
         this.adapter.select<Record<string, unknown>>(tableName, options),
+      malformedIds: params.malformedIds,
+      heldRowIds: params.heldRowIds,
     };
     await writeScope.run(
       newWriteScope(undefined, params.access, connection),
@@ -1554,6 +1591,8 @@ export class FieldGroupMutationService extends BaseService {
       select: (tableName: string, options: SelectOptions) =>
         tx.select<Record<string, unknown>>(tableName, options),
       exact: params.exact === true,
+      malformedIds: params.malformedIds,
+      heldRowIds: params.heldRowIds,
       sharedPartAlone: params.sharedPartAlone === true,
       ...(params.givenIds === undefined ? {} : { givenIds: params.givenIds }),
       languageGoesWith: params.languageGoesWith !== false,
@@ -3507,10 +3546,15 @@ export class FieldGroupMutationService extends BaseService {
     // with the stored instance's rows on an update and fresh on a create.
     // The instance's own id is not a field and is left as the save path set
     // it.
-    // A restore's write (`exact`) writes what a version holds: never refused for a row id.
-    assignRepeaterRowIds(instance, stored, componentFields, reach, {
-      malformedIds: writeScope.getStore()?.exact === true ? "keep" : "refuse",
-    });
+    // A restore's write (`exact`), and a write restoring a version, write what they hold: never
+    // refused for a row id (`rowIdOptionsInScope`).
+    assignRepeaterRowIds(
+      instance,
+      stored,
+      componentFields,
+      reach,
+      rowIdOptionsInScope()
+    );
     return "written";
   }
 
