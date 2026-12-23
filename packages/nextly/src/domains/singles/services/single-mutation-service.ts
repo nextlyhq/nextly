@@ -129,6 +129,8 @@ import {
   heldRowIdsOf,
   reachesRepeaterField,
   restorePolicyOf,
+  settleDeferredRowIds,
+  type DeferredRowId,
 } from "../../../shared/lib/repeater-row-ids";
 import {
   issuesTheReaderMaySee,
@@ -4124,13 +4126,19 @@ export class SingleMutationService extends BaseService {
       // A first write pairs against the default document built in memory.
       // The field groups placed on the Single were taken off above, and their
       // own write gives their rows ids.
+      // A row id no text keeps the save introduces is judged in the transaction, once the held
+      // change it is kept beside or publishes is known (`settleDeferredRowIds`).
+      const deferredRowIds: DeferredRowId[] = [];
       assignRepeaterRowIds(
         currentData,
         storedContainers,
         fieldConfigs,
         passwordReach,
-        // A restore writes what a version holds: never refused for a row id it carries.
-        { malformedIds: restorePolicyOf(options.sourceVersionNo) }
+        {
+          // A restore writes what a version holds: never refused for a row id it carries.
+          malformedIds: restorePolicyOf(options.sourceVersionNo),
+          deferred: deferredRowIds,
+        }
       );
 
       // 6.6. Coerce date-field strings into `Date` objects so Drizzle can
@@ -5247,6 +5255,9 @@ export class SingleMutationService extends BaseService {
               promotionCarriesContent = callerCarriesContent;
             }
           }
+          // A live write saves onto no held change but the one it publishes, whose ids are the
+          // system's: any other row id no text keeps it introduced is refused, before it writes.
+          if (!holdEdit) settleDeferredRowIds(deferredRowIds, heldRowIds);
           // The payload is final once a pending change it publishes is
           // folded in: the hooks after the write and its events are told what
           // it moves, a field a hook added or the promoted change carries
@@ -6277,6 +6288,18 @@ export class SingleMutationService extends BaseService {
                   })()
                 : undefined
               : await draftRepo.findWorkingDraft(draftRef, singleDraftLocale);
+            // The row ids the change this save is kept beside holds, its instances' included: the
+            // system's, so a row sent back under one is never refused as its writer's, though live
+            // has since dropped it; its component values are judged with them too (`componentWrite`).
+            heldRowIds = existingDraft
+              ? heldRowIdsOf(
+                  snapshotRecord(existingDraft.snapshot),
+                  fieldConfigs,
+                  componentSlug =>
+                    singleComponentSchemas?.get(componentSlug)?.fields
+                )
+              : undefined;
+            settleDeferredRowIds(deferredRowIds, heldRowIds);
             // In read shape whichever it comes from: the save is compared with
             // it, and a JSON-backed field read from the row (or held as text
             // by a draft stored before drafts held the read shape) would

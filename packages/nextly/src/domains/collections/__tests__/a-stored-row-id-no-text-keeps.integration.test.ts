@@ -9,7 +9,7 @@
  * row is content: a duplicate leaves JSON content, and an id its rows author, as written, and an id
  * in JSON content vouches for no row's.
  */
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 
 import {
   defineCollection,
@@ -27,17 +27,25 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 import { isMalformedRowId } from "../../../shared/lib/row-pairing";
+import { VersionsRepository } from "../../versions/versions-repository";
 
 const SLUG = "odd_rows";
 const HELD = "odd_held";
 const PAGE = "odd_page";
 /** A Single whose versions are restored, kept apart from the one whose held change is published. */
 const PAGE_VERSIONS = "odd_page_versions";
+/** A Single whose held change is saved again, kept apart from the others. */
+const PAGE_RESAVE = "odd_page_resave";
 const ODD = "bell\u0007";
 /** Another, for a field group's row, so neither list's id vouches for the other's. */
 const BOX_ODD = "box\u0007";
 
 type Row = { id?: unknown; caption?: unknown };
+/**
+ * How often a save reads a held change, measured before ids a held change holds were judged
+ * against it: in place, a save of a document never published; held, one kept beside it.
+ */
+const READS_BEFORE = { inPlace: 0, held: 1 };
 type Held = { title?: unknown; lines: Row[]; box: { lines: Row[] } };
 
 /** A document with a held change: its own rows, and a field group's placed on it. */
@@ -93,6 +101,12 @@ describeEachDialect(
           }),
           defineSingle({
             slug: PAGE_VERSIONS,
+            status: true,
+            versions: { drafts: true },
+            fields: heldFields(),
+          }),
+          defineSingle({
+            slug: PAGE_RESAVE,
             status: true,
             versions: { drafts: true },
             fields: heldFields(),
@@ -390,6 +404,143 @@ describeEachDialect(
       expect(after.title).toBe("held");
       expect(after.lines).toEqual([{ id: ODD, caption: "held" }]);
       expect(after.box.lines).toEqual([{ id: BOX_ODD, caption: "held" }]);
+    });
+
+    /** The held change's rows sent back as read, each under the id the change holds, edited. */
+    const sentBack = (words: string) => ({
+      title: words,
+      lines: [{ id: ODD, caption: words }],
+      box: { lines: [{ id: BOX_ODD, caption: words }] },
+    });
+
+    it("saves an entry's held change again whose rows, its field group's too, hold one live dropped", async () => {
+      const made = await t.nextly.create({
+        collection: HELD,
+        data: { ...content("live"), status: "published" },
+      });
+      const id = String(made.item.id);
+      await t.nextly.update({
+        collection: HELD,
+        id,
+        data: { ...content("held"), _overwrite: true },
+      });
+      const read = async (held: boolean) =>
+        (await t.nextly.findByID({
+          collection: HELD,
+          id,
+          ...(held ? { draft: true, status: "all" } : {}),
+        })) as unknown as Held;
+      await heldWithOddRows(
+        { kind: "collection", slug: HELD, entryId: id },
+        read
+      );
+
+      // Its editor saves it again, sending the rows back as read: the change's own ids.
+      await t.nextly.update({
+        collection: HELD,
+        id,
+        data: { ...sentBack("again"), _overwrite: true },
+      });
+
+      const held = await read(true);
+      expect(held.lines).toEqual([{ id: ODD, caption: "again" }]);
+      expect(held.box.lines).toEqual([{ id: BOX_ODD, caption: "again" }]);
+      const live = await read(false);
+      expect(live.title).toBe("live");
+      expect(
+        [...live.lines, ...live.box.lines].map(row => row.caption)
+      ).toEqual(["live", "live"]);
+    });
+
+    it("saves a Single's held change again whose rows, its field group's too, hold one live dropped", async () => {
+      const save = (data: Record<string, unknown>) =>
+        t.nextly.updateSingle({
+          slug: PAGE_RESAVE,
+          data: { ...data, _overwrite: true },
+        });
+      await save({ ...content("live"), status: "published" });
+      await save(content("held"));
+      const read = async (held: boolean) =>
+        (await t.nextly.findSingle({
+          slug: PAGE_RESAVE,
+          ...(held ? { draft: true, status: "all" } : {}),
+        })) as unknown as Held;
+      await heldWithOddRows({ kind: "single", slug: PAGE_RESAVE }, read);
+
+      await save(sentBack("again"));
+
+      const held = await read(true);
+      expect(held.lines).toEqual([{ id: ODD, caption: "again" }]);
+      expect(held.box.lines).toEqual([{ id: BOX_ODD, caption: "again" }]);
+      const live = await read(false);
+      expect(live.title).toBe("live");
+      expect(
+        [...live.lines, ...live.box.lines].map(row => row.caption)
+      ).toEqual(["live", "live"]);
+    });
+
+    it("still refuses such an id a held save introduces, which neither live nor the change holds", async () => {
+      const made = await t.nextly.create({
+        collection: HELD,
+        data: { ...content("live"), status: "published" },
+      });
+      const id = String(made.item.id);
+      await t.nextly.update({
+        collection: HELD,
+        id,
+        data: { ...content("held"), _overwrite: true },
+      });
+      await expect(
+        t.nextly.update({
+          collection: HELD,
+          id,
+          data: {
+            lines: [{ id: "new\u0007", caption: "new" }],
+            _overwrite: true,
+          },
+        })
+      ).rejects.toMatchObject({
+        publicData: {
+          errors: expect.arrayContaining([
+            expect.objectContaining({ code: "ROW_ID_INVALID" }),
+          ]),
+        },
+      });
+    });
+
+    it("reads the held change no more often to judge such ids", async () => {
+      // Counted for a save kept beside a held change, and for one written in place: the row ids
+      // are judged from the read the save already makes, never a read of its own.
+      const reads = vi.spyOn(VersionsRepository.prototype, "findWorkingDraft");
+      try {
+        const made = await t.nextly.create({
+          collection: HELD,
+          data: { ...content("draft") },
+        });
+        const id = String(made.item.id);
+        reads.mockClear();
+        await t.nextly.update({
+          collection: HELD,
+          id,
+          data: { ...content("in place"), _overwrite: true },
+        });
+        const inPlace = reads.mock.calls.length;
+        await t.nextly.update({
+          collection: HELD,
+          id,
+          data: { status: "published", _overwrite: true },
+        });
+        reads.mockClear();
+        await t.nextly.update({
+          collection: HELD,
+          id,
+          data: { ...content("held"), _overwrite: true },
+        });
+        const held = reads.mock.calls.length;
+        expect({ inPlace, held }).toEqual(READS_BEFORE);
+      } finally {
+        reads.mockRestore();
+      }
     });
 
     it("duplicates an entry whose rows, its field group's too, hold one, each copied row given a fresh id", async () => {
