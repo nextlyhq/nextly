@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-The installer masks a connection string's password wherever it prints one, in more of the spellings it can arrive in: a password holding a space or a quote in a URL quoted in a message, a password as `URL` writes it back (a space as `%20`), and a short value of a secret query parameter such as `password=` or `sslpassword=`. An error that reaches the installer's last stop is masked too when the connection string came from `DATABASE_URL`. The host, port and database name still show, so a message says which server it means.
+The installer masks the password in every database connection string it prints, whatever spelling the password arrives in, including in errors at exit. The host, port and database name still show, so a message says which server it means.
