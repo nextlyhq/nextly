@@ -44,6 +44,13 @@ export interface ApprovalQuestion {
     readonly command: readonly string[];
     /** Whether it is an act kept for a person (`OperationDefinition.personOnly`). */
     readonly personOnly: boolean;
+    /**
+     * Whether it runs only once approved on the approval page, on every site
+     * (`OperationDefinition.pageOnly`).
+     */
+    readonly pageOnly: boolean;
+    /** Whether its run hands a secret over (`OperationDefinition.handsOver`). */
+    readonly handsOver: boolean;
   };
   readonly door: Door;
   /** Who asked: a person, the deployment, or no one. */

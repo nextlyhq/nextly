@@ -699,6 +699,72 @@ exports[`each code, as a command ends with it > AI_RUN_HAS_NO_READER 1`] = `
   Docs: https://nextlyhq.com/docs/cli/errors/ai-run-has-no-reader  (AI_RUN_HAS_NO_READER)"
 `;
 
+exports[`each code, as a command ends with it > AI_SETUP_ANSWER_NEEDED 1`] = `
+"✗ \`nextly ai setup\` needs to know which AI provider to use, and there is no terminal to ask at, so nothing was changed.
+  Why:  With no terminal, with --non-interactive, or under a coding agent, the command asks nothing and needs a flag for each answer.
+  Next: Give --provider <openai|anthropic|google|mistral|gateway>, then run it again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-answer-needed  (AI_SETUP_ANSWER_NEEDED)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_ENV_FILE_UNSAFE 1`] = `
+"✗ \`nextly ai setup\` won't write a key into .env: git doesn't ignore it. Nothing was written.
+  Why:  A key in a file git keeps is a key in the repository's history, pushed wherever it goes; a link out of the project writes somewhere the project doesn't own.
+  Next: Add .env to .gitignore (or create .env.local, which Next.js reads first and which is ignored by default), or set the key in your shell's environment, then run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-env-file-unsafe  (AI_SETUP_ENV_FILE_UNSAFE)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_ENV_VALUE_DIFFERS 1`] = `
+"✗ OPENAI_API_KEY already holds a different value in .env.local, and \`nextly ai setup\` never overwrites one. Nothing was written.
+  Why:  The line may be a key in use, or one kept on purpose; replacing it could break whatever reads it.
+  Next: Edit OPENAI_API_KEY in .env.local yourself, or remove the line and run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-env-value-differs  (AI_SETUP_ENV_VALUE_DIFFERS)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_FLAG_INVALID 1`] = `
+"✗ \`nextly ai setup\` can't read the --budget it was given, so nothing was changed.
+  Why:  --budget takes a dollar amount, such as 20 or 12.50: the monthly site budget in US dollars of estimated cost.
+  Next: Give --budget as it takes, or leave it out to be asked, then run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-flag-invalid  (AI_SETUP_FLAG_INVALID)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_KEY_AS_ARGUMENT 1`] = `
+"✗ \`nextly ai setup\` takes no key on the command line (--key), so nothing was changed.
+  Why:  A command line's words are kept in the shell's history and shown in the process list, where anyone on the machine can read them.
+  Next: Set the provider's key variable (such as OPENAI_API_KEY) in the environment, pipe the key in with --key-stdin, or leave both out and type it at the hidden prompt. If the key reached your shell history, replace it with the provider.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-key-as-argument  (AI_SETUP_KEY_AS_ARGUMENT)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_KEY_SHAPE 1`] = `
+"✗ The key given for OPENAI_API_KEY has characters an environment file can't hold safely, or a length no key has, so nothing was written.
+  Why:  A key is written as one line, \`NAME=value\`, which Next.js reads with variable expansion: a space, a quote, a \`#\`, a \`$\` or a line break would change what is read. Every provider's keys are letters, digits and \`._~+/=:-\`.
+  Next: Copy the key again from the provider's dashboard, with nothing before or after it, and run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-key-shape  (AI_SETUP_KEY_SHAPE)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_PROVIDER_NEEDS_CONFIG 1`] = `
+"✗ azure needs its address or account in the config, which setup doesn't write. Nothing more was changed.
+  Why:  A provider, and the address it is reached at, are named in the site's config: setup fills in keys, role models and a budget, never the config's providers.
+  Next: Add this to nextly.config.ts, then run \`nextly ai setup\` again:
+        import { ai } from "@nextlyhq/plugin-ai";
+        // in defineConfig({ plugins: [...] }):
+        ai({ providers: [{ kind: "azure", resourceName: "<your-resource>" }] }),
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-provider-needs-config  (AI_SETUP_PROVIDER_NEEDS_CONFIG)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_SITE_HAS_NO_AI 1`] = `
+"✗ staging.example.com offers no AI settings to \`nextly ai setup\`: it has no AI package, or one older than its settings' operations. Nothing was changed.
+  Why:  On a live site, AI's settings are changed through its command door, which offers only the operations its own packages bring.
+  Next: Adding an AI plugin is done in code: run \`nextly ai setup\` on your machine, deploy, and set the provider's key in your host's environment settings. Then run this again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-site-has-no-ai  (AI_SETUP_SITE_HAS_NO_AI)"
+`;
+
+exports[`each code, as a command ends with it > AI_SETUP_TURNED_OFF 1`] = `
+"✗ AI is turned off for this site, so \`nextly ai setup\` changed nothing.
+  Why:  AI is turned off by \`NEXTLY_AI=off\` in the environment or \`ai: "off"\` in the Nextly config, which wins over everything setup could change.
+  Next: Remove \`NEXTLY_AI=off\` or \`ai: "off"\` to turn AI on, then run \`nextly ai setup\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-turned-off  (AI_SETUP_TURNED_OFF)"
+`;
+
 exports[`each code, as a command ends with it > AI_STRUCTURED_OUTPUT_UNSUPPORTED 1`] = `
 "✗ The model "llama3.2" didn't answer in the shape asked. The "fast" role needs structured output: choose a model that supports it.
   Why:  The fast and writer roles' tasks answer in a fixed shape, and the key test asked the model for a tiny one. The model answered with something else, or the provider refused to ask for a shape, so a task on the role would fail the same way.
@@ -1884,6 +1950,13 @@ exports[`each code, as a command ends with it > OPERATION_OUTSIDE_PROJECT 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/operation-outside-project  (OPERATION_OUTSIDE_PROJECT)"
 `;
 
+exports[`each code, as a command ends with it > OPERATION_PAGE_ONLY 1`] = `
+"✗ \`nextly api-keys request\` runs only once a person approves it on the site's approval page, and this run was not that approval's. Nothing was changed.
+  Why:  Some acts hand control over, such as making an API key, so they wait for the one yes an agent can't give itself: a person's approval on the approval page, on every site, staging and preview included.
+  Next: Run it through the site's command door with \`--site <name>\`, so it is held for the approval page, then approve it there.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-page-only  (OPERATION_PAGE_ONLY)"
+`;
+
 exports[`each code, as a command ends with it > OPERATION_PLAN_CHANGED 1`] = `
 "✗ What \`nextly events abandon\` would change, or set off, has changed since its plan was made. Nothing was changed.
   Why:  A run bound to a plan goes ahead only while its target and what it sets off are as the plan found them, and the plan's fingerprint no longer matches.
@@ -2373,7 +2446,7 @@ exports[`each code, as a command ends with it > PLUGIN_OPTION_INVALID 1`] = `
 exports[`each code, as a command ends with it > PLUGIN_OPTION_MISSING 1`] = `
 "✗ "@acme/seo" needs siteUrl to be installed.
   Why:  siteUrl: The site's production address. The configuration was not changed.
-  Next: Run the command again with --option siteUrl=<value>, or in a terminal to be asked.
+  Next: Run \`nextly plugins add @acme/seo --option siteUrl=<value>\`, which writes \`seoPlugin({ siteUrl: "<value>" })\` into nextly.config.ts, or run it in a terminal to be asked. The plugin's README says what each option takes.
   Docs: https://nextlyhq.com/docs/cli/errors/plugin-option-missing  (PLUGIN_OPTION_MISSING)"
 `;
 

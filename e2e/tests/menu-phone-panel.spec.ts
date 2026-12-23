@@ -146,7 +146,7 @@ async function menuPage(
             prepared: null,
           },
         ],
-        page: { ...shared, document: menuDocument(null) as never },
+        content: { page: { ...shared, document: menuDocument(null) as never } },
         shared,
         siteStyles:
           sizes === "stated"

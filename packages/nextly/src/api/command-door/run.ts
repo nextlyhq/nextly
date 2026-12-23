@@ -43,12 +43,17 @@
 import { z } from "zod";
 
 import { acceptedOwnOrigin } from "../../auth/csrf/validate";
+import { approvalsNotAvailable } from "../../cli/errors/areas/operations";
 import type { JsonValue } from "../../direct-api/types/jobs";
 import {
   approvalRequestRef,
   type ApprovalRequests,
 } from "../../domains/agent-access/approvals/approval-requests";
 import { approvalAnswerOf } from "../../domains/agent-access/policy/approval-answer";
+import {
+  approvalGroupOf,
+  cannotBeUndone,
+} from "../../domains/agent-access/policy/approval-list";
 import {
   decide,
   type PolicyAnswer,
@@ -61,6 +66,7 @@ import {
 } from "../../domains/command-door/door-level";
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
+import type { OperationApiKeysContext } from "../../operations/definition";
 import type { ListedOperation, OperationList } from "../../operations/list";
 import type { OperationRunRecord } from "../../operations/long/runs";
 import type { OperationRunActivity } from "../../operations/run/activity";
@@ -111,6 +117,11 @@ export interface CommandDoorActor {
   readonly caller: RunCaller;
   readonly site: SiteHandles;
   readonly activity: OperationRunActivity;
+  /**
+   * The API keys of the person the caller acts for, as an operation that
+   * hands a secret over is handed them. Left out where the site makes none.
+   */
+  readonly apiKeys?: OperationApiKeysContext;
 }
 
 /** What the door runs operations with. */
@@ -158,6 +169,29 @@ export interface CommandDoorAccess {
 type PageAnswer = Extract<PolicyAnswer, { kind: "approval-page" }>;
 
 /**
+ * What the door does with the policy's answer about a page-only operation:
+ * a "run" becomes a wait for the approval page, on every site, staging and
+ * preview included, so the page is the one way it runs; a wait for the page
+ * stays one. Every refusal stays the refusal it is (AI access Off, above the
+ * level, locked, any other reason): a run the policy refuses is never turned
+ * into a request.
+ */
+function pageAnswerOf(
+  question: ApprovalQuestion,
+  answer: PolicyAnswer
+): PolicyAnswer {
+  if (!question.operation.pageOnly || answer.kind !== "run") return answer;
+  const group = approvalGroupOf(question.operation.id, question.effects);
+  return {
+    kind: "approval-page",
+    group,
+    cannotBeUndone: cannotBeUndone(question.effects),
+    reason:
+      "This run waits for a person's approval on the approval page on every site.",
+  };
+}
+
+/**
  * What the door does with a run the policy sends to the approval page:
  * hold it as a request, or (for an approved request's own run) let it go;
  * null where it can do neither, and the run is refused naming the page.
@@ -187,26 +221,45 @@ function siteApprovals(
       if (keptForPerson !== null) {
         return Promise.resolve({ kind: "refuse", error: keptForPerson });
       }
-      const answer = decide({
-        operation: {
-          id: question.operation.id,
-          level: question.level,
-          effects: question.effects,
-        },
-        plan: question.plan,
-        // The door's credential kinds are the policy's caller names.
-        caller: credential,
-        door: DOOR,
-        environment,
-        aiAccess: access.level,
-        locked: access.locked,
-      });
+      const answer = pageAnswerOf(
+        question,
+        decide({
+          operation: {
+            id: question.operation.id,
+            level: question.level,
+            effects: question.effects,
+          },
+          plan: question.plan,
+          // The door's credential kinds are the policy's caller names.
+          caller: credential,
+          door: DOOR,
+          environment,
+          aiAccess: access.level,
+          locked: access.locked,
+        })
+      );
       const otherwise = () =>
         approvalAnswerOf(answer, {
           command: question.operation.command,
           level: question.level,
           setting: access.level,
         });
+      if (answer.kind === "approval-page" && question.operation.pageOnly) {
+        // A page-only run the page can't take (no requests kept here, or a
+        // caller whose run is never held, such as an API key) is refused:
+        // it has no other way to run, so it never falls back to the
+        // policy's own answer.
+        const notAvailable = (): ApprovalAnswer => ({
+          kind: "refuse",
+          error: approvalsNotAvailable(
+            question.operation.command,
+            question.level,
+            DOOR
+          ),
+        });
+        if (onPage === null) return Promise.resolve(notAvailable());
+        return onPage(question, answer).then(held => held ?? notAvailable());
+      }
       if (answer.kind === "approval-page" && onPage !== null) {
         return onPage(question, answer).then(held => held ?? otherwise());
       }
@@ -250,17 +303,22 @@ export function approvedRunApprovals(
  * nothing, may be shown its plan; a run is held as an approval request on
  * the site, holding the operation, the input as sent and the plan, and
  * answered with the request. Only a CLI credential's run is held: a key's
- * never reaches the page, and is refused naming it should one.
+ * never reaches the page, and is refused naming it should one. Nor is the
+ * run of an operation that takes a secret input (a provider's key): the
+ * request would keep the secret in the site's records until it is decided,
+ * so such a run is refused naming the page instead, and nothing is kept.
  */
 function holdAtPage(
   caller: CommandDoorCaller,
   input: unknown,
   environment: PolicyEnvironment,
   origin: string,
-  approvals: () => ApprovalRequests
+  approvals: () => ApprovalRequests,
+  takesSecret: boolean
 ): OnPage {
   return async (question, answer) => {
     if (question.dryRun) return { kind: "run" };
+    if (takesSecret) return null;
     if (caller.kind !== "cli" || question.heldPlan === null) return null;
     const { credential } = caller;
     const request = await approvals().hold({
@@ -291,6 +349,9 @@ function holdAtPage(
           group: answer.group,
           steps: question.heldPlan.steps,
           summary: question.heldPlan.summary,
+          // A run that hands a secret over: the request holds this item
+          // alone, and only its page decision may run it.
+          ...(question.operation.handsOver ? { handsOver: true as const } : {}),
         },
       ],
     });
@@ -407,6 +468,8 @@ function answerOf(op: ListedOperation, outcome: OperationRunOutcome): Response {
   };
   switch (outcome.status) {
     case "done":
+      // Only the result goes out, never `outcome.handOver`: a secret a run
+      // handed over is for the approving person's page alone.
       return respondAction(`Ran ${words}.`, {
         ...ended,
         result: outcome.result,
@@ -474,12 +537,20 @@ export async function runAtCommandDoor(
         environment,
         deps.approvals === undefined
           ? null
-          : holdAtPage(caller, call.input, environment, origin, deps.approvals)
+          : holdAtPage(
+              caller,
+              call.input,
+              environment,
+              origin,
+              deps.approvals,
+              (op.secretInputs ?? []).length > 0
+            )
       ),
       activity: actor.activity,
       site: actor.site,
       runs: { record: deps.runs(), operations: list.operations },
       ...ownApprovalsOf(caller, origin, deps.approvals),
+      ...(actor.apiKeys === undefined ? {} : { apiKeys: actor.apiKeys }),
     }
   );
   return answerOf(op, outcome);

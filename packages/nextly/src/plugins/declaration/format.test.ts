@@ -452,6 +452,55 @@ describe("a declaration in format 1", () => {
     expect(reading).toMatchObject({ kind: "invalid", of: "registration" });
   });
 
+  // `required: false` is kept by both readers, so the install sees it: the
+  // site's reader would otherwise read past it as an unknown key and treat
+  // the option as required, and the author's check would refuse it.
+  it.each<[string, "ignore" | "refuse"]>([
+    ["the site's reader", "ignore"],
+    ["the author's check", "refuse"],
+  ])("%s reads an option the plugin can do without", (_, unknownKeys) => {
+    const plugin = {
+      export: "ai",
+      call: true,
+      options: {
+        providers: { description: "The provider" },
+        model: { description: "The model", required: false },
+      },
+    };
+    expect(
+      readPluginPackageDeclaration(
+        { nextly: { ...BASE, plugin } },
+        { unknownKeys }
+      )
+    ).toEqual({ kind: "declared", declaration: { ...BASE, plugin } });
+  });
+
+  it("reads an option the plugin can do without in today's registration block too", () => {
+    const plugin = {
+      export: "ai",
+      call: true,
+      options: { model: { description: "The model", required: false } },
+    };
+    expect(readPluginPackageDeclaration({ nextly: { plugin } })).toEqual({
+      kind: "registration",
+      registration: plugin,
+    });
+  });
+
+  it("refuses an option whose required is not true or false", () => {
+    const reading = readStrictly({
+      plugin: {
+        export: "ai",
+        call: true,
+        options: { model: { description: "The model", required: "no" } },
+      },
+    });
+    expect(reading.kind).toBe("invalid");
+    expect(reading.kind === "invalid" ? reading.problems : []).toEqual([
+      expect.stringMatching(/^nextly\.plugin\.options\.model\.required: /),
+    ]);
+  });
+
   it("reads an option that says it is not secret", () => {
     const fields = {
       plugin: {
@@ -613,6 +662,7 @@ describe("the declaration's JSON Schema", () => {
         "format",
         "plugin",
         "plugins",
+        "provides",
         "sendsEmail",
         "singles",
         "steps",
