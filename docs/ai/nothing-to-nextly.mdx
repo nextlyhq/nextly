@@ -1,0 +1,44 @@
+---
+title: AI sends nothing to Nextly
+description: AI on a Nextly site needs no Nextly account and no license, sends nothing to Nextly, and sends your content only to the provider you choose.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** `@nextlyhq/plugin-ai` is new, and its options and exports may change between alpha releases.
+
+**AI sends nothing to Nextly. Your content goes only to the provider you choose.**
+
+## What you need
+
+Your own key from a provider, and nothing from Nextly. `@nextlyhq/plugin-ai` is part of the open-source product: every provider, every role, budgets, the usage page, instructions, Test my key and AI tasks work with no Nextly account, no license key and no sign-up. Your provider bills you for what you use; Nextly bills nothing.
+
+## Where your content goes
+
+To the providers named in `ai({ providers })` in your `nextly.config.ts`, and nowhere else:
+
+- Every request goes through Nextly's [plugin transport](/docs/plugins/security#outbound-requests), which reaches only the hosts the package declares for the providers you named, follows a redirect only to one of them, and refuses an address inside your network unless you name it under `security.pluginPrivateHosts`.
+- A role's [fallback](/docs/ai#a-fallback-for-a-role) sends content to a second provider only when you set one.
+- A model you run yourself, such as Ollama on your own machine, keeps your content on that machine.
+- What is never sent, to any provider: passwords, keys and tokens, email addresses, form submissions and the fields on your never-send list. See [What is never sent](/docs/ai/runs#what-is-never-sent).
+
+What each provider does with what it receives is up to its own terms: [Providers and what they do with your data](/docs/ai/providers).
+
+## What stays on your site
+
+- **Keys.** A key comes from your server's environment, or is saved in your database, encrypted under your site's secret. It is never returned, logged, exported or copied to another site.
+- **Your records.** The usage ledger, the monthly totals, budgets, prices, your instructions and the cache of reused answers are rows in your own database. The ledger holds no prompt, content or answer.
+- **Tracing.** Runs emit tracing spans only where your site registers a tracer of its own, and the spans hold no content. The AI library's own telemetry, which would report prompts and answers, is turned off for every call.
+
+## What Nextly receives
+
+Nothing from AI. The one thing Nextly can receive from your site or your machine is its anonymous [usage data](/docs/telemetry), separate from AI, which you can turn off with `NEXTLY_TELEMETRY_DISABLED=1` or `DO_NOT_TRACK=1`:
+
+- It has no AI event, and nothing from a run goes into it. Each of its fields is a fixed choice, a count, a version, a random ID, or a command's name or error code from Nextly's own lists. Nextly's tests put a run's content, prompt, answer and keys into every field and fail if a field that could take them appears.
+- A `nextly ai` command is counted like any other command, by its name (`ai test`), with its exit code and how long it took, and never what you typed after it.
+
+Error messages link to pages on nextlyhq.com. Following a link is up to you: nothing is fetched to show the message.
+
+Adding the package (`nextly plugins add` or `nextly ai setup`) reads your package registry, npm unless you set another, as every install does.
+
+## How it is checked
+
+Nextly's own tests set AI up, run Test my key and run an AI task on a site that can open a connection only to a stand-in provider on the same machine. Any other connection, to Nextly or anywhere else, is refused and fails the tests, and the tests check that such a connection really is refused, the package's own included.

@@ -9,6 +9,19 @@ description: Settings › AI › Models, Usage and Instructions, the admin pages
 
 The pages come from the package's admin entry, `@nextlyhq/plugin-ai/admin`, which your site's generated component map imports. It brings no AI library into the admin's bundle.
 
+## Set AI up in the admin
+
+The steps [`nextly ai setup`](/docs/ai/setup) takes on the command line, done here instead, by someone who holds **Manage AI settings**:
+
+1. **Add the package and a provider, in code.** Run `nextly plugins add @nextlyhq/plugin-ai`, then name a provider in `ai({ providers })` in `nextly.config.ts`. On **Settings › AI › Models**, **Add provider** gives the line to add (see [Adding a provider](#adding-a-provider)). Restart the site.
+2. **Give the provider its key.** Set its variable where the site runs, such as `OPENAI_API_KEY` (recommended), or save the key under **Providers and keys**, encrypted under the site's secret.
+3. **Choose a model for each role** you need, under **Models for each role**, from the package's dated list of the provider's models, or any of its models by name.
+4. **Press Test my key**, and fix what a failed line says.
+5. **Set a monthly budget**, if you want one, on **Settings › AI › Usage**, and give a price to any model the list doesn't price.
+6. **Tell AI about your site** on **Settings › AI › Instructions**: a brand voice, protected terms, and fields never to send.
+
+Before you add a provider, read what it does with what you send: [Providers and what they do with your data](/docs/ai/providers).
+
 ## Models
 
 **Settings › AI › Models** shows whether AI works on the site, the providers it calls and their keys, and the model for each role.
