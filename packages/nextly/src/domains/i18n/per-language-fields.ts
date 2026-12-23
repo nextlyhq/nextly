@@ -3,8 +3,11 @@
  *
  * @module domains/i18n/per-language-fields
  */
+import { addressableFieldsOf } from "../../shared/addressable-fields";
 import { directComponentFields } from "../field-groups/direct-component-fields";
 import { fieldGroupSlugList } from "../field-groups/storage/field-group-field-type";
+
+import { contentDiffersByLanguage } from "./per-language-storage";
 
 /**
  * What these read of a field: its type, its name, and, for a field group, the
@@ -133,6 +136,56 @@ export async function reachesLocalizedFieldGroup(
     const answer = reachesLocalizedFieldGroupIn(fieldConfigs, slug =>
       read.get(slug)
     );
+    if (typeof answer === "boolean") return answer;
+    read.set(answer.unread, await readGroup(answer.unread));
+  }
+}
+
+/**
+ * Whether a collection or Single keeps any of its content per language, so a rule judging it is
+ * told the language a write names: marked translated; under per-language storage, holding a
+ * translatable value or a field group anywhere its own fields are stored, inside a group with no
+ * name included (`contentDiffersByLanguage` of its addressable fields); or reaching a localized
+ * field group at any depth (`reachesLocalizedFieldGroupIn`). Such a document's other values are
+ * every language's, so each is judged told every language.
+ *
+ * The one answer the rules' language (`languagesOfContent`) and every shared-value check of an
+ * entry and a Single read, so no rule is told one language where no shared check stands in for
+ * the others. `{ unread }` names a field group `groupOf` has not read yet.
+ */
+export function keepsContentPerLanguageIn(
+  entity:
+    | { localized?: unknown; fields?: readonly FieldShape[] }
+    | null
+    | undefined,
+  groupOf: (slug: string) => FieldGroupDefinition | null | undefined
+): boolean | { unread: string } {
+  const fields = entity?.fields ?? [];
+  if (
+    contentDiffersByLanguage({
+      localized: entity?.localized,
+      fields: addressableFieldsOf(fields),
+    })
+  ) {
+    return true;
+  }
+  return reachesLocalizedFieldGroupIn(fields, groupOf);
+}
+
+/**
+ * {@link keepsContentPerLanguageIn}, reading each field group it reaches through `readGroup` once,
+ * as the walk first needs it.
+ */
+export async function keepsContentPerLanguage(
+  entity:
+    | { localized?: unknown; fields?: readonly FieldShape[] }
+    | null
+    | undefined,
+  readGroup: (slug: string) => Promise<FieldGroupDefinition | null>
+): Promise<boolean> {
+  const read = new Map<string, FieldGroupDefinition | null>();
+  for (;;) {
+    const answer = keepsContentPerLanguageIn(entity, slug => read.get(slug));
     if (typeof answer === "boolean") return answer;
     read.set(answer.unread, await readGroup(answer.unread));
   }
