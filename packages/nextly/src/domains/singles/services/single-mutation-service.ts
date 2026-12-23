@@ -1891,7 +1891,11 @@ export class SingleMutationService extends BaseService {
       "discard-shared-changes-single-replaced"
     );
     if (entryId === undefined) return null;
-    const ref = { scopeKind: "single" as const, scopeSlug: params.slug, entryId };
+    const ref = {
+      scopeKind: "single" as const,
+      scopeSlug: params.slug,
+      entryId,
+    };
     const locale = workingDraftLocale({
       documentLocalized: true,
       requestLocale: params.locale ?? null,
@@ -1904,7 +1908,9 @@ export class SingleMutationService extends BaseService {
     const versions = new VersionsRepository(tx);
     const stored = await versions.findWorkingDraft(ref, slot);
     // Kept by part, a field group kept per language waits in the language's own draft.
-    const own = byPart ? await versions.findWorkingDraft(ref, locale) : undefined;
+    const own = byPart
+      ? await versions.findWorkingDraft(ref, locale)
+      : undefined;
     if (!stored && !own) return null;
     // Judged under the lock, before the pending work is written.
     const before = await this.refuseIfPendingChangeMoved(
@@ -2096,10 +2102,17 @@ export class SingleMutationService extends BaseService {
       const did =
         singleMeta && companion && judging
           ? await this.adapter.transaction(tx =>
-              this.discardSharedInTx(tx, singleMeta, companion, params, grants, {
-                judging,
-                stale,
-              })
+              this.discardSharedInTx(
+                tx,
+                singleMeta,
+                companion,
+                params,
+                grants,
+                {
+                  judging,
+                  stale,
+                }
+              )
             )
           : null;
       const data = await discardedSharedChanges(

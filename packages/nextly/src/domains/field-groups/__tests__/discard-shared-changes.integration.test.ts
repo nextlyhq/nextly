@@ -181,10 +181,7 @@ describeEachDialect("discarding the shared changes", dialect => {
         "discard_pages",
         "discard_archive",
         "discard_archive_home",
-        ...Array.from(
-          { length: SINGLES },
-          (_, n) => `discard_home_${n + 1}`
-        ),
+        ...Array.from({ length: SINGLES }, (_, n) => `discard_home_${n + 1}`),
       ];
       for (const publisher of [FRENCH_PUBLISHER, ENGLISH_PUBLISHER]) {
         await userWhoMay(t, publisher, "read", slugs);
@@ -254,9 +251,7 @@ describeEachDialect("discarding the shared changes", dialect => {
       "lets one who may publish French alone publish %s once its shared changes are discarded",
       async what => {
         const path = await liveInBoth(what);
-        await by.ok(
-          by.save(path, "fr", { title: "deux", sharedFlag: "held" })
-        );
+        await by.ok(by.save(path, "fr", { title: "deux", sharedFlag: "held" }));
         // Held behind the shared change: a publish of French alone is refused.
         const refused = await french.save(path, "fr", { status: "published" });
         expect(
@@ -300,9 +295,10 @@ describeEachDialect("discarding the shared changes", dialect => {
         await by.ok(by.save(path, "en", { title: "one, held" }));
         await by.ok(by.save(path, "fr", { sharedFlag: "held" }));
         expect((await discard(french, path)).status).toBe(200);
-        expect(await by.read(path, "en", "&status=all&draft=1")).toMatchObject(
-          { title: "one, held", sharedFlag: "live" }
-        );
+        expect(await by.read(path, "en", "&status=all&draft=1")).toMatchObject({
+          title: "one, held",
+          sharedFlag: "live",
+        });
         expect(await by.read(path, "en")).toMatchObject({
           title: "one",
           sharedFlag: "live",
@@ -425,9 +421,7 @@ describeEachDialect("discarding the shared changes", dialect => {
           status: "published",
         })
       );
-      await by.ok(
-        by.save(path, "fr", { headline: "un", status: "published" })
-      );
+      await by.ok(by.save(path, "fr", { headline: "un", status: "published" }));
       await by.ok(by.save(path, "fr", { headline: "deux", showtitle: false }));
       const discarded = await discard(by, path);
       expect(discarded.status, JSON.stringify(discarded.json)).toBe(200);
