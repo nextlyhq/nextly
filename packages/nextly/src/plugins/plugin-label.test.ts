@@ -4,9 +4,9 @@
  * declares a Nextly plugin, and the plugin was defined by that package's own
  * code. Anything else, including a name in the scope that nothing installed
  * backs, or a definition the app's own folder made under an installed
- * package's name, is unverified. Where the file that defined a plugin cannot
- * be told (no call site, or code a Next.js build bundled), the installed
- * package alone decides.
+ * package's name, or one built without `definePlugin`, is unverified. Where
+ * the file that defined a plugin cannot be told (no call site was read, or
+ * code a Next.js build bundled), the installed package alone decides.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -153,8 +153,9 @@ describe("a plugin's claim, read against the code that defined it", () => {
     ).toBe(false);
   });
 
-  it("lets the installed package decide where no call site was read", () => {
-    // A definition built as a plain object, as code that skips definePlugin would.
+  it("does not hold for a definition that never went through definePlugin", () => {
+    // A definition built as a plain object, as code that skips definePlugin
+    // would: it carries no record of where it was defined, and so no claim.
     const plain = { name: "@nextlyhq/plugin-real", version: "1.0.0" };
     expect(
       isVerifiedNextlyPackage(
@@ -162,6 +163,25 @@ describe("a plugin's claim, read against the code that defined it", () => {
         app,
         plain as PluginDefinition
       )
+    ).toBe(false);
+  });
+
+  it("lets the installed package decide where definePlugin ran but read no call site", () => {
+    // Stack traces off: definePlugin still marks the definition as its own.
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 0;
+    let traceless: PluginDefinition;
+    try {
+      traceless = definePlugin({
+        name: "@nextlyhq/plugin-real",
+        version: "1.0.0",
+        nextly: ">=0.0.0",
+      });
+    } finally {
+      Error.stackTraceLimit = limit;
+    }
+    expect(
+      isVerifiedNextlyPackage("@nextlyhq/plugin-real", app, traceless)
     ).toBe(true);
   });
 });

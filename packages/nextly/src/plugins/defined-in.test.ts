@@ -59,7 +59,8 @@ describe("the file that defined a plugin", () => {
       version: "1.0.0",
       nextly: ">=0.0.0",
     });
-    expect(definedIn(plugin)).toBeUndefined();
+    // Marked as defined through definePlugin, with no file to hold it to.
+    expect(definedIn(plugin)).toBeNull();
   });
 
   it("goes with a spread copy, and cannot be set by a property of the same name", () => {

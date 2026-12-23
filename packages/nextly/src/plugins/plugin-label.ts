@@ -87,11 +87,12 @@ const installedFolders = new Map<string, string | null>();
  * A plugin chooses its own name, so a claim to the scope counts only once the
  * installed package backs it, and only for the plugin that package defined: a
  * plugin the app's own folder defines under an installed package's name, or
- * that another package defines, is unverified. Where the file that defined it
- * is not known (no call site was read, the definition skipped `definePlugin`)
- * or cannot be judged (code a Next.js build bundled into its output), the
- * installed package alone decides, as it did before the call site was read.
- * One that cannot be resolved is unverified.
+ * that another package defines, or that was built without `definePlugin`, is
+ * unverified. Where `definePlugin` made it but the file is not known (no call
+ * site was read) or cannot be judged (code a Next.js build bundled into its
+ * output), the installed package alone decides, as it did before the call
+ * site was read; so it does for a caller that hands no definition. One that
+ * cannot be resolved is unverified.
  */
 export function isVerifiedNextlyPackage(
   name: string,
@@ -106,8 +107,12 @@ export function isVerifiedNextlyPackage(
     installedFolders.set(key, folder);
   }
   if (folder === null) return false;
+  // A caller that hands no definition asks about the installed package alone.
+  if (definition === undefined) return true;
   const file = definedIn(definition);
-  if (file === undefined || !judgeable(file)) return true;
+  // A definition `definePlugin` never made claims nothing.
+  if (file === undefined) return false;
+  if (file === null || !judgeable(file)) return true;
   return inside(realFile(file), folder);
 }
 
