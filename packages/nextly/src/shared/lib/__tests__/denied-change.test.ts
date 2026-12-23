@@ -143,6 +143,34 @@ describe("resolvePromotedDocument", () => {
     const a = { id: "a", text: "A" };
     const b = { id: "b", text: "B" };
 
+    it("takes a one-of-several field's instance sent back without its id for the live one", async () => {
+      // A read gives the field's one instance as a list of one, and a client may send it back
+      // without its id: the save stores it as the live instance, so its protected value is no
+      // deletion, and nothing is refused.
+      const denySecret = (document: Record<string, unknown>) => {
+        for (const row of (document.lead ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const sent = {
+        lead: [{ _componentType: "gem", secret: "s", words: "new" }],
+      };
+      await expect(
+        resolve({
+          before: sent,
+          live: {
+            lead: [
+              { id: "X", _componentType: "gem", secret: "s", words: "old" },
+            ],
+          },
+          pending: sent,
+          applyRules: denySecret,
+          definitions: severalAt([undefined, "lead"]),
+        })
+      ).resolves.toBeDefined();
+    });
+
     it("refuses a reorder of a list its publisher may not change at all", async () => {
       await expect(
         resolve({

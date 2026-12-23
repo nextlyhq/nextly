@@ -219,8 +219,12 @@ export async function resolvePromotedDocument(
   // its rows in. Keying hides order, so each list whose kept rows changed order is recorded: a path
   // the rules deny whole, at or above such a list, is refused for the order alone. The document the
   // publish writes is built from the documents as they are, below.
+  // A field offering several field groups holds one instance, which a read gives as a list of one
+  // and a client may send back without its id: it is the live instance, as the save takes it.
   const keyed = (document: Record<string, unknown>) =>
-    keyedByRowId(document) as Record<string, unknown>;
+    keyedByRowId(
+      oneInstanceNamedAsLive(document, input.live, definitions)
+    ) as Record<string, unknown>;
   const judged: PromotionAccessInput = {
     ...input,
     before: keyed(input.before),
@@ -1078,6 +1082,43 @@ function keyedByRowId(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value))
     assign(out, key, keyedByRowId(value[key]));
+  return out;
+}
+
+/**
+ * `document` with the one instance of each field the definitions say offers several field groups
+ * given the live instance's id where it is sent without one: the save stores it as that instance
+ * (`matchedStored`), so the judge pairs it so too. Fields directly on the document; a copy where
+ * anything changes.
+ */
+function oneInstanceNamedAsLive(
+  document: Record<string, unknown>,
+  live: Record<string, unknown>,
+  definitions: ShapeDefinitions | undefined
+): Record<string, unknown> {
+  if (definitions === undefined) return document;
+  let out = document;
+  for (const key of Object.keys(document)) {
+    if (!definitions.oneOfSeveral(undefined, [key])) continue;
+    const sent = document[key];
+    const held = live[key];
+    const [one] = Array.isArray(sent) ? sent : [];
+    const [stored] = Array.isArray(held) ? held : [];
+    const id = rowId(stored);
+    if (
+      !Array.isArray(sent) ||
+      sent.length !== 1 ||
+      !isRecord(one) ||
+      rowId(one) !== undefined ||
+      id === undefined ||
+      readFieldGroupType(one) !==
+        readFieldGroupType(stored as Record<string, unknown>)
+    ) {
+      continue;
+    }
+    if (out === document) out = { ...document };
+    out[key] = [{ ...one, id }];
+  }
   return out;
 }
 
