@@ -9,24 +9,11 @@ import { monthOf } from "../ledger/month";
 import { ledgerOf } from "../ledger/started";
 import type { AIRuntime } from "../runtime";
 
-import {
-  BUDGET_AUDIT_KINDS,
-  budgetsSavedMetadata,
-  pricesSavedMetadata,
-} from "./audit";
 import { alertBudgetsSaved } from "./notices";
-import {
-  priceOverrideView,
-  readPriceOverrides,
-  savePriceOverrides,
-} from "./price-store";
+import { priceOverrideView, readPriceOverrides } from "./price-store";
 import { PRICE_LIST } from "./prices";
-import {
-  budgetsToReplace,
-  budgetsView,
-  readBudgets,
-  saveBudgets,
-} from "./store";
+import { saveBudgetsBy, savePricesBy } from "./save";
+import { budgetsView, readBudgets } from "./store";
 
 /** The answers of these routes are the settings', for those who manage them. */
 const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
@@ -59,23 +46,12 @@ export function budgetRoutes(runtime: AIRuntime): PluginRoute[] {
       requiredPermission: MANAGE_AI_SETTINGS,
       handler: async (req, ctx) => {
         const body = await jsonBody(req);
-        // Readable or not: a save is how unreadable budgets are mended.
-        const before = await budgetsToReplace(ctx.db);
-        const after = await saveBudgets(
-          ctx.db,
-          body,
-          changeBy(ctx, req).actorUserId,
-          before
+        // Through the one save path every door takes, which records it.
+        const { before, after } = await saveBudgetsBy(
+          { db: ctx.db, audit: () => ctx.audit },
+          () => body,
+          changeBy(ctx, req)
         );
-        // Who saved them and what to, as the keys' and roles' changes are
-        // recorded: written once the save stands.
-        const by = changeBy(ctx, req);
-        await ctx.audit?.write({
-          kind: BUDGET_AUDIT_KINDS.budgetsSaved,
-          actorUserId: by.actorUserId,
-          request: req,
-          metadata: budgetsSavedMetadata(after, by.via),
-        });
         const ledger = ledgerOf(runtime);
         if (ledger !== undefined) {
           const month = monthOf(new Date());
@@ -105,18 +81,12 @@ export function budgetRoutes(runtime: AIRuntime): PluginRoute[] {
       path: "/prices",
       requiredPermission: MANAGE_AI_SETTINGS,
       handler: async (req, ctx) => {
-        const by = changeBy(ctx, req);
-        const overrides = await savePriceOverrides(
-          ctx.db,
+        // Through the one save path every door takes, which records it.
+        const overrides = await savePricesBy(
+          { db: ctx.db, audit: () => ctx.audit },
           await jsonBody(req),
-          by.actorUserId
+          changeBy(ctx, req)
         );
-        await ctx.audit?.write({
-          kind: BUDGET_AUDIT_KINDS.pricesSaved,
-          actorUserId: by.actorUserId,
-          request: req,
-          metadata: pricesSavedMetadata(overrides, by.via),
-        });
         return respondMutation("The AI model prices are saved.", {
           overrides: overrides.map(priceOverrideView),
         });
