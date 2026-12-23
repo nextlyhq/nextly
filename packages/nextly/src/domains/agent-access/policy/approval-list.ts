@@ -101,8 +101,9 @@ export const APPROVAL_LIST: readonly ApprovalListRow[] = deepFreeze([
   {
     group: "publishing",
     action: "Publishing a release, or scheduling one to publish",
-    placed: [],
-    pending: ["releases.publish", "releases.schedule"],
+    // Built as `nextly releases publish` and `nextly releases schedule`.
+    placed: ["releases.publish", "releases.schedule"],
+    pending: [],
   },
   // Things that can't be undone.
   {

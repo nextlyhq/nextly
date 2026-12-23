@@ -267,6 +267,28 @@ export function mayReadOwnApprovalRequests(
   );
 }
 
+/**
+ * The start of the ID every operation that may declare the `collection-entry` permission has:
+ * core's own operations on an entry's version history, and no other.
+ */
+const COLLECTION_ENTRY_OPERATIONS_PREFIX = "versions.";
+
+/**
+ * Whether `op` may be judged on the collection its input names (`collection-entry`): core's own
+ * `versions.` operations alone. The one answer both the list's check and the run path ask.
+ *
+ * @experimental
+ */
+export function mayJudgeOnCollectionEntry(
+  op: Pick<OperationDefinition, "id" | "source">
+): boolean {
+  return (
+    op.source?.kind === "core" &&
+    typeof op.id === "string" &&
+    op.id.startsWith(COLLECTION_ENTRY_OPERATIONS_PREFIX)
+  );
+}
+
 /** Core, or a plugin with a name: nothing else may register an operation. */
 function isSource(value: unknown): value is OperationSource {
   if (!isObject(value) || !("kind" in value)) return false;
@@ -531,6 +553,25 @@ function ownApprovalRequestsProblems(op: OperationDefinition): string[] {
   ];
 }
 
+/**
+ * An operation judged on the collection its input names: only core's own `versions.` operations,
+ * each asking to read or to update the entry.
+ */
+function collectionEntryProblems(op: OperationDefinition): string[] {
+  const problems = mayJudgeOnCollectionEntry(op)
+    ? []
+    : [
+        `it is judged on the collection its input names (collection-entry), which only core's own ${COLLECTION_ENTRY_OPERATIONS_PREFIX}* operations may be`,
+      ];
+  const action: unknown = (op.permission as { action?: unknown }).action;
+  if (action !== "read" && action !== "update") {
+    problems.push(
+      `its collection-entry action ${quoted(action)} is neither read nor update`
+    );
+  }
+  return problems;
+}
+
 /** A project or maintenance operation stays on the doors it is safe on. */
 function unpermittedDoorProblems(
   op: OperationDefinition,
@@ -564,13 +605,17 @@ function permissionNameProblems(name: unknown): string[] {
  */
 const JUDGED_OTHERWISE: Readonly<
   Record<
-    "own-data" | "background-run" | "own-approval-requests",
+    | "own-data"
+    | "background-run"
+    | "own-approval-requests"
+    | "collection-entry",
     (op: OperationDefinition) => string[]
   >
 > = {
   "own-data": ownDataProblems,
   "background-run": backgroundRunProblems,
   "own-approval-requests": ownApprovalRequestsProblems,
+  "collection-entry": collectionEntryProblems,
 };
 
 /** Whether `kind` is one of the kinds judged otherwise. */

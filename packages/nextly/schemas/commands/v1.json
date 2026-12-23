@@ -229,6 +229,9 @@
                   },
                   "reason": {
                     "type": "string"
+                  },
+                  "action": {
+                    "type": "string"
                   }
                 },
                 "required": ["kind"]

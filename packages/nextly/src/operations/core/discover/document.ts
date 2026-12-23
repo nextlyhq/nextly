@@ -94,6 +94,11 @@ const OPERATION_ENTRY = z.object({
     name: z.string().optional(),
     /** Why it needs none, where it needs none. */
     reason: z.string().optional(),
+    /**
+     * For one judged on the collection its input names: the action asked on it (`read`,
+     * `update`), the first word of the permission spelled from it.
+     */
+    action: z.string().optional(),
   }),
   dryRun: z.boolean(),
   long: z.boolean(),
@@ -218,10 +223,18 @@ function exitCodesOf(own: ListedOperation["exitCodes"]) {
  * @experimental
  */
 export function operationEntry(op: ListedOperation): CommandEntry {
+  // Each fact the permission states: its name, or why it needs no one name and, for one judged on
+  // the collection its input names, the action asked on that collection.
   const permission =
     op.permission.kind === "permission"
       ? { kind: "permission", name: op.permission.name }
-      : { kind: op.permission.kind, reason: op.permission.reason };
+      : op.permission.kind === "collection-entry"
+        ? {
+            kind: op.permission.kind,
+            action: op.permission.action,
+            reason: op.permission.reason,
+          }
+        : { kind: op.permission.kind, reason: op.permission.reason };
   return {
     kind: "operation",
     id: op.id,

@@ -65,6 +65,7 @@ import {
   FIXTURE_LOCKED,
   FIXTURE_POSTS,
   FIXTURE_SECRETS,
+  FIXTURE_VERSIONED,
   localFixtures,
   type LocalFixtures,
   type LocalWorld,
@@ -246,6 +247,47 @@ async function postCount(n: TestNextly): Promise<number> {
   return (await n.nextly.find({ collection: FIXTURE_POSTS })).items.length;
 }
 
+/**
+ * The inputs the versions and releases commands plan against in the dry-run sweep: a draft
+ * release holding nothing, and a published entry of the collection that keeps history, with the
+ * number of its version. An example's IDs name none of these.
+ */
+async function versionsAndReleasesInputs(
+  n: TestNextly
+): Promise<Record<string, unknown>> {
+  const release = await n.nextly.releases.create({ title: "Sweep" });
+  const made = await n.nextly.create({
+    collection: FIXTURE_VERSIONED,
+    data: { title: "Kept", status: "published" },
+  });
+  const id = String((made.item as { id: unknown }).id);
+  const { items } = await n.nextly.versions.list({
+    collection: FIXTURE_VERSIONED,
+    id,
+    overrideAccess: true,
+  });
+  const version = items.find(item => item.versionNo !== null)?.versionNo;
+  if (version == null) throw new Error("the entry recorded no version");
+  return {
+    "releases.add": {
+      release: release.id,
+      collection: FIXTURE_VERSIONED,
+      ids: [id],
+    },
+    "releases.schedule": {
+      id: release.id,
+      at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      timezone: "UTC",
+    },
+    "releases.publish": { id: release.id },
+    "versions.restore": {
+      collection: FIXTURE_VERSIONED,
+      id,
+      version: String(version),
+    },
+  };
+}
+
 describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
   it("refuses an editor what they lack, naming the permission, with the operation's code never called and nothing changed", async () => {
     const { n, list, fixtures, ed } = await install(dialect);
@@ -331,6 +373,7 @@ describe.each(getConfiguredTestDialects())("the local door (%s)", dialect => {
       [`${FIXTURE_POSTS}.feature`]: { id: postId },
       "jobs.cancel": { id: run },
       "jobs.resume": { id: run },
+      ...(await versionsAndReleasesInputs(n)),
     };
     // A dry run of the locked create is refused at the access step for Ed,
     // not Ada; the sweep runs as Ada, so it is planned like the rest.

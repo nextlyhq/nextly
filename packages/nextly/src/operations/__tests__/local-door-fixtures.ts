@@ -29,6 +29,9 @@ export const FIXTURE_LOCKED = "fixture-locked";
 /** A collection whose code rule lets only Ada read it. */
 export const FIXTURE_SECRETS = "fixture-secrets";
 
+/** A collection that keeps drafts and their history, for the versions and releases commands. */
+export const FIXTURE_VERSIONED = "fixture-versioned";
+
 /** What a test may do between an operation's checks and its write. */
 export interface LocalWorld {
   /** Runs inside the change's `run`, before it writes: an edit made meanwhile. */
@@ -53,6 +56,13 @@ export const FIXTURE_COLLECTIONS = [
     access: {
       read: ({ user }: { user: { id: string } | null }) => user?.id === "ada",
     },
+    fields: [text({ name: "title" })],
+  }),
+  defineCollection({
+    slug: FIXTURE_VERSIONED,
+    dbName: "opld_fixture_versioned",
+    status: true,
+    versions: { drafts: true },
     fields: [text({ name: "title" })],
   }),
 ];

@@ -103,6 +103,13 @@ export interface OperationEffects {
  *   sign-in hands them, so on any other door, and for an API key, the run is
  *   refused. Only core's `approvals.` operations may declare it.
  *   Experimental: its name and what it hands may change.
+ * - `collection-entry`: reads or changes one entry of the collection its input
+ *   names (`collection`), which needs the stored permission for `action` on
+ *   that collection (`read-posts`, `update-posts`): the permission the
+ *   collection's own routes ask. Decided at the access step from the parsed
+ *   input, before the operation's code is called, and a refusal names that
+ *   permission. Only core's `versions.` operations may declare it.
+ *   Experimental: its name and what it decides may change.
  *
  * The kinds without a fixed permission each carry the reason, so a reader of
  * the list sees why no one permission is checked.
@@ -117,6 +124,13 @@ export type OperationPermission =
         | "background-run"
         /** @experimental */
         | "own-approval-requests";
+      readonly reason: string;
+    }
+  /** @experimental */
+  | {
+      readonly kind: "collection-entry";
+      /** What the person does to the entry: the first word of the permission asked. */
+      readonly action: "read" | "update";
       readonly reason: string;
     };
 

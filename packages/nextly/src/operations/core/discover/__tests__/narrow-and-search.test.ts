@@ -73,6 +73,15 @@ async function fixture() {
   });
 }
 
+/**
+ * The fixture plugin's own commands among `found`, in the order the search ranked them: core's
+ * commands may match the same words, and the ranking among the plugin's is what is checked.
+ */
+const pagesFound = (found: readonly { command: readonly string[] }[]) =>
+  found
+    .filter(entry => entry.command[0] === "pages")
+    .map(entry => entry.command.join(" "));
+
 const wordsOf = (document: { commands: { command: readonly string[] }[] }) =>
   document.commands.map(entry => entry.command.join(" "));
 
@@ -131,10 +140,7 @@ describe("nextly commands <words>", () => {
 describe("nextly commands --search", () => {
   it("finds a command by its summary and one by its description, the summary's first", async () => {
     const found = searchCommands((await fixture()).commands, "publish");
-    expect(found.map(entry => entry.command.join(" "))).toEqual([
-      "pages schedule",
-      "pages restore",
-    ]);
+    expect(pagesFound(found)).toEqual(["pages schedule", "pages restore"]);
   });
 
   it("puts a match in the command's own words above one in its summary", async () => {
@@ -161,10 +167,7 @@ describe("nextly commands --search", () => {
       hand: [],
     });
     const found = searchCommands(commands, "publish");
-    expect(found.map(entry => entry.command.join(" "))).toEqual([
-      "pages schedule",
-      "pages recent",
-    ]);
+    expect(pagesFound(found)).toEqual(["pages schedule", "pages recent"]);
   });
 
   it("finds only commands that match every word searched for", async () => {

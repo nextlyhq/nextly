@@ -6,9 +6,8 @@
  * would be asked a plain y/N, or answered by `--yes`.
  *
  * The tables are written from what each handler does, not copied from its declaration: they are
- * the second, independent statement. Core lists no content or media operation yet, so both are
- * empty today, and the catalog check then fails as soon as one is added without a row here. The
- * controls show each kind of problem reported on a list where the answer is known.
+ * the second, independent statement. The catalog check fails as soon as one is added without a
+ * row here. The controls show each kind of problem reported on a list where the answer is known.
  */
 import { describe, expect, it } from "vitest";
 
@@ -23,7 +22,10 @@ import { readOperation, writeOperation } from "./fixtures";
 const DELETES_ROWS: readonly string[] = [];
 
 /** Core's content and media operations whose handler deletes no row, by ID. */
-const DELETES_NO_ROWS: readonly string[] = [];
+const DELETES_NO_ROWS: readonly string[] = [
+  // Reads an entry's version history.
+  "versions.list",
+];
 
 /** What of an operation the check reads. */
 type Checked = Pick<

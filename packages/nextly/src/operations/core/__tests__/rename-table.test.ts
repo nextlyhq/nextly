@@ -69,6 +69,17 @@ const RENAME_TABLE: readonly {
     becomes: `plugins ${verb}`,
     operation: `plugins.${verb}`,
   })),
+  // New with the operation list: a site's releases and an entry's versions had no command before.
+  ...["list", "get", "create", "add", "schedule", "publish"].map(verb => ({
+    today: `releases ${verb}`,
+    becomes: `releases ${verb}`,
+    operation: `releases.${verb}`,
+  })),
+  ...["list", "restore"].map(verb => ({
+    today: `versions ${verb}`,
+    becomes: `versions ${verb}`,
+    operation: `versions.${verb}`,
+  })),
 ];
 
 /** The command `words` names under `program`, by name only, never by an alias. */

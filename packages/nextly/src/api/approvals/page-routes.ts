@@ -175,6 +175,9 @@ async function decisionOf(request: Request): Promise<boolean> {
  *   the page can't tell which run the item reads or steers;
  * - `own-data` and `own-approval-requests`: to be the person the run acts
  *   for, and no more;
+ * - `collection-entry`: to be the person the run acts for, since what it
+ *   needs depends on the collection the request names; the approved run is
+ *   judged again as that person, held to that collection's permission;
  * - `project` and `maintenance`: never, since no site door runs them and the
  *   page can't show what they would do.
  *
@@ -193,6 +196,7 @@ function approverNeedOf(permission: OperationPermission): ApproverNeed {
       return { kind: "permission", name: MANAGE_BACKGROUND_JOBS };
     case "own-data":
     case "own-approval-requests":
+    case "collection-entry":
       return { kind: "the-person" };
     case "project":
     case "maintenance":

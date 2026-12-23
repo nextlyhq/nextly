@@ -18,11 +18,17 @@
  * before the operation's own code is called: a run the person may not follow
  * is refused exactly as one that does not exist.
  *
+ * Another is judged on the collection its input names: core's own `versions.` operations
+ * (`collection-entry`) read or change one entry's version history, which needs the stored
+ * permission for that action on that collection (`read-posts`, `update-posts`), the one the
+ * collection's own routes ask. It is spelled from the parsed input and asked through the same
+ * `holds`, and a refusal names it.
+ *
  * Another is judged on whose approval requests it reads: core's own `approvals.` operations
  * (`own-approval-requests`) run as the person, and are handed only the requests of the sign-in the
  * door resolved, so no permission decides which requests are theirs.
  *
- * Both exceptions are core's fixed set by operation ID
+ * Each of these is core's fixed set by operation ID
  * (`OPERATIONS_WITHOUT_PERMISSION`). Every other operation needs a person,
  * and a stored permission unless it is a plugin's read of its own data. The
  * set and the doors are checked again here, beyond the list's own check when
@@ -50,7 +56,9 @@ import type { ListedOperation } from "../list";
 import { longOperationOf, type FollowedRuns } from "../long/runs";
 import {
   DOORS_WITHOUT_PERMISSION,
+  isStoredPermission,
   mayFollowBackgroundRuns,
+  mayJudgeOnCollectionEntry,
   mayReadOwnApprovalRequests,
   mayRunWithoutPermission,
 } from "../start-up-checks";
@@ -150,6 +158,8 @@ export async function accessFor(
     }
     case "background-run":
       return backgroundRunAccess(op, caller, subject);
+    case "collection-entry":
+      return collectionEntryAccess(op, caller, permission.action, subject);
     case "own-approval-requests":
       // Read again here, beside the list's check: only core's own `approvals.` operations are
       // handed the caller's requests. They run as the person; which requests are theirs is the
@@ -199,6 +209,54 @@ export async function accessFor(
 function asPerson(op: Accessed, caller: RunCaller): AccessAnswer {
   if (caller.kind !== "person") {
     return refused(operationNeedsPerson(op.command));
+  }
+  return { kind: "allowed", access: { kind: "person", person: caller.person } };
+}
+
+/**
+ * The collection a `collection-entry` operation's parsed input names, or undefined for input that
+ * names none. Every operation judged that way is one of core's `versions.` operations, and each
+ * names it `collection`.
+ */
+function collectionOf(input: unknown): string | undefined {
+  if (typeof input !== "object" || input === null) return undefined;
+  const collection = (input as Record<string, unknown>).collection;
+  return typeof collection === "string" && collection !== ""
+    ? collection
+    : undefined;
+}
+
+/**
+ * The access of a `collection-entry` operation, core's own `versions.` operations alone: as the
+ * person, once they hold `<action>-<collection>` for the collection the input names. Input that
+ * names no collection, and a declaration outside the fixed set, are refused before anything is
+ * read, as a kind no declaration holds would be.
+ */
+async function collectionEntryAccess(
+  op: Accessed,
+  caller: RunCaller,
+  action: "read" | "update",
+  subject: AccessSubject
+): Promise<AccessAnswer> {
+  const collection = collectionOf(subject.input);
+  // Spelled as stored, or not asked at all: a collection name no slug could be never reaches
+  // `holds`.
+  const needs =
+    collection === undefined ? undefined : `${action}-${collection}`;
+  if (
+    !mayJudgeOnCollectionEntry(op) ||
+    needs === undefined ||
+    !isStoredPermission(needs) ||
+    caller.kind !== "person"
+  ) {
+    return refused(operationNeedsPerson(op.command));
+  }
+  if (!(await caller.holds(needs))) {
+    return refused(
+      actingPersonNotPermitted(caller.person.name, op.command.join(" "), [
+        needs,
+      ])
+    );
   }
   return { kind: "allowed", access: { kind: "person", person: caller.person } };
 }

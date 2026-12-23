@@ -230,6 +230,78 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
+  // Read the site's releases and one release's entries, on this machine or a saved site.
+  "releases.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  "releases.get": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // A new draft release changes nothing on the site until it runs; each run makes another.
+  "releases.create": {
+    level: "draft",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Entries put into a release change nothing until it runs; an entry already in it is refused.
+  "releases.add": {
+    level: "draft",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Commits the site's content to going live at an instant: publishing on the live site.
+  "releases.schedule": {
+    level: "critical",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Puts each entry's draft live now, replacing what was live and setting off its webhooks.
+  "releases.publish": {
+    level: "critical",
+    raises: [],
+    effects: { ...PLAIN, destroys: true, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Reads an entry's version history: numbers, dates and authors, never the values.
+  "versions.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Writes the entry's draft from an old version, never what is live; history keeps every version,
+  // so restoring again undoes it. The draft's update sets off what an edit does, webhooks included.
+  "versions.restore": {
+    level: "draft",
+    raises: [],
+    effects: { ...PLAIN, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
 };
 
 /**
