@@ -22,7 +22,10 @@
  * @module domains/workflows/approval-follows-content
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
+import type {
+  TransactionContext,
+  WhereCondition,
+} from "@nextlyhq/adapter-drizzle/types";
 import { z } from "zod";
 
 import { webhookActorOf, type RequestActor } from "../../auth/request-actor";
@@ -521,12 +524,14 @@ export async function releaseWorkflowPinsOnPublish(
 
 /**
  * The review states of one collection's or Single's documents holding an approval given under
- * another definition than `definitionHash`, read on `db`.
+ * another definition than `definitionHash`, read on `db`; only those that also meet `conditions`
+ * where some are given (one document's, for a restore).
  */
 async function approvalsUnderOtherHash(
   db: ReviewStatesDb,
   entity: Pick<ReviewDocument, "scopeKind" | "scopeSlug">,
-  definitionHash: string
+  definitionHash: string,
+  conditions: readonly WhereCondition[] = []
 ): Promise<ReviewState[]> {
   const rows = await db.select<{ entryId: string; part: string | null }>(
     REVIEW_STATES_TABLE,
@@ -537,6 +542,7 @@ async function approvalsUnderOtherHash(
           { column: "scopeSlug", op: "=", value: entity.scopeSlug },
           { column: "approvedVersionNo", op: "IS NOT NULL" },
           { column: "definitionHash", op: "!=", value: definitionHash },
+          ...conditions,
         ],
       },
     }
@@ -582,7 +588,8 @@ async function approvalsUnderEarlierDefinitions(
  */
 async function withdrawUnderDefinition(
   tx: TransactionContext,
-  adapter: DrizzleAdapter,
+  // Only its dialect and locking are read, by the event writer, so a restore's adapter will do.
+  adapter: WriteEventDeps["adapter"],
   registered: RegisteredWorkflow,
   stale: ReviewState
 ): Promise<void> {
@@ -668,5 +675,30 @@ export async function withdrawApprovalsUnderEarlierDefinitions(
         withdrawUnderDefinition(tx, adapter, registered, stale)
       );
     }
+  }
+}
+
+/**
+ * Withdraws on `tx` the approvals one document holds that were given under an earlier definition
+ * than `registered`'s current one, as {@link withdrawApprovalsUnderEarlierDefinitions} withdraws
+ * them at a start, by the same reads and writes narrowed to the document: for a document whose
+ * review states were just written back, such as a restore from the trash. Nothing where the
+ * workflow keeps approvals.
+ */
+export async function withdrawDocumentApprovalsUnderEarlierDefinitions(
+  tx: TransactionContext,
+  adapter: WriteEventDeps["adapter"],
+  registered: RegisteredWorkflow,
+  document: ReviewDocument
+): Promise<void> {
+  if (registered.workflow.keepApprovals) return;
+  const found = await approvalsUnderOtherHash(
+    tx,
+    { scopeKind: document.scopeKind, scopeSlug: document.scopeSlug },
+    registered.definitionHash,
+    [{ column: "entryId", op: "=", value: document.entryId }]
+  );
+  for (const stale of found) {
+    await withdrawUnderDefinition(tx, adapter, registered, stale);
   }
 }

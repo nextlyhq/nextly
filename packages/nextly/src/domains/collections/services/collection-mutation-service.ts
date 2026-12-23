@@ -306,8 +306,13 @@ import { readComponentSubtreesByLocale } from "../../field-groups/read-component
 import {
   fieldGroupWriteAccessOf,
   type FieldGroupWriteAccess,
+  type SaveComponentDataParams,
 } from "../../field-groups/services/field-group-mutation-service";
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
+import {
+  leaveOutAbsentNested,
+  withoutUntouchedNewInstances,
+} from "../../field-groups/untouched-new-instances";
 import {
   isFieldLocalized,
   resolveLocalizedFieldNames,
@@ -449,6 +454,13 @@ import {
   noteTrashedEntryDeletion,
   withdrawTrashCopy,
 } from "../../trash/move-to-trash";
+import {
+  findTrashedForWrite,
+  itemBackByWrite,
+  refuseWriteOverOthers,
+  untrashForWrite,
+  type TrashedForWrite,
+} from "../../trash/untrash-for-write";
 import { assembleDocument } from "../../versions/assemble-document";
 import { captureInTx } from "../../versions/capture-in-tx";
 import {
@@ -2017,6 +2029,13 @@ export class CollectionMutationService extends BaseService {
        * capturing one. Absent for every other create, which captures one.
        */
       captureVersion?: false;
+      /**
+       * True for an entry a restore write took out of the trash: its life
+       * goes on from its deletion (`untrashForWrite` reopened it), so its
+       * history records a restore from the trash in place of a first event,
+       * as the trash's own restore records it.
+       */
+      untrashed?: boolean;
     }
   ): Promise<{
     eventRecorded: boolean;
@@ -2099,15 +2118,29 @@ export class CollectionMutationService extends BaseService {
       tableName: args.tableName,
       fields: args.fields,
     });
-    // The document's first history event, in the caller's transaction.
-    await this.recordHistoryEvent(tx, args.collectionName, entryId, {
-      kind: "created",
-      actor: eventActor,
-      personName: args.user?.name ?? null,
-      ...(args.localeTag ? { parts: { locales: [args.localeTag] } } : {}),
-      toState: typeof args.entry.status === "string" ? args.entry.status : null,
-      versionNo: createdVersionNo,
-    });
+    // The document's first history event, in the caller's transaction; for
+    // one back from the trash, its restore, the next event of the life its
+    // deletion ended, recorded as the trash's own restore records it.
+    await this.recordHistoryEvent(
+      tx,
+      args.collectionName,
+      entryId,
+      args.untrashed
+        ? {
+            kind: "restoredFromTrash",
+            actor: eventActor,
+            personName: args.user?.name ?? null,
+          }
+        : {
+            kind: "created",
+            actor: eventActor,
+            personName: args.user?.name ?? null,
+            ...(args.localeTag ? { parts: { locales: [args.localeTag] } } : {}),
+            toState:
+              typeof args.entry.status === "string" ? args.entry.status : null,
+            versionNo: createdVersionNo,
+          }
+    );
     let eventRecorded = await recordMutationEvent(tx, {
       type: "entry.created",
       resource: {
@@ -2122,6 +2155,9 @@ export class CollectionMutationService extends BaseService {
       previous: null,
       fields: eventFields,
       actor: eventActor,
+      // Marked as a restore for one back from the trash, as the trash's own
+      // restore marks the created event it records.
+      ...(args.untrashed ? { restoredFrom: "trash" as const } : {}),
     });
     // Emit the collection's curated create event too (a no-op unless it
     // declared `webhooks.emit`), so a form/PII collection created through the
@@ -4903,6 +4939,11 @@ export class CollectionMutationService extends BaseService {
       /** The batch the document goes live with, which reads definitions once. */
       batch?: GoingLiveRelationsBatch;
       tx: TransactionContext | undefined;
+      /**
+       * The shared part going live with no language: its new rows hold each translated value as
+       * `null`, which its write leaves unset, so a default there fills it (`withNewRowDefaults`).
+       */
+      sharedPartAlone?: boolean;
     },
     merged: Record<string, unknown>
   ): Promise<ValidationIssue[]> {
@@ -4944,6 +4985,8 @@ export class CollectionMutationService extends BaseService {
     > & {
       tx: TransactionContext | undefined;
       batch?: GoingLiveRelationsBatch;
+      /** See `promotedDocumentIssues`. */
+      sharedPartAlone?: boolean;
     },
     merged: Record<string, unknown>
   ): Promise<Record<string, unknown>> {
@@ -4955,6 +4998,12 @@ export class CollectionMutationService extends BaseService {
     const executor = args.tx?.getDrizzle();
     return withNewRowDefaults({
       document: merged,
+      ...(args.sharedPartAlone === true
+        ? {
+            translatedOf: (slug: string) =>
+              fieldGroups.getTranslatedFieldNames(slug, executor),
+          }
+        : {}),
       // Read with the batch's own components, where it goes live with others, and never its
       // many-to-many read. Ids are the same in every language.
       stored: () =>
@@ -10711,6 +10760,7 @@ export class CollectionMutationService extends BaseService {
             reader: args.caller,
             fields: context.fields,
             tx,
+            sharedPartAlone: sharedKeys !== undefined && !args.withLanguage,
           },
           await this.withEveryRelationKey(
             {
@@ -16899,12 +16949,55 @@ export class CollectionMutationService extends BaseService {
   private async validateHeldComponents(
     tx: TransactionContext,
     ctx: WorkingDraftWriteContext,
-    draftDocument: Record<string, unknown>
+    draftDocument: Record<string, unknown>,
+    /** Filled with what the write leaves absent; see `SaveComponentDataParams.absent`. */
+    absent?: Set<string>
   ): Promise<void> {
-    const { collection, draftLocale, fields, params, splitComponentSchemas } =
-      ctx;
     const heldComponentNames = Object.keys(ctx.componentFieldData ?? {});
     if (!this.fieldGroupDataService || heldComponentNames.length === 0) return;
+    await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+      ...this.heldComponentWrite(
+        tx,
+        ctx,
+        Object.fromEntries(
+          heldComponentNames.map(name => [name, draftDocument[name]])
+        )
+      ),
+      ...(absent ? { absent } : {}),
+    });
+  }
+
+  /**
+   * The new field-group instances nobody filled in among `candidates` (by field name) that the
+   * instance write leaves absent, asked of the validate-only write the held save judges with
+   * (`heldComponentWrite`): its caller, language and context, so absence is the write's own
+   * answer. A candidate another rule refuses is refused here, as the save would refuse it.
+   */
+  private async heldAbsentInstances(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext,
+    candidates: Record<string, unknown>
+  ): Promise<ReadonlySet<string>> {
+    const absent = new Set<string>();
+    if (!this.fieldGroupDataService) return absent;
+    await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+      ...this.heldComponentWrite(tx, ctx, candidates),
+      absent,
+    });
+    return absent;
+  }
+
+  /**
+   * The validate-only component write a held save judges `data` (field-group values by field name)
+   * with: its parent row, its language, its caller and their access, and the held write itself.
+   */
+  private heldComponentWrite(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext,
+    data: Record<string, unknown>
+  ): SaveComponentDataParams {
+    const { collection, draftLocale, fields, params, splitComponentSchemas } =
+      ctx;
     // The language the held instances are judged in: the draft's key, or,
     // for a document with no languages, the one the request named. Instance
     // rows and the library they read are kept per language whether or not
@@ -16914,14 +17007,12 @@ export class CollectionMutationService extends BaseService {
     // whether it reaches here as the request's or as the draft's key, which
     // every document has now that each keeps its values per language.
     const judgedIn = draftLocale || params.locale || undefined;
-    await this.fieldGroupDataService.validateComponentDataInTransaction(tx, {
+    return {
       parentId: params.entryId,
       parentTable: collectionTableName(collection, params.collectionName),
       fields: fields as unknown as FieldConfig[],
       data: stripSingleComponentTags(
-        Object.fromEntries(
-          heldComponentNames.map(name => [name, draftDocument[name]])
-        ),
+        data,
         fields as unknown as FieldConfig[],
         componentSlug => splitComponentSchemas?.get(componentSlug)?.fields
       ),
@@ -16950,7 +17041,7 @@ export class CollectionMutationService extends BaseService {
           null
         )
       ),
-    });
+    };
   }
 
   /**
@@ -17084,8 +17175,31 @@ export class CollectionMutationService extends BaseService {
     // shape. `patchedDocument` overlaid the current patch onto the live
     // relations and REPLACED a single component whole, so a partial
     // patch is captured here (touched keys only) and merged onto the
-    const { draftDocument: accumulated, replaces } =
-      await this.buildAccumulatedDraft(tx, ctx, existingDraft);
+    const { draftDocument: built, replaces } = await this.buildAccumulatedDraft(
+      tx,
+      ctx,
+      existingDraft
+    );
+    // A new field-group instance nobody filled in is left out of the held change, in both
+    // layouts, before anything else reads it: nothing of it is recorded, judged or published.
+    const accumulated = await withoutUntouchedNewInstances(built, {
+      // The stored definitions, read as the config shape the field-group walks take.
+      fields: fields as unknown as FieldConfig[],
+      replaces,
+      live:
+        existingDraft === undefined
+          ? undefined
+          : () => this.liveDocumentOf(tx, ctx),
+      // Kept by part, another language holding a change may hold text on a held instance.
+      othersMayHoldText: async () =>
+        byPart &&
+        (await draftRepo.listWorkingDraftLocales(draftRef)).some(
+          locale => locale !== SHARED_DRAFT_SLOT && locale !== draftLocale
+        ),
+      fieldsOf: slug =>
+        this.fieldGroupDataService?.getComponentFields(slug, tx.getDrizzle()),
+      judgeAbsent: candidates => this.heldAbsentInstances(tx, ctx, candidates),
+    });
     // Kept by part, each field-group list instance the save holds is named by an id before the
     // save is recorded, answered or split, so its text is kept by that id in every copy.
     const draftDocument = parts ? withRowIds(accumulated, fields) : accumulated;
@@ -17101,7 +17215,11 @@ export class CollectionMutationService extends BaseService {
     );
     if (refusedBy) return { refusedBy };
     await this.judgeHeldFieldGroups(tx, ctx, draftDocument, replaces);
-    await this.validateHeldComponents(tx, ctx, draftDocument);
+    // Judged as the publish will write it: a field group placed directly in an instance that the
+    // write leaves absent is left out of the held change too.
+    const nestedAbsent = new Set<string>();
+    await this.validateHeldComponents(tx, ctx, draftDocument, nestedAbsent);
+    leaveOutAbsentNested(draftDocument, nestedAbsent);
     // The response and hooks see the draft as an ordinary read, so
     // shape the accumulated snapshot through the current schema the
     // same way the read overlay does. The persisted `draftDocument`
@@ -24878,6 +24996,17 @@ export class CollectionMutationService extends BaseService {
     } catch (error: unknown) {
       return refused(restoreIssuesOf(error, null));
     }
+    // The id's trash records, locked before the entry's row is (the order the
+    // trash's own restore locks in, so the two never wait on each other in
+    // turn): an entry the trash holds has no row under its id, and is taken
+    // out of the trash once this writes it back. Found by the collection's
+    // registry id too, so a record kept for another collection made under
+    // the slug is left alone.
+    const trashed = await findTrashedForWrite(
+      tx,
+      this.adapter,
+      itemBackByWrite(slug, collection, id)
+    );
     const companion = await this.restoreTranslations(slug, executor);
     // Kept per language through its translation table, or through field
     // groups that keep their own values per language where it has none.
@@ -24916,8 +25045,26 @@ export class CollectionMutationService extends BaseService {
       perLanguage: companion?.hasStatus === true,
       keepsDrafts: await this.holdsWorkingDrafts(collection, executor),
     });
-    if (target.issues.length + history.issues.length + statuses.length > 0) {
-      return refused([...target.issues, ...history.issues, ...statuses]);
+    // Out of the trash only where nothing is live under the id, and refused
+    // where a record's deletion took other entries with it (`untrashingOf`).
+    const { untrashing, issues: inTrash } = this.untrashingOf(
+      trashed,
+      target.held
+    );
+    const untrashed = untrashing !== undefined;
+    if (
+      target.issues.length +
+        history.issues.length +
+        statuses.length +
+        inTrash.length >
+      0
+    ) {
+      return refused([
+        ...target.issues,
+        ...history.issues,
+        ...statuses,
+        ...inTrash,
+      ]);
     }
     const held = target.held !== undefined;
     // The entry as it stands in each restored language, read before anything
@@ -24978,6 +25125,10 @@ export class CollectionMutationService extends BaseService {
       documents,
       person: run.person,
     });
+    // Out of the trash, in this transaction, now that its rows are back: its
+    // records go, and the life its deletion ended goes on, so the restore
+    // recorded below is the next event in it.
+    await untrashForWrite(tx, untrashing);
     await storeRestoredHistory(tx, ref, history.missing);
     // Its pending changes kept in its history and cleared, so the editor
     // shows what the restore wrote; then the backup's own, where it brings any.
@@ -25020,6 +25171,7 @@ export class CollectionMutationService extends BaseService {
       previous,
       runVersions,
       person: run.person,
+      untrashed,
     });
     // Held for the run rather than expired once this commits: the entry's
     // cached reads in every language it has or had, and under every slug, go
@@ -25038,11 +25190,26 @@ export class CollectionMutationService extends BaseService {
         heldLanguages: [...(heldRevisions?.languages.keys() ?? [])],
       }),
     });
-    // As a save of an entry hands it to the early stop once it is durable: a
-    // scheduled release holding what this wrote over may now have a hard
-    // problem, and is stopped then rather than at its instant.
-    if (held) await this.recheckReleasesHolding(slug, [id]);
+    await this.recheckRestoredEntry(slug, id, held, untrashed);
     return { restored: true, id };
+  }
+
+  /**
+   * Hands an entry the restore write wrote to the early stop once it is
+   * durable, as a save of an entry hands it: a scheduled release holding what
+   * it wrote over (`held`) may now have a hard problem, and is stopped then
+   * rather than at its instant. So may one holding an entry it took out of
+   * the trash (`untrashed`): a trashed entry stays a member of the releases it
+   * was in. An entry new to the collection otherwise is in none.
+   */
+  private recheckRestoredEntry(
+    slug: string,
+    id: string,
+    held: boolean,
+    untrashed: boolean
+  ): Promise<void> {
+    if (held || untrashed) return this.recheckReleasesHolding(slug, [id]);
+    return Promise.resolve();
   }
 
   /**
@@ -25129,6 +25296,26 @@ export class CollectionMutationService extends BaseService {
       }
     });
     return issues;
+  }
+
+  /**
+   * The trash records a restore write takes out of the trash, and what it is
+   * refused for: the records `trashed` holds of its id, only where the
+   * collection holds no entry under the id (one live already is written over
+   * in place, and a record of its id is left as it is); refused, writing
+   * nothing, where a record's deletion took other entries with it.
+   */
+  private untrashingOf(
+    trashed: TrashedForWrite | undefined,
+    held: Record<string, unknown> | undefined
+  ): { untrashing: TrashedForWrite | undefined; issues: RestoreIssue[] } {
+    const untrashing = held === undefined ? trashed : undefined;
+    try {
+      refuseWriteOverOthers(untrashing);
+    } catch (error: unknown) {
+      return { untrashing, issues: restoreIssuesOf(error, null) };
+    }
+    return { untrashing, issues: [] };
   }
 
   /**
@@ -25244,6 +25431,12 @@ export class CollectionMutationService extends BaseService {
       previous: ReadonlyMap<string | null, Record<string, unknown>> | null;
       runVersions: readonly RunVersion[];
       person: UserContext;
+      /**
+       * Whether the entry was taken out of the trash by this write: its
+       * history goes on from its deletion, so it records a restore from the
+       * trash where a create records its first event.
+       */
+      untrashed?: boolean;
     }
   ): Promise<void> {
     const locale = args.documents[0]?.locale ?? null;
@@ -25261,6 +25454,7 @@ export class CollectionMutationService extends BaseService {
         user: args.person,
         ...(locale === null ? {} : { localeTag: locale }),
         captureVersion: false,
+        untrashed: args.untrashed,
       });
       return;
     }

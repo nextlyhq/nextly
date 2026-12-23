@@ -1045,3 +1045,15 @@ export function attachedWorkflowSummary(
         })),
       };
 }
+
+/**
+ * Whether review state is held back from following the workflows under `judgement`: a Builder
+ * registry could not be read, so the entities it holds are unknown, and following would remove
+ * their review state as though their workflows had been taken away. The one answer a start's
+ * sweep and a restore from the trash both ask, so the two hold back alike.
+ */
+export function workflowFollowHeldBack(
+  judgement: Pick<WorkflowJudgement, "builderRowsUnread">
+): boolean {
+  return (judgement.builderRowsUnread ?? []).length > 0;
+}

@@ -253,6 +253,17 @@ interface NoticeKindFields<TData> {
    */
   audience?: NoticeAudience;
   /**
+   * A second permission a person must hold, beside {@link audience}, to
+   * receive the kind and go on seeing it, such as the one that opens the
+   * screen its link goes to, so nobody is sent a link they can't open. Asked
+   * wherever the audience is, and like it narrows, never widens. Holders are
+   * found for both at once, a walk of the roles for each permission, never a
+   * question per person. Only with an audience.
+   *
+   * @experimental
+   */
+  alsoHolding?: NoticeAudience;
+  /**
    * How the kind reaches people by default. Omitted, in the app and by email,
    * an hour after the item if it is still unread.
    *
@@ -268,9 +279,11 @@ interface NoticeKindFields<TData> {
   /**
    * The site-wide switch the kind's area keeps over its email, where it has
    * one ({@link NoticeSiteEmail}), so a person's settings can say when the
-   * site has turned it off. The area applies its own switch where it sends;
-   * this only reports it. Omitted, the kind has none. A critical kind has
-   * none: it always reaches the person one way.
+   * site has turned it off. Where it reads `off`, no email of the kind goes
+   * to anyone (`NoticesService.emailWanted`); an area may also hold its
+   * email back where it queues it. Omitted, the kind has none. A critical
+   * kind may have one: while it reads `off`, the person's In the app is held
+   * on, as it is on a site that sends no email, so it still reaches them.
    *
    * @experimental
    */
@@ -433,12 +446,17 @@ export type NoticeKind<TData = unknown> =
 
 /** What a plugin's kind declares, whatever its intent. */
 interface PluginNoticeKindFields<TData>
-  extends Omit<NoticeKindFields<TData>, "audience" | "channels" | "siteEmail"> {
+  extends Omit<
+    NoticeKindFields<TData>,
+    "audience" | "alsoHolding" | "channels" | "siteEmail"
+  > {
   /**
    * The permission a person must hold to receive the kind. Required of a
    * plugin's kind, so no item of a plugin's reaches someone without it.
    */
   audience: NoticeAudience;
+  /** One permission is all a plugin's kind names. */
+  alsoHolding?: never;
   /** Only core's alerts can be critical: one can't be turned off. */
   critical?: never;
   /**
@@ -525,6 +543,7 @@ export interface AnyPluginNoticeKind {
   label: string;
   subjectType: string;
   audience: NoticeAudience;
+  alsoHolding?: never;
   critical?: never;
   channels?: PluginNoticeChannels;
   siteEmail?: never;
@@ -718,11 +737,9 @@ function basicsProblem(
   if (critical !== undefined && typeof critical !== "boolean") {
     return "critical must be true or false.";
   }
-  // A site switch over a critical alert's email could leave it no way to
-  // reach a person who turned In the app off, so a critical kind has none.
-  if (critical === true && kind.siteEmail !== undefined) {
-    return "a critical alert always reaches people, so it has no site email switch.";
-  }
+  // A critical kind may have a site switch over its email: a person's
+  // settings hold its In the app on while the switch is off, as they do on a
+  // site that sends no email, so it always reaches them one way.
   return null;
 }
 

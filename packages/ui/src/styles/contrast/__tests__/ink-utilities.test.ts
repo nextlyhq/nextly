@@ -79,6 +79,9 @@ const SCANNED = [
   "packages/plugin-seo/src",
   // The accounts plugin draws its own admin pages.
   "packages/plugin-accounts/src",
+  // The AI plugin draws its own Settings › AI screens with the same ink
+  // utilities.
+  "packages/plugin-ai/src",
 ];
 const EXTENSIONS = new Set([".tsx", ".ts", ".jsx", ".js"]);
 

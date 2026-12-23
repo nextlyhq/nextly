@@ -1996,10 +1996,15 @@ limits are accepted:
 | `MIGRATION_CHECKSUM_MISMATCH`   | A migration changed after it was generated or applied.                                                                                                                                                                                                                                                     |
 | `DROP_OF_FOREIGN_TABLE`         | A migration would drop or rename another owner's table, column, index, foreign key or check, or a plugin migration a table no owner row claims. Nothing was applied.                                                                                                                                       |
 
-In development, `PLUGIN_SCHEMA_BEHIND` and `PLUGIN_NOT_INSTALLED` only log:
-push reconciles from config on every reload, so a schema behind resolves
-itself moments later, and a plugin is added to the config and tried before
-anyone installs it. The other refusals hold in every environment. The
+In development, `PLUGIN_SCHEMA_BEHIND` and `PLUGIN_NOT_INSTALLED` do not
+refuse: push reconciles from config on every reload, so a schema behind
+resolves itself moments later, and a plugin is added to the config and tried
+before anyone installs it. A plugin behind is logged, except on a database the
+start found empty and set up itself, where none has applied a module before the
+apply that runs next. A plugin not installed is logged only where the start's
+schema apply is turned off (`NEXTLY_DISABLE_BOOT_APPLY=1`); otherwise the start
+creates its tables and applies its modules itself, and the deploy's build runs
+the install. The other refusals hold in every environment. The
 install-state refusals come before boot migrations run, so a refused plugin's
 modules are not applied first.
 

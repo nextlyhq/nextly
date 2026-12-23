@@ -21,6 +21,13 @@ export const CRITICAL_REASON = "Critical alerts always reach you one way";
 export const CRITICAL_NO_EMAIL_REASON =
   "Critical alerts always reach your Inbox while email isn't set up on this site";
 
+/**
+ * Why a critical kind's In the app is locked on where the site has turned
+ * that kind's email off (such as "Email system alerts").
+ */
+export const CRITICAL_SITE_EMAIL_OFF_REASON =
+  "Critical alerts always reach your Inbox while their email is turned off for this site";
+
 /** What a kind that can never be emailed says in place of its Email switch. */
 export const NEVER_EMAILED = "can't email this one";
 

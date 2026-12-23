@@ -53,7 +53,14 @@
         "api.mistral.ai",
         "ai-gateway.vercel.sh"
       ],
-      "timeoutSeconds": 75
+      "timeoutSeconds": 75,
+      "superAdminEmails": [
+        {
+          "event": "providers-changed",
+          "label": "AI providers changed in the config",
+          "why": "Content may now be sent to an AI provider or address it was not sent to before."
+        }
+      ]
     },
     "tables": [
       "settings",
