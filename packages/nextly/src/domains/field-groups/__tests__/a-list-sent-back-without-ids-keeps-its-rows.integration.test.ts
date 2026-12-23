@@ -1,10 +1,10 @@
 /**
  * A list of field-group instances sent back as it was read, its ids stripped, by a writer who may
- * not change one of its fields. Each row identical to a stored row, in the values it carries, is
- * that row, so the list keeps its rows and their ids rather than doubling beside the rows the
- * field rules keep; an edited row is new. Where the writer may not even read the field, the rows
- * they send leave its value out, which is not compared: each row is still the stored one, keeps
- * the value its writer never saw, and the list never grows, however often it is sent back.
+ * not change one of its fields. Rows pair by id alone, so every row sent is new and every stored
+ * row removed; the stored rows hold a value the writer may not remove, so the field rules keep
+ * them, and the list would double. The save is refused instead, asking for the rows' ids, and
+ * nothing of it is stored, whether the writer may read that value or not, and whatever they guess
+ * of a value hidden from them. Rows that hold nothing protected are replaced by the rows sent.
  */
 // Set before the harness boots: signing API keys reads it once.
 process.env.NEXTLY_SECRET =
@@ -116,77 +116,76 @@ describeEachDialect("a list sent back without ids", dialect => {
       const writer = await documentRequests(t, WRITER);
       const read = await writer.ok(writer.send("GET", path));
       const rows = (read[list] as Doc[]).map(({ id: _id, ...row }) => row);
-      await writer.ok(
-        writer.save(path, "en", { title: "two", [list]: edit(rows) })
-      );
-      return rows;
+      return writer.save(path, "en", { title: "two", [list]: edit(rows) });
     }
 
-    it("keeps every row and its id when the list comes back unchanged", async () => {
+    /** That the save was refused for the rows' ids, naming the list. */
+    function refusedForIds(answer: { status: number; json: Doc }) {
+      expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+      const errors = (
+        (answer.json.error as Doc | undefined)?.data as Doc | undefined
+      )?.errors as { code: string }[] | undefined;
+      expect(errors?.map(error => error.code)).toEqual(["ROW_ID_REQUIRED"]);
+    }
+
+    it("refuses a list sent back unchanged without ids beside rows its writer may not remove", async () => {
       const { path, stored, before } = await page("tags");
-      await sendBack(path, "tags", rows => rows);
+      refusedForIds(await sendBack(path, "tags", rows => rows));
       expect(await stored()).toEqual(before);
     });
 
-    it("tells an edited row as new, and keeps the stored row whose secret it may not remove", async () => {
+    it("refuses an edited list sent without ids the same way", async () => {
       const { path, stored, before } = await page("tags");
-      await sendBack(path, "tags", ([x, y]) => [
-        x,
-        { ...y, words: "y changed" },
-      ]);
-      const after = await stored();
-      // The unchanged row is the stored one; the edited one is new, and the stored row it came
-      // from, holding a secret the writer may not change, is kept.
-      expect(after[0]).toEqual(before[0]);
-      expect(after).toContainEqual(before[1]);
-      expect(
-        after.filter(
-          row => row.words === "y changed" && row.id !== before[1].id
-        )
-      ).toHaveLength(1);
-      expect(after).toHaveLength(3);
+      refusedForIds(
+        await sendBack(path, "tags", ([x, y]) => [
+          x,
+          { ...y, words: "y changed" },
+        ])
+      );
+      expect(await stored()).toEqual(before);
     });
 
     it("answers a right and a wrong guess at a value its writer may not read alike", async () => {
-      // Ids, the list's length and the answer are what the writer sees; none may turn on whether
-      // their guess at a value hidden from them was right.
+      // The status, the answer and what is stored are what the writer sees; none may turn on
+      // whether their guess at a value hidden from them was right.
       const seen = [];
       for (const guess of [
         ["s1", "s2"],
         ["wrong", "worse"],
       ]) {
         const { path, stored, before } = await page("notes");
-        const writer = await documentRequests(t, WRITER);
-        const read = await writer.ok(writer.send("GET", path));
-        const rows = (read.notes as Doc[]).map(({ id: _id, ...row }, at) => ({
-          ...row,
-          secret: guess[at],
-        }));
-        const answer = await writer.save(path, "en", {
-          title: "two",
-          notes: rows,
-        });
-        const after = await stored();
+        const answer = await sendBack(path, "notes", rows =>
+          rows.map((row, at) => ({ ...row, secret: guess[at] }))
+        );
+        refusedForIds(answer);
         seen.push({
           status: answer.status,
-          length: after.length,
-          sameIds:
-            after.map(row => row.id).join() ===
-            before.map(row => row.id).join(),
+          code: (
+            (answer.json.error as Doc | undefined)?.data as Doc | undefined
+          )?.errors,
+          unchanged: JSON.stringify(await stored()) === JSON.stringify(before),
         });
       }
       expect(seen[1]).toEqual(seen[0]);
-      expect(seen[0]).toEqual({ status: 200, length: 2, sameIds: true });
     });
 
-    it("keeps every row, its id and the value its writer may not read, save after save", async () => {
-      const { path, stored, before } = await page("notes");
-      for (const _ of [1, 2]) {
-        const sent = await sendBack(path, "notes", rows => rows);
-        // What the writer was shown holds no secret.
-        expect(sent.every(row => row.secret == null)).toBe(true);
-        expect(await stored()).toEqual(before);
-      }
+    it("replaces rows that hold nothing protected with the rows sent", async () => {
+      const maker = await documentRequests(t, MAKER);
+      const created = await maker.ok(
+        maker.send("POST", "collections/tagged_pages/entries", {
+          title: "one",
+          tags: [{ words: "x" }, { words: "y" }],
+        })
+      );
+      const path = `collections/tagged_pages/entries/${String(created.id)}`;
+      const before = (
+        (await maker.ok(maker.send("GET", path))).tags as Doc[]
+      ).map(row => row.id);
+      const answer = await sendBack(path, "tags", rows => rows);
+      expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+      const after = (await maker.ok(maker.send("GET", path))).tags as Doc[];
+      expect(after.map(row => row.words)).toEqual(["x", "y"]);
+      expect(after.some(row => before.includes(row.id))).toBe(false);
     });
   });
 });
