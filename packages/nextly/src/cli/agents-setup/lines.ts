@@ -11,16 +11,22 @@ import {
   jsonServerEntry,
   MCP_ENTRY_COMMAND,
   NEXTLY_SERVER,
+  type EntryTarget,
 } from "../agents/mcp-files/entry";
 import type { EntryChange } from "../agents/mcp-files/file-edit";
 
 import { claudeRules } from "./claude-settings";
 import { codexRuleLines } from "./prefix-rules";
 import { cursorEntries } from "./cursor-permissions";
-import type { PlannedFile, PlannedTool, SetupPlan } from "./plan";
+import {
+  recordChanges,
+  type PlannedFile,
+  type PlannedTool,
+  type SetupPlan,
+} from "./plan";
 import { RECORD_FILE } from "./record";
 import type { RuleSets } from "./rule-sets";
-import { RULE_SPELLING } from "./rule-spellings";
+import { ruleSpelling } from "./rule-spellings";
 
 /**
  * What the rules are, and what they are not, said wherever they are offered: how a coding tool asks
@@ -52,19 +58,19 @@ export function fileStatus(file: PlannedFile): string {
   }
 }
 
-/** What a file Nextly can't edit needs by hand, line by line. */
+/** What a file Nextly can't edit needs by hand, line by line: the entry for `target`, or the rules. */
 export function byHandLines(
   tool: PlannedTool,
   file: PlannedFile,
   sets: RuleSets,
-  version: string
+  target: EntryTarget
 ): string[] {
   if (file.part === "mcp") {
     if (tool.id === "codex") {
       return [
         `[mcp_servers.${NEXTLY_SERVER}]`,
         `command = ${JSON.stringify(MCP_ENTRY_COMMAND)}`,
-        `args = [${entryArgs(version)
+        `args = [${entryArgs(target)
           .map(arg => JSON.stringify(arg))
           .join(", ")}]`,
         ...sets.riskyTools.flatMap(name => [
@@ -74,7 +80,7 @@ export function byHandLines(
       ];
     }
     return [
-      `under "mcpServers": "${NEXTLY_SERVER}": ${JSON.stringify(jsonServerEntry(version))}`,
+      `under "mcpServers": "${NEXTLY_SERVER}": ${JSON.stringify(jsonServerEntry(target))}`,
     ];
   }
   switch (tool.id) {
@@ -109,9 +115,7 @@ function fileLines(
     file.edit.kind === "unreadable"
       ? [
           "      Add by hand:",
-          ...byHandLines(tool, file, sets, plan.version).map(
-            line => `        ${line}`
-          ),
+          ...byHandLines(tool, file, sets, plan).map(line => `        ${line}`),
         ]
       : [];
   return [
@@ -137,11 +141,8 @@ function toolLines(
 
 /** The record's lines: what it is, where it is written, and a record that couldn't be read. */
 function recordLines(plan: SetupPlan): string[] {
-  const writes = plan.tools.some(tool =>
-    tool.files.some(file => file.edit.kind === "write")
-  );
   return [
-    ...(writes
+    ...(recordChanges(plan)
       ? [
           `  ${RECORD_FILE}: Nextly's record of the entries it writes, so a refresh changes only those; commit it beside them.`,
         ]
@@ -177,7 +178,7 @@ export function planLines(plan: SetupPlan, sets: RuleSets): string[] {
     ...(offersRules(plan)
       ? [
           RULES_STATEMENT,
-          `They match Nextly's commands typed as \`${RULE_SPELLING}\`.`,
+          `They match Nextly's commands typed as \`${ruleSpelling(plan.manager)}\`.`,
         ]
       : []),
   ];

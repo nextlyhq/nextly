@@ -98,6 +98,7 @@ export async function upgradeAction(
     {
       projectDir,
       dryRun,
+      after: "upgrade",
       ...(globalOpts.config === undefined
         ? {}
         : { configPath: globalOpts.config }),

@@ -1,35 +1,54 @@
 /**
  * How each coding tool's rules spell a Nextly command or tool.
  *
- * An allow rule names the command as `npx --no nextly <words>`, the one spelling that runs only a
- * `nextly` already installed: `--no` keeps npx from fetching and running the registry's newest
- * `nextly` where the project has none, which an allow rule for a bare `npx nextly` would approve
- * without a question. Spellings that may fetch (`npx nextly`, `pnpm dlx`, `yarn dlx`, `bunx`) are
- * never allowed.
+ * An allow rule names the command in each spelling that runs only a `nextly` already installed in
+ * the project, one per package manager: `npx --no nextly <words>` (`--no` keeps npx from fetching
+ * and running the registry's newest `nextly` where the project has none), `pnpm exec nextly`,
+ * `yarn nextly` (Yarn 1 and later, Plug'n'Play included) and `bun run nextly`, each of which ends
+ * with "not found" where the project has no `nextly`, and fetches nothing. A spelling that may
+ * fetch (`npx nextly`, `pnpm dlx`, `yarn dlx`, `bunx`) is never allowed. Every spelling carries the
+ * same command words, so a read left out because its words start a command that writes is left
+ * out of every spelling.
  *
- * An ask rule only ever makes a tool ask, so it also names the spelling the docs show today,
- * `npx nextly <words>`: a change to a live site asks first whichever way it is typed.
+ * An ask rule only ever makes a tool ask, so it also names the fetching spellings earlier guides
+ * showed, `npx nextly <words>` and `bunx nextly <words>`: a change to a live site asks first
+ * whichever way it is typed.
  *
  * @module cli/agents-setup/rule-spellings
  * @experimental
  */
+import type { PackageManager } from "../../shared/lib/project-package-manager";
 import { NEXTLY_SERVER } from "../agents/mcp-files/entry";
 
-/** The command an allow rule names, before the operation's words: never one that fetches. */
-const ALLOWED_RUNNER = "npx --no nextly";
+/** Each package manager's spelling of `nextly` that runs only the project's installed copy. */
+const LOCAL_RUNNER: Readonly<Record<PackageManager, string>> = {
+  npm: "npx --no nextly",
+  pnpm: "pnpm exec nextly",
+  yarn: "yarn nextly",
+  bun: "bun run nextly",
+};
 
-/** Every spelling an ask rule names: the allowed one, and the one the docs show today. */
-const ASKED_RUNNERS: readonly string[] = [ALLOWED_RUNNER, "npx nextly"];
+/** The spellings an allow rule names, before the operation's words: never one that fetches. */
+const ALLOWED_RUNNERS: readonly string[] = Object.values(LOCAL_RUNNER);
 
-/** How every rule tells the person to type Nextly's commands, so the rules match them. */
-export const RULE_SPELLING = `${ALLOWED_RUNNER} <command>`;
+/** Every spelling an ask rule names: the allowed ones, and the fetching ones earlier guides showed. */
+const ASKED_RUNNERS: readonly string[] = [
+  ...ALLOWED_RUNNERS,
+  "npx nextly",
+  "bunx nextly",
+];
+
+/** How Nextly's commands are typed in a project installed with `manager`, so the rules match them. */
+export function ruleSpelling(manager: PackageManager): string {
+  return `${LOCAL_RUNNER[manager]} <command>`;
+}
 
 /**
- * Claude Code's allow rule for a command: the command alone or with anything after it. The space
- * before the `*` keeps it to these words (`jobs list`, never `jobs lister`).
+ * Claude Code's allow rules for a command, one per spelling: the command alone or with anything
+ * after it. The space before the `*` keeps it to these words (`jobs list`, never `jobs lister`).
  */
-export function claudeAllowRule(words: string): string {
-  return `Bash(${ALLOWED_RUNNER} ${words} *)`;
+export function claudeAllowRules(words: string): string[] {
+  return ALLOWED_RUNNERS.map(runner => `Bash(${runner} ${words} *)`);
 }
 
 /** Claude Code's ask rules for a command run against a saved site: `--site` anywhere after its words. */
@@ -43,16 +62,22 @@ export function claudeToolAskRule(tool: string): string {
 }
 
 /**
- * Grok Build's terminal allowlist entry for a command: a prefix, so the command with anything after
- * it runs without approval (`npx --no nextly jobs list --json`), and no other command.
+ * Grok Build's terminal allowlist entries for a command, one per spelling: each a prefix, so the
+ * command with anything after it runs without approval (`pnpm exec nextly jobs list --json`), and
+ * no other command.
  */
-export function cursorAllowEntry(words: string): string {
-  return `${ALLOWED_RUNNER} ${words}`;
+export function cursorAllowEntries(words: string): string[] {
+  return ALLOWED_RUNNERS.map(runner => `${runner} ${words}`);
 }
 
-/** The argument list an allow `prefix_rule` matches the start of: `["npx", "--no", "nextly", …words]`. */
-export function codexAllowPattern(words: string): readonly string[] {
-  return [...ALLOWED_RUNNER.split(" "), ...words.split(" ")];
+/** The argument lists allow `prefix_rule`s match the start of, one per spelling: `["npx", "--no", "nextly", …words]`. */
+export function codexAllowPatterns(
+  words: string
+): readonly (readonly string[])[] {
+  return ALLOWED_RUNNERS.map(runner => [
+    ...runner.split(" "),
+    ...words.split(" "),
+  ]);
 }
 
 /** The argument lists the prompt `prefix_rule`s for a command match the start of, one per spelling. */
@@ -72,7 +97,8 @@ export function codexPromptPatterns(
  */
 export function looksLikeNextlyRule(rule: string): boolean {
   return (
-    /^(?:Bash\()?npx (?:--no )?nextly /.test(rule) ||
-    rule.startsWith(`mcp__${NEXTLY_SERVER}__`)
+    /^(?:Bash\()?(?:npx (?:--no )?|pnpm exec |yarn |bun run |bunx )nextly /.test(
+      rule
+    ) || rule.startsWith(`mcp__${NEXTLY_SERVER}__`)
   );
 }

@@ -25,6 +25,7 @@ import {
   entryText,
   MCP_ENTRY_COMMAND,
   NEXTLY_SERVER,
+  type EntryTarget,
 } from "./entry";
 import type { EditMode, EntryChange, Owned, OwnedEdit } from "./file-edit";
 import { compactOwned, writeOrKeep } from "./file-edit";
@@ -49,7 +50,8 @@ const SERVER_PATH = ["mcp_servers", NEXTLY_SERVER] as const;
 const TOOLS_PATH = [...SERVER_PATH, "tools"] as const;
 
 /** The lists Nextly's record holds for this file. */
-const SERVERS = "mcp_servers";
+export const TOML_SERVERS_LIST = "mcp_servers";
+const SERVERS = TOML_SERVERS_LIST;
 const TOOLS = "tools";
 
 /** The value Nextly writes for a risky tool, and its line. */
@@ -60,10 +62,8 @@ const PROMPT_LINE = `approval_mode = ${tomlString(PROMPT)}`;
 const INLINE_SERVER =
   "Nextly's server is written there as dotted keys or an inline table";
 
-/** What Nextly wants of the file. */
-export interface CodexConfigInput {
-  /** The project's version of `nextly`, which the server pins. */
-  readonly version: string;
+/** What Nextly wants of the file: what its server starts, and the rest below. */
+export interface CodexConfigInput extends EntryTarget {
   /** What Nextly owns in the file, from its record. */
   readonly owned: Owned;
   readonly mode: EditMode;
@@ -183,11 +183,11 @@ function unsafeLayout(file: TomlFile, rules: boolean): string | undefined {
   return undefined;
 }
 
-/** The server table's lines Nextly owns, as it writes them for `version`. */
-function serverLines(version: string): { command: string; args: string } {
+/** The server table's lines Nextly owns, as it writes them for `target`. */
+function serverLines(target: EntryTarget): { command: string; args: string } {
   return {
     command: `command = ${tomlString(MCP_ENTRY_COMMAND)}`,
-    args: `args = [${entryArgs(version).map(tomlString).join(", ")}]`,
+    args: `args = [${entryArgs(target).map(tomlString).join(", ")}]`,
   };
 }
 
@@ -198,12 +198,12 @@ function serverLines(version: string): { command: string; args: string } {
  */
 function updatedServerTable(
   table: TomlTable,
-  version: string
+  target: EntryTarget
 ): { body: string[]; changed: boolean; before: string } | undefined {
   const command = valueOf(table.body, "command", stringValue);
   const args = valueOf(table.body, "args", stringArrayValue);
   if (command === "unreadable" || args === "unreadable") return undefined;
-  const lines = serverLines(version);
+  const lines = serverLines(target);
   const missing = [
     ...(command === undefined ? [lines.command] : []),
     ...(args === undefined ? [lines.args] : []),
@@ -212,7 +212,7 @@ function updatedServerTable(
     body: [...missing, ...replacedKeys(table.body, lines)],
     changed:
       command !== MCP_ENTRY_COMMAND ||
-      JSON.stringify(args) !== JSON.stringify(entryArgs(version)),
+      JSON.stringify(args) !== JSON.stringify(entryArgs(target)),
     before: [command ?? "", ...(args ?? [])].join(" ").trim() || "nothing",
   };
 }
@@ -259,14 +259,14 @@ function editedServerTable(
   const owned = (walk.input.owned[SERVERS] ?? []).includes(NEXTLY_SERVER);
   // A refresh never touches a server the person wrote.
   if (!owned && walk.input.mode === "refresh") return table;
-  const updated = updatedServerTable(table, walk.input.version);
+  const updated = updatedServerTable(table, walk.input);
   if (updated === undefined) return "unreadable";
   walk.ownsServer = true;
   if (updated.changed) {
     const takeOver = owned ? "" : ", written by hand: Nextly takes it over";
     walk.changes.push({
       action: "update",
-      what: `the "${NEXTLY_SERVER}" server${takeOver}: ${updated.before} → ${entryText(walk.input.version)}`,
+      what: `the "${NEXTLY_SERVER}" server${takeOver}: ${updated.before} → ${entryText(walk.input)}`,
     });
   }
   return { ...table, body: updated.body };
@@ -317,9 +317,9 @@ function appendedTables(walk: TableWalk): TomlTable[] {
     walk.ownsServer = true;
     walk.changes.push({
       action: "add",
-      what: `the "${NEXTLY_SERVER}" server: ${entryText(walk.input.version)}`,
+      what: `the "${NEXTLY_SERVER}" server: ${entryText(walk.input)}`,
     });
-    const lines = serverLines(walk.input.version);
+    const lines = serverLines(walk.input);
     appended.push({
       path: [...SERVER_PATH],
       array: false,

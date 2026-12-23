@@ -50,28 +50,38 @@ function written(edit: FileEdit): string {
   return edit.kind === "write" ? edit.text : "";
 }
 
-const ASK_CANCEL = [
-  "Bash(npx --no nextly jobs cancel *--site*)",
-  "Bash(npx nextly jobs cancel *--site*)",
+/** Each spelling an allow rule names, one per package manager: npm, pnpm, Yarn and Bun. */
+const LOCAL = [
+  "npx --no nextly",
+  "pnpm exec nextly",
+  "yarn nextly",
+  "bun run nextly",
 ];
+
+/** Claude Code's allow rules for `words`, one per spelling. */
+const allow = (words: string): string[] =>
+  LOCAL.map(runner => `Bash(${runner} ${words} *)`);
+
+/** Grok Build's allowlist entries for `words`, one per spelling. */
+const entries = (words: string): string[] =>
+  LOCAL.map(runner => `${runner} ${words}`);
+
+/** The ask rules for `jobs cancel` on a site: every allowed spelling, and the two that fetch. */
+const ASK_CANCEL = [...LOCAL, "npx nextly", "bunx nextly"].map(
+  runner => `Bash(${runner} jobs cancel *--site*)`
+);
 
 describe("Claude Code's project settings", () => {
   it("writes a new file with exactly Nextly's allow and ask rules, and owns each", () => {
     const { edit, owned } = editClaudeSettings(undefined, sets(), {});
     expect(JSON.parse(written(edit))).toEqual({
       permissions: {
-        allow: [
-          "Bash(npx --no nextly jobs list *)",
-          "Bash(npx --no nextly commands *)",
-        ],
+        allow: [...allow("jobs list"), ...allow("commands")],
         ask: [...ASK_CANCEL, "mcp__nextly__cancel_jobs"],
       },
     });
     expect(owned).toEqual({
-      "permissions.allow": [
-        "Bash(npx --no nextly jobs list *)",
-        "Bash(npx --no nextly commands *)",
-      ],
+      "permissions.allow": [...allow("jobs list"), ...allow("commands")],
       "permissions.ask": [...ASK_CANCEL, "mcp__nextly__cancel_jobs"],
     });
   });
@@ -104,16 +114,16 @@ describe("Claude Code's project settings", () => {
       permissions: { deny: ["Read(./.env)"], defaultMode: "acceptEdits" },
     });
     // The person's rules first, where they were, the look-alike for `jobs cancel` among them;
-    // their own `jobs list` rule stays theirs, so Nextly adds only `commands`.
+    // their own npm `jobs list` rule stays theirs, so Nextly adds the other spellings of it and
+    // every spelling of `commands`.
+    const added = [...allow("jobs list").slice(1), ...allow("commands")];
     expect(after.permissions.allow).toEqual([
       "Bash(git status)",
       "Bash(npx nextly jobs cancel *)",
       "Bash(npx --no nextly jobs list *)",
-      "Bash(npx --no nextly commands *)",
+      ...added,
     ]);
-    expect(owned["permissions.allow"]).toEqual([
-      "Bash(npx --no nextly commands *)",
-    ]);
+    expect(owned["permissions.allow"]).toEqual(added);
   });
 
   it("takes out only the rules on its record that it no longer wants, and changes nothing the second time", () => {
@@ -137,27 +147,25 @@ describe("Claude Code's project settings", () => {
       permissions: {
         allow: [
           "Bash(npx --no nextly jobs resume *)",
-          "Bash(npx --no nextly jobs list *)",
-          "Bash(npx --no nextly commands *)",
+          ...allow("jobs list"),
+          ...allow("commands"),
         ],
         ask: ["mcp__someone__else", ...ASK_CANCEL, "mcp__nextly__cancel_jobs"],
       },
     });
     expect(edit.edit.kind === "write" && edit.edit.changes).toEqual([
       { action: "remove", what: "allow Bash(npx --no nextly jobs get *)" },
-      { action: "add", what: "allow Bash(npx --no nextly jobs list *)" },
-      { action: "add", what: "allow Bash(npx --no nextly commands *)" },
+      ...[...allow("jobs list"), ...allow("commands")].map(rule => ({
+        action: "add",
+        what: `allow ${rule}`,
+      })),
       { action: "remove", what: "ask mcp__nextly__list_jobs" },
-      { action: "add", what: `ask ${ASK_CANCEL[0] ?? ""}` },
-      { action: "add", what: `ask ${ASK_CANCEL[1] ?? ""}` },
+      ...ASK_CANCEL.map(rule => ({ action: "add", what: `ask ${rule}` })),
       { action: "add", what: "ask mcp__nextly__cancel_jobs" },
     ]);
     // The record follows: what was taken out leaves it, what was added joins it.
     expect(edit.owned).toEqual({
-      "permissions.allow": [
-        "Bash(npx --no nextly jobs list *)",
-        "Bash(npx --no nextly commands *)",
-      ],
+      "permissions.allow": [...allow("jobs list"), ...allow("commands")],
       "permissions.ask": [...ASK_CANCEL, "mcp__nextly__cancel_jobs"],
     });
     expect(
@@ -202,26 +210,20 @@ describe("Grok Build's per-repository permissions", () => {
       { terminalAllowlist: ["npx --no nextly jobs get"] },
       "setup"
     );
+    const wanted = [...entries("jobs list"), ...entries("commands")];
     expect(JSON.parse(written(edit))).toEqual({
       terminalAllowlist: [
         "git status",
         "npx --no nextly jobs cancel",
-        "npx --no nextly jobs list",
-        "npx --no nextly commands",
+        ...wanted,
       ],
       mcpAllowlist: ["github:*"],
     });
     expect(edit.kind === "write" && edit.changes).toEqual([
       { action: "remove", what: "allow npx --no nextly jobs get" },
-      { action: "add", what: "allow npx --no nextly jobs list" },
-      { action: "add", what: "allow npx --no nextly commands" },
+      ...wanted.map(entry => ({ action: "add", what: `allow ${entry}` })),
     ]);
-    expect(owned).toEqual({
-      terminalAllowlist: [
-        "npx --no nextly jobs list",
-        "npx --no nextly commands",
-      ],
-    });
+    expect(owned).toEqual({ terminalAllowlist: wanted });
     expect(cursorPermissionsLookLikeNextly(written(edit))).toBe(true);
   });
 
@@ -249,9 +251,19 @@ describe("Codex's rules file", () => {
     expect(written(created.edit).split("\n")).toEqual([
       "# nextly agents setup: begin. `nextly agents setup --refresh` rewrites the rules up to the end marker; keep your own rules outside them.",
       'prefix_rule(pattern = ["npx", "--no", "nextly", "jobs", "list"], decision = "allow", justification = "Nextly: this command changes nothing")',
+      'prefix_rule(pattern = ["pnpm", "exec", "nextly", "jobs", "list"], decision = "allow", justification = "Nextly: this command changes nothing")',
+      'prefix_rule(pattern = ["yarn", "nextly", "jobs", "list"], decision = "allow", justification = "Nextly: this command changes nothing")',
+      'prefix_rule(pattern = ["bun", "run", "nextly", "jobs", "list"], decision = "allow", justification = "Nextly: this command changes nothing")',
       'prefix_rule(pattern = ["npx", "--no", "nextly", "commands"], decision = "allow", justification = "Nextly: this command changes nothing")',
+      'prefix_rule(pattern = ["pnpm", "exec", "nextly", "commands"], decision = "allow", justification = "Nextly: this command changes nothing")',
+      'prefix_rule(pattern = ["yarn", "nextly", "commands"], decision = "allow", justification = "Nextly: this command changes nothing")',
+      'prefix_rule(pattern = ["bun", "run", "nextly", "commands"], decision = "allow", justification = "Nextly: this command changes nothing")',
       'prefix_rule(pattern = ["npx", "--no", "nextly", "jobs", "cancel"], decision = "prompt", justification = "Nextly: this command changes a live site when run with --site")',
+      'prefix_rule(pattern = ["pnpm", "exec", "nextly", "jobs", "cancel"], decision = "prompt", justification = "Nextly: this command changes a live site when run with --site")',
+      'prefix_rule(pattern = ["yarn", "nextly", "jobs", "cancel"], decision = "prompt", justification = "Nextly: this command changes a live site when run with --site")',
+      'prefix_rule(pattern = ["bun", "run", "nextly", "jobs", "cancel"], decision = "prompt", justification = "Nextly: this command changes a live site when run with --site")',
       'prefix_rule(pattern = ["npx", "nextly", "jobs", "cancel"], decision = "prompt", justification = "Nextly: this command changes a live site when run with --site")',
+      'prefix_rule(pattern = ["bunx", "nextly", "jobs", "cancel"], decision = "prompt", justification = "Nextly: this command changes a live site when run with --site")',
       "# nextly agents setup: end",
       "",
     ]);
@@ -264,6 +276,9 @@ describe("Codex's rules file", () => {
     expect(after).not.toContain('"commands"]');
     expect(edit.edit.kind === "write" && edit.edit.changes).toEqual([
       { action: "remove", what: "allow npx --no nextly commands" },
+      { action: "remove", what: "allow pnpm exec nextly commands" },
+      { action: "remove", what: "allow yarn nextly commands" },
+      { action: "remove", what: "allow bun run nextly commands" },
     ]);
     expect(codexRulesHoldNextly(after)).toBe(true);
     expect(codexRulesHoldNextly(mine)).toBe(false);

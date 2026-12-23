@@ -5,10 +5,12 @@
  * - Reads: every command whose operation can't write (its level is `read`, no raise rule lifts
  *   it, and it is no background run: `mayWrite`, the list's own answer) gets an allow rule, so the
  *   coding tool runs it without asking. A tool's rules match by prefix, so a read whose words
- *   start another command (a read `forms` beside a change `forms delete`) is left out: its allow
- *   rule would allow the other command too.
+ *   start another command (a read `forms` beside a change `forms delete`, or beside a change's
+ *   older name, an alias the CLI still answers) is left out: its allow rule would allow the other
+ *   command too.
  * - Changes on a live site: every command whose operation may write and runs on a saved site's
- *   door gets an ask rule, so the coding tool asks its person first.
+ *   door gets an ask rule, its aliases too, so the coding tool asks its person first whichever
+ *   name the command is typed by.
  * - Risky tools: every tool of the local MCP server, `nextly mcp`, whose operation can reach
  *   `change` or `critical`, raise rules included, gets an ask rule. The tool names are the ones
  *   `nextly mcp` hands the server, from the same list (`operations/tool-names.ts`).
@@ -30,7 +32,7 @@ import { toolNameMap } from "../../operations/tool-names";
 export interface RuleSets {
   /** The command words (`jobs list`) of every operation that can't write. */
   readonly reads: readonly string[];
-  /** The command words of every operation that may write on a saved site. */
+  /** The command words of every operation that may write on a saved site, and of each of its aliases. */
   readonly siteChanges: readonly string[];
   /** The local server's tools whose operation can reach `change` or `critical`. */
   readonly riskyTools: readonly string[];
@@ -93,8 +95,13 @@ export function ruleSetsOf(
       reads.push(words);
       return;
     }
-    writes.push(words);
-    if (operation.doors.includes("site")) siteChanges.push(words);
+    // Every name the CLI runs the command by: its words, then each alias's.
+    const typedAs = [
+      words,
+      ...operation.aliases.map(alias => alias.command.join(" ")),
+    ];
+    writes.push(...typedAs);
+    if (operation.doors.includes("site")) siteChanges.push(...typedAs);
   });
   // Every command a read's prefix rule could reach that may write: the list's writers, and the
   // commands registered by hand, which carry no level.

@@ -3,13 +3,14 @@
  * schemas, their index and the types file, and writes none of them. Where the
  * real build would fail, the dry run names the failure and still exits 0.
  */
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../../errors/nextly-error";
+import { getCoreVersion } from "../../../plugins/core-version";
 import { folderSnapshot } from "../../__tests__/helpers/folder-snapshot";
 import type { CommandContext } from "../../program";
 import type { LoadConfigResult } from "../../utils/config-loader";
@@ -96,6 +97,39 @@ function stubExit() {
     throw NextlyError.internal({ logContext: { exitCode: code } });
   });
 }
+
+describe("nextly build and the coding tools' Nextly server", () => {
+  it("says when the server is set to another version than core's, and nothing where it matches or none was set up", async () => {
+    const dir = project([posts]);
+    stubExit();
+    const record = (version: string) =>
+      writeFileSync(
+        join(dir, ".nextly-agents.json"),
+        JSON.stringify({
+          version: 1,
+          pinned: { ".mcp.json": version },
+          files: { ".mcp.json": { mcpServers: ["nextly"] } },
+        })
+      );
+    const build = async (): Promise<string[]> => {
+      const { logger, lines } = captureLogger();
+      const context: CommandContext = { logger, options: {}, cwd: dir };
+      await runBuild(
+        { cwd: dir, skipMigrationsCheck: true, dryRun: true },
+        context
+      );
+      return lines.filter(line => line.includes("coding tools"));
+    };
+
+    expect(await build()).toEqual([]);
+    record("0.0.0-older");
+    expect(await build()).toEqual([
+      `Your coding tools' Nextly server is set to 0.0.0-older, but this project has ${getCoreVersion()}. Run \`npx --no nextly agents setup --refresh\`.`,
+    ]);
+    record(getCoreVersion());
+    expect(await build()).toEqual([]);
+  });
+});
 
 describe("nextly build --dry-run", () => {
   it("names every file the build writes and writes none of them", async () => {

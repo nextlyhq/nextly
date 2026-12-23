@@ -51,16 +51,26 @@ describe("adding the features ticked at install", () => {
       }
     );
 
+    // Through npm's runner of the project's own nextly, which never fetches one.
     expect(calls.map(call => [call.file, ...call.args])).toEqual([
       [
         "npx",
+        "--no",
         "nextly",
         "plugins",
         "add",
         "@nextlyhq/plugin-page-builder",
         "--yes",
       ],
-      ["npx", "nextly", "plugins", "add", "@nextlyhq/plugin-seo", "--yes"],
+      [
+        "npx",
+        "--no",
+        "nextly",
+        "plugins",
+        "add",
+        "@nextlyhq/plugin-seo",
+        "--yes",
+      ],
     ]);
     expect(added.map(entry => entry.feature)).toEqual(["page-builder", "seo"]);
   });

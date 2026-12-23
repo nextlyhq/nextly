@@ -2,15 +2,17 @@
  * The rules' sets, taken from the operation list's risk levels, and the rules written from them,
  * over core's real list.
  *
- * - every command whose operation can't write is allowed, spelled `npx --no nextly …` in each
- *   tool's form, never a spelling that may fetch;
+ * - every command whose operation can't write is allowed in each spelling that runs only the
+ *   project's own `nextly` (`npx --no`, `pnpm exec`, `yarn`, `bun run`), in each tool's form, and
+ *   never in a spelling that may fetch (`npx nextly`, `pnpm dlx`, `yarn dlx`, `bunx`);
  * - every command whose operation may write and runs on a saved site's door is asked before, in
- *   both spellings; one that changes only this machine is in neither set;
+ *   every spelling, by its name and each alias; one that changes only this machine is in neither
+ *   set;
  * - a read raised to `change` by a raise rule is no read: it gets no allow rule, and its tool is
  *   asked before;
  * - a read whose words start a command that may write (a read `forms` beside a change `forms
- *   delete`, or a command registered by hand) gets no allow rule, since a prefix rule would allow
- *   the other command too;
+ *   delete`, beside a change's alias, or beside a command registered by hand) gets no allow rule
+ *   in any spelling, since a prefix rule would allow the other command too;
  * - every tool of the local server that can reach `change` or `critical` is asked before, by the
  *   name `nextly mcp` hands the server; a read tool is not;
  * - a new operation declared on the list lands in the right set with no change here.
@@ -35,6 +37,29 @@ import { codexRuleLines } from "../prefix-rules";
 import { cursorEntries } from "../cursor-permissions";
 import { ruleSetsOf } from "../rule-sets";
 
+/** Each spelling an allow rule names, one per package manager: npm, pnpm, Yarn and Bun. */
+const LOCAL = [
+  "npx --no nextly",
+  "pnpm exec nextly",
+  "yarn nextly",
+  "bun run nextly",
+];
+
+/** Spellings that may fetch `nextly` from the registry and run it. */
+const FETCHING = ["npx nextly", "pnpm dlx", "yarn dlx", "bunx"];
+
+/** Whether `text` starts, word for word, with any of `spellings`. */
+const startsWithAny = (text: string, spellings: readonly string[]): boolean =>
+  spellings.some(spelling => text.startsWith(`${spelling} `));
+
+/** The command an allow prefix rule's pattern names (OpenAI's coding agent's rules file), its words joined. */
+function prefixRuleCommand(line: string): string {
+  const words = /pattern = \[(.*)\], decision = "allow"/.exec(line)?.[1];
+  return words === undefined
+    ? ""
+    : (JSON.parse(`[${words}]`) as string[]).join(" ");
+}
+
 async function setsOf(
   extra: readonly OperationDefinition[] = [],
   handCommands: readonly string[] = []
@@ -56,20 +81,26 @@ describe("the rules' sets, from the operation list", () => {
       expect.arrayContaining(["jobs.list", "approvals.list", "commands.list"])
     );
     const rules = claudeRules(sets);
+    const codexAllowed = codexRuleLines(sets)
+      .filter(line => line.includes('decision = "allow"'))
+      .map(prefixRuleCommand);
     for (const op of reads) {
       const words = op.command.join(" ");
-      expect(rules.allow).toContain(`Bash(npx --no nextly ${words} *)`);
-      expect(cursorEntries(sets)).toContain(`npx --no nextly ${words}`);
-      expect(codexRuleLines(sets)).toContain(
-        `prefix_rule(pattern = [${["npx", "--no", "nextly", ...op.command].map(word => JSON.stringify(word)).join(", ")}], decision = "allow", justification = "Nextly: this command changes nothing")`
-      );
+      for (const runner of LOCAL) {
+        expect(rules.allow).toContain(`Bash(${runner} ${words} *)`);
+        expect(cursorEntries(sets)).toContain(`${runner} ${words}`);
+        expect(codexAllowed).toContain(`${runner} ${words}`);
+      }
     }
-    expect(rules.allow).toHaveLength(reads.length);
-    // No allow rule names a spelling that may fetch.
-    const allowed = [...rules.allow, ...cursorEntries(sets)];
-    expect(allowed.filter(rule => !rule.includes("npx --no nextly "))).toEqual(
-      []
-    );
+    expect(rules.allow).toHaveLength(reads.length * LOCAL.length);
+    // Every allow rule, in every tool, is one of the local spellings, and none may fetch.
+    const allowed = [
+      ...rules.allow.map(rule => rule.replace(/^Bash\(/, "")),
+      ...cursorEntries(sets),
+      ...codexAllowed,
+    ];
+    expect(allowed.filter(rule => !startsWithAny(rule, LOCAL))).toEqual([]);
+    expect(allowed.filter(rule => startsWithAny(rule, FETCHING))).toEqual([]);
   });
 
   it("asks before every command that changes a live site, in both spellings, and leaves out changes on this machine", async () => {
@@ -87,8 +118,9 @@ describe("the rules' sets, from the operation list", () => {
       expect(sets.reads).not.toContain(local);
     }
     const ask = claudeRules(sets).ask;
-    expect(ask).toContain("Bash(npx --no nextly jobs cancel *--site*)");
-    expect(ask).toContain("Bash(npx nextly jobs cancel *--site*)");
+    for (const runner of [...LOCAL, "npx nextly", "bunx nextly"]) {
+      expect(ask).toContain(`Bash(${runner} jobs cancel *--site*)`);
+    }
     expect(codexRuleLines(sets)).toContain(
       'prefix_rule(pattern = ["npx", "nextly", "jobs", "cancel"], decision = "prompt", justification = "Nextly: this command changes a live site when run with --site")'
     );
@@ -142,10 +174,49 @@ describe("the rules' sets, from the operation list", () => {
     // `forms` would allow `forms delete`; `media` would allow the hand-registered `media orphans`.
     expect(sets.reads).not.toContain("forms");
     expect(sets.reads).not.toContain("media");
-    expect(claudeRules(sets).allow).not.toContain(
-      "Bash(npx --no nextly forms *)"
-    );
+    // Left out of every spelling, in every tool.
+    const allowed = [
+      ...claudeRules(sets).allow,
+      ...cursorEntries(sets),
+      ...codexRuleLines(sets),
+    ];
+    for (const runner of LOCAL) {
+      for (const words of ["forms", "media"]) {
+        expect(allowed).not.toContain(`Bash(${runner} ${words} *)`);
+        expect(allowed).not.toContain(`${runner} ${words}`);
+      }
+    }
+    expect(
+      codexRuleLines(sets)
+        .map(prefixRuleCommand)
+        .filter(command => / (?:forms|media)$/.test(command))
+    ).toEqual([]);
     expect(sets.siteChanges).toContain("forms delete");
+  });
+
+  it("allows no read whose words start a change's alias, and asks before the alias on a site", async () => {
+    const { sets } = await setsOf([
+      readOperation({ id: "forms.show", command: ["forms"] }),
+      writeOperation({
+        id: "entries.remove",
+        command: ["entries", "remove"],
+        aliases: [
+          {
+            command: ["forms", "delete"],
+            addedIn: "0.1.0",
+            removableFrom: "0.2.0",
+          },
+        ],
+      }),
+    ]);
+    // The alias runs the change too: `forms`'s allow rule would reach it.
+    expect(sets.reads).not.toContain("forms");
+    expect(sets.siteChanges).toEqual(
+      expect.arrayContaining(["entries remove", "forms delete"])
+    );
+    expect(claudeRules(sets).ask).toContain(
+      "Bash(pnpm exec nextly forms delete *--site*)"
+    );
   });
 
   it("puts a new operation in the right set by being declared", async () => {

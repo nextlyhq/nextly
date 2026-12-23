@@ -175,6 +175,11 @@ passes. It then prints each step and how it ended, says where what it did differ
 what to do next (the env vars to fill in, the files to add) and how to remove the plugin again.
 With `--json`, the document's `result` is the plan with `applied`, what was done.
 
+Where [`nextly agents setup`](/docs/cli/agents-setup) set up your coding tools, a run that is done
+then brings their Nextly entries up to date (`nextly agents setup --refresh`), so the plugin's
+commands get their permission rules, and prints each rule it added or took out; `--json` carries
+that as `codingTools`. Where it set up none, the run says how to set them up.
+
 ### Nothing hidden, and nothing left half done
 
 The package manager gets no input and writes to standard error: a script that asks a question

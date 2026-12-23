@@ -17,9 +17,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { NEXTLY_SERVER, type EntryTarget } from "../agents/mcp-files/entry";
 import {
   codexConfigNamesNextly,
   editCodexConfig,
+  TOML_SERVERS_LIST,
 } from "../agents/mcp-files/toml-servers";
 import type {
   EditMode,
@@ -29,8 +31,10 @@ import type {
 } from "../agents/mcp-files/file-edit";
 import {
   editJsonServers,
+  JSON_SERVERS_LIST,
   jsonServersNameNextly,
 } from "../agents/mcp-files/json-servers";
+import type { PackageManager } from "../../shared/lib/project-package-manager";
 import { MCP_PACKAGE } from "../errors/areas/mcp";
 
 import {
@@ -43,7 +47,16 @@ import {
   cursorPermissionsLookLikeNextly,
   editCursorPermissions,
 } from "./cursor-permissions";
-import { readRecord, RECORD_FILE, type OwnershipRecord } from "./record";
+import {
+  EMPTY_RECORD,
+  readRecord,
+  RECORD_FILE,
+  recordText,
+  recordWith,
+  type FileSettled,
+  type OwnershipRecord,
+  type SetupRecord,
+} from "./record";
 import type { RuleSets } from "./rule-sets";
 import {
   SETUP_TOOLS,
@@ -61,6 +74,8 @@ export interface PlannedFile {
   readonly edit: FileEdit;
   /** What Nextly owns in the file once the edit is made: what the record says of it after. */
   readonly owned: Owned;
+  /** Whether Nextly's `nextly` server is in the file once the edit is made, which the record pins to the plan's version. */
+  readonly serves: boolean;
   /** What the person must know about this file, said beside it. */
   readonly notes: readonly string[];
   /** The file's text when the plan read it; undefined where there was no file. */
@@ -104,6 +119,10 @@ export interface SetupPlan {
   readonly refresh: boolean;
   /** The project's version of `nextly`, which each MCP entry pins. */
   readonly version: string;
+  /** The configuration file each MCP entry passes to `nextly mcp`, from the project folder; absent for Nextly's own search. */
+  readonly config?: string;
+  /** The project's package manager, whose spelling of Nextly's commands the plan names. */
+  readonly manager: PackageManager;
   /** Whether the permission rules are part of it (`--no-rules` leaves them out). */
   readonly rules: boolean;
   readonly tools: readonly PlannedTool[];
@@ -114,7 +133,7 @@ export interface SetupPlan {
   /** Files a refresh leaves alone, each with why. */
   readonly skipped: readonly SkippedFile[];
   /** The record as the plan read it: the run writes it back with each written file's entries. */
-  readonly record: OwnershipRecord;
+  readonly record: SetupRecord;
   /** The record file's text when the plan read it, and why it couldn't be read where it couldn't. */
   readonly recordRead: string | undefined;
   readonly recordProblem?: string;
@@ -125,6 +144,10 @@ export interface PlanInput {
   readonly projectRoot: string;
   /** The project's version of `nextly`, which each MCP entry pins. */
   readonly version: string;
+  /** The configuration file the entries pass on, from the project folder; absent for Nextly's own search. */
+  readonly config?: string;
+  /** The project's package manager. */
+  readonly manager: PackageManager;
   /** The chosen tools, each with what showed it; ignored in a refresh. */
   readonly tools: readonly { readonly id: SetupToolId; readonly by: string }[];
   readonly noRules: readonly NoRulesTool[];
@@ -161,6 +184,13 @@ function readFileState(
   }
 }
 
+/** What each MCP entry starts: the project's version, with the configuration file where one is named. */
+function entryTargetOf(input: PlanInput): EntryTarget {
+  return input.config === undefined
+    ? { version: input.version }
+    : { version: input.version, config: input.config };
+}
+
 /** The edit of one of `tool`'s files, its part and text given. */
 function editOf(
   tool: SetupTool,
@@ -174,16 +204,17 @@ function editOf(
   }
 ): OwnedEdit {
   const { input, owned, mode } = context;
+  const target = entryTargetOf(input);
   if (part === "mcp" && tool.id === "codex") {
     return editCodexConfig(text, {
-      version: input.version,
+      ...target,
       owned,
       mode,
       ...(context.codexRules ? { promptTools: input.sets.riskyTools } : {}),
     });
   }
   if (part === "mcp") {
-    return editJsonServers(text, { version: input.version, owned, mode });
+    return editJsonServers(text, { ...target, owned, mode });
   }
   switch (tool.id) {
     case "claude-code":
@@ -240,6 +271,7 @@ function plannedFile(
       file,
       edit: { kind: "unreadable", reason: state.problem },
       owned,
+      serves: false,
       notes,
       read: undefined,
     };
@@ -255,9 +287,16 @@ function plannedFile(
     file,
     edit: edited.edit,
     owned: edited.owned,
+    serves: part === "mcp" && ownsServer(tool, edited.owned),
     notes,
     read: state.text,
   };
+}
+
+/** Whether `owned`, in `tool`'s MCP file, holds Nextly's `nextly` server. */
+function ownsServer(tool: SetupTool, owned: Owned): boolean {
+  const list = tool.id === "codex" ? TOML_SERVERS_LIST : JSON_SERVERS_LIST;
+  return (owned[list] ?? []).includes(NEXTLY_SERVER);
 }
 
 /** A chosen tool's part of a setup: its MCP file, then its rules where they are part of the run. */
@@ -322,14 +361,34 @@ function refreshToolPlan(
   };
 }
 
-/** The plan for `input`. */
-export function planSetup(input: PlanInput): SetupPlan {
-  const recordState = readFileState(input.projectRoot, RECORD_FILE);
-  const read = readRecord(recordState.text);
-  const record = read.kind === "record" ? read.files : {};
-  const recordProblem =
-    recordState.problem ??
-    (read.kind === "unreadable" ? read.reason : undefined);
+/** Nextly's record in the project as it stands: what it holds, its text, and why it can't be read. */
+export interface RecordState {
+  readonly record: SetupRecord;
+  readonly text: string | undefined;
+  readonly problem?: string;
+}
+
+/** Reads Nextly's record in `projectRoot`; a record that can't be read holds nothing. */
+export function readRecordState(projectRoot: string): RecordState {
+  const state = readFileState(projectRoot, RECORD_FILE);
+  const read = readRecord(state.text);
+  const problem =
+    state.problem ?? (read.kind === "unreadable" ? read.reason : undefined);
+  return {
+    record: read.kind === "record" ? read : EMPTY_RECORD,
+    text: state.text,
+    ...(problem === undefined ? {} : { problem }),
+  };
+}
+
+/** The plan for `input`, the record read as `recordState` (read here where not given). */
+export function planSetup(
+  input: PlanInput,
+  recordState: RecordState = readRecordState(input.projectRoot)
+): SetupPlan {
+  const setupRecord = recordState.record;
+  const record = setupRecord.files;
+  const recordProblem = recordState.problem;
   const skipped: SkippedFile[] = [];
   const tools = input.refresh
     ? SETUP_TOOLS.flatMap(
@@ -341,6 +400,8 @@ export function planSetup(input: PlanInput): SetupPlan {
   return {
     refresh: input.refresh,
     version: input.version,
+    ...(input.config === undefined ? {} : { config: input.config }),
+    manager: input.manager,
     rules: input.rules,
     tools,
     noRules: input.refresh
@@ -348,7 +409,7 @@ export function planSetup(input: PlanInput): SetupPlan {
       : input.noRules.map(tool => ({ label: tool.label, why: tool.why })),
     ...(input.package === undefined ? {} : { package: input.package }),
     skipped,
-    record,
+    record: setupRecord,
     recordRead: recordState.text,
     ...(recordProblem === undefined ? {} : { recordProblem }),
   };
@@ -362,14 +423,55 @@ export function setUpBefore(projectRoot: string): boolean {
 /** The name of the package the MCP files start. */
 export const SETUP_PACKAGE = MCP_PACKAGE;
 
-/** Whether the plan changes anything: a file written, or the package added. */
+/**
+ * What the plan settles for each file in Nextly's record, where every planned write is made: each
+ * file written or already as planned, with what Nextly owns there and the version its server
+ * starts, and each file gone since the record named it, taken off. `written` keeps it to the files
+ * the run did write, for a run that wrote some and not others.
+ */
+export function settledFiles(
+  plan: SetupPlan,
+  written?: ReadonlySet<string>
+): Record<string, FileSettled> {
+  const settled: Record<string, FileSettled> = {};
+  for (const file of plan.tools.flatMap(tool => tool.files)) {
+    const done =
+      file.edit.kind === "unchanged" ||
+      (file.edit.kind === "write" &&
+        (written === undefined || written.has(file.file)));
+    if (!done) continue;
+    settled[file.file] = {
+      owned: file.owned,
+      ...(file.serves ? { pinned: plan.version } : {}),
+    };
+  }
+  for (const skipped of plan.skipped) {
+    if (skipped.offRecord) settled[skipped.file] = { owned: {} };
+  }
+  return settled;
+}
+
+/**
+ * Whether carrying out the plan changes what Nextly's record says: compared by what it holds, not
+ * by its text, so a record a person reformatted is not written again for that alone. Where there
+ * is no record, or none that can be read, only a record with entries in it is a change.
+ */
+export function recordChanges(plan: SetupPlan): boolean {
+  const after = recordWith(plan.record, settledFiles(plan), plan.config);
+  if (plan.recordRead === undefined || plan.recordProblem !== undefined) {
+    return Object.keys(after.files).length > 0;
+  }
+  return recordText(after) !== recordText(plan.record);
+}
+
+/** Whether the plan changes anything: a file written, the package added, or Nextly's record. */
 export function planChangesAnything(plan: SetupPlan): boolean {
   return (
     plan.tools.some(tool =>
       tool.files.some(file => file.edit.kind === "write")
     ) ||
     (plan.package !== undefined && plan.package.state !== "present") ||
-    // A file gone since the record named it is taken off the record.
-    plan.skipped.some(file => file.offRecord)
+    // A file gone since the record named it is taken off the record, and a pin brought up to date.
+    recordChanges(plan)
   );
 }

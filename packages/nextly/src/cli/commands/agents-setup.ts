@@ -20,9 +20,12 @@
  * @module cli/commands/agents-setup
  * @experimental
  */
+import { relative, resolve, sep } from "node:path";
+
 import type { Command } from "commander";
 
 import type { ListedOperation } from "../../operations/list";
+import type { PackageManager } from "../../shared/lib/project-package-manager";
 import type { EntryChange } from "../agents/mcp-files/file-edit";
 import {
   applySetup,
@@ -41,14 +44,18 @@ import {
 import {
   planChangesAnything,
   planSetup,
+  readRecordState,
+  settledFiles,
   SETUP_PACKAGE,
   type PackageStep,
   type PlannedTool,
   type SetupPlan,
 } from "../agents-setup/plan";
 import { installedNextlyVersion } from "../agents-setup/project-nextly";
+import { driftLineFor } from "../agents-setup/drift";
+import { recordWith, type SetupRecord } from "../agents-setup/record";
 import { ruleSetsOf, type RuleSets } from "../agents-setup/rule-sets";
-import { RULE_SPELLING } from "../agents-setup/rule-spellings";
+import { ruleSpelling } from "../agents-setup/rule-spellings";
 import {
   findTools,
   SETUP_TOOL_IDS,
@@ -130,6 +137,11 @@ export interface AgentsSetupReport {
   /** Every file the run wrote, Nextly's record among them. */
   readonly written: readonly string[];
   readonly nextSteps: readonly string[];
+  /**
+   * Where a coding tool's `nextly` server, as the record leaves it, starts another version than
+   * the project's: the line saying so, with the refresh that fixes it; null otherwise.
+   */
+  readonly drift: string | null;
 }
 
 /** What a run needs from outside, replaceable in a test. */
@@ -142,8 +154,12 @@ export interface AgentsSetupDeps extends ApplyDeps {
   ask(question: string): Promise<boolean>;
   /** The plan's lines, shown before the question; text only. */
   show(lines: readonly string[]): void;
-  /** The project's assembled operation list: core's, then its plugins'. */
-  operations(): Promise<readonly ListedOperation[]>;
+  /** The configuration file named with `--config`, as given; undefined where none was. */
+  readonly config?: string;
+  /** The project's package manager, whose spelling of Nextly's commands the run names. */
+  readonly packageManager: PackageManager;
+  /** The project's assembled operation list, core's then its plugins', from `config` (from the project folder). */
+  operations(config: string | undefined): Promise<readonly ListedOperation[]>;
   /** The package step for the project's `nextly` at `version`. */
   packageStep(version: string): PackageStep;
   /** The words of every command still registered by hand, which no allow rule may reach. */
@@ -183,7 +199,7 @@ function fileReports(
     notes: file.notes,
     byHand:
       file.edit.kind === "unreadable"
-        ? byHandLines(tool, file, sets, plan.version)
+        ? byHandLines(tool, file, sets, plan)
         : null,
     written: written.includes(file.file),
   }));
@@ -222,7 +238,21 @@ function reportOf(
     skipped: plan.skipped.map(({ file, why }) => ({ file, why })),
     written: done.written,
     nextSteps: nextStepsOf(plan, done.written),
+    drift: driftOf(plan, applied),
   };
+}
+
+/** The drift line for the record as the run leaves it: written by `applied`, or as the plan read it. */
+function driftOf(plan: SetupPlan, applied: Applied | undefined): string | null {
+  const record: SetupRecord =
+    applied === undefined
+      ? plan.record
+      : recordWith(
+          plan.record,
+          settledFiles(plan, new Set(applied.written)),
+          plan.config
+        );
+  return driftLineFor(record, plan.version) ?? null;
 }
 
 /** What the person does after the files are written. */
@@ -245,7 +275,7 @@ function nextStepsOf(
   }
   if (offersRules(plan)) {
     steps.push(
-      `Run Nextly's commands as \`${RULE_SPELLING}\`, the spelling the rules match.`
+      `Run Nextly's commands as \`${ruleSpelling(plan.manager)}\`, the spelling the rules match.`
     );
   }
   return steps;
@@ -270,6 +300,7 @@ function nothingReport(
     skipped: [],
     written: [],
     nextSteps: [line],
+    drift: null,
   };
 }
 
@@ -320,23 +351,44 @@ async function plannedRun(
   found: ReturnType<typeof findTools>,
   deps: AgentsSetupDeps
 ): Promise<{ readonly plan: SetupPlan; readonly sets: RuleSets }> {
+  const recordState = readRecordState(deps.projectRoot);
+  // The configuration named with `--config`, or else the one the record says the entries start
+  // with, so a refresh keeps it; from the project folder, as the entries name it.
+  const config =
+    deps.config === undefined
+      ? recordState.record.config
+      : fromProject(deps.projectRoot, deps.config);
   // The configuration first, as every command that loads it: an invalid one is refused alike.
-  const sets = ruleSetsOf(await deps.operations(), deps.handCommands());
+  const sets = ruleSetsOf(await deps.operations(config), deps.handCommands());
   // The version each MCP entry pins, and the package must match.
   const version = installedNextlyVersion(deps.projectRoot);
   if (version === undefined) throw agentsNotAProject(deps.projectRoot);
   const packageStep = flags.refresh ? undefined : deps.packageStep(version);
-  const plan = planSetup({
-    projectRoot: deps.projectRoot,
-    version,
-    tools: chosen,
-    noRules: found.noRules,
-    rules: flags.rules,
-    refresh: flags.refresh,
-    sets,
-    ...(packageStep === undefined ? {} : { package: packageStep }),
-  });
+  const plan = planSetup(
+    {
+      projectRoot: deps.projectRoot,
+      version,
+      ...(config === undefined ? {} : { config }),
+      manager: deps.packageManager,
+      tools: chosen,
+      noRules: found.noRules,
+      rules: flags.rules,
+      refresh: flags.refresh,
+      sets,
+      ...(packageStep === undefined ? {} : { package: packageStep }),
+    },
+    recordState
+  );
   return { plan, sets };
+}
+
+/**
+ * `file`, given as `--config` takes it (from the project folder, or absolute), as a path from the
+ * project folder with `/` between its parts: how the entries name it, wherever the project is.
+ */
+function fromProject(projectRoot: string, file: string): string {
+  const root = resolve(projectRoot);
+  return relative(root, resolve(root, file)).split(sep).join("/");
 }
 
 /**
@@ -461,11 +513,19 @@ function appliedOutcome(report: AgentsSetupReport): string[] {
   ];
 }
 
-/** The report as text, after the plan the run showed. */
+/** The report as text, after the plan the run showed, ending with the drift line where there is one. */
 export function outcomeLines(outcome: RunOutcome<AgentsSetupReport>): string[] {
   const report = outcome.result;
   // A refusal says itself, after the plan the run showed.
   if (report === null || (outcome.errors ?? []).length > 0) return [];
+  return [
+    ...reportLines(report, outcome.declined === true),
+    ...(report.drift === null ? [] : [report.drift]),
+  ];
+}
+
+/** What the report says, by how the run ended. */
+function reportLines(report: AgentsSetupReport, declined: boolean): string[] {
   if (report.tools.length === 0) {
     return [
       ...report.noRules.map(
@@ -475,7 +535,7 @@ export function outcomeLines(outcome: RunOutcome<AgentsSetupReport>): string[] {
     ];
   }
   if (report.dryRun) return dryRunOutcome(report);
-  if (outcome.declined === true) return ["Nothing was changed."];
+  if (declined) return ["Nothing was changed."];
   if (report.applied) return appliedOutcome(report);
   return [
     report.refresh
@@ -513,15 +573,20 @@ async function realDeps(
   const runningAgent = await agentIn(process.env);
   const { canPrompt } = await import("../../domains/schema/migrate/can-prompt");
   const { findMcpPackage, mcpInstallFor } = await import("./mcp-package");
+  const { detectPackageManager } = await import(
+    "../../shared/lib/project-package-manager"
+  );
   return {
     projectRoot,
+    ...(configPath === undefined ? {} : { config: configPath }),
+    packageManager: detectPackageManager(projectRoot).manager,
     runningAgent,
     canAsk: mode === "text" && canPrompt() && runningAgent === null,
     ask: askAtTerminal,
     show: lines => {
       for (const line of lines) logger.info(line);
     },
-    operations: async () => {
+    operations: async config => {
       const [
         { CORE_OPERATIONS },
         { assembleOperationList },
@@ -533,10 +598,10 @@ async function realDeps(
         import("../../plugins/plugin-operations"),
         import("../../operations/core/discover/catalogue"),
       ]);
-      const config = await loadProjectConfig(projectRoot, configPath);
+      const project = await loadProjectConfig(projectRoot, config);
       const list = await assembleOperationList({
         core: CORE_OPERATIONS,
-        plugins: pluginOperationSources([...(config?.plugins ?? [])]),
+        plugins: pluginOperationSources([...(project?.plugins ?? [])]),
       });
       return list.operations;
     },

@@ -9,14 +9,21 @@
  * edit made meanwhile is never overwritten.
  *
  * Each file is written whole to a new file beside it, then put in its place in one step, so a run
- * stopped part way never leaves a file cut short: an existing file is replaced by the rename, and
- * a new one is linked into place only while nothing is there yet.
+ * stopped part way never leaves a file cut short: an existing file is replaced by the rename, with
+ * its permission bits kept (a file kept private, holding a server's secrets, stays private), and a
+ * new one is linked into place only while nothing is there yet; a file made there meanwhile is
+ * left alone, as one changed since the plan read it is.
+ *
+ * Nextly's record is written last, for every file the run wrote or found already as planned. Where
+ * the system refuses a write part way, the record is still written for the files written before
+ * it, so the run again, once the cause is fixed, finds them on the record.
  *
  * @module cli/agents-setup/apply
  * @experimental
  */
 import { randomBytes } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
   linkSync,
   lstatSync,
@@ -24,17 +31,17 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 
-import type { Owned } from "../agents/mcp-files/file-edit";
 import {
   agentsFileNotWritten,
   agentsInstallFailed,
 } from "../errors/areas/agents";
 
-import type { PackageStep, SetupPlan } from "./plan";
+import { settledFiles, type PackageStep, type SetupPlan } from "./plan";
 import { RECORD_FILE, recordText, recordWith } from "./record";
 
 /** What carrying out the plan needs from outside: running the package manager. */
@@ -92,16 +99,31 @@ function currentText(path: string): string | undefined {
   return existsSync(path) ? readFileSync(path, "utf8") : undefined;
 }
 
+/** The code of a file system error, or "" for anything else. */
+function codeOf(error: unknown): string {
+  return typeof error === "object" && error !== null && "code" in error
+    ? String(error.code)
+    : "";
+}
+
+/** Why a file the plan found absent is left alone: one was made there since. */
+const MADE_MEANWHILE =
+  "a file was made there since the plan read it; run the command again to see the new plan";
+
 /**
  * Puts `text` at `path` in one step: written whole to a new file beside it, then renamed over an
- * existing file, or linked into place where there was none (which refuses a file made meanwhile).
+ * existing file, with that file's permission bits, or linked into place where there was none.
+ * Answers false where a file was made at `path` meanwhile, which is then left as it is.
  */
-function writeWhole(path: string, text: string, created: boolean): void {
+function writeWhole(path: string, text: string, created: boolean): boolean {
   const temporary = `${path}.${randomBytes(6).toString("hex")}.nextly-tmp`;
   writeFileSync(temporary, text, { flag: "wx" });
   try {
-    if (created) placeNew(temporary, path);
-    else renameSync(temporary, path);
+    if (created) return placeNew(temporary, path);
+    // Set after the write: the mode a write is given passes through the process's umask.
+    chmodSync(temporary, statSync(path).mode & 0o7777);
+    renameSync(temporary, path);
+    return true;
   } finally {
     rmSync(temporary, { force: true });
   }
@@ -113,18 +135,19 @@ const NO_LINKS = new Set(["EPERM", "ENOTSUP", "ENOSYS", "EXDEV"]);
 /**
  * Puts the new file `temporary` at `path` only while nothing is there: by a hard link, which
  * refuses an existing file in the same step, or, where the file system keeps no hard links, by a
- * rename right after finding the path still free.
+ * rename right after finding the path still free. False where a file is there now.
  */
-function placeNew(temporary: string, path: string): void {
+function placeNew(temporary: string, path: string): boolean {
   try {
     linkSync(temporary, path);
+    return true;
   } catch (error) {
-    const code =
-      typeof error === "object" && error !== null && "code" in error
-        ? String(error.code)
-        : "";
-    if (!NO_LINKS.has(code) || existsSync(path)) throw error;
+    const code = codeOf(error);
+    if (code === "EEXIST") return false;
+    if (!NO_LINKS.has(code)) throw error;
+    if (existsSync(path)) return false;
     renameSync(temporary, path);
+    return true;
   }
 }
 
@@ -142,54 +165,80 @@ function writePlanned(
     return "it changed since the plan read it; run the command again to see the new plan";
   }
   mkdirSync(dirname(path), { recursive: true });
-  writeWhole(path, text, read === undefined);
-  return undefined;
+  return writeWhole(path, text, read === undefined)
+    ? undefined
+    : MADE_MEANWHILE;
 }
 
-/** Writes `text` to `file`, throwing the run's refusal where the system refuses the write. */
-function writeOrThrow(
+/** How writing Nextly's record ended. */
+type RecordWrite =
+  | { readonly kind: "written" | "unchanged" }
+  | { readonly kind: "left-alone"; readonly why: string };
+
+/** Writes Nextly's record as `plan` leaves it with `written` done, where that changes what it holds. */
+function writeRecord(
+  plan: SetupPlan,
   projectRoot: string,
-  file: string,
-  read: string | undefined,
-  text: string,
   written: readonly string[]
-): string | undefined {
-  try {
-    return writePlanned(projectRoot, file, read, text);
-  } catch (error) {
-    throw agentsFileNotWritten(file, written, error);
-  }
+): RecordWrite {
+  const record = recordWith(
+    plan.record,
+    settledFiles(plan, new Set(written)),
+    plan.config
+  );
+  const text = recordText(record);
+  const readable =
+    plan.recordRead !== undefined && plan.recordProblem === undefined;
+  const unchanged = readable
+    ? text === recordText(plan.record)
+    : Object.keys(record.files).length === 0;
+  if (unchanged) return { kind: "unchanged" };
+  const why = writePlanned(projectRoot, RECORD_FILE, plan.recordRead, text);
+  return why === undefined ? { kind: "written" } : { kind: "left-alone", why };
 }
 
-/** Writes each file the plan writes, in order, and answers which were written and which left alone. */
+/**
+ * Writes each file the plan writes, in order, and answers which were written and which left alone.
+ * Where the system refuses one, the record is written for those before it, then the refusal thrown.
+ */
 function writeAll(
   plan: SetupPlan,
   projectRoot: string
-): { written: string[]; leftAlone: LeftAlone[]; owned: Record<string, Owned> } {
+): { written: string[]; leftAlone: LeftAlone[] } {
   const written: string[] = [];
   const leftAlone: LeftAlone[] = [];
-  const owned: Record<string, Owned> = {};
   for (const file of plan.tools.flatMap(tool => tool.files)) {
     if (file.edit.kind !== "write") continue;
-    const why = writeOrThrow(
-      projectRoot,
-      file.file,
-      file.read,
-      file.edit.text,
-      written
-    );
-    if (why !== undefined) {
-      leftAlone.push({ file: file.file, why });
-      continue;
+    let why: string | undefined;
+    try {
+      why = writePlanned(projectRoot, file.file, file.read, file.edit.text);
+    } catch (error) {
+      throw agentsFileNotWritten(
+        file.file,
+        [...written, ...recordedAfterRefusal(plan, projectRoot, written)],
+        error
+      );
     }
-    written.push(file.file);
-    owned[file.file] = file.owned;
+    if (why === undefined) written.push(file.file);
+    else leftAlone.push({ file: file.file, why });
   }
-  // A file gone since the record named it leaves the record.
-  for (const skipped of plan.skipped) {
-    if (skipped.offRecord) owned[skipped.file] = {};
+  return { written, leftAlone };
+}
+
+/** The record written for `written` after a refusal, as the files it names; none where it couldn't be. */
+function recordedAfterRefusal(
+  plan: SetupPlan,
+  projectRoot: string,
+  written: readonly string[]
+): string[] {
+  try {
+    return writeRecord(plan, projectRoot, written).kind === "written"
+      ? [RECORD_FILE]
+      : [];
+  } catch {
+    // The refusal being reported says what to fix; the record is written by the run again.
+    return [];
   }
-  return { written, leftAlone, owned };
 }
 
 /** Carries out `plan` in `projectRoot`: the package, then the files, then the record. */
@@ -206,19 +255,15 @@ export async function applySetup(
     if (ran.code !== 0) throw agentsInstallFailed(step.install, ran.code);
   }
   const files = writeAll(plan, projectRoot);
-  const record = recordText(recordWith(plan.record, files.owned));
-  const recordChanged =
-    Object.keys(files.owned).length > 0 && record !== plan.recordRead;
-  if (recordChanged) {
-    const why = writeOrThrow(
-      projectRoot,
-      RECORD_FILE,
-      plan.recordRead,
-      record,
-      files.written
-    );
-    if (why === undefined) files.written.push(RECORD_FILE);
-    else files.leftAlone.push({ file: RECORD_FILE, why });
+  let record: RecordWrite;
+  try {
+    record = writeRecord(plan, projectRoot, files.written);
+  } catch (error) {
+    throw agentsFileNotWritten(RECORD_FILE, files.written, error);
+  }
+  if (record.kind === "written") files.written.push(RECORD_FILE);
+  if (record.kind === "left-alone") {
+    files.leftAlone.push({ file: RECORD_FILE, why: record.why });
   }
   return { added: adds, written: files.written, leftAlone: files.leftAlone };
 }

@@ -113,6 +113,8 @@ function deps(
     shown: [] as string[],
     asked: [] as string[],
     installs: [] as PackageStep[],
+    /** The configuration file each load of the operation list was given. */
+    configs: [] as (string | undefined)[],
   };
   const world: AgentsSetupDeps = {
     projectRoot: project,
@@ -125,14 +127,17 @@ function deps(
     show: lines => {
       seen.shown.push(...lines);
     },
-    operations: async () =>
-      (
+    operations: async config => {
+      seen.configs.push(config);
+      return (
         await assembleOperationList({
           core: [...CORE_OPERATIONS, ...extra],
           plugins: [],
         })
-      ).operations,
+      ).operations;
+    },
     handCommands: () => [],
+    packageManager: "npm",
     packageStep: version => ({
       name: "@nextlyhq/plugin-mcp",
       version,
@@ -529,6 +534,76 @@ describe("nextly agents setup", () => {
       ".mcp.json",
       ".claude/settings.json",
     ]);
+  });
+
+  it("names the spelling of Nextly's commands for the project's package manager", async () => {
+    useTools(".claude");
+    const { world, seen } = deps({ packageManager: "yarn" });
+    const ran = await setup({ yes: true }, world);
+    expect(seen.shown).toContain(
+      "They match Nextly's commands typed as `yarn nextly <command>`."
+    );
+    expect(ran.result?.nextSteps).toContain(
+      "Run Nextly's commands as `yarn nextly <command>`, the spelling the rules match."
+    );
+    const settings = json(".claude/settings.json") as {
+      permissions: { allow: string[] };
+    };
+    expect(settings.permissions.allow).toContain(
+      "Bash(yarn nextly jobs list *)"
+    );
+  });
+
+  it("passes --config on in each entry from the project's root, keeps it on the record, and a refresh keeps it", async () => {
+    useTools(".claude");
+    // Given absolute, as a path from anywhere: the entry names it from the project's root.
+    const first = deps({ config: join(project, "cms", "nextly.config.ts") });
+    await setup({ yes: true, rules: false }, first.world);
+    const withConfig = {
+      ...ENTRY,
+      args: [...ENTRY.args, "--config", "cms/nextly.config.ts"],
+    };
+    expect(first.seen.configs).toEqual(["cms/nextly.config.ts"]);
+    expect(json(".mcp.json")).toEqual({ mcpServers: { nextly: withConfig } });
+    expect(json(".nextly-agents.json").config).toBe("cms/nextly.config.ts");
+
+    // A refresh given no --config reads the one on the record, and keeps it in the entry.
+    const refresh = deps();
+    await setup({ refresh: true, yes: true }, refresh.world);
+    expect(refresh.seen.configs).toEqual(["cms/nextly.config.ts"]);
+    expect(json(".mcp.json")).toEqual({ mcpServers: { nextly: withConfig } });
+  });
+
+  it("says when the coding tools' server is set to another version than the project has, until a refresh", async () => {
+    useTools(".claude");
+    const set = await setup({ yes: true }, deps().world);
+    // Just set up: the server starts the project's version, so nothing is said.
+    expect(set.result?.drift).toBeNull();
+    expect(outcomeLines(set).join("\n")).not.toContain("is set to");
+
+    // The package moved without `nextly upgrade`.
+    writeFileSync(
+      join(project, "node_modules", "nextly", "package.json"),
+      JSON.stringify({ name: "nextly", version: "0.0.2-alpha.96" })
+    );
+    const line = `Your coding tools' Nextly server is set to ${VERSION}, but this project has 0.0.2-alpha.96. Run \`npx --no nextly agents setup --refresh\`.`;
+    const dry = await setup({ refresh: true, dryRun: true }, deps().world);
+    expect(dry.result?.drift).toBe(line);
+    expect(outcomeLines(dry).at(-1)).toBe(line);
+
+    // The refresh brings the entry up, and with it the record: nothing more to say.
+    const refreshed = await setup({ refresh: true, yes: true }, deps().world);
+    expect(refreshed.result?.drift).toBeNull();
+    expect(outcomeLines(refreshed).join("\n")).not.toContain("is set to");
+    expect(json(".nextly-agents.json").pinned).toEqual({
+      ".mcp.json": "0.0.2-alpha.96",
+    });
+  });
+
+  it("says nothing of a server's version where Nextly set up no coding tool", async () => {
+    useTools(".claude");
+    const ran = await setup({ tools: "none" }, deps().world);
+    expect(ran.result?.drift).toBeNull();
   });
 
   it("adds no tool on --refresh where nothing was set up", async () => {

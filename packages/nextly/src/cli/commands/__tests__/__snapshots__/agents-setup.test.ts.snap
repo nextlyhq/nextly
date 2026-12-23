@@ -7,42 +7,130 @@ exports[`nextly agents setup > shows one question listing every file, entry and 
       + the "nextly" server: npx --no nextly@0.0.2-alpha.95 mcp
     .claude/settings.json: create
       + allow Bash(npx --no nextly commands *)
+      + allow Bash(pnpm exec nextly commands *)
+      + allow Bash(yarn nextly commands *)
+      + allow Bash(bun run nextly commands *)
       + allow Bash(npx --no nextly info *)
+      + allow Bash(pnpm exec nextly info *)
+      + allow Bash(yarn nextly info *)
+      + allow Bash(bun run nextly info *)
       + allow Bash(npx --no nextly completion *)
+      + allow Bash(pnpm exec nextly completion *)
+      + allow Bash(yarn nextly completion *)
+      + allow Bash(bun run nextly completion *)
       + allow Bash(npx --no nextly jobs list *)
+      + allow Bash(pnpm exec nextly jobs list *)
+      + allow Bash(yarn nextly jobs list *)
+      + allow Bash(bun run nextly jobs list *)
       + allow Bash(npx --no nextly jobs get *)
+      + allow Bash(pnpm exec nextly jobs get *)
+      + allow Bash(yarn nextly jobs get *)
+      + allow Bash(bun run nextly jobs get *)
       + allow Bash(npx --no nextly approvals list *)
+      + allow Bash(pnpm exec nextly approvals list *)
+      + allow Bash(yarn nextly approvals list *)
+      + allow Bash(bun run nextly approvals list *)
       + allow Bash(npx --no nextly approvals get *)
+      + allow Bash(pnpm exec nextly approvals get *)
+      + allow Bash(yarn nextly approvals get *)
+      + allow Bash(bun run nextly approvals get *)
       + allow Bash(npx --no nextly sites list *)
+      + allow Bash(pnpm exec nextly sites list *)
+      + allow Bash(yarn nextly sites list *)
+      + allow Bash(bun run nextly sites list *)
       + allow Bash(npx --no nextly telemetry status *)
+      + allow Bash(pnpm exec nextly telemetry status *)
+      + allow Bash(yarn nextly telemetry status *)
+      + allow Bash(bun run nextly telemetry status *)
       + allow Bash(npx --no nextly plugins search *)
+      + allow Bash(pnpm exec nextly plugins search *)
+      + allow Bash(yarn nextly plugins search *)
+      + allow Bash(bun run nextly plugins search *)
       + allow Bash(npx --no nextly plugins list *)
+      + allow Bash(pnpm exec nextly plugins list *)
+      + allow Bash(yarn nextly plugins list *)
+      + allow Bash(bun run nextly plugins list *)
       + allow Bash(npx --no nextly plugins info *)
+      + allow Bash(pnpm exec nextly plugins info *)
+      + allow Bash(yarn nextly plugins info *)
+      + allow Bash(bun run nextly plugins info *)
       + ask Bash(npx --no nextly jobs cancel *--site*)
+      + ask Bash(pnpm exec nextly jobs cancel *--site*)
+      + ask Bash(yarn nextly jobs cancel *--site*)
+      + ask Bash(bun run nextly jobs cancel *--site*)
       + ask Bash(npx nextly jobs cancel *--site*)
+      + ask Bash(bunx nextly jobs cancel *--site*)
       + ask Bash(npx --no nextly jobs resume *--site*)
+      + ask Bash(pnpm exec nextly jobs resume *--site*)
+      + ask Bash(yarn nextly jobs resume *--site*)
+      + ask Bash(bun run nextly jobs resume *--site*)
       + ask Bash(npx nextly jobs resume *--site*)
+      + ask Bash(bunx nextly jobs resume *--site*)
       + ask Bash(npx --no nextly approvals reject *--site*)
+      + ask Bash(pnpm exec nextly approvals reject *--site*)
+      + ask Bash(yarn nextly approvals reject *--site*)
+      + ask Bash(bun run nextly approvals reject *--site*)
       + ask Bash(npx nextly approvals reject *--site*)
+      + ask Bash(bunx nextly approvals reject *--site*)
       + ask Bash(npx --no nextly api-keys request *--site*)
+      + ask Bash(pnpm exec nextly api-keys request *--site*)
+      + ask Bash(yarn nextly api-keys request *--site*)
+      + ask Bash(bun run nextly api-keys request *--site*)
       + ask Bash(npx nextly api-keys request *--site*)
+      + ask Bash(bunx nextly api-keys request *--site*)
       + ask mcp__nextly__cancel_jobs
   Grok Build (formerly Cursor) (found .cursor)
     .cursor/mcp.json: create
       + the "nextly" server: npx --no nextly@0.0.2-alpha.95 mcp
     .cursor/permissions.json: create
       + allow npx --no nextly commands
+      + allow pnpm exec nextly commands
+      + allow yarn nextly commands
+      + allow bun run nextly commands
       + allow npx --no nextly info
+      + allow pnpm exec nextly info
+      + allow yarn nextly info
+      + allow bun run nextly info
       + allow npx --no nextly completion
+      + allow pnpm exec nextly completion
+      + allow yarn nextly completion
+      + allow bun run nextly completion
       + allow npx --no nextly jobs list
+      + allow pnpm exec nextly jobs list
+      + allow yarn nextly jobs list
+      + allow bun run nextly jobs list
       + allow npx --no nextly jobs get
+      + allow pnpm exec nextly jobs get
+      + allow yarn nextly jobs get
+      + allow bun run nextly jobs get
       + allow npx --no nextly approvals list
+      + allow pnpm exec nextly approvals list
+      + allow yarn nextly approvals list
+      + allow bun run nextly approvals list
       + allow npx --no nextly approvals get
+      + allow pnpm exec nextly approvals get
+      + allow yarn nextly approvals get
+      + allow bun run nextly approvals get
       + allow npx --no nextly sites list
+      + allow pnpm exec nextly sites list
+      + allow yarn nextly sites list
+      + allow bun run nextly sites list
       + allow npx --no nextly telemetry status
+      + allow pnpm exec nextly telemetry status
+      + allow yarn nextly telemetry status
+      + allow bun run nextly telemetry status
       + allow npx --no nextly plugins search
+      + allow pnpm exec nextly plugins search
+      + allow yarn nextly plugins search
+      + allow bun run nextly plugins search
       + allow npx --no nextly plugins list
+      + allow pnpm exec nextly plugins list
+      + allow yarn nextly plugins list
+      + allow bun run nextly plugins list
       + allow npx --no nextly plugins info
+      + allow pnpm exec nextly plugins info
+      + allow yarn nextly plugins info
+      + allow bun run nextly plugins info
       ! This list replaces each person's own in-app terminal allowlist in Grok Build for this project. Personal entries can move to ~/.cursor/permissions.json, which Grok Build adds on top.
       ! Grok Build applies it only in its Allowlist run mode.
   Codex (found .codex)
@@ -52,25 +140,77 @@ exports[`nextly agents setup > shows one question listing every file, entry and 
       + ask before the cancel_jobs tool
     .codex/rules/nextly.rules: create
       + allow npx --no nextly commands
+      + allow pnpm exec nextly commands
+      + allow yarn nextly commands
+      + allow bun run nextly commands
       + allow npx --no nextly info
+      + allow pnpm exec nextly info
+      + allow yarn nextly info
+      + allow bun run nextly info
       + allow npx --no nextly completion
+      + allow pnpm exec nextly completion
+      + allow yarn nextly completion
+      + allow bun run nextly completion
       + allow npx --no nextly jobs list
+      + allow pnpm exec nextly jobs list
+      + allow yarn nextly jobs list
+      + allow bun run nextly jobs list
       + allow npx --no nextly jobs get
+      + allow pnpm exec nextly jobs get
+      + allow yarn nextly jobs get
+      + allow bun run nextly jobs get
       + allow npx --no nextly approvals list
+      + allow pnpm exec nextly approvals list
+      + allow yarn nextly approvals list
+      + allow bun run nextly approvals list
       + allow npx --no nextly approvals get
+      + allow pnpm exec nextly approvals get
+      + allow yarn nextly approvals get
+      + allow bun run nextly approvals get
       + allow npx --no nextly sites list
+      + allow pnpm exec nextly sites list
+      + allow yarn nextly sites list
+      + allow bun run nextly sites list
       + allow npx --no nextly telemetry status
+      + allow pnpm exec nextly telemetry status
+      + allow yarn nextly telemetry status
+      + allow bun run nextly telemetry status
       + allow npx --no nextly plugins search
+      + allow pnpm exec nextly plugins search
+      + allow yarn nextly plugins search
+      + allow bun run nextly plugins search
       + allow npx --no nextly plugins list
+      + allow pnpm exec nextly plugins list
+      + allow yarn nextly plugins list
+      + allow bun run nextly plugins list
       + allow npx --no nextly plugins info
+      + allow pnpm exec nextly plugins info
+      + allow yarn nextly plugins info
+      + allow bun run nextly plugins info
       + ask before npx --no nextly jobs cancel
+      + ask before pnpm exec nextly jobs cancel
+      + ask before yarn nextly jobs cancel
+      + ask before bun run nextly jobs cancel
       + ask before npx nextly jobs cancel
+      + ask before bunx nextly jobs cancel
       + ask before npx --no nextly jobs resume
+      + ask before pnpm exec nextly jobs resume
+      + ask before yarn nextly jobs resume
+      + ask before bun run nextly jobs resume
       + ask before npx nextly jobs resume
+      + ask before bunx nextly jobs resume
       + ask before npx --no nextly approvals reject
+      + ask before pnpm exec nextly approvals reject
+      + ask before yarn nextly approvals reject
+      + ask before bun run nextly approvals reject
       + ask before npx nextly approvals reject
+      + ask before bunx nextly approvals reject
       + ask before npx --no nextly api-keys request
+      + ask before pnpm exec nextly api-keys request
+      + ask before yarn nextly api-keys request
+      + ask before bun run nextly api-keys request
       + ask before npx nextly api-keys request
+      + ask before bunx nextly api-keys request
   @nextlyhq/plugin-mcp 0.0.2-alpha.95: add as a development dependency (pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95).
   .nextly-agents.json: Nextly's record of the entries it writes, so a refresh changes only those; commit it beside them.
 These rules are how each coding tool asks you before work that runs without Nextly's approval page. They never guard the approval page's list: on a live site, the site holds that work for the page whatever a coding tool's rules allow.

@@ -14,18 +14,22 @@
  */
 import { isDeepStrictEqual } from "node:util";
 
-import { entryText, jsonServerEntry, NEXTLY_SERVER } from "./entry";
+import {
+  entryText,
+  jsonServerEntry,
+  NEXTLY_SERVER,
+  type EntryTarget,
+} from "./entry";
 import type { EditMode, EntryChange, Owned, OwnedEdit } from "./file-edit";
 import { writeOrKeep } from "./file-edit";
 import { isJsonObject, jsonFileText, readJsonObjectFile } from "./json-file";
 
 /** The key both tools keep their servers under, and the list name it is recorded under. */
-const SERVERS_KEY = "mcpServers";
+export const JSON_SERVERS_LIST = "mcpServers";
+const SERVERS_KEY = JSON_SERVERS_LIST;
 
-/** What a JSON MCP edit is given. */
-export interface JsonServersInput {
-  /** The project's version of `nextly`, which the entry pins. */
-  readonly version: string;
+/** What a JSON MCP edit is given: what the entry starts, and what Nextly owns in the file. */
+export interface JsonServersInput extends EntryTarget {
   /** What Nextly owns in the file, from its record. */
   readonly owned: Owned;
   readonly mode: EditMode;
@@ -45,19 +49,19 @@ function serverChange(
   existing: Record<string, unknown> | undefined,
   entry: Record<string, unknown>,
   owned: boolean,
-  version: string
+  target: EntryTarget
 ): EntryChange | undefined {
   if (existing === undefined) {
     return {
       action: "add",
-      what: `the "${NEXTLY_SERVER}" server: ${entryText(version)}`,
+      what: `the "${NEXTLY_SERVER}" server: ${entryText(target)}`,
     };
   }
   if (isDeepStrictEqual(entry, existing)) return undefined;
   const takeOver = owned ? "" : ", written by hand: Nextly takes it over";
   return {
     action: "update",
-    what: `the "${NEXTLY_SERVER}" server${takeOver}: ${commandText(existing)} → ${entryText(version)}`,
+    what: `the "${NEXTLY_SERVER}" server${takeOver}: ${commandText(existing)} → ${entryText(target)}`,
   };
 }
 
@@ -98,8 +102,8 @@ export function editJsonServers(
     return { edit: { kind: "unchanged" }, owned: {} };
   }
   // The person's own keys first, in their order, with Nextly's values over its own keys.
-  const entry = { ...(existing ?? {}), ...jsonServerEntry(input.version) };
-  const change = serverChange(existing, entry, owned, input.version);
+  const entry = { ...(existing ?? {}), ...jsonServerEntry(input) };
+  const change = serverChange(existing, entry, owned, input);
   const next = {
     ...value,
     [SERVERS_KEY]: { ...servers, [NEXTLY_SERVER]: entry },

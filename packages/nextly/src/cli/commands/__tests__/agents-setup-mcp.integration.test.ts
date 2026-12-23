@@ -201,6 +201,7 @@ describe("each coding tool's MCP file starts the project's own nextly mcp", () =
           (await assembleOperationList({ core: CORE_OPERATIONS, plugins: [] }))
             .operations,
         handCommands: () => [],
+        packageManager: "pnpm",
         packageStep: version => {
           const found = findMcpPackage(project, version);
           return {

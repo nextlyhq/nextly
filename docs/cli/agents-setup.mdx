@@ -16,7 +16,7 @@ description: Set up the coding tools that work on your project, each one's MCP f
 It also adds `@nextlyhq/plugin-mcp` to the project as a development dependency, at exactly the project's version of `nextly`, with the project's package manager. Where no coding tool is chosen, it writes nothing and adds nothing.
 
 ```bash
-npx nextly agents setup
+npx --no nextly agents setup
 ```
 
 ## The one question
@@ -49,19 +49,44 @@ Each MCP file gets one server named `nextly`, which runs:
 npx --no nextly@<the version of nextly> mcp
 ```
 
-npx runs the `nextly` the project installed, found from the folder the tool starts in or any folder above it. `--no` keeps npx from installing anything: a coding tool starts its servers without a terminal, and without `--no` npx would then install and run the newest `nextly` from the registry wherever the project lacks one. The version keeps npx to the project's own `nextly`: given only the name, npx runs a `nextly` installed globally where the project has none (a coding tool started outside the project, or before its packages are installed). With both, a project without the package gets npx's refusal instead. [`nextly upgrade`](/docs/guides/upgrading) brings the version up to date when it moves the packages.
+npx runs the `nextly` the project installed, found from the folder the tool starts in or any folder above it, pnpm's linked `node_modules` included. `--no` keeps npx from installing anything: a coding tool starts its servers without a terminal, and without `--no` npx would then install and run the newest `nextly` from the registry wherever the project lacks one. The version keeps npx to the project's own `nextly`: given only the name, npx runs a `nextly` installed globally where the project has none (a coding tool started outside the project, or before its packages are installed). With both, a project without the package gets npx's refusal instead. [`nextly upgrade`](/docs/guides/upgrading) brings the version up to date when it moves the packages.
+
+Where you run setup with `--config` (a configuration outside the places Nextly looks by itself), the entry passes it on as a path from the project's root, `npx --no nextly@<version> mcp --config cms/nextly.config.ts`, and Nextly's record keeps it, so a refresh keeps it too.
+
+### When the version moves without `nextly upgrade`
+
+npx runs the entry only while the project has exactly the version it names. Upgrade `nextly` another way (`pnpm up nextly`, say) and the entry still names the old version, so the coding tool's server no longer starts. Nextly's record keeps the version each entry names, and these say when it isn't the project's:
+
+- a development start (`next dev`), once, without holding the start up;
+- `nextly build` and `nextly info`;
+- `nextly agents setup` itself.
+
+```text
+Your coding tools' Nextly server is set to 0.0.2-alpha.104, but this project has 0.0.2-alpha.105. Run `npx --no nextly agents setup --refresh`.
+```
+
+Each reads only the record, and says nothing where Nextly set up no coding tool.
 
 ## The rules
 
 The rules come from the operation list's risk levels, so a new command lands in the right set by being declared:
 
-- **Allow** each command that can't change anything (`npx --no nextly jobs list`, `npx --no nextly commands`, …), so the coding tool runs it without asking. A command whose words start another that can change something (a `forms` beside a `forms delete`) gets no allow rule, since the rule would reach the other command too.
-- **Ask** before each command that changes something on a live site. Claude Code asks when the command is given `--site`; Codex's rules match only the start of a command, so Codex asks before those commands on your machine too.
+- **Allow** each command that can't change anything (`npx --no nextly jobs list`, `npx --no nextly commands`, …), so the coding tool runs it without asking. A command whose words start another that can change something (a `forms` beside a `forms delete`, or beside an older name the CLI still answers for one) gets no allow rule, in any spelling, since the rule would reach the other command too.
+- **Ask** before each command that changes something on a live site, by its name and by any older name the CLI still answers for it. Claude Code asks when the command is given `--site`; Codex's rules match only the start of a command, so Codex asks before those commands on your machine too.
 - **Ask** before each tool of the local MCP server whose work others see or can't be undone (Claude Code's `mcp__nextly__<tool>`, and Codex's `approval_mode = "prompt"`).
 
 These rules are how each coding tool asks you before work that runs without Nextly's approval page. They never guard the approval page's list: on a live site, the site holds that work for the page whatever a coding tool's rules allow.
 
-Rules match the command as typed. Allow rules name it as `npx --no nextly …`, the one spelling that runs only a `nextly` already installed: an allow rule for a bare `npx nextly …` would approve npx fetching and running the newest `nextly` where the project has none. Ask rules also name the bare `npx nextly …`, so a change asks first whichever way it is typed. Type Nextly's commands as `npx --no nextly <command>` for the rules to match them; a command typed another way (`pnpm nextly …`) meets no allow rule, and the tool asks as it does before any command. A live site chosen with `NEXTLY_SITE` in the environment, rather than `--site`, is not seen by any rule.
+Rules match the command as typed. Allow rules name it in each spelling that runs only the `nextly` the project installed, and fetches nothing where there is none:
+
+| Package manager | Spelling                     |
+| --------------- | ---------------------------- |
+| npm             | `npx --no nextly <command>`  |
+| pnpm            | `pnpm exec nextly <command>` |
+| Yarn            | `yarn nextly <command>`      |
+| Bun             | `bun run nextly <command>`   |
+
+A spelling that may fetch the newest `nextly` from the registry and run it (`npx nextly`, `pnpm dlx`, `yarn dlx`, `bunx`) is never allowed. Ask rules also name `npx nextly …` and `bunx nextly …`, so a change asks first whichever way it is typed. The plan, and the project's agent guide, name the spelling for the project's package manager; a command typed any other way meets no allow rule, and the tool asks as it does before any command. A live site chosen with `NEXTLY_SITE` in the environment, rather than `--site`, is not seen by any rule.
 
 ### Grok Build's allow list
 
@@ -69,7 +94,7 @@ Grok Build's per-repository list in `.cursor/permissions.json` replaces each per
 
 ## Who owns an entry
 
-Nextly keeps a record of exactly which entries it wrote in which file: `.nextly-agents.json`, at the project's root. Commit it beside the coding tools' files, so a teammate's refresh knows them too. (The project's `.nextly/` folder is ignored by git, so the record isn't kept there.)
+Nextly keeps a record of exactly which entries it wrote in which file, the version each `nextly` server entry names, and the configuration file it passes on: `.nextly-agents.json`, at the project's root. Commit it beside the coding tools' files, so a teammate's refresh knows them too. (The project's `.nextly/` folder is ignored by git, so the record isn't kept there.)
 
 Only the entries on the record are Nextly's to change or take out. Every other server, rule, key and setting stays as it was, even a rule that reads exactly like one of Nextly's: a rule you wrote is yours. Setup adds Nextly's entries and records them; where you wrote a `nextly` server yourself, setup's plan says it takes it over before it does. In Codex's rules file, Nextly's rules sit between two marker comments, and rules you write outside them are yours.
 
@@ -77,9 +102,11 @@ Only the entries on the record are Nextly's to change or take out. Every other s
 
 A file Nextly can't edit safely (JSON with comments, a TOML layout it can't read line by line) is left alone; the plan says why and prints what to add by hand. A file reached through a symbolic link is never written, since the link may lead outside the project, and nothing outside the project is ever written.
 
+Each file is written whole beside itself and then moved into place, keeping its permissions: a file you keep private, holding a server's secrets, stays private. A file that changed after the plan read it, or appeared where the plan found none, is left alone, and the run says so. If the system refuses a write part way, the record still names the files written before it, so running setup again once the cause is fixed picks up where it stopped.
+
 ## Keeping them up to date
 
-`nextly agents setup --refresh` brings what Nextly set up before up to date, and changes only what its record names: the `nextly` server's entry (its version), and the rules, adding the rules new commands need and taking out the ones it no longer wants, naming each in what it prints. A file the record doesn't name is left alone, even under `--yes`, and the refresh says to run `nextly agents setup` to take it over. A refresh adds no tool, no file and no package. [`nextly upgrade`](/docs/guides/upgrading) runs it with the new release once the packages have moved; if it fails, the upgrade is still done, and it says how to run it again.
+`nextly agents setup --refresh` brings what Nextly set up before up to date, and changes only what its record names: the `nextly` server's entry (its version), and the rules, adding the rules new commands need and taking out the ones it no longer wants, naming each in what it prints. A file the record doesn't name is left alone, even under `--yes`, and the refresh says to run `nextly agents setup` to take it over. A refresh adds no tool, no file and no package. [`nextly upgrade`](/docs/guides/upgrading) runs it with the new release once the packages have moved, and [`nextly plugins add`](/docs/plugins/adding) runs it once a plugin is added, so the plugin's commands get their rules; each prints the entries and rules the refresh changed, and carries them in its `--json` document as `codingTools`. If the refresh fails, the upgrade or the plugin is still done, and it says how to run it again. Where Nextly set up no coding tool, `nextly plugins add` says how to set them up instead.
 
 ## Options
 

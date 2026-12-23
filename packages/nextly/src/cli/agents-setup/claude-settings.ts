@@ -25,7 +25,7 @@ import {
 
 import type { RuleSets } from "./rule-sets";
 import {
-  claudeAllowRule,
+  claudeAllowRules,
   claudeSiteAskRules,
   claudeToolAskRule,
   looksLikeNextlyRule,
@@ -42,7 +42,7 @@ export function claudeRules(sets: RuleSets): {
   readonly ask: readonly string[];
 } {
   return {
-    allow: sets.reads.map(claudeAllowRule),
+    allow: sets.reads.flatMap(claudeAllowRules),
     ask: [
       ...sets.siteChanges.flatMap(claudeSiteAskRules),
       ...sets.riskyTools.map(claudeToolAskRule),

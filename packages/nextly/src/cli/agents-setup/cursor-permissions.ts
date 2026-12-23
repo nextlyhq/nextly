@@ -22,7 +22,7 @@ import {
 } from "../agents/mcp-files/json-file";
 
 import type { RuleSets } from "./rule-sets";
-import { cursorAllowEntry, looksLikeNextlyRule } from "./rule-spellings";
+import { cursorAllowEntries, looksLikeNextlyRule } from "./rule-spellings";
 import { editOwnedList, stringList } from "./string-list";
 
 /** The key Nextly writes, and the list the record names. */
@@ -36,7 +36,7 @@ export const CURSOR_ALLOWLIST_NOTES: readonly string[] = Object.freeze([
 
 /** The entries Nextly wants. */
 export function cursorEntries(sets: RuleSets): readonly string[] {
-  return sets.reads.map(cursorAllowEntry);
+  return sets.reads.flatMap(cursorAllowEntries);
 }
 
 /** Whether the permissions `text` hold an entry that looks like Nextly's, whoever wrote it. */

@@ -23,7 +23,7 @@ import type {
 import { writeOrKeep } from "../agents/mcp-files/file-edit";
 
 import type { RuleSets } from "./rule-sets";
-import { codexAllowPattern, codexPromptPatterns } from "./rule-spellings";
+import { codexAllowPatterns, codexPromptPatterns } from "./rule-spellings";
 
 /** The marker lines around Nextly's rules. */
 const BEGIN =
@@ -51,7 +51,9 @@ function ruleLine(
 /** The rules Nextly wants, one line each. */
 export function codexRuleLines(sets: RuleSets): readonly string[] {
   return [
-    ...sets.reads.map(words => ruleLine(codexAllowPattern(words), "allow")),
+    ...sets.reads.flatMap(words =>
+      codexAllowPatterns(words).map(pattern => ruleLine(pattern, "allow"))
+    ),
     ...sets.siteChanges.flatMap(words =>
       codexPromptPatterns(words).map(pattern => ruleLine(pattern, "prompt"))
     ),

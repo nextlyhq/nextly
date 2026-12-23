@@ -16,6 +16,10 @@
  *
  * `npx` is the one command name the three tools start alike on macOS, Linux and Windows.
  *
+ * Where setup was given a configuration file (`--config`), the entry passes it on to `nextly mcp`,
+ * as a path from the project folder, the folder a coding tool starts a project's servers in: a
+ * configuration outside the places Nextly looks by itself is otherwise never found.
+ *
  * @module cli/agents/mcp-files/entry
  * @experimental
  */
@@ -26,14 +30,27 @@ export const NEXTLY_SERVER = "nextly";
 /** The program the entry starts. */
 export const MCP_ENTRY_COMMAND = "npx";
 
-/** Its arguments: the project's own `nextly` at `version`, never installed on the way. */
-export function entryArgs(version: string): readonly string[] {
-  return ["--no", `nextly@${version}`, "mcp"];
+/** What an entry starts: the project's `nextly` at its version, with the configuration file setup was given. */
+export interface EntryTarget {
+  /** The project's version of `nextly`, which the entry pins. */
+  readonly version: string;
+  /** The configuration file, from the project folder with `/` between its parts; absent for Nextly's own search. */
+  readonly config?: string;
+}
+
+/** Its arguments: the project's own `nextly` at its version, never installed on the way. */
+export function entryArgs(target: EntryTarget): readonly string[] {
+  return [
+    "--no",
+    `nextly@${target.version}`,
+    "mcp",
+    ...(target.config === undefined ? [] : ["--config", target.config]),
+  ];
 }
 
 /** The entry as a person reads it. */
-export function entryText(version: string): string {
-  return [MCP_ENTRY_COMMAND, ...entryArgs(version)].join(" ");
+export function entryText(target: EntryTarget): string {
+  return [MCP_ENTRY_COMMAND, ...entryArgs(target)].join(" ");
 }
 
 /** The keys of a JSON server entry Nextly owns: the rest of the entry (an `env`, say) is the person's. */
@@ -44,10 +61,10 @@ export interface JsonServerEntry {
 }
 
 /** The entry for a JSON MCP file (`.mcp.json`, `.cursor/mcp.json`). */
-export function jsonServerEntry(version: string): JsonServerEntry {
+export function jsonServerEntry(target: EntryTarget): JsonServerEntry {
   return {
     type: "stdio",
     command: MCP_ENTRY_COMMAND,
-    args: [...entryArgs(version)],
+    args: [...entryArgs(target)],
   };
 }

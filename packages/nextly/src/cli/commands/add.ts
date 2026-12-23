@@ -365,7 +365,42 @@ export async function runAdd(
           });
     return { plan, exitCode: exitCodeOf(failed), error: failed };
   }
-  return { plan, exitCode };
+  return {
+    plan: await withCodingToolsRefreshed(plan, cwd, options, print, context),
+    exitCode,
+  };
+}
+
+/**
+ * `plan`, where its apply is done, with the coding tools' entries Nextly wrote brought up to date
+ * with the plugin in the config, so its commands get their rules: one that writes never sits under
+ * an older read's allow rule. Says what changed through `print`; the document carries how it ended.
+ */
+async function withCodingToolsRefreshed(
+  plan: PluginAddPlan,
+  cwd: string,
+  options: ResolvedAddOptions,
+  print: (lines: string[]) => void,
+  context: CommandContext
+): Promise<PluginAddPlan> {
+  if (plan.applied?.status !== "done") return plan;
+  const { refreshCodingTools, nodeRunner } = await import(
+    "./upgrade-coding-tools"
+  );
+  const codingTools = await refreshCodingTools(
+    {
+      projectDir: cwd,
+      dryRun: false,
+      after: "plugin",
+      ...(options.config === undefined ? {} : { configPath: options.config }),
+    },
+    {
+      runNode: nodeRunner(),
+      log: line => print([line]),
+      warn: line => context.logger.warn(line),
+    }
+  );
+  return { ...plan, codingTools };
 }
 
 /**
