@@ -31,7 +31,9 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  group,
   json,
+  repeater,
   text,
 } from "../../../config";
 import {
@@ -119,6 +121,22 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         json({ name: "sharedData", localized: false }),
         fieldGroup({ name: "hero", component: "wait_hero" }),
         fieldGroup({ name: "cards", component: "wait_card", repeatable: true }),
+        // Containers keeping one structure in every language with text inside: their rows and
+        // shared values are every language's, their text the language's.
+        group({
+          name: "banner",
+          fields: [
+            text({ name: "caption" }),
+            text({ name: "tone", localized: false }),
+          ],
+        }),
+        repeater({
+          name: "lines",
+          fields: [
+            text({ name: "caption" }),
+            text({ name: "tone", localized: false }),
+          ],
+        }),
       ],
     };
     const access = {
@@ -1224,5 +1242,125 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       );
       expect(await liveFlag(path)).toBe("mine");
     });
+
+    // A container keeping one structure in every language with text inside holds its shared
+    // values and rows for every language: a French change to them waits as any shared value does.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["a group's shared value", "a repeater's rows"] as const).map(
+          change => ({ what, change })
+        )
+      )
+    )(
+      "a French save never changes $what's live containers: $change",
+      async ({ what, change }) => {
+        const path = await publishedInEnglish(what);
+        await by.ok(
+          by.save(path, "en", {
+            banner: { caption: "C", tone: "live" },
+            lines: [{ id: "row-a", caption: "R", tone: "live" }],
+            status: "published",
+          })
+        );
+        const shown = async () => {
+          const read = await by.read(path, "en");
+          return {
+            tone: (read.banner as { tone?: unknown } | undefined)?.tone,
+            rows: ((read.lines ?? []) as { tone?: unknown }[]).map(
+              row => row.tone
+            ),
+          };
+        };
+        const before = await shown();
+        expect(before).toEqual({ tone: "live", rows: ["live"] });
+        const saved = await saver.save(path, "fr", {
+          title: "un",
+          ...(change === "a group's shared value"
+            ? { banner: { caption: "Cfr", tone: "held" } }
+            : {
+                lines: [
+                  { id: "row-a", caption: "Rfr", tone: "live" },
+                  { id: "row-b", caption: "Rfr2", tone: "added" },
+                ],
+              }),
+          status: "draft",
+        });
+        expect(saved.status, JSON.stringify(saved.json)).toBeLessThan(300);
+        expect(await shown()).toEqual(before);
+        const published = await by.publish(path, {
+          locales: ["fr"],
+          shared: true,
+        });
+        expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+          300
+        );
+        expect(await shown()).not.toEqual(before);
+      }
+    );
+
+    // A save on a held transaction keeps the default language's later saves in its held change.
+    it("keeps a later held-transaction save of an entry's English values in English's held change", async () => {
+      const path = await liveInEnglishAndFrench("an entry");
+      const id = path.split("/").pop() as string;
+      const english = await by.send("POST", `${path}/unpublish`, {
+        locales: ["en"],
+        _overwrite: true,
+      });
+      expect(english.status, JSON.stringify(english.json)).toBeLessThan(300);
+      // The entry's own status a draft under a live French translation, as a reconcile can leave
+      // it: only a shared change holds a save of it then, and what holds it after is its draft.
+      await t.adapter.update(
+        "dc_wait_pages",
+        { status: "draft" },
+        { and: [{ column: "id", op: "=", value: id }] }
+      );
+      const service = t.getService("collectionService");
+      for (const data of [
+        { title: "first", sharedFlag: "held" },
+        { title: "second" },
+      ]) {
+        await service.withTransaction(tx =>
+          service.updateEntryInTransaction(
+            tx,
+            "wait_pages",
+            id,
+            { ...data, _overwrite: true },
+            { overrideAccess: true } as never
+          )
+        );
+      }
+      expect(await by.read(path, "en", "&status=all&draft=1")).toMatchObject({
+        title: "second",
+        sharedFlag: "held",
+      });
+      // The stored shared value is untouched: read whatever the entry's status.
+      expect((await by.read(path, "fr", "&status=all")).sharedFlag).toBe(
+        "live"
+      );
+    });
+
+    // A one-language publish is judged on what it writes: a shared value it sets back to the live
+    // one changes nothing shared, so the French publisher may publish French.
+    it.each(HOLDERS)(
+      "lets the French publisher publish %s's French where the publish sets a held shared value back",
+      async what => {
+        const path = await publishedInEnglish(what);
+        await by.ok(
+          by.save(path, "fr", {
+            title: "un",
+            sharedFlag: "held",
+            status: "draft",
+          })
+        );
+        const frenchPublisher = await documentRequests(t, FRENCH_PUBLISHER);
+        const french = await frenchPublisher.save(path, "fr", {
+          sharedFlag: "live",
+          status: "published",
+        });
+        expect(french.status, JSON.stringify(french.json)).toBeLessThan(300);
+        expect(await liveFlag(path)).toBe("live");
+        expect((await by.read(path, "fr")).title).toBe("un");
+      }
+    );
   });
 });

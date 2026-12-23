@@ -348,6 +348,7 @@ import {
   namedFieldShapes,
   resolveDraftHold,
   sharedEditTakingLanguageDownRefusal,
+  structuredSharesChanged,
 } from "../../versions/draft-hold";
 import {
   draftDocumentFacts,
@@ -929,6 +930,11 @@ export class SingleMutationService extends BaseService {
     args: Parameters<SingleMutationService["sharedFieldsSaveChanges"]>[1] & {
       values: Record<string, unknown>;
       touched: ReadonlySet<string>;
+      /**
+       * The document the save's values are laid over, and the fields judged: the live one and the
+       * fields the save sends, unless a promoted draft is judged.
+       */
+      against?: { base: Record<string, unknown>; judged: ReadonlySet<string> };
     }
   ): Promise<string[]> {
     const { values, touched } = args;
@@ -941,8 +947,9 @@ export class SingleMutationService extends BaseService {
           args.companion,
           args.locale
         );
+    const judged = args.against?.judged ?? touched;
     const intended = mergeComponentPatches(
-      { ...live, ...values },
+      { ...(args.against?.base ?? live), ...values },
       tagComponentTypes(
         args.save.components,
         args.fieldConfigs,
@@ -951,14 +958,23 @@ export class SingleMutationService extends BaseService {
       args.fieldConfigs,
       args.componentSchemas
     );
-    return differingFields(
-      comparedSharedFields(shared, args.fieldConfigs).filter(name =>
-        touched.has(name)
+    // Each structured container by its shared structure alone: its text is its language's.
+    return [
+      ...differingFields(
+        comparedSharedFields(shared, args.fieldConfigs).filter(name =>
+          judged.has(name)
+        ),
+        intended,
+        live,
+        views
       ),
-      intended,
-      live,
-      views
-    );
+      ...structuredSharesChanged(
+        args.companion?.localizedFields ?? [],
+        intended,
+        live,
+        judged
+      ),
+    ];
   }
 
   /**
@@ -5095,15 +5111,38 @@ export class SingleMutationService extends BaseService {
             );
             if (draft === undefined) return false;
             const document = snapshotRecord(draft.snapshot);
-            const { live, shared, views } = await liveShared();
+            const { live } = await liveShared();
+            // Judged on what the promotion writes: the publish's own values over the draft's.
+            const values = inFieldShape(
+              namedFieldShapes(fieldConfigs),
+              mainPayload
+            );
+            const touched = new Set([
+              ...Object.keys(values),
+              ...Object.keys(attemptComponentFields),
+            ]);
             return (
-              differingFields(
-                comparedSharedFields(shared, fieldConfigs).filter(
-                  name => name in document
-                ),
-                document,
-                live,
-                views
+              (
+                await this.sharedValuesSaveChanges(tx, {
+                  singleMeta,
+                  entryId: lockedSingleId,
+                  companion: companionPhysicallyExists ? companion : null,
+                  locale: singleLanguageWritten ?? null,
+                  fieldConfigs,
+                  componentSchemas: singleComponentSchemas,
+                  save: {
+                    values: mainPayload,
+                    components: attemptComponentFields,
+                    links: {},
+                  },
+                  liveShared,
+                  values,
+                  touched,
+                  against: {
+                    base: { ...live, ...document },
+                    judged: new Set([...Object.keys(document), ...touched]),
+                  },
+                })
               ).length > 0
             );
           };

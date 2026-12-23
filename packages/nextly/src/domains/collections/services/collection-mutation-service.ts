@@ -495,6 +495,7 @@ import {
   resolveDraftHold,
   sharedEditTakingLanguageDownRefusal,
   type SharedEditWhileLive,
+  structuredSharesChanged,
 } from "../../versions/draft-hold";
 import {
   draftDocumentFacts,
@@ -7680,20 +7681,48 @@ export class CollectionMutationService extends BaseService {
     tx: TransactionContext,
     args: SharedSaveJudged
   ): Promise<string[]> {
+    const touched = this.keysSaveSends(args);
+    // A save of translated values alone changes nothing shared: no live read for it.
+    if (!mayChangeShared(args.fields, touched)) return [];
+    const comparison = args.liveShared
+      ? await args.liveShared()
+      : await this.liveSharedOf(tx, { ...args, locale: args.locale ?? null });
+    return this.sharedFieldsChangedFrom(tx, args, comparison, {
+      base: comparison.live,
+      judged: touched,
+    });
+  }
+
+  /** The keys a save sends values for: its row values by field name, its field groups and links. */
+  private keysSaveSends(
+    args: Pick<SharedSaveJudged, "fields" | "save">
+  ): Set<string> {
+    return new Set([
+      ...Object.keys(
+        inFieldShape(namedFieldShapes(args.fields), args.save.values)
+      ),
+      ...Object.keys(args.save.components),
+      ...Object.keys(args.save.manyToMany),
+    ]);
+  }
+
+  /**
+   * The shared fields of `judged` that a document changes against the live one: `base` with the
+   * save's values laid over it as a held save or a promotion lays them (`mergeComponentPatches`),
+   * each shared field compared through its view, and each structured container by its shared
+   * structure alone (`structuredSharesChanged`), whose text is its language's.
+   */
+  private async sharedFieldsChangedFrom(
+    tx: TransactionContext,
+    args: SharedSaveJudged,
+    comparison: SharedComparison & { live: Record<string, unknown> },
+    against: { base: Record<string, unknown>; judged: ReadonlySet<string> }
+  ): Promise<string[]> {
     const values = inFieldShape(
       namedFieldShapes(args.fields),
       args.save.values
     );
-    const touched = new Set([
-      ...Object.keys(values),
-      ...Object.keys(args.save.components),
-      ...Object.keys(args.save.manyToMany),
-    ]);
-    // A save of translated values alone changes nothing shared: no live read for it.
-    if (!mayChangeShared(args.fields, touched)) return [];
-    const { live, shared, views } = args.liveShared
-      ? await args.liveShared()
-      : await this.liveSharedOf(tx, { ...args, locale: args.locale ?? null });
+    const touched = this.keysSaveSends(args);
     // The save's own values in the shape the live document is read in, its field groups tagged
     // with their types, as the held save that would keep them shapes them.
     const sent = assembleDocument(
@@ -7708,7 +7737,7 @@ export class CollectionMutationService extends BaseService {
       )
     );
     const intended = mergeComponentPatches(
-      live,
+      against.base,
       Object.fromEntries(
         Object.entries(sent).filter(([name]) => touched.has(name))
       ),
@@ -7720,33 +7749,38 @@ export class CollectionMutationService extends BaseService {
             tx.getDrizzle()
           )
     );
-    return differingFields(
-      comparedSharedFields(shared, args.fields).filter(name =>
-        touched.has(name)
-      ),
-      intended,
-      live,
-      views
+    const companion = await this.fileManager.loadCompanionSchema(
+      args.collectionName,
+      tx.getDrizzle()
     );
+    return [
+      ...differingFields(
+        comparedSharedFields(comparison.shared, args.fields).filter(name =>
+          against.judged.has(name)
+        ),
+        intended,
+        comparison.live,
+        comparison.views
+      ),
+      ...structuredSharesChanged(
+        companion?.localizedFields ?? [],
+        intended,
+        comparison.live,
+        against.judged
+      ),
+    ];
   }
 
   /**
    * Whether the working draft a publish of one language promotes changes a shared value, read on
    * `tx` under the row lock: kept by part, the shared draft where its values differ from the live
    * ones; kept whole, the language's own draft, which holds the whole document, where its shared
-   * values do. Judged on the whole document, as {@link sharedFieldsSaveChanges} judges a save.
+   * values do. Judged on the document the promotion writes, the publish's own values laid over the
+   * draft (`sharedFieldsChangedFrom`), as {@link sharedFieldsSaveChanges} judges a save.
    */
   private async promotedDraftChangesShared(
     tx: TransactionContext,
-    args: Pick<
-      SharedSaveJudged,
-      | "collection"
-      | "collectionName"
-      | "entryId"
-      | "fields"
-      | "liveRow"
-      | "liveShared"
-    > & {
+    args: SharedSaveJudged & {
       /** The key the language's draft is kept under. */
       draftLocale: string | null;
     }
@@ -7761,17 +7795,19 @@ export class CollectionMutationService extends BaseService {
     );
     if (draft === undefined) return false;
     const document = snapshotRecord(draft.snapshot);
-    const { live, shared, views } = args.liveShared
+    const comparison = args.liveShared
       ? await args.liveShared()
       : await this.liveSharedOf(tx, { ...args, locale: args.draftLocale });
     return (
-      differingFields(
-        comparedSharedFields(shared, args.fields).filter(
-          name => name in document
-        ),
-        document,
-        live,
-        views
+      (
+        await this.sharedFieldsChangedFrom(tx, args, comparison, {
+          // Kept by part, the shared draft holds the shared values alone, laid over the live ones.
+          base: { ...comparison.live, ...document },
+          judged: new Set([
+            ...Object.keys(document),
+            ...this.keysSaveSends(args),
+          ]),
+        })
       ).length > 0
     );
   }
@@ -16914,6 +16950,8 @@ export class CollectionMutationService extends BaseService {
     liveStatus: unknown;
     /** See `DraftHoldInput.changesLiveShared`. */
     changesLiveShared?: boolean;
+    /** See `DraftHoldInput.continuesHeldDraft`. */
+    continuesHeldDraft?: boolean;
     /**
      * The locale this write is for. Omitted by a surface that has no locale
      * concept, which is what makes such a surface decline to hold a localized
@@ -16953,6 +16991,7 @@ export class CollectionMutationService extends BaseService {
       namedStatus: args.namedStatus,
       liveStatus: args.liveStatus,
       changesLiveShared: args.changesLiveShared,
+      continuesHeldDraft: args.continuesHeldDraft,
       requestLocale: args.requestLocale,
       defaultLocale: this.localization?.defaultLocale ?? null,
     });
@@ -20049,6 +20088,14 @@ export class CollectionMutationService extends BaseService {
                 fields,
                 draftLocale: draftLocaleKey,
                 liveRow: preUpdateRow as Record<string, unknown> | undefined,
+                locale: localizedUpdate?.writeLocale ?? params.locale,
+                // The publish's own values win over the draft's, as its promotion writes them.
+                save: {
+                  values: finalData,
+                  components: componentFieldData,
+                  manyToMany: manyToManyData,
+                },
+                componentSchemas: splitComponentSchemas,
                 liveShared,
               })))
           ) {
@@ -27809,6 +27856,26 @@ export class CollectionMutationService extends BaseService {
         namedStatus: finalData.status,
         liveStatus: existingEntry.status,
         changesLiveShared: sharedEdit === "hold",
+        // The default language holding a working draft already keeps the saves that do not
+        // publish it in that draft, as the entry's own save does.
+        continuesHeldDraft:
+          (collection as { localized?: boolean }).localized === true &&
+          defaultLanguage !== undefined &&
+          !(
+            existingEntry.status === "published" &&
+            typeof finalData.status === "string" &&
+            finalData.status !== "published"
+          ) &&
+          finalData.status !== "published" &&
+          sharedEdit !== "hold" &&
+          (await new VersionsRepository(tx).findWorkingDraft(
+            {
+              scopeKind: "collection",
+              scopeSlug: params.collectionName,
+              entryId,
+            },
+            defaultLanguage
+          )) !== undefined,
         // Inside the caller-owned transaction.
         executor: tx.getDrizzle(),
       });

@@ -19,6 +19,11 @@ import { NextlyError } from "../../errors/nextly-error";
 import { addressableFields } from "../../shared/addressable-fields";
 import { isJsonFieldType } from "../collections/services/collection-utils";
 import { isFieldLocalized } from "../i18n/classify-fields";
+import {
+  type SharedStructureShape,
+  sameStructure,
+  splitSharedStructure,
+} from "../i18n/shared-structure";
 
 import { isDraftSplitEligible } from "./draft-split-eligibility";
 import type { ComponentSchemas } from "./restore-snapshot";
@@ -184,6 +189,28 @@ export function mayChangeShared(
       isFieldGroupField(field as Parameters<typeof isFieldGroupField>[0]) ||
       !isFieldLocalized(field as Parameters<typeof isFieldLocalized>[0], true)
     );
+  });
+}
+
+/**
+ * The structured containers whose shared part `intended` changes against `live`: a group or
+ * repeater keeping one structure in every language with translations inside
+ * (`LocalizedFieldRef.sharedStructure`). Its rows, their order and its shared values are every
+ * language's; only its text is the written language's. Of `names` only, where given.
+ */
+export function structuredSharesChanged(
+  refs: readonly { name: string; sharedStructure?: SharedStructureShape }[],
+  intended: Readonly<Record<string, unknown>>,
+  live: Readonly<Record<string, unknown>>,
+  names?: ReadonlySet<string>
+): string[] {
+  return refs.flatMap(ref => {
+    const shape = ref.sharedStructure;
+    if (shape === undefined || !(ref.name in intended)) return [];
+    if (names !== undefined && !names.has(ref.name)) return [];
+    const after = splitSharedStructure(intended[ref.name], shape).structure;
+    const before = splitSharedStructure(live[ref.name], shape).structure;
+    return sameStructure(after, before) ? [] : [ref.name];
   });
 }
 
