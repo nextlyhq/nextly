@@ -31,16 +31,19 @@ import { changeBetween, seenSetOf } from "./provider-changes";
 
 const OPENAI: AIProviderOptions = { kind: "openai" };
 const MISTRAL: AIProviderOptions = { kind: "mistral" };
-/** An address carrying a credential in its path, as some gateways take one. */
-const SECRET_PATH = "tok-7f3a9c2e1b";
+/**
+ * An address carrying a credential in its path, as some gateways take one.
+ * Plainly fake, so a secret scanner doesn't read the fixture as a real key.
+ */
+const PATH_CREDENTIAL = "path-credential-placeholder";
 const LOCAL: AIProviderOptions = {
   kind: "openai-compatible",
   id: "ollama",
-  baseURL: `https://models.example.com/${SECRET_PATH}/v1`,
+  baseURL: `https://models.example.com/${PATH_CREDENTIAL}/v1`,
 };
 const MOVED: AIProviderOptions = {
   ...LOCAL,
-  baseURL: `https://other.example.com/${SECRET_PATH}/v1`,
+  baseURL: `https://other.example.com/${PATH_CREDENTIAL}/v1`,
 };
 
 const setOf = (...providers: AIProviderOptions[]) =>
@@ -126,7 +129,7 @@ describe("asking core to email the owners", () => {
       expect(sent).not.toContain(hash);
       expect(sent).not.toContain(hash.slice(0, 16));
     }
-    expect(sent).not.toContain(SECRET_PATH);
+    expect(sent).not.toContain(PATH_CREDENTIAL);
   });
 
   it.each([
