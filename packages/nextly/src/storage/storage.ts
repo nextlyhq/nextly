@@ -68,6 +68,7 @@ import {
   type PrivateFileStorage,
   type PrivateFileStore,
 } from "./private-files";
+import { adapterPublicAddress } from "./public-address";
 import type {
   BulkDeleteResult,
   ClientUploadData,
@@ -505,12 +506,8 @@ export class MediaStorage {
    */
   locationDescription(): string {
     const lines = this.plugins.map(plugin => {
-      let address: string;
-      try {
-        address = plugin.adapter.getPublicUrl("");
-      } catch {
-        address = "(no public address)";
-      }
+      const address =
+        adapterPublicAddress(plugin.adapter) ?? "(no public address)";
       const collections = Object.keys(plugin.collections).sort().join(",");
       return `${plugin.type}|${plugin.name}|${collections}|${address}`;
     });

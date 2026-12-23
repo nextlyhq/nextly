@@ -95,11 +95,23 @@ export function addressSources(
   return {
     trustProxy: readProxyTrustSettings(getConfig).trustProxy,
     allowedOrigins: env.NEXTLY_ALLOWED_ORIGINS_PARSED ?? [],
-    vercelHosts: VERCEL_ADDRESS_VARIABLES.map(name =>
-      process.env[name]?.trim()
-    ).filter((host): host is string => Boolean(host)),
+    vercelHosts: vercelDeploymentHosts(),
     development: process.env.NODE_ENV === "development",
   };
+}
+
+/**
+ * Vercel's own hostnames for this deployment, as its variables name them,
+ * without a scheme; none off Vercel. The one reading, for whether a request's
+ * address is known here and for the hosts a plugin is told are the site's
+ * own (`plugins/site-own-hosts`).
+ */
+export function vercelDeploymentHosts(
+  source: Readonly<Record<string, string | undefined>> = process.env
+): string[] {
+  return VERCEL_ADDRESS_VARIABLES.map(name => source[name]?.trim()).filter(
+    (host): host is string => Boolean(host)
+  );
 }
 
 /** The registered config, or undefined before the container has one. */
