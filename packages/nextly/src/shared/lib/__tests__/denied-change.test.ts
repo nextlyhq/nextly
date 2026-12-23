@@ -118,6 +118,17 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
     });
   });
 
+  it("never refuses a list the rules restore whole, saving the rest", async () => {
+    const { kept } = await keepDeniedAtStored({
+      update: { box: { title: "new", lines: [{ words: "x" }] } },
+      stored: { box: { title: "old", lines: [{ id: "s", words: "s" }] } },
+      applyRules: denies("box.lines"),
+    });
+    expect(kept).toEqual({
+      box: { title: "new", lines: [{ id: "s", words: "s" }] },
+    });
+  });
+
   it("keeps them beside the stored rows on a restore or a field rewrite, never refusing", async () => {
     const { kept } = await keepDeniedAtStored({
       update,
@@ -187,6 +198,16 @@ describe("resolvePromotedDocument", () => {
           before: { lines: [{ items: [{ id: "y" }, { id: "x" }] }] },
           live: { lines: [{ items: [{ id: "x" }, { id: "y" }] }] },
           applyRules: denies("lines"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("refuses a reorder of id-keyed rows inside a protected JSON array whose rows carry no ids", async () => {
+      await expect(
+        resolve({
+          before: { payload: [{ nested: [{ id: "b" }, { id: "a" }] }] },
+          live: { payload: [{ nested: [{ id: "a" }, { id: "b" }] }] },
+          applyRules: denies("payload"),
         })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     });

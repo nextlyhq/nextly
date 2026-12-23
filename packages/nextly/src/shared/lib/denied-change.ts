@@ -407,10 +407,12 @@ function listIdlessBesideKept(
   // Only a resend that names no stored row at all: where the update carries some rows' ids, a row
   // without one is a row it adds, as an editor adds one.
   const namesAStoredRow = update.some(row => storedIds.has(rowId(row) ?? ""));
+  // And only where the rows sent without ids survive beside them: a list the rules restore whole
+  // keeps none of the writer's rows, and nothing doubles.
   if (
     keptBeside &&
     !namesAStoredRow &&
-    update.some(row => rowId(row) === undefined)
+    kept.some(row => rowId(row) === undefined)
   ) {
     return path;
   }
@@ -465,7 +467,9 @@ function listBlanked(
   const storedIds = new Set(stored.map(rowId).filter(id => id !== undefined));
   if (storedIds.size === 0) return false;
   if (update.some(row => storedIds.has(rowId(row) ?? ""))) return false;
-  const left = Array.isArray(permitted) ? permitted : [];
+  // A list the rules remove whole is restored whole: none of its rows lands, blank or not.
+  if (!Array.isArray(permitted)) return false;
+  const left = permitted;
   return update.some(
     (row, index) => rowId(row) === undefined && strips(row, left[index])
   );
