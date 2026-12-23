@@ -18,6 +18,7 @@
  */
 import { z } from "zod";
 
+import { NextlyError } from "../../../errors/nextly-error";
 import { defineOperation, type OperationDefinition } from "../../definition";
 import { siteNextly } from "../site-nextly";
 
@@ -29,10 +30,19 @@ const TEST_INPUT = z
   .strict();
 
 const TEST_OUTPUT = z.object({
-  /** The one address it went to. */
+  /** The mailbox that received it: the address asked, unless the site's email rule sent it elsewhere. */
   to: z.string(),
   /** The provider's id for the message, where it gave one. */
   messageId: z.string().nullable(),
+  /** Kept unsent, as a held site keeps every email. */
+  held: z.boolean(),
+  /**
+   * How the site's environment sends email, where otherwise than as
+   * addressed: `log` (written to the log, on a local site) or `catch-all`
+   * (sent to one address, on a staging site); null where it sends as
+   * addressed.
+   */
+  route: z.enum(["log", "catch-all"]).nullable(),
 });
 
 /** How many templates a list reads: every template a site keeps fits in one read. */
@@ -102,9 +112,31 @@ const emailTestOperation = defineOperation({
     const sent = await siteNextly(context, "email.test").email.sendTest(
       input.to === undefined ? {} : { to: input.to }
     );
-    return { to: sent.to, messageId: sent.messageId ?? null };
+    // A send the provider did not take fails the run, saying why: a test
+    // that reports success for an email that never left is worse than none.
+    if (!sent.success) {
+      throw NextlyError.externalService({
+        publicMessage: `The test email to ${sent.to} was not sent: ${sent.error ?? "the provider did not take it."}`,
+        logContext: { reason: "test-email-not-sent" },
+      });
+    }
+    const route = sent.rule?.route;
+    return {
+      to: sent.to,
+      messageId: sent.messageId ?? null,
+      held: sent.held === true,
+      route: route === "log" || route === "catch-all" ? route : null,
+    };
   },
-  text: result => [`Sent one test email to ${result.to}.`],
+  text: result => [
+    result.held
+      ? `The test email to ${result.to} was kept unsent: this site is held, so it sends no email.`
+      : result.route === "log"
+        ? "The test email was written to the log, not sent: this site sends no email as it is local."
+        : result.route === "catch-all"
+          ? `The test email was sent to the catch-all address ${result.to}, as every email from this site is.`
+          : `Sent one test email to ${result.to}.`,
+  ],
 });
 
 const emailTemplatesListOperation = defineOperation({

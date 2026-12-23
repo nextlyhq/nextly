@@ -125,6 +125,27 @@ describe.each(getConfiguredTestDialects())("site settings (%s)", dialect => {
     });
   });
 
+  it("lets a person who may change the settings but not read them change one", async () => {
+    site = await installSite(dialect);
+    const writer = await site.person("wri", "Wri", [["update", "settings"]]);
+    const planned = await runLocal(
+      site,
+      "settings.set",
+      { key: "applicationName", value: "Written blind" },
+      writer,
+      { dryRun: true }
+    );
+    expect(planned).toMatchObject({ status: "planned", exitCode: 0 });
+    const done = await runLocal(
+      site,
+      "settings.set",
+      { key: "applicationName", value: "Written blind" },
+      writer
+    );
+    expect(done).toMatchObject({ status: "done", exitCode: 0 });
+    expect((await stored(site)).applicationName).toBe("Written blind");
+  });
+
   it("asks the person's permission on every Direct API call, not only at the door", async () => {
     site = await installSite(dialect);
     await site.person("rea", "Rea", [["read", "settings"]]);

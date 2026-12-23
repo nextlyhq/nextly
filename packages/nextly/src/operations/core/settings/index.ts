@@ -22,12 +22,14 @@
  */
 import { z } from "zod";
 
+import { NextlyError } from "../../../errors/nextly-error";
 import {
   SETTABLE_SETTINGS,
   type SettingsUpdate,
 } from "../../../services/general-settings/settings-update";
 import {
   defineOperation,
+  type OperationContext,
   type OperationDefinition,
   type OperationEffects,
 } from "../../definition";
@@ -97,6 +99,26 @@ function shownValue(value: string | null | undefined): string {
   return value === null || value === undefined ? "not set" : `"${value}"`;
 }
 
+/**
+ * The setting's value now, read as the person, so the plan can say what it
+ * replaces; not read where the person may change the settings but not read
+ * them, since a change needs only `update-settings`.
+ */
+async function valueNow(
+  context: OperationContext,
+  key: keyof SettingsUpdate
+): Promise<{ read: true; value: string | null } | { read: false }> {
+  try {
+    const all = await siteNextly(context, "settings.set").settings.get();
+    return { read: true, value: all[key] };
+  } catch (error) {
+    if (error instanceof NextlyError && error.code === "FORBIDDEN") {
+      return { read: false };
+    }
+    throw error;
+  }
+}
+
 const settingsGetOperation = defineOperation({
   id: "settings.get",
   version: 1,
@@ -143,7 +165,7 @@ const settingsSetOperation = defineOperation({
   positional: ["key", "value"],
   aliases: [],
   summary: "Change one of the site's settings",
-  description: `Changes one of the site's settings, as the settings screen changes it: ${SETTABLE_SETTINGS.join(", ")}. An empty value clears it. The value is checked as the screen checks it (a URL for siteUrl and logoUrl, an email address for adminEmail). Changing ${[...SECURITY_SETTINGS].join(" or ")}, which guard sign-in links and the site's notices, is critical: on a live site it waits for a person's approval on the approval page. Needs update-settings, and read-settings to show the change before it is made.`,
+  description: `Changes one of the site's settings, as the settings screen changes it: ${SETTABLE_SETTINGS.join(", ")}. An empty value clears it. The value is checked as the screen checks it (a URL for siteUrl and logoUrl, an email address for adminEmail). Changing ${[...SECURITY_SETTINGS].join(" or ")}, which guard sign-in links and the site's notices, is critical: on a live site it waits for a person's approval on the approval page. Needs update-settings; with read-settings too, the plan shows the value it replaces.`,
   input: SET_INPUT,
   output: SET_OUTPUT,
   level: "change",
@@ -179,19 +201,23 @@ const settingsSetOperation = defineOperation({
   source: { kind: "core" },
   stability: "experimental",
   plan: async (context, input) => {
-    // The value now, read as the person, so the plan says what it replaces.
-    const now = (await siteNextly(context, "settings.set").settings.get())[
-      input.key
-    ];
+    const now = await valueNow(context, input.key);
     const next = storedValue(input.value);
     return {
       steps: [
-        `Change ${input.key} from ${shownValue(now)} to ${shownValue(next)}.`,
+        now.read
+          ? `Change ${input.key} from ${shownValue(now.value)} to ${shownValue(next)}.`
+          : `Change ${input.key} to ${shownValue(next)}.`,
       ],
       triggers: [],
-      // The value it replaces: a run approved after someone else changed it
-      // is out of date rather than replacing a value no one was shown.
-      target: { key: input.key, from: now ?? null, to: next },
+      // The value it replaces, where the person may read it: a run approved
+      // after someone else changed it is out of date rather than replacing a
+      // value no one was shown.
+      target: {
+        key: input.key,
+        from: now.read ? now.value : { notRead: true },
+        to: next,
+      },
       summary: {
         action: "Change",
         count: 1,

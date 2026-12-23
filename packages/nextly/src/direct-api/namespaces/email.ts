@@ -41,6 +41,7 @@ import type {
   OwnerUpdateUndo,
 } from "../../domains/email/services/email-template-service";
 import type { EmailSendOutcome } from "../../domains/email/services/send-failures";
+import type { EmailRule } from "../../domains/environments/catch-all/email-rule";
 import { NextlyError } from "../../errors/nextly-error";
 import type { EmailProviderRecord } from "../../schemas/email-providers/types";
 import type { EmailTemplateRecord } from "../../schemas/email-templates/types";
@@ -244,9 +245,22 @@ export interface SendTestEmailArgs extends DirectAPIConfig {
   to?: string;
 }
 
-/** A test email's send: the one address it went to, and the provider's answer. @experimental */
-export interface SentTestEmail extends SendEmailResult {
+/**
+ * A test email's send: whether the provider took it, where it actually went,
+ * and, where the site's environment sends otherwise than as addressed, the
+ * rule it followed (written to the log on a local site, sent to the catch-all
+ * address on a staging site). @experimental
+ */
+export interface SentTestEmail {
+  readonly success: boolean;
+  /** The mailbox that received it: the address asked, unless a rule sent it elsewhere. */
   readonly to: string;
+  /** Why it was not sent, where it was not; a sentence free of configuration and secrets. */
+  readonly error?: string;
+  /** Kept unsent, as a held site keeps every email. */
+  readonly held?: true;
+  readonly messageId?: string;
+  readonly rule?: EmailRule;
 }
 
 /**
@@ -305,6 +319,22 @@ export function createEmailNamespace(ctx: NextlyContext): EmailNamespace {
         SYSTEM_WRITE_POLICY.emailProviders.sendTest
       );
       const to = await testRecipient(ctx, caller, args.to);
+      // The site's default provider, where one is stored, is tested as the
+      // providers screen tests it: under the environment's email rule, with
+      // its test delivery recorded, answering where the email really went.
+      const stored = await ctx.emailProviderService.getDefaultProvider();
+      if (stored !== null) {
+        const tested = await ctx.emailProviderService.testProvider(
+          stored.id,
+          to
+        );
+        return {
+          success: tested.success,
+          to: tested.to ?? to,
+          ...(tested.error === undefined ? {} : { error: tested.error }),
+          ...(tested.rule === undefined ? {} : { rule: tested.rule }),
+        };
+      }
       // A send with no provider goes to the log and reports success, which is
       // the one answer a test must not give.
       if (!(await ctx.emailSendService.isConfigured())) {
@@ -322,7 +352,16 @@ export function createEmailNamespace(ctx: NextlyContext): EmailNamespace {
           text: "This is a test email from your Nextly site. If you can read it, your site can send email.",
         })
       );
-      return { ...directResult(result), to };
+      // A provider set in the site's code has no stored row to test: its send
+      // goes as every site email goes, and is answered as the send answered.
+      const sent = directResult(result);
+      return {
+        success: sent.success,
+        to,
+        ...(sent.error === undefined ? {} : { error: sent.error }),
+        ...(sent.held === true ? { held: true as const } : {}),
+        ...(sent.messageId === undefined ? {} : { messageId: sent.messageId }),
+      };
     },
 
     async sendWithTemplate(

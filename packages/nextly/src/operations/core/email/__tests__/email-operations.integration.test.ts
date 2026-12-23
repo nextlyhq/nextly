@@ -61,11 +61,22 @@ const capturing = defineEmailProvider<Record<string, never>>({
   }),
 });
 
+/** A provider that takes nothing: every send comes back refused, as with bad credentials. */
+const refusing = defineEmailProvider<Record<string, never>>({
+  type: "refusing-email-test",
+  label: "Refusing",
+  configFields: [],
+  parseConfig: () => ({}),
+  createAdapter: () => ({
+    send: () => Promise.resolve({ success: false }),
+  }),
+});
+
 const mailer: PluginDefinition = definePlugin({
   name: "email-test-mailer",
   version: "1.0.0",
   nextly: ">=0.0.0",
-  contributes: { emailProviders: [capturing] },
+  contributes: { emailProviders: [capturing, refusing] },
 } as never);
 
 /**
@@ -205,6 +216,23 @@ describe.each(getConfiguredTestDialects())("email test (%s)", dialect => {
       /No email provider is configured/
     );
     expect(handed).toEqual([]);
+  });
+
+  it("fails, saying it was not sent, when the provider refuses the email", async () => {
+    site = await siteWith(dialect, false);
+    await site.t.nextly.emailProviders.create({
+      data: {
+        name: "Refusing",
+        type: "refusing-email-test",
+        fromEmail: "site@example.com",
+        configuration: {},
+        isDefault: true,
+      },
+    });
+    const outcome = await runLocal(site, "email.test", {}, site.ada);
+    expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+    expect(codeOf(outcome)).toBe("EXTERNAL_SERVICE_ERROR");
+    expect(String((outcome.error as Error).message)).toMatch(/was not sent/);
   });
 
   it("never lets an operation's own code send to addresses it names", async () => {
