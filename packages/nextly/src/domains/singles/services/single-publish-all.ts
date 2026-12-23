@@ -168,6 +168,7 @@ import {
   draftsKeptByPart,
   partKeysOf,
   SHARED_DRAFT_SLOT,
+  sharedChangeIn,
 } from "../../versions/part-drafts";
 import {
   judgeSharedValues,
@@ -2294,6 +2295,14 @@ export class SinglePublishAllService extends BaseService {
       promoteGrants,
       promoteReads
     );
+    await this.assertSharedChangeAllowedWhereShown(tx, plan, {
+      lockedRow,
+      pending,
+      prior: priorCompanionStatuses,
+      options,
+      promoteGrants,
+      promoteReads,
+    });
 
     // What the publish does to each language, judged before it writes, as a
     // preview of it judges it. Nothing pending is out of date by now: the
@@ -2646,6 +2655,106 @@ export class SinglePublishAllService extends BaseService {
       priorStatuses,
       only: plan.parts === undefined ? undefined : [...plan.parts.locales],
     });
+  }
+
+  /**
+   * Refuses a publish whose shared change a field rule forbids in a language that shows the
+   * shared part once it is done, as an entry's publish refuses it: the shared part's values show
+   * in every language it is live in, so each such language's field rules are asked of the change,
+   * laid over that language's own live document with its own text on any structure the change
+   * holds (`sharedChangeIn`), through the one promotion gate (`assertPendingChangesMayBePromoted`).
+   * Nothing to ask of a trusted caller, or of a Single with no translations.
+   */
+  private async assertSharedChangeAllowedWhereShown(
+    tx: TransactionContext,
+    plan: PublishPlan,
+    args: {
+      /** The main row as this transaction locked it. */
+      lockedRow: Record<string, unknown>;
+      /** The pending changes, carrying the shared values the publish writes. */
+      pending: readonly PendingChange[];
+      /** Each stored translation's status before the publish. */
+      prior: ReadonlyMap<string, string | null>;
+      options: PublishAllSingleLocalesOptions;
+      promoteGrants?: () => Promise<CallerGrants>;
+      promoteReads?: boolean;
+    }
+  ): Promise<void> {
+    const { companion } = plan;
+    if (args.options.overrideAccess === true || !companion) return;
+    const change = await this.sharedChangeOfPublish(tx, plan, args.pending);
+    if (change === undefined) return;
+    const keys = await partKeysOf(plan.fieldConfigs, {
+      executor: tx.getDrizzle(),
+    });
+    // Every language that shows the shared part once this publish is done: each one it puts
+    // live, and each one already live.
+    const showing = (this.localization?.locales ?? [])
+      .map(language => language.code)
+      .filter(
+        locale =>
+          movesLanguage(plan.parts, locale) ||
+          args.prior.get(locale) === "published"
+      );
+    for (const locale of showing) {
+      const live = await liveStoredDocument({
+        tx,
+        row: args.lockedRow,
+        locale,
+        companion,
+        companionExists: true,
+        fieldGroupDataService: this.fieldGroupDataService,
+        parentTable: plan.singleMeta.tableName,
+        fieldConfigs: plan.fieldConfigs,
+        slug: plan.slug,
+      });
+      await withRuleLanguage({ locale, locales: [locale] }, () =>
+        this.assertPendingChangesMayBePromoted(
+          tx,
+          plan,
+          args.lockedRow,
+          [{ locale, snapshot: sharedChangeIn(change, { keys, live }) }],
+          args.options,
+          args.promoteGrants,
+          args.promoteReads
+        )
+      );
+    }
+  }
+
+  /**
+   * The shared change a publish writes: kept by part, the shared draft; kept whole, the shared
+   * edits each language's change carries (`wholeChangeSharedEdits`), judged on the live document
+   * as a publish of that language alone judges them. None where it changes nothing shared.
+   */
+  private async sharedChangeOfPublish(
+    tx: TransactionContext,
+    plan: PublishPlan,
+    pending: readonly PendingChange[]
+  ): Promise<Record<string, unknown> | undefined> {
+    const slot = pending.find(change => change.locale === SHARED_DRAFT_SLOT);
+    if (slot !== undefined) return snapshotRecord(slot.snapshot);
+    if (draftsKeptByPart()) return undefined;
+    const live = await this.liveSharedDocument(tx, plan);
+    if (!live) return undefined;
+    const refs = await withComponentShapes(
+      plan.companion?.localizedFields ?? [],
+      tx.getDrizzle()
+    );
+    const edited: Record<string, unknown> = {};
+    for (const change of pending) {
+      if (change.locale === null) continue;
+      const snapshot = snapshotRecord(change.snapshot);
+      for (const name of wholeChangeSharedEdits({
+        comparison: live,
+        fields: plan.fieldConfigs,
+        refs,
+        change: snapshot,
+      })) {
+        edited[name] = snapshot[name];
+      }
+    }
+    return Object.keys(edited).length > 0 ? edited : undefined;
   }
 
   /**

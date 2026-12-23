@@ -163,6 +163,23 @@ export function shapeBeforeComponents(
 }
 
 /**
+ * The column a declared field has on its entity's translations table, or null for none: the
+ * field's name, and whether it keeps one structure in every language with its text inside
+ * (`keepsTranslationsInside`). The one answer the translations table is built from
+ * (`localizedFieldRefs`) and every judgement of a translated value reads (`translatedAsStored`),
+ * of a field at the entity's own level: one laid out in a group with no name has none.
+ */
+export function translationColumnOf(
+  field: unknown
+): { name: string; keepsInside: boolean } | null {
+  const { name } = field as { name?: unknown };
+  if (typeof name !== "string" || name === "") return null;
+  const structured = field as StructuredField & { name: string };
+  if (!hasTranslationColumn(structured, true)) return null;
+  return { name, keepsInside: keepsTranslationsInside(structured, true) };
+}
+
+/**
  * Whether `field` has a column on its entity's translation table: a field translated as a whole
  * (`isFieldLocalized`), whose column there replaces the main table's, or a container keeping
  * translations inside (`keepsTranslationsInside`), whose overlay column there sits beside its
