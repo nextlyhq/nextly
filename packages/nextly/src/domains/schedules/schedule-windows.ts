@@ -27,8 +27,9 @@
  * clock is behind would otherwise claim.
  *
  * While the job a schedule last enqueued is still failing (retrying, or
- * Stuck), a new window is recorded with no job: that job keeps trying and
- * heals itself, and a schedule that keeps failing is one job, reported once.
+ * Stuck), a new window enqueues no job and is recorded naming that one: it
+ * keeps trying and heals itself, and a schedule that keeps failing is one
+ * job, reported once.
  *
  * A pass sweeps only the schedules with a window to claim, the longest
  * waiting first, as the windows recorded say: a pass cut short by its
@@ -256,19 +257,25 @@ async function dueSchedules(
 }
 
 /**
- * Whether the job a schedule last enqueued is still failing: queued, with a
+ * The job a schedule last enqueued, when it is still failing: queued, with a
  * failed attempt on record (retrying, or Stuck: out of attempts and tried on
- * a slow schedule). While it is, a new window is recorded with no job, so a
- * schedule that keeps failing is one job, reported once and healed by its
- * own retries, rather than one more failing job, and one more alert, per
- * window. A job waiting for its first attempt, or running it, does not
- * count: nothing has failed yet.
+ * a slow schedule). `null` otherwise. While there is one, a new window gets
+ * no job of its own, so a schedule that keeps failing is one job, reported
+ * once and healed by its own retries, rather than one more failing job, and
+ * one more alert, per window. A job waiting for its first attempt, or
+ * running it, does not count: nothing has failed yet.
+ *
+ * Each window recorded while it fails names it too (`sweepOne`), so the
+ * newest window names it however long it has been failing. Otherwise the
+ * window that queued it would be the only one, read here past every jobless
+ * window after it, and once the retention pruned it this read would find no
+ * job and the next window would queue a second.
  */
-async function lastJobStillFailing(
+async function stillFailingJob(
   tx: TransactionContext,
   dialect: SupportedDialect,
   scheduleKey: string
-): Promise<boolean> {
+): Promise<string | null> {
   const table = tableOf(dialect);
   const [latest] = await tx
     .getDrizzle<LatestJobReadDb>()
@@ -277,7 +284,7 @@ async function lastJobStillFailing(
     .where(and(eq(table.scheduleKey, scheduleKey), isNotNull(table.jobId)))
     .orderBy(desc(table.windowAt))
     .limit(1);
-  if (latest?.jobId == null) return false;
+  if (latest?.jobId == null) return null;
   const [job] = await tx.select<{ state: unknown; lastError: unknown }>(
     JOBS_TABLE,
     {
@@ -286,7 +293,9 @@ async function lastJobStillFailing(
       limit: 1,
     }
   );
-  return job?.state === "pending" && job.lastError != null;
+  return job?.state === "pending" && job.lastError != null
+    ? latest.jobId
+    : null;
 }
 
 /**
@@ -326,10 +335,11 @@ async function sweepOne(
     // Never a window at or before one already recorded: a clock behind
     // another runner's would reach back for one the others have passed.
     if (windowAt <= known) return;
-    // The window is still claimed, with no job, while the last job is still
-    // failing: see `lastJobStillFailing`.
-    if (await lastJobStillFailing(tx, db.dialect, schedule.key)) {
-      await insertIfAbsent(tx, db.dialect, row);
+    // The window is still claimed, with no job of its own, while the last
+    // job is still failing, and names that job: see `stillFailingJob`.
+    const failing = await stillFailingJob(tx, db.dialect, schedule.key);
+    if (failing !== null) {
+      await insertIfAbsent(tx, db.dialect, { ...row, jobId: failing });
       return;
     }
     const claimed = await insertIfAbsent(tx, db.dialect, row);
