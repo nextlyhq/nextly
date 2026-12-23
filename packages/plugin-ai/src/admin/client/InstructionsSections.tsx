@@ -66,6 +66,7 @@ export function ToldSection({
   voiceBox,
   onChange,
   onRestored,
+  onTermTyped,
 }: {
   text: TextDraft;
   refusals: Refusals;
@@ -73,6 +74,8 @@ export function ToldSection({
   voiceBox: RefObject<HTMLTextAreaElement | null>;
   onChange: (next: Partial<TextDraft>, part: DraftPart) => void;
   onRestored: () => void;
+  /** Whether a protected term is typed but not yet added. */
+  onTermTyped: (typed: boolean) => void;
 }): JSX.Element {
   const voiceId = useId();
   const refusalId = useId();
@@ -122,6 +125,7 @@ export function ToldSection({
             onChange={terms =>
               onChange({ protectedTerms: terms }, "protected-terms")
             }
+            onTyped={onTermTyped}
           />
         </SettingRow>
       </RowsCard>

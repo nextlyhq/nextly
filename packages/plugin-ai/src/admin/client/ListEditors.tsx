@@ -9,7 +9,7 @@
  * @module admin/client/ListEditors
  */
 import { Button, Input } from "@nextlyhq/plugin-sdk/admin";
-import { useId, useRef, useState, type JSX } from "react";
+import { useEffect, useId, useRef, useState, type JSX } from "react";
 
 import { protectedTerms } from "../../instructions/rules";
 import type { ContentTypeView, NeverSendEntry } from "../contract";
@@ -34,16 +34,22 @@ export function TermsEditor({
   terms,
   refused,
   onChange,
+  onTyped,
 }: {
   labelId: string;
   terms: readonly string[];
   refused: string | null;
   onChange: (terms: readonly string[]) => void;
+  /** Whether a term is typed but not yet added; false once the box goes. */
+  onTyped: (typed: boolean) => void;
 }): JSX.Element {
   const inputId = useId();
   const problemId = useId();
   const input = useRef<HTMLInputElement>(null);
   const [typed, setTyped] = useState("");
+  const holding = typed.trim() !== "";
+  useEffect(() => onTyped(holding), [holding, onTyped]);
+  useEffect(() => () => onTyped(false), [onTyped]);
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState("");
   const add = () => {

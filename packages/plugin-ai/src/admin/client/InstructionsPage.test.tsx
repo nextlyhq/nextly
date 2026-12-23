@@ -408,6 +408,22 @@ describe("the protected terms", () => {
     ]);
   });
 
+  it("asks before leaving while a term is typed but not yet added", () => {
+    answers();
+    const { container } = renderIn("light", <AIInstructionsPage />);
+    const guard = () =>
+      container
+        .querySelector("[data-leave-guard]")
+        ?.getAttribute("data-leave-guard");
+    const box = screen.getByRole("textbox", { name: "Add a protected term" });
+    fireEvent.change(box, { target: { value: "   " } });
+    expect(guard()).toBe("quiet");
+    fireEvent.change(box, { target: { value: "Night Shift" } });
+    expect(guard()).toBe("asks");
+    fireEvent.change(box, { target: { value: "" } });
+    expect(guard()).toBe("quiet");
+  });
+
   it("refuses a term listed already, in the server's words, adding nothing", () => {
     answers();
     renderIn("light", <AIInstructionsPage />);

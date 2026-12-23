@@ -22,7 +22,7 @@ import {
   PageHeader,
   toastMutationResult,
 } from "@nextlyhq/plugin-sdk/admin";
-import { useRef, useState, type JSX, type RefObject } from "react";
+import { useMemo, useRef, useState, type JSX, type RefObject } from "react";
 
 import { textProblem } from "../../instructions/rules";
 import type { ContentTypeView, InstructionTargetView } from "../contract";
@@ -140,6 +140,28 @@ function useInstructionsSave(
   return { saving, refusals, message, revision, said, setSaid, save, changed };
 }
 
+/**
+ * Text typed into a box but not yet put in the draft: an open instruction
+ * form's text, or a protected term not yet added. Leaving would lose it, so
+ * it holds the leave guard as an unsaved draft does. Each box reports through
+ * its own callback, the same function on every draw.
+ */
+function usePendingText() {
+  const [boxes, setBoxes] = useState<ReadonlySet<string>>(new Set());
+  const report = useMemo(() => {
+    const reporter = (box: string) => (typed: boolean) =>
+      setBoxes(now => {
+        if (now.has(box) === typed) return now;
+        const next = new Set(now);
+        if (typed) next.add(box);
+        else next.delete(box);
+        return next;
+      });
+    return { form: reporter("form"), term: reporter("term") };
+  }, []);
+  return { pending: boxes.size > 0, report };
+}
+
 /** The instructions' list with `instruction` added at the end, or put in its own place. */
 function withInstruction(
   list: readonly DraftInstruction[],
@@ -189,8 +211,7 @@ function InstructionsEditor({
   const { base, draft } = drafts;
   const voiceBox = useRef<HTMLTextAreaElement>(null);
   const [form, setForm] = useState<InstructionForm | null>(null);
-  // Text typed in the open instruction form, not yet in the draft.
-  const [formTyped, setFormTyped] = useState(false);
+  const typing = usePendingText();
   const types = content.data?.types ?? [];
   const listRead = drafts.neverSend !== null;
   const parts = changedParts(base, draft).filter(
@@ -227,7 +248,7 @@ function InstructionsEditor({
   const dirty = parts.length > 0;
 
   return (
-    <LeaveGuard isDirty={dirty || formTyped || saver.saving}>
+    <LeaveGuard isDirty={dirty || typing.pending || saver.saving}>
       <PageHeader title="AI instructions" description={INTRO} />
       <div className="grid gap-8">
         <ToldSection
@@ -236,6 +257,7 @@ function InstructionsEditor({
           revision={saver.revision}
           voiceBox={voiceBox}
           onChange={change}
+          onTermTyped={typing.report.term}
           onRestored={() => {
             saver.setSaid(
               "The earlier brand voice is back in the box. Save changes to keep it."
@@ -260,7 +282,7 @@ function InstructionsEditor({
             );
             setForm(null);
           }}
-          onFormTyped={setFormTyped}
+          onFormTyped={typing.report.form}
           onRemove={(target: InstructionTargetView) => {
             change(
               {
