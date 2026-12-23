@@ -26,7 +26,6 @@ import { instanceHeld } from "../../field-groups/one-instance";
 import { readComponentSubtrees } from "../../field-groups/read-component-subtrees";
 import { fieldGroupSlugList } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
-import { isFieldLocalized } from "../../i18n/classify-fields";
 import { populateCompanionFields } from "../../i18n/companion-join";
 import { perLanguageFieldNames } from "../../i18n/per-language-fields";
 import type { CompanionSchema } from "../../i18n/runtime/companion-io";
@@ -38,6 +37,10 @@ import {
   sharedStructureShape,
   splitSharedStructure,
 } from "../../i18n/shared-structure";
+import {
+  translatedAsStored,
+  translationColumnsOf,
+} from "../../i18n/translated-as-stored";
 import {
   asIdSet,
   sharedFieldNames,
@@ -392,12 +395,16 @@ async function sharedSubFields(
   const shared = new Map<string, ((value: unknown) => unknown) | null>();
   const translated = await projection.isLocalized(slug);
   const open = new Set([...projection.open, slug]);
-  for (const sub of storedOnInstance(
-    projection.componentFields.get(slug) ?? []
-  )) {
+  const own = projection.componentFields.get(slug) ?? [];
+  // Translated whole as the component's translations table keeps them (`translatedAsStored`): a
+  // sub-field laid out in a group with no name is stored on the instance's shared row.
+  const translatedWhole = translated
+    ? translatedAsStored(translationColumnsOf(own), own).whole
+    : new Set<string>();
+  for (const sub of storedOnInstance(own)) {
     const name = sub.name;
     if (!name) continue;
-    if (translated && isFieldLocalized({ ...sub, name }, true)) continue;
+    if (translatedWhole.has(name)) continue;
     const perLanguage =
       isFieldGroupField(sub) &&
       !fieldGroupSlugList(sub).some(inner => open.has(inner)) &&

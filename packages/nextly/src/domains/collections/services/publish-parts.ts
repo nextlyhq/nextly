@@ -96,6 +96,39 @@ export interface PartsField {
   translatable: boolean;
 }
 
+/** One stored language as the checks below read it. */
+export interface PartsLanguageState {
+  live: boolean;
+  values: Readonly<Record<string, unknown>>;
+  /**
+   * The shared fields this language's pending change edits, where a language's change holds
+   * the shared values too (without per-language storage): publishing it writes them.
+   */
+  pendingSharedEdits?: readonly string[];
+}
+
+/**
+ * One stored language with its pending change, as a publish of chosen parts judges it: its stored
+ * values with the change's translated values laid over them, since a publish promotes that change,
+ * and the shared fields the change edits where they are judged. A language with a change and no
+ * stored row yet is judged on the change alone, never filled from another language.
+ */
+export function languageWithChange(
+  stored: PartsLanguageState | undefined,
+  change: Readonly<Record<string, unknown>>,
+  translated: ReadonlySet<string>,
+  sharedEdits?: readonly string[]
+): PartsLanguageState {
+  const pending = Object.fromEntries(
+    Object.entries(change).filter(([name]) => translated.has(name))
+  );
+  return {
+    live: stored?.live ?? false,
+    values: { ...stored?.values, ...pending },
+    ...(sharedEdits === undefined ? {} : { pendingSharedEdits: sharedEdits }),
+  };
+}
+
 /** The entry before the request, as the checks below read it. */
 export interface PartsState {
   /** The site's languages, in its order. */
@@ -106,18 +139,7 @@ export interface PartsState {
   /** Whether the shared part is live: the entry's own publishing state. */
   sharedLive: boolean;
   /** Each stored language's own publishing state and its own values, never fallback-filled. */
-  languages: ReadonlyMap<
-    string,
-    {
-      live: boolean;
-      values: Readonly<Record<string, unknown>>;
-      /**
-       * The shared fields this language's pending change edits, where a language's change holds
-       * the shared values too (without per-language storage): publishing it writes them.
-       */
-      pendingSharedEdits?: readonly string[];
-    }
-  >;
+  languages: ReadonlyMap<string, PartsLanguageState>;
   fields: readonly PartsField[];
   /** Every language must hold its own value for each required translated field. */
   requireEveryLanguage: boolean;

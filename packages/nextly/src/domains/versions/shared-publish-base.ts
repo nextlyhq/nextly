@@ -99,7 +99,8 @@ export function sharedFieldNames(
   return fields.flatMap(field =>
     typeof field.name === "string" &&
     !localized.has(field.name) &&
-    field.name in document
+    // Its own keys only: a name a document inherits is no value it carries.
+    Object.hasOwn(document, field.name)
       ? [field.name]
       : []
   );
