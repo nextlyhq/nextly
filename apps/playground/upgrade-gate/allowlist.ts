@@ -11,6 +11,7 @@
  * failure prints each new one ready to paste. Where the dialects spell an
  * operation differently, each spelling is an entry of its own.
  */
+import { JOB_STUCK_MARK_OPERATIONS } from "./allowlist-jobs";
 import type { AllowedOperation } from "./catalog";
 
 /**
@@ -287,45 +288,8 @@ const SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE =
 const DESIGN_CHANGES_KEPT =
   'The site style gains a nullable column holding the design changes waiting for "Publish design changes". It is new and NULL on the site style an installation holds, which reads as no changes waiting, so the published design and every value it held stay as they were.';
 
-/**
- * Why the jobs table gains a stuck recurring job's marks: the fingerprint of
- * its last failure, when it became Stuck, and what was last reported and when.
- */
-const JOB_STUCK_MARKS_ADDED =
-  "The jobs table gains four nullable columns for a recurring job that keeps failing: the fingerprint of its last failed attempt, when it ran out of attempts and became Stuck, and the fingerprint last reported and when. Each is new and NULL on every job an installation already holds, which reads as never stuck and never reported, so nothing it held changes.";
-
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
-  ...["error_fingerprint", "alerted_fingerprint"].flatMap(
-    (column): AllowedOperation[] => [
-      {
-        operation: `add column nextly_jobs.${column}: text null`,
-        dialects: ["postgresql", "sqlite"],
-        reason: JOB_STUCK_MARKS_ADDED,
-      },
-      {
-        operation: `add column nextly_jobs.${column}: varchar(16) null collate utf8mb4_0900_ai_ci`,
-        dialects: ["mysql"],
-        reason: JOB_STUCK_MARKS_ADDED,
-      },
-    ]
-  ),
-  ...["stuck_since", "alerted_at"].flatMap((column): AllowedOperation[] => [
-    {
-      operation: `add column nextly_jobs.${column}: timestamp with time zone null`,
-      dialects: ["postgresql"],
-      reason: JOB_STUCK_MARKS_ADDED,
-    },
-    {
-      operation: `add column nextly_jobs.${column}: datetime(3) null`,
-      dialects: ["mysql"],
-      reason: JOB_STUCK_MARKS_ADDED,
-    },
-    {
-      operation: `add column nextly_jobs.${column}: integer null`,
-      dialects: ["sqlite"],
-      reason: JOB_STUCK_MARKS_ADDED,
-    },
-  ]),
+  ...JOB_STUCK_MARK_OPERATIONS,
   {
     operation: "add column api_keys.for_agent: boolean not null default false",
     dialects: ["postgresql"],

@@ -118,16 +118,16 @@ function menuFor(slug: string) {
  * Choose `item` from `slug`'s menu, and wait for the outcome to be told: as
  * done, or, where the answer is lost, as not done.
  */
-async function actOn(slug: string, item: "Retry" | "Cancel…") {
+async function actOn(slug: string, item: "Retry" | "Discard…") {
   const told = server.answerLost ? toast.error : toast.success;
   const user = userEvent.setup();
   await user.click(menuFor(slug));
   const menu = await screen.findByRole("menu");
   await user.click(within(menu).getByRole("menuitem", { name: item }));
-  if (item === "Cancel…") {
+  if (item === "Discard…") {
     const dialog = await screen.findByRole("alertdialog");
     await user.click(
-      within(dialog).getByRole("button", { name: "Cancel job" })
+      within(dialog).getByRole("button", { name: "Discard job" })
     );
   }
   await waitFor(() => expect(told).toHaveBeenCalledTimes(1));
@@ -174,18 +174,18 @@ describe("focus once a job's action takes its row off the Failed list", () => {
     );
   });
 
-  it("moves from a cancelled row to the next row's menu, as from a retried one", async () => {
+  it("moves from a discarded row to the next row's menu, as from a retried one", async () => {
     await showFailed([
       failed("j1", "email:send"),
       failed("j2", "webhooks:deliver"),
     ]);
-    await actOn("email:send", "Cancel…");
+    await actOn("email:send", "Discard…");
     await waitFor(() => expect(menuFor("webhooks:deliver")).toHaveFocus());
   });
 
-  it("moves to the page's heading when the cancelled row was the only one", async () => {
+  it("moves to the page's heading when the discarded row was the only one", async () => {
     await showFailed([failed("j1", "email:send")]);
-    await actOn("email:send", "Cancel…");
+    await actOn("email:send", "Discard…");
     await waitFor(() =>
       expect(screen.getByRole("heading", { level: 1 })).toHaveFocus()
     );
@@ -194,7 +194,7 @@ describe("focus once a job's action takes its row off the Failed list", () => {
   // The request reached the server, so the refetch after it finds the job
   // no longer failed and takes its row away, though the screen was told
   // nothing of the outcome.
-  it.each(["Cancel…", "Retry"] as const)(
+  it.each(["Discard…", "Retry"] as const)(
     "moves to the next row's menu when %s reaches the server but its answer is lost",
     async item => {
       await showFailed([
