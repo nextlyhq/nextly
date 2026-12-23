@@ -5711,26 +5711,35 @@ export class SingleMutationService extends BaseService {
           // field rules for that change, as a publish of the shared part is
           // (`sharedChangeRefusalsWhereShown`), through the one promotion gate, with none of this
           // write's own values laid over it: those were judged in its language above.
+          // Asked wherever the Single keeps content per language, through a translations table or
+          // through field groups alone.
           if (
             !holdEdit &&
             keepsPerLanguage &&
-            companion &&
             ((updatePayload as Record<string, unknown>).status ===
               "published" ||
               (singleMeta as { status?: boolean }).status !== true) &&
             !(options.overrideAccess === true && !options.routeAuthorized)
           ) {
             // Every language shows the change where the Single has no lifecycle, or its languages
-            // keep no status of their own (`publishesPerLanguage`).
-            const everyLanguageShows = !publishesPerLanguage(singleMeta);
+            // keep no status of their own (`publishesPerLanguage`), as where it has no translations
+            // table to keep one in.
+            const everyLanguageShows =
+              !publishesPerLanguage(singleMeta) ||
+              companion?.hasStatus !== true;
+            // The language this save's own rules were asked in: the one it names, where no
+            // translations table holds a language of its own for the main row as well.
+            const askedIn = this.localization
+              ? resolveRequestedLocale(this.localization, options.locale)
+              : singleLanguageWritten;
             const others = everyLanguageShows
               ? (this.localization?.locales ?? [])
                   .map(language => language.code)
-                  .filter(locale => locale !== singleLanguageWritten)
+                  .filter(locale => locale !== askedIn)
               : [...liveTranslations]
                   .filter(
                     ([locale, status]) =>
-                      status === "published" && locale !== singleLanguageWritten
+                      status === "published" && locale !== askedIn
                   )
                   .map(([locale]) => locale);
             const change =

@@ -119,6 +119,7 @@ import {
   localizationNow,
 } from "../../i18n/localization-source";
 import {
+  keepsContentPerLanguage,
   perLanguageFieldNames,
   reachesLocalizedFieldGroup,
 } from "../../i18n/per-language-fields";
@@ -2699,7 +2700,10 @@ export class SinglePublishAllService extends BaseService {
     }
   ): Promise<void> {
     const { companion } = plan;
-    if (args.options.overrideAccess === true || !companion) return;
+    // Asked wherever the Single keeps content per language, through a translations table or
+    // through field groups alone: there its shared values are every language's.
+    if (args.options.overrideAccess === true) return;
+    if (!(await this.keepsContentPerLanguageOn(tx, plan))) return;
     const change = await this.sharedChangeOfPublish(tx, plan, args.pending);
     if (change === undefined) return;
     const keys = await partKeysOf(plan.fieldConfigs, {
@@ -2719,7 +2723,7 @@ export class SinglePublishAllService extends BaseService {
     const perLanguage = await this.perLanguageFieldNames(
       tx,
       plan.fieldConfigs,
-      new Set((companion.localizedFields ?? []).map(field => field.name))
+      new Set((companion?.localizedFields ?? []).map(field => field.name))
     );
     // Through the one promotion gate, asked in each language with the change as it is shown it,
     // the field rules alone.
@@ -2733,7 +2737,7 @@ export class SinglePublishAllService extends BaseService {
           row: args.lockedRow,
           locale,
           companion,
-          companionExists: true,
+          companionExists: companion !== null,
           fieldGroupDataService: this.fieldGroupDataService,
           parentTable: plan.singleMeta.tableName,
           fieldConfigs: plan.fieldConfigs,
@@ -2774,6 +2778,22 @@ export class SinglePublishAllService extends BaseService {
         return [];
       },
     });
+  }
+
+  /**
+   * Whether the Single keeps any of its content per language (`keepsContentPerLanguage`), its field
+   * groups read on `tx`: the one answer its rules' language reads.
+   */
+  private keepsContentPerLanguageOn(
+    tx: TransactionContext,
+    plan: PublishPlan
+  ): Promise<boolean> {
+    const service = this.fieldGroupDataService;
+    return keepsContentPerLanguage(plan.singleMeta, slug =>
+      service
+        ? service.getComponentDefinition(slug, tx.getDrizzle())
+        : Promise.resolve(null)
+    );
   }
 
   /**
