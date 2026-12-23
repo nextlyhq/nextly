@@ -25,6 +25,7 @@ import { pluginOfSource } from "../../dynamic-collections/services/removed-from-
 import { resolveSingleTableName } from "../../singles/services/resolve-single-table-name";
 import { readRegistryEntityRows } from "../migrate/entity-coverage";
 import { pluginEntitySources } from "../migrate/plugin/plugin-collection-sources";
+import type { TableSpec } from "../pipeline/diff/types";
 import {
   resolveCollectionTableName,
   resolveComponentTableName,
@@ -132,6 +133,8 @@ export function withPluginProvenance<T extends EntitiesByKind>(
  * lists, to generate and compare beside the configuration's own. An entity `declared` holds under
  * its kind and slug is the configuration's, and is never carried. `fromDatabase` is asked only
  * where a recorded entity the configuration no longer declares carries no provenance of its own.
+ * Each carried entity's table is attached as recorded afterwards (`withRecordedTables`), once its
+ * field groups are under the names the site keeps them under.
  */
 export async function departedPluginEntities(args: {
   recorded: EntitySettingsRecord | undefined;
@@ -214,6 +217,35 @@ function carried(
 ): MinimalConfigEntity {
   const [entity] = toMinimalEntities([entry.settings], table);
   return { ...entity, settings: { ...entry, plugin } };
+}
+
+/**
+ * `entities` with each one's table as `tables` records it (`MinimalConfigEntity.recordedTable`),
+ * where they record one of its name. The whole table is the departed plugin's: what its hooks and
+ * the app's added there, and its own field types' storage, are described as recorded. Asked once
+ * each field group is under the name the site keeps it under (`withFieldGroupTables`), since the
+ * snapshot records the table by that name: a group on the current names is `fg_<slug>` there,
+ * not the `comp_<slug>` its slug derives.
+ */
+export function withRecordedTables<T extends EntitiesByKind>(
+  entities: T,
+  tables: readonly TableSpec[] | undefined
+): T {
+  if (tables === undefined || tables.length === 0) return entities;
+  const byName = new Map(tables.map(spec => [spec.name, spec]));
+  const attach = (list: readonly MinimalConfigEntity[]) =>
+    list.map(entity => {
+      const recordedTable = byName.get(entity.tableName);
+      return recordedTable === undefined
+        ? entity
+        : { ...entity, recordedTable };
+    });
+  return {
+    ...entities,
+    collections: attach(entities.collections),
+    singles: attach(entities.singles),
+    components: attach(entities.components),
+  };
 }
 
 /** `record` with each departed plugin's permissions kept as the newest snapshot records them. */
