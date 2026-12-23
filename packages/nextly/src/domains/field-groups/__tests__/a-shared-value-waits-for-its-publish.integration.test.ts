@@ -110,6 +110,17 @@ const ruledUpdate = ({
   locale?: string;
   user?: { id?: unknown } | null;
 }) => user?.id === RULED_EVERYWHERE || locale !== "en";
+/**
+ * The same rule written as a language rule is documented, as a restriction on every language the
+ * operation involves: it refuses wherever English is among them.
+ */
+const ruledByLanguages = ({
+  locales,
+  user,
+}: {
+  locales?: readonly string[];
+  user?: { id?: unknown } | null;
+}) => user?.id === RULED_EVERYWHERE || !(locales ?? []).includes("en");
 const HOLDERS = ["an entry", "the Single"] as const;
 type Holder = (typeof HOLDERS)[number];
 /** The ways a save is sent: the editor's Save draft, a status-less save, and `?draft=true`. */
@@ -237,6 +248,10 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         }),
         // A shared field no rule guards.
         text({ name: "plainShared", localized: false }),
+        // Field groups whose shared child carries its own update rule: one reading `locale`, one
+        // reading `locales`.
+        fieldGroup({ name: "part", component: "wait_ruled_part" }),
+        fieldGroup({ name: "scoped", component: "wait_scoped_part" }),
       ],
     };
     // A shared field the rule lets change in every language but French, for one it does not let
@@ -337,6 +352,30 @@ describeEachDialect("a shared value waits for its publish", dialect => {
             fields: [
               text({ name: "caption" }),
               text({ name: "tone", localized: false }),
+            ],
+          }),
+          // A shared child whose own update rule lets it change in French alone.
+          defineFieldGroup({
+            slug: "wait_ruled_part",
+            fields: [
+              text({ name: "caption" }),
+              text({
+                name: "tone",
+                localized: false,
+                access: { update: ruledUpdate },
+              }),
+            ],
+          }),
+          // A shared child whose own update rule refuses wherever English is involved.
+          defineFieldGroup({
+            slug: "wait_scoped_part",
+            fields: [
+              text({ name: "caption" }),
+              text({
+                name: "tone",
+                localized: false,
+                access: { update: ruledByLanguages },
+              }),
             ],
           }),
           defineFieldGroup({
@@ -3038,6 +3077,130 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         expect((await by.read(path, "fr")).priced).toBe(
           caller === RULED_PUBLISHER ? "live" : "brought"
         );
+      }
+    );
+
+    // A field group's shared child whose own update rule refuses it in English. A French publish
+    // putting a change to it live is judged as an English save by the same caller is, and each
+    // side's outcome is asserted, not only that the two agree. Where the field group keeps a value
+    // per language, its rules are told the one language, and English refuses whichever way the
+    // rule is written. Where it is the same in every language, they are told every language at
+    // once and none alone: a rule reading `locale` sees none and lets the change through in each
+    // language, English too; a rule reading `locales`, as language rules are documented, refuses
+    // it in each, French too.
+    const CHILDREN = [
+      { field: "part", reads: "locale" },
+      { field: "scoped", reads: "locales" },
+    ] as const;
+    type Child = (typeof CHILDREN)[number];
+    const childGoesLive = (caller: string, child: Child) =>
+      caller === RULED_PUBLISHER &&
+      (perLanguageStorage || child.reads === "locales")
+        ? "live"
+        : "held";
+    // How a write the child's rule refuses is answered: refused, naming the child, at every French
+    // door and on an English save the other live language's rules are asked of; an English save of
+    // a field group kept per language is answered, with the child kept at its value.
+    const refusedBy = (
+      side: "French" | "English",
+      caller: string,
+      child: Child
+    ) =>
+      childGoesLive(caller, child) === "live" &&
+      !(side === "English" && perLanguageStorage);
+    /** The write's answer: refused naming the child, or answered. */
+    const expectAnswer = (
+      answer: { status: number; json: Record<string, unknown> },
+      refused: boolean,
+      child: Child
+    ) => {
+      if (!refused) {
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        return;
+      }
+      expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+      const named = (
+        (
+          answer.json.error as
+            | { data?: { errors?: { path?: string; code?: string }[] } }
+            | undefined
+        )?.data?.errors ?? []
+      ).map(issue => `${issue.path} ${issue.code}`);
+      expect(named).toContain(`${child.field}.tone FORBIDDEN`);
+    };
+
+    /** `what`, live in English and French with `child`'s value at `live`. */
+    async function childLiveInBoth(what: Holder, child: Child) {
+      const ruled = await ruledPath(what);
+      for (const locale of ["en", "fr"]) {
+        await ruled.everywhere.ok(
+          ruled.everywhere.save(ruled.path, locale, {
+            title: locale === "en" ? "one" : "un",
+            [child.field]: { caption: locale, tone: "live" },
+            status: "published",
+          })
+        );
+      }
+      const tone = async () =>
+        (
+          (await by.read(ruled.path, "en"))[child.field] as
+            | { tone?: unknown }
+            | undefined
+        )?.tone;
+      return { ...ruled, tone };
+    }
+
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["the publish route", "a status publish"] as const).flatMap(door =>
+          ([RULED_PUBLISHER, RULED_EVERYWHERE] as const).flatMap(caller =>
+            CHILDREN.map(child => ({ what, door, caller, child }))
+          )
+        )
+      )
+    )(
+      "asks English's rule of $what's field-group child reading $child.reads a French publish through $door by $caller puts live",
+      async ({ what, door, caller, child }) => {
+        const { path, everywhere, tone } = await childLiveInBoth(what, child);
+        const publisher = await documentRequests(t, caller);
+        const change = { [child.field]: { caption: "fr", tone: "held" } };
+        let answer;
+        if (door === "the publish route") {
+          await everywhere.ok(everywhere.save(path, "fr", change));
+          answer = await publisher.publish(path, {
+            locales: ["fr"],
+            shared: true,
+          });
+        } else {
+          answer = await publisher.save(path, "fr", {
+            ...change,
+            status: "published",
+          });
+        }
+        expectAnswer(answer, refusedBy("French", caller, child), child);
+        expect(await tone()).toBe(childGoesLive(caller, child));
+      }
+    );
+
+    // The control the French publish is matched with: the same change saved and published in
+    // English by the same caller.
+    it.each(
+      HOLDERS.flatMap(what =>
+        ([RULED_PUBLISHER, RULED_EVERYWHERE] as const).flatMap(caller =>
+          CHILDREN.map(child => ({ what, caller, child }))
+        )
+      )
+    )(
+      "judges an English publish of $what's field-group child reading $child.reads by $caller as the French one",
+      async ({ what, caller, child }) => {
+        const { path, tone } = await childLiveInBoth(what, child);
+        const publisher = await documentRequests(t, caller);
+        const answer = await publisher.save(path, "en", {
+          [child.field]: { caption: "en", tone: "held" },
+          status: "published",
+        });
+        expectAnswer(answer, refusedBy("English", caller, child), child);
+        expect(await tone()).toBe(childGoesLive(caller, child));
       }
     );
   });
