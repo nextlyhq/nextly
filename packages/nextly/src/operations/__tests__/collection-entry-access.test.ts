@@ -22,7 +22,12 @@ import { CliError } from "../../cli/errors/cli-error";
 import type { OperationDefinition, OperationEffects } from "../definition";
 import { accessFor } from "../run/access";
 import type { RunCaller } from "../run/request";
-import { operationListProblems } from "../start-up-checks";
+import { VERSIONS_OPERATIONS } from "../core/versions";
+import {
+  isStoredPermission,
+  MAX_PERMISSION_NAME_LENGTH,
+  operationListProblems,
+} from "../start-up-checks";
 
 import { writeOperation } from "./fixtures";
 
@@ -145,6 +150,7 @@ describe("the list's check, for an operation judged on the collection its input 
           { summary: "One entry", input: { collection: "posts", id: "1" } },
         ],
         permission: RESTORES,
+        positional: ["collection", "id"],
       }),
       permission,
     } as OperationDefinition;
@@ -172,6 +178,17 @@ describe("the list's check, for an operation judged on the collection its input 
     }
   });
 
+  it("refuses one that takes no `collection` word, which the access step reads", async () => {
+    const { positional: _words, ...wordless } = restore(
+      "versions.restore",
+      RESTORES
+    );
+    const problems = await problemsOf(wordless as OperationDefinition, {
+      kind: "core",
+    });
+    expect(problems.join("\n")).toContain("takes no `collection` word");
+  });
+
   it("refuses an action other than read or update, and a missing reason", async () => {
     const deleting = await problemsOf(
       restore("versions.restore", { ...RESTORES, action: "delete" }),
@@ -185,5 +202,22 @@ describe("the list's check, for an operation judged on the collection its input 
       { kind: "core" }
     );
     expect(unexplained.join("\n")).toContain("gives no reason");
+  });
+});
+
+describe("core's versions operations, for the access step", () => {
+  it("take only a collection that spells a stored permission, refusing a longer one at the input", async () => {
+    const longest = "c".repeat(MAX_PERMISSION_NAME_LENGTH - "update-".length);
+    for (const op of VERSIONS_OPERATIONS) {
+      const action =
+        op.permission.kind === "collection-entry" ? op.permission.action : "";
+      expect(isStoredPermission(`${action}-${longest}`), op.id).toBe(true);
+      const input = {
+        ...op.examples[0].input,
+        collection: `${longest}c`,
+      };
+      const parsed = await op.input["~standard"].validate(input);
+      expect("issues" in parsed && parsed.issues, op.id).toBeTruthy();
+    }
   });
 });

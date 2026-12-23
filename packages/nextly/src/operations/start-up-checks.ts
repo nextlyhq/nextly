@@ -150,8 +150,12 @@ export function mayRunWithoutPermission(
   );
 }
 
-/** The longest permission name the permissions table stores. */
-const MAX_PERMISSION_NAME_LENGTH = 100;
+/**
+ * The longest permission name the permissions table stores.
+ *
+ * @experimental
+ */
+export const MAX_PERMISSION_NAME_LENGTH = 100;
 
 /** The effects every declaration states, each a yes or a no. */
 const EFFECTS = ["destroys", "idempotent", "outside", "spendsAi"] as const;
@@ -567,6 +571,17 @@ function collectionEntryProblems(op: OperationDefinition): string[] {
   if (action !== "read" && action !== "update") {
     problems.push(
       `its collection-entry action ${quoted(action)} is neither read nor update`
+    );
+  }
+  // The access step spells the permission from the input's `collection`, so
+  // every run must carry it as text: a word the command requires, which the
+  // positional check holds each example to giving as text.
+  const words: readonly unknown[] = Array.isArray(op.positional)
+    ? op.positional
+    : [];
+  if (!words.includes("collection")) {
+    problems.push(
+      "it is judged on the collection its input names (collection-entry) but takes no `collection` word"
     );
   }
   return problems;

@@ -701,8 +701,10 @@ const releasesScheduleOperation = defineOperation({
   input: SCHEDULE_INPUT,
   output: RELEASE,
   level: "critical",
+  // What the publish it commits to will do, with no further approval at that instant: each
+  // entry's draft replaces what is live, and what goes live sets off the site's webhooks.
   // Scheduling it again for the same instant changes nothing more.
-  effects: READS,
+  effects: { ...READS, destroys: true, outside: true },
   doors: [...DOORS],
   permission: PUBLISH_RELEASES,
   dryRun: true,
@@ -736,7 +738,8 @@ const releasesScheduleOperation = defineOperation({
       ],
       triggers: [],
       target: releaseTarget(release),
-      removesForGood: false,
+      // Left unstated, as publish leaves it: what the publish it commits to replaces is judged
+      // by its effects.
       summary: {
         action: "Schedule",
         count,

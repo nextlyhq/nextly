@@ -240,7 +240,9 @@ async function collectionEntryAccess(
 ): Promise<AccessAnswer> {
   const collection = collectionOf(subject.input);
   // Spelled as stored, or not asked at all: a collection name no slug could be never reaches
-  // `holds`.
+  // `holds`. Core's versions operations parse `collection` so that it always spells one, and
+  // the list's check holds each to taking it as a required word, so this refusal is a guard for
+  // a declaration that reached the run path some other way.
   const needs =
     collection === undefined ? undefined : `${action}-${collection}`;
   if (

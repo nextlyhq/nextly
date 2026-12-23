@@ -30,6 +30,7 @@ import {
   type OperationDefinition,
   type OperationEffects,
 } from "../../definition";
+import { MAX_PERMISSION_NAME_LENGTH } from "../../start-up-checks";
 import { LIST_PAGE_META } from "../list-page";
 
 /** Why these operations ask no one fixed permission: what they need depends on the collection. */
@@ -58,11 +59,16 @@ const READS: OperationEffects = {
 /** The doors these run on: the person's machine, and a saved site's command door. */
 const DOORS = ["local", "site"] as const;
 
-/** A collection's slug, as its permissions spell it (`read-<slug>`). */
+/**
+ * A collection's slug, as its permissions spell it (`read-<slug>`): no longer
+ * than the longest permission the table stores leaves room for after
+ * `update-`, so a slug the schema takes always spells a stored permission and
+ * a longer one is refused here, naming the field.
+ */
 const COLLECTION = z
   .string()
   .regex(/^[a-z0-9][a-z0-9_-]*$/, "is not a collection's slug")
-  .max(100);
+  .max(MAX_PERMISSION_NAME_LENGTH - "update-".length);
 
 /** An entry's ID. */
 const ENTRY_ID = z.string().min(1).max(200);

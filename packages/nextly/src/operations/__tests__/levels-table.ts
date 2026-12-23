@@ -265,11 +265,12 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
-  // Commits the site's content to going live at an instant: publishing on the live site.
+  // Commits the site's content to going live at an instant: publishing on the live site, which
+  // then replaces what is live and sets off its webhooks with no further approval.
   "releases.schedule": {
     level: "critical",
     raises: [],
-    effects: PLAIN,
+    effects: { ...PLAIN, destroys: true, outside: true },
     doors: ["local", "site"],
     chatExposed: false,
     personOnly: false,
