@@ -1405,7 +1405,9 @@ Collection reads and a Single's read take it alike.
 A `select` the API cannot read is a `400`, rather than a response carrying every
 field — a projection that is silently discarded looks exactly like one that was
 never asked for. `{}` names no fields either way and is unreadable for the same
-reason; omit the parameter to get every field.
+reason; omit the parameter to get every field. A `false` entry that names no field
+of the collection or Single is a `400` (`SELECT_UNKNOWN_FIELD`), so a typo can't
+return the field it meant to leave out.
 
 ### richTextFormat
 

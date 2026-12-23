@@ -1150,6 +1150,7 @@ await nextly.find({
 - With only `false` entries, it has every field you may read except those.
 - With both, the `true` entries choose. A `false` entry for a field they didn't choose changes nothing: `{ title: true, body: false }` returns `title` alone. A `false` dot path inside a chosen field leaves that part out: `{ author: true, "author.email": false }`.
 - `{}` returns the whole document, as leaving `select` out does.
+- A `false` entry that names no field of the collection or Single is refused with a validation error (`SELECT_UNKNOWN_FIELD`, at `select.<name>`), so a typo such as `{ bdoy: false }` can't return the field you meant to leave out.
 
 The `id` and the system timestamps (`createdAt`, `updatedAt` and, with a publish lifecycle, `firstPublishedAt`) are in every response, even if you name them `false`. `select` only removes fields: a field you may not read, or a password, stays out whatever it says. `findByID` and `findSingle` take the same `select`, and REST's `?select=` parameter (a JSON object such as `{"body":false}`) means the same thing.
 

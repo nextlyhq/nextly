@@ -163,6 +163,7 @@ a selection of `false` entries alone returned the whole document.
 - `select: { body: false }` now returns every field except `body`.
 - `select: { title: true, body: false }` returns `title` alone, as before.
 - `select: {}` still returns the whole document.
+- A `false` entry naming no field of the collection or Single, such as a typo or a renamed field, is now refused with a validation error.
 
 If your code passes `false` and uses the field it names, remove that entry. REST's `?select=` now
 means the same: an all-`false` selection such as `{"body":false}` used to be refused with a 400 and
