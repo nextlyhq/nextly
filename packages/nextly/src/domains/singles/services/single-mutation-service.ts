@@ -6193,15 +6193,6 @@ export class SingleMutationService extends BaseService {
           let heldDocument: Record<string, unknown> | undefined;
           let priorHeldDocument: Record<string, unknown> | undefined;
           if (holdEdit) {
-            // A held edit leaves the live row's content alone, but it is a
-            // change another editor must not overwrite unseen: the counter
-            // and the changer move, and `updated_at` stays the live one's.
-            await bumpDocumentRevision(
-              tx,
-              singleMeta.tableName,
-              { id: existingDoc.id },
-              savedBy
-            );
             const draftRepo = new VersionsRepository(tx);
             const draftRef = {
               scopeKind: "single" as const,
@@ -6300,6 +6291,17 @@ export class SingleMutationService extends BaseService {
                 )
               : undefined;
             settleDeferredRowIds(deferredRowIds, heldRowIds);
+            // A held edit leaves the live row's content alone, but it is a
+            // change another editor must not overwrite unseen: the counter
+            // and the changer move, and `updated_at` stays the live one's.
+            // Moved only once the save's row ids are judged, so a refused save
+            // moves nothing, a caller's transaction that goes on included.
+            await bumpDocumentRevision(
+              tx,
+              singleMeta.tableName,
+              { id: existingDoc.id },
+              savedBy
+            );
             // In read shape whichever it comes from: the save is compared with
             // it, and a JSON-backed field read from the row (or held as text
             // by a draft stored before drafts held the read shape) would

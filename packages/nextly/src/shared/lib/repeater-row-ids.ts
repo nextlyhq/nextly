@@ -112,6 +112,19 @@ export interface RowIdOptions {
 }
 
 /**
+ * Whether `value` holds, anywhere, a string `id` no text keeps (`isMalformedRowId`): a check made
+ * of nothing but the value, so a write asks for the row ids a held change holds only where an id
+ * could need them.
+ */
+export function holdsMalformedRowId(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(holdsMalformedRowId);
+  if (!isPlainRecord(value)) return false;
+  const id = rowId(value);
+  if (id !== undefined && isMalformedRowId(id)) return true;
+  return Object.values(value).some(holdsMalformedRowId);
+}
+
+/**
  * Refuse each of `deferred` that the held change a write saves onto does not hold (`held`), or
  * every one where it saves onto none: the refusal the walk recorded instead of making.
  */

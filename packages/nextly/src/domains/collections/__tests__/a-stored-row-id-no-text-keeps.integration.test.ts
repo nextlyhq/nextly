@@ -36,6 +36,8 @@ const PAGE = "odd_page";
 const PAGE_VERSIONS = "odd_page_versions";
 /** A Single whose held change is saved again, kept apart from the others. */
 const PAGE_RESAVE = "odd_page_resave";
+/** A Single whose refused held save runs inside its caller's transaction. */
+const PAGE_TXN = "odd_page_txn";
 const ODD = "bell\u0007";
 /** Another, for a field group's row, so neither list's id vouches for the other's. */
 const BOX_ODD = "box\u0007";
@@ -46,6 +48,11 @@ type Row = { id?: unknown; caption?: unknown };
  * against it: in place, a save of a document never published; held, one kept beside it.
  */
 const READS_BEFORE = { inPlace: 0, held: 1 };
+/**
+ * How often a held save over a held change reads a field group's definition, measured before ids
+ * a held change holds were judged against it.
+ */
+const DEFINITION_READS_BEFORE = 7;
 type Held = { title?: unknown; lines: Row[]; box: { lines: Row[] } };
 
 /** A document with a held change: its own rows, and a field group's placed on it. */
@@ -107,6 +114,12 @@ describeEachDialect(
           }),
           defineSingle({
             slug: PAGE_RESAVE,
+            status: true,
+            versions: { drafts: true },
+            fields: heldFields(),
+          }),
+          defineSingle({
+            slug: PAGE_TXN,
             status: true,
             versions: { drafts: true },
             fields: heldFields(),
@@ -541,6 +554,73 @@ describeEachDialect(
       } finally {
         reads.mockRestore();
       }
+    });
+
+    it("reads no field group's definition more often for a held save over a held change", async () => {
+      // The held ids are read, with any schema they need, only where an id no text keeps is met:
+      // never for a save that holds none.
+      const registry = t.getService("fieldGroupRegistryService" as never) as {
+        getComponentBySlug: (...args: unknown[]) => Promise<unknown>;
+      };
+      const made = await t.nextly.create({
+        collection: HELD,
+        data: { ...content("live"), status: "published" },
+      });
+      const id = String(made.item.id);
+      await t.nextly.update({
+        collection: HELD,
+        id,
+        data: { ...content("held"), _overwrite: true },
+      });
+      const reads = vi.spyOn(registry, "getComponentBySlug");
+      try {
+        await t.nextly.update({
+          collection: HELD,
+          id,
+          data: { ...content("held again"), _overwrite: true },
+        });
+        expect(reads.mock.calls.length).toBe(DEFINITION_READS_BEFORE);
+      } finally {
+        reads.mockRestore();
+      }
+    });
+
+    // A guard: the counter now moves only once the save's row ids are judged; a nested
+    // transaction that refuses rolls back to its savepoint today as well.
+    it("moves a Single's counter for no held save it refuses, though its caller's transaction goes on", async () => {
+      const save = (data: Record<string, unknown>) =>
+        t.nextly.updateSingle({
+          slug: PAGE_TXN,
+          data: { ...data, _overwrite: true },
+        });
+      await save({ ...content("live"), status: "published" });
+      await save(content("held"));
+      const meta = (await (
+        t.getService("singleRegistryService" as never) as unknown as {
+          getSingleBySlug(slug: string): Promise<{ tableName: string } | null>;
+        }
+      ).getSingleBySlug(PAGE_TXN)) as { tableName: string };
+      const revision = async () =>
+        Number(
+          (
+            await t.adapter.select<{ _revision: unknown }>(meta.tableName, {})
+          )[0]?._revision
+        );
+      const before = await revision();
+
+      await t.adapter.transaction(async () => {
+        await expect(
+          save({ lines: [{ id: "new\u0007", caption: "new" }] })
+        ).rejects.toMatchObject({
+          publicData: {
+            errors: expect.arrayContaining([
+              expect.objectContaining({ code: "ROW_ID_INVALID" }),
+            ]),
+          },
+        });
+      });
+
+      expect(await revision()).toBe(before);
     });
 
     it("duplicates an entry whose rows, its field group's too, hold one, each copied row given a fresh id", async () => {

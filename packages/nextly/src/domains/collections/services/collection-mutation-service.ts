@@ -209,6 +209,7 @@ import {
   heldRowIdsOf,
   reachesRepeaterField,
   restorePolicyOf,
+  holdsMalformedRowId,
   settleDeferredRowIds,
   type DeferredRowId,
   type MalformedRowIds,
@@ -17036,6 +17037,49 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * The row ids the held change a save is kept beside holds, its instances' included: the
+   * system's, so a row the save sends back under one is never refused as its writer's, though live
+   * has since dropped it. Read from the draft the save already read, and only where an id no text
+   * keeps could need them, so no other save reads more for it.
+   */
+  private heldRowIdsJudge(
+    tx: TransactionContext,
+    ctx: WorkingDraftWriteContext,
+    existingDraft: { snapshot: unknown } | undefined
+  ): {
+    /** Refuse each row id the save's walk deferred that the change does not hold. */
+    settleDeferred: () => Promise<void>;
+    /** The ids for the held instance check, where the held instances hold such an id. */
+    forComponents: (
+      draftDocument: Record<string, unknown>
+    ) => Promise<(() => ReadonlySet<string>) | undefined>;
+  } {
+    let heldIds: (() => ReadonlySet<string>) | undefined;
+    const read = async () =>
+      existingDraft === undefined
+        ? undefined
+        : (heldIds ??= heldRowIdsOf(
+            snapshotRecord(existingDraft.snapshot),
+            ctx.fields,
+            await this.heldFieldsOf(tx, ctx)
+          ));
+    return {
+      settleDeferred: async () => {
+        const deferred = ctx.deferredRowIds ?? [];
+        if (deferred.length > 0) settleDeferredRowIds(deferred, await read());
+      },
+      forComponents: async draftDocument =>
+        holdsMalformedRowId(
+          Object.keys(ctx.componentFieldData ?? {}).map(
+            name => draftDocument[name]
+          )
+        )
+          ? await read()
+          : undefined,
+    };
+  }
+
+  /**
    * The fields of each field group a held save's document reaches, by slug, for reading the row
    * ids its held change holds: the ones the write resolved, or, where it resolved none (a
    * collection with a password field), read now on the save's transaction.
@@ -17262,18 +17306,10 @@ export class CollectionMutationService extends BaseService {
           })()
         : undefined
       : await draftRepo.findWorkingDraft(draftRef, draftLocale);
-    // The row ids the change this save is kept beside holds, its instances' included: the
-    // system's, so a row the save sends back under one is never refused as its writer's, though
-    // live has since dropped it. Read from the draft just read, so no save reads more for it.
-    const heldRowIds =
-      existingDraft === undefined
-        ? undefined
-        : heldRowIdsOf(
-            snapshotRecord(existingDraft.snapshot),
-            fields,
-            await this.heldFieldsOf(tx, ctx)
-          );
-    settleDeferredRowIds(ctx.deferredRowIds ?? [], heldRowIds);
+    // The row ids the change this save is kept beside holds judge the save's own, before anything
+    // is written: see `heldRowIdsJudge`.
+    const heldIds = this.heldRowIdsJudge(tx, ctx, existingDraft);
+    await heldIds.settleDeferred();
     // The fields this save actually touched, at the assembled read
     // shape. `patchedDocument` overlaid the current patch onto the live
     // relations and REPLACED a single component whole, so a partial
@@ -17329,7 +17365,7 @@ export class CollectionMutationService extends BaseService {
       ctx,
       draftDocument,
       nestedAbsent,
-      heldRowIds
+      await heldIds.forComponents(draftDocument)
     );
     leaveOutAbsentNested(draftDocument, nestedAbsent);
     // The response and hooks see the draft as an ordinary read, so
