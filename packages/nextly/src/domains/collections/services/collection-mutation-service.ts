@@ -18306,6 +18306,16 @@ export class CollectionMutationService extends BaseService {
     let dryRunOutcome:
       | { row: Record<string, unknown> | undefined; judged: unknown }
       | undefined;
+    // Inside a transaction the caller opened, this update's own joins it, and
+    // what it writes stays uncommitted until the caller's commits. On
+    // PostgreSQL and MySQL a read of the entry from the pool afterwards runs
+    // on another connection and answers the row as it was before the write,
+    // so the row the update answers with is read on its transaction instead,
+    // once it is written (`rowWrittenInCallers`).
+    const inCallersTransaction = this.adapter.transactionOpenInFlow();
+    let rowWrittenInCallers: { row: Record<string, unknown> | undefined } = {
+      row: undefined,
+    };
     try {
       // reject an unknown write locale before doing anything else.
       const badLocale = this.rejectInvalidWriteLocale(params.locale);
@@ -21461,6 +21471,13 @@ export class CollectionMutationService extends BaseService {
             dryRunOutcome = { row, judged };
             throw new DryRunRolledBack();
           }
+          // In a caller's transaction, the row as written, read here, where
+          // the write is seen: each attempt reads its own.
+          if (inCallersTransaction) {
+            rowWrittenInCallers = {
+              row: await this.rowOnTransaction(tx, schema, params.entryId),
+            };
+          }
         },
         transactionOptions,
         // Compared, under the hold, with the registry row this update loaded its fields from: a
@@ -21478,14 +21495,17 @@ export class CollectionMutationService extends BaseService {
       eventRecorded = dryRunOutcome === undefined && recorded;
 
       // Fetch the updated entry to return it and use in hooks: for a dry run,
-      // the row its transaction wrote before it rolled back.
+      // the row its transaction wrote before it rolled back; in a caller's
+      // transaction, the row as written there (see `inCallersTransaction`).
       const [updated] = dryRunOutcome
         ? [dryRunOutcome.row]
-        : await this.db
-            .select()
-            .from(schema)
-            .where(eq(schema.id, params.entryId))
-            .limit(1);
+        : inCallersTransaction
+          ? [rowWrittenInCallers.row]
+          : await this.db
+              .select()
+              .from(schema)
+              .where(eq(schema.id, params.entryId))
+              .limit(1);
 
       if (!updated) {
         return {
