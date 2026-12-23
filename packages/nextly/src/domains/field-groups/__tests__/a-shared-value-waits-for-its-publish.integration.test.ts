@@ -150,6 +150,22 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       update: () => true,
       publish: oneLanguagePublish,
     };
+    /** Shared fields named in each shape a name may take: a capital first, digits, an acronym. */
+    const SHARED_NAMES = [
+      "SharedFlag",
+      "flag2",
+      "SEOTitle",
+      "shared_note",
+    ] as const;
+    const namedShape = {
+      localized: true,
+      status: true,
+      versions: { drafts: true, maxPerDoc: false as const },
+      fields: [
+        text({ name: "title" }),
+        ...SHARED_NAMES.map(name => text({ name, localized: false })),
+      ],
+    };
     // A save that only takes the document down to a draft also stamps a shared value, as a hook
     // keeping an archive date would.
     const archiveHooks = {
@@ -207,6 +223,11 @@ describeEachDialect("a shared value waits for its publish", dialect => {
             access: { create: () => true, ...access },
           }),
           defineCollection({
+            slug: "wait_names",
+            ...namedShape,
+            access: { create: () => true, ...access },
+          }),
+          defineCollection({
             slug: "wait_archive",
             ...shape,
             access: { create: () => true, ...access },
@@ -215,6 +236,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         ],
         singles: [
           defineSingle({ slug: "wait_home", ...shape, access }),
+          defineSingle({ slug: "wait_names_home", ...namedShape, access }),
           defineSingle({
             slug: "wait_archive_home",
             ...shape,
@@ -225,18 +247,38 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         localization: { locales: ["en", "fr", "de"], defaultLocale: "en" },
       });
       await superAdminUser(t, MAKER);
-      await userWhoMay(t, SAVER, "read", ["wait_pages", "wait_home"]);
-      await grantTo(t, SAVER, "update", ["wait_pages", "wait_home"]);
+      await userWhoMay(t, SAVER, "read", [
+        "wait_pages",
+        "wait_home",
+        "wait_names",
+        "wait_names_home",
+      ]);
+      await grantTo(t, SAVER, "update", [
+        "wait_pages",
+        "wait_home",
+        "wait_names",
+        "wait_names_home",
+      ]);
       await userWhoMay(t, FRENCH_PUBLISHER, "read", [
         "wait_pages",
         "wait_home",
       ]);
       for (const publisher of [FRENCH_PUBLISHER, ENGLISH_PUBLISHER]) {
         if (publisher === ENGLISH_PUBLISHER) {
-          await userWhoMay(t, publisher, "read", ["wait_pages", "wait_home"]);
+          await userWhoMay(t, publisher, "read", [
+            "wait_pages",
+            "wait_home",
+            "wait_names",
+            "wait_names_home",
+          ]);
         }
         for (const action of ["update", "publish"]) {
-          await grantTo(t, publisher, action, ["wait_pages", "wait_home"]);
+          await grantTo(t, publisher, action, [
+            "wait_pages",
+            "wait_home",
+            "wait_names",
+            "wait_names_home",
+          ]);
         }
       }
     }, 120_000);
@@ -1654,6 +1696,67 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           expect((await published("en")).doc.sharedFlag).toBe("live");
           expect((await published("fr")).doc.sharedFlag).toBe("live");
         }
+      }
+    );
+
+    // A shared field is judged whatever shape its name takes: a French draft save never reaches
+    // the live row, and a French publish carrying it is asked as a publish of the shared part.
+    it.each(
+      HOLDERS.flatMap(what => SHARED_NAMES.map(name => ({ what, name })))
+    )(
+      "waits for a publish of $what's shared field named $name",
+      async ({ what, name }) => {
+        let path = "singles/wait_names_home";
+        if (what === "an entry") {
+          const created = await by.ok(
+            by.send(
+              "POST",
+              "collections/wait_names/entries?locale=en&fallback-locale=none",
+              { title: "one", status: "published" }
+            )
+          );
+          path = `collections/wait_names/entries/${String(created.id)}`;
+        } else {
+          const down = await by.send("POST", `${path}/unpublish`, {
+            locales: "all",
+            shared: true,
+            _overwrite: true,
+          });
+          expect(down.status, JSON.stringify(down.json)).toBeLessThan(500);
+          await t.adapter.delete("nextly_versions", {
+            and: [
+              { column: "scopeKind", op: "=", value: "single" },
+              { column: "scopeSlug", op: "=", value: "wait_names_home" },
+              { column: "versionNo", op: "IS NULL" },
+            ],
+          });
+        }
+        await by.ok(
+          by.save(path, "en", {
+            title: "one",
+            [name]: "live",
+            status: "published",
+          })
+        );
+        const published = async () => (await by.read(path, "en"))[name];
+        expect(await published()).toBe("live");
+        const saved = await saver.save(path, "fr", {
+          title: "un",
+          [name]: "held",
+          status: "draft",
+        });
+        expect(saved.status, JSON.stringify(saved.json)).toBeLessThan(300);
+        expect(await published()).toBe("live");
+        const frenchPublisher = await documentRequests(t, FRENCH_PUBLISHER);
+        const french = await frenchPublisher.save(path, "fr", {
+          [name]: "brought",
+          status: "published",
+        });
+        expect(
+          french.status,
+          JSON.stringify(french.json)
+        ).toBeGreaterThanOrEqual(400);
+        expect(await published()).toBe("live");
       }
     );
   });
