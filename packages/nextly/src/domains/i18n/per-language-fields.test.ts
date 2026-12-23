@@ -87,7 +87,10 @@ describe("reachesLocalizedFieldGroup", () => {
 describe("keepsContentPerLanguageIn", () => {
   const price = { type: "number", name: "price" };
   /** A group with no name, which only lays out what it holds. */
-  const laidOut = (...fields: object[]) => ({ type: "group", fields });
+  const laidOut = (...fields: { type: string; name?: string }[]) => ({
+    type: "group",
+    fields,
+  });
   const layouts = [
     ["as declared", () => setPerLanguageStorage(false)],
     ["per-language storage", () => _resetPerLanguageStorage()],
