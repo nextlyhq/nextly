@@ -22,6 +22,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  number,
   repeater,
   text,
 } from "../../../config";
@@ -55,6 +56,7 @@ describeEachDialect("lists pair by id", dialect => {
         fields: [
           text({ name: "words" }),
           text({ name: "mark", access: { update: notTheWriter } }),
+          number({ name: "pieces" }),
         ],
       }),
       repeater({
@@ -164,6 +166,19 @@ describeEachDialect("lists pair by id", dialect => {
           await documentRequests(t, MAKER)
         ).save(path, "en", { status: "published" });
         expect(await live(path, "lines")).toEqual(before);
+      });
+
+      it("judges a row the writer adds without an id as theirs: a fraction in a whole-number field is refused", async () => {
+        const path = await made(entity, { lines: [{ words: "a", mark: "A" }] });
+        const writer = await documentRequests(t, WRITER);
+        const read = (await writer.read(path, "en", "&draft=1")).lines as Doc[];
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          lines: [read[0], { words: "new", pieces: 1.5 }],
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("whole number");
       });
 
       it("keeps each inner row's value by id when the outer rows are swapped", async () => {
