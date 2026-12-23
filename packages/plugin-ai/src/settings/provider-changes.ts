@@ -158,6 +158,13 @@ export async function noticeProviderChanges(
   if (sameSet(latest.set, now)) return "unchanged";
   const generation = latest.generation + 1;
   if (!(await store.claim(generation, now))) return "recorded-elsewhere";
+  // Claimed after others had moved past it and pruned it (a slow start): the
+  // change it would record is theirs, already recorded. Given back.
+  const newest = await store.latest();
+  if (newest !== null && newest.generation > generation) {
+    await store.release(generation);
+    return "recorded-elsewhere";
+  }
   const change = changeBetween(latest.set, now);
   try {
     await deps.record(change);

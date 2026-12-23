@@ -26,8 +26,9 @@ function isSeenSet(value: unknown): value is SeenSet {
 /**
  * The generations of providers the site's starts saw, kept as rows of the AI
  * settings. A claim is an insert, which the settings' unique key lets only
- * one start make for a generation; any failure to insert reads as another
- * start having made it, so a start never records a change it didn't claim.
+ * one start make for a generation; a failed insert whose key is there reads
+ * as another start having made it, so a start never records a change it
+ * didn't claim, and any other failure is thrown.
  */
 export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
   const table = db.table(settings);
@@ -58,8 +59,16 @@ export function seenSetStore(db: PluginContext["db"]): SeenSetStore {
           updatedBy: null,
         });
         return true;
-      } catch {
-        return false;
+      } catch (error) {
+        // Another start added it first, under the settings' unique key: told
+        // apart from any other failure by reading the key back, which works
+        // on every database alike. Anything else is thrown, to be reported.
+        const there = await db
+          .select(settings)
+          .where(eq(table.key, generationKey(generation)))
+          .first();
+        if (there !== null) return false;
+        throw error;
       }
     },
     release: async generation => {

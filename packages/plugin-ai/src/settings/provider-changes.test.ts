@@ -170,6 +170,32 @@ describe("noticing the config's providers at start", () => {
     });
   });
 
+  it("gives back a claim made after pruning, when a newer generation is already the last seen", async () => {
+    // A slow start read generation 1 as the last seen; by its claim, others
+    // claimed 2 and 3 and pruned 2, so its claim of 2 goes in unopposed.
+    const first = seenSetOf(options(OPENAI));
+    const third = seenSetOf(options(OPENAI, MISTRAL, LOCAL));
+    let reads = 0;
+    const release = vi.fn(() => Promise.resolve());
+    const store: SeenSetStore = {
+      latest: () =>
+        Promise.resolve(
+          reads++ === 0
+            ? { generation: 1, set: first }
+            : { generation: 3, set: third }
+        ),
+      claim: () => Promise.resolve(true),
+      prune: () => Promise.resolve(),
+      release,
+    };
+    const slow = deps();
+    expect(
+      await noticeProviderChanges(store, options(OPENAI, MISTRAL), slow)
+    ).toBe("recorded-elsewhere");
+    expect(slow.record).not.toHaveBeenCalled();
+    expect(release).toHaveBeenCalledWith(2);
+  });
+
   it("records a change once when several instances start with it at once", async () => {
     const store = memoryStore();
     await noticeProviderChanges(store, options(OPENAI), deps());
