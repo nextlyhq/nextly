@@ -444,7 +444,8 @@ function isStuck(job: JobRow): boolean {
 /**
  * "Retry now" of a Stuck job: due at once, with nothing on record as
  * reported, and the person recorded as having retried it. A repeat, while it
- * is already due, changes nothing; refused while a runner is trying it.
+ * is already due and nothing is on record as reported, changes nothing;
+ * refused while a runner is trying it.
  */
 async function retryStuckJobNow(
   deps: JobPersonActionDeps,
@@ -459,10 +460,15 @@ async function retryStuckJobNow(
       "running"
     );
   }
-  if (
-    job.nextAttemptAt === null ||
-    job.nextAttemptAt.getTime() <= at.getTime()
-  ) {
+  // Only a repeat changes nothing: due, AND its report record already
+  // cleared by the earlier Retry now. A job its slow schedule made due, with
+  // a report on record, still takes the write: the person asked for this
+  // try, so its failure is reported. On a scheduler that calls the jobs
+  // route rarely, a Stuck job is due for most of each hour, so skipping the
+  // write there would leave most Retry nows silent on failure.
+  const due =
+    job.nextAttemptAt === null || job.nextAttemptAt.getTime() <= at.getTime();
+  if (due && (job.alertedFingerprint ?? null) === null) {
     return { message: "This job is already due to run on the next pass.", job };
   }
   const retried = await inActionTransaction(
