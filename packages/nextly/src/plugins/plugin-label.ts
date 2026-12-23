@@ -5,9 +5,9 @@
  *
  * @module plugins/plugin-label
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 
 import { isServicesRegistered } from "../di/service-access";
 import {
@@ -15,6 +15,7 @@ import {
   getHandlerConfig,
 } from "../route-handler/handler-config";
 
+import { definedIn } from "./defined-in";
 import { bootNameOf } from "./plugin-consent";
 import { pluginAdminSlug } from "./plugin-slug";
 
@@ -70,51 +71,106 @@ export function pluginDisplayLabel(plugin: string): string {
   return bootedPluginLabels()?.get(plugin)?.label ?? plugin;
 }
 
-/** Each package name's verdict, by the folder it was resolved from. */
-const verdicts = new Map<string, boolean>();
+/**
+ * Each installed `@nextlyhq/` plugin package's real folder, or null where none
+ * backs the name, by the name and the folder it was resolved from.
+ */
+const installedFolders = new Map<string, string | null>();
 
 /**
  * Whether `name`, a plugin's boot name, is a package of Nextly's own that is
- * installed under that name: in the `@nextlyhq/` scope, resolved from the
- * app's folder (`fromDir`), its package.json naming it so and declaring a
- * Nextly plugin (`nextly.plugin`). A plugin chooses its own name, so a claim
- * to the scope counts only once the installed package backs it; one that
- * cannot be resolved is unverified. Two plugins of one name never both start,
- * so a claim to an installed package's name is that package's or refused.
+ * installed under that name, and the plugin (`definition`) is that package's:
+ * in the `@nextlyhq/` scope, resolved from the app's folder (`fromDir`), its
+ * package.json naming it so and declaring a Nextly plugin (`nextly.plugin`),
+ * and the definition made by code inside that package's folder.
+ *
+ * A plugin chooses its own name, so a claim to the scope counts only once the
+ * installed package backs it, and only for the plugin that package defined: a
+ * plugin the app's own folder defines under an installed package's name, or
+ * that another package defines, is unverified. Where the file that defined it
+ * is not known (no call site was read, the definition skipped `definePlugin`)
+ * or cannot be judged (code a Next.js build bundled into its output), the
+ * installed package alone decides, as it did before the call site was read.
+ * One that cannot be resolved is unverified.
  */
 export function isVerifiedNextlyPackage(
   name: string,
-  fromDir: string = process.cwd()
+  fromDir: string = process.cwd(),
+  definition?: object
 ): boolean {
   if (!name.startsWith("@nextlyhq/")) return false;
   const key = `${fromDir}\u241f${name}`;
-  const known = verdicts.get(key);
-  if (known !== undefined) return known;
-  const verdict = installedNextlyPlugin(name, fromDir);
-  verdicts.set(key, verdict);
-  return verdict;
+  let folder = installedFolders.get(key);
+  if (folder === undefined) {
+    folder = installedNextlyPlugin(name, fromDir);
+    installedFolders.set(key, folder);
+  }
+  if (folder === null) return false;
+  const file = definedIn(definition);
+  if (file === undefined || !judgeable(file)) return true;
+  return inside(realFile(file), folder);
 }
 
 /**
- * Whether the package installed as `name`, found where Node looks for it from
- * `fromDir`, names itself so and declares a Nextly plugin. It is found
- * without resolving through its exports map, which need not expose its
- * package.json. Anything unreadable counts as not installed.
+ * Whether the plugin this site booted as `name` is a package of Nextly's own
+ * (`isVerifiedNextlyPackage`), read against the definition it booted with:
+ * the one a plugin's email to the site's owners is judged by. Before
+ * anything has booted, the installed package alone decides.
  */
-function installedNextlyPlugin(name: string, fromDir: string): boolean {
+export function isVerifiedBootedNextlyPlugin(name: string): boolean {
+  const booted = isServicesRegistered()
+    ? bootedPlugins().find(plugin => bootNameOf(plugin) === name)
+    : undefined;
+  return isVerifiedNextlyPackage(name, process.cwd(), booted);
+}
+
+/**
+ * Whether a file a plugin was defined in can be held to a package folder: an
+ * absolute path on this machine, outside a Next.js build's output (`.next`),
+ * where every package's code is bundled together and none keeps its folder.
+ */
+function judgeable(file: string): boolean {
+  return isAbsolute(file) && !file.split(/[\\/]/).includes(".next");
+}
+
+/** `file`'s real path, its links followed; itself where it cannot be read. */
+function realFile(file: string): string {
+  try {
+    return realpathSync.native(file);
+  } catch {
+    return resolve(file);
+  }
+}
+
+/** Whether `file` lies inside `folder` (both real paths). */
+function inside(file: string, folder: string): boolean {
+  const path = relative(folder, file);
+  return path !== "" && !path.startsWith("..") && !isAbsolute(path);
+}
+
+/**
+ * The real folder of the package installed as `name`, found where Node looks
+ * for it from `fromDir`, where it names itself so and declares a Nextly
+ * plugin; null otherwise. It is found without resolving through its exports
+ * map, which need not expose its package.json. Anything unreadable counts as
+ * not installed.
+ */
+function installedNextlyPlugin(name: string, fromDir: string): string | null {
   try {
     const lookups =
       createRequire(join(fromDir, "package.json")).resolve.paths(name) ?? [];
     const manifest = lookups
       .map(folder => join(folder, name, "package.json"))
       .find(candidate => existsSync(candidate));
-    if (manifest === undefined) return false;
+    if (manifest === undefined) return null;
     const read = JSON.parse(readFileSync(manifest, "utf8")) as {
       name?: unknown;
       nextly?: { plugin?: unknown };
     };
-    return read.name === name && read.nextly?.plugin !== undefined;
+    return read.name === name && read.nextly?.plugin !== undefined
+      ? realpathSync.native(dirname(manifest))
+      : null;
   } catch {
-    return false;
+    return null;
   }
 }

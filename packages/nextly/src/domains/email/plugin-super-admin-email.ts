@@ -37,6 +37,7 @@ import { createHash, randomUUID } from "node:crypto";
 
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import { asciiSkeleton } from "../../shared/lib/confusable-skeleton";
 import type {
   AdmittedReservation,
   LimitReservation,
@@ -369,91 +370,15 @@ function dedupeKeyProblem(key: unknown): boolean {
 }
 
 /**
- * Look-alikes of Latin letters, from the Cyrillic and Greek alphabets and a
- * few symbols, folded to the letter they pass for, so a word spelled with
- * them reads as the word.
- */
-const CONFUSABLES: ReadonlyMap<string, string> = new Map(
-  Object.entries({
-    // Cyrillic
-    а: "a",
-    е: "e",
-    ё: "e",
-    о: "o",
-    р: "p",
-    с: "c",
-    у: "y",
-    х: "x",
-    т: "t",
-    к: "k",
-    м: "m",
-    н: "h",
-    в: "b",
-    і: "i",
-    ӏ: "l",
-    ј: "j",
-    ѕ: "s",
-    һ: "h",
-    ү: "y",
-    А: "a",
-    Е: "e",
-    О: "o",
-    Р: "p",
-    С: "c",
-    У: "y",
-    Х: "x",
-    Т: "t",
-    К: "k",
-    М: "m",
-    Н: "h",
-    В: "b",
-    І: "i",
-    Ӏ: "l",
-    Ү: "y",
-    // Greek
-    α: "a",
-    ε: "e",
-    η: "n",
-    ι: "i",
-    κ: "k",
-    ν: "v",
-    ο: "o",
-    ρ: "p",
-    τ: "t",
-    υ: "u",
-    χ: "x",
-    γ: "y",
-    Α: "a",
-    Β: "b",
-    Ε: "e",
-    Η: "h",
-    Ι: "i",
-    Κ: "k",
-    Ν: "n",
-    Ο: "o",
-    Ρ: "p",
-    Τ: "t",
-    Υ: "y",
-    Χ: "x",
-    Ζ: "z",
-    // Symbols that pass for an l
-    "1": "l",
-    "|": "l",
-  })
-);
-
-/**
- * `text` as the "Nextly" check reads it: NFKC-normalised (full-width letters
- * become plain ones), invisible characters dropped, look-alikes folded,
- * lower case, and everything but letters and digits removed, so spaced or
- * dotted letters join up.
+ * `text` as the "Nextly" check reads it: its UTS #39 skeleton toward ASCII
+ * (`asciiSkeleton`: full-width letters made plain, then every look-alike
+ * Unicode's confusables data names, and the Latin small capitals, read as
+ * the letters they pass for), lower case, and everything but letters and
+ * digits removed, so spaced or dotted letters join up and invisible
+ * (default-ignorable) characters fall out with the rest.
  */
 function wordsOf(text: string): string {
-  // Invisible (default-ignorable) characters fall out with everything else
-  // that is not a letter or digit, at the end.
-  return Array.from(text.normalize("NFKC"))
-    .map(character => CONFUSABLES.get(character) ?? character)
-    .join("")
+  return asciiSkeleton(text)
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
 }

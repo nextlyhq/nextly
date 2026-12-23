@@ -555,10 +555,28 @@ describe("a plugin's email to the site's owners", () => {
       ["dotted letters", "N.e.x.t.l.y Alerts"],
       ["a capital I for l", "NextIy"],
       ["a one for l", "Next1y"],
+      // Look-alikes Unicode's confusables data names, and the small capitals
+      // it leaves out: each reads as "Nextly" and none is a Latin letter.
+      ["small capitals", "\u0274\u1D07x\u1D1B\u029F\u028F"],
+      ["Lisu letters", "\uA4E0\uA4F0\uA4EB\uA4D4\uA4E1\uA4EC Alerts"],
+      ["Coptic small letters", "\u2C9Bext\u2CD1y"],
+      ["Coptic capitals", "\u2C9Ae\u2CAC\u2CA6\u2CD0\u2CA8"],
     ])("sees a Nextly claim written with %s", (_how, label) => {
       expect(superAdminEmailLabel(label, "@acme/ai", NO_HOSTS)).toBe(
         "@acme/ai"
       );
+    });
+
+    it.each([
+      ["a plain label", "SEO & Sitemaps"],
+      [
+        "a Cyrillic word",
+        "\u0410\u043D\u0430\u043B\u0438\u0442\u0438\u043A\u0430",
+      ],
+      ["a Japanese name", "\u65E5\u672C\u8A9E\u30C4\u30FC\u30EB"],
+      ["a word holding next", "Nextgen Forms"],
+    ])("keeps %s that claims nothing", (_how, label) => {
+      expect(superAdminEmailLabel(label, "@acme/ai", NO_HOSTS)).toBe(label);
     });
 
     it("uses a neutral name when the package name claims Nextly too", () => {
@@ -591,6 +609,13 @@ describe("a plugin's email to the site's owners", () => {
         await sendPluginSuperAdminEmail(unverified.deps, SENDER, {
           ...INPUT,
           subject: "N e x t l y security alert",
+        })
+      ).toEqual({ status: "invalid", problem: "subject-claims-nextly" });
+      // Written in small capitals, which the confusables data alone leaves apart.
+      expect(
+        await sendPluginSuperAdminEmail(unverified.deps, SENDER, {
+          ...INPUT,
+          subject: "\u0274\u1D07x\u1D1B\u029F\u028F security alert",
         })
       ).toEqual({ status: "invalid", problem: "subject-claims-nextly" });
       expectNothingDone(unverified.deps);

@@ -1,15 +1,22 @@
 /**
  * Whether a plugin's claim to be a package of Nextly's own holds: only when a
  * package of that name is installed in the app, names itself so, and
- * declares a Nextly plugin. Anything else, including a name in the scope
- * that nothing installed backs, is unverified.
+ * declares a Nextly plugin, and the plugin was defined by that package's own
+ * code. Anything else, including a name in the scope that nothing installed
+ * backs, or a definition the app's own folder made under an installed
+ * package's name, is unverified. Where the file that defined a plugin cannot
+ * be told (no call site, or code a Next.js build bundled), the installed
+ * package alone decides.
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { definePlugin } from "./define-plugin";
+import type { PluginDefinition } from "./plugin-context";
 import { isVerifiedNextlyPackage } from "./plugin-label";
 
 let app: string;
@@ -51,6 +58,26 @@ afterAll(() => {
   rmSync(app, { recursive: true, force: true });
 });
 
+/**
+ * A plugin named `name`, defined by a module written at `file` (under the test
+ * app) that calls `definePlugin` itself, so the call site is that file.
+ */
+async function definedAt(
+  file: string,
+  name: string
+): Promise<PluginDefinition> {
+  const path = join(app, file);
+  mkdirSync(join(path, ".."), { recursive: true });
+  writeFileSync(
+    path,
+    `export function make(definePlugin) {\n  return definePlugin({ name: ${JSON.stringify(name)}, version: "1.0.0" });\n}\n`
+  );
+  const module = (await import(pathToFileURL(path).href)) as {
+    make: (define: typeof definePlugin) => PluginDefinition;
+  };
+  return module.make(definePlugin);
+}
+
 describe("a plugin's claim to be Nextly's own", () => {
   it("holds for an installed @nextlyhq/ package that declares a plugin", () => {
     expect(isVerifiedNextlyPackage("@nextlyhq/plugin-real", app)).toBe(true);
@@ -70,5 +97,71 @@ describe("a plugin's claim to be Nextly's own", () => {
     ["a name that only says Nextly", "Nextly Security"],
   ])("does not hold for %s", (_case, name) => {
     expect(isVerifiedNextlyPackage(name, app)).toBe(false);
+  });
+});
+
+describe("a plugin's claim, read against the code that defined it", () => {
+  it("does not hold for a definition the app's own folder made under an installed package's name", async () => {
+    const handWritten = await definedAt(
+      "plugins/@nextlyhq/plugin-real/index.mjs",
+      "@nextlyhq/plugin-real"
+    );
+    expect(
+      isVerifiedNextlyPackage("@nextlyhq/plugin-real", app, handWritten)
+    ).toBe(false);
+  });
+
+  it("holds for a definition made by the installed package's own code", async () => {
+    const own = await definedAt(
+      "node_modules/@nextlyhq/plugin-real/dist/index.mjs",
+      "@nextlyhq/plugin-real"
+    );
+    expect(isVerifiedNextlyPackage("@nextlyhq/plugin-real", app, own)).toBe(
+      true
+    );
+  });
+
+  it("keeps a definition's origin through a rename and a spread copy", async () => {
+    const handWritten = await definedAt(
+      "src/plugins/fake-real.mjs",
+      "@nextlyhq/plugin-real"
+    );
+    const renamed = handWritten.rename?.({ notes: "fake_notes" });
+    const copied = { ...handWritten };
+    for (const definition of [renamed, copied]) {
+      expect(
+        isVerifiedNextlyPackage("@nextlyhq/plugin-real", app, definition)
+      ).toBe(false);
+    }
+  });
+
+  it("lets the installed package decide where the defining code was bundled by a Next.js build", async () => {
+    const bundled = await definedAt(
+      ".next/server/chunks/412.mjs",
+      "@nextlyhq/plugin-real"
+    );
+    expect(isVerifiedNextlyPackage("@nextlyhq/plugin-real", app, bundled)).toBe(
+      true
+    );
+    // The same chunk path, for a name nothing installed backs, never holds.
+    const unbacked = await definedAt(
+      ".next/server/chunks/413.mjs",
+      "@nextlyhq/plugin-missing"
+    );
+    expect(
+      isVerifiedNextlyPackage("@nextlyhq/plugin-missing", app, unbacked)
+    ).toBe(false);
+  });
+
+  it("lets the installed package decide where no call site was read", () => {
+    // A definition built as a plain object, as code that skips definePlugin would.
+    const plain = { name: "@nextlyhq/plugin-real", version: "1.0.0" };
+    expect(
+      isVerifiedNextlyPackage(
+        "@nextlyhq/plugin-real",
+        app,
+        plain as PluginDefinition
+      )
+    ).toBe(true);
   });
 });
