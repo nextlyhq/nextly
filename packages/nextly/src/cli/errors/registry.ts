@@ -15,6 +15,7 @@ import { CONFIG_CODES } from "./areas/config";
 import { DATABASE_CODES } from "./areas/database";
 import { GENERAL_CODES } from "./areas/general";
 import { LOCAL_OWNER_CODES } from "./areas/local-owner";
+import { MCP_CODES } from "./areas/mcp";
 import { MIGRATE_CREATE_CODES } from "./areas/migrate-create";
 import { MIGRATION_CODES } from "./areas/migrations";
 import { OPERATION_CODES } from "./areas/operations";
@@ -46,6 +47,7 @@ export const CLI_ERROR_AREAS = [
   SIGN_IN_CODES,
   SITE_CODES,
   AI_CODES,
+  MCP_CODES,
   GENERAL_CODES,
 ] as const;
 
@@ -66,6 +68,7 @@ export const CLI_ERROR_CODES = {
   ...SIGN_IN_CODES,
   ...SITE_CODES,
   ...AI_CODES,
+  ...MCP_CODES,
   ...GENERAL_CODES,
 } as const satisfies Record<string, CliCodeDefinition>;
 

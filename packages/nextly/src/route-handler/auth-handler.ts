@@ -402,7 +402,7 @@ async function registerFromThisRequest(
   // ever boots here still gets its new-site grace and an upgraded one records
   // it. Loaded here, as the registry is, so importing the route handler does
   // not load the start's tasks.
-  const { recordSiteFirstStartAtStart } = await import(
+  const { recordSiteFirstStartAtStart, runAfterSeedingTasks } = await import(
     "../init/post-init-tasks"
   );
   await recordSiteFirstStartAtStart();
@@ -426,6 +426,12 @@ async function registerFromThisRequest(
   // A production start seeds nothing, as `getNextly`'s does not: the
   // permissions, roles and grants are `nextly migrate`'s to write.
   if (!isProductionStart()) await seedPermissionsAndRolePresets();
+
+  // The start's steps that need those permissions, shared with `getNextly`'s
+  // post-init tasks, which this boot never runs: the same list, after the
+  // same seeding (`runAfterSeedingTasks`), such as the super admins' one-time
+  // notice that system alerts moved.
+  await runAfterSeedingTasks();
 
   // Sync user extension fields and ensure user_ext table exists
   // This mirrors the init.ts flow so route handler requests work

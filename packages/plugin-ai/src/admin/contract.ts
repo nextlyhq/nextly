@@ -12,6 +12,10 @@
 import type { AIKeyTestReport, AIModelRole } from "nextly/ai-contract";
 
 import type { BudgetsView } from "../budgets/store";
+import type {
+  InstructionVersion,
+  InstructionVersionEntry,
+} from "../instructions/store";
 import type { ProviderKeyView } from "../keys/store";
 import type { AIProviderKind } from "../options";
 import type { AIProviderWarning } from "../providers/warnings";
@@ -48,6 +52,19 @@ export const USAGE_PAGE = {
   component: "@nextlyhq/plugin-ai/admin#AIUsagePage",
 } as const;
 
+/**
+ * The Instructions page: the brand voice, the protected terms, the
+ * instructions for collections, Singles and their fields, and the
+ * never-send list.
+ */
+export const INSTRUCTIONS_PAGE = {
+  path: "instructions",
+  label: "Instructions",
+  icon: "FileText",
+  order: 30,
+  component: "@nextlyhq/plugin-ai/admin#AIInstructionsPage",
+} as const;
+
 /** At most this many people are named in one answer of the people route. */
 export const PEOPLE_PER_READ = 200;
 
@@ -70,7 +87,39 @@ export const AI_ROUTES = {
     `/usage?month=${encodeURIComponent(month)}&by=${by}&limit=${USAGE_LINES_PER_READ}`,
   usageCsv: (month: string): string =>
     `/usage/csv?month=${encodeURIComponent(month)}`,
+  contentView: "/admin-view/content",
+  instructions: "/instructions",
+  brandVoice: "/instructions/brand-voice",
+  protectedTerms: "/instructions/protected-terms",
+  instructionItem: "/instructions/item",
+  /** One instruction, by its target, as the removal and history reads name it. */
+  instructionTarget: (target: InstructionTargetView): string =>
+    `collection=${encodeURIComponent(target.collection)}${
+      target.field === null ? "" : `&field=${encodeURIComponent(target.field)}`
+    }`,
+  history: (part: HistoryPart): string =>
+    `/instructions/history?${historyQuery(part)}`,
+  version: (part: HistoryPart, version: number): string =>
+    `/instructions/version?${historyQuery(part)}&version=${String(version)}`,
+  neverSend: "/never-send",
 } as const;
+
+/** What an instruction is for: a collection or Single, and one of its fields or the whole. */
+export interface InstructionTargetView {
+  readonly collection: string;
+  readonly field: string | null;
+}
+
+/** A part whose history the page reads: the brand voice, or one instruction. */
+export type HistoryPart =
+  | { readonly part: "brand-voice" }
+  | ({ readonly part: "instruction" } & InstructionTargetView);
+
+/** A part's history and version reads' query. */
+function historyQuery(part: HistoryPart): string {
+  if (part.part === "brand-voice") return "part=brand-voice";
+  return `part=instruction&${AI_ROUTES.instructionTarget(part)}`;
+}
 
 /** The five model roles, in the order the pages list them. */
 export const ROLE_ORDER: readonly AIModelRole[] = [
@@ -248,4 +297,51 @@ export interface UsageAnswer {
     readonly budgets: readonly BudgetUse[] | null;
     readonly note: string;
   };
+}
+
+/** One collection or Single as `GET /admin-view/content` lists it. */
+export interface ContentTypeView {
+  readonly slug: string;
+  /** Its name: a collection's plural label, a Single's label, else its slug. */
+  readonly label: string;
+  readonly kind: "collection" | "single";
+  /** Its top-level fields' names, as declared. */
+  readonly fields: readonly string[];
+}
+
+/**
+ * `GET /admin-view/content`: the site's collections and Singles and their
+ * top-level fields, which an instruction or a never-send entry may name.
+ */
+export interface ContentView {
+  readonly types: readonly ContentTypeView[];
+}
+
+/** `GET /instructions`, as a holder of "Manage AI settings" reads it. */
+export interface InstructionsAnswer {
+  readonly access: "all";
+  readonly brandVoice: string;
+  readonly protectedTerms: readonly string[];
+  readonly instructions: readonly (InstructionTargetView & {
+    readonly text: string;
+  })[];
+}
+
+/** `GET /instructions/history`: a part's versions, newest first. */
+export interface InstructionHistoryAnswer {
+  readonly items: readonly InstructionVersionEntry[];
+}
+
+/** `GET /instructions/version`: one version, with what it held. */
+export type InstructionVersionAnswer = InstructionVersion;
+
+/** One field on the never-send list. */
+export interface NeverSendEntry {
+  readonly collection: string;
+  readonly field: string;
+}
+
+/** `GET /never-send`. */
+export interface NeverSendAnswer {
+  readonly fields: readonly NeverSendEntry[];
 }

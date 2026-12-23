@@ -347,6 +347,12 @@ export interface PluginCapabilities {
    * `auth.loginPlugins`, or the boot refuses, naming the line to add. A
    * `determineUser` auth hook counts as this capability too, since it decides
    * who is signed in.
+   *
+   * `aiAppPasses: true` gives the plugin `ctx.auth.aiAppPasses`, to open a
+   * door for AI apps: core issues and checks passes that act for the person
+   * who consents to each one. The app must list the plugin in
+   * `auth.aiAppPassPlugins` too, or the boot refuses, naming the line to add.
+   * Without it, `ctx.auth.aiAppPasses` is undefined. `@experimental`.
    */
-  auth?: { login?: boolean };
+  auth?: { login?: boolean; aiAppPasses?: boolean };
 }

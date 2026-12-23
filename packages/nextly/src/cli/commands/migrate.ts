@@ -6482,6 +6482,7 @@ export async function runFileMigrations(args: {
   // both the last applied and the newest pending snapshot name, and the database lacks, is
   // drift and ends the run here.
   const companions = await checkCompanionFiles({
+    adapter,
     db,
     dialect,
     applied: all.filter(m => plan.done.has(m)),

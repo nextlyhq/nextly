@@ -411,24 +411,69 @@ describe("an error answer stays within the cap whatever is long", () => {
 });
 
 describe("server failures the adapter answers are logged", () => {
-  it("logs a 5xx refusal with its log JSON under the answer's request ID", () => {
+  const SECRET = "postgres://admin:hunter2@db.internal:5432/site";
+
+  it("logs a 5xx refusal by its code, reason, tool and request ID, and nothing else", () => {
     const logged: LoggedLine[] = [];
     answer(
       new NextlyError({
         code: "DATABASE_ERROR",
         publicMessage: "An unexpected error occurred.",
-        logMessage: "insert into posts failed",
-        logContext: { table: "posts" },
+        logMessage: `insert into posts failed: ${SECRET}`,
+        logContext: { reason: "insert-failed", title: SECRET },
+        cause: new Error(`connect failed: ${SECRET}`),
       }),
       logged
     );
     expect(logged).toHaveLength(1);
-    expect(logged[0]?.context).toMatchObject({
-      requestId: REQUEST_ID,
+    // A coding tool saves the stdio server's standard error to its own log files, so the line
+    // carries what finds the failure and never a value from the call or the database.
+    expect(logged[0]?.context).toEqual({
       tool: "get_entry",
       code: "DATABASE_ERROR",
-      logMessage: "insert into posts failed",
-      logContext: { table: "posts" },
+      reason: "insert-failed",
+      requestId: REQUEST_ID,
+    });
+    expect(JSON.stringify(logged)).not.toContain("hunter2");
+  });
+
+  it("logs a 5xx refusal without a reason by its code, tool and request ID", () => {
+    const logged: LoggedLine[] = [];
+    answer(
+      new NextlyError({
+        code: "DATABASE_ERROR",
+        publicMessage: "An unexpected error occurred.",
+        logContext: { reason: { nested: SECRET } },
+      }),
+      logged
+    );
+    expect(logged[0]?.context).toEqual({
+      tool: "get_entry",
+      code: "DATABASE_ERROR",
+      requestId: REQUEST_ID,
+    });
+  });
+
+  it("still logs and answers when reading the reason throws", () => {
+    const logged: LoggedLine[] = [];
+    const logContext = {
+      get reason(): string {
+        throw new Error(`read failed: ${SECRET}`);
+      },
+    };
+    const result = answer(
+      new NextlyError({
+        code: "DATABASE_ERROR",
+        publicMessage: "An unexpected error occurred.",
+        logContext,
+      }),
+      logged
+    );
+    expect(result.isError).toBe(true);
+    expect(logged[0]?.context).toEqual({
+      tool: "get_entry",
+      code: "DATABASE_ERROR",
+      requestId: REQUEST_ID,
     });
   });
 

@@ -490,7 +490,10 @@ describe("what a message tells the user to type", () => {
     // Another tool's flags a message names on purpose, each with the command it belongs to, so
     // the advice stays exact rather than paraphrased. A flag joins only with the command it is
     // typed in; a nextly flag of the same name would still have to be defined.
-    const otherToolsFlags = new Map([["--cached", "git rm --cached"]]);
+    const otherToolsFlags = new Map([
+      ["--cached", "git rm --cached"],
+      ["--save-exact", "pnpm add -D --save-exact"],
+    ]);
     const unknown = new Set<string>();
     for (const text of texts) {
       // A whole flag only: `tsc --noEmit` is another tool's, and not a nextly flag cut short.

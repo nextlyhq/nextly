@@ -192,7 +192,9 @@ describe("what a production start says", () => {
     // The line points at the earlier output and names the command that prints
     // a new token, by its current name: `nextly setup token --reveal`.
     const said = String(log.info.mock.calls[0][0]);
-    expect(said).toContain(`Find the line that starts with "${SETUP_TOKEN_LOG_PREFIX} "`);
+    expect(said).toContain(
+      `Find the line that starts with "${SETUP_TOKEN_LOG_PREFIX} "`
+    );
     expect(said).toContain("`nextly setup token --reveal`");
   });
 

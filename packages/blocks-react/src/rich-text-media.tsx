@@ -1,12 +1,14 @@
 /**
- * The image and gallery nodes of rich text: their sizes, figures and
- * captions, and the gallery's columns.
+ * The image, gallery and video nodes of rich text: their sizes, figures and
+ * captions, the gallery's columns, and the video's player.
  *
  * @module rich-text-media
  */
 import type { RichTextNode } from "@nextlyhq/blocks-engine";
 import type { CSSProperties, ReactNode } from "react";
 
+import { playerFrame } from "./blocks/embed";
+import { detectEmbed, type EmbedMatch } from "./blocks/embed-providers";
 import { fetchableUrl, oneOf, text } from "./blocks/props";
 import type { DrawSettings } from "./rich-text-draw-settings";
 
@@ -310,6 +312,109 @@ export function GalleryView({
           </li>
         ))}
       </ul>
+      <CaptionView value={node.caption} />
+    </figure>
+  );
+}
+
+/**
+ * The providers a video in rich text plays from, as the editor offers them, each with the link
+ * its stored id stands for. The link is only ever read by the Embed block's provider table
+ * (`detectEmbed`), which checks the id against the provider's own alphabet and builds the player
+ * address from its parts, so nothing a document holds reaches the frame as written.
+ */
+const VIDEO_LINKS: Readonly<Record<string, (id: string) => string>> = {
+  youtube: id => `https://www.youtube.com/watch?v=${encodeURIComponent(id)}`,
+  vimeo: id => `https://vimeo.com/${encodeURIComponent(id)}`,
+};
+
+/**
+ * The link a stored provider and id stand for, or nothing. Building it never throws:
+ * `encodeURIComponent` refuses a string holding half of a surrogate pair, which stored JSON can
+ * carry, and such an id is no provider's, so it names no link and the pasted link is read
+ * instead, rather than the exception failing the page.
+ */
+function linkOf(provider: string, id: string): string | undefined {
+  if (!Object.hasOwn(VIDEO_LINKS, provider) || id === "") return undefined;
+  try {
+    return VIDEO_LINKS[provider]?.(id);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Which video a stored video node plays: from its provider and id, as the editor draws it, or
+ * else from the link the author pasted, read by the same table. Only a YouTube or Vimeo video
+ * counts; any other answer, an unknown provider, an id outside the provider's alphabet, or a link
+ * on another host (a look-alike, `javascript:`, `data:`) is no video at all.
+ */
+function videoOf(node: RichTextNode): EmbedMatch | undefined {
+  const link = linkOf(text(node.provider), text(node.videoId));
+  const match = detectEmbed(link) ?? detectEmbed(node.url);
+  return match !== undefined && Object.hasOwn(VIDEO_LINKS, match.provider)
+    ? match
+    : undefined;
+}
+
+/**
+ * Whether a stored video node draws a player: the answer {@link VideoView} draws by, asked by the
+ * content model too, so a video that draws is interactive content (a link may not hold it, and a
+ * passage holding it is interactive) and a refused one, which draws nothing, is not. The frame's
+ * own origin check never refuses what the provider table builds, so the two cannot part.
+ */
+export function drawsVideo(node: RichTextNode): boolean {
+  return videoOf(node) !== undefined;
+}
+
+/** The dedupe key for the one video rule set a page needs. */
+const VIDEO_STYLE_KEY = "nextly-rich-text-video";
+
+/**
+ * The player fills the 16:9 box it sits in. A rule rather than an inline style, because the
+ * frame is the Embed block's own element, which takes a class and no style of its own.
+ */
+const VIDEO_CSS =
+  ".nextly-rich-text-video-frame{position:absolute;inset:0;width:100%;height:100%;border:0}";
+
+/**
+ * A video an author placed inside their prose: the provider's player in a 16:9 box, in a figure
+ * with its caption, as the editor shows it.
+ *
+ * Drawn only through the Embed block's provider table and its frame (`playerFrame`): the same
+ * sandbox, permissions, lazy loading and referrer policy as an Embed loaded with the page, the
+ * provider's privacy player, and nothing playing until pressed. A video the table does not
+ * recognise renders NOTHING rather than a frame or a link, for the reason a refused image does:
+ * the prose around it is unaffected, and nothing an author typed becomes a page's frame.
+ *
+ * Named by its title, else its caption, else what it is ("YouTube video"), so a frame is never
+ * announced only as "frame".
+ */
+export function VideoView({ node }: { node: RichTextNode }): ReactNode {
+  const match = videoOf(node);
+  if (match === undefined) return null;
+  const title =
+    [text(node.title), text(node.caption)]
+      .map(given => given.trim())
+      .find(given => given !== "") ?? match.kind;
+  const player = playerFrame(match, {
+    className: "nextly-rich-text-video-frame",
+    title,
+    allowFullscreen: true,
+    privacy: true,
+  });
+  if (player === null) return null;
+  return (
+    <figure className="nextly-rich-text-video" style={MEDIA_FIGURE_STYLE}>
+      {/* Hoisted and deduped by React, as the gallery's rule is. */}
+      <style href={VIDEO_STYLE_KEY} precedence="default">
+        {VIDEO_CSS}
+      </style>
+      <div
+        style={{ position: "relative", width: "100%", aspectRatio: "16 / 9" }}
+      >
+        {player}
+      </div>
       <CaptionView value={node.caption} />
     </figure>
   );

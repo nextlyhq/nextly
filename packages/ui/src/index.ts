@@ -170,6 +170,9 @@ export {
   PopoverAnchor,
 } from "./components/popover";
 
+/** @experimental */
+export { DismissableLayer } from "./components/dismissable-layer";
+
 // Components — Dialog. Exercised by page-builder.
 /** @public */
 export {

@@ -247,6 +247,64 @@ describe("assertPluginSchemaVersionsUsable", () => {
     );
   });
 
+  describe("on a database this development start set up", () => {
+    // Its own schema apply, which runs after this check, applies every
+    // plugin's modules: none can have applied one before it, so "behind" is
+    // true of every plugin by construction and tells a person nothing.
+    it("says nothing of a plugin that has applied no module yet", async () => {
+      const warn = vi.fn();
+      await assertPluginSchemaVersionsUsable({
+        plugins: [backfill],
+        readLedger: async () => [],
+        ledgerExists: async () => true,
+        production: false,
+        modulesApplyAfterThisCheck: true,
+        warn,
+      });
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("still refuses in production, which applies no module after the check", async () => {
+      await expect(
+        assertPluginSchemaVersionsUsable({
+          plugins: [backfill],
+          readLedger: async () => [],
+          ledgerExists: async () => true,
+          production: true,
+          modulesApplyAfterThisCheck: true,
+          warn: () => {},
+        })
+      ).rejects.toMatchObject({ code: "PLUGIN_SCHEMA_BEHIND" });
+    });
+  });
+
+  it("still warns in development of a plugin truly behind on a database set up before this start", async () => {
+    // The pair of the case above: a ledger holding the plugin's first module
+    // and not its second, on a database this start did not set up.
+    const twoModules = {
+      name: "backfill",
+      schemaVersion: 2,
+      migrations: [
+        { name: "001_backfill", schemaVersion: 1 },
+        { name: "002_backfill", schemaVersion: 2 },
+      ],
+    };
+    const warn = vi.fn();
+    await assertPluginSchemaVersionsUsable({
+      plugins: [twoModules],
+      readLedger: async () => [applied("plugin:backfill/001_backfill", 1)],
+      ledgerExists: async () => true,
+      production: false,
+      modulesApplyAfterThisCheck: false,
+      warn,
+    });
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        'The plugin "backfill" expects schema version 2, and the database has 1'
+      )
+    );
+  });
+
   it("does not turn a ledger it cannot read into nothing applied", async () => {
     const fault = new Error("connection reset");
     await expect(

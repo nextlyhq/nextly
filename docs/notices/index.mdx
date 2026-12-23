@@ -94,6 +94,10 @@ Each switch starts at the kind's default and saves at once, for that person only
 - **A workflow email also follows the site's own switch** in that workflow's settings. It is sent
   only when both are on. Where the site has turned it off in every workflow, the row says "Turned
   off for this site"; where in some, "Turned off for some workflows".
+- **A system alert's email also follows the site's "Email system alerts" setting** (see
+  [System alerts](#system-alerts)). While it is off, the row says "Turned off for this site", no
+  email of that kind goes to anyone, and the alert still reaches your Inbox. For Scheduled work
+  isn't running, which is critical, In the app is then locked on, with the reason.
 
 You are offered only the kinds you may receive. A choice you made for a kind you can no longer
 receive is kept out of the list and ignored, and is used again if you can receive it again. Your
@@ -184,11 +188,69 @@ dashboard's Needs attention, so an alert and Needs attention agree. One exceptio
 to the exact time it already missed is listed in Needs attention again, but its fixed "missed its time"
 alert doesn't reopen. A release that misses any other time gets a new alert as usual.
 
+### System alerts
+
+Three alerts are about the site itself failing rather than about anyone's content: **Background job
+failed**, **Scheduled work isn't running** and **Email isn't sending**. These are system alerts, and
+they reach only people who hold the **Receive system alerts** permission (`receive-system-alerts`)
+and may also open the screen the alert links to:
+
+| Alert                        | Also needs                                            |
+| ---------------------------- | ----------------------------------------------------- |
+| Background job failed        | `manage-background-jobs` (Settings › Background Jobs) |
+| Scheduled work isn't running | `manage-background-jobs` (Settings › Background Jobs) |
+| Email isn't sending          | `read-email-providers` (Settings › Email › Sending)   |
+
+No preset role has Receive system alerts, the built-in Admin role included. Super admins hold it, as
+they hold every permission, so by default only super admins get system alerts. To have someone else
+get them, give their role Receive system alerts in **Settings › Roles**. A site's own content
+admins, who usually have the Admin role, therefore aren't sent the site's failures unless you choose
+to give them the permission. Someone who loses either permission stops seeing these alerts at once,
+including ones already in their Inbox, and sees them again if it comes back.
+
+**When you upgrade** from an earlier release, people with the Admin role stop getting these three
+alerts, in their Inbox and by email, and their open ones leave their Inbox: the permission is not
+given to anyone automatically. The dashboard's Needs attention is unchanged: it still lists email that
+isn't sending to everyone who may change the email settings. Each super admin gets one notice in For
+you, "System alerts now go only to people with “Receive system alerts”", linking to Roles. It is told
+once, only to super admins whose accounts existed before the upgrade, and is never emailed.
+
+**If nobody receives an alert**, it is recorded for nobody, and the site logs one warning for that
+alert at most once an hour. Where nobody holds the permission (every super admin deactivated, and no
+role given it), the warning is `No one receives system alerts; give "Receive system alerts" to a
+role.` Where people hold it but none may open the alert's screen, it names that screen's permission
+instead, such as `No one receives this system alert: the people with "Receive system alerts" can't
+open its screen; give them "manage-background-jobs" too.` The failure is still shown where it
+happened, such as on the Background Jobs screen.
+
+#### Email system alerts
+
+**Settings › Background Jobs › Email system alerts** decides whether system alerts are also emailed.
+It is on unless someone turns it off. Off stops the emails only: every system alert still reaches each
+holder's Inbox. Turn it off on a staging or test site so its failures don't email anyone. The setting
+is shown to, and can be changed by, people who receive system alerts and may manage background jobs,
+signed in to the admin; an API key can't read or change it.
+
+A staging site often runs on a copy of production's database, which would carry production's setting
+with it. So the setting can also be turned off where the site is deployed, with the environment
+variable `NEXTLY_SYSTEM_ALERT_EMAILS`:
+
+| Value                           | What it does                                                                                  |
+| ------------------------------- | --------------------------------------------------------------------------------------------- |
+| `off`, `false`, `0`, `no`       | System alert emails are off whatever the setting says. The setting can't be changed meanwhile |
+| `on`, `true`, `1`, `yes`, unset | The setting decides                                                                           |
+| other                           | Ignored, with one warning in the log; the setting decides                                     |
+
+Values are read in any case, with spaces around them ignored. Removing the variable gives back
+whatever the setting held. The setting is one of the site's own, so an export, an import or a
+site-to-site copy of content never carries it; a whole-database copy does, which is what the variable
+is for.
+
 ### Email isn't sending
 
-While the site's email isn't going out, every super admin and every person who may change the email
-settings has one open alert, "Email isn't sending", linked to the email settings; the Inbox shows when
-it was raised. Queued email (`nextly.email.queue`, and every email Nextly sends itself) raises the
+While the site's email isn't going out, everyone who receives [system alerts](#system-alerts) and may
+open the email settings has one open alert, "Email isn't sending", linked to the email settings; the
+Inbox shows when it was raised. Queued email (`nextly.email.queue`, and every email Nextly sends itself) raises the
 alert. Email isn't going out when:
 
 - the newest attempt the provider failed came after the newest email that was sent: the provider
@@ -250,8 +312,8 @@ alerts. It is not critical, so it doesn't put the red mark on the Inbox button.
 
 ### Who a failed job alert reaches
 
-When a background job fails for good (its attempts are spent), every super admin and everyone who
-may manage background jobs get an alert, each their own: "Job 'email:send' failed: SMTP refused",
+When a background job fails for good (its attempts are spent), everyone who receives [system
+alerts](#system-alerts) and may manage background jobs gets an alert, each their own: "Job 'email:send' failed: SMTP refused",
 with the first line of the job's last error, credentials and URL queries taken out, at most 200
 characters. Failures of one kind of job group into one row, "3 'email:send' jobs failed". The alert
 links to the Background Jobs screen showing that kind's failed jobs. A failed attempt that will be
@@ -309,8 +371,8 @@ enabled, when it is deleted, or, while it is only failing, when a delivery to it
 
 Scheduled publishing, releases, queued email and webhook deliveries run only when something calls
 the site's jobs trigger (see [When scheduled work stops](/docs/jobs#when-scheduled-work-stops)). When no pass has run for more than 15
-minutes and work is waiting, every super admin and everyone who may manage background jobs get one
-alert for the site, each their own: "Scheduled work is late", a warning, saying when the queue last
+minutes and work is waiting, everyone who receives [system alerts](#system-alerts) and may manage
+background jobs gets one alert for the site, each their own: "Scheduled work is late", a warning, saying when the queue last
 ran. Once a scheduled release or publish is missed, it becomes "Scheduled work isn't running: a
 scheduled release was missed", critical, back at the top and unread again. It is still one alert.
 If queued email is waiting on the same queue, the alert says how many emails are waiting, rather
@@ -324,7 +386,8 @@ Done while it is open, and it is fixed for everyone once a pass runs and nothing
 
 Its email is off by default. Turn it on in Notification settings and you get one email when the
 alert first reaches you for an incident, sent straight through the site's email provider, never the
-job queue, which is the thing that has stopped.
+job queue, which is the thing that has stopped. It is sent only while [Email system
+alerts](#email-system-alerts) is on.
 
 ### Who an abandoned plugin event alert reaches
 
