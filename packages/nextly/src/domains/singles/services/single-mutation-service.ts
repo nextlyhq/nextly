@@ -5016,13 +5016,15 @@ export class SingleMutationService extends BaseService {
           const liveAnywhere =
             preRowMainStatus === "published" ||
             [...liveTranslations.values()].includes("published");
+          // The locked document's id, held for the checks below, which run later.
+          const lockedSingleId = existingDoc.id;
           // Judged on the whole document, its field groups and links included, and only where a
           // live language would show the change: the check reads the live document.
           const sharedChangeOfSave = async (): Promise<boolean> =>
             (
               await this.sharedFieldsSaveChanges(tx, {
                 singleMeta,
-                entryId: existingDoc.id,
+                entryId: lockedSingleId,
                 companion: companionPhysicallyExists ? companion : null,
                 locale: singleLanguageWritten ?? null,
                 fieldConfigs,
@@ -5051,7 +5053,7 @@ export class SingleMutationService extends BaseService {
           // only while another language is live.
           const promotedDraftChangesShared = async (): Promise<boolean> => {
             const draft = await new VersionsRepository(tx).findWorkingDraft(
-              { scopeKind: "single", scopeSlug: slug, entryId: existingDoc.id },
+              { scopeKind: "single", scopeSlug: slug, entryId: lockedSingleId },
               draftsKeptByPart()
                 ? SHARED_DRAFT_SLOT
                 : (singleLanguageWritten ?? null)
@@ -5061,7 +5063,7 @@ export class SingleMutationService extends BaseService {
             const { live, shared, views } = await this.liveSharedDocument(
               tx,
               singleMeta,
-              existingDoc.id,
+              lockedSingleId,
               companionPhysicallyExists ? companion : null,
               singleLanguageWritten ?? null
             );
