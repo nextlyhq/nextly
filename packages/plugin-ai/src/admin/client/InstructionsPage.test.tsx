@@ -781,6 +781,53 @@ describe("the instructions for collections and fields", () => {
     ]);
   });
 
+  it("keeps the target shown when a fresh read takes it, and says so rather than add the text elsewhere", async () => {
+    answers();
+    renderIn("light", <AIInstructionsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Add instruction" }));
+    const shown = (
+      screen.getByRole("combobox", { name: "For" }) as HTMLSelectElement
+    ).selectedOptions[0]?.textContent;
+    expect(shown).toBe("Menu items › Name");
+    fireEvent.change(screen.getByRole("textbox", { name: "Instruction" }), {
+      target: { value: "One sentence." },
+    });
+    // Another manager adds one for that field; a brand-voice save reads it.
+    fireEvent.change(voiceBox(), { target: { value: "Short and kind." } });
+    write.mockImplementation(() => {
+      answers({
+        instructions: {
+          brandVoice: "Short and kind.",
+          instructions: [
+            {
+              collection: "menu-items",
+              field: null,
+              text: "Name dishes exactly as the menu does.",
+            },
+            { collection: "menu-items", field: "name", text: "Theirs." },
+          ],
+        },
+      });
+      return Promise.resolve({});
+    });
+    await saveChanges();
+    const picker = screen.getByRole("combobox", {
+      name: "For",
+    }) as HTMLSelectElement;
+    expect(picker.selectedOptions[0]?.textContent).toBe("Menu items › Name");
+    const rules = screen.getByRole("region", {
+      name: "Instructions for collections and fields",
+    });
+    fireEvent.click(
+      within(rules).getByRole("button", { name: "Add instruction" })
+    );
+    expect(within(rules).getByRole("alert").textContent).toBe(
+      "An instruction for Menu items › Name was added meanwhile. Choose another, or cancel and edit that one."
+    );
+    expect(screen.getByText("Theirs.")).toBeTruthy();
+    expect(screen.queryByText("You have unsaved changes")).toBeNull();
+  });
+
   it("says the site's collections are still being read, rather than that none is left", () => {
     answers({ contentPending: true });
     renderIn("light", <AIInstructionsPage />);

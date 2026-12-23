@@ -135,6 +135,21 @@ function KeepButtons({
   );
 }
 
+/** Why the form can't put its instruction in the draft, or null when it can. */
+function formProblem(
+  target: InstructionTargetView | null,
+  taken: boolean,
+  text: string,
+  types: readonly ContentTypeView[],
+  typesState: TypesState
+): string | null {
+  if (target === null) return NO_TARGET_PROBLEM[typesState];
+  if (taken) {
+    return `An instruction for ${targetName(types, target)} was added meanwhile. Choose another, or cancel and edit that one.`;
+  }
+  return textProblem("instruction", text);
+}
+
 /**
  * The form's state: the target chosen, the text as typed and what is wrong
  * with it, checked by the server's own rule before the draft takes it. The
@@ -151,7 +166,24 @@ function useInstructionForm(
   const picker = useRef<HTMLSelectElement>(null);
   const textBox = useRef<HTMLTextAreaElement>(null);
   const offered = offeredTargets(editing, instructions, types);
-  const [chosen, setChosen] = useState<string | null>(null);
+  // The target shown is held once shown. A fresh read that takes it (someone
+  // else added an instruction for it meanwhile) never moves the form to
+  // another target, which would attach the text typed to it; Add instruction
+  // says so instead, and the target stays listed so the picker still shows it.
+  const [chosen, setChosen] = useState<InstructionTargetView | null>(
+    () => editing ?? offered[0] ?? null
+  );
+  const first = offered[0];
+  useEffect(() => {
+    // Nothing was offered when the form opened (the site still being read):
+    // the first target offered once there is one.
+    if (chosen === null && first !== undefined) setChosen(first);
+  }, [chosen, first]);
+  const shown = chosen ?? first ?? null;
+  const taken =
+    shown !== null &&
+    editing === null &&
+    !offered.some(each => sameTarget(each, shown));
   // The text the form opened with, kept to tell whether anything was typed.
   const [opened] = useState(
     () =>
@@ -163,30 +195,31 @@ function useInstructionForm(
   useEffect(() => {
     (editing === null ? picker.current : textBox.current)?.focus();
   }, [editing]);
-  const target =
-    offered.find(each => targetKey(each) === chosen) ?? offered[0] ?? null;
   const type = (value: string) => {
     setText(value);
     setProblem(null);
   };
+  const choose = (key: string) => {
+    const next = offered.find(each => targetKey(each) === key);
+    if (next === undefined) return;
+    setChosen(next);
+    setProblem(null);
+  };
   const done = () => {
-    const why =
-      target === null
-        ? NO_TARGET_PROBLEM[typesState]
-        : textProblem("instruction", text);
-    if (why !== null || target === null) {
+    const why = formProblem(shown, taken, text, types, typesState);
+    if (why !== null || shown === null) {
       setProblem(why);
       textBox.current?.focus();
       return;
     }
-    onDone({ ...target, text });
+    onDone({ ...shown, text });
   };
   return {
     picker,
     textBox,
-    offered,
-    target,
-    setChosen,
+    offered: taken && shown !== null ? [shown, ...offered] : offered,
+    target: shown,
+    setChosen: choose,
     text,
     typed: text !== opened,
     type,
