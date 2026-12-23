@@ -481,7 +481,7 @@ describe("on the wire, through the real transport", () => {
         "content-type": "application/json",
         "cache-control": "public, max-age=300",
       });
-      res.end('{"client_id":"x"}');
+      res.end('{"name":"x"}');
     });
 
     const answer = await documents.fetch(DOC);
@@ -491,7 +491,7 @@ describe("on the wire, through the real transport", () => {
       status: 200,
       contentType: "application/json",
       cacheControl: "public, max-age=300",
-      body: '{"client_id":"x"}',
+      body: '{"name":"x"}',
     });
     expect(requests).toHaveLength(1);
     expect(Object.keys(requests[0]).sort()).toEqual([
