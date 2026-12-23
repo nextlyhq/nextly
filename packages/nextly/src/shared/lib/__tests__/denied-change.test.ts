@@ -652,6 +652,32 @@ describe("resolvePromotedDocument", () => {
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     });
 
+    it("publishes many rows each swapping an inner list beside an unchanged protected value", async () => {
+      // Each denied path is looked up once among the moved lists and what holds them, not checked
+      // against every moved list.
+      const count = 2_000;
+      const live = Array.from({ length: count }, (_, i) => ({
+        id: `r${String(i)}`,
+        secret: "kept",
+        inner: [
+          { id: "a", text: "A" },
+          { id: "b", text: "B" },
+        ],
+      }));
+      const before = live.map(row => ({
+        ...row,
+        inner: [...row.inner].reverse(),
+      }));
+      const promoted = await resolve({
+        before: { lines: before },
+        live: { lines: live },
+        applyRules: deniesInRowsOf("lines", "secret"),
+      });
+      expect((promoted.lines as Array<{ inner: unknown }>)[0]?.inner).toEqual(
+        before[0]?.inner
+      );
+    });
+
     it("refuses each of many denied row changes, naming each row by its place", async () => {
       // Every refusal names its row through one index of the list, not a scan per refusal.
       const count = 2_000;

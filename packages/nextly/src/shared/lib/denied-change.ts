@@ -270,10 +270,11 @@ export async function resolvePromotedDocument(
     );
   }
   const indexesOf = rowIndexesOnce();
+  const underReordered = reorderedAndAbove(reordered);
   const refusals = [...denied]
     .flatMap(path => [
       ...refusedLeaves(judged, path, keyedCredited),
-      ...(reorderedUnder(path, reordered) && !pathExists(keyedCredited, path)
+      ...(underReordered.has(path) && !pathExists(keyedCredited, path)
         ? [path]
         : []),
     ])
@@ -1081,21 +1082,20 @@ function refusedLeaves(
 }
 
 /**
- * Whether a list whose rows moved, or gained or lost a row (`listsReordered`), sits at `path` or
- * below it: a container the rules deny whole may have its rows neither reordered, added nor
- * removed, an empty one among them.
+ * Every path at or above a list whose rows moved, or gained or lost a row (`listsReordered`): a
+ * container the rules deny whole, at such a path, may have its rows neither reordered, added nor
+ * removed, an empty one among them. Built once, so each denied path is one lookup rather than a
+ * scan of every such list.
  */
-function reorderedUnder(path: string, reordered: ReadonlySet<string>): boolean {
+function reorderedAndAbove(reordered: ReadonlySet<string>): Set<string> {
+  const out = new Set<string>();
   for (const list of reordered) {
-    if (
-      list === path ||
-      list.startsWith(`${path}.`) ||
-      list.startsWith(`${path}[`)
-    ) {
-      return true;
+    out.add(list);
+    for (let at = 0; at < list.length; at += 1) {
+      if (list[at] === "." || list[at] === "[") out.add(list.slice(0, at));
     }
   }
-  return false;
+  return out;
 }
 
 /**
