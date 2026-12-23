@@ -13,6 +13,7 @@ process.env.NEXTLY_SECRET =
   "test-secret-must-be-at-least-32-characters-long!!";
 
 import type { PluginContext } from "@nextlyhq/plugin-sdk";
+import { eq } from "@nextlyhq/plugin-sdk/db";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -41,7 +42,7 @@ import { mcpPlugin } from "../../plugin";
 import { apps } from "../../schema/tables";
 import { ALLOWED } from "../helpers";
 
-const CLIENT_ID = "https://app.example/client.json";
+const CLIENT_ID = "https://app.example.com/client.json";
 const HOUR = 60 * 60_000;
 
 /** A document for `clientId`, named `name`. */
@@ -49,11 +50,12 @@ function documentFor(clientId: string, name = "Example App"): DocumentAnswer {
   return {
     outcome: "answered",
     status: 200,
+    contentType: "application/json",
     cacheControl: "max-age=3600",
     body: JSON.stringify({
       client_id: clientId,
       client_name: name,
-      redirect_uris: ["https://app.example/cb", "http://127.0.0.1:5000/cb"],
+      redirect_uris: ["https://app.example.com/cb", "http://127.0.0.1:5000/cb"],
     }),
   };
 }
@@ -139,8 +141,11 @@ describe.each(getConfiguredTestDialects())(
           kind: "metadata-document",
           clientId: CLIENT_ID,
           name: "Example App",
-          host: "app.example",
-          redirectUris: ["https://app.example/cb", "http://127.0.0.1:5000/cb"],
+          host: "app.example.com",
+          redirectUris: [
+            "https://app.example.com/cb",
+            "http://127.0.0.1:5000/cb",
+          ],
         },
       });
       const kept = await rows(ctx);
@@ -210,6 +215,7 @@ describe.each(getConfiguredTestDialects())(
         {
           outcome: "answered",
           status: 302,
+          contentType: "application/json",
           cacheControl: null,
           body: "",
         } as const,
@@ -219,6 +225,7 @@ describe.each(getConfiguredTestDialects())(
         {
           outcome: "answered",
           status: 200,
+          contentType: "application/json",
           cacheControl: null,
           body: "{}",
         } as const,
@@ -273,6 +280,7 @@ describe.each(getConfiguredTestDialects())(
       const moved = fetcherAnswering({
         outcome: "answered",
         status: 301,
+        contentType: "application/json",
         cacheControl: null,
         body: "",
       });
@@ -330,7 +338,7 @@ describe.each(getConfiguredTestDialects())(
     it("limits how many documents one person can make the site fetch, and not another's", async () => {
       const ctx = await boot();
       const fetcher = fetcherOfDocuments();
-      const idOf = (n: number) => `https://app${n}.example/client.json`;
+      const idOf = (n: number) => `https://app${n}.example.com/client.json`;
       for (let n = 0; n < 10; n += 1) {
         expect(
           (await resolveClient(deps(ctx, fetcher), idOf(n), person)).ok
@@ -356,7 +364,7 @@ describe.each(getConfiguredTestDialects())(
     it("limits how many documents everyone together can make the site fetch", async () => {
       const ctx = await boot();
       const fetcher = fetcherOfDocuments();
-      const idOf = (n: number) => `https://app${n}.example/client.json`;
+      const idOf = (n: number) => `https://app${n}.example.com/client.json`;
       for (let n = 0; n < 30; n += 1) {
         const read = await resolveClient(deps(ctx, fetcher), idOf(n), {
           userId: `person-${Math.floor(n / 10)}`,
@@ -372,7 +380,7 @@ describe.each(getConfiguredTestDialects())(
 
     it("resolves an app added by hand without fetching, and refuses it once removed", async () => {
       const ctx = await boot();
-      const app = await addAppByHand(ctx, {
+      const { app } = await addAppByHand(ctx, {
         name: "Gemini CLI",
         redirectUris: ["http://localhost:7777/oauth/callback"],
         createdBy: "owner-1",
@@ -386,7 +394,9 @@ describe.each(getConfiguredTestDialects())(
         app: { kind: "by-hand", host: null, name: "Gemini CLI" },
       });
 
-      expect(await removeAppByHand(ctx.db, app.id)).toBe(true);
+      expect(await removeAppByHand(ctx.db, app.id)).toMatchObject({
+        id: app.id,
+      });
       expect(
         await resolveClient(deps(ctx, unreachableFetcher), app.clientId, person)
       ).toEqual({ ok: false, temporary: false, reason: "unknown" });
@@ -408,6 +418,79 @@ describe.each(getConfiguredTestDialects())(
         clientId: CLIENT_ID,
         name: "Example App",
       });
+    });
+
+    /** Mark the row for `clientId` removed, as a removal would. */
+    async function markRemoved(ctx: PluginContext, clientId: string) {
+      const table = ctx.db.table(apps);
+      await ctx.db
+        .update(apps, { removedAt: new Date() })
+        .where(eq(table.clientKey, clientKeyOf(clientId)));
+    }
+
+    it("refuses a removed app without fetching its document again", async () => {
+      const ctx = await boot();
+      await resolveClient(deps(ctx, fetcherOfDocuments()), CLIENT_ID, person);
+      await markRemoved(ctx, CLIENT_ID);
+      await allowAnotherFetch(ctx, CLIENT_ID);
+
+      expect(
+        await resolveClient(deps(ctx, unreachableFetcher), CLIENT_ID, person)
+      ).toEqual({ ok: false, temporary: false, reason: "unknown" });
+      expect(unreachableFetcher).not.toHaveBeenCalled();
+    });
+
+    it("never writes a fetched document back over an app removed while it was fetched", async () => {
+      const ctx = await boot();
+      const start = Date.now();
+      await resolveClient(
+        deps(ctx, fetcherOfDocuments(), () => new Date(start)),
+        CLIENT_ID,
+        person
+      );
+      await allowAnotherFetch(ctx, CLIENT_ID);
+      // The app is removed while its expired document is being fetched again.
+      const removing = vi.fn<ClientDocumentFetcher>(async url => {
+        await markRemoved(ctx, CLIENT_ID);
+        return documentFor(url, "Renamed App");
+      });
+
+      expect(
+        await resolveClient(
+          deps(ctx, removing, () => new Date(start + 2 * HOUR)),
+          CLIENT_ID,
+          person
+        )
+      ).toEqual({ ok: false, temporary: false, reason: "unknown" });
+      const [row] = await rows(ctx);
+      expect(row?.removedAt).toBeInstanceOf(Date);
+      expect(row?.name).toBe("Example App");
+    });
+
+    it("never writes a first fetch over a row that was made and removed meanwhile", async () => {
+      const ctx = await boot();
+      // Another request makes the row while this one fetches, and it is
+      // removed before this one writes.
+      const racing = vi.fn<ClientDocumentFetcher>(async url => {
+        await ctx.db.insert(apps, {
+          kind: "metadata-document",
+          clientId: url,
+          clientKey: clientKeyOf(url),
+          name: "Made Meanwhile",
+          host: "app.example.com",
+          redirectUris: "[]",
+          createdAt: new Date(),
+          removedAt: new Date(),
+        });
+        return documentFor(url);
+      });
+
+      expect(await resolveClient(deps(ctx, racing), CLIENT_ID, person)).toEqual(
+        { ok: false, temporary: false, reason: "unknown" }
+      );
+      const [row] = await rows(ctx);
+      expect(row?.name).toBe("Made Meanwhile");
+      expect(row?.metadataHash).toBeNull();
     });
 
     it("carries a sign-in request at its longest in one of core's one-time secrets", async () => {

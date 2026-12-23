@@ -1717,6 +1717,9 @@ importers:
       '@modelcontextprotocol/server':
         specifier: 2.5.0
         version: 2.5.0
+      tldts:
+        specifier: ^7.6.10
+        version: 7.6.10
       zod:
         specifier: ^4.6.7
         version: 4.6.7
@@ -8740,11 +8743,11 @@ packages:
     resolution: {integrity: sha512-LgO3D9yZJjApUiuUfl9iFAwrtaX4+lok3wJIqttGoKCHlWUqHqbQpnxCf82L8FjgKsh4iGo78hqJwgL8F6To2A==}
     engines: {node: '>=14.0.0'}
 
-  tldts-core@7.0.17:
-    resolution: {integrity: sha512-DieYoGrP78PWKsrXr8MZwtQ7GLCUeLxihtjC1jZsW1DnvSMdKPitJSe8OSYDM2u5H6g3kWJZpePqkp43TfLh0g==}
+  tldts-core@7.6.10:
+    resolution: {integrity: sha512-vzgx1/xfJPXPeq9CsQn1iWvAAlwRiMuy62EXUNo8Sxgb5T2BHKhSt0uFLmx0OCTIECZS5qwaRz1IdolM4UneRA==}
 
-  tldts@7.0.17:
-    resolution: {integrity: sha512-Y1KQBgDd/NUc+LfOtKS6mNsC9CCaH+m2P1RoIZy7RAPo3C3/t8X45+zgut31cRZtZ3xKPjfn3TkGTrctC2TQIQ==}
+  tldts@7.6.10:
+    resolution: {integrity: sha512-wtF8fVtodOhD/V/JmDIE9HrE1y6tTaLWlCQXHiJ3C7dMEMQqd6QPVMnY4zHlYaLwHZ27vrNSMkb2HAGgPobH7Q==}
     hasBin: true
 
   to-regex-range@5.0.1:
@@ -15588,11 +15591,11 @@ snapshots:
 
   tinyrainbow@3.2.0: {}
 
-  tldts-core@7.0.17: {}
+  tldts-core@7.6.10: {}
 
-  tldts@7.0.17:
+  tldts@7.6.10:
     dependencies:
-      tldts-core: 7.0.17
+      tldts-core: 7.6.10
 
   to-regex-range@5.0.1:
     dependencies:
@@ -15608,7 +15611,7 @@ snapshots:
 
   tough-cookie@6.0.0:
     dependencies:
-      tldts: 7.0.17
+      tldts: 7.6.10
 
   tr46@0.0.3: {}
 

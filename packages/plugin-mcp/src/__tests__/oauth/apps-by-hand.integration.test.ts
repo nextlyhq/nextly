@@ -217,9 +217,59 @@ describe.each(getConfiguredTestDialects())(
         "nextlyhq-plugin-mcp.ai-app.removed"
       );
       expect(addedRow?.actorUserId).toBe(ownerId);
-      expect(metadataOf(addedRow?.metadata)).toEqual({ appId: item.id });
+      const recorded = {
+        appId: item.id,
+        appName: "Gemini CLI",
+        redirectUris: JSON.stringify(["http://localhost:7777/oauth/callback"]),
+      };
+      expect(metadataOf(addedRow?.metadata)).toEqual(recorded);
       expect(removedRow?.actorUserId).toBe(ownerId);
-      expect(metadataOf(removedRow?.metadata)).toEqual({ appId: item.id });
+      expect(metadataOf(removedRow?.metadata)).toEqual(recorded);
+    });
+
+    it("answers a repeated add with the app already added, never a second one", async () => {
+      const { handle, ctx, handlers, owner } = await boot();
+      const first = await add(handlers, owner, GEMINI);
+      expect(first.status).toBe(201);
+      const firstItem = first.json.item as { id: string; clientId: string };
+
+      // The same request again, as one repeated after its answer was lost.
+      const again = await add(handlers, owner, {
+        ...GEMINI,
+        redirectUris: [...GEMINI.redirectUris].reverse(),
+      });
+      expect(again.status, JSON.stringify(again.json)).toBe(200);
+      expect(again.json.item).toMatchObject({
+        id: firstItem.id,
+        clientId: firstItem.clientId,
+      });
+      expect(await ctx.db.select(apps).all()).toHaveLength(1);
+      expect(
+        await auditRows(handle, "nextlyhq-plugin-mcp.ai-app.added-by-hand")
+      ).toHaveLength(1);
+    });
+
+    it("refuses the same name with other addresses, in any letter case, until the app holding it is removed", async () => {
+      const { ctx, handlers, owner } = await boot();
+      const first = await add(handlers, owner, GEMINI);
+      const firstItem = first.json.item as { id: string; clientId: string };
+      const other = {
+        name: "gemini cli",
+        redirectUris: ["http://localhost:9999/elsewhere"],
+      };
+
+      const taken = await add(handlers, owner, other);
+      expect(taken.status).toBe(409);
+      expect(taken.json).toMatchObject({ error: { code: "CONFLICT" } });
+      expect(await ctx.db.select(apps).all()).toHaveLength(1);
+
+      // Removing the app frees its name.
+      expect((await remove(handlers, owner, firstItem.id)).status).toBe(200);
+      const freed = await add(handlers, owner, other);
+      expect(freed.status, JSON.stringify(freed.json)).toBe(201);
+      expect((freed.json.item as { clientId: string }).clientId).not.toBe(
+        firstItem.clientId
+      );
     });
 
     it("refuses an app link, naming the address and why", async () => {

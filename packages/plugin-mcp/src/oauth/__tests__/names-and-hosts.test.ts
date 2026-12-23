@@ -21,12 +21,25 @@ describe("an app's name", () => {
     ["Zero\u200bwidth\u2060joined", "Zerowidthjoined"],
     ["Bell\u0007", "Bell"],
     ["Café 🤖", "Café 🤖"],
+    // Put in composed form: a decomposed accent is one letter, not two.
+    ["Cafe\u0301", "Caf\u00e9"],
+    // A script that stacks marks keeps them.
+    ["नमस्ते", "नमस्ते"],
+    // A tower of marks keeps two of them.
+    ["Z\u0334\u0322\u031b\u0316\u034d\u0347ap", "Z\u0334\u0322ap"],
+    // Fillers that draw nothing.
+    ["Real\u3164App", "RealApp"],
+    ["Real\u115F\u1160App", "RealApp"],
+    ["Real\u2800App", "RealApp"],
+    ["Real\uFFA0App", "RealApp"],
   ])("shows %j as %j", (raw, shown) => {
     expect(cleanDisplayName(raw, 100)).toBe(shown);
   });
 
   it("is refused when nothing is left, or when it is too long once cleaned", () => {
     expect(cleanDisplayName(" \u200b\u202e ", 100)).toBeNull();
+    // A name made only of fillers looks blank, and is.
+    expect(cleanDisplayName("\u3164\u2800\u115F", 100)).toBeNull();
     expect(cleanDisplayName("a".repeat(11), 10)).toBeNull();
     // Counted after cleaning, and by code points: ten emoji are ten.
     expect(cleanDisplayName(`${"🤖".repeat(10)}\u200b\u200b`, 10)).toBe(
@@ -57,60 +70,81 @@ describe("what consent leads with", () => {
   const documentApp: KnownApp = {
     id: "a-1",
     kind: "metadata-document",
-    clientId: "https://chat.example/oauth/cli-client-metadata",
+    clientId: "https://login.chat.example.co.uk/oauth/cli-client-metadata",
     name: "Chat CLI",
-    host: "chat.example",
+    host: "login.chat.example.co.uk",
     redirectUris: [
-      "https://chat.example/api/mcp/auth_callback",
+      "https://app.chat.example.co.uk/api/mcp/auth_callback",
+      "https://chat-helper.vercel.app/callback",
       "http://localhost:5000/cb",
     ],
   };
 
-  it("names the publisher and the return host, and says when they are the same", () => {
+  it("leads with each place's registrable domain, then its full host", () => {
     expect(
-      consentFacts(documentApp, "https://chat.example/api/mcp/auth_callback")
+      consentFacts(
+        documentApp,
+        "https://app.chat.example.co.uk/api/mcp/auth_callback"
+      )
     ).toEqual({
       kind: "metadata-document",
       name: "Chat CLI",
-      publishedBy: "chat.example",
-      returnsTo: "chat.example",
-      hostsDiffer: false,
-      returnsOnlyHere: false,
+      publishedBy: {
+        domain: "example.co.uk",
+        host: "login.chat.example.co.uk",
+      },
+      returnsTo: { domain: "example.co.uk", host: "app.chat.example.co.uk" },
+      domainsDiffer: false,
+      returnsToThisComputer: false,
     });
   });
 
-  it("flags a return host that differs from the publisher", () => {
+  it("counts a shared hosting suffix as many domains, and flags one that differs", () => {
+    // vercel.app is a suffix anyone registers under, so the domain is the
+    // app's own name on it, not vercel.app.
+    expect(
+      consentFacts(documentApp, "https://chat-helper.vercel.app/callback")
+    ).toMatchObject({
+      returnsTo: {
+        domain: "chat-helper.vercel.app",
+        host: "chat-helper.vercel.app",
+      },
+      domainsDiffer: true,
+    });
+  });
+
+  it("flags a return to this computer, keeping its port", () => {
     expect(
       consentFacts(documentApp, "http://localhost:61000/cb")
     ).toMatchObject({
-      publishedBy: "chat.example",
-      returnsTo: "localhost:61000",
-      hostsDiffer: true,
+      returnsTo: { domain: "localhost", host: "localhost:61000" },
+      domainsDiffer: true,
+      returnsToThisComputer: true,
     });
   });
 
   it("builds nothing for an address the app may not return to", () => {
-    expect(consentFacts(documentApp, "https://evil.example/cb")).toBeNull();
+    expect(consentFacts(documentApp, "https://evil.example.com/cb")).toBeNull();
   });
 
-  it("names no publisher for an app added by hand, and warns when it returns only here", () => {
+  it("names no publisher for an app added by hand", () => {
     const byHand: KnownApp = {
       id: "a-2",
       kind: "by-hand",
       clientId: "nextly-app-0123456789abcdefABCDEF",
       name: "Gemini CLI",
       host: null,
-      redirectUris: ["http://localhost:7777/oauth/callback"],
+      redirectUris: ["http://127.0.0.1:7777/oauth/callback"],
     };
     expect(
-      consentFacts(byHand, "http://localhost:40000/oauth/callback")
+      consentFacts(byHand, "http://127.0.0.1:40000/oauth/callback")
     ).toEqual({
       kind: "by-hand",
       name: "Gemini CLI",
       publishedBy: null,
-      returnsTo: "localhost:40000",
-      hostsDiffer: false,
-      returnsOnlyHere: true,
+      returnsTo: { domain: "127.0.0.1", host: "127.0.0.1:40000" },
+      domainsDiffer: false,
+      returnsToThisComputer: true,
     });
   });
 });

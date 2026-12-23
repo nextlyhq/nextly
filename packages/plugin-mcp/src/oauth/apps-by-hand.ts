@@ -17,11 +17,17 @@
  * Each asks `manage-ai-access`, and only a signed-in person may use them: an
  * API key holding the permission is refused, as core refuses one on the AI
  * access setting itself, so an agent cannot add the app it signs in with.
- * Writes take the admin's CSRF token, and each is recorded in the audit log
- * with the person who made it.
+ * Writes take the admin's CSRF token, and each change is recorded in the
+ * audit log with the person who made it, the app's name and its addresses.
+ *
+ * One live app holds a name, and the database keeps it so: adding the same
+ * name and addresses again answers with the app already added, so a request
+ * repeated after its answer was lost never makes a second app.
  *
  * @module oauth/apps-by-hand
  */
+import { createHash } from "node:crypto";
+
 import {
   NextlyError,
   respondList,
@@ -52,8 +58,21 @@ const AUDIT_KINDS = {
   removed: "nextlyhq-plugin-mcp.ai-app.removed",
 } as const;
 
-/** What a row carries in the audit log's metadata: the app's id alone. */
-const AUDIT_METADATA_KEYS = ["appId"];
+/**
+ * What a row carries in the audit log's metadata: the app's id, its name and
+ * its return addresses (as a JSON list), so the record says what was added
+ * or removed without the app's row.
+ */
+const AUDIT_METADATA_KEYS = ["appId", "appName", "redirectUris"];
+
+/** An app's audit metadata. */
+function auditMetadataOf(app: ByHandApp): Record<string, string> {
+  return {
+    appId: app.id,
+    appName: app.name,
+    redirectUris: JSON.stringify(app.redirectUris),
+  };
+}
 
 /** The audit kinds, as `contributes.audit` declares them. */
 export const APPS_AUDIT: PluginAuditDeclaration = {
@@ -131,9 +150,86 @@ function checkedApp(input: { name: string; redirectUris: readonly string[] }): {
 const NEW_ID_TRIES = 3;
 
 /**
+ * The key a live app added by hand holds its name under: the SHA-256 of the
+ * name in lower case. Its unique index lets one live app hold a name, so a
+ * request repeated after its answer was lost finds the app it made rather
+ * than making a second.
+ */
+function nameKeyOf(name: string): string {
+  return createHash("sha256").update(name.toLowerCase(), "utf8").digest("hex");
+}
+
+/** Whether two lists hold the same addresses, in any order. */
+function sameAddresses(a: readonly string[], b: readonly string[]): boolean {
+  const sorted = (list: readonly string[]) => [...new Set(list)].sort();
+  return JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+}
+
+/** The live app added by hand holding `nameKey`, or null. */
+function liveAppNamed(db: PluginContext["db"], nameKey: string) {
+  const table = db.table(apps);
+  return db
+    .select(apps)
+    .where(
+      allOf(
+        eq(table.nameKey, nameKey),
+        eq(table.kind, "by-hand"),
+        isNull(table.removedAt)
+      )
+    )
+    .first();
+}
+
+/**
+ * The live app holding `nameKey`, when it lists the same addresses: the app a
+ * repeated request already added. Null when no live app holds the name.
+ *
+ * @throws `CONFLICT` when one holds it with other addresses
+ */
+async function alreadyAdded(
+  db: PluginContext["db"],
+  nameKey: string,
+  redirectUris: readonly string[]
+): Promise<ByHandApp | null> {
+  const holder = await liveAppNamed(db, nameKey);
+  if (holder === null) return null;
+  if (sameAddresses(storedRedirectUris(holder.redirectUris), redirectUris)) {
+    return byHandAppOf(holder);
+  }
+  throw NextlyError.conflict({
+    message:
+      "An app added by hand already has this name. Remove it first, or give this one another name.",
+    logContext: { reason: "mcp-app-name-taken" },
+  });
+}
+
+/** An app added by hand, from its row. */
+function byHandAppOf(row: {
+  id: string;
+  clientId: string;
+  name: string;
+  redirectUris: string;
+  createdAt: Date;
+}): ByHandApp {
+  return {
+    id: row.id,
+    clientId: row.clientId,
+    name: row.name,
+    redirectUris: storedRedirectUris(row.redirectUris),
+    createdAt: row.createdAt,
+  };
+}
+
+/**
  * Add an app by hand for `createdBy`, the signed-in person adding it.
  *
- * @throws `VALIDATION_ERROR` naming each field that is wrong
+ * One live app holds a name (in any letter case), and the database keeps it
+ * so. The same name and addresses again, as a request repeated after its
+ * answer was lost, gives back the app the first one made, with `created`
+ * false, and adds nothing; the same name with other addresses is refused.
+ *
+ * @throws `VALIDATION_ERROR` naming each field that is wrong; `CONFLICT` for
+ *   a name another live app holds with other addresses
  */
 export async function addAppByHand(
   ctx: Pick<PluginContext, "db" | "dialect">,
@@ -143,8 +239,9 @@ export async function addAppByHand(
     createdBy: string;
     now?: Date;
   }
-): Promise<ByHandApp> {
+): Promise<{ app: ByHandApp; created: boolean }> {
   const { name, redirectUris } = checkedApp(input);
+  const nameKey = nameKeyOf(name);
   const createdAt = input.now ?? new Date();
   for (let attempt = 1; ; attempt += 1) {
     const clientId = newByHandClientId();
@@ -153,17 +250,20 @@ export async function addAppByHand(
         kind: "by-hand",
         clientId,
         clientKey: clientKeyOf(clientId),
+        nameKey,
         name,
         host: null,
         redirectUris: JSON.stringify(redirectUris),
         createdBy: input.createdBy,
         createdAt,
       });
-      return { id: row.id, clientId, name, redirectUris, createdAt };
+      return { app: byHandAppOf(row), created: true };
     } catch (error) {
-      if (attempt >= NEW_ID_TRIES || !isUniqueViolation(ctx.dialect, error)) {
-        throw error;
-      }
+      if (!isUniqueViolation(ctx.dialect, error)) throw error;
+      // The name, or (all but never) the new client ID, is taken.
+      const already = await alreadyAdded(ctx.db, nameKey, redirectUris);
+      if (already !== null) return { app: already, created: false };
+      if (attempt >= NEW_ID_TRIES) throw error;
     }
   }
 }
@@ -185,37 +285,32 @@ async function listAppsByHand(
       .all(),
     db.select(apps).where(live).count(),
   ]);
-  const items = rows.map(row => ({
-    id: row.id,
-    clientId: row.clientId,
-    name: row.name,
-    redirectUris: storedRedirectUris(row.redirectUris),
-    createdAt: row.createdAt,
-  }));
-  return { items, total };
+  return { items: rows.map(byHandAppOf), total };
 }
 
 /**
- * Remove the app added by hand with `id`. Its row stays, marked removed, so
- * its client ID is never given out again and no longer signs anyone in.
- * False when there is no such app, or it was removed already.
+ * Remove the app added by hand with `id`, and give back what it was. Its row
+ * stays, marked removed, so its client ID is never given out again and no
+ * longer signs anyone in; its name is freed for another app. Null when there
+ * is no such app, or it was removed already.
  */
 export async function removeAppByHand(
   db: PluginContext["db"],
   id: string,
   now: Date = new Date()
-): Promise<boolean> {
+): Promise<ByHandApp | null> {
   const table = db.table(apps);
+  const live = allOf(
+    eq(table.id, id),
+    eq(table.kind, "by-hand"),
+    isNull(table.removedAt)
+  );
+  const row = await db.select(apps).where(live).first();
+  if (row === null) return null;
   const changed = await db
-    .update(apps, { removedAt: now })
-    .where(
-      allOf(
-        eq(table.id, id),
-        eq(table.kind, "by-hand"),
-        isNull(table.removedAt)
-      )
-    );
-  return changed > 0;
+    .update(apps, { removedAt: now, nameKey: null })
+    .where(live);
+  return changed > 0 ? byHandAppOf(row) : null;
 }
 
 /** The list's query, as the admin sends it. */
@@ -250,7 +345,11 @@ function personAsking(ctx: PluginRouteContext): string {
   return String(ctx.user.id);
 }
 
-/** The audit writer, found before anything changes: no change goes unrecorded. */
+/**
+ * The audit writer, found before anything changes, so a core that lends none
+ * refuses the change rather than make it unrecorded. Writing never throws:
+ * core logs a row it could not store, and the change it records stands.
+ */
 function auditOf(ctx: PluginRouteContext): NonNullable<PluginContext["audit"]> {
   if (ctx.audit === undefined) {
     throw NextlyError.internal({
@@ -331,15 +430,23 @@ export function appsByHandRoutes(path: string): PluginRoute[] {
             })),
           });
         }
-        const app = await addAppByHand(ctx, {
+        const { app, created } = await addAppByHand(ctx, {
           ...body.data,
           createdBy: userId,
         });
+        // A repeated request found the app the first one added, which that
+        // one recorded: nothing new happened, so nothing new is recorded.
+        if (!created) {
+          return respondMutation(
+            "The app was already added. Paste its client ID into the app.",
+            app
+          );
+        }
         await audit.write({
           kind: AUDIT_KINDS.added,
           actorUserId: userId,
           request,
-          metadata: { appId: app.id },
+          metadata: auditMetadataOf(app),
         });
         return respondMutation(
           "The app is added. Paste its client ID into the app.",
@@ -357,16 +464,17 @@ export function appsByHandRoutes(path: string): PluginRoute[] {
         const userId = personAsking(ctx);
         const audit = auditOf(ctx);
         const id = APP_ID.safeParse(ctx.params.id);
-        if (!id.success || !(await removeAppByHand(ctx.db, id.data))) {
-          throw NextlyError.notFound();
-        }
+        const removed = id.success
+          ? await removeAppByHand(ctx.db, id.data)
+          : null;
+        if (removed === null) throw NextlyError.notFound();
         await audit.write({
           kind: AUDIT_KINDS.removed,
           actorUserId: userId,
           request,
-          metadata: { appId: id.data },
+          metadata: auditMetadataOf(removed),
         });
-        return respondMutation("The app is removed.", { id: id.data });
+        return respondMutation("The app is removed.", { id: removed.id });
       },
     },
   ];

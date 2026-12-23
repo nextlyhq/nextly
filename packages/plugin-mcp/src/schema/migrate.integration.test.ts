@@ -41,6 +41,7 @@ const COLUMNS = [
   "metadata_fetched_at",
   "metadata_hash",
   "name",
+  "name_key",
   "redirect_uris",
   "removed_at",
 ];
@@ -146,7 +147,7 @@ async function tableShape(
     NON_UNIQUE: number;
     COLUMN_NAME: string;
   }>(
-    "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'mcp__apps' AND INDEX_NAME <> 'PRIMARY'"
+    "SELECT INDEX_NAME, NON_UNIQUE, COLUMN_NAME FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'mcp__apps' AND INDEX_NAME <> 'PRIMARY' ORDER BY INDEX_NAME, SEQ_IN_INDEX"
   );
   const unique = new Map<string, string[]>();
   for (const part of indexes.filter(i => Number(i.NON_UNIQUE) === 0)) {
@@ -164,7 +165,7 @@ async function tableShape(
 describe.each(getConfiguredTestDialects())(
   "the plugin's migration, by nextly migrate (%s)",
   (dialect: TestDialect) => {
-    it("creates mcp__apps with its columns and its unique client key", async () => {
+    it("creates mcp__apps with its columns and its unique client and name keys", async () => {
       const scratch = mkdtempSync(join(tmpdir(), "mcp-migrate-"));
       const database = await scratchDatabase(dialect, scratch);
       try {
@@ -205,7 +206,11 @@ describe.each(getConfiguredTestDialects())(
         try {
           const shape = await tableShape(dialect, adapter);
           expect(shape.columns).toEqual(COLUMNS);
-          expect(shape.unique).toEqual([["client_key"]]);
+          // Each dialect lists its indexes in an order of its own.
+          const unique = [...shape.unique].sort((a, b) =>
+            a.join().localeCompare(b.join())
+          );
+          expect(unique).toEqual([["client_key"], ["name_key"]]);
         } finally {
           await adapter.disconnect();
         }

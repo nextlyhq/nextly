@@ -33,7 +33,7 @@ describe("the sign-in request budget", () => {
   });
 
   it("is what the client ID check enforces: the longest is accepted, one more is not", () => {
-    const at = `https://app.example/${filled(MAX_CLIENT_ID_LENGTH - "https://app.example/".length)}`;
+    const at = `https://app.example.com/${filled(MAX_CLIENT_ID_LENGTH - "https://app.example.com/".length)}`;
     expect(at).toHaveLength(SIGN_IN_REQUEST_BUDGET.clientId);
     expect(readClientId(at, new Set()).kind).toBe("metadata-document");
     expect(readClientId(`${at}b`, new Set())).toEqual({
@@ -43,7 +43,7 @@ describe("the sign-in request budget", () => {
   });
 
   it("is what the redirect check enforces: the longest is accepted, one more is not", () => {
-    const at = `https://app.example/${filled(MAX_REDIRECT_URI_LENGTH - "https://app.example/".length)}`;
+    const at = `https://app.example.com/${filled(MAX_REDIRECT_URI_LENGTH - "https://app.example.com/".length)}`;
     expect(at).toHaveLength(SIGN_IN_REQUEST_BUDGET.redirectUri);
     expect(readRedirectUri(at).ok).toBe(true);
     expect(readRedirectUri(`${at}b`)).toEqual({

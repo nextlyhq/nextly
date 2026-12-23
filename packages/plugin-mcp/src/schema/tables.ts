@@ -41,6 +41,7 @@ type AppsColumns = {
   readonly kind: ColumnBuilder<string, false, false>;
   readonly clientId: ColumnBuilder<string, false, false>;
   readonly clientKey: ColumnBuilder<string, false, false>;
+  readonly nameKey: ColumnBuilder<string, true, false>;
   readonly name: ColumnBuilder<string, false, false>;
   readonly host: ColumnBuilder<string, true, false>;
   readonly redirectUris: ColumnBuilder<string, false, false>;
@@ -63,6 +64,10 @@ type AppsColumns = {
  *   index is on it rather than on `clientId`: MySQL cannot index long text,
  *   and its default collation would treat two client IDs differing only in
  *   letter case as one, where the hash keeps them apart on every dialect.
+ * - `nameKey` is the SHA-256 of a live app added by hand's name in lower
+ *   case, unique, so one live app holds a name and a repeated add finds the
+ *   app it made. Null for a document, and once an app is removed, which frees
+ *   the name; every dialect lets a unique index hold many nulls.
  * - `host` is who published the app's details: the client ID's hostname for
  *   a metadata document, and null for an app added by hand, whose details
  *   nobody published.
@@ -86,6 +91,7 @@ export const apps: TableDefinition<"apps", AppsColumns> = defineTable<
     kind: col.varchar(32),
     clientId: col.longText(),
     clientKey: col.char(64),
+    nameKey: col.char(64, { nullable: true }),
     name: col.varchar(200),
     host: col.varchar(255, { nullable: true }),
     redirectUris: col.longText(),
@@ -99,6 +105,7 @@ export const apps: TableDefinition<"apps", AppsColumns> = defineTable<
   {
     indexes: [
       { columns: ["clientKey"], unique: true },
+      { columns: ["nameKey"], unique: true },
       // The list of apps added by hand reads by kind, newest first.
       { columns: ["kind", "createdAt"] },
     ],

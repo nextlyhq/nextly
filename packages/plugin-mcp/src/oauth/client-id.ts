@@ -7,8 +7,12 @@
  * every SHOULD NOT it lists refused outright: https, a path other than `/`,
  * no fragment, user name, query, or `.` or `..` segment, and nothing a parse
  * would rewrite (`url-text.ts`). Its host must be a public name: no IP
- * address, no single-label name such as `localhost`, no trailing dot. And it
- * must not be on this site: a client ID on the site's own host, or a host
+ * address, no single-label name such as `localhost`, no trailing dot, and
+ * nothing under a name kept for local networks or testing (`.local`,
+ * `.internal`, `.home.arpa` and the rest). The fetcher refuses private
+ * addresses whatever the name; refusing the names too keeps a split-horizon
+ * name, one that resolves only inside a network, from being asked at all.
+ * And it must not be on this site: a client ID on the site's own host, or a host
  * under it, would let a file someone uploaded there read as an app this site
  * published.
  *
@@ -72,6 +76,7 @@ export type ClientIdRefusal =
   | "dot-segment"
   | "no-path"
   | "host"
+  | "special-use-name"
   | "not-as-written"
   | "this-site";
 
@@ -94,6 +99,8 @@ export const CLIENT_ID_REFUSALS: Readonly<Record<ClientIdRefusal, string>> = {
   "dot-segment": "The app's client ID has a . or .. segment in its path.",
   "no-path": "The app's client ID needs a path after its host.",
   host: "The app's client ID must be on a public host name, not an IP address or a local name.",
+  "special-use-name":
+    "The app's client ID is under a name kept for local networks or testing, such as .local or .internal, where no app publishes its details.",
   "not-as-written":
     "The app's client ID is not written the standard way: a lower-case host, no default port, nothing a browser would rewrite.",
   "this-site":
@@ -135,22 +142,37 @@ export function readClientId(
 
   const url = parsedUrl(clientId);
   if (url === null) return refused("unrecognised");
-  if (url.protocol !== "https:") return refused("not-https");
+  const problem = documentAddressProblem(clientId, url, siteHosts);
+  return problem === null
+    ? { kind: "metadata-document", clientId, host: url.hostname }
+    : refused(problem);
+}
+
+/**
+ * Why `clientId`, parsed as `url`, is not a document address this site
+ * accepts, in the order the rules are listed above; null when it is one.
+ */
+function documentAddressProblem(
+  clientId: string,
+  url: URL,
+  siteHosts: ReadonlySet<string>
+): ClientIdRefusal | null {
+  if (url.protocol !== "https:") return "not-https";
   if (namesAUser(clientId) || url.username !== "" || url.password !== "") {
-    return refused("user-name");
+    return "user-name";
   }
-  if (clientId.includes("#")) return refused("fragment");
-  if (clientId.includes("?")) return refused("query");
+  if (clientId.includes("#")) return "fragment";
+  if (clientId.includes("?")) return "query";
   // Read from the text: the parsed path has had its dot segments removed.
   if (rawPathSegments(clientId).some(segment => DOT_SEGMENT.test(segment))) {
-    return refused("dot-segment");
+    return "dot-segment";
   }
-  if (url.pathname === "/") return refused("no-path");
-  if (!isPublicHostname(url.hostname)) return refused("host");
-  if (!isWrittenAsParsed(clientId, url)) return refused("not-as-written");
-  if (isOnSiteHost(url.hostname, siteHosts)) return refused("this-site");
-
-  return { kind: "metadata-document", clientId, host: url.hostname };
+  if (url.pathname === "/") return "no-path";
+  if (!isPublicHostname(url.hostname)) return "host";
+  if (isSpecialUseName(url.hostname)) return "special-use-name";
+  if (!isWrittenAsParsed(clientId, url)) return "not-as-written";
+  if (isOnSiteHost(url.hostname, siteHosts)) return "this-site";
+  return null;
 }
 
 /** The segments of the path in `text`, an address with no query or fragment. */
@@ -163,16 +185,54 @@ function rawPathSegments(text: string): string[] {
 
 /**
  * Whether `hostname`, as the URL standard parsed it, is a public name: at
- * least two labels, no trailing dot, not `localhost` or a name under it, and
- * not an IP address. The parser has already turned every spelling of an IPv4
- * address (`0x7f.1`, `2130706433`) into four decimal numbers, and an IPv6
- * address keeps its brackets.
+ * least two labels, no trailing dot, and not an IP address. The parser has
+ * already turned every spelling of an IPv4 address (`0x7f.1`, `2130706433`)
+ * into four decimal numbers, and an IPv6 address keeps its brackets.
  */
 function isPublicHostname(hostname: string): boolean {
   if (hostname.startsWith("[")) return false;
   if (/^\d+\.\d+\.\d+\.\d+$/.test(hostname)) return false;
-  if (!hostname.includes(".") || hostname.endsWith(".")) return false;
-  return hostname !== "localhost" && !hostname.endsWith(".localhost");
+  return hostname.includes(".") && !hostname.endsWith(".");
+}
+
+/**
+ * The top-level names kept for local networks, testing or private use, under
+ * which no app publishes a document on the web. A name under one resolves, if
+ * at all, inside some network, possibly the site's own, which is where the
+ * fetch must never be pointed:
+ *
+ * - RFC 6761's special-use names: `localhost`, `test`, `invalid`, `example`;
+ * - multicast DNS (RFC 6762): `local`;
+ * - the reverse-lookup and home-network tree (RFC 8375's `home.arpa`):
+ *   `arpa`;
+ * - names for private networks: `internal` (reserved for that use, and the
+ *   home of cloud metadata services such as `metadata.google.internal`), and
+ *   the ones networks commonly give themselves: `lan`, `corp`, `home`,
+ *   `intranet`, `private`, `localdomain`;
+ * - names outside the public DNS: `onion` (RFC 7686) and `alt` (RFC 9476).
+ */
+const SPECIAL_USE_TOP_LEVEL_NAMES: ReadonlySet<string> = new Set([
+  "localhost",
+  "test",
+  "invalid",
+  "example",
+  "local",
+  "arpa",
+  "internal",
+  "lan",
+  "corp",
+  "home",
+  "intranet",
+  "private",
+  "localdomain",
+  "onion",
+  "alt",
+]);
+
+/** Whether `hostname` is under a name kept for local or private use. */
+function isSpecialUseName(hostname: string): boolean {
+  const topLevel = hostname.slice(hostname.lastIndexOf(".") + 1);
+  return SPECIAL_USE_TOP_LEVEL_NAMES.has(topLevel.toLowerCase());
 }
 
 /** Whether `hostname` is one of `siteHosts`, or a host under one. */

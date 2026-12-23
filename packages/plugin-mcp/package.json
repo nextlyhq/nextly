@@ -45,6 +45,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.5.0",
+    "tldts": "^7.6.10",
     "zod": "^4.6.7"
   },
   "peerDependencies": {

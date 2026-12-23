@@ -30,6 +30,7 @@ describe("fetching a client metadata document", () => {
     const fetcher = answering({
       outcome: "answered",
       status: 200,
+      contentType: "application/json",
       cacheControl: null,
       body: DOCUMENT,
     });
@@ -48,6 +49,7 @@ describe("fetching a client metadata document", () => {
       answering({
         outcome: "answered",
         status: 200,
+        contentType: "application/json",
         cacheControl: "max-age=600",
         body: DOCUMENT,
       }),
@@ -64,6 +66,7 @@ describe("fetching a client metadata document", () => {
     const fetcher = answering({
       outcome: "answered",
       status: 302,
+      contentType: "application/json",
       cacheControl: null,
       body: "",
     });
@@ -94,19 +97,43 @@ describe("fetching a client metadata document", () => {
     [{ outcome: "timed-out" }, { temporary: true, reason: "timed-out" }],
     [{ outcome: "unreachable" }, { temporary: true, reason: "unreachable" }],
     [
-      { outcome: "answered", status: 503, cacheControl: null, body: "" },
+      {
+        outcome: "answered",
+        status: 503,
+        contentType: "application/json",
+        cacheControl: null,
+        body: "",
+      },
       { temporary: true, reason: "server-error" },
     ],
     [
-      { outcome: "answered", status: 404, cacheControl: null, body: DOCUMENT },
+      {
+        outcome: "answered",
+        status: 404,
+        contentType: "application/json",
+        cacheControl: null,
+        body: DOCUMENT,
+      },
       { temporary: false, reason: "status" },
     ],
     [
-      { outcome: "answered", status: 204, cacheControl: null, body: DOCUMENT },
+      {
+        outcome: "answered",
+        status: 204,
+        contentType: "application/json",
+        cacheControl: null,
+        body: DOCUMENT,
+      },
       { temporary: false, reason: "status" },
     ],
     [
-      { outcome: "answered", status: 200, cacheControl: null, body: "{" },
+      {
+        outcome: "answered",
+        status: 200,
+        contentType: "application/json",
+        cacheControl: null,
+        body: "{",
+      },
       { temporary: false, reason: "not-json" },
     ],
   ] as const)("answers %j as %j", async (answer, failure) => {
@@ -116,11 +143,51 @@ describe("fetching a client metadata document", () => {
     });
   });
 
+  it.each([
+    "application/json",
+    "application/json; charset=utf-8",
+    "Application/JSON",
+    "application/oauth-client-metadata+json",
+  ])("reads a 200 served as %j", async contentType => {
+    const outcome = await fetchClientDocument(
+      answering({
+        outcome: "answered",
+        status: 200,
+        contentType,
+        cacheControl: null,
+        body: DOCUMENT,
+      }),
+      CLIENT_ID
+    );
+    expect(outcome.ok).toBe(true);
+  });
+
+  it.each([null, "text/plain", "text/json", "application/jsonp", "text/html"])(
+    "refuses a 200 served as %j, which does not say it is JSON",
+    async contentType => {
+      const outcome = await fetchClientDocument(
+        answering({
+          outcome: "answered",
+          status: 200,
+          contentType,
+          cacheControl: null,
+          body: DOCUMENT,
+        }),
+        CLIENT_ID
+      );
+      expect(outcome).toEqual({
+        ok: false,
+        failure: { temporary: false, reason: "content-type" },
+      });
+    }
+  );
+
   it("refuses a body past 5 KB even from a fetcher that returned it", async () => {
     const outcome = await fetchClientDocument(
       answering({
         outcome: "answered",
         status: 200,
+        contentType: "application/json",
         cacheControl: null,
         body: DOCUMENT.replace("Example App", "x".repeat(6_000)),
       }),

@@ -9,8 +9,8 @@
  * addresses after resolving the name, connect to the address it checked,
  * follow no redirect, speak https only, send `Accept` as its only header, and
  * stop at the size and time it is given. This module asks for at most 5 KB
- * in 5 seconds, takes a 200 alone as an answer, and reads what came back
- * with `client-document.ts`.
+ * in 5 seconds, takes a 200 that says it is JSON alone as an answer, and
+ * reads what came back with `client-document.ts`.
  *
  * {@link ClientDocumentFetcher} is the whole of what this plugin needs from
  * such a fetcher, so core's outbound helper can be handed in production and a
@@ -54,6 +54,8 @@ export type DocumentAnswer =
   | {
       readonly outcome: "answered";
       readonly status: number;
+      /** The response's `Content-Type`, or null without one. */
+      readonly contentType: string | null;
       /** The response's `Cache-Control`, or null without one. */
       readonly cacheControl: string | null;
       readonly body: string;
@@ -86,8 +88,8 @@ export const DOCUMENT_REQUEST: DocumentRequest = Object.freeze({
  * while: `timed-out`, `unreachable`, `server-error` (a 5xx).
  * Refused, where no copy may: `address` (the fetcher would not send it),
  * `redirect` (a 3xx, not followed, however the fetcher reported it),
- * `status` (anything else but a 200), and every reason a document itself is
- * refused for.
+ * `status` (anything else but a 200), `content-type` (a 200 that does not
+ * say it is JSON), and every reason a document itself is refused for.
  */
 export type DocumentFetchFailure =
   | {
@@ -96,7 +98,12 @@ export type DocumentFetchFailure =
     }
   | {
       readonly temporary: false;
-      readonly reason: "address" | "redirect" | "status" | DocumentRefusal;
+      readonly reason:
+        | "address"
+        | "redirect"
+        | "status"
+        | "content-type"
+        | DocumentRefusal;
     };
 
 /** What fetching a document came to. */
@@ -157,6 +164,9 @@ export async function fetchClientDocument(
   if (answer.status !== 200) {
     return failed({ temporary: false, reason: "status" });
   }
+  if (!isJsonMediaType(answer.contentType)) {
+    return failed({ temporary: false, reason: "content-type" });
+  }
 
   const read = readClientDocument(answer.body, clientId);
   if (!read.ok) return failed({ temporary: false, reason: read.reason });
@@ -165,4 +175,19 @@ export async function fetchClientDocument(
     document: read.document,
     lifetimeMs: documentLifetimeMs(answer.cacheControl),
   };
+}
+
+/**
+ * Whether `contentType` says the body is JSON: `application/json`, or a type
+ * of the form `application/<name>+json`, the more specific types the draft
+ * lets a client serve its document as. Parameters such as `charset` are
+ * ignored; a missing header is not JSON.
+ */
+function isJsonMediaType(contentType: string | null): boolean {
+  if (contentType === null) return false;
+  const essence = (contentType.split(";")[0] ?? "").trim().toLowerCase();
+  return (
+    essence === "application/json" ||
+    /^application\/[a-z0-9!#$&^_.-]+\+json$/.test(essence)
+  );
 }

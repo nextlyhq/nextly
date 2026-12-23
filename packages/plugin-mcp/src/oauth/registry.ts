@@ -104,6 +104,15 @@ function knownAppOf(row: {
   };
 }
 
+/** The row for `clientId`, removed or not: the client key is never reused. */
+function rowOf(db: PluginContext["db"], clientId: string) {
+  const table = db.table(apps);
+  return db
+    .select(apps)
+    .where(eq(table.clientKey, clientKeyOf(clientId)))
+    .first();
+}
+
 /** The live row for `clientId`: not removed. */
 function liveRow(db: PluginContext["db"], clientId: string) {
   const table = db.table(apps);
@@ -231,7 +240,11 @@ export async function resolveClient(
     return { ok: false, temporary: false, reason: read.reason };
   }
 
-  const row = await liveRow(deps.ctx.db, clientId);
+  const row = await rowOf(deps.ctx.db, clientId);
+  // A removed app signs nobody in, and its document is not fetched again.
+  if (row !== null && row.removedAt !== null) {
+    return { ok: false, temporary: false, reason: "unknown" };
+  }
   if (read.kind === "by-hand") {
     return row !== null && row.kind === "by-hand"
       ? resolved(row, "by-hand")
@@ -324,6 +337,8 @@ async function refreshDocument(
     createdAt: now,
     values,
   });
+  // Removed while the document was being fetched: it stays removed.
+  if (id === null) return { ok: false, temporary: false, reason: "unknown" };
 
   return {
     ok: true,
@@ -388,9 +403,11 @@ async function reserveFetch(
 }
 
 /**
- * Write a fetched document over the row kept for it, or as a new row. Two
- * first fetches of one client at once both insert, and the unique key lets
- * one in: the other then writes over the row that one made.
+ * Write a fetched document over the row kept for it, or as a new row, and
+ * give back the row's id; null when the row was removed meanwhile. Every
+ * write is held to a live row, so a removed app is never written back into
+ * use. Two first fetches of one client at once both insert, and the unique
+ * key lets one in: the other then writes over the row that one made.
  */
 async function keepDocument(
   ctx: Pick<PluginContext, "db" | "dialect">,
@@ -408,12 +425,14 @@ async function keepDocument(
       metadataExpiresAt: Date;
     };
   }
-): Promise<string> {
+): Promise<string | null> {
   const { db } = ctx;
   const table = db.table(apps);
   if (keptId !== null) {
-    await db.update(apps, row.values).where(eq(table.id, keptId));
-    return keptId;
+    const changed = await db
+      .update(apps, row.values)
+      .where(allOf(eq(table.id, keptId), isNull(table.removedAt)));
+    return changed > 0 ? keptId : null;
   }
   try {
     const inserted = await db.insertReturning(apps, {
@@ -426,16 +445,20 @@ async function keepDocument(
     return inserted.id;
   } catch (error) {
     if (!isUniqueViolation(ctx.dialect, error)) throw error;
-    await db
+    // The key is held: by a row another fetch just made, or by one removed.
+    const changed = await db
       .update(apps, row.values)
       .where(
         allOf(
           eq(table.clientKey, row.clientKey),
-          eq(table.kind, "metadata-document")
+          eq(table.kind, "metadata-document"),
+          isNull(table.removedAt)
         )
       );
+    if (changed === 0) return null;
     const winner = await liveRow(db, row.clientId);
-    if (winner === null || winner.kind !== "metadata-document") throw error;
-    return winner.id;
+    return winner !== null && winner.kind === "metadata-document"
+      ? winner.id
+      : null;
   }
 }
