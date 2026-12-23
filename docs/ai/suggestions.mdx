@@ -83,13 +83,13 @@ Under `/admin/api/plugins/@nextlyhq/plugin-ai` in a scaffolded project. Each che
 
 The two lists answer a page at a time, as `{ items, meta }`: ask for `?page=` (from 1) and `?limit=` (50 when left out, at most 100), and `meta` gives the whole list's `total`, `totalPages`, `hasNext` and `hasPrev`, counting only what the caller may see.
 
-| Route                                         | What it does                                                                   |
-| --------------------------------------------- | ------------------------------------------------------------------------------ |
-| `GET /suggestions?collection=&entry=`         | A document's open suggestions, newest first (every one with `&all=true`).      |
-| `GET /suggestions/:id`                        | One suggestion, beside the field's current value and its hash.                 |
-| `POST /suggestions/:id/accept`                | Accepts it, as the signed-in person. `{ "seenHash" }` where the field changed. |
-| `DELETE /suggestions/:id`                     | Dismisses it.                                                                  |
-| `GET /suggestions/origins?collection=&entry=` | What AI made the entry's versions with, by version (below).                    |
+| Route                                         | What it does                                                                      |
+| --------------------------------------------- | --------------------------------------------------------------------------------- |
+| `GET /suggestions?collection=&entry=`         | A document's open suggestions, newest first (accepted ones too with `&all=true`). |
+| `GET /suggestions/:id`                        | One suggestion, beside the field's current value and its hash.                    |
+| `POST /suggestions/:id/accept`                | Accepts it, as the signed-in person. `{ "seenHash" }` where the field changed.    |
+| `DELETE /suggestions/:id`                     | Dismisses it.                                                                     |
+| `GET /suggestions/origins?collection=&entry=` | What AI made the entry's versions with, by version (below).                       |
 
 ## Drafts
 
