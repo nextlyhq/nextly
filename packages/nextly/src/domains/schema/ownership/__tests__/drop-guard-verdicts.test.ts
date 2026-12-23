@@ -258,7 +258,10 @@ function partsOf(sql: string): { code: boolean; text: string }[] {
     }
     if (rest.startsWith("--")) {
       const close = sql.indexOf("\n", i);
-      keep(close < 0 ? sql.length : close);
+      // The newline that ends the comment is part of it: left among the code,
+      // a spacing or comment variant could replace it, and the comment would
+      // then swallow the SQL that follows on the next line.
+      keep(close < 0 ? sql.length : close + 1);
       continue;
     }
     if (rest.startsWith("/*")) {

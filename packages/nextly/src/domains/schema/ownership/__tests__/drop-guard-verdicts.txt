@@ -6563,10 +6563,10 @@ assertNoForeignDrops:1b4fbf7c6e~case@37
   sql: "-- MySQL uses INSERT IGNORE instead of ON CONFLICT DO NOTHING\nInsert ignore into `single_site_settings` (`id`, `title`, `slug`, `status`, `created_at`, `updated_at`)\nValues (uuid(), 'Site Settings', 'site-settings', 'published', now(), Now())"
   -> {"$undef":1}
 assertNoForeignDrops:1b4fbf7c6e~spacing@37
-  sql: "-- MySQL uses INSERT IGNORE instead of ON CONFLICT DO NOTHING\nINSERT \n\tIGNORE\tINTO `single_site_settings` \n\t(`id`, `title`,  `slug`, \n\t`status`, `created_at`, `updated_at`) \n\tVALUES\t(UUID(),  'Site Settings', 'site-settings',\n'published',  NOW(),  NOW())"
+  sql: "-- MySQL uses INSERT IGNORE instead of ON CONFLICT DO NOTHING\nINSERT\nIGNORE \n\tINTO\t`single_site_settings` (`id`, \n\t`title`, `slug`,  `status`, \n\t`created_at`, `updated_at`) VALUES \n\t(UUID(),\t'Site Settings',  'site-settings', 'published',\nNOW(),  NOW())"
   -> {"$undef":1}
 assertNoForeignDrops:1b4fbf7c6e~comment@37
-  sql: "-- MySQL uses INSERT IGNORE instead of ON CONFLICT DO NOTHING\nINSERT /* v */ IGNORE INTO `single_site_settings` (`id`, `title`, `slug`, `status`, `created_at`, `updated_at`)\nVALUES (UUID(), 'Site Settings', 'site-settings', 'published', NOW(), NOW())"
+  sql: "-- MySQL uses INSERT IGNORE instead of ON CONFLICT DO NOTHING\nINSERT IGNORE /* v */ INTO `single_site_settings` (`id`, `title`, `slug`, `status`, `created_at`, `updated_at`)\nVALUES (UUID(), 'Site Settings', 'site-settings', 'published', NOW(), NOW())"
   -> {"$undef":1}
 assertNoForeignDrops:1b4fbf7c6e~case@38
   sql: "Insert Ignore Into `single_site_settings_locales` (`_parent`, `_locale`, `site_name`, `tagline`)\nselect `id`, 'en', 'My Blog', 'Thoughts on web development' from `single_site_settings` Where `slug` = 'site-settings'"
@@ -7347,7 +7347,7 @@ assertNoForeignDrops:bfe46c5ba4~case@33
   sql: "-- SQLite requires ALTER TABLE to add FKs after table creation\n\n\n\n\n-- SQLite uses INSERT OR IGNORE instead of ON CONFLICT DO NOTHING\nInsert or Ignore Into \"single_site_settings\" (\"id\", \"title\", \"slug\", \"status\", \"created_at\", \"updated_at\")\nvalues (lower(hex(randomblob(16))), 'Site Settings', 'site-settings', 'published', strftime('%s', 'now'), strftime('%s', 'now'))"
   -> {"$undef":1}
 assertNoForeignDrops:bfe46c5ba4~spacing@33
-  sql: "-- SQLite requires ALTER TABLE to add FKs after table creation \n\t-- SQLite uses INSERT OR IGNORE instead of ON CONFLICT DO NOTHING\tINSERT OR\nIGNORE \n\tINTO \n\t\"single_site_settings\" (\"id\",\n\"title\", \"slug\", \n\t\"status\",  \"created_at\",\n\"updated_at\") VALUES\t(lower(hex(randomblob(16))),  'Site Settings', 'site-settings', 'published',\nstrftime('%s',  'now'), \n\tstrftime('%s',  'now'))"
+  sql: "-- SQLite requires ALTER TABLE to add FKs after table creation\n \n\t-- SQLite uses INSERT OR IGNORE instead of ON CONFLICT DO NOTHING\nINSERT\tOR IGNORE\nINTO \n\t\"single_site_settings\" \n\t(\"id\", \"title\",\n\"slug\", \"status\", \n\t\"created_at\",  \"updated_at\")\nVALUES (lower(hex(randomblob(16))),\t'Site Settings',  'site-settings', 'published', strftime('%s',\n'now'),  strftime('%s', \n\t'now'))"
   -> {"$undef":1}
 assertNoForeignDrops:bfe46c5ba4~comment@33
   sql: "-- SQLite requires ALTER TABLE to add FKs after table creation\n\n\n\n\n-- SQLite uses INSERT OR IGNORE instead of ON CONFLICT DO NOTHING\nINSERT OR IGNORE INTO \"single_site_settings\" (\"id\", \"title\", \"slug\", \"status\", \"created_at\", \"updated_at\")\nVALUES (lower(hex(randomblob(16))), 'Site Settings', 'site-settings', 'published', /* v */ strftime('%s', 'now'), strftime('%s', 'now'))"
