@@ -139,6 +139,7 @@ import {
   handleGeneralSettingsRequest,
   handleUsageDataRequest,
   handleAIAccessRequest,
+  handlePluginSuperAdminEmailsRequest,
   handleEnvironmentRequest,
   handleDashboardRequest,
   handleDocumentLockRequest,
@@ -231,6 +232,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "usageData",
   // The AI access setting (`/api/ai-access`).
   "aiAccess",
+  // The emails plugins may send the owners (`/api/plugin-super-admin-emails`).
+  "pluginSuperAdminEmails",
   // Whether the site is held (`/api/environment/held`).
   "environment",
   "languages",
@@ -580,6 +583,12 @@ async function serveServiceRequest(
   // Owns its auth and its body, and takes its two verbs only.
   if (service === "aiAccess") {
     return handleAIAccessRequest(req, httpMethod);
+  }
+
+  // ============ PLUGIN EMAILS TO OWNERS DIRECT DISPATCH ============
+  // Owns its auth and its body, and takes its two verbs only.
+  if (service === "pluginSuperAdminEmails") {
+    return handlePluginSuperAdminEmailsRequest(req, httpMethod);
   }
 
   // ==================== ENVIRONMENT DIRECT DISPATCH ====================

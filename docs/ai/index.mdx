@@ -59,7 +59,7 @@ export default defineConfig({
 });
 ```
 
-Run `nextly migrate` to create the package's tables. Only one package may provide AI to a site: a second one stops the start, naming both.
+Run `nextly migrate` to create the package's tables, and `nextly migrate:create --name ai_instructions` then `nextly migrate` for the table of the collection your [instructions for AI](/docs/ai/instructions) are kept in, which comes with your app's own migration. Only one package may provide AI to a site: a second one stops the start, naming both.
 
 ### Added but not set up
 

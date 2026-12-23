@@ -163,6 +163,7 @@ import { createPluginFetchFor } from "./plugin-fetch-provider";
 import { createPluginFiles, declaresFiles } from "./plugin-files";
 import { mediaForPlugin } from "./plugin-media";
 import { pluginNoticesOf } from "./plugin-notices";
+import { pluginNotifyOf } from "./plugin-notify";
 import { pluginPublicAddresses } from "./plugin-public-addresses";
 import { createPluginSettings } from "./plugin-settings-provider";
 import { toPluginSingleRecord, wrapSinglesForPlugin } from "./plugin-singles";
@@ -1903,6 +1904,10 @@ export function createPluginContext(
     // published under, not the mutable one: a plugin renaming itself in
     // `init` neither loses its own kinds nor takes another plugin's.
     ...pluginNoticesOf(plugin, owner),
+    // Only for a plugin that declares emails to the site's owners, bound to
+    // its boot-time name for the same reason: its events and its limits are
+    // its own, whatever it renames itself to.
+    ...pluginNotifyOf(plugin, owner),
     // Only for a plugin with a collection of files, bound to the collections
     // `self` names, so `ctx.files` reaches exactly the plugin's own.
     ...(declaresFiles(plugin) ? { files: createPluginFiles(self, owner) } : {}),

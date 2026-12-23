@@ -6356,6 +6356,12 @@ export class SingleMutationService extends BaseService {
                 singleComponentSchemas
               );
             }
+            // Kept by part, each field-group list instance the save holds is
+            // named by an id as soon as the held document is whole: before its
+            // field rules judge it, as an entry's held save judges the document
+            // with its ids, and before it is recorded, answered or split, so
+            // its text is kept by that id in every copy.
+            if (singleParts) pending = withRowIds(pending, fieldConfigs);
             // Every value the writer may not change inside a container, kept
             // as this draft's predecessor holds it: the pass before this
             // transaction kept it as it is live, which would undo what
@@ -6564,8 +6570,8 @@ export class SingleMutationService extends BaseService {
               ...Object.keys(attemptComponentFields),
             ]);
             // Each field-group list instance the save holds is named by an id
-            // before the save is recorded, answered or split: kept by part, its
-            // text is kept by that id in every copy, and either way a new
+            // before the save is recorded, answered or split, under either
+            // storage layout (kept by part, it already was, above): a new
             // instance is held as the new row it is, so its publish pairs it
             // with no stored row.
             pending = withRowIds(pending, fieldConfigs);

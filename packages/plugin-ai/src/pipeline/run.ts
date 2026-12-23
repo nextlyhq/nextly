@@ -46,8 +46,10 @@ function codeOf(error: unknown): string {
  *
  * 1. permissions and 2. budget, both preconditions, before anything is read
  *    or sent (core has already checked the person may use AI on the target);
- * 3. the site's instructions and 4. the content to send, gathered (reads
- *    only), since the cache is keyed by what would be sent;
+ * 3. the content to send and 4. the site's instructions for it, gathered
+ *    (reads only), since the cache is keyed by what would be sent; the
+ *    instructions come second because which protected terms they list
+ *    depends on the content sent;
  * 5. the cache, which may answer at no cost;
  * 6. the request, in its instruction and data parts, and the budget checked
  *    again against its real size, its output capped where a budget applies;
@@ -127,9 +129,9 @@ export async function runPipeline(
     await steps.permissions(run);
     await steps.budget(run);
     admitted = true;
-    const siteInstructions = await steps.instructions(run);
     const data = await steps.data(run);
     leftOutFields = data.leftOut.length;
+    const siteInstructions = await steps.instructions(run, data);
     const prepared = { siteInstructions, data };
 
     // The answer, from the cache or from the model. Either goes through

@@ -43,6 +43,15 @@ describe("a provider's warnings", () => {
       ["local-model-best-effort"],
     ],
     [
+      "a service elsewhere over plain http",
+      {
+        kind: "openai-compatible",
+        id: "remote",
+        baseURL: "http://models.example.com/v1",
+      },
+      ["unencrypted-address"],
+    ],
+    [
       "OpenRouter over https",
       {
         kind: "openai-compatible",

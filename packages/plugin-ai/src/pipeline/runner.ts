@@ -59,8 +59,8 @@ export function pipelineSteps(
         }
       }),
     budget: run => checkBudget(run, deps),
-    instructions: run => siteInstructions(run, deps),
     data: run => gatherData(run, sources.site),
+    instructions: (run, data) => siteInstructions(run, data, deps),
     cacheLook: (run, prepared) => lookInCache(run, prepared, deps),
     request: (run, prepared) => buildRequest(run.task, prepared),
     spend: (run, request) => checkRequestBudget(run, request, deps),
