@@ -8103,13 +8103,16 @@ export class CollectionMutationService extends BaseService {
       }
       const denied = await this.rewriteRefusal(params, collection, locale);
       if (denied) return denied;
-      // A shared field's rewrite of a translated entry, judged told every language while another
-      // language is live: asked here, off the transaction's connection.
+      // A shared field's rewrite of an entry that keeps content per language, judged told every
+      // language while another language shows it: asked here, off the transaction's connection.
+      // Keyed on what the entry keeps per language (`keepsContentPerLanguageOf`), the answer its
+      // rules' language reads, not on its translation table: one that keeps its per-language
+      // values only in field groups has none, and its other values are every language's still.
       // Judged as shared where the storage does not keep the field translated whole
       // (`translatedAsStored`): a group or repeater keeping text inside has its rows and shared
       // values on the shared row, though its text is written in one language.
       const sharedRewrite =
-        localized &&
+        (await this.keepsContentPerLanguageOf(collection)) &&
         !translatedAsStored(companion?.localizedFields, fields).whole.has(
           field.name
         )
@@ -21593,6 +21596,9 @@ export class CollectionMutationService extends BaseService {
       // here would let `status: 0`/`false` slip an unpublish past the gate.
       const collectionHasStatus =
         (collection as { status?: boolean }).status === true;
+      // Whether the entry keeps any of its content per language, the answer its rules' language
+      // reads: read once here, before the transaction, for every shared check of this save.
+      const keepsPerLanguage = await this.keepsContentPerLanguageOf(collection);
       // A publish of one language other than the default that changes a shared value, or puts the
       // held shared part live with it, changes every language: its publish rule is also asked as a
       // publish of the shared part, told every language, as publishing the shared part asks it.
@@ -21603,11 +21609,16 @@ export class CollectionMutationService extends BaseService {
       // A rule that allows it under a filter leaves that filter here, matched again under the
       // lock and once the save is written wherever the publish turns out to carry a shared change.
       const sharedPublishFilters: FilteredWriteCheck[] = [];
+      // So is any publish of an entry that keeps content per language but one status for every
+      // language (`publishesPerLanguage` false): a publish that leaves it live moves no status, so
+      // the status rule told every language is not asked, yet a shared value it changes is every
+      // language's (judged under the lock, while the entry is live).
       const sharedPublishAsked =
         collectionHasStatus &&
         !params.overrideAccess &&
         (isNonDefaultLocaleStatusWrite ||
-          localizedUpdate?.hasStatus === true) &&
+          localizedUpdate?.hasStatus === true ||
+          (keepsPerLanguage && !publishesPerLanguage(collection))) &&
         transitionNextStatus === "published";
       const sharedPublishRefusal = sharedPublishAsked
         ? await withRuleLanguage(
@@ -21817,9 +21828,6 @@ export class CollectionMutationService extends BaseService {
       // every publish, unpublish and republish on a draft-enabled collection
       // would pay for the roles and permissions queries to answer a question
       // nothing asks. Both tests are map reads.
-      // Whether the entry keeps any of its content per language, the answer its rules' language
-      // reads: read once here, before the transaction, for every shared check of this save.
-      const keepsPerLanguage = await this.keepsContentPerLanguageOf(collection);
       // A translated entry's status publish may put a shared change live, whose field rules are
       // asked in every language that shows it (`refuseSharedChangeOfPublish`), drafts or none.
       const promoteRulesCouldRun =
@@ -22402,6 +22410,9 @@ export class CollectionMutationService extends BaseService {
           if (
             sharedPublishAsked &&
             (writesOtherLanguage ||
+              // One status for every language: every language shows the entry while it is live.
+              (!publishesPerLanguage(collection) &&
+                lockedMainRowStatus === "published") ||
               (languageWritten !== undefined &&
                 (await this.isDocumentAlreadyPublic(
                   tx,
@@ -30202,19 +30213,24 @@ export class CollectionMutationService extends BaseService {
       // A publish of the default language that changes a shared value another live language shows
       // is asked as a publish of the shared part too, told every language, as the entry's own save
       // asks it. Asked on this transaction's connection, as this path's other rules are, and only
-      // where the publish carries such a change.
+      // where the publish carries such a change. An entry whose languages share one status
+      // (`publishesPerLanguage` false) shows it in every language while it is live.
       if (
         params.overrideAccess !== true &&
         finalData.status === "published" &&
         sharedEdit === "hold" &&
         defaultLanguage !== undefined &&
-        (await this.isDocumentAlreadyPublic(
-          tx,
-          params.collectionName,
-          entryId,
-          null,
-          defaultLanguage
-        ))
+        ((!publishesPerLanguage(
+          collection as { localized?: unknown; status?: unknown }
+        ) &&
+          existingEntry.status === "published") ||
+          (await this.isDocumentAlreadyPublic(
+            tx,
+            params.collectionName,
+            entryId,
+            null,
+            defaultLanguage
+          )))
       ) {
         const sharedRefused = await withRuleLanguage(
           writeLanguagesFor(this.localization, EVERY_LOCALE),

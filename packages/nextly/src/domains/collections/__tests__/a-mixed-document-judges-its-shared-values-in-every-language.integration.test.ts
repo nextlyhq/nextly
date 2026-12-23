@@ -38,6 +38,7 @@ import {
   getConfiguredTestDialects,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { createDynamicHandlers } from "../../../routeHandler";
 import type { CollectionsHandler } from "../../../services/collections-handler";
 
 type Doc = Record<string, unknown>;
@@ -64,7 +65,7 @@ type Lifecycle = (typeof LIFECYCLES)[number];
 const slugOf = (lifecycle: Lifecycle) =>
   `mx_${{ "no drafts": "nd", "no lifecycle": "nl", drafts: "dr" }[lifecycle]}`;
 /** Singles are one document each, so every case gets a Single of its own. */
-const SINGLE_CASES = 3;
+const SINGLE_CASES = 5;
 const singleSlugOf = (lifecycle: Lifecycle, slot: number) =>
   `${slugOf(lifecycle)}_s${slot}`;
 
@@ -91,6 +92,7 @@ describe.each(
   "a mixed document judges its shared values in every language (%s, per-language storage: %s)",
   (dialect, byPart) => {
     let t: TestNextly;
+    let everywhereKey = "";
     const nextSingle = new Map<string, number>();
     const singleSlugs = LIFECYCLES.flatMap(lifecycle =>
       Array.from({ length: SINGLE_CASES }, (_, slot) =>
@@ -137,6 +139,15 @@ describe.each(
         await grantTo(t, id, "update", slugs);
         await grantTo(t, id, "publish", slugs);
       }
+      // The admin's own write door: REST, as the editor signed in, here by a full-access key.
+      const { key } = await t
+        .getService("apiKeyService")
+        .createApiKey(EVERYWHERE, {
+          name: EVERYWHERE,
+          tokenType: "full-access",
+          expiresIn: "unlimited",
+        });
+      everywhereKey = key;
       nextSingle.clear();
     }, 120_000);
 
@@ -291,5 +302,78 @@ describe.each(
         });
       });
     });
+
+    /** A PATCH through the REST routes the admin saves by, as the editor allowed every language. */
+    async function patchAsEditor(
+      path: string,
+      body: Doc
+    ): Promise<{ status: number; json: Doc }> {
+      const handlers = createDynamicHandlers();
+      const response = await handlers.PATCH(
+        new Request(`http://localhost/api/${path}`, {
+          method: "PATCH",
+          headers: {
+            origin: "http://localhost",
+            "content-type": "application/json",
+            authorization: `Bearer ${everywhereKey}`,
+          },
+          body: JSON.stringify(body),
+        }),
+        { params: Promise.resolve({ params: path.split("?")[0].split("/") }) }
+      );
+      const text = await response.text();
+      return {
+        status: response.status,
+        json: text === "" ? {} : (JSON.parse(text) as Doc),
+      };
+    }
+
+    /** The version a read of the document names, as the admin's form sends it back. */
+    async function versionOf(doc: Live): Promise<unknown> {
+      const read = (await (doc.kind === "collection"
+        ? t.nextly.findByID({
+            collection: doc.slug as never,
+            id: doc.id,
+          } as never)
+        : t.nextly.findSingle({ slug: doc.slug as never } as never))) as Doc;
+      return read._rev;
+    }
+
+    // The admin's Save of a published document of a collection or Single without drafts names it
+    // published again (`mapIntentToPayload`, "save-changes": the dirty fields, `status:
+    // "published"`, and the version it read). An editor allowed every language saves so; a save
+    // naming no status, which no admin control sends there, waits for a publish it cannot hold.
+    describe.each(["collection", "single"] as const)(
+      "%s: the admin's save of a published document without drafts",
+      kind => {
+        const pathOf = (doc: Live) =>
+          doc.kind === "collection"
+            ? `collections/${doc.slug}/entries/${doc.id}?locale=fr`
+            : `singles/${doc.slug}?locale=fr`;
+
+        it("an editor allowed every language saves the shared price as the admin sends it", async () => {
+          const doc = await documentOf(kind, "no drafts");
+          const answer = await patchAsEditor(pathOf(doc), {
+            price: 5,
+            status: "published",
+            _rev: await versionOf(doc),
+          });
+          expect(answer.status).toBe(200);
+          expect(await priceIn(doc, "en")).toBe(5);
+          expect(await priceIn(doc, "fr")).toBe(5);
+        });
+
+        it("a save naming no status is refused as one that cannot wait for a publish, for an editor allowed every language too", async () => {
+          const doc = await documentOf(kind, "no drafts");
+          const answer = await patchAsEditor(pathOf(doc), {
+            price: 5,
+            _rev: await versionOf(doc),
+          });
+          expect(answer.status).toBe(409);
+          expect(await priceIn(doc, "en")).toBe(10);
+          expect(await priceIn(doc, "fr")).toBe(10);
+        });
+      }
+    );
   }
 );

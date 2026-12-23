@@ -4145,17 +4145,24 @@ export class SingleMutationService extends BaseService {
         }
       }
 
+      // Whether the Single keeps any of its content per language, the answer its rules' language
+      // reads: read once here, before the transaction, for every shared check of this save.
+      const keepsPerLanguage = await this.keepsContentPerLanguageOf(singleMeta);
       // As a collection entry's save: a publish of one language that carries a shared change is
       // also asked as a publish of the shared part, told every language; the default language's
       // only while another language is live. Asked here, off the transaction's connection; used
-      // under the lock only where the publish turns out to carry one.
+      // under the lock only where the publish turns out to carry one. So is any publish of a
+      // Single that keeps content per language but one status for every language
+      // (`publishesPerLanguage` false): one that leaves it live moves no status, yet a shared value
+      // it changes is every language's (judged under the lock, while the Single is live).
       const sharedPublishRefusal =
         singleHasStatus &&
         !options.overrideAccess &&
         transitionNextStatus === "published" &&
         !sweepAllLocales &&
         this.localization !== undefined &&
-        (singleMeta as { localized?: boolean }).localized === true
+        ((singleMeta as { localized?: boolean }).localized === true ||
+          (keepsPerLanguage && !publishesPerLanguage(singleMeta)))
           ? await withRuleLanguage(
               writeLanguagesFor(this.localization, EVERY_LOCALE),
               () =>
@@ -4173,9 +4180,6 @@ export class SingleMutationService extends BaseService {
                 })
             )
           : null;
-      // Whether the Single keeps any of its content per language, the answer its rules' language
-      // reads: read once here, before the transaction, for every shared check of this save.
-      const keepsPerLanguage = await this.keepsContentPerLanguageOf(singleMeta);
       // A Single with no Draft/Published lifecycle puts every save live at once, in every language
       // that shows it: a save changing a shared value of content kept per language is asked the
       // person's update told every language. Asked here, off the transaction's connection; used
@@ -5314,7 +5318,11 @@ export class SingleMutationService extends BaseService {
             singleLanguageWritten === this.localization?.defaultLocale;
           if (
             sharedPublishRefusal &&
-            (!writesDefaultLanguage || liveElsewhere) &&
+            (!writesDefaultLanguage ||
+              liveElsewhere ||
+              // One status for every language: every language shows the Single while it is live.
+              (!publishesPerLanguage(singleMeta) &&
+                preRowMainStatus === "published")) &&
             (changesLiveShared ||
               (promotesHeldDraft && (await promotedDraftChangesShared())))
           ) {
@@ -9874,9 +9882,12 @@ export class SingleMutationService extends BaseService {
       // A shared field's rewrite changes what every language shows: while a language other than
       // the default is live, it is judged as a publish of the shared part is, told every language.
       // Asked here, off the transaction's connection; used under the row lock, where whether
-      // another language is live is read.
+      // another language is live is read. Keyed on what the Single keeps per language
+      // (`keepsContentPerLanguageOf`), not on its translation table: one that keeps its
+      // per-language values only in field groups has none.
       const sharedRewrite =
-        target.judgedShared && target.companion !== null
+        target.judgedShared &&
+        (await this.keepsContentPerLanguageOf(singleMeta))
           ? {
               refusal: await withRuleLanguage(
                 writeLanguagesFor(this.localization, EVERY_LOCALE),
