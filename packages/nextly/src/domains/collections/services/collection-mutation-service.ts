@@ -538,13 +538,14 @@ import {
 } from "../../versions/field-rewrite";
 import {
   draftsBehindLive,
-  eachLanguageJudges,
   fieldRewriteEvent,
   judgeRewriteCopies,
+  judgeRewrittenCopy,
   moveRewrittenDraftBases,
   proposeRewriteCopies,
   refuseRewriteKeptByFieldRules,
   rewriteChangesShared,
+  rewriteShownIn,
   type RewriteCopiesDecided,
   rewrittenCopies,
   saveRewrittenDraft,
@@ -962,6 +963,16 @@ interface PendingPromotion {
   payload: Record<string, unknown>;
   /** Whether the promotion writes content of the caller's own over the change. */
   carriesContent: boolean;
+}
+
+/** What judging a rewritten copy's value reads: the rewrite's caller, the entry and the field. */
+interface RewrittenValueJudged {
+  params: RewriteParams;
+  collection: unknown;
+  fields: FieldDefinition[];
+  field: string;
+  localized: boolean;
+  grants: () => Promise<CallerGrants>;
 }
 
 /**
@@ -6982,18 +6993,23 @@ export class CollectionMutationService extends BaseService {
   /**
    * The languages that show the entry live, as `tx` reads it under the rewrite's row lock: each
    * whose own status is published, and the default where the entry itself is; where languages
-   * keep no status of their own, every configured language once the entry is published.
+   * keep no status of their own, every configured language once the entry is published. An entry
+   * with no Draft/Published lifecycle shows every save at once, so every configured language
+   * shows it.
    */
   private async languagesShowingLiveOn(
     tx: TransactionContext,
     args: RewriteInTx
   ): Promise<string[]> {
     const { params, tableName } = args;
+    const configured = (this.localization?.locales ?? []).map(l => l.code);
+    if ((args.collection as { status?: boolean }).status !== true) {
+      return configured;
+    }
     const main = await tx.selectOne<{ status?: unknown }>(tableName, {
       columns: ["status"],
       where: { and: [{ column: "id", op: "=", value: params.entryId }] },
     });
-    const configured = (this.localization?.locales ?? []).map(l => l.code);
     if (args.sharedRewrite?.languagesKeepStatus !== true) {
       return main?.status === "published" ? configured : [];
     }
@@ -7115,10 +7131,37 @@ export class CollectionMutationService extends BaseService {
       rewriteChangesShared(decided, await this.rewriteContainerOf(tx, args))
         ? await this.judgeSharedRewriteUnderLock(tx, args, filteredWrites)
         : null;
+    // Each other language showing a shared rewrite is asked its field rules of the copy as it is
+    // shown it, laid over its own live document (`rewriteShownIn`); each read once, on `tx`.
+    const liveIn = new Map<string, Promise<Record<string, unknown>>>();
+    let keys: ReturnType<typeof partKeysOf> | undefined;
     await judgeRewriteCopies(decided, (copy, value, current) =>
-      eachLanguageJudges(judgedIn, () =>
-        this.assertRewrittenValueAllowed(tx, args, copy, { value, current })
-      )
+      judgeRewrittenCopy({
+        languages: judgedIn,
+        copy,
+        own: () =>
+          this.assertRewrittenValueAllowed(tx, args, copy, { value, current }),
+        shownIn: async locale => {
+          const read =
+            liveIn.get(locale) ??
+            this.rewriteLiveDocument(tx, args, locale).then(
+              live => live.document
+            );
+          liveIn.set(locale, read);
+          keys ??= partKeysOf(args.fields, { executor: tx.getDrizzle() });
+          const live = await read;
+          await this.refuseRewrittenValueByFieldRules(tx, args, copy, {
+            ...rewriteShownIn({
+              field: args.field,
+              value,
+              current,
+              keys: await keys,
+              live,
+            }),
+            standing: live,
+          });
+        },
+      })
     );
     return { ...decided, liveBefore };
   }
@@ -7380,57 +7423,66 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * Refuse a copy's new value that a field rule keeps from the person the rewrite is made for,
+   * judged on the copy as an update of it is, against the value it replaces, in the form the write
+   * takes both: a replaced group or repeater that leaves out a value the person may not change
+   * would otherwise delete it. Laid over `standing`, the document of the language the rules are
+   * asked in, where one is given (`refuseRewriteKeptByFieldRules`). Nothing for the system.
+   */
+  private async refuseRewrittenValueByFieldRules(
+    tx: TransactionContext,
+    args: RewrittenValueJudged,
+    copy: FieldRewriteCopy,
+    judged: {
+      value: unknown;
+      current: unknown;
+      standing?: Record<string, unknown>;
+    }
+  ): Promise<void> {
+    const { params, fields, field, grants } = args;
+    if (params.overrideAccess) return;
+    await refuseRewriteKeptByFieldRules({
+      field,
+      written: this.rewritePayloadValue(args, judged.value),
+      current: this.restoredPayloadValue(args, judged.current),
+      copy,
+      rules: {
+        fields: addressableFields(fields) as unknown as FieldConfig[],
+        source: this.fieldGroupDataService,
+        access: { ...this.fieldGroupAccess(params), grants },
+        executor: tx.getDrizzle(),
+        ownRules: document =>
+          applyFieldWriteAccess({
+            kind: "collection",
+            slug: params.collectionName,
+            data: document,
+            operation: "update",
+            user: params.user,
+            authenticatedScope: params.authenticatedScope,
+            overrideAccess: false,
+            id: params.entryId,
+            grants,
+          }),
+      },
+      logContext: { collection: params.collectionName },
+      ...(judged.standing === undefined ? {} : { standing: judged.standing }),
+    });
+  }
+
+  /**
    * Refuse a copy's new value that the write would not take: one a field rule
    * keeps from the person it is made for, or one the field's own checks
    * refuse, named with the copy it was for. Nothing is written yet.
    */
   private async assertRewrittenValueAllowed(
     tx: TransactionContext,
-    args: {
-      params: RewriteParams;
-      collection: unknown;
-      fields: FieldDefinition[];
-      field: string;
-      localized: boolean;
-      grants: () => Promise<CallerGrants>;
-    },
+    args: RewrittenValueJudged,
     copy: FieldRewriteCopy,
     judged: { value: unknown; current: unknown }
   ): Promise<void> {
     const { params, fields, field } = args;
     const written = this.rewritePayloadValue(args, judged.value);
-    if (!params.overrideAccess) {
-      // Judged on a copy as an update of it is, against the value it
-      // replaces, in the form the write takes both: a replaced group or
-      // repeater that leaves out a value the person may not change would
-      // otherwise delete it.
-      const { grants } = args;
-      await refuseRewriteKeptByFieldRules({
-        field,
-        written,
-        current: this.restoredPayloadValue(args, judged.current),
-        copy,
-        rules: {
-          fields: addressableFields(fields) as unknown as FieldConfig[],
-          source: this.fieldGroupDataService,
-          access: { ...this.fieldGroupAccess(params), grants },
-          executor: tx.getDrizzle(),
-          ownRules: document =>
-            applyFieldWriteAccess({
-              kind: "collection",
-              slug: params.collectionName,
-              data: document,
-              operation: "update",
-              user: params.user,
-              authenticatedScope: params.authenticatedScope,
-              overrideAccess: false,
-              id: params.entryId,
-              grants,
-            }),
-        },
-        logContext: { collection: params.collectionName },
-      });
-    }
+    await this.refuseRewrittenValueByFieldRules(tx, args, copy, judged);
     // Judged by the language rules an update in that language is: a
     // translated field another language may leave blank is not required
     // there.
@@ -7884,7 +7936,9 @@ export class CollectionMutationService extends BaseService {
    * every language, do not allow it: such an entry has nothing to hold a change in for a publish,
    * so every save of it is live at once in every language. Asked on `tx` under the row lock, on the
    * whole document (`sharedFieldsSaveChanges`); each language's field rules are asked of the change
-   * by `refuseSharedChangeOfPublish`.
+   * by `refuseSharedChangeOfPublish`. Answers the filters those rules answered, matched on the
+   * locked row: the caller matches the written row against each once the write is done
+   * (`refusalMovedOutOfWriteFilters`), so the save cannot move the entry out of one.
    */
   private async refuseSharedSaveWithoutLifecycle(
     tx: TransactionContext,
@@ -7892,9 +7946,9 @@ export class CollectionMutationService extends BaseService {
       user: UserContext | undefined;
       authenticatedScope?: AuthenticatedScope;
     }
-  ): Promise<void> {
-    if (!contentDiffersByLanguage(args.collection as never)) return;
-    if ((await this.sharedFieldsSaveChanges(tx, args)).length === 0) return;
+  ): Promise<FilteredTransactionWrite[]> {
+    if (!contentDiffersByLanguage(args.collection as never)) return [];
+    if ((await this.sharedFieldsSaveChanges(tx, args)).length === 0) return [];
     const filtered: FilteredTransactionWrite[] = [];
     const denied = await withRuleLanguage(
       writeLanguagesFor(this.localization, EVERY_LOCALE),
@@ -7915,6 +7969,7 @@ export class CollectionMutationService extends BaseService {
         )
     );
     if (denied) throw errorFromServiceEnvelope(denied);
+    return filtered;
   }
 
   /**
@@ -20975,23 +21030,26 @@ export class CollectionMutationService extends BaseService {
           // that shows it: a shared change is asked every language's rules, the person's told every
           // language (`refuseSharedSaveWithoutLifecycle`) and each language's field rules below.
           if (!collectionHasStatus && params.overrideAccess !== true) {
-            await this.refuseSharedSaveWithoutLifecycle(tx, {
-              collection,
-              collectionName: params.collectionName,
-              entryId: params.entryId,
-              fields,
-              liveRow: preUpdateRow as Record<string, unknown> | undefined,
-              locale: localizedUpdate?.writeLocale ?? params.locale,
-              liveShared,
-              save: {
-                values: finalData,
-                components: componentFieldData,
-                manyToMany: manyToManyData,
-              },
-              componentSchemas: splitComponentSchemas,
-              user: params.user,
-              authenticatedScope: params.authenticatedScope,
-            });
+            // Matched again once the save is written, with the entry's other write filters.
+            const everyLanguageFilters =
+              await this.refuseSharedSaveWithoutLifecycle(tx, {
+                collection,
+                collectionName: params.collectionName,
+                entryId: params.entryId,
+                fields,
+                liveRow: preUpdateRow as Record<string, unknown> | undefined,
+                locale: localizedUpdate?.writeLocale ?? params.locale,
+                liveShared,
+                save: {
+                  values: finalData,
+                  components: componentFieldData,
+                  manyToMany: manyToManyData,
+                },
+                componentSchemas: splitComponentSchemas,
+                user: params.user,
+                authenticatedScope: params.authenticatedScope,
+              });
+            writeFilters.push(...everyLanguageFilters);
           }
           if (
             (transitionNextStatus === "published" || !collectionHasStatus) &&
@@ -28839,22 +28897,25 @@ export class CollectionMutationService extends BaseService {
         !collectionHasStatus &&
         !storeAsWorkingDraft
       ) {
-        await this.refuseSharedSaveWithoutLifecycle(tx, {
-          collection,
-          collectionName: params.collectionName,
-          entryId,
-          fields,
-          liveRow: existingEntry,
-          locale: defaultLanguage,
-          save: {
-            values: finalData,
-            components: componentFieldData,
-            manyToMany: manyToManyData,
-          },
-          componentSchemas: splitComponentSchemas,
-          user: params.user,
-          authenticatedScope: params.authenticatedScope,
-        });
+        // Matched again once the save is written, with this write's other filters.
+        const everyLanguageFilters =
+          await this.refuseSharedSaveWithoutLifecycle(tx, {
+            collection,
+            collectionName: params.collectionName,
+            entryId,
+            fields,
+            liveRow: existingEntry,
+            locale: defaultLanguage,
+            save: {
+              values: finalData,
+              components: componentFieldData,
+              manyToMany: manyToManyData,
+            },
+            componentSchemas: splitComponentSchemas,
+            user: params.user,
+            authenticatedScope: params.authenticatedScope,
+          });
+        filteredWrites.push(...everyLanguageFilters);
       }
       // A publish putting a shared change live, or any save of an entry with no lifecycle, is
       // asked each other language's field rules for that change, as the entry's own save asks it

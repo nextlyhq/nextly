@@ -29,6 +29,7 @@ import type {
   NamedField,
 } from "../../shared/lib/password-fields";
 import { assignRepeaterRowIds } from "../../shared/lib/repeater-row-ids";
+import { ruleDocuments } from "../../shared/lib/rule-documents";
 import type { WriteEventInput } from "../content-events/write-event";
 import { keepDeniedAtStoredOnUpdate } from "../field-groups/field-group-write-access";
 import type { SharedStructureShape } from "../i18n/shared-structure";
@@ -52,6 +53,8 @@ import {
   findPartDrafts,
   partKeysOf,
   partsWritten,
+  sharedChangeIn,
+  type PartKeys,
 } from "./part-drafts";
 import {
   outOfDateSharedFields,
@@ -114,18 +117,47 @@ export function sharedRewriteJudgedIn(args: {
 }
 
 /**
- * Runs a field-rule judgement of a rewritten copy once in each of `languages`, each told that
- * language alone, as a shared change is judged in every language that shows it; once, in the
- * language the rules are already told, where `languages` is null. Throws the first refusal.
+ * Judges a moved copy of a rewrite: its own checks once, in the language the rules are already told
+ * (`own`); and, for a rewrite judged in every language that shows it (`languages`), the field rules
+ * of each other language there (`shownIn`), each told that language alone, as a shared change is
+ * judged where it shows. The copy's own language is judged by its own checks alone, as a writer's
+ * own values are. Throws the first refusal.
  */
-export async function eachLanguageJudges(
-  languages: readonly string[] | null,
-  judge: () => Promise<void>
-): Promise<void> {
-  if (languages === null) return judge();
-  for (const locale of languages) {
-    await withRuleLanguage({ locale, locales: [locale] }, judge);
+export async function judgeRewrittenCopy(args: {
+  languages: readonly string[] | null;
+  copy: FieldRewriteCopy;
+  own: () => Promise<void>;
+  shownIn: (locale: string) => Promise<void>;
+}): Promise<void> {
+  await args.own();
+  for (const locale of args.languages ?? []) {
+    if (locale === args.copy.locale) continue;
+    await withRuleLanguage({ locale, locales: [locale] }, () =>
+      args.shownIn(locale)
+    );
   }
+}
+
+/**
+ * A rewritten copy's value, and the value it replaces, as another language is shown them: each a
+ * whole value of the field, its structure and shared values from the copy and that language's own
+ * text on any structure it holds (`sharedChangeIn`), so a text written in one language never reads
+ * as an edit of another's.
+ */
+export function rewriteShownIn(args: {
+  field: string;
+  value: unknown;
+  current: unknown;
+  keys: PartKeys;
+  /** The language's live document. */
+  live: Record<string, unknown>;
+}): { value: unknown; current: unknown } {
+  const shown = (value: unknown) =>
+    sharedChangeIn(
+      { [args.field]: value },
+      { keys: args.keys, live: args.live }
+    )[args.field];
+  return { value: shown(args.value), current: shown(args.current) };
 }
 
 /**
@@ -258,14 +290,24 @@ export async function refuseRewriteKeptByFieldRules(args: {
     "data" | "stored"
   >;
   logContext: Record<string, unknown>;
+  /**
+   * The document of the language the rules are asked in, as it stands without the rewrite: laid
+   * under the value judged (`ruleDocuments`), so a rule reads that language's own value of every
+   * other field. None judges the field alone.
+   */
+  standing?: Record<string, unknown>;
 }): Promise<void> {
   const { field, written, copy } = args;
   const sent: Record<string, unknown> = { [field]: structuredClone(written) };
-  const probe: Record<string, unknown> = { [field]: structuredClone(written) };
+  const { after, unchanged } = ruleDocuments({
+    stored: { ...args.standing, [field]: structuredClone(args.current) },
+    change: { [field]: structuredClone(written) },
+  });
+  const probe: Record<string, unknown> = after;
   const kept = await keepDeniedAtStoredOnUpdate({
     ...args.rules,
     data: probe,
-    stored: { [field]: structuredClone(args.current) },
+    stored: unchanged,
   });
   if (Object.hasOwn(probe, field) && sameSharedValue(probe[field], written)) {
     return;

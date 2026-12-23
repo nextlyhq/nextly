@@ -381,13 +381,14 @@ import {
 } from "../../versions/field-rewrite";
 import {
   draftsBehindLive,
-  eachLanguageJudges,
   fieldRewriteEvent,
   judgeRewriteCopies,
+  judgeRewrittenCopy,
   moveRewrittenDraftBases,
   proposeRewriteCopies,
   refuseRewriteKeptByFieldRules,
   rewriteChangesShared,
+  rewriteShownIn,
   type RewriteCopiesDecided,
   type RewriteLiveShared,
   rewrittenCopies,
@@ -10243,6 +10244,9 @@ export class SingleMutationService extends BaseService {
     args: SingleRewriteInTx,
     entryId: string
   ): Promise<string[]> {
+    const configured = (this.localization?.locales ?? []).map(l => l.code);
+    // A Single with no Draft/Published lifecycle shows every save at once, in every language.
+    if (args.singleMeta.status !== true) return configured;
     const main = await tx.selectOne<{ status?: unknown }>(
       args.singleMeta.tableName,
       {
@@ -10251,7 +10255,6 @@ export class SingleMutationService extends BaseService {
       }
     );
     const companion = args.companion;
-    const configured = (this.localization?.locales ?? []).map(l => l.code);
     if (companion?.hasStatus !== true) {
       return main?.status === "published" ? configured : [];
     }
@@ -10362,14 +10365,46 @@ export class SingleMutationService extends BaseService {
             refusal: args.sharedRewrite.refusal,
           })
         : null;
+    // Each other language showing a shared rewrite is asked its field rules of the copy as it is
+    // shown it, laid over its own live document (`rewriteShownIn`); each read once, on `tx`.
+    const liveIn = new Map<string, Promise<Record<string, unknown>>>();
+    let keys: ReturnType<typeof partKeysOf> | undefined;
     await judgeRewriteCopies(decided, (copy, value, current) =>
-      eachLanguageJudges(judgedIn, () =>
-        this.assertSingleRewriteAllowed(tx, args, entryId, {
-          copy,
-          value,
-          current,
-        })
-      )
+      judgeRewrittenCopy({
+        languages: judgedIn,
+        copy,
+        own: () =>
+          this.assertSingleRewriteAllowed(tx, args, entryId, {
+            copy,
+            value,
+            current,
+          }),
+        shownIn: async locale => {
+          const read =
+            liveIn.get(locale) ??
+            this.rewriteLiveSingle(
+              tx,
+              { ...args, translatedIn: locale },
+              entryId
+            ).then(live => live.document);
+          liveIn.set(locale, read);
+          keys ??= partKeysOf(singleMeta.fields, {
+            executor: tx.getDrizzle(),
+          });
+          const live = await read;
+          await this.refuseSingleRewriteByFieldRules(tx, args, entryId, {
+            copy,
+            ...rewriteShownIn({
+              field,
+              value,
+              current,
+              keys: await keys,
+              live,
+            }),
+            standing: live,
+          });
+        },
+      })
     );
     const localized = companion !== null;
     // Read before the live copy moves: a language change already behind on
@@ -10573,6 +10608,65 @@ export class SingleMutationService extends BaseService {
   }
 
   /**
+   * Refuse a copy's new value that a field rule keeps from the person the rewrite is made for,
+   * judged on the copy as an update of it is, against the value it replaces, in the form the write
+   * stores both. Laid over `standing`, the document of the language the rules are asked in, where
+   * one is given (`refuseRewriteKeptByFieldRules`). Nothing for the system.
+   */
+  private async refuseSingleRewriteByFieldRules(
+    tx: TransactionContext,
+    args: SingleRewriteInTx,
+    entryId: string,
+    judged: {
+      copy: FieldRewriteCopy;
+      value: unknown;
+      current: unknown;
+      standing?: Record<string, unknown>;
+    }
+  ): Promise<void> {
+    const { singleMeta, field, call } = args;
+    if (call.overrideAccess === true) return;
+    const slug = singleMeta.slug;
+    const fields = singleMeta.fields;
+    await refuseRewriteKeptByFieldRules({
+      field,
+      written: singleRewritePayload(fields, field, judged.value),
+      current: singleRewritePayload(fields, field, judged.current),
+      copy: judged.copy,
+      rules: {
+        fields: storedAtTopLevel(fields),
+        source: this.fieldGroupDataService,
+        access: {
+          ...fieldGroupWriteAccessOf(
+            {
+              user: call.user,
+              overrideAccess: false,
+              authenticatedScope: call.authenticatedScope,
+            },
+            this.fieldRuleVisitor
+          ),
+          grants: args.grants,
+        },
+        executor: tx.getDrizzle(),
+        ownRules: document =>
+          applyFieldWriteAccess({
+            kind: "single",
+            slug,
+            data: document,
+            operation: "update",
+            user: call.user,
+            authenticatedScope: call.authenticatedScope,
+            overrideAccess: false,
+            id: entryId,
+            grants: args.grants,
+          }),
+      },
+      logContext: { single: slug },
+      ...(judged.standing === undefined ? {} : { standing: judged.standing }),
+    });
+  }
+
+  /**
    * Refuse a copy's new value that a save would not take: one a field rule
    * keeps from the person it is made for, or one the field's own checks
    * refuse, named with the copy it was for. Nothing is written yet, and
@@ -10589,45 +10683,7 @@ export class SingleMutationService extends BaseService {
     const slug = singleMeta.slug;
     const fields = singleMeta.fields;
     const written = singleRewritePayload(fields, field, value);
-    if (call.overrideAccess !== true) {
-      // Judged on a copy as an update of it is, against the value it
-      // replaces, in the form the write stores both.
-      await refuseRewriteKeptByFieldRules({
-        field,
-        written,
-        current: singleRewritePayload(fields, field, judged.current),
-        copy,
-        rules: {
-          fields: storedAtTopLevel(fields),
-          source: this.fieldGroupDataService,
-          access: {
-            ...fieldGroupWriteAccessOf(
-              {
-                user: call.user,
-                overrideAccess: false,
-                authenticatedScope: call.authenticatedScope,
-              },
-              this.fieldRuleVisitor
-            ),
-            grants: args.grants,
-          },
-          executor: tx.getDrizzle(),
-          ownRules: document =>
-            applyFieldWriteAccess({
-              kind: "single",
-              slug,
-              data: document,
-              operation: "update",
-              user: call.user,
-              authenticatedScope: call.authenticatedScope,
-              overrideAccess: false,
-              id: entryId,
-              grants: args.grants,
-            }),
-        },
-        logContext: { single: slug },
-      });
-    }
+    await this.refuseSingleRewriteByFieldRules(tx, args, entryId, judged);
     const defaultLocale = this.localization?.defaultLocale ?? null;
     const issues = await validateEntryData(
       relationshipValidationView({ [field]: written }, fields),
