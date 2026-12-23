@@ -8,6 +8,9 @@ import type { SchemaTemplateKind } from "./schema-templates";
  * Used by collection/single create pages (prepopulated) and edit pages (prepended to loaded fields).
  */
 export const DEFAULT_SYSTEM_FIELDS: BuilderField[] = [
+  // Both are columns of the entity's own table, shared by every language (the slug unique across
+  // every entry), so neither is translated: said here, or a text field's default (translated)
+  // would show them as translatable.
   {
     id: "system_title",
     name: "title",
@@ -15,6 +18,7 @@ export const DEFAULT_SYSTEM_FIELDS: BuilderField[] = [
     type: "text",
     isSystem: true,
     validation: { required: true },
+    advanced: { localized: false },
   },
   {
     id: "system_slug",
@@ -23,6 +27,7 @@ export const DEFAULT_SYSTEM_FIELDS: BuilderField[] = [
     type: "text",
     isSystem: true,
     validation: { required: true },
+    advanced: { localized: false },
   },
 ];
 

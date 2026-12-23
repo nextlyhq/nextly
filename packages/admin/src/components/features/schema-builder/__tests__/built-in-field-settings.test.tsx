@@ -171,6 +171,10 @@ describe("a built-in field's settings, opened from its chip", () => {
     expect(
       within(panel).getByLabelText(/^Name in the database and API/)
     ).toBeDisabled();
+    // Every other General setting too: a change there would ride along when
+    // the title is sent for its Unique.
+    expect(within(panel).getByLabelText(/^Help text$/)).toBeDisabled();
+    expect(within(panel).getByLabelText(/^Default value$/)).toBeDisabled();
     expect(
       within(panel).getByRole("switch", { name: "Required" })
     ).toBeDisabled();
@@ -224,6 +228,11 @@ describe("a built-in field's settings, opened from its chip", () => {
     expect(
       within(panel).getByText("Every entry's slug is unique.")
     ).toBeInTheDocument();
+    // Kept on the collection's own table, unique across every entry, so it is
+    // never translated: the switch says so rather than the text-field default.
+    expect(
+      within(panel).getByRole("switch", { name: "Translatable" })
+    ).not.toBeChecked();
   });
 
   it("opens a Single's title fully read-only: its built-in fields are never saved", async () => {
