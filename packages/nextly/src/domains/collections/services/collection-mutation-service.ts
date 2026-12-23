@@ -14173,7 +14173,11 @@ export class CollectionMutationService extends BaseService {
       status: save.status,
       locale: save.locale,
       everyLanguage: save.everyLanguage,
-      translated: shape.localized === true && !!this.localization,
+      // A language's own part moves alone only where it keeps a status of its own
+      // (`keepsStatusPerLanguageIn`); one status is every language's, so its save moves the whole
+      // document, as the publish route's gate reads it from the translations table.
+      translated:
+        this.keepsStatusPerLanguageOf(collection) && !!this.localization,
       configured: (this.localization?.locales ?? []).map(l => l.code),
       defaultLocale: this.localization?.defaultLocale,
       caller: publishCallerOf(params),
@@ -20270,7 +20274,38 @@ export class CollectionMutationService extends BaseService {
       ) {
         const transitionOp =
           transitionNextStatus === "published" ? "publish" : "unpublish";
-        if (sweepAllLocales && transitionOp === "publish") {
+        // One status for every language on content that differs by language: a status this write
+        // moves is every language's, so the rule is asked once in each language, told that one
+        // and all of them, and any refusal refuses the write, as publishing every language asks
+        // it. Asked here, off the transaction's connection, whether or not the save's own gate
+        // already asked it in the language the save names.
+        const configuredLanguages =
+          this.localization?.locales.map(language => language.code) ?? [];
+        if (
+          keepsPerLanguage &&
+          !this.keepsStatusPerLanguageOf(collection) &&
+          configuredLanguages.length > 0
+        ) {
+          transitionGuard = {
+            op: transitionOp,
+            permissionDenied:
+              (await this.refusedInEachLanguage({
+                collectionName: params.collectionName,
+                entryId: params.entryId,
+                languages: configuredLanguages,
+                ask: () =>
+                  this.refusalOfLifecycleInLanguage(writeFilters, schema, {
+                    collectionName: params.collectionName,
+                    operation: transitionOp,
+                    entryId: params.entryId,
+                    user: accessUser,
+                    overrideAccess: params.overrideAccess,
+                    routeAuthorized: false,
+                    authenticatedScope: params.authenticatedScope,
+                  }),
+              })) ?? null,
+          };
+        } else if (sweepAllLocales && transitionOp === "publish") {
           // A write to every language that publishes asks the publish rule
           // once for each language it puts live, each time told that language
           // and all of them, as publishing every language does: a rule that
