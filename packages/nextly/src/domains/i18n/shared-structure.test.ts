@@ -472,6 +472,47 @@ describe("componentStructureShape", () => {
     });
   });
 
+  // Which one-instance field keeps a language's held text by its instance's id: one whose write
+  // keeps the id it is sent under. A field offering one field group whose instance is a row of its
+  // own (a field of the document, or one placed in a field group) is written in place, whatever id
+  // it is sent under, so its text stays kept by field name.
+  it("keys held text by instance only where the instance keeps the id it is sent under", () => {
+    const placing = (slug: string) =>
+      slug === "shell"
+        ? [
+            { name: "inside", type: "component", component: "hero" },
+            {
+              name: "box",
+              type: "group",
+              fields: [{ name: "boxed", type: "component", component: "hero" }],
+            },
+          ]
+        : fieldsOf(slug);
+    const one = { name: "panel", type: "component", component: "hero" };
+    const zone = {
+      name: "lead",
+      type: "component",
+      components: ["hero", "cta"],
+    };
+    expect(componentStructureShape(one, fieldsOf)?.fieldGroup).toBeUndefined();
+    expect(componentStructureShape(zone, fieldsOf)?.fieldGroup).toBe(true);
+    const shell = componentStructureShape(
+      { name: "shell", type: "component", component: "shell" },
+      placing
+    )!;
+    // Placed directly in a field group: a row of its own, written in place.
+    expect(shell.inner.inside?.fieldGroup).toBeUndefined();
+    // Inside a group: part of the group's value, which keeps the id it is sent.
+    expect(shell.inner.box?.inner.boxed?.fieldGroup).toBe(true);
+    // Inside a group of the document, the same.
+    expect(
+      sharedStructureShape(
+        { name: "frame", type: "group", fields: [one] },
+        fieldsOf
+      )?.inner.panel?.fieldGroup
+    ).toBe(true);
+  });
+
   it("reads a repeatable one as a list of instances", () => {
     const layout = {
       name: "layout",

@@ -369,6 +369,14 @@ describeEachDialectAndStorage(
         });
         await by.ok(by.save(path, "en", values("new en")));
         await by.ok(by.save(path, "de", values("new de")));
+        // Kept by part, the held field's instance is already the stored one, as its write keeps
+        // it. Kept whole, each language's draft holds the document as sent, and nothing is named.
+        if (perLanguageStorage) {
+          expect(one((await held(path, "de")).panel)).toMatchObject({
+            id: top,
+            words: "new de",
+          });
+        }
         await by.ok(by.save(path, "en", { status: "published" }));
         await by.ok(by.save(path, "de", { status: "published" }));
         for (const [locale, words] of [
