@@ -13,7 +13,13 @@
  * is asked about that is not approved. The broken gate question names French alone for a French
  * publish of such a document, so an approval of French puts English live unreviewed; the control
  * approves the shared part, and the same publish goes through. What went live is read as an
- * English visitor reads it.
+ * English visitor reads it. Three languages, so one neither named nor the default is in the site.
+ *
+ * A translated definition whose every translatable field is laid out in a group with no name gets
+ * no translations table where it runs either. Neither the code-first configuration nor the
+ * collection API takes a group with no name at the top (`assertTopLevelFieldsNamed`), so that
+ * shape is pinned by the helper's own tests against the table the runtime builds
+ * (`per-language-fields.test.ts`).
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -86,7 +92,7 @@ describe.each(
         perLanguageStorage: byPart,
         // A visitor's read is judged by the Public role a real boot makes.
         seedPublic: true,
-        localization: { locales: ["en", "fr"], defaultLocale: "en" },
+        localization: { locales: ["en", "fr", "de"], defaultLocale: "en" },
         fieldGroups: [
           defineFieldGroup({
             slug: "org_blurb",

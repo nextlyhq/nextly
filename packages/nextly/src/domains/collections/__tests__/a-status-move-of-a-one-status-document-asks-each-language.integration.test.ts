@@ -10,9 +10,12 @@
  * what every installation runs and is production-reachable; drafts kept whole is reachable in
  * tests only.
  *
- * The rules: one publisher's rule reads the language it is asked in alone and allows French only;
- * another's reads the languages a write involves (the documented form) and allows them where
- * English is not among them; a third allows everything.
+ * Three languages, so a language neither named nor the default is among those asked: English (the
+ * default), French (the one a save names) and German. The rules: publishers whose rule reads the
+ * language it is asked in alone, allowing French only, refusing German only, or allowing English
+ * only; one whose rule reads the languages a write involves (the documented form) and allows them
+ * where English is not among them; and one allowed everything. A save in a batch or on a caller's
+ * transaction writes the default language, and is asked in each language too.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -44,10 +47,20 @@ type Doc = Record<string, unknown>;
 
 /** Allows only where the language it is asked in is French. */
 const FRENCH_ASKED = "french-asked";
+/** Refuses only where the language it is asked in is German. */
+const GERMAN_REFUSED = "german-refused";
+/** Allows only where the language it is asked in is English. */
+const ENGLISH_ASKED = "english-asked";
 /** Allows where English is not among the languages a write involves. */
 const FRENCH_INVOLVED = "french-involved";
 const EVERYWHERE = "everywhere";
-const USERS = [FRENCH_ASKED, FRENCH_INVOLVED, EVERYWHERE] as const;
+const USERS = [
+  FRENCH_ASKED,
+  GERMAN_REFUSED,
+  ENGLISH_ASKED,
+  FRENCH_INVOLVED,
+  EVERYWHERE,
+] as const;
 
 function rule(args: {
   user?: { id?: unknown } | null;
@@ -57,6 +70,8 @@ function rule(args: {
   const id = args.user?.id;
   if (id === EVERYWHERE) return true;
   if (id === FRENCH_ASKED) return args.locale === "fr";
+  if (id === GERMAN_REFUSED) return args.locale !== "de";
+  if (id === ENGLISH_ASKED) return args.locale === "en";
   if (id === FRENCH_INVOLVED) {
     const locales = args.locales ?? [];
     return locales.length > 0 && !locales.includes("en");
@@ -70,7 +85,7 @@ type Shape = (typeof SHAPES)[number];
 /** Table names of this file's own, so files sharing these slugs never share a table. */
 const slugOf = (shape: Shape) =>
   shape === "translated without a table" ? "os_tr" : "os_mx";
-const SINGLE_CASES = 8;
+const SINGLE_CASES = 10;
 const singleSlugOf = (shape: Shape, slot: number) =>
   `${slugOf(shape)}_s${slot}`;
 
@@ -107,7 +122,7 @@ describe.each(
         dialect,
         perLanguageStorage: byPart,
         seedPublic: true,
-        localization: { locales: ["en", "fr"], defaultLocale: "en" },
+        localization: { locales: ["en", "fr", "de"], defaultLocale: "en" },
         fieldGroups: [
           defineFieldGroup({
             slug: "os_blurb",
@@ -322,6 +337,12 @@ describe.each(
           expect(await liveInEnglish(doc)).toBe(true);
         });
 
+        it(`[${reach}] a rule refusing only the German it is asked in may not take the document down by a French save`, async () => {
+          const doc = await documentOf(kind, shape, "published");
+          await frenchStatusSave(doc, GERMAN_REFUSED, "draft");
+          expect(await liveInEnglish(doc)).toBe(true);
+        });
+
         it(`[${reach}] control: one allowed every language takes it down by a French save and puts it live again`, async () => {
           const doc = await documentOf(kind, shape, "published");
           await frenchStatusSave(doc, EVERYWHERE, "draft");
@@ -331,5 +352,70 @@ describe.each(
         });
       });
     });
+
+    // A save in a batch or on a caller's transaction writes the default language, so a move of the
+    // one status is asked there in each language too.
+    describe.each(SHAPES)(
+      "collection, %s: a batch or held-transaction save",
+      shape => {
+        const DOORS = ["a batch save", "a save on a held transaction"] as const;
+
+        async function saveThrough(
+          door: (typeof DOORS)[number],
+          doc: Live,
+          who: string,
+          status: "published" | "draft"
+        ): Promise<void> {
+          const context = {
+            user: { id: who, email: `${who}@example.test` },
+          } as never;
+          const data = { status, _overwrite: true };
+          const service = t.getService("collectionService");
+          try {
+            if (door === "a batch save") {
+              await service.updateMany(
+                doc.slug,
+                [{ id: doc.id, data }],
+                context
+              );
+            } else {
+              await service.withTransaction(tx =>
+                service.updateEntryInTransaction(
+                  tx,
+                  doc.slug,
+                  doc.id,
+                  data,
+                  context
+                )
+              );
+            }
+          } catch {
+            // Read off what English shows below.
+          }
+        }
+
+        it.each(
+          DOORS.flatMap(door =>
+            [ENGLISH_ASKED, GERMAN_REFUSED].map(who => ({ door, who }))
+          )
+        )(
+          `[${reach}] $door by $who, whose rule reads the language it is asked in, may not take the document down`,
+          async ({ door, who }) => {
+            const doc = await documentOf("collection", shape, "published");
+            await saveThrough(door, doc, who, "draft");
+            expect(await liveInEnglish(doc)).toBe(true);
+          }
+        );
+
+        it.each(DOORS)(
+          `[${reach}] control: %s by one allowed every language takes the document down`,
+          async door => {
+            const doc = await documentOf("collection", shape, "published");
+            await saveThrough(door, doc, EVERYWHERE, "draft");
+            expect(await liveInEnglish(doc)).toBe(false);
+          }
+        );
+      }
+    );
   }
 );

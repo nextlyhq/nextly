@@ -1000,6 +1000,19 @@ interface SharedSaveJudged {
   >;
 }
 
+/**
+ * The refusal of `ask`, asked once in each of `languages`, each time told that one and all of them
+ * (`askEachLanguage`), the first refusal answering; asked once, in the language the rules are
+ * already told, where `languages` is empty.
+ */
+async function refusalAskedIn<R>(
+  languages: readonly string[],
+  ask: () => Promise<R | null>
+): Promise<R | null> {
+  if (languages.length === 0) return ask();
+  return (await askEachLanguage(languages, ask))?.refusal ?? null;
+}
+
 export class CollectionMutationService extends BaseService {
   /** The site's languages as they are now: the source may be the language registry. */
   private get localization(): SanitizedLocalizationConfig | undefined {
@@ -5355,6 +5368,23 @@ export class CollectionMutationService extends BaseService {
    * depth, read on `tx` where one is given. None without the field-group
    * service, which a boot without field groups does not register.
    */
+  /**
+   * The languages a status move of an entry of `collection` is asked in one by one: every
+   * configured language where its content differs by language but its one status is every
+   * language's (`keepsContentPerLanguage` without `keepsStatusPerLanguageIn`); none otherwise,
+   * where the move is asked once, in the language the write names.
+   */
+  private async oneStatusMoveLanguages(
+    collection: unknown,
+    executor?: unknown
+  ): Promise<string[]> {
+    if (this.keepsStatusPerLanguageOf(collection)) return [];
+    if (!(await this.keepsContentPerLanguageOf(collection, executor))) {
+      return [];
+    }
+    return this.localization?.locales.map(language => language.code) ?? [];
+  }
+
   /**
    * Whether the collection keeps a status of its own in each language, as its storage does
    * (`keepsStatusPerLanguageIn`): the one answer every decision about a language's own status of
@@ -17652,22 +17682,31 @@ export class CollectionMutationService extends BaseService {
     if ((collection as { status?: boolean }).status !== true) {
       return { publishDenied: null, unpublishDenied: null };
     }
+    // One status for every language on content that differs by language: a move of it is every
+    // language's, so each rule is asked once in each language, told that one and all of them, as
+    // the save of one entry asks it (`askEachLanguage`).
+    const everyLanguageAsked = await this.oneStatusMoveLanguages(
+      collection,
+      args.executor
+    );
     // Resolve both concurrently; each is judged on the caller's own grant (a
     // scoped API key on its scope), never route-authorized — the route attested
     // update/create, never publish/unpublish.
-    const asked = (operation: "publish" | "unpublish") =>
+    const askOnce = (operation: "publish" | "unpublish") => () =>
+      this.accessService.checkCollectionAccess({
+        collectionName: args.collectionName,
+        operation,
+        entryId: args.entryId,
+        user: args.accessUser,
+        overrideAccess: args.overrideAccess,
+        routeAuthorized: false,
+        authenticatedScope: args.authenticatedScope,
+        executor: args.executor,
+      });
+    const asked = async (operation: "publish" | "unpublish") =>
       operation === args.askedByCaller
-        ? Promise.resolve(null)
-        : this.accessService.checkCollectionAccess({
-            collectionName: args.collectionName,
-            operation,
-            entryId: args.entryId,
-            user: args.accessUser,
-            overrideAccess: args.overrideAccess,
-            routeAuthorized: false,
-            authenticatedScope: args.authenticatedScope,
-            executor: args.executor,
-          });
+        ? null
+        : refusalAskedIn(everyLanguageAsked, askOnce(operation));
     const [publishDenied, unpublishDenied] = await Promise.all([
       asked("publish"),
       asked("unpublish"),
@@ -24135,21 +24174,35 @@ export class CollectionMutationService extends BaseService {
       executor: tx.getDrizzle(),
       askedByCaller: named,
     });
-    if (!named || named === args.judgedLifecycle) return auth;
-    const denied = await this.refusalOfWriteInTransaction(
-      tx,
-      {
-        collectionName: args.collectionName,
-        operation: named,
-        entryId: args.entryId,
-        user: args.user,
-        overrideAccess: args.overrideAccess,
-        routeAuthorized: false,
-        authenticatedScope: args.authenticatedScope,
-        executor: tx.getDrizzle(),
-      },
-      args.filteredWrites
+    if (!named) return auth;
+    // A one-status move of content that differs by language is asked in each language, the
+    // caller's own judgement in the language it names included (`oneStatusMoveLanguages`).
+    const everyLanguageAsked = await this.oneStatusMoveLanguages(
+      await this.collectionService.getCollection(
+        args.collectionName,
+        tx.getDrizzle()
+      ),
+      tx.getDrizzle()
     );
+    if (named === args.judgedLifecycle && everyLanguageAsked.length === 0) {
+      return auth;
+    }
+    const askNamed = () =>
+      this.refusalOfWriteInTransaction(
+        tx,
+        {
+          collectionName: args.collectionName,
+          operation: named,
+          entryId: args.entryId,
+          user: args.user,
+          overrideAccess: args.overrideAccess,
+          routeAuthorized: false,
+          authenticatedScope: args.authenticatedScope,
+          executor: tx.getDrizzle(),
+        },
+        args.filteredWrites
+      );
+    const denied = await refusalAskedIn(everyLanguageAsked, askNamed);
     return named === "publish"
       ? { ...auth, publishDenied: denied }
       : { ...auth, unpublishDenied: denied };
@@ -28769,11 +28822,17 @@ export class CollectionMutationService extends BaseService {
         }));
       // The action this row's own gate already allowed stands as that answer:
       // its rule is not asked again with a chance to answer otherwise after
-      // the row's hooks have run.
+      // the row's hooks have run. Not for a one-status move of content that
+      // differs by language: the row's gate asked it once, in the language
+      // the write names, and the move is every language's, each asked above
+      // (`oneStatusMoveLanguages`).
+      const rowAnswerStands =
+        (await this.oneStatusMoveLanguages(collection, tx.getDrizzle()))
+          .length === 0;
       const transitionAuth: TransitionAuthorization =
-        rowAllowed === "publish"
+        rowAnswerStands && rowAllowed === "publish"
           ? { ...resolvedAuth, publishDenied: null }
-          : rowAllowed === "unpublish"
+          : rowAnswerStands && rowAllowed === "unpublish"
             ? { ...resolvedAuth, unpublishDenied: null }
             : resolvedAuth;
       const transitionDenied = await this.enforceTransitionUnderLock(tx, {
