@@ -730,6 +730,22 @@ describe("resolvePromotedDocument", () => {
           applyRules: denies("box"),
         })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      // A list whose rows carry ids, keyed by them, is a list still.
+      await expect(
+        resolve({
+          before: { payload: { v: null } },
+          live: { payload: [{ id: "a", secret: null }] },
+          applyRules: denies("payload"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      // And the same list unchanged publishes.
+      await expect(
+        resolve({
+          before: { payload: [{ id: "a", secret: null }] },
+          live: { payload: [{ id: "a", secret: null }] },
+          applyRules: denies("payload"),
+        })
+      ).resolves.toEqual({ payload: [{ id: "a", secret: null }] });
     });
 
     it("refuses a reorder of a list its publisher may not change at all", async () => {

@@ -1116,8 +1116,13 @@ function refusedLeaves(
  * still a change. Where either holds no container, there is nothing to tell here.
  */
 function containerKindChanged(a: unknown, b: unknown): boolean {
+  // A list keyed by its rows' ids (`keyedFromList`) is a list still.
   const kindOf = (value: unknown) =>
-    Array.isArray(value) ? "list" : isRecord(value) ? "record" : undefined;
+    Array.isArray(value) || (isRecord(value) && keyedFromList.has(value))
+      ? "list"
+      : isRecord(value)
+        ? "record"
+        : undefined;
   const kind = kindOf(a);
   const other = kindOf(b);
   if (kind === undefined || other === undefined) return false;
@@ -1127,10 +1132,11 @@ function containerKindChanged(a: unknown, b: unknown): boolean {
       (item, index) => index < b.length && containerKindChanged(item, b[index])
     );
   }
-  const left = a as Record<string, unknown>;
-  const right = b as Record<string, unknown>;
-  return Object.keys(left).some(
-    key => hasOwn(right, key) && containerKindChanged(left[key], right[key])
+  // A list kept as a list beside one keyed by ids is told apart too, though no current keying
+  // makes the two sides differ so.
+  if (!isRecord(a) || !isRecord(b)) return true;
+  return Object.keys(a).some(
+    key => hasOwn(b, key) && containerKindChanged(a[key], b[key])
   );
 }
 
@@ -1235,8 +1241,16 @@ function keyedList(
     const liveRow = at === undefined ? undefined : liveRows?.[at];
     assign(out, key, keyedByRowId(row, rows[index], liveRow));
   });
+  keyedFromList.add(out);
   return out;
 }
+
+/**
+ * The records {@link keyedList} built from lists, so a list keyed by its rows' ids is still told
+ * from a record by its kind (`containerKindChanged`). Only records made here, never one a caller
+ * holds.
+ */
+const keyedFromList = new WeakSet<object>();
 
 /** Each row's key in a keyed list (`rowKey`), by its id and occurrence; a row without one `~<index>`. */
 function rowKeys(rows: readonly unknown[]): string[] {
