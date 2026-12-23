@@ -155,7 +155,10 @@ import { narrows } from "../../../services/collections/trust-grant";
 import type { TrustBound } from "../../../services/collections/trust-grant";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
 import type { Logger } from "../../../services/shared";
-import { addressableFields } from "../../../shared/addressable-fields";
+import {
+  addressableFields,
+  addressableFieldsOf,
+} from "../../../shared/addressable-fields";
 import { BaseService } from "../../../shared/base-service";
 import {
   convertTimestampsToCamelCase,
@@ -15256,7 +15259,8 @@ export class CollectionMutationService extends BaseService {
     if (draftsKeptByPart()) return undefined;
     const localized =
       (args.collection as { localized?: boolean }).localized === true;
-    const fields = args.fields.flatMap(field =>
+    // The fields a group with no name lays out are stored on the row, as top-level ones are.
+    const fields = addressableFieldsOf(args.fields).flatMap(field =>
       typeof field.name === "string"
         ? [
             {
@@ -16038,6 +16042,22 @@ export class CollectionMutationService extends BaseService {
           ]
         : []
     );
+    // The shared fields a language's whole change is judged on: a group with no name lays its
+    // fields out on the row, so each is one of them.
+    const sharedFields = addressableFieldsOf(collection.fields ?? []).flatMap(
+      field =>
+        typeof field.name === "string"
+          ? [
+              {
+                name: field.name,
+                translatable: isFieldLocalized(
+                  field as Parameters<typeof isFieldLocalized>[0],
+                  collection.localized === true
+                ),
+              },
+            ]
+          : []
+    );
     const languages = new Map(
       [...statuses].map(([locale, status]) => [
         locale,
@@ -16074,7 +16094,7 @@ export class CollectionMutationService extends BaseService {
           ? {}
           : {
               pendingSharedEdits: sharedFieldsEdited(
-                fields,
+                sharedFields,
                 snapshotRecord(draft.snapshot),
                 args.row
               ),

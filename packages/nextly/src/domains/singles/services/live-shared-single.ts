@@ -227,6 +227,9 @@ export async function sharedComparison(args: {
   isComponentLocalized: (slug: string) => Promise<boolean>;
   unordered?: readonly string[];
 }): Promise<SharedComparison> {
+  // The fields stored at the document's own level, those laid out in a group with no name among
+  // them: each is a value of the document as a top-level field is.
+  const fields = addressableFields(args.fields) as unknown as FieldConfig[];
   const asked = new Map<string, Promise<boolean>>();
   const isLocalized = (slug: string): Promise<boolean> => {
     let answer = asked.get(slug);
@@ -240,7 +243,7 @@ export async function sharedComparison(args: {
   const fieldsOf = (slug: string) =>
     Promise.resolve(args.componentFields.get(slug) ?? null);
   const perLanguage = await perLanguageFieldNames(
-    args.fields,
+    fields,
     args.translated,
     isLocalized,
     fieldsOf
@@ -248,7 +251,7 @@ export async function sharedComparison(args: {
   const views = new Map<string, (value: unknown) => unknown>();
   const byHand = new Set<string>();
   const excluded = new Set(args.translated);
-  for (const field of args.fields) {
+  for (const field of fields) {
     if (!field.name || args.translated.has(field.name)) continue;
     if (!perLanguage.has(field.name) || !isFieldGroupField(field)) continue;
     // Compared even with no shared sub-fields: its instances are shared, and
@@ -266,11 +269,39 @@ export async function sharedComparison(args: {
   }
   for (const name of args.unordered ?? []) views.set(name, asIdSet);
   return {
-    shared: sharedFieldNames(args.fields, excluded, args.document),
-    // The same decimal written another way is the same shared value.
-    views: withDecimalsByValue(views, args.fields, args.componentFields),
+    shared: sharedFieldNames(fields, excluded, args.document),
+    // The same decimal written another way is the same shared value, and so is a checkbox kept
+    // as 1 or 0 where another copy keeps it as true or false.
+    views: withCheckboxesByValue(
+      withDecimalsByValue(views, fields, args.componentFields),
+      fields
+    ),
     byHand,
   };
+}
+
+/**
+ * The views a document's shared fields are compared through, with each top-level checkbox read as
+ * the yes or no it stands for: a store or a snapshot may keep it as 1 or 0, another copy as true or
+ * false, and the two are the same value.
+ */
+function withCheckboxesByValue(
+  views: SharedViews,
+  fields: readonly FieldConfig[]
+): SharedViews {
+  const all = new Map(views);
+  const asBoolean = (value: unknown): unknown =>
+    value === 1 || value === "1"
+      ? true
+      : value === 0 || value === "0"
+        ? false
+        : value;
+  for (const field of fields) {
+    if (!field.name || field.type !== "checkbox") continue;
+    const then = views.get(field.name);
+    all.set(field.name, then ? value => then(asBoolean(value)) : asBoolean);
+  }
+  return all;
 }
 
 /**
