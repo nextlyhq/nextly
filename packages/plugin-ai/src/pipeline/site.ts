@@ -29,6 +29,11 @@ export interface CollectionFacts {
   /** Its top-level field names, lowered; null where the site doesn't list them. */
   readonly fieldNames: ReadonlySet<string> | null;
   /**
+   * The same names spelled as declared, which a field is asked for by;
+   * absent where the site doesn't list them.
+   */
+  readonly declaredNames?: readonly string[];
+  /**
    * The dotted paths of its fields held back by their type (password and
    * email fields), at any depth, and of components whose fields can't be
    * read here, held back whole.
@@ -173,6 +178,7 @@ export function siteOf(ctx: PluginContext): PipelineSite {
         return {
           kind: "collection",
           fieldNames: new Set(names.map(name => name.toLowerCase())),
+          declaredNames: names,
           heldBackPaths: new Set(heldBackPathsOf(fields, components)),
           holdsSubmissions: holdsSubmissions(
             slug,
@@ -195,6 +201,7 @@ export function siteOf(ctx: PluginContext): PipelineSite {
       return {
         kind: "single",
         fieldNames: new Set(names.map(name => name.toLowerCase())),
+        declaredNames: names,
         heldBackPaths: new Set(heldBackPathsOf(single.fields, components)),
         holdsSubmissions: false,
       };
