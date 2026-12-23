@@ -58,10 +58,7 @@ import { relationshipValidationView } from "../../../shared/lib/field-transform"
 import { fieldWriteCaller } from "../../../shared/lib/field-write-caller";
 import { issuesTheReaderMaySee } from "../../../shared/lib/unreadable-field-issues";
 import { entryWriteContext } from "../../collections/services/stored-field-read";
-import {
-  applyFieldGroupWriteAccessToDocument,
-  holdsOneInstanceIn,
-} from "../../field-groups/field-group-write-access";
+import { applyFieldGroupWriteAccessToDocument } from "../../field-groups/field-group-write-access";
 import { readComponentSubtrees } from "../../field-groups/read-component-subtrees";
 import { fieldGroupWriteAccessOf } from "../../field-groups/services/field-group-mutation-service";
 import { referencedFieldGroupFields } from "../../field-groups/storage/field-group-field-type";
@@ -515,8 +512,10 @@ async function promotedDocument(
           stored: promoted,
           applyRules: promotionRules(ctx, live),
           // A field's one instance the caller sends without its id is the one held, as the save
-          // stores it: never kept beside it, nor refused for its id.
-          holdsOneInstance: holdsOneInstanceIn(ctx.fields),
+          // stores it, at any depth: never kept beside it, nor refused for its id.
+          definitions: shapeDefinitionsIn(ctx.fields, slug =>
+            ctx.componentFields?.(slug)
+          ),
         })
       ).kept
     );

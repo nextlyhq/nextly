@@ -188,7 +188,7 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
         update: zoneUpdate,
         stored: zoneStored,
         applyRules: denyLeadSecret,
-        holdsOneInstance: key => key === "lead",
+        definitions: severalAt([undefined, "lead"]),
       });
       expect(kept).toEqual({
         lead: [{ id: "X", _componentType: "gem", secret: "s", words: "new" }],
@@ -202,10 +202,71 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
           update: { lead: [{ _componentType: "pearl", words: "new" }] },
           stored: zoneStored,
           applyRules: denyLeadSecret,
-          holdsOneInstance: key => key === "lead",
+          definitions: severalAt([undefined, "lead"]),
         })
       ).rejects.toMatchObject({
         publicData: { errors: [{ code: "ROW_ID_REQUIRED", path: "lead" }] },
+      });
+    });
+
+    it("saves one sent without its id as the stored instance in a named group", async () => {
+      const denyBoxLeadSecret = (document: Record<string, unknown>) => {
+        const box = document.box as Record<string, unknown> | undefined;
+        for (const row of (box?.lead ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const { kept } = await keepDeniedAtStored({
+        update: { box: { lead: [{ _componentType: "gem", words: "new" }] } },
+        stored: {
+          box: { lead: [{ id: "X", _componentType: "gem", secret: "s" }] },
+        },
+        applyRules: denyBoxLeadSecret,
+        definitions: severalAt([undefined, "box.lead"]),
+      });
+      expect(kept).toEqual({
+        box: {
+          lead: [{ id: "X", _componentType: "gem", secret: "s", words: "new" }],
+        },
+      });
+    });
+
+    it("saves one sent without its id as the stored instance inside a field group's instance", async () => {
+      const definitions: ShapeDefinitions = {
+        oneOfSeveral: (owner, path) =>
+          owner === "stand" && path.join(".") === "lead",
+        holdsGroups: (owner, path) =>
+          (owner === undefined && path.join(".") === "stand") ||
+          (owner === "stand" && path.join(".") === "lead"),
+      };
+      const denyStandLeadSecret = (document: Record<string, unknown>) => {
+        const stand = document.stand as Record<string, unknown> | undefined;
+        for (const row of (stand?.lead ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const stand = (lead: Record<string, unknown>) => ({
+        id: "S1",
+        _componentType: "stand",
+        lead: [lead],
+      });
+      const { kept } = await keepDeniedAtStored({
+        update: { stand: stand({ _componentType: "gem", words: "new" }) },
+        stored: {
+          stand: stand({ id: "X", _componentType: "gem", secret: "s" }),
+        },
+        applyRules: denyStandLeadSecret,
+        definitions,
+      });
+      expect(kept).toEqual({
+        stand: stand({
+          id: "X",
+          _componentType: "gem",
+          secret: "s",
+          words: "new",
+        }),
       });
     });
 
@@ -274,6 +335,25 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
         errors: [{ code: "ROW_ID_REQUIRED", path: "parents[0].kids" }],
       },
     });
+  });
+
+  it("judges a row's stored siblings as the update leaves them, though the rules strip its own id", async () => {
+    // A repeater's own `id` field, protected, and a `secret` its writer may not change once the
+    // row is private: the update makes the row private, so the stored secret is judged under the
+    // update's `kind` and kept, not deleted as if the row were still public.
+    const rules = (document: Record<string, unknown>) => {
+      for (const row of (document.rows ?? []) as Record<string, unknown>[]) {
+        delete row.id;
+        if (row.kind === "private") delete row.secret;
+      }
+      return Promise.resolve();
+    };
+    const { kept } = await keepDeniedAtStored({
+      update: { rows: [{ id: "a", kind: "private" }] },
+      stored: { rows: [{ id: "a", kind: "public", secret: "S" }] },
+      applyRules: rules,
+    });
+    expect(kept.rows).toEqual([{ id: "a", kind: "private", secret: "S" }]);
   });
 
   it("never refuses a list the rules restore whole, saving the rest", async () => {

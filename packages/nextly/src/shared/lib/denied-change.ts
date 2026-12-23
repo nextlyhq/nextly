@@ -339,11 +339,12 @@ export async function keepDeniedAtStored(input: {
    */
   idlessCopies?: "refuse" | "keep";
   /**
-   * Whether a field directly on the update, by name, holds one instance of several field groups
-   * (`holdsOneOfSeveral`): one sent back in a list of one without its id is the stored one, as the
-   * save stores it, so it is paired with it here too rather than kept beside it or refused.
+   * What the definitions say of each field (`shapeDefinitionsIn`): a field's one instance of
+   * several field groups, sent back in a list of one without its id, is the stored one, as the
+   * save stores it, at any depth they place such a field, so it is paired with it here too rather
+   * than kept beside it or refused.
    */
-  holdsOneInstance?: (key: string) => boolean;
+  definitions?: ShapeDefinitions;
 }): Promise<{
   /** The document to write: the update, with denied values kept from the row. */
   kept: Record<string, unknown>;
@@ -368,12 +369,12 @@ export async function keepDeniedAtStored(input: {
   // A field's one instance sent without its id is the stored one: named so before the rules run,
   // so the rules, the restoration and the refusals below all take it for the instance it is.
   const update =
-    input.holdsOneInstance === undefined
+    input.definitions === undefined
       ? input.update
       : (instancesNamedAsLive(
           input.update,
           stored,
-          topLevelOneOfSeveral(input.holdsOneInstance)
+          input.definitions
         ) as Record<string, unknown>);
   const permitted = detachData(update);
   await input.applyRules(permitted);
@@ -385,7 +386,7 @@ export async function keepDeniedAtStored(input: {
   // the same update changes would be judged against that sibling's old value:
   // the stale verdict allows it, the restoration leaves it out, and the
   // whole-column write deletes a value the final document protects.
-  const asLeft = overlay(stored, permitted);
+  const asLeft = overlay(stored, permitted, update);
   const permittedStored = detachData(isRecord(asLeft) ? asLeft : stored);
   await input.applyRules(permittedStored);
   const putBack: RowsPutBack = new WeakMap();
@@ -1342,20 +1343,6 @@ function oneNamedAsLive(
   return one === undefined || id === undefined ? sent : [{ ...one, id }];
 }
 
-/**
- * The definitions a save's own rule pass has to hand: a field directly on the update, by name,
- * holds one of several field groups (`holdsOne`); nothing deeper is told.
- */
-function topLevelOneOfSeveral(
-  holdsOne: (key: string) => boolean
-): ShapeDefinitions {
-  return {
-    oneOfSeveral: (owner, path) =>
-      owner === undefined && path.length === 1 && holdsOne(path[0]),
-    holdsGroups: () => true,
-  };
-}
-
 /** The instance of a list of one sent without an id, naming a field group; none otherwise. */
 function unnamedOne(sent: unknown): Record<string, unknown> | undefined {
   if (!Array.isArray(sent) || sent.length !== 1) return undefined;
@@ -1932,27 +1919,42 @@ const isInstance = (value: unknown): boolean =>
  * update adds to a record is laid over too, since a rule reading a sibling
  * must see the sibling the update writes.
  */
-function overlay(stored: unknown, permitted: unknown): unknown {
+function overlay(
+  stored: unknown,
+  permitted: unknown,
+  /**
+   * The update as sent, before the rules ran: `permitted` row for row, with the ids a rule may
+   * strip (a repeater's own protected `id` field) still on its rows. Rows are paired by these, as
+   * the restoration pairs them. Omitted, by `permitted`'s own.
+   */
+  sent: unknown = permitted
+): unknown {
   if (permitted === undefined) return stored;
   if (Array.isArray(stored)) {
     if (!Array.isArray(permitted)) return stored;
-    // Each stored row with the permitted row naming it, if any: the stored list is the one paired
-    // against, so a row sent without an id is new and is laid over no stored row.
-    const sentOf = new Map(pairRowsById(stored, permitted).kept);
+    // Each stored row with the update row naming it, if any, by the update as sent: the stored
+    // list is the one paired against, so a row sent without an id is new and is laid over no
+    // stored row, and a row whose id the rules stripped is still laid over its own.
+    const ids =
+      Array.isArray(sent) && sent.length === permitted.length
+        ? sent
+        : permitted;
+    const sentOf = new Map(pairRowsById(stored, ids).kept);
     return stored.map((row, index) => {
       const at = sentOf.get(index);
-      return at === undefined ? row : overlay(row, permitted[at]);
+      return at === undefined ? row : overlay(row, permitted[at], ids[at]);
     });
   }
   if (!isRecord(stored)) return isRecord(permitted) ? stored : permitted;
   if (!isRecord(permitted)) return stored;
-  return overlayRecord(stored, permitted);
+  return overlayRecord(stored, permitted, isRecord(sent) ? sent : permitted);
 }
 
 /** {@link overlay} for one record: its own keys, then the ones the update adds. */
 function overlayRecord(
   stored: Record<string, unknown>,
-  permitted: Record<string, unknown>
+  permitted: Record<string, unknown>,
+  sent: Record<string, unknown> = permitted
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(stored)) {
@@ -1960,7 +1962,7 @@ function overlayRecord(
       out,
       key,
       hasOwn(permitted, key)
-        ? overlay(stored[key], permitted[key])
+        ? overlay(stored[key], permitted[key], sent[key])
         : stored[key]
     );
   }

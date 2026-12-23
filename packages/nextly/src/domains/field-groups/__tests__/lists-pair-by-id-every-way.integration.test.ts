@@ -30,6 +30,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  group,
   number,
   repeater,
   text,
@@ -104,6 +105,24 @@ describeEachDialect("lists pair by id", dialect => {
           number({ name: "quantity" }),
         ],
       }),
+      // The same, with a value no one may change once its row is private.
+      repeater({
+        name: "notes",
+        fields: [
+          text({ name: "id", access: { update: notTheWriter } }),
+          text({ name: "kind" }),
+          text({
+            name: "secret",
+            access: { update: ({ data }) => data?.kind !== "private" },
+          }),
+        ],
+      }),
+      // One instance of several in a named group, and in a field group's instance.
+      group({
+        name: "box",
+        fields: [fieldGroup({ name: "lead", components: ["gem", "pearl"] })],
+      }),
+      fieldGroup({ name: "stand", component: "stand" }),
     ];
 
     beforeAll(async () => {
@@ -128,6 +147,12 @@ describeEachDialect("lists pair by id", dialect => {
           defineFieldGroup({
             slug: "pearl",
             fields: [text({ name: "words" })],
+          }),
+          defineFieldGroup({
+            slug: "stand",
+            fields: [
+              fieldGroup({ name: "lead", components: ["gem", "pearl"] }),
+            ],
           }),
           defineFieldGroup({
             slug: "shelf",
@@ -155,7 +180,7 @@ describeEachDialect("lists pair by id", dialect => {
             fields: fields(),
           }),
         ],
-        singles: Array.from({ length: 12 }, (_, i) =>
+        singles: Array.from({ length: 24 }, (_, i) =>
           defineSingle({
             slug: `paired_home_${String(i + 1)}`,
             status: true,
@@ -378,6 +403,59 @@ describeEachDialect("lists pair by id", dialect => {
         const held = (await writer.read(path, "en", "&draft=1")).codes as Doc[];
         expect(held.map(row => row.quantity)).toContain(2);
       });
+
+      it("keeps a value its writer may not change once the row is private, though the rules strip the row's own id", async () => {
+        const path = await made(entity, {
+          notes: [{ id: "a", kind: "public", secret: "S" }],
+        });
+        const writer = await documentRequests(t, WRITER);
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          notes: [{ id: "a", kind: "private" }],
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        expect(await live(path, "notes")).toEqual([
+          expect.objectContaining({ id: "a", kind: "private", secret: "S" }),
+        ]);
+      });
+
+      it.each(["box", "stand"])(
+        "saves a field's one instance sent without its id as the stored one, inside %s",
+        async holder => {
+          const path = await made(entity, {
+            [holder]: {
+              lead: [{ _componentType: "gem", words: "old", secret: "s" }],
+            },
+          });
+          const before = (
+            await (await documentRequests(t, MAKER)).read(path, "en")
+          )[holder] as Doc;
+          // A read gives the one instance in a list of one, or by itself.
+          const stored = one(before.lead) as Doc;
+          const writer = await documentRequests(t, WRITER);
+          const answer = await writer.save(path, "en", {
+            title: "two",
+            [holder]: {
+              ...before,
+              lead: [{ _componentType: "gem", words: "new" }],
+            },
+            status: "published",
+          });
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          const after = (
+            await (await documentRequests(t, MAKER)).read(path, "en")
+          )[holder] as Doc;
+          expect([after.lead].flat()).toHaveLength(1);
+          expect(one(after.lead)).toEqual(
+            expect.objectContaining({
+              id: stored.id,
+              secret: "s",
+              words: "new",
+            })
+          );
+        }
+      );
 
       it("refuses a field group's own list resent without ids beside a protected stored instance", async () => {
         const path = await made(entity, {
