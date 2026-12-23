@@ -221,6 +221,7 @@ const INFO_OUTPUT = z.object({
     timeoutSeconds: z.number().optional(),
     rawSql: z.boolean(),
     completesLogins: z.boolean(),
+    issuesAiAppPasses: z.boolean(),
     secrets: z.array(z.string()),
     provides: z.array(z.string()),
     requires: z.record(z.string(), z.string()),
@@ -285,6 +286,10 @@ export function pluginInfoLines(info: PluginInfo, color: boolean): string[] {
   }
   keyValue("raw SQL", manifest.rawSql ? "declared" : "no");
   keyValue("finishes logins", manifest.completesLogins ? "declared" : "no");
+  keyValue(
+    "issues AI-app passes",
+    manifest.issuesAiAppPasses ? "declared" : "no"
+  );
   keyValue(
     "schemaVersion",
     manifest.schemaVersion === undefined

@@ -809,6 +809,12 @@ const LEDGER: Record<string, Entry> = {
     "A change of the AI access level writes its `ai-access` activity row through `recordAIAccessChange`.",
     "src/api/__tests__/ai-access.integration.test.ts"
   ),
+  // An owner turning a plugin's email to the owners off or on.
+  "pluginSuperAdminEmails.*": exempt(
+    "own-suite",
+    "An owner's choice to turn a plugin's email off or on writes one activity row naming the plugin, the event and the choice; reading the list changes nothing.",
+    "src/domains/email/__tests__/plugin-super-admin-email.integration.test.ts"
+  ),
   // The command line's browser sign-in, finished or refused.
   "cliSignIn.*": exempt(
     "own-suite",

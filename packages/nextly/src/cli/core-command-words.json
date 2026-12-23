@@ -24,6 +24,7 @@
   "jobs",
   "login",
   "logout",
+  "mcp",
   "media",
   "migrate",
   "migrate:baseline",

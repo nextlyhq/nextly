@@ -29,6 +29,11 @@ const ALLOWED_OWN = new Set([
   // The price list's one rule for which dated period is in effect, shared
   // with billing so the page shows the price a run is estimated with.
   path.join(HERE, "..", "budgets", "price-period.ts"),
+  // The instructions' limits, their count and their rules over values in
+  // hand, shared with the server so the page refuses and counts exactly as a
+  // save would. Neither imports anything but each other.
+  path.join(HERE, "..", "instructions", "limits.ts"),
+  path.join(HERE, "..", "instructions", "rules.ts"),
 ]);
 
 /** Each specifier a module brings in at run time: imports, re-exports and dynamic imports that aren't of types alone. */
