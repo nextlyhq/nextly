@@ -497,6 +497,45 @@ describe("VercelBlobStorageAdapter.uploadAt", () => {
   });
 });
 
+describe("VercelBlobStorageAdapter.publicHost", () => {
+  // `getPublicUrl("")` answers "" here, since a blob's path is already its
+  // full URL, so the site's own hosts would miss the store without this.
+  it("names the host a public store's blobs are served from", () => {
+    const adapter = new VercelBlobStorageAdapter({
+      token: "vercel_blob_rw_StoreAbc_dummy",
+      collections: { media: true },
+    });
+    expect(adapter.getPublicUrl("")).toBe("");
+    expect(adapter.publicHost()).toBe(
+      "storeabc.public.blob.vercel-storage.com"
+    );
+  });
+
+  it("names it from a store id when there is no token", () => {
+    const adapter = new VercelBlobStorageAdapter({
+      storeId: "store_Connected",
+      collections: { media: true },
+    });
+    expect(adapter.publicHost()).toBe(
+      "connected.public.blob.vercel-storage.com"
+    );
+  });
+
+  it("names none for a private store, or for credentials that name no store", () => {
+    const privateStore = new VercelBlobStorageAdapter({
+      token: "vercel_blob_rw_StoreAbc_dummy",
+      access: "private",
+      collections: { media: true },
+    });
+    const unnamed = new VercelBlobStorageAdapter({
+      token: "not-a-blob-token",
+      collections: { media: true },
+    });
+    expect(privateStore.publicHost()).toBeUndefined();
+    expect(unnamed.publicHost()).toBeUndefined();
+  });
+});
+
 describe("VercelBlobStorageAdapter.upload — how long a stored file may be kept", () => {
   const adapter = new VercelBlobStorageAdapter({
     token: "vercel_blob_rw_test_dummy_token_for_unit_tests",
