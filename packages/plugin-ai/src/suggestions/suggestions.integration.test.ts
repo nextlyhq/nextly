@@ -2980,6 +2980,52 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "refuses an accept whose group left out a child the rules keep, beside a sibling it did change",
+        async () => {
+          const suggestions = await startedSuggestions();
+          const made = await site.t.nextly.create({
+            collection: "notes",
+            overrideAccess: true,
+            data: {
+              title: "A heron",
+              alt: "meta",
+              meta: { caption: "old", secret: "keep" },
+            },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          // The secret is left out, a removal its rule refuses the editor;
+          // the caption changes, as the editor may.
+          const { kept } = await keepSuggestion(
+            suggestions.db,
+            suggestions.dialect,
+            {
+              ...seedOf(id, "meta"),
+              contentHash: hashOf({ caption: "old", secret: "keep" }),
+              proposedValue: { value: { caption: "new" } },
+            }
+          );
+          rowSecretLockedFor.add(site.ids.editor ?? "");
+          let refused: Answer;
+          try {
+            refused = await route("POST", `suggestions/${kept.id}/accept`, {
+              cookie: site.cookies.editor,
+            });
+          } finally {
+            rowSecretLockedFor.delete(site.ids.editor ?? "");
+          }
+          expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+          // Nothing of it saved, not even the change the editor may make.
+          expect((await read("notes", id))["meta"]).toMatchObject({
+            caption: "old",
+            secret: "keep",
+          });
+        },
+        SLOW
+      );
+
+      it(
         "refuses an accept clearing a JSON value a hook made refusable, the whole of it kept as it was",
         async () => {
           const suggestions = await startedSuggestions();
@@ -4089,6 +4135,8 @@ async function startSite(dialect: TestDialect): Promise<Site> {
                 access: {
                   read: (args: { user?: unknown }) =>
                     !secretHiddenFrom.has(callerIdOf(args)),
+                  update: (args: { user?: unknown }) =>
+                    !rowSecretLockedFor.has(callerIdOf(args)),
                 },
               },
             ],
