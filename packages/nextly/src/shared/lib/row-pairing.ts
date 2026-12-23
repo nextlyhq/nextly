@@ -55,22 +55,25 @@ const HALF_PAIR =
  * its sender's back, which a later resend of the same row would double.
  */
 export function malformedRowIdAt(data: unknown, path = ""): string | undefined {
-  if (Array.isArray(data)) {
-    for (const [index, row] of data.entries()) {
-      const at = `${path}[${String(index)}]`;
-      const id = (row as { id?: unknown } | null)?.id;
-      if (typeof id === "string" && HALF_PAIR.test(id)) return at;
-      const inner = malformedRowIdAt(row, at);
-      if (inner !== undefined) return inner;
-    }
-    return undefined;
-  }
-  if (typeof data !== "object" || data === null) return undefined;
-  for (const [key, value] of Object.entries(data)) {
-    const inner = malformedRowIdAt(value, path ? `${path}.${key}` : key);
+  const children = Array.isArray(data)
+    ? data.map((row, index) => [row, `${path}[${String(index)}]`] as const)
+    : typeof data === "object" && data !== null
+      ? Object.entries(data).map(
+          ([key, value]) => [value, path ? `${path}.${key}` : key] as const
+        )
+      : [];
+  for (const [child, at] of children) {
+    if (Array.isArray(data) && holdsHalfPairId(child)) return at;
+    const inner = malformedRowIdAt(child, at);
     if (inner !== undefined) return inner;
   }
   return undefined;
+}
+
+/** Whether a row's `id` is a string holding half of a surrogate pair. */
+function holdsHalfPairId(row: unknown): boolean {
+  const id = (row as { id?: unknown } | null)?.id;
+  return typeof id === "string" && HALF_PAIR.test(id);
 }
 
 /**
