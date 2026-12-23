@@ -53,7 +53,9 @@ async function reportOf(
     plan: null,
   } as unknown as OperationRunContext;
   const result = await emailTest!.run(context, { to: "dana@example.com" });
-  return emailTest!.text!(result as never).join("\n");
+  return emailTest!.text!(result as never, { color: false, again: [] }).join(
+    "\n"
+  );
 }
 
 describe("email test's report for a provider set in code", () => {
