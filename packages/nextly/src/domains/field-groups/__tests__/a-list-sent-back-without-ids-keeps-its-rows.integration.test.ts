@@ -18,6 +18,7 @@ import {
   defineCollection,
   defineFieldGroup,
   fieldGroup,
+  repeater,
   text,
 } from "../../../config";
 import {
@@ -53,6 +54,19 @@ describeEachDialect("a list sent back without ids", dialect => {
               text({ name: "secret", access: { update: notTheWriter } }),
             ],
           }),
+          // Its repeater is stored inside the instance's own row.
+          defineFieldGroup({
+            slug: "boxed",
+            fields: [
+              repeater({
+                name: "items",
+                fields: [
+                  text({ name: "words" }),
+                  text({ name: "secret", access: { update: notTheWriter } }),
+                ],
+              }),
+            ],
+          }),
           defineFieldGroup({
             slug: "note",
             fields: [
@@ -76,6 +90,7 @@ describeEachDialect("a list sent back without ids", dialect => {
                 component: "note",
                 repeatable: true,
               }),
+              fieldGroup({ name: "box", component: "boxed" }),
             ],
           }),
         ],
@@ -167,6 +182,33 @@ describeEachDialect("a list sent back without ids", dialect => {
         });
       }
       expect(seen[1]).toEqual(seen[0]);
+    });
+
+    it("refuses a repeater inside a field group sent back without ids, never doubling its rows", async () => {
+      const maker = await documentRequests(t, MAKER);
+      const created = await maker.ok(
+        maker.send("POST", "collections/tagged_pages/entries", {
+          title: "one",
+          box: { items: [{ words: "x", secret: "s1" }] },
+        })
+      );
+      const path = `collections/tagged_pages/entries/${String(created.id)}`;
+      const items = async () =>
+        (
+          ((await maker.ok(maker.send("GET", path))).box as Doc).items as Doc[]
+        ).map(({ id, words, secret }) => ({ id, words, secret }));
+      const before = await items();
+      const writer = await documentRequests(t, WRITER);
+      const box = (await writer.ok(writer.send("GET", path))).box as Doc;
+      const answer = await writer.save(path, "en", {
+        title: "two",
+        box: {
+          ...box,
+          items: (box.items as Doc[]).map(({ id: _id, ...row }) => row),
+        },
+      });
+      refusedForIds(answer);
+      expect(await items()).toEqual(before);
     });
 
     it("replaces rows that hold nothing protected with the rows sent", async () => {
