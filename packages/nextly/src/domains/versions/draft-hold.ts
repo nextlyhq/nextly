@@ -43,6 +43,12 @@ export interface DraftHoldInput {
    */
   changesLiveShared?: boolean;
   /**
+   * Whether the language this write is for already holds a working draft: a save that does not
+   * publish goes on into it, so what it holds is never left behind the language's own row, where
+   * a read of the draft would hide the save and a publish of it would undo it.
+   */
+  continuesHeldDraft?: boolean;
+  /**
    * The locale this write is for. A surface with no locale concept passes
    * nothing, which is what makes it decline a localized document rather than
    * key one under the wrong slot.
@@ -209,9 +215,11 @@ export function resolveDraftHold(input: DraftHoldInput): DraftHoldDecision {
     input.namedStatus === undefined && input.liveStatus === "published";
   const holdsShared =
     input.changesLiveShared === true && input.namedStatus !== "published";
+  const holdsPending =
+    input.continuesHeldDraft === true && input.namedStatus !== "published";
   const hold =
     eligible &&
-    (holdsEdit || holdsShared) &&
+    (holdsEdit || holdsShared || holdsPending) &&
     // A localized document whose locale this write cannot name is not held.
     !(input.documentLocalized && draftLocale === null);
   return { hold, draftLocale, eligible };

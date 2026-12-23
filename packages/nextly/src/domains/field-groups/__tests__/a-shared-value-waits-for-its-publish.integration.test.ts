@@ -64,11 +64,22 @@ const ENGLISH_PUBLISHER = "english-publisher";
 const oneLanguagePublish = ({
   locales,
   user,
+  target,
 }: {
   locales?: readonly string[];
   user?: unknown;
+  target?: { kind?: string };
 }) => {
   const who = String((user as { id?: unknown } | undefined)?.id ?? "");
+  // Asked to publish an entry's shared part, the French publisher is answered with a filter
+  // rather than a no: only while its shared flag reads "mine".
+  if (
+    who === FRENCH_PUBLISHER &&
+    target?.kind === "collection" &&
+    (locales ?? []).length > 1
+  ) {
+    return { sharedFlag: { equals: "mine" } } as unknown as boolean;
+  }
   const only =
     who === FRENCH_PUBLISHER
       ? "fr"
@@ -1160,6 +1171,58 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         300
       );
       expect(await shown()).toBe(false);
+    });
+
+    // A language holding a held change keeps its later saves that do not publish in that change,
+    // its translated values too, so the change never hides them and a publish of it keeps them.
+    it.each(HOLDERS)(
+      "keeps a later French save of %s's own values in French's held change",
+      async what => {
+        const path = await publishedInEnglish(what);
+        await by.ok(
+          by.save(path, "fr", {
+            title: "first",
+            sharedFlag: "held",
+            status: "draft",
+          })
+        );
+        await by.ok(by.save(path, "fr", { title: "second" }));
+        expect(await by.read(path, "fr", "&status=all&draft=1")).toMatchObject({
+          title: "second",
+          sharedFlag: "held",
+        });
+        expect(await liveFlag(path)).toBe("live");
+        const published = await by.publish(path, {
+          locales: ["fr"],
+          shared: true,
+        });
+        expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+          300
+        );
+        expect(await by.read(path, "fr")).toMatchObject({
+          title: "second",
+          sharedFlag: "held",
+        });
+      }
+    );
+
+    // A shared publish allowed under a filter holds the publish to it: a French publish taking
+    // the entry out of it is refused, and nothing of it goes live.
+    it("holds a French publish carrying a shared change to the filter the shared publish answered", async () => {
+      const path = await liveInEnglishAndFrench("an entry");
+      await by.ok(
+        by.save(path, "en", { sharedFlag: "mine", status: "published" })
+      );
+      expect(await liveFlag(path)).toBe("mine");
+      const frenchPublisher = await documentRequests(t, FRENCH_PUBLISHER);
+      const answer = await frenchPublisher.save(path, "fr", {
+        sharedFlag: "theirs",
+        status: "published",
+      });
+      expect(answer.status, JSON.stringify(answer.json)).toBeGreaterThanOrEqual(
+        400
+      );
+      expect(await liveFlag(path)).toBe("mine");
     });
   });
 });
