@@ -222,13 +222,63 @@ type CliCredentialColumn = (typeof COLUMNS)[number];
 type RawRow = Partial<Record<CliCredentialColumn, unknown>>;
 
 /**
- * The columns the table has in each adapter's database, read once per
- * adapter and shared by every store made over it.
+ * The only columns the table may lack: the seven AI-app passes added, which
+ * a database `nextly migrate` has not yet brought up to this release does
+ * not have. Any other column missing refuses every statement, naming
+ * `nextly migrate` ({@link notMigratedFor}), since reading it as null could
+ * let a credential through: a missing `revoked_at` would read as "not
+ * revoked", a missing `idle_ends_at` as "no idle end".
+ *
+ * A listed column the table lacks reads as null, so a null in each must
+ * mean the credential is refused or that the column is unused, never that a
+ * check passed. Each holds:
+ *
+ * - `connectionId`, `allowedByRoles`, `audience`, `clientId`, `redirectUri`
+ *   and `codeChallenge`: null and unused on a CLI sign-in and an agent pass;
+ *   an AI-app pass without any one of them is refused ({@link rowFrom}). A
+ *   filter on one the table lacks matches nothing.
+ * - `scope`: null and unused on a CLI sign-in and an agent pass. On an
+ *   AI-app pass a null is stored when its door gave none, so a null alone
+ *   cannot refuse it: an AI-app pass read from a table lacking any listed
+ *   column is refused instead ({@link rowFrom}), and is never read as one
+ *   whose door gave no scope.
  */
-const liveColumnsByAdapter = new WeakMap<
-  DrizzleAdapter,
-  Promise<ReadonlySet<CliCredentialColumn>>
->();
+const OPTIONAL_COLUMNS: readonly CliCredentialColumn[] = [
+  "connectionId",
+  "allowedByRoles",
+  "audience",
+  "clientId",
+  "redirectUri",
+  "codeChallenge",
+  "scope",
+];
+
+/** The columns no statement runs without, derived from the optional ones. */
+const REQUIRED_COLUMNS = COLUMNS.filter(
+  column => !OPTIONAL_COLUMNS.includes(column)
+);
+
+/**
+ * How long a read of the table's columns that found one missing stands: a
+ * server running when `nextly migrate` adds the columns reads them within
+ * this long, without asking the database on every statement until then.
+ */
+const LIVE_COLUMNS_RECHECK_MS = 60_000;
+
+/** A read of the table's columns, kept for an adapter. */
+interface LiveColumnsRead {
+  columns: Promise<ReadonlySet<CliCredentialColumn>>;
+  /** When the read began, by the clock of the store that began it. */
+  startedAt: number;
+  /** Whether it found every column: such a read stands for good. */
+  complete: boolean;
+}
+
+/**
+ * The columns the table has in each adapter's database, kept per adapter and
+ * shared by every store made over it, since one is made per request.
+ */
+const liveColumnsByAdapter = new WeakMap<DrizzleAdapter, LiveColumnsRead>();
 
 /**
  * The columns `nextly_cli_credentials` has in `adapter`'s database: the one
@@ -241,24 +291,44 @@ const liveColumnsByAdapter = new WeakMap<
  * the credential has a value for one that is missing; and a query filtering
  * on a missing column finds nothing, since no row can hold a value in it.
  *
- * Read once per adapter, not per statement, as the workflow sweep reads its
- * table once at start: a migration run while a server is up takes effect at
- * that server's next start. A failed read is not kept, so the next statement
- * asks again.
+ * Kept per adapter rather than read per statement, as the workflow sweep
+ * keeps its table. A read that found every column stands for good; one that
+ * found any missing stands for {@link LIVE_COLUMNS_RECHECK_MS}, aged by
+ * `now`, so a server running when `nextly migrate` adds them reads them
+ * again. `fresh` reads anew whatever is kept, for a statement that would
+ * otherwise act on a column being missing. A failed read is not kept, so the
+ * next statement asks again.
  */
 function liveColumnsOf(
-  adapter: DrizzleAdapter
+  adapter: DrizzleAdapter,
+  now: number,
+  { fresh }: { fresh: boolean }
 ): Promise<ReadonlySet<CliCredentialColumn>> {
-  const known = liveColumnsByAdapter.get(adapter);
-  if (known !== undefined) return known;
-  const reading = readLiveColumns(adapter);
-  liveColumnsByAdapter.set(adapter, reading);
-  reading.catch(() => {
-    if (liveColumnsByAdapter.get(adapter) === reading) {
-      liveColumnsByAdapter.delete(adapter);
+  const kept = liveColumnsByAdapter.get(adapter);
+  if (
+    kept !== undefined &&
+    !fresh &&
+    (kept.complete || now - kept.startedAt < LIVE_COLUMNS_RECHECK_MS)
+  ) {
+    return kept.columns;
+  }
+  const read: LiveColumnsRead = {
+    columns: readLiveColumns(adapter),
+    startedAt: now,
+    complete: false,
+  };
+  liveColumnsByAdapter.set(adapter, read);
+  read.columns.then(
+    columns => {
+      read.complete = columns.size === COLUMNS.length;
+    },
+    () => {
+      if (liveColumnsByAdapter.get(adapter) === read) {
+        liveColumnsByAdapter.delete(adapter);
+      }
     }
-  });
-  return reading;
+  );
+  return read.columns;
 }
 
 /** The table as the running dialect declares it, and its columns. */
@@ -364,15 +434,22 @@ async function insertLiveColumns(
 }
 
 /**
- * A credential that needs columns the table lacks, refused before anything
- * is written: the message names the command that adds them, and the columns
- * go to the log alone.
+ * A statement that needs columns the table lacks, refused before it runs:
+ * the message names the command that adds them, and the columns go to the
+ * log alone. `refused` says what is refused: one credential being made,
+ * which needs a column only it holds a value in, or every statement, when a
+ * column outside {@link OPTIONAL_COLUMNS} is missing.
  */
-function notMigratedFor(missing: readonly CliCredentialColumn[]): NextlyError {
+function notMigratedFor(
+  missing: readonly CliCredentialColumn[],
+  refused: "this-credential" | "every-statement"
+): NextlyError {
   return NextlyError.conflict({
     reason: "state",
     message:
-      "This site's database has not been migrated for this credential yet, so it was not made. Run `nextly migrate`, then try again.",
+      refused === "this-credential"
+        ? "This site's database has not been migrated for this credential yet, so it was not made. Run `nextly migrate`, then try again."
+        : "This site's database has not been migrated for CLI sign-ins and agent passes yet. Run `nextly migrate`, then try again.",
     logContext: {
       reason: "cli-credentials-not-migrated",
       table: CLI_CREDENTIALS_TABLE,
@@ -433,10 +510,16 @@ function roleIds(value: unknown): readonly string[] | null {
  * A row as the service reads it, or null for one it cannot trust: a purpose
  * that is none of the known ones, a required value missing, or an AI-app
  * pass without its connection, the roles it was allowed by, its audience,
- * or the client, redirect address and challenge its code is bound to. Such a
- * row is never acted on, so it refuses its token rather than guessing.
+ * or the client, redirect address and challenge its code is bound to. An
+ * AI-app pass read from a table lacking any of {@link OPTIONAL_COLUMNS}
+ * (`live`, the columns it was read in) is refused too, so a missing `scope`
+ * never reads as a door that gave none. Such a row is never acted on, so it
+ * refuses its token rather than guessing.
  */
-function rowFrom(raw: RawRow): CliCredentialRow | null {
+function rowFrom(
+  raw: RawRow,
+  live: ReadonlySet<CliCredentialColumn>
+): CliCredentialRow | null {
   const id = text(raw.id);
   const userId = text(raw.userId);
   const familyId = text(raw.familyId);
@@ -462,7 +545,8 @@ function rowFrom(raw: RawRow): CliCredentialRow | null {
     createdAt === null ||
     endsAt === null ||
     (raw.purpose === "ai-app-pass" &&
-      (connectionId === null ||
+      (lacksAny(live, OPTIONAL_COLUMNS) ||
+        connectionId === null ||
         allowedByRoles === null ||
         audience === null ||
         clientId === null ||
@@ -519,24 +603,62 @@ interface RoleSelect {
 
 /** The store over a site's database. */
 export function cliCredentialStore(
-  adapter: DrizzleAdapter
+  adapter: DrizzleAdapter,
+  options: {
+    /**
+     * The clock a kept read of the table's columns is aged by, in
+     * milliseconds since the epoch; the system clock unless given.
+     */
+    now?: () => number;
+  } = {}
 ): CliCredentialStore {
-  /** The rows a select finds, in the columns the table has. */
+  const now = options.now ?? (() => Date.now());
+
+  /**
+   * The columns the table has, as kept for the adapter, except that each of
+   * `needed`, and each column no statement runs without, is read as the
+   * table is now: a kept read lacking one is read again past what is kept,
+   * since `nextly migrate` may have added it since, so no statement skips a
+   * revocation or refuses a credential on a stale read. A column no
+   * statement runs without, still missing, refuses the statement.
+   */
+  async function liveColumns(
+    needed: readonly CliCredentialColumn[] = []
+  ): Promise<ReadonlySet<CliCredentialColumn>> {
+    const kept = await liveColumnsOf(adapter, now(), { fresh: false });
+    const live = lacksAny(kept, [...REQUIRED_COLUMNS, ...needed])
+      ? await liveColumnsOf(adapter, now(), { fresh: true })
+      : kept;
+    const missing = REQUIRED_COLUMNS.filter(column => !live.has(column));
+    if (missing.length > 0) throw notMigratedFor(missing, "every-statement");
+    return live;
+  }
+
+  /**
+   * The rows a select finds, in the columns the table has: `known`, when
+   * the caller has read them already.
+   */
   async function selectRows(
-    options: Omit<SelectOptions, "columns">
+    options: Omit<SelectOptions, "columns">,
+    known?: ReadonlySet<CliCredentialColumn>
   ): Promise<CliCredentialRow[]> {
-    const live = await liveColumnsOf(adapter);
+    const live = known ?? (await liveColumns());
     const rows = await adapter.select<RawRow>(CLI_CREDENTIALS_TABLE, {
       ...options,
       columns: COLUMNS.filter(column => live.has(column)),
     });
-    return rows.flatMap(raw => rowFrom(raw) ?? []);
+    return rows.flatMap(raw => rowFrom(raw, live) ?? []);
   }
 
   return {
     async insert(row) {
-      const live = await liveColumnsOf(adapter);
       const written = writtenRow(row);
+      // The columns this credential holds a value in are read as the table
+      // is now, so one `nextly migrate` added since is written, not refused.
+      const held = COLUMNS.filter(
+        column => written[column] !== null && written[column] !== undefined
+      );
+      const live = await liveColumns(held);
       const missing = COLUMNS.filter(column => !live.has(column));
       if (missing.length === 0) {
         await adapter.insert(CLI_CREDENTIALS_TABLE, written);
@@ -545,10 +667,8 @@ export function cliCredentialStore(
       // A value with no column to hold it: this credential needs what
       // `nextly migrate` adds, so nothing is written. A CLI sign-in and an
       // agent pass hold none, and are written without those columns.
-      const unheld = missing.filter(
-        column => written[column] !== null && written[column] !== undefined
-      );
-      if (unheld.length > 0) throw notMigratedFor(unheld);
+      const unheld = missing.filter(column => held.includes(column));
+      if (unheld.length > 0) throw notMigratedFor(unheld, "this-credential");
       await insertLiveColumns(adapter, written, live);
     },
 
@@ -560,12 +680,18 @@ export function cliCredentialStore(
     },
 
     async findForConnection(connectionId) {
-      if (lacksAny(await liveColumnsOf(adapter), ["connectionId"])) return [];
-      return selectRows({
-        where: {
-          and: [{ column: "connectionId", op: "=", value: connectionId }],
+      // Read as the table is now: a kept read from before `nextly migrate`
+      // would find none of the connection's passes, and leave them standing.
+      const live = await liveColumns(["connectionId"]);
+      if (!live.has("connectionId")) return [];
+      return selectRows(
+        {
+          where: {
+            and: [{ column: "connectionId", op: "=", value: connectionId }],
+          },
         },
-      });
+        live
+      );
     },
 
     async findUnrevokedFor(userId) {
@@ -597,16 +723,22 @@ export function cliCredentialStore(
           },
         ],
       };
+      // The columns first, so a table missing one these filters name is
+      // refused before either statement runs, never by the count's error.
+      const live = await liveColumns();
       const [rows, total] = await Promise.all([
-        selectRows({
-          where,
-          orderBy: [
-            { column: "createdAt", direction: "desc" },
-            { column: "id", direction: "desc" },
-          ],
-          limit,
-          offset,
-        }),
+        selectRows(
+          {
+            where,
+            orderBy: [
+              { column: "createdAt", direction: "desc" },
+              { column: "id", direction: "desc" },
+            ],
+            limit,
+            offset,
+          },
+          live
+        ),
         adapter.count(CLI_CREDENTIALS_TABLE, { where }),
       ]);
       return { rows, total };
@@ -632,6 +764,9 @@ export function cliCredentialStore(
     },
 
     async rotate(change) {
+      // Every column it writes and filters on is one no statement runs
+      // without: a table missing one is refused, naming `nextly migrate`.
+      await liveColumns();
       const moved = await adapter.updateCount(
         CLI_CREDENTIALS_TABLE,
         {
@@ -660,16 +795,12 @@ export function cliCredentialStore(
       // is not valid SQL on every dialect.
       if ("connectionId" in match && match.audienceIn?.length === 0) return;
       const matching = revokeMatching(match);
+      const filtered = matching.map(condition => condition.column);
       // A table without a column the match filters on, such as the
       // connection on a database not yet migrated, holds no row it matches.
-      const live = await liveColumnsOf(adapter);
-      if (
-        lacksAny(
-          live,
-          matching.map(condition => condition.column)
-        )
-      )
-        return;
+      // Read as the table is now, not as kept: a server running when
+      // `nextly migrate` adds the column must still end what it matches.
+      if (lacksAny(await liveColumns(filtered), filtered)) return;
       await adapter.updateCount(
         CLI_CREDENTIALS_TABLE,
         { revokedAt: at, revokedReason: reason },
