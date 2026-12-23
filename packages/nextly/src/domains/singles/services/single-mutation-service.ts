@@ -4103,6 +4103,19 @@ export class SingleMutationService extends BaseService {
         op: "publish" | "unpublish";
         permissionDenied: SingleResult | null;
       } | null = null;
+      // Whether the Single keeps any of its content per language, the answer its rules' language
+      // reads: read once here, before the transaction, for every shared check of this save.
+      const keepsPerLanguage = await this.keepsContentPerLanguageOf(singleMeta);
+      // One status for every language on content that differs by language: a status this write
+      // moves is every language's, so its rule is asked once in each language, told that one and
+      // all of them, and any refusal refuses the write, whether or not the save's own gate
+      // already asked it in the language the save names.
+      const configuredLanguages =
+        this.localization?.locales.map(language => language.code) ?? [];
+      const movesEveryLanguage =
+        keepsPerLanguage &&
+        !keepsStatusPerLanguageIn(singleMeta) &&
+        configuredLanguages.length > 0;
       // A write to every language that publishes is judged under the lock,
       // once for each language it puts live (below), not once here.
       if (
@@ -4116,8 +4129,23 @@ export class SingleMutationService extends BaseService {
         // A status-only write already asked this gate before its hooks ran;
         // where they left the action as it was, that answer stands, so a rule
         // is not asked twice about one write, its hooks run between.
-        const permissionDenied =
-          transitionOp === gate
+        const askTransition = () =>
+          checkSingleAccess({
+            slug,
+            operation: transitionOp,
+            user: options.user,
+            overrideAccess: options.overrideAccess,
+            trusted: options.trusted,
+            routeAuthorized: false,
+            rbacAccessControlService: this.rbacAccessControlService,
+            visitor: this.fieldRuleVisitor,
+            authenticatedScope: options.authenticatedScope,
+            logger: this.logger,
+          });
+        const permissionDenied = movesEveryLanguage
+          ? ((await askEachLanguage(configuredLanguages, askTransition))
+              ?.refusal ?? null)
+          : transitionOp === gate
             ? null
             : await checkSingleAccess({
                 slug,
@@ -4147,9 +4175,6 @@ export class SingleMutationService extends BaseService {
         }
       }
 
-      // Whether the Single keeps any of its content per language, the answer its rules' language
-      // reads: read once here, before the transaction, for every shared check of this save.
-      const keepsPerLanguage = await this.keepsContentPerLanguageOf(singleMeta);
       // As a collection entry's save: a publish of one language that carries a shared change is
       // also asked as a publish of the shared part, told every language; the default language's
       // only while another language is live. Asked here, off the transaction's connection; used
