@@ -528,6 +528,65 @@ export class JobsRepository {
   }
 
   /**
+   * One page of jobs, newest first by when each was queued, for a list that
+   * pages on with a cursor (`nextly jobs list`).
+   *
+   * Ordered by `createdAt`, then `id`, rather than `updatedAt` as
+   * {@link listRecent} is: a job's `updatedAt` moves each time it is tried,
+   * so a cursor on it would skip a job tried between two pages, or list it
+   * twice. Creation never moves, so `before` (the last row of the page
+   * before) continues exactly where that page ended. `exceptSlugs` leaves
+   * out job types another list already shows, applied in the query so the
+   * page still holds `limit` rows. Projected as {@link listRecent} is:
+   * never `input`.
+   */
+  async listPage(input: {
+    limit: number;
+    /** Restrict to these states. Omitted means every state. */
+    states?: readonly JobState[];
+    /** Leave out jobs of these types. */
+    exceptSlugs?: readonly string[];
+    /** Only jobs queued before this one, in the page's order. */
+    before?: { createdAt: Date; id: string };
+  }): Promise<JobSummaryRow[]> {
+    const conditions: NonNullable<WhereClause["and"]> = [];
+    if (input.states !== undefined) {
+      // No state asked for means no job, never every job.
+      if (input.states.length === 0) return [];
+      conditions.push({ column: "state", op: "IN", value: [...input.states] });
+    }
+    if (input.exceptSlugs !== undefined && input.exceptSlugs.length > 0) {
+      conditions.push({
+        column: "slug",
+        op: "NOT IN",
+        value: [...input.exceptSlugs],
+      });
+    }
+    if (input.before !== undefined) {
+      conditions.push({
+        or: [
+          { column: "createdAt", op: "<", value: input.before.createdAt },
+          {
+            and: [
+              { column: "createdAt", op: "=", value: input.before.createdAt },
+              { column: "id", op: "<", value: input.before.id },
+            ],
+          },
+        ],
+      });
+    }
+    return this.db.select<JobSummaryRow>(JOBS, {
+      columns: [...SUMMARY_COLUMNS],
+      ...(conditions.length === 0 ? {} : { where: { and: conditions } }),
+      orderBy: [
+        { column: "createdAt", direction: "desc" },
+        { column: "id", direction: "desc" },
+      ],
+      limit: input.limit,
+    });
+  }
+
+  /**
    * Jobs a runner may claim now, oldest first.
    *
    * `ids` narrows the answer to those rows and changes nothing else: a row

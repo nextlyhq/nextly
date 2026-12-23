@@ -90,6 +90,26 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: true,
     personOnly: false,
   },
+  // Queueing a failed job again changes what the site does, and a repeat changes nothing more;
+  // the job then runs again, and what it sends reaches outside the site. Kept off the chat door.
+  "jobs.retry": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Running a pass of the queue now runs whatever is due, each job as the person who queued it:
+  // another pass runs other jobs, and the jobs may send webhooks and email.
+  "jobs.run": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // Going on from where a run stopped redoes nothing; agents don't resume runs.
   "jobs.resume": {
     level: "change",
@@ -98,6 +118,42 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     doors: ["local", "site"],
     chatExposed: false,
     personOnly: true,
+  },
+  // Read the site's webhooks: the list, and one webhook with its latest deliveries. Neither
+  // shows a secret; kept off the chat door.
+  "webhooks.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  "webhooks.get": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // A sample event to one webhook's address, and a past delivery sent again: each sends a
+  // request outside the site, and each run sends another. Neither changes stored content.
+  "webhooks.test": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  "webhooks.redeliver": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
   },
   // An agent's request for a new API key: making a key hands control over, so it is critical, and
   // each approved run makes another. Only a site makes keys, under the sign-in its door resolved.
