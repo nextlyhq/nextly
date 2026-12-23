@@ -20,7 +20,18 @@ import {
   screen,
 } from "@admin/__tests__/utils";
 
-const api = vi.hoisted(() => ({ discard: vi.fn() }));
+const api = vi.hoisted(() => ({
+  discard: vi.fn(),
+  toastError: vi.fn(),
+  toastSuccess: vi.fn(),
+}));
+vi.mock("@admin/components/ui", async importOriginal => {
+  const real = await importOriginal<typeof import("@admin/components/ui")>();
+  return {
+    ...real,
+    toast: { ...real.toast, error: api.toastError, success: api.toastSuccess },
+  };
+});
 vi.mock("@admin/services/versionApi", async importOriginal => {
   const real =
     await importOriginal<typeof import("@admin/services/versionApi")>();
@@ -29,6 +40,9 @@ vi.mock("@admin/services/versionApi", async importOriginal => {
     versionApi: { ...real.versionApi, discardSharedChanges: api.discard },
   };
 });
+
+import { parseApiError } from "@admin/lib/api/parseApiError";
+import { DISCARD_CHANGED_SINCE } from "@admin/lib/document-version";
 
 import { SAVE_FIRST, type SharedDiscardOffer } from "../shared-changes-copy";
 import { SharedChangesConfirm, SharedChangesNote } from "../SharedChangesNote";
@@ -231,5 +245,45 @@ describe("after a discard", () => {
       );
     });
     expect(onDiscarded).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the document again and says it changed when the discard meets a newer version, counting no discard", async () => {
+    const onDiscarded = vi.fn();
+    const queryClient = createTestQueryClient();
+    const invalidated = vi.spyOn(queryClient, "invalidateQueries");
+    const { result } = renderHook(
+      () =>
+        useSharedChangesNote({
+          ...OFFERED,
+          language: "French",
+          discard: { ...DISCARD, onDiscarded },
+        }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={queryClient}>
+            {children}
+          </QueryClientProvider>
+        ),
+      }
+    );
+    api.discard.mockRejectedValueOnce(
+      parseApiError(
+        {
+          error: {
+            code: "STALE_VERSION",
+            message: "Changed since.",
+            requestId: "r1",
+            data: { currentVersion: "5" },
+          },
+        },
+        409
+      )
+    );
+    await act(async () => {
+      await expect(result.current.confirm.onDiscard()).rejects.toBeTruthy();
+    });
+    expect(invalidated).toHaveBeenCalledWith({ queryKey: DISCARD.queryKey });
+    expect(api.toastError).toHaveBeenCalledWith(DISCARD_CHANGED_SINCE);
+    expect(onDiscarded).not.toHaveBeenCalled();
   });
 });

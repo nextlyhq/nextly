@@ -13,7 +13,27 @@ import { render, screen } from "@admin/__tests__/utils";
 const hooks = vi.hoisted(() => ({
   /** The version on screen in place of the live Single, or null for live. */
   viewing: null as unknown,
+  /** Whether a field reports work the form's values do not hold. */
+  fieldWork: false,
 }));
+
+vi.mock(
+  "@admin/components/features/entries/EntryForm/UnsavedWorkContext",
+  async importOriginal => {
+    const real =
+      await importOriginal<
+        typeof import("@admin/components/features/entries/EntryForm/UnsavedWorkContext")
+      >();
+    return {
+      ...real,
+      // The form's own state, with a field's unsaved work set by the test.
+      useFormUnsavedWork: (formIsDirty: boolean) => {
+        const own = real.useFormUnsavedWork(formIsDirty);
+        return hooks.fieldWork ? { ...own, hasUnsavedWork: true } : own;
+      },
+    };
+  }
+);
 
 vi.mock(
   "@admin/components/features/entries/EntryForm/entry-details-read",
@@ -99,6 +119,7 @@ const renderEditor = () =>
 
 beforeEach(() => {
   hooks.viewing = null;
+  hooks.fieldWork = false;
   window.localStorage.clear();
 });
 
@@ -113,6 +134,15 @@ describe("the Single editor's offer to discard shared changes", () => {
     hooks.viewing = pastVersion;
     renderEditor();
     expect(screen.getByText(NOTICE)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: ACTION })).toBeNull();
+  });
+
+  it("says why the discard waits while a field holds unsaved work the form's values do not", () => {
+    hooks.fieldWork = true;
+    renderEditor();
+    expect(screen.getByText(NOTICE).closest('[role="note"]')).toHaveTextContent(
+      "Save or discard your unsaved changes first."
+    );
     expect(screen.queryByRole("button", { name: ACTION })).toBeNull();
   });
 });

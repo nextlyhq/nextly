@@ -7,7 +7,8 @@
  * outside the form's values (the page builder's store) holds it too, as the
  * form's own unsaved edits do.
  */
-import { screen } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { render } from "@admin/__tests__/utils";
@@ -17,7 +18,17 @@ const hooks = vi.hoisted(() => ({
   viewing: null as unknown,
   /** Whether a field reports work the form's values do not hold. */
   fieldWork: false,
+  discard: vi.fn(),
 }));
+
+vi.mock("@admin/services/versionApi", async importOriginal => {
+  const real =
+    await importOriginal<typeof import("@admin/services/versionApi")>();
+  return {
+    ...real,
+    versionApi: { ...real.versionApi, discardSharedChanges: hooks.discard },
+  };
+});
 
 vi.mock("../DocumentBar", () => ({ DocumentBar: () => null }));
 vi.mock("../../PreviewMode/PreviewPanes", () => ({
@@ -125,5 +136,29 @@ describe("the entry editor's offer to discard shared changes", () => {
       "Save or discard your unsaved changes first."
     );
     expect(screen.queryByRole("button", { name: ACTION })).toBeNull();
+  });
+
+  it("discards shared changes kept by part from the note, end to end: asks first, sends this entry's discard, and closes once it is done", async () => {
+    const user = userEvent.setup();
+    hooks.discard.mockResolvedValue({
+      message: "Shared changes discarded.",
+      item: { discarded: ["title"], kept: [] },
+    });
+    render(<EntryForm collection={collection} entry={entry} mode="edit" />);
+    await user.click(screen.getByRole("button", { name: ACTION }));
+    const dialog = screen.getByRole("alertdialog");
+    expect(dialog).toHaveTextContent(
+      "Discards the shared changes you can edit, including ones saved from other languages."
+    );
+    expect(hooks.discard).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole("button", { name: ACTION }));
+    await waitFor(() => expect(hooks.discard).toHaveBeenCalledTimes(1));
+    expect(hooks.discard.mock.calls[0]?.[0]).toEqual({
+      kind: "collection",
+      slug: "posts",
+      entryId: "e1",
+    });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
   });
 });
