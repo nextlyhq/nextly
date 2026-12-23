@@ -2145,6 +2145,85 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "shows a reader of one language alone the entry's suggestions and origins in it, and answers both as missing to a reader of none",
+        async () => {
+          const suggestions = await startedSuggestions();
+          const made = await site.t.nextly.create({
+            collection: "dossiers",
+            overrideAccess: true,
+            data: { title: "A dossier", alt: "dossier alt" },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          await site.t.nextly.update({
+            collection: "dossiers",
+            id,
+            locale: "fr",
+            overrideAccess: true,
+            data: { title: "Un dossier", alt: "texte", _overwrite: true },
+          } as never);
+          const { kept } = await keepSuggestion(
+            suggestions.db,
+            suggestions.dialect,
+            { ...seedOf(id, "alt"), collection: "dossiers", language: "fr" }
+          );
+          await recordVersionOrigin(suggestions, {
+            collection: "dossiers",
+            entryId: id,
+            language: "fr",
+            via: "draft",
+            attribution: {
+              taskOwner: OWNER,
+              taskName: "alt-draft",
+              taskVersion: 2,
+              provider: "stub",
+              model: "small",
+              personId: site.ids.translator ?? null,
+              agentId: null,
+              agentName: null,
+              startedBy: "api",
+              madeByKeyId: null,
+              runId: null,
+            },
+            versions: [{ versionNo: 1, locale: "fr" }],
+          });
+          const list = `suggestions?collection=dossiers&entry=${id}`;
+          const origins = `suggestions/origins?collection=dossiers&entry=${id}`;
+          // The translator reads dossiers in French alone: both are theirs.
+          const listed = await route("GET", list, {
+            cookie: site.cookies.translator,
+          });
+          expect(listed.status, JSON.stringify(listed.json)).toBe(200);
+          expect(
+            (listed.json["items"] as Record<string, unknown>[]).map(
+              item => item["id"]
+            )
+          ).toEqual([kept.id]);
+          const found = await route("GET", origins, {
+            cookie: site.cookies.translator,
+          });
+          expect(found.status, JSON.stringify(found.json)).toBe(200);
+          expect(
+            (found.json["items"] as Record<string, unknown>[]).map(item => [
+              item["versionNo"],
+              item["language"],
+            ])
+          ).toEqual([[1, "fr"]]);
+          // A reader of notes alone reads dossiers in no language: both are
+          // missing to them.
+          expect(
+            (await route("GET", list, { cookie: site.cookies.reader })).status
+          ).toBe(404);
+          expect(
+            (await route("GET", origins, { cookie: site.cookies.reader }))
+              .status
+          ).toBe(404);
+        },
+        SLOW
+      );
+
+      it(
         "lists a French suggestion to a caller who may read the entry in French but not in the default language",
         async () => {
           const made = await site.t.nextly.create({

@@ -219,16 +219,30 @@ async function readFieldAs(
 }
 
 /**
- * The entry a document's suggestions are listed for, read as the caller:
- * the list is theirs to see only where the entry is.
+ * The entry a document's lists are read for, refused as missing where the
+ * caller may read it in none of the site's languages: each language is
+ * asked of by their own read of the entry in it, until one answers. Asked
+ * before anything the lists keep of the entry is read, so a refusal takes
+ * the same reads whatever is kept of it, and its timing says nothing of
+ * that; and a caller who may read the entry in one language alone (a
+ * translator) is let through, to what is theirs to see in it.
  */
-export async function requireReadable(
+export async function requireReadableInSomeLanguage(
+  site: SuggestionSite,
   ctx: PluginRouteContext,
   req: Request,
   collection: string,
   entryId: string
 ): Promise<void> {
-  await readTargetAs(ctx, req, { collection, entryId, language: null });
+  for (const language of site.languages()) {
+    const entry = await readTargetAs(ctx, req, {
+      collection,
+      entryId,
+      language,
+    }).catch(unreadableAsNull);
+    if (entry !== null) return;
+  }
+  throw notFound();
 }
 
 /**

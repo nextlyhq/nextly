@@ -18,7 +18,7 @@ import {
   readableSuggestions,
   recoverLapsedClaims,
   requirePerson,
-  requireReadable,
+  requireReadableInSomeLanguage,
   reviewSuggestion,
   suggestionView,
 } from "./review";
@@ -147,6 +147,10 @@ export function suggestionRoutes(runtime: AIRuntime): PluginRoute[] {
       handler: async (req, ctx) => {
         const site = siteOf(runtime);
         const { collection, entry, all, page, limit } = documentNamed(req);
+        // The entry first: one the caller may read in none of the site's
+        // languages is answered as missing before anything kept of it is
+        // read or settled.
+        await requireReadableInSomeLanguage(site, ctx, req, collection, entry);
         // A claim whose accept stopped mid-save is settled first: reopened
         // where its target is free, discarded where a newer one took it.
         await recoverLapsedClaims(
@@ -155,9 +159,7 @@ export function suggestionRoutes(runtime: AIRuntime): PluginRoute[] {
         );
         // Only those whose field the caller may read, each in its own
         // language: a caller who reads the entry in French alone sees its
-        // French suggestions. Where none is theirs to see, the entry itself
-        // is asked of, so one they may not read at all is answered as
-        // missing, as before. Which the caller may read is judged on each
+        // French suggestions. Which the caller may read is judged on each
         // suggestion's own value, so the whole list is read and judged, then
         // paged: every page and its facts count exactly what they may see.
         const listed = await suggestionsForDocument(
@@ -167,9 +169,6 @@ export function suggestionRoutes(runtime: AIRuntime): PluginRoute[] {
           all
         );
         const rows = await readableSuggestions(ctx, req, listed);
-        if (rows.length === 0) {
-          await requireReadable(ctx, req, collection, entry);
-        }
         const start = (page - 1) * limit;
         return respondList(
           rows.slice(start, start + limit).map(suggestionView),
@@ -185,14 +184,13 @@ export function suggestionRoutes(runtime: AIRuntime): PluginRoute[] {
       handler: async (req, ctx) => {
         const site = siteOf(runtime);
         const { collection, entry, page, limit } = documentNamed(req);
-        // The entry first, as the caller reads it in the site's default
-        // language: one they may not read is answered as missing before
-        // anything of its origins is read, so how long the answer takes says
-        // nothing of them. Then only the origins in a language the caller
-        // may read the entry in, each language asked of by their own read of
-        // the entry in it, as the suggestions list judges each suggestion in
-        // its own.
-        await requireReadable(ctx, req, collection, entry);
+        // The entry first: one the caller may read in none of the site's
+        // languages is answered as missing before anything of its origins is
+        // read, so how long the answer takes says nothing of them. Then only
+        // the origins in a language the caller may read the entry in, each
+        // language asked of by their own read of the entry in it, as the
+        // suggestions list judges each suggestion in its own.
+        await requireReadableInSomeLanguage(site, ctx, req, collection, entry);
         const languages = await languagesReadable(
           ctx,
           req,
