@@ -760,8 +760,11 @@ async function sendOneHop(
  * address was tried, so it propagates untouched. The last address's
  * rejection rethrows, so the caller sees the failure it would have seen
  * without the fallback.
+ *
+ * Exported for `ctx.publicDocuments` (`public-document.ts`), which sends to
+ * the addresses it vetted by this same rule rather than by a second one.
  */
-async function firstConnectedAddress(
+export async function firstConnectedAddress(
   method: string,
   addresses: readonly ResolvedAddress[],
   cancelled: () => boolean,
