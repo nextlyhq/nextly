@@ -765,9 +765,10 @@ function RepeatableComponent<TFieldValues extends FieldValues = FieldValues>({
 
       // A new instance carries an id of its own from the start, as a new repeater row does: the
       // server pairs a list's rows by id alone, so an instance added without one beside rows that
-      // were all removed would read as a resend whose ids were stripped.
+      // were all removed would read as a resend whose ids were stripped. A UUID, since the server
+      // keeps a new instance's id only where it is one.
       append({
-        id: freshId("instance"),
+        id: freshId(),
         ...defaultValues,
       } as TFieldValues[FieldArrayPath<TFieldValues>][number]);
     },
