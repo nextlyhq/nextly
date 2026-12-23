@@ -25,8 +25,13 @@ function withVideo(fields: Record<string, unknown>): RichTextValue {
   } as unknown as RichTextValue;
 }
 
+/**
+ * The passage's HTML. The converter answers `null` only for a value that is no passage, which
+ * this never is; the empty string stands in so every assertion below still reads text, and the
+ * words around the video, asserted in each case, would be missing from it.
+ */
 const html = (fields: Record<string, unknown>): string =>
-  convertRichTextToHtml(withVideo(fields), { styles: "none" });
+  convertRichTextToHtml(withVideo(fields), { styles: "none" }) ?? "";
 
 /** Ids that would carry something besides a video to the provider. */
 const CRAFTED: readonly (readonly [string, string])[] = [
