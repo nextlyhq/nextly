@@ -55,7 +55,7 @@ export const SYSTEM_RESOURCES = [
   // Who receives the site's system alerts: a background job that failed for
   // good, scheduled work that isn't running, email that isn't sending. Its one
   // permission, `receive-system-alerts`, is owners' only by default, so a
-  // client's own content admins are not sent the site's failures.
+  // site's own content admins are not sent its failures.
   "system-alerts",
 ] as const;
 

@@ -14,7 +14,7 @@
  *   `manage-background-jobs` for the two job alerts ({@link JOBS_SCREEN}),
  *   the email settings' read for email.
  *
- * A client's own content administrators, who usually hold the Admin role,
+ * A site's own content administrators, who usually hold the Admin role,
  * therefore get none of these unless an owner says so. A holder who loses
  * either permission stops seeing the alerts at once, since both are asked
  * again at read time.
