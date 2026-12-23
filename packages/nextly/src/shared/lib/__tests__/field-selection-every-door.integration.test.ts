@@ -344,5 +344,72 @@ describe.each(getConfiguredTestDialects())(
         }, 60_000);
       }
     }
+
+    /** What each door says when it refuses: the first problem's path and words. */
+    async function refusals(read: Read, select: Record<string, boolean>) {
+      const problemOf = (data: unknown) =>
+        (data as { errors?: Array<{ path: string; message: string }> })
+          ?.errors?.[0];
+
+      let directProblem: unknown;
+      try {
+        await direct(read, select);
+      } catch (error) {
+        directProblem = problemOf(
+          (error as { publicData?: unknown }).publicData
+        );
+      }
+
+      const segments =
+        read === "single"
+          ? ["singles", NOTICE]
+          : read === "byId"
+            ? ["collections", POSTS, "entries", postId]
+            : ["collections", POSTS, "entries"];
+      const { status, body } = await restGet(segments, select);
+      expect(status, JSON.stringify(body)).toBe(400);
+      const restProblem = problemOf(
+        (body as { error?: { data?: unknown } }).error?.data
+      );
+
+      const outcome = await list.run(
+        {
+          operation: readThroughRunPath.id,
+          input: { read, id: postId, select },
+          door: "local",
+          caller: ada,
+        },
+        {
+          activity: NO_ROWS,
+          approval: LOCAL_AND_DEPLOY_APPROVALS,
+          site: LOCAL_SITE,
+        }
+      );
+      expect(outcome.status).not.toBe("done");
+      const operationProblem = problemOf(
+        (outcome.error as { publicData?: unknown } | undefined)?.publicData
+      );
+
+      return { directProblem, restProblem, operationProblem };
+    }
+
+    for (const read of READS) {
+      it(`refuses a false entry naming no field in the same words on every door (${read})`, async () => {
+        // `bdoy` is a typo for `body`: answering it would hand back the very
+        // field the caller meant to leave out.
+        const what = read === "single" ? "this Single" : "this collection";
+        const expected = {
+          path: "select.bdoy",
+          message: `"bdoy" is not a field of ${what}, so select cannot leave it out.`,
+        };
+        const { directProblem, restProblem, operationProblem } = await refusals(
+          read,
+          { bdoy: false }
+        );
+        expect(directProblem, "direct").toMatchObject(expected);
+        expect(restProblem, "rest").toMatchObject(expected);
+        expect(operationProblem, "operation").toMatchObject(expected);
+      }, 60_000);
+    }
   }
 );

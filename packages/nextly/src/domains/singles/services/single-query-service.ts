@@ -116,7 +116,10 @@ import {
   type ReadAccessRedactions,
   type VisitorGrantsLoader,
 } from "../../../shared/lib/field-level-registry";
-import { applyFieldSelection } from "../../../shared/lib/field-selection";
+import {
+  applyFieldSelection,
+  assertOmittedFieldsKnown,
+} from "../../../shared/lib/field-selection";
 import { coerceDateFieldsToDate } from "../../../shared/lib/field-transform";
 import {
   reachesPasswordField,
@@ -1593,6 +1596,13 @@ export class SingleQueryService extends BaseService {
       if (accessDenied) {
         return accessDenied;
       }
+      // A `false` entry naming no field of the Single, refused past the read
+      // gate and before any read hook, in the words a collection read uses.
+      assertOmittedFieldsKnown(
+        options.select,
+        (singleMeta as { fields?: unknown }).fields,
+        "single"
+      );
 
       const statusFilter = resolveStatusFilter({
         collectionHasStatus:

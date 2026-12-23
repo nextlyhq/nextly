@@ -21,6 +21,10 @@
  * @module shared/lib/field-selection
  */
 
+import { NextlyError } from "../../errors/nextly-error";
+import { systemColumnNames } from "../../lib/system-columns";
+import { addressableFields } from "../addressable-fields";
+
 import { SYSTEM_TIMESTAMP_KEYS } from "./case-conversion";
 
 /** A read's field selection: field names (or dot paths) to `true` to include them, `false` to leave them out. */
@@ -76,6 +80,49 @@ export function selectionKeepsField(
   const chosen = selectedTopLevelFields(select);
   if (chosen.size > 0 && !chosen.has(name)) return false;
   return select[name] !== false;
+}
+
+/**
+ * Refuse a selection whose `false` entry names no field of the collection or
+ * Single, judged by each path's first segment.
+ *
+ * A `false` entry exists to keep a field out of the answer, so one that
+ * matches nothing (a typo, a renamed field) would hand back the very value
+ * the caller meant to leave out while looking like it worked. The known names
+ * are the entity's declared fields (found through groups with no name, which
+ * store their fields where they sit), `id`, and the system columns a response
+ * carries, in either spelling. A system column every response strips (the
+ * owner, the last changer) is refused in the same words as a missing field,
+ * so a read never tells the two apart.
+ *
+ * Called by the collection and Single reads before their read hooks, so the
+ * Direct API, REST and the operations refuse in the same words.
+ */
+export function assertOmittedFieldsKnown(
+  select: FieldSelection | undefined,
+  fields: unknown,
+  entity: "collection" | "single"
+): void {
+  const omitted = omittedFieldPaths(select);
+  if (omitted.length === 0) return;
+  const known = new Set<string>(["id"]);
+  for (const field of addressableFields(fields)) known.add(field.name);
+  for (const name of systemColumnNames(
+    column => column.appliesTo.includes(entity) && !column.strippedFromResponses
+  )) {
+    known.add(name);
+  }
+  const unknown = omitted.filter(path => !known.has(path.split(".")[0]));
+  if (unknown.length === 0) return;
+  const what = entity === "single" ? "this Single" : "this collection";
+  throw NextlyError.validation({
+    errors: unknown.map(path => ({
+      path: `select.${path}`,
+      code: "SELECT_UNKNOWN_FIELD",
+      message: `"${path}" is not a field of ${what}, so select cannot leave it out.`,
+    })),
+    logContext: { reason: "select-unknown-field", entity },
+  });
 }
 
 /** The keys every answer keeps, whatever the selection says. */

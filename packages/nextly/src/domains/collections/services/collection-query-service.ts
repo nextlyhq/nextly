@@ -118,7 +118,11 @@ import {
   runFieldHooks,
   type VisitorGrantsLoader,
 } from "../../../shared/lib/field-level-registry";
-import { applyFieldSelection } from "../../../shared/lib/field-selection";
+import {
+  applyFieldSelection,
+  assertOmittedFieldsKnown,
+  omittedFieldPaths,
+} from "../../../shared/lib/field-selection";
 import {
   assertFieldGroupPathsFilterable,
   assertFilterableFields,
@@ -4676,6 +4680,14 @@ export class CollectionQueryService extends BaseService {
       // after it would come after those effects. A withheld key is named as
       // unknown, so what the caller may not sort by is not told apart from
       // what does not exist.
+      // A `false` entry naming no field of the collection, refused here with
+      // the sort keys and for the same reason: before any read hook, and only
+      // past the read gate.
+      assertOmittedFieldsKnown(
+        params.select,
+        collectionFieldsFor(collection),
+        "collection"
+      );
       if (params.unknownSort === "refuse") {
         const unknownSortKeys = sortKeys
           .map(key => key.field)
@@ -6351,6 +6363,18 @@ export class CollectionQueryService extends BaseService {
       });
       if (access.denied) {
         return access.denied;
+      }
+      // A `false` entry naming no field of the collection, refused past the
+      // read gate and before any read hook, as a list refuses it. The
+      // collection is read only when the selection leaves something out.
+      if (omittedFieldPaths(params.select).length > 0) {
+        assertOmittedFieldsKnown(
+          params.select,
+          collectionFieldsFor(
+            await this.collectionService.getCollection(params.collectionName)
+          ),
+          "collection"
+        );
       }
       // A working draft is shown only where no read rule's filter is in force:
       // the filter is judged against the live row, and the draft's content,

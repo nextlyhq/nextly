@@ -3,8 +3,10 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { NextlyError } from "../../../errors/nextly-error";
 import {
   applyFieldSelection,
+  assertOmittedFieldsKnown,
   omittedFieldPaths,
   selectedFieldPaths,
   selectedTopLevelFields,
@@ -155,5 +157,71 @@ describe("selectionKeepsField", () => {
     expect(selectionKeepsField({ body: false }, "body")).toBe(false);
     expect(selectionKeepsField({ body: false }, "title")).toBe(true);
     expect(selectionKeepsField({ "author.bio": false }, "author")).toBe(true);
+  });
+});
+
+describe("assertOmittedFieldsKnown", () => {
+  const fields = [
+    { name: "title", type: "text" },
+    { name: "body", type: "text" },
+    // A group with no name stores its fields where it sits.
+    { type: "row", fields: [{ name: "summary", type: "text" }] },
+  ];
+
+  /** The refusal's errors, or null when it does not refuse. */
+  function refusal(
+    select: Record<string, boolean>,
+    entity: "collection" | "single" = "collection"
+  ) {
+    try {
+      assertOmittedFieldsKnown(select, fields, entity);
+      return null;
+    } catch (error) {
+      expect(error).toBeInstanceOf(NextlyError);
+      return (error as NextlyError).publicData as {
+        errors: Array<{ path: string; code: string; message: string }>;
+      };
+    }
+  }
+
+  it("accepts false entries naming declared fields, system fields and the id", () => {
+    expect(
+      refusal({
+        body: false,
+        summary: false,
+        "title.x": false,
+        id: false,
+        createdAt: false,
+        updated_at: false,
+        status: false,
+      })
+    ).toBeNull();
+  });
+
+  it("refuses a false entry naming no field, with the path and one message", () => {
+    expect(refusal({ bdoy: false, title: false })?.errors).toEqual([
+      {
+        path: "select.bdoy",
+        code: "SELECT_UNKNOWN_FIELD",
+        message:
+          '"bdoy" is not a field of this collection, so select cannot leave it out.',
+      },
+    ]);
+    expect(refusal({ "nope.inner": false }, "single")?.errors[0]?.message).toBe(
+      '"nope.inner" is not a field of this Single, so select cannot leave it out.'
+    );
+  });
+
+  it("refuses a system column every response strips, in the same words", () => {
+    // The owner is never in an answer, so a read must not tell it apart from
+    // a field that does not exist.
+    expect(refusal({ createdBy: false })?.errors[0]?.message).toBe(
+      '"createdBy" is not a field of this collection, so select cannot leave it out.'
+    );
+  });
+
+  it("leaves unknown true entries alone", () => {
+    expect(refusal({ nosuchfield: true })).toBeNull();
+    expect(refusal({})).toBeNull();
   });
 });
