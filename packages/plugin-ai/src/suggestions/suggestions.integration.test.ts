@@ -2917,6 +2917,65 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "lists each open suggestion in the state its field is in now, as its detail does, without waiting for a review",
+        async () => {
+          const { db, dialect } = await startedSuggestions();
+          const id = await entry("notes", "the baseline");
+          const { kept } = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "alt"),
+            contentHash: hashOf("the baseline"),
+          });
+          const list = `suggestions?collection=notes&entry=${id}`;
+          const stateIn = async () => {
+            const listed = await route("GET", list, {
+              cookie: site.cookies.editor,
+            });
+            const items = listed.json["items"] as Record<string, unknown>[];
+            const detail = await route("GET", `suggestions/${kept.id}`, {
+              cookie: site.cookies.editor,
+            });
+            return {
+              listed: items.find(item => item["id"] === kept.id)?.["state"],
+              detail: detail.json["state"],
+            };
+          };
+          const editAlt = (alt: string) =>
+            site.t.nextly.update({
+              collection: "notes",
+              id,
+              overrideAccess: true,
+              data: { alt, _overwrite: true },
+            } as never);
+
+          expect(await stateIn()).toEqual({
+            listed: "waiting",
+            detail: "waiting",
+          });
+          // The field edited: the list says so before anyone reviews it.
+          await editAlt("edited by hand");
+          const listedFirst = await route("GET", list, {
+            cookie: site.cookies.editor,
+          });
+          expect(
+            (listedFirst.json["items"] as Record<string, unknown>[]).find(
+              item => item["id"] === kept.id
+            )?.["state"]
+          ).toBe("outdated");
+          expect(await stateIn()).toEqual({
+            listed: "outdated",
+            detail: "outdated",
+          });
+          // And back at its baseline: waiting again, in the list first.
+          await editAlt("the baseline");
+          expect(await stateIn()).toEqual({
+            listed: "waiting",
+            detail: "waiting",
+          });
+        },
+        SLOW
+      );
+
+      it(
         "sends a suggestion's run the entry as its caller could edit it, the pending draft where one is held, and keeps it against that same read",
         async () => {
           // Published, with a pending edit held as its draft: the title the

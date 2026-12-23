@@ -301,9 +301,31 @@ export async function readableSuggestions(
       shape = fieldShapeOf(ctx, row.collection, row.field);
       shapes.set(shapeKey, shape);
     }
-    if (suggestionReadable(entry, row, await shape)) shown.push(row);
+    if (suggestionReadable(entry, row, await shape)) {
+      shown.push(asItStandsNow(row, entry));
+    }
   }
   return shown;
+}
+
+/**
+ * An open suggestion with its state as its field stands now in `entry`, the
+ * caller's editor's view: waiting where the field's hash is still the one it
+ * was made against, outdated where it moved. Worked out as the list is read
+ * and not written back, so a list read writes nothing; a review or an accept
+ * brings the stored state in line ({@link reconcile}). Any other state is
+ * left as it is.
+ */
+function asItStandsNow(
+  row: SuggestionRow,
+  entry: Record<string, unknown>
+): SuggestionRow {
+  if (row.state !== "waiting" && row.state !== "outdated") return row;
+  const now =
+    contentHashOf(entry[row.field] ?? null) === row.contentHash
+      ? "waiting"
+      : "outdated";
+  return now === row.state ? row : { ...row, state: now };
 }
 
 /**
