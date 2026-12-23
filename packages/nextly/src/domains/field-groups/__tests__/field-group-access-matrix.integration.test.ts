@@ -25,8 +25,8 @@
  * fixed. The access invariant is asserted in every refused half all the same: no row lets a denied
  * value land. How many halves the classifier gives each bug is printed and pinned (`CLASSIFIED`).
  *
- * Left for a matrix of its own: zones holding several instances, the restore path, and a value set
- * only in another language.
+ * Zones holding several instances, the restore path, and a value set only in another language are
+ * judged in a matrix of their own (`field-group-access-matrix-lists-restores-languages`).
  */
 // Set before the harness boots: signing API keys reads it once.
 process.env.NEXTLY_SECRET =
@@ -54,6 +54,13 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 
+import {
+  type AxisValues,
+  combinations,
+  pairsOf,
+  pairwise,
+  takeAwayWaiting,
+} from "./helpers/access-matrix";
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
 const ENTITIES = ["entry", "Single"] as const;
@@ -115,7 +122,7 @@ const ruleFields = () =>
   ]);
 
 /** Each axis's values, in the order rows are generated. */
-const AXIS_VALUES: { [K in keyof Row]: readonly Row[K][] } = {
+const AXIS_VALUES: AxisValues<Row> = {
   entity: ENTITIES,
   field: FIELDS,
   depth: DEPTHS,
@@ -137,13 +144,9 @@ function exists(row: Row, perLanguageStorage: boolean): boolean {
 
 /** Every combination of the axes that can exist, for a storage setting. */
 function rowsFor(perLanguageStorage: boolean): Row[] {
-  let rows: Partial<Row>[] = [{}];
-  for (const [axis, values] of Object.entries(AXIS_VALUES)) {
-    rows = rows.flatMap(row =>
-      (values as readonly string[]).map(value => ({ ...row, [axis]: value }))
-    );
-  }
-  return (rows as Row[]).filter(row => exists(row, perLanguageStorage));
+  return combinations(AXIS_VALUES).filter(row =>
+    exists(row, perLanguageStorage)
+  );
 }
 
 const AXES = [
@@ -156,40 +159,6 @@ const AXES = [
   "path",
   "language",
 ] as const satisfies readonly (keyof Row)[];
-
-/** Each pair of axis values `row` holds, one string apiece. */
-function pairsOf(row: Row): string[] {
-  const pairs: string[] = [];
-  for (let i = 0; i < AXES.length; i++)
-    for (let j = i + 1; j < AXES.length; j++)
-      pairs.push(`${AXES[i]}=${row[AXES[i]]} ${AXES[j]}=${row[AXES[j]]}`);
-  return pairs;
-}
-
-/**
- * Rows from `rows` that hold, between them, every pair of axis values any of `rows` holds: greedy,
- * each time the first row that holds the most pairs not held yet, so the same rows give the same
- * subset on every run.
- */
-function pairwise(rows: readonly Row[]): Row[] {
-  const held = rows.map(pairsOf);
-  const open = new Set(held.flat());
-  const chosen: Row[] = [];
-  while (open.size > 0) {
-    let best = -1;
-    let most = 0;
-    held.forEach((pairs, i) => {
-      const fresh = pairs.filter(pair => open.has(pair)).length;
-      if (fresh > most) {
-        best = i;
-        most = fresh;
-      }
-    });
-    chosen.push(rows[best]);
-    for (const pair of held[best]) open.delete(pair);
-  }
-  return chosen;
-}
 
 /**
  * Whether the arrival puts a new row in place of the field's one instance, as the save tells it:
@@ -461,23 +430,8 @@ describeEachDialect("a field group's field rules, every way", dialect => {
         path = `collections/matrix_pages/entries/${String(created.id)}`;
       } else {
         path = `singles/matrix_${half}`;
-        // Set afresh: every change an earlier row left waiting on it, whoever's and in whichever
-        // part, is taken away first, so this row starts from what is live.
-        const waiting = (
-          await t.adapter.select<{
-            id: string;
-            versionNo: number | null;
-            scopeSlug: string;
-          }>("nextly_versions")
-        ).filter(
-          version =>
-            version.versionNo == null && version.scopeSlug === `matrix_${half}`
-        );
-        for (const { id } of waiting) {
-          await t.adapter.delete("nextly_versions", {
-            and: [{ column: "id", op: "=", value: id }],
-          });
-        }
+        // Set afresh, from what is live.
+        await takeAwayWaiting(t, `matrix_${half}`);
         await trusted.ok(
           trusted.save(path, "en", {
             title: "one",
@@ -611,7 +565,7 @@ describeEachDialect("a field group's field rules, every way", dialect => {
     const every = rowsFor(perLanguageStorage);
     const full =
       dialect === "sqlite" || process.env.NEXTLY_FULL_ACCESS_MATRIX === "1";
-    const rows = full ? every : pairwise(every);
+    const rows = full ? every : pairwise(every, AXES);
     const numbered = rows.map((row, n) => ({ ...row, n }));
     const halves = (["refused", "allowed"] as const).flatMap(writer =>
       numbered.map(row => ({
@@ -630,8 +584,10 @@ describeEachDialect("a field group's field rules, every way", dialect => {
     it(`judges ${String(rows.length)} of ${String(every.length)} rows; the classifier gives known bugs: ${classified.map(([known, count]) => `${String(count)} ${known}`).join(", ")}`, () => {
       expect(every.length).toBe(perLanguageStorage ? 1920 : 1280);
       // Every pair of axis values some row holds, in a row judged.
-      const judged = new Set(rows.flatMap(pairsOf));
-      expect(every.flatMap(pairsOf).filter(p => !judged.has(p))).toEqual([]);
+      const judged = new Set(rows.flatMap(row => pairsOf(row, AXES)));
+      expect(
+        every.flatMap(row => pairsOf(row, AXES)).filter(p => !judged.has(p))
+      ).toEqual([]);
       // Pinned for every row, so the classifier cannot move a half between groups unnoticed.
       if (full) {
         expect(Object.fromEntries(classified)).toEqual(

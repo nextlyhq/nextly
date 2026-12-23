@@ -42,7 +42,7 @@ import { randomUUID } from "node:crypto";
 import { declaresOwnId } from "../../collections/fields/repeater-row-identity";
 import { extractFieldGroupReferences } from "../../domains/field-groups/storage/field-group-field-type";
 
-import { rowId } from "./denied-change";
+import { refuseMalformedRowId, rowId } from "./denied-change";
 import {
   instanceFields,
   instanceFieldsFor,
@@ -54,12 +54,29 @@ import {
   type FieldGroupReach,
   type NamedField,
 } from "./password-fields";
+import { isMalformedRowId } from "./row-pairing";
 import { sameApartFromIds, type InstanceFieldsOf } from "./same-apart-from-ids";
 
 /** What one walk carries through every level. */
 interface RowIdWalk {
   reach: FieldGroupReach;
   newId: () => string;
+  /** See {@link RowIdOptions.malformedIds}. */
+  malformedIds: "refuse" | "keep";
+}
+
+/** How a write gives its rows ids. */
+export interface RowIdOptions {
+  /** For tests: writes take a random UUID. */
+  newId?: () => string;
+  /**
+   * A sent row whose id holds a control character or half of a surrogate pair (`isMalformedRowId`):
+   * refused (`"refuse"`, a save) where the stored list does not carry it, since giving the row
+   * another id behind its sender's back would let a later resend of it double; one the stored
+   * list carries is the system's own and kept. A restore or a field rewrite (`"keep"`) writes what
+   * the system holds and keeps every such id.
+   */
+  malformedIds?: "refuse" | "keep";
 }
 
 /**
@@ -69,16 +86,35 @@ interface RowIdWalk {
  * fresh one. `stored` is only read, never changed. A container held as JSON
  * text in `data` is written back as text.
  *
- * `newId` is for tests; writes take a random UUID.
+ * A row id no text keeps is refused where the writer introduced it (`options.malformedIds`).
  */
 export function assignRepeaterRowIds(
   data: Record<string, unknown>,
   stored: Record<string, unknown> | undefined,
   fields: readonly NamedField[],
   reach: FieldGroupReach,
-  newId: () => string = randomUUID
+  options: RowIdOptions = {}
 ): void {
-  assignLevel(data, stored, fields, { reach, newId }, true, new WeakSet());
+  const walk: RowIdWalk = {
+    reach,
+    newId: options.newId ?? randomUUID,
+    malformedIds: options.malformedIds ?? "refuse",
+  };
+  assignLevel(data, stored, fields, walk, true, new WeakSet(), "");
+}
+
+/**
+ * How a write treats the rows it carries, by whether it restores the version `sourceVersionNo` or
+ * none (`null` or `undefined`): a restore writes what a version holds, so it keeps every row id in
+ * it (`malformedIds`) and rows without ids beside the stored ones (`keepDeniedAtStored`'s
+ * `idlessCopies`), `"keep"`; any other write `"refuse"`s both.
+ */
+export function restorePolicyOf(
+  sourceVersionNo: number | null | undefined
+): "refuse" | "keep" {
+  return sourceVersionNo === undefined || sourceVersionNo === null
+    ? "refuse"
+    : "keep";
 }
 
 /**
@@ -100,7 +136,8 @@ function assignLevel(
   fields: readonly NamedField[],
   walk: RowIdWalk,
   atEntry: boolean,
-  open: WeakSet<object>
+  open: WeakSet<object>,
+  path: string
 ): void {
   for (const field of fields) {
     if (!field.name) {
@@ -108,7 +145,7 @@ function assignLevel(
       // ones open on this path, so one that reaches itself terminates.
       if (!field.fields || open.has(field)) continue;
       open.add(field);
-      assignLevel(level, stored, field.fields, walk, atEntry, open);
+      assignLevel(level, stored, field.fields, walk, atEntry, open, path);
       open.delete(field);
       continue;
     }
@@ -118,7 +155,9 @@ function assignLevel(
       stored && Object.hasOwn(stored, field.name)
         ? parsedValue(stored[field.name])
         : undefined;
-    assignHeld(level, field.name, field, previous, walk, atEntry);
+    assignHeld(level, field.name, field, previous, walk, atEntry, {
+      at: path ? `${path}.${field.name}` : field.name,
+    });
   }
 }
 
@@ -129,7 +168,9 @@ function assignHeld(
   field: NamedField,
   previous: unknown,
   walk: RowIdWalk,
-  atEntry: boolean
+  atEntry: boolean,
+  /** The field's path in the document, for a refusal to name. */
+  place: { at: string }
 ): void {
   // A container first: a reference rewritten into one keeps the slug it
   // named, and its fields already say what it holds.
@@ -141,7 +182,13 @@ function assignHeld(
     const assign = declaresOwnId(rowFields) ? walkRowsOnly : assignRows;
     rewriteValue(level, name, value => {
       if (Array.isArray(value)) {
-        assign(value, Array.isArray(previous) ? previous : [], rowFields, walk);
+        assign(
+          value,
+          Array.isArray(previous) ? previous : [],
+          rowFields,
+          walk,
+          place.at
+        );
       }
       return value;
     });
@@ -158,7 +205,8 @@ function assignHeld(
           groupFields,
           walk,
           false,
-          new WeakSet()
+          new WeakSet(),
+          place.at
         );
       }
       return value;
@@ -173,7 +221,7 @@ function assignHeld(
   // write of its own table.
   if (atEntry && walk.reach.direct !== true) return;
   rewriteValue(level, name, value => {
-    assignInstances(value, previous, references, walk);
+    assignInstances(value, previous, references, walk, place.at);
     return value;
   });
 }
@@ -187,13 +235,22 @@ function walkRowsOnly(
   rows: unknown[],
   previous: readonly unknown[],
   fields: readonly NamedField[],
-  walk: RowIdWalk
+  walk: RowIdWalk,
+  path: string
 ): void {
   rows.forEach((row, index) => {
     if (!isPlainRecord(row)) return;
     const atIndex = previous[index];
     const partner = isPlainRecord(atIndex) ? atIndex : undefined;
-    assignLevel(row, partner, fields, walk, false, new WeakSet());
+    assignLevel(
+      row,
+      partner,
+      fields,
+      walk,
+      false,
+      new WeakSet(),
+      `${path}[${String(index)}]`
+    );
   });
 }
 
@@ -202,7 +259,8 @@ function assignRows(
   rows: unknown[],
   previous: readonly unknown[],
   fields: readonly NamedField[],
-  walk: RowIdWalk
+  walk: RowIdWalk,
+  path: string
 ): void {
   // Every id the list carries, so a row without one never takes a stored id
   // another row of the list names, wherever in the list that row is.
@@ -221,6 +279,8 @@ function assignRows(
   const used = new Set<string>();
   rows.forEach((row, index) => {
     if (!isPlainRecord(row)) return;
+    const at = `${path}[${String(index)}]`;
+    refuseIntroducedMalformedId(row, storedById, walk, at);
     const { id, partner } = rowIdentity(row, index, previous, {
       fields,
       instanceFields: instanceFieldsFor(walk.reach),
@@ -231,8 +291,32 @@ function assignRows(
     });
     used.add(id);
     row.id = id;
-    assignLevel(row, partner, fields, walk, false, new WeakSet());
+    assignLevel(row, partner, fields, walk, false, new WeakSet(), at);
   });
+}
+
+/**
+ * Refuse a sent row whose id holds a control character or half of a surrogate pair
+ * (`isMalformedRowId`) where the writer introduced it: the stored list does not carry it, and the
+ * walk refuses (`malformedIds`). One the stored list carries is the system's own, read and sent
+ * back as it was, and kept, so a row saved under such an id before stays savable, publishable and
+ * restorable.
+ */
+function refuseIntroducedMalformedId(
+  row: Record<string, unknown>,
+  storedById: ReadonlyMap<string, unknown>,
+  walk: RowIdWalk,
+  at: string
+): void {
+  const given = rowId(row);
+  if (
+    walk.malformedIds === "refuse" &&
+    given !== undefined &&
+    isMalformedRowId(given) &&
+    !storedById.has(given)
+  ) {
+    refuseMalformedRowId(at);
+  }
 }
 
 /**
@@ -285,7 +369,8 @@ function assignInstances(
   value: unknown,
   previous: unknown,
   references: { single?: string; many?: string[] },
-  walk: RowIdWalk
+  walk: RowIdWalk,
+  path: string
 ): void {
   // An untyped zone row's schema is a guess, so nothing is walked in it.
   const lookup = { reach: walk.reach, untypedZoneRows: "unknown" as const };
@@ -293,7 +378,8 @@ function assignInstances(
     instance: Record<string, unknown>,
     candidate:
       | { stored: Record<string, unknown>; byIdentity: boolean }
-      | undefined
+      | undefined,
+    at: string
   ) => {
     const fields = instanceFields(instance, references, lookup);
     if (fields === undefined) return;
@@ -311,7 +397,7 @@ function assignInstances(
         ))
         ? candidate.stored
         : undefined;
-    assignLevel(instance, partner, fields, walk, false, new WeakSet());
+    assignLevel(instance, partner, fields, walk, false, new WeakSet(), at);
   };
   if (Array.isArray(value)) {
     const storedList = Array.isArray(previous) ? previous : [];
@@ -320,24 +406,33 @@ function assignInstances(
     // its id. Sent, the id is kept (a repeat in the list names a copy, which gets its own); sent
     // without one, the instance gets a fresh id, never a stored instance's by its place.
     const used = new Set<string>();
+    const storedById = new Map(
+      storedList.flatMap(stored => {
+        const id = rowId(stored);
+        return id === undefined ? [] : [[id, stored] as const];
+      })
+    );
     value.forEach((instance, index) => {
       if (!isPlainRecord(instance)) return;
+      const at = `${path}[${String(index)}]`;
+      refuseIntroducedMalformedId(instance, storedById, walk, at);
       const candidate = storedInstanceFor(instance, index, storedList);
       const given = rowId(instance);
       const id = given !== undefined && !used.has(given) ? given : walk.newId();
       instance.id = id;
       used.add(id);
-      visit(instance, candidate);
+      visit(instance, candidate, at);
     });
     return;
   }
   if (isPlainRecord(value) && isPlainRecord(previous)) {
-    visit(value, {
-      stored: previous,
-      byIdentity: sameInstance(value, previous),
-    });
+    visit(
+      value,
+      { stored: previous, byIdentity: sameInstance(value, previous) },
+      path
+    );
   } else if (isPlainRecord(value)) {
-    visit(value, undefined);
+    visit(value, undefined, path);
   }
 }
 

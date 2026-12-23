@@ -207,6 +207,7 @@ import {
 import {
   assignRepeaterRowIds,
   reachesRepeaterField,
+  restorePolicyOf,
 } from "../../../shared/lib/repeater-row-ids";
 import { issuesTheReaderMaySee } from "../../../shared/lib/unreadable-field-issues";
 import { recordWriteReceipt } from "../../../shared/lib/write-receipt";
@@ -3379,6 +3380,8 @@ export class CollectionMutationService extends BaseService {
     executor?: unknown;
     /** The caller's transaction, whose `executor` it is, for a write made inside one. */
     tx?: TransactionContext;
+    /** See `keepDeniedAtStored`'s `idlessCopies`: `"keep"` for a restore. */
+    idlessCopies?: "refuse" | "keep";
     /**
      * The paths that hold a value kept from the stored row because a rule
      * denies it to this writer, with the value each path holds, so the
@@ -3412,6 +3415,7 @@ export class CollectionMutationService extends BaseService {
       executor: args.executor,
     });
     return keepDeniedAtStoredOnUpdate({
+      idlessCopies: args.idlessCopies,
       data: args.data,
       stored: await storedIn.read(args.params.locale),
       storedIn,
@@ -3628,6 +3632,8 @@ export class CollectionMutationService extends BaseService {
        * it is kept exactly as stored rather than read by today's rule.
        */
       savedSlug?: unknown;
+      /** See `assignRepeaterRowIds`'s `malformedIds`: `"keep"` for a restore or a field rewrite. */
+      malformedIds?: "refuse" | "keep";
     }
   ): {
     manyToManyData: Record<string, string[]>;
@@ -3648,7 +3654,9 @@ export class CollectionMutationService extends BaseService {
     // to ids so an unchanged row compares equal to the stored one; before the
     // field groups placed on the entry are taken off to their own tables,
     // whose write gives their rows ids.
-    assignRepeaterRowIds(data, rowIds.stored, fields, rowIds.reach);
+    assignRepeaterRowIds(data, rowIds.stored, fields, rowIds.reach, {
+      malformedIds: rowIds.malformedIds,
+    });
 
     const manyToManyData: Record<string, string[]> = {};
 
@@ -7351,6 +7359,8 @@ export class CollectionMutationService extends BaseService {
       {
         stored: write.stored,
         reach: await this.passwordReach(fields, tx.getDrizzle()),
+        // A field rewrite writes what the system holds: never refused for a row id.
+        malformedIds: "keep",
       }
     );
     // A translated value goes to its language's row, and leaves `data`.
@@ -12052,6 +12062,10 @@ export class CollectionMutationService extends BaseService {
           // in: that language, or every one for a language the app no longer
           // configures.
           const translated = new Set<string>();
+          // The ids the pending changes gave new instances and the ones they
+          // were stored under, for this publish's writes alone, so every
+          // language's text lands on the one instance (`givenIds`).
+          const givenIds = new Map<string, string>();
           for (const promoted of promotions) {
             await withRuleLanguage(
               writeAsNamedLanguagesFor(
@@ -12083,6 +12097,7 @@ export class CollectionMutationService extends BaseService {
                   componentFieldData: promoted.componentFieldData,
                   componentLocale: promoted.locale ?? undefined,
                   sharedPartAlone: promoted.structuresFrom !== undefined,
+                  givenIds,
                   manyToManyData: promoted.manyToManyData,
                   caller: params,
                   // The publish's write in this language, on its transaction.
@@ -15950,6 +15965,8 @@ export class CollectionMutationService extends BaseService {
       componentLocale: string | undefined;
       /** See `SaveComponentDataParams.sharedPartAlone`. */
       sharedPartAlone?: boolean;
+      /** See `SaveComponentDataParams.givenIds`: a publish's writes alone. */
+      givenIds?: Map<string, string>;
       manyToManyData: Record<string, string[]>;
       /** Who the write is made as, for each instance's own field rules. */
       caller: {
@@ -15977,6 +15994,7 @@ export class CollectionMutationService extends BaseService {
         data: componentData,
         locale: args.componentLocale,
         ...(args.sharedPartAlone ? { sharedPartAlone: true } : {}),
+        ...(args.givenIds === undefined ? {} : { givenIds: args.givenIds }),
         // A component instance is validated by its own pass inside the
         // field-group service, so the request has to travel with it for a
         // field rule nested in a field group to see the same `user` a
@@ -17195,9 +17213,10 @@ export class CollectionMutationService extends BaseService {
         this.fieldGroupDataService?.getComponentFields(slug, tx.getDrizzle()),
       judgeAbsent: candidates => this.heldAbsentInstances(tx, ctx, candidates),
     });
-    // Kept by part, each field-group list instance the save holds is named by an id before the
-    // save is recorded, answered or split, so its text is kept by that id in every copy.
-    const draftDocument = parts ? withRowIds(accumulated, fields) : accumulated;
+    // Each field-group list instance the save holds is named by an id before the save is recorded,
+    // answered or split: kept by part, its text is kept by that id in every copy, and either way a
+    // new instance is held as the new row it is, so its publish pairs it with no stored row.
+    const draftDocument = withRowIds(accumulated, fields);
     this.keepPendingOverDenied(ctx, existingDraft, draftDocument);
     // A held edit may not change a field an update filter that judged it
     // names, or the entry could leave the filter once the edit is put live.
@@ -18716,6 +18735,8 @@ export class CollectionMutationService extends BaseService {
                 tableName,
                 fields,
                 params,
+                // A version restore writes what the version holds: never refused for rows without ids.
+                idlessCopies: restorePolicyOf(params.sourceVersionNo),
               })
           )
       );
@@ -18970,6 +18991,8 @@ export class CollectionMutationService extends BaseService {
             entryId: String(existingEntry.id),
             locale: params.locale,
           }),
+          // A restore writes what a version holds: never refused for a row id it carries.
+          malformedIds: restorePolicyOf(params.sourceVersionNo),
         }
       );
 
@@ -25847,6 +25870,8 @@ export class CollectionMutationService extends BaseService {
             params,
             executor,
             tx,
+            // A restore writes what a version holds, never refused for rows without ids.
+            idlessCopies: "keep",
           });
           // And its field groups' instances, as their own writes judge an
           // update of an instance the entry holds.

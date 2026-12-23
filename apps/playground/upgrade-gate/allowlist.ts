@@ -11,6 +11,7 @@
  * failure prints each new one ready to paste. Where the dialects spell an
  * operation differently, each spelling is an entry of its own.
  */
+import { JOB_STUCK_MARK_OPERATIONS } from "./allowlist-jobs";
 import type { AllowedOperation } from "./catalog";
 
 /**
@@ -288,6 +289,7 @@ const DESIGN_CHANGES_KEPT =
   'The site style gains a nullable column holding the design changes waiting for "Publish design changes". It is new and NULL on the site style an installation holds, which reads as no changes waiting, so the published design and every value it held stay as they were.';
 
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
+  ...JOB_STUCK_MARK_OPERATIONS,
   {
     operation: "add column api_keys.for_agent: boolean not null default false",
     dialects: ["postgresql"],

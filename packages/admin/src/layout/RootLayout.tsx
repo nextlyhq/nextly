@@ -105,6 +105,7 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
     accessSubject,
     entityAccess,
     requiresBuilder,
+    superAdminOnly,
     frame,
   } = route;
 
@@ -137,17 +138,20 @@ function AdminAppContent({ nonce }: RootLayoutProps) {
     );
 
     if (routeType === "private") {
-      const content = requiredPermission ? (
-        <PermissionGuard
-          requiredPermission={requiredPermission}
-          subject={accessSubject}
-          entity={entityAccess}
-        >
-          {componentElement}
-        </PermissionGuard>
-      ) : (
-        componentElement
-      );
+      // Guarded where the route asks a grant, or asks for an owner.
+      const content =
+        requiredPermission || superAdminOnly ? (
+          <PermissionGuard
+            requiredPermission={requiredPermission ?? []}
+            superAdminOnly={superAdminOnly === true}
+            subject={accessSubject}
+            entity={entityAccess}
+          >
+            {componentElement}
+          </PermissionGuard>
+        ) : (
+          componentElement
+        );
 
       // In the admin's column, scrolling on its own where the form is taller
       // than the window.
