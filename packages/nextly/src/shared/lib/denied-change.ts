@@ -269,6 +269,7 @@ export async function resolvePromotedDocument(
       denied
     );
   }
+  const indexesOf = rowIndexesOnce();
   const refusals = [...denied]
     .flatMap(path => [
       ...refusedLeaves(judged, path, keyedCredited),
@@ -277,11 +278,11 @@ export async function resolvePromotedDocument(
         : []),
     ])
     .map(path =>
-      placedPath(path, [
-        input.pending ?? input.before,
-        input.before,
-        input.live,
-      ])
+      placedPath(
+        path,
+        [input.pending ?? input.before, input.before, input.live],
+        indexesOf
+      )
     );
   if (refusals.length > 0) refuse(input, refusals);
 
@@ -1255,22 +1256,20 @@ const LONE_SURROGATE =
 const hex = (char: string, width: number) =>
   char.charCodeAt(0).toString(16).toUpperCase().padStart(width, "0");
 
-/** The id and the occurrence a row key (`rowKey`) names. */
-function keyedRow(step: string): { id: string; nth: number } {
-  const [escaped, nth] = step.slice(1).split("~");
-  return {
-    // Every escape in one pass, so an escaped `%` is never read again.
-    id: escaped.replace(/%u([0-9A-F]{4})|%([0-9A-F]{2})/g, (_, wide, narrow) =>
-      String.fromCharCode(parseInt((wide ?? narrow) as string, 16))
-    ),
-    nth: nth === undefined ? 1 : Number(nth),
+/**
+ * Each list's rows by their keys (`rowIndexByKey`), built once a list however many refusals ask:
+ * one lookup per refusal rather than a scan of the list.
+ */
+function rowIndexesOnce(): (rows: readonly unknown[]) => Map<string, number> {
+  const built = new WeakMap<readonly unknown[], Map<string, number>>();
+  return rows => {
+    let indexes = built.get(rows);
+    if (indexes === undefined) {
+      indexes = rowIndexByKey(rows);
+      built.set(rows, indexes);
+    }
+    return indexes;
   };
-}
-
-/** The index of the `nth` row carrying `id` in `rows`, or -1. */
-function nthRowOf(rows: readonly unknown[], id: string, nth: number): number {
-  let count = 0;
-  return rows.findIndex(row => rowId(row) === id && ++count === nth);
 }
 
 /**
@@ -1313,23 +1312,20 @@ function listReordered(
     );
     return;
   }
-  const ids = (rows: readonly unknown[]) =>
-    rows.map(rowId).filter((id): id is string => id !== undefined);
-  const inOther = new Set(ids(other));
-  const inLive = new Set(ids(live));
-  const liveOrder = ids(live).filter(id => inOther.has(id));
-  const otherOrder = ids(other).filter(id => inLive.has(id));
-  // Element by element: joined into one text, ids holding the joining character could read alike
-  // in either order.
-  const sameOrder =
-    liveOrder.length === otherOrder.length &&
-    liveOrder.every((id, index) => id === otherOrder[index]);
-  if (!sameOrder) reordered.add(path);
-  // Every row by the key `keyedByRowId` gives it, through one lookup of `other`: a repeated id's
-  // rows in order, and a row without an id (`~<index>`) by its place, since a list inside it is
-  // keyed too and its order hidden alike.
+  // A row with an id that sits at another index in `other` moved, against the other rows with
+  // ids or across rows without one (an empty slot among them), and keying hides both. Told by
+  // index, through one lookup of `other`, never by ids joined into one text. A row added or removed
+  // shifts the rest too: under a path its publisher may not change, that is a change refused anyway.
   const otherAt = rowIndexByKey(other);
-  rowKeys(live).forEach((key, index) => {
+  const keys = rowKeys(live);
+  const moved = keys.some((key, index) => {
+    const at = otherAt.get(key);
+    return key.startsWith("#") && at !== undefined && at !== index;
+  });
+  if (moved) reordered.add(path);
+  // Every row by the key `keyedByRowId` gives it: a repeated id's rows in order, and a row without
+  // an id (`~<index>`) by its place, since a list inside it is keyed too and its order hidden alike.
+  keys.forEach((key, index) => {
     const at = otherAt.get(key);
     if (at === undefined) return;
     listsReordered(live[index], other[at], `${path}.${key}`, reordered);
@@ -1340,19 +1336,19 @@ function listReordered(
  * A keyed path (`keyedByRowId`) as the place it names, `lines[1].secret`, in the first of
  * `documents` that holds each row it names; a row none holds keeps its key.
  */
-function placedPath(path: string, documents: readonly unknown[]): string {
+function placedPath(
+  path: string,
+  documents: readonly unknown[],
+  indexesOf: (rows: readonly unknown[]) => Map<string, number>
+): string {
   let out = "";
   let at: unknown[] = [...documents];
   for (const step of path.split(".")) {
-    const row = step.startsWith("#") ? keyedRow(step) : undefined;
-    const index = step.startsWith("~") ? Number(step.slice(1)) : undefined;
-    if (row !== undefined || index !== undefined) {
+    if (step.startsWith("#") || step.startsWith("~")) {
+      // A row key names the same row in a list as `rowKeys` keyed it there: by id and occurrence,
+      // or, without an id, by place.
       const found = at.map(list =>
-        Array.isArray(list)
-          ? row === undefined
-            ? (index ?? -1)
-            : nthRowOf(list, row.id, row.nth)
-          : -1
+        Array.isArray(list) ? (indexesOf(list).get(step) ?? -1) : -1
       );
       const where = found.findIndex(i => i >= 0);
       out += where >= 0 ? `[${String(found[where])}]` : `.${step}`;

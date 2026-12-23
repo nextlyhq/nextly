@@ -47,6 +47,16 @@ function denies(...paths: string[]) {
 const allow = (): Promise<void> => Promise.resolve();
 
 /** Denies `guarded` while `kind` is private: a rule that reads a sibling. */
+/** Rules removing `field` from every row of the list `list`. */
+function deniesInRowsOf(list: string, field: string) {
+  return (document: Record<string, unknown>): Promise<void> => {
+    for (const row of (document[list] ?? []) as Record<string, unknown>[]) {
+      delete row[field];
+    }
+    return Promise.resolve();
+  };
+}
+
 function deniesGuardedWhilePrivate(
   document: Record<string, unknown>
 ): Promise<void> {
@@ -516,6 +526,60 @@ describe("resolvePromotedDocument", () => {
           applyRules: denies("payload"),
         })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("refuses a row with an id moved across an empty slot, under a denied list", async () => {
+      // Keyed, the slot without an id compares by place, and an empty one equals an absent one:
+      // only the row's index tells that it moved.
+      const a = { id: "a", text: "A" };
+      await expect(
+        resolve({
+          before: { payload: [null, a] },
+          live: { payload: [a, null] },
+          applyRules: denies("payload"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("refuses slots without ids whose values were swapped, under a denied list", async () => {
+      // Each slot without an id is a slot, compared by place, beside rows with ids or alone.
+      await expect(
+        resolve({
+          before: { payload: [{ id: "a" }, { text: "y" }, { text: "x" }] },
+          live: { payload: [{ id: "a" }, { text: "x" }, { text: "y" }] },
+          applyRules: denies("payload"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+      await expect(
+        resolve({
+          before: { payload: [{ text: "y" }, { text: "x" }] },
+          live: { payload: [{ text: "x" }, { text: "y" }] },
+          applyRules: denies("payload"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("refuses each of many denied row changes, naming each row by its place", async () => {
+      // Every refusal names its row through one index of the list, not a scan per refusal.
+      const count = 2_000;
+      const live = Array.from({ length: count }, (_, i) => ({
+        id: `r${String(i)}`,
+        secret: "old",
+      }));
+      const before = live.map(row => ({ ...row, secret: "new" }));
+      let paths: string[] = [];
+      await resolve({
+        before: { lines: before },
+        live: { lines: live },
+        applyRules: deniesInRowsOf("lines", "secret"),
+      }).catch(
+        (error: { publicData?: { errors?: Array<{ path: string }> } }) => {
+          paths = (error.publicData?.errors ?? []).map(issue => issue.path);
+        }
+      );
+      expect(new Set(paths)).toEqual(
+        new Set(live.map((_, i) => `lines[${String(i)}].secret`))
+      );
     });
 
     it("lines up a one-instance field inside a row stored without ids, by the row's place", async () => {
