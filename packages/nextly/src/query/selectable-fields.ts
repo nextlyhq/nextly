@@ -1,0 +1,41 @@
+/**
+ * The field names a read's `select` may use on a collection or Single.
+ *
+ * Kept here, beside the `select` parameter's reader and writer, so a caller in
+ * the browser asks the same question the server judges a selection by:
+ * `nextly/query` is client-safe, and so is this module (the field walk and the
+ * system column list import nothing at run time).
+ *
+ * @module query/selectable-fields
+ */
+
+import { systemColumnNames } from "../lib/system-columns";
+import { addressableFields } from "../shared/addressable-fields";
+
+/**
+ * The top-level names a selection may use on a collection or Single: its
+ * declared fields (found through groups with no name, which store their fields
+ * where they sit), `id`, and the system columns a response carries, in either
+ * spelling. A system column counts whether or not this entity uses it (a
+ * `status` on a collection without a publish lifecycle): its name is reserved,
+ * so it can never mean anything else. A column every response strips (the
+ * owner, the last changer) is not among them.
+ *
+ * The one answer to "may a read name this field", for the server's refusal and
+ * for any caller that must ask only for fields an entity has.
+ *
+ * @experimental
+ */
+export function selectableFieldNames(
+  fields: unknown,
+  entity: "collection" | "single"
+): ReadonlySet<string> {
+  const known = new Set<string>(["id"]);
+  for (const field of addressableFields(fields)) known.add(field.name);
+  for (const name of systemColumnNames(
+    column => column.appliesTo.includes(entity) && !column.strippedFromResponses
+  )) {
+    known.add(name);
+  }
+  return known;
+}

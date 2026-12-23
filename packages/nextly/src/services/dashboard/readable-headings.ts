@@ -20,7 +20,7 @@ import {
   readableEntities,
 } from "../../auth/entity-read-access";
 import { container } from "../../di/container";
-import { COMMON_TITLE_FIELDS } from "../../domains/collections/entry-title";
+import { titleFieldsToRead } from "../../domains/collections/entry-title";
 import { NextlyError } from "../../errors/nextly-error";
 import { entryHeading } from "../../lib/entry-heading";
 import {
@@ -62,6 +62,8 @@ export interface HeadingRegistries {
   getCollectionBySlug(slug: string): Promise<{
     status?: unknown;
     admin?: { useAsTitle?: string; icon?: string } | null;
+    /** Its field configs, which say the title fields a read of it may name. */
+    fields?: unknown;
   } | null>;
   getSingleBySlug(slug: string): Promise<{
     label: string;
@@ -135,8 +137,8 @@ async function collectionHeadings(
       ids,
       caller,
       [
-        titleField,
-        ...COMMON_TITLE_FIELDS,
+        // Only the title fields the collection has (`titleFieldsToRead`).
+        ...titleFieldsToRead(titleField, collection.fields),
         // Asked only of a collection that has one: the read refuses a field
         // the collection does not have.
         ...(collection.status === true ? ["status"] : []),

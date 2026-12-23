@@ -191,7 +191,19 @@ describe("recent entries", () => {
  * it. The title did not.
  */
 describe("recent entry headings", () => {
-  function collectionWithTitleField(useAsTitle: string) {
+  /** Every name the heading walk tries, declared: the cases below supply any of them. */
+  const EVERY_TITLE_CANDIDATE = [
+    "title",
+    "name",
+    "label",
+    "subject",
+    "heading",
+  ];
+
+  function collectionWithTitleField(
+    useAsTitle: string,
+    declared: readonly string[] = EVERY_TITLE_CANDIDATE
+  ) {
     return {
       slug: "posts",
       tableName: "posts",
@@ -199,6 +211,7 @@ describe("recent entry headings", () => {
       group: null,
       useAsTitle,
       hasStatus: false,
+      fields: declared.map(name => ({ name, type: "text" })),
     };
   }
 
@@ -335,6 +348,30 @@ describe("recent entry headings", () => {
     expect(find).toHaveBeenCalledWith(
       expect.objectContaining({
         select: expect.objectContaining({ title: true, name: true }),
+      })
+    );
+  });
+
+  it("asks only for the title candidates the collection has", async () => {
+    // A read naming a field the collection does not have is one a stricter
+    // read refuses outright: `name`, `label` and `subject` are no fields of
+    // this collection, so naming them would turn the whole widget into an
+    // error rather than a missing fallback.
+    const service = makeService();
+    vi.spyOn(
+      service as unknown as {
+        getRegisteredCollections: (s: unknown) => Promise<unknown[]>;
+      },
+      "getRegisteredCollections"
+    ).mockResolvedValue([collectionWithTitleField("heading", ["heading"])]);
+    await service.getRecentEntries(5, someResources(["posts"]), {
+      user: { id: "user-1" },
+    });
+    // `title` is a system column every collection may be asked for, so it
+    // stays as the reserved fallback.
+    expect(find).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: { id: true, updatedAt: true, heading: true, title: true },
       })
     );
   });

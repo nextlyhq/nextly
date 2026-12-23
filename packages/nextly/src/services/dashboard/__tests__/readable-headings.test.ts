@@ -101,6 +101,30 @@ describe("a document's heading in the language it was saved in", () => {
     expect(readableDocumentColumns.mock.calls[0]![4]).toBe("fr");
   });
 
+  it("asks a collection only for the title fields it has", async () => {
+    // A read naming a field the collection does not have is one a stricter
+    // read refuses outright, which would leave the whole row untitled: this
+    // collection declares `heading` alone, so `name`, `label` and `subject`
+    // are not asked for. `title`, a system column, stays as the fallback.
+    await readableHeadings(
+      [{ kind: "collection", slug: "posts", entryId: "p1", locale: null }],
+      caller,
+      {
+        ...registries,
+        getCollectionBySlug: async () => ({
+          status: true,
+          admin: { useAsTitle: "heading" },
+          fields: [{ name: "heading", type: "text" }],
+        }),
+      }
+    );
+    expect(readableDocumentColumns.mock.calls[0]![3]).toEqual([
+      "heading",
+      "title",
+      "status",
+    ]);
+  });
+
   it("reads a Single in the language it was saved in", async () => {
     const french = {
       kind: "single" as const,

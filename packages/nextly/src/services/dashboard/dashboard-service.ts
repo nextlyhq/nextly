@@ -26,7 +26,7 @@ import { container } from "../../di/container";
 import { requireNextly } from "../../direct-api/nextly";
 import type { CountArgs, FindArgs } from "../../direct-api/types";
 import { withContentMenuGroups } from "../../dispatcher/helpers/content-menu-groups";
-import { COMMON_TITLE_FIELDS } from "../../domains/collections/entry-title";
+import { titleFieldsToRead } from "../../domains/collections/entry-title";
 import {
   keptOffDashboard,
   type DashboardContentKind,
@@ -900,6 +900,8 @@ export class DashboardService extends BaseService {
             tableName: string;
             labels: { singular: string; plural: string };
             admin?: { useAsTitle?: string; group?: string; hidden?: boolean };
+            /** The author's own field configs: which title fields a read may name. */
+            fields?: unknown;
             /** Who defines it, read with `admin` by the kept-off rule. */
             source?: string;
             /**
@@ -936,6 +938,7 @@ export class DashboardService extends BaseService {
         group: c.admin?.group ?? null,
         useAsTitle: c.admin?.useAsTitle ?? null,
         hasStatus: c.status === true,
+        fields: c.fields,
       }));
       // Derive the readable subset from the shared scope check rather than
       // re-testing membership here -- see `filterByResource`.
@@ -1727,12 +1730,15 @@ export class DashboardService extends BaseService {
         // projection that names fewer candidates than the walk considers is
         // the dead-code state above wearing a different shape: the walk looks
         // widened and every candidate it gained is missing from the row.
+        //
+        // Narrowed to the candidates the collection has (`titleFieldsToRead`).
         select: {
           id: true,
           updatedAt: true,
-          [titleField]: true,
           ...Object.fromEntries(
-            COMMON_TITLE_FIELDS.map(name => [name, true] as const)
+            titleFieldsToRead(titleField, coll.fields).map(
+              name => [name, true] as const
+            )
           ),
           ...(coll.hasStatus ? { status: true } : {}),
         },
@@ -1807,4 +1813,6 @@ interface CollectionInfo {
   group: string | null;
   useAsTitle: string | null;
   hasStatus: boolean;
+  /** The collection's field configs, which say the title fields a read of it may name. */
+  fields?: unknown;
 }

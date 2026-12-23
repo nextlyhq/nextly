@@ -19,3 +19,4 @@ export {
   readSelectParam,
   type SelectRequest,
 } from "./select-param";
+export { selectableFieldNames } from "./selectable-fields";

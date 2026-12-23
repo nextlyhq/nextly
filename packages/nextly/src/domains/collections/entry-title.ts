@@ -17,6 +17,8 @@
  * @module domains/collections/entry-title
  */
 
+import { selectableFieldNames } from "../../query/selectable-fields";
+
 /**
  * Field names that conventionally hold a title, in preference order.
  *
@@ -31,6 +33,25 @@ export const COMMON_TITLE_FIELDS = [
   "subject",
   "heading",
 ] as const;
+
+/**
+ * The title fields a read of a collection asks for, so a heading can be told
+ * from them: the nominated one, then the conventional names, each only where
+ * the collection has it (`selectableFieldNames`, the rule the read judges a
+ * selection by). A candidate the collection lacks would come back absent
+ * anyway, and a read naming a field the collection does not have is one the
+ * read may refuse outright. `title` is a system column, so it stays as the
+ * fallback on every collection.
+ */
+export function titleFieldsToRead(
+  titleField: string,
+  fields: unknown
+): string[] {
+  const known = selectableFieldNames(fields, "collection");
+  return [...new Set([titleField, ...COMMON_TITLE_FIELDS])].filter(name =>
+    known.has(name)
+  );
+}
 
 /**
  * The value of a title field, when it is one a reader would recognise as a name.

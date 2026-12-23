@@ -22,8 +22,7 @@
  */
 
 import { NextlyError } from "../../errors/nextly-error";
-import { systemColumnNames } from "../../lib/system-columns";
-import { addressableFields } from "../addressable-fields";
+import { selectableFieldNames } from "../../query/selectable-fields";
 
 import { SYSTEM_TIMESTAMP_KEYS } from "./case-conversion";
 
@@ -105,13 +104,7 @@ export function assertOmittedFieldsKnown(
 ): void {
   const omitted = omittedFieldPaths(select);
   if (omitted.length === 0) return;
-  const known = new Set<string>(["id"]);
-  for (const field of addressableFields(fields)) known.add(field.name);
-  for (const name of systemColumnNames(
-    column => column.appliesTo.includes(entity) && !column.strippedFromResponses
-  )) {
-    known.add(name);
-  }
+  const known = selectableFieldNames(fields, entity);
   const unknown = omitted.filter(path => !known.has(path.split(".")[0]));
   if (unknown.length === 0) return;
   const what = entity === "single" ? "this Single" : "this collection";
