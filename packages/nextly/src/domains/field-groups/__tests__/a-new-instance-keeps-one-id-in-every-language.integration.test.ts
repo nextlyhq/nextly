@@ -50,7 +50,7 @@ import { perLanguageStorageEnabled } from "../../i18n/per-language-storage";
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
 const MAKER = "one-id-maker";
-const SINGLES = 4;
+const SINGLES = 5;
 
 type Field = "cards" | "block";
 
