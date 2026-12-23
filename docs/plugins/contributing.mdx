@@ -110,21 +110,31 @@ Core sends it, and enforces each of these rules itself:
   body or label.
 - **No links but core's own.** A URL, `www.`, an email address, an IP address or a host name other
   than the site's own is refused. Well-known file names such as `nextly.config.ts`, `package.json`
-  and `README.md` are fine; any other name with a dot in it reads as a host (`.md` is a real
-  domain). Pass `adminPath`, a
-  path under `/admin/`, and core adds the one link, on the site's own address. Where core knows no
-  public address for the site, as in a background job with neither `NEXT_PUBLIC_APP_URL` nor a
-  Vercel production address, the email goes without the link; set `NEXT_PUBLIC_APP_URL` and it
-  always has one.
+  and `tsconfig.json` are fine; any other name with a dot in it reads as a host, and so does every
+  `.md` name, `README.md` included, as `.md` is a real domain. Pass `adminPath`, a path under
+  `/admin/`, and core adds the one link, on the site's own address. Where core knows no public
+  address for the site, as in a background job with neither `NEXT_PUBLIC_APP_URL` nor a Vercel
+  production address, the email goes without the link; set `NEXT_PUBLIC_APP_URL` and it always
+  has one.
+- **Named honestly in the footer.** The footer names your package where its name passes the same
+  rules as the label, and "a plugin" where it doesn't. A plugin name holding an invisible or
+  reordering character is refused.
 
 It never throws: the result is `queued`, `skipped` (with why), `refused` (rate-limited, with when
 to try again), `invalid` (your mistake, by code) or `unavailable`. Call it outside any
 transaction. Your plugin learns how many owners an email went to, and why one was skipped, by
 design: never who they are. Owners can turn each of your emails off: `GET
-/api/plugin-super-admin-emails` lists them and `PATCH` turns one off or on. A choice is per event
-and for the whole site, and the Activity log records who made it. The Settings screen for it
-follows in a later release. An event's opt-out and its daily limit belong to its name: renaming an
-event starts both afresh, while the 5 a day across your plugin still holds. List the same emails in your package's declaration under
+/api/plugin-super-admin-emails` lists them and `PATCH` turns one off or on. The Settings screen
+for it follows in a later release.
+
+Two limits to know:
+
+- **An opt-out is per event and site-wide.** One owner turning an event off turns it off for every
+  owner of the site; the Activity log records who did it.
+- **Renaming an event escapes its opt-out and its daily limit.** Both belong to the event's name,
+  so a renamed event starts afresh. The 5 a day across your plugin still holds.
+
+List the same emails in your package's declaration under
 `access.superAdminEmails` (`event`, `label`, `why`), so `nextly plugins add` shows them before
 your plugin is installed.
 
