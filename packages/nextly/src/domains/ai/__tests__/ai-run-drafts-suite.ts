@@ -1113,17 +1113,15 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
           if (!NextlyError.is(error)) throw error;
           return { refused: String(error.code) };
         });
+        // Nothing goes live and nothing is saved under the other spelling,
+        // on any dialect: where the database compares ids without case
+        // (MySQL) the run is admitted and its save refused as missing;
+        // elsewhere the spelling names no entry at all.
         expect((await read("aid_split", id))["status"]).not.toBe("published");
-        if (dialect === "mysql") {
-          // Ids compare without case here, so the other spelling names this
-          // entry, the run reaches the writer, and the hold refuses the
-          // publish the hook asks for.
-          expect(outcome).toEqual({ refused: "CONFLICT" });
-          expect((await read("aid_split", id, true))["alt"]).toBe("before");
-        } else {
-          // Elsewhere the spelling names no entry: nothing is saved.
-          expect(outcome).not.toHaveProperty("saved");
-        }
+        expect((await read("aid_split", id, true))["alt"]).toBe("before");
+        expect(outcome).not.toHaveProperty("saved");
+        if (dialect === "mysql")
+          expect(outcome).toEqual({ refused: "NOT_FOUND" });
       });
 
       it("refuses a draft save a hook would unpublish, and leaves the live entry as it was", async () => {
