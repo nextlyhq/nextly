@@ -53,6 +53,33 @@ describe("the package's declaration", () => {
     ]);
   });
 
+  it("is held to the definition: an email to the owners it leaves out, or words it changes, is named", () => {
+    // The control for the owners' email: the pass above compares the
+    // declaration's `access.superAdminEmails` with the definition's, event and
+    // words, so what `nextly plugins add` shows is what the code may send.
+    const access = (manifest.nextly?.access ?? {}) as {
+      superAdminEmails?: { event: string; label: string; why: string }[];
+    };
+    const emails = access.superAdminEmails ?? [];
+    expect(emails.map(email => email.event)).toEqual(["providers-changed"]);
+    const withEmails = (superAdminEmails: unknown[]) => ({
+      ...manifest,
+      nextly: {
+        ...manifest.nextly,
+        access: { ...access, superAdminEmails },
+      },
+    });
+    expect(checkPluginPackageDeclaration(withEmails([]), plugin())).toEqual([
+      expect.stringContaining('"providers-changed"'),
+    ]);
+    expect(
+      checkPluginPackageDeclaration(
+        withEmails(emails.map(email => ({ ...email, why: "Other words." }))),
+        plugin()
+      )
+    ).toEqual([expect.stringContaining('"providers-changed"')]);
+  });
+
   it("lists every variable a provider reads, none required, each secret but the region", () => {
     const env = (manifest.nextly?.env ?? []) as {
       name: string;
