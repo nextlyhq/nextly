@@ -338,6 +338,7 @@ export function AddProviderGuide({
     ...(compatible ? addressWarnings(kind, address) : []),
   ];
 
+  const line = configLine(kind, { id, address });
   return (
     <Dialog open={open} onOpenChange={next => (next ? undefined : onClose())}>
       <DialogContent
@@ -390,7 +391,9 @@ export function AddProviderGuide({
             storedKeys={storedKeys}
             secretPresent={secretPresent}
           />
-          <ConfigLineBlock line={configLine(kind, { id, address })} />
+          {/* Keyed by the line: a new line is a new block, so a copied note
+              (or a copy still on its way) never speaks for another line. */}
+          <ConfigLineBlock key={line} line={line} />
           <p className="text-sm text-muted-foreground">
             A provider added to the config is recorded in the activity log when
             the site starts with it.

@@ -183,4 +183,18 @@ describe("the Add provider guide", () => {
       "Set AWS_BEARER_TOKEN_BEDROCK, or AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY (and AWS_SESSION_TOKEN for temporary credentials), where the site is deployed"
     );
   });
+
+  it("drops the copied note once the line changes, so it never vouches for another line", async () => {
+    Object.assign(navigator, {
+      clipboard: { writeText: vi.fn(() => Promise.resolve()) },
+    });
+    guide();
+    pick("openai");
+    fireEvent.click(screen.getByRole("button", { name: "Copy the line" }));
+    expect(
+      await screen.findByText("Copied the line to the clipboard.")
+    ).toBeTruthy();
+    pick("mistral");
+    expect(screen.queryByText("Copied the line to the clipboard.")).toBeNull();
+  });
 });
