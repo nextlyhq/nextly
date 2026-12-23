@@ -20749,26 +20749,30 @@ export class CollectionMutationService extends BaseService {
       // turns out to carry a shared change.
       // The default language is asked too, where its translations carry their own status: there
       // its publish changes a shared value another live language shows (judged under the lock).
-      const sharedPublishRefusal =
+      // A rule that allows it under a filter leaves that filter here, matched again under the
+      // lock and once the save is written wherever the publish turns out to carry a shared change.
+      const sharedPublishFilters: FilteredWriteCheck[] = [];
+      const sharedPublishAsked =
         collectionHasStatus &&
         !params.overrideAccess &&
         (isNonDefaultLocaleStatusWrite ||
           localizedUpdate?.hasStatus === true) &&
-        transitionNextStatus === "published"
-          ? await withRuleLanguage(
-              writeLanguagesFor(this.localization, EVERY_LOCALE),
-              () =>
-                this.refusalOfLifecycleInLanguage([], schema, {
-                  collectionName: params.collectionName,
-                  operation: "publish",
-                  entryId: params.entryId,
-                  user: accessUser,
-                  overrideAccess: params.overrideAccess,
-                  routeAuthorized: false,
-                  authenticatedScope: params.authenticatedScope,
-                })
-            )
-          : null;
+        transitionNextStatus === "published";
+      const sharedPublishRefusal = sharedPublishAsked
+        ? await withRuleLanguage(
+            writeLanguagesFor(this.localization, EVERY_LOCALE),
+            () =>
+              this.refusalOfLifecycleInLanguage(sharedPublishFilters, schema, {
+                collectionName: params.collectionName,
+                operation: "publish",
+                entryId: params.entryId,
+                user: accessUser,
+                overrideAccess: params.overrideAccess,
+                routeAuthorized: false,
+                authenticatedScope: params.authenticatedScope,
+              })
+          )
+        : null;
       // The guard carries the pre-resolved PERMISSION denial, judged off this
       // transaction's connection so the under-lock step runs no rule. A write
       // to every language that publishes carries the languages it asked about
@@ -21438,6 +21442,15 @@ export class CollectionMutationService extends BaseService {
               liveRow: preUpdateRow as Record<string, unknown> | undefined,
               locale: localizedUpdate?.writeLocale ?? params.locale ?? null,
             }));
+          // The written language, where this save takes it from published to another status.
+          const takesLanguageDown =
+            languageWritten !== undefined &&
+            (keepsOwnStatus ? committedLocaleStatus : lockedMainRowStatus) ===
+              "published" &&
+            typeof languageStatusWritten === "string" &&
+            languageStatusWritten !== "published"
+              ? { locale: languageWritten }
+              : undefined;
           const sharedEdit = await this.sharedEditWhileLive(tx, {
             collection,
             collectionName: params.collectionName,
@@ -21456,14 +21469,7 @@ export class CollectionMutationService extends BaseService {
               promotePossible && transitionNextStatus !== "published"
                 ? { draftLocale: draftLocaleKey }
                 : undefined,
-            takesDown:
-              languageWritten !== undefined &&
-              (keepsOwnStatus ? committedLocaleStatus : lockedMainRowStatus) ===
-                "published" &&
-              typeof languageStatusWritten === "string" &&
-              languageStatusWritten !== "published"
-                ? { locale: languageWritten }
-                : undefined,
+            takesDown: takesLanguageDown,
           });
           if (sharedEdit === "refuse") {
             throw sharedEditTakingLanguageDownRefusal({
@@ -21472,6 +21478,21 @@ export class CollectionMutationService extends BaseService {
             });
           }
           const changesLiveShared = sharedEdit === "hold";
+          // A language that holds a working draft already keeps the saves that do not publish it
+          // in that draft, its translated values too; one taking the language down is judged above.
+          const continuesHeldDraft =
+            documentLocalized &&
+            takesLanguageDown === undefined &&
+            transitionNextStatus !== "published" &&
+            !changesLiveShared &&
+            (await new VersionsRepository(tx).findWorkingDraft(
+              {
+                scopeKind: "collection",
+                scopeSlug: params.collectionName,
+                entryId: params.entryId,
+              },
+              draftLocaleKey
+            )) !== undefined;
           storeAsWorkingDraft = resolveDraftHold({
             collectionHasStatus,
             draftsVersioningEnabled: versionsConfig?.drafts?.enabled === true,
@@ -21481,6 +21502,7 @@ export class CollectionMutationService extends BaseService {
             namedStatus: namesNoStatus ? undefined : transitionNextStatus,
             liveStatus: draftLiveStatus,
             changesLiveShared,
+            continuesHeldDraft,
             requestLocale: params.locale ?? null,
             defaultLocale: this.localization?.defaultLocale ?? null,
           }).hold;
@@ -21489,7 +21511,7 @@ export class CollectionMutationService extends BaseService {
           // The default language's publish is asked so only while another language is live: its
           // first publish puts the shared part live with it, as every language's first publish does.
           if (
-            sharedPublishRefusal &&
+            sharedPublishAsked &&
             (writesOtherLanguage ||
               (languageWritten !== undefined &&
                 (await this.isDocumentAlreadyPublic(
@@ -21510,8 +21532,21 @@ export class CollectionMutationService extends BaseService {
                 liveShared,
               })))
           ) {
-            transitionDeniedResult = sharedPublishRefusal;
-            throw new StatusTransitionDeniedError();
+            if (sharedPublishRefusal) {
+              transitionDeniedResult = sharedPublishRefusal;
+              throw new StatusTransitionDeniedError();
+            }
+            // Allowed under a filter: matched on the row as it is locked now, and once the save
+            // is written with the entry's other write filters.
+            refuseWith(
+              await this.refusalOutsideWriteFilters(
+                tx,
+                schema,
+                params.entryId,
+                sharedPublishFilters
+              )
+            );
+            writeFilters.push(...sharedPublishFilters);
           }
 
           // A draft held before the `localized-component` rule names no

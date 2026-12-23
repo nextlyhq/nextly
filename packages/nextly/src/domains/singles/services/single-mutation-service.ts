@@ -5063,6 +5063,21 @@ export class SingleMutationService extends BaseService {
             namedStatus: (updatePayload as Record<string, unknown>).status,
             liveStatus: singleLiveStatus,
             changesLiveShared,
+            // A language that holds a working draft already keeps the saves that do not publish
+            // it in that draft, its translated values too.
+            continuesHeldDraft:
+              singleMeta.localized === true &&
+              !takesLanguageDown &&
+              namedSingleStatus !== "published" &&
+              !changesLiveShared &&
+              (await new VersionsRepository(tx).findWorkingDraft(
+                {
+                  scopeKind: "single",
+                  scopeSlug: slug,
+                  entryId: lockedSingleId,
+                },
+                singleLanguageWritten ?? null
+              )) !== undefined,
             // Under per-language storage a component is kept per language
             // even on a Single with no translations of its own, so its held
             // edit is the request's language's, as the editor reads it.
