@@ -354,6 +354,7 @@ import {
   resolveDraftHold,
   sharedEditTakingLanguageDownRefusal,
   structuredSharesChanged,
+  wholeChangeSharedEdits,
 } from "../../versions/draft-hold";
 import {
   draftDocumentFacts,
@@ -432,7 +433,6 @@ import {
   type DiscardedSharedChanges,
   type KeptSharedReason,
   resetSharedValuesInto,
-  sharedEditsAgainstLive,
   structuredShapes,
   takeLiveSharedValuesInto,
   takenLiveValues,
@@ -1937,12 +1937,11 @@ export class SingleMutationService extends BaseService {
     const did = await resetSharedValuesInto(tx, this.versionCapture, {
       ref,
       locale: slot,
-      changed: sharedEditsAgainstLive({
-        shared: comparedSharedFields(shared, singleMeta.fields),
+      changed: wholeChangeSharedEdits({
+        comparison: { shared, views, live },
+        fields: singleMeta.fields,
         refs,
-        pending,
-        live,
-        views,
+        change: pending,
       }),
       live,
       pending,

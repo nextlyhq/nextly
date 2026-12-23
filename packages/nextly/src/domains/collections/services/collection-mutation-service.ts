@@ -612,7 +612,6 @@ import {
   type DiscardedSharedChanges,
   type KeptSharedReason,
   resetSharedValuesInto,
-  sharedEditsAgainstLive,
   structuredShapes,
   takenLiveValues,
   type TakenLiveValues,
@@ -6387,12 +6386,11 @@ export class CollectionMutationService extends BaseService {
       companion?.localizedFields ?? [],
       tx.getDrizzle()
     );
-    const changed = sharedEditsAgainstLive({
-      shared: comparedSharedFields(shared, fields),
+    const changed = wholeChangeSharedEdits({
+      comparison: { shared, views, live },
+      fields,
       refs,
-      pending,
-      live,
-      views,
+      change: pending,
     });
     const did = await resetSharedValuesInto(tx, this.versionCapture, {
       ref,

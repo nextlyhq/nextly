@@ -40,7 +40,6 @@ import {
 } from "../i18n/shared-structure";
 
 import { SHARED_PART_ALONE } from "./changed-parts";
-import { structuredSharesChanged } from "./draft-hold";
 import { canonicalJson, storeDraftSave } from "./draft-save";
 import type { VersionCaptureService } from "./version-capture-service";
 import { registerVersionPinHolder, versionPins } from "./version-pins";
@@ -693,31 +692,6 @@ export function structuredShapes(
       ref.sharedStructure === undefined ? [] : [[ref.name, ref.sharedStructure]]
     )
   );
-}
-
-/**
- * The shared fields a pending change edits against the live document, judged as a publish judges
- * them: each field it holds through its view (`differingFields`), and each container keeping one
- * structure in every language by its shared structure alone (`structuredSharesChanged`), whose
- * text is its language's.
- *
- * @param shared The fields compared as shared, as the live reader names them.
- */
-export function sharedEditsAgainstLive(args: {
-  shared: readonly string[];
-  refs: readonly StructuredRef[];
-  pending: Record<string, unknown>;
-  live: Record<string, unknown>;
-  views?: SharedViews;
-}): string[] {
-  const containers = structuredShapes(args.refs);
-  const plain = args.shared.filter(
-    name => name in args.pending && !containers.has(name)
-  );
-  return [
-    ...differingFields(plain, args.pending, args.live, args.views),
-    ...structuredSharesChanged(args.refs, args.pending, args.live),
-  ];
 }
 
 /**
