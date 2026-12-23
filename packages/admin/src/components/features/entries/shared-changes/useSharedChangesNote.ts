@@ -6,7 +6,7 @@
  * @module components/features/entries/shared-changes/useSharedChangesNote
  */
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
-import { useCallback } from "react";
+import { useCallback, useEffect } from "react";
 
 import { toast } from "@admin/components/ui";
 import { reloadDocument } from "@admin/hooks/useSharedFieldsRecovery";
@@ -20,11 +20,10 @@ import { versionApi, type VersionScope } from "@admin/services/versionApi";
 import {
   sharedChangesDiscardedMessage,
   sharedChangesKeptOf,
+  sharedDiscardOfferOf,
+  type SharedDiscardOffer,
 } from "./shared-changes-copy";
 import type { SharedChangesNoteProps } from "./SharedChangesNote";
-
-/** Said in the action's place while unsaved edits hold it. */
-const SAVE_FIRST = "Save or discard your unsaved changes first.";
 
 function useDiscardSharedChanges(args: {
   /** The document; null while it has no id yet, when there is nothing to discard. */
@@ -101,13 +100,25 @@ export function useSharedChangesNote(args: {
   discard: Parameters<typeof useDiscardSharedChanges>[0];
   /** See `SharedChangesNoteProps.askedToConfirm`. */
   asked?: number;
+  /** Told what the note offers, and told again when that changes. */
+  onOffer?: (offer: SharedDiscardOffer | undefined) => void;
 }): Omit<SharedChangesNoteProps, "className"> {
   const onDiscard = useDiscardSharedChanges(args.discard);
+  const kept = sharedChangesKeptOf(args.document);
+  const { onOffer, mayDiscard, unsaved } = args;
+  const pending = kept !== null;
+  // The note and the publish dialog offer the same thing, from one judgement.
+  const offer = sharedDiscardOfferOf({ pending, mayDiscard, unsaved });
+  useEffect(() => {
+    if (onOffer === undefined) return undefined;
+    onOffer(sharedDiscardOfferOf({ pending, mayDiscard, unsaved }));
+    return () => onOffer(undefined);
+  }, [onOffer, pending, mayDiscard, unsaved]);
   return {
-    kept: sharedChangesKeptOf(args.document),
+    kept,
     language: args.language ?? "this language",
-    onDiscard: args.mayDiscard ? onDiscard : undefined,
-    unavailable: args.unsaved ? SAVE_FIRST : undefined,
+    onDiscard: offer === undefined ? undefined : onDiscard,
+    unavailable: offer?.offered === false ? offer.reason : undefined,
     askedToConfirm: args.asked,
   };
 }

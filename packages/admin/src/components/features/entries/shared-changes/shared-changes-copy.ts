@@ -19,6 +19,31 @@ export const SHARED_CHANGES_NOTICE =
 /** The action that discards them, on the notice and in the publish dialog. */
 export const DISCARD_SHARED_CHANGES = "Discard shared changes";
 
+/** Said in the action's place while unsaved edits hold it. */
+export const SAVE_FIRST = "Save or discard your unsaved changes first.";
+
+/**
+ * What the editor offers for its shared changes, told to the publish dialog
+ * so it offers what the status line does: the discard, or why it waits.
+ * Absent where the editor offers nothing: no shared changes in its read, or
+ * an author who may not change the document.
+ */
+export type SharedDiscardOffer =
+  | { readonly offered: true }
+  | { readonly offered: false; readonly reason: string };
+
+/** The editor's offer, from what its status line reads. */
+export function sharedDiscardOfferOf(state: {
+  pending: boolean;
+  mayDiscard: boolean;
+  unsaved: boolean;
+}): SharedDiscardOffer | undefined {
+  if (!state.pending || !state.mayDiscard) return undefined;
+  return state.unsaved
+    ? { offered: false, reason: SAVE_FIRST }
+    : { offered: true };
+}
+
 /**
  * Where a language's shared changes wait, as the editor's read says: in the
  * language's own change, kept whole, or in the shared draft every language

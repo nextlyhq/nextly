@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  SAVE_FIRST,
   discardSharedChangesDescription,
   sharedChangesDiscardedMessage,
   sharedChangesKeptOf,
+  sharedDiscardOfferOf,
 } from "../shared-changes-copy";
 
 const labelOf = (name: string): string =>
@@ -85,5 +87,28 @@ describe("what the editor is told the discard did", () => {
     expect(
       sharedChangesDiscardedMessage({ discarded: [], kept: [] }, labelOf)
     ).toBe("There were no shared changes to discard.");
+  });
+});
+
+describe("what the editor offers the publish dialog", () => {
+  it("offers the discard to an author who may save, with nothing unsaved", () => {
+    expect(
+      sharedDiscardOfferOf({ pending: true, mayDiscard: true, unsaved: false })
+    ).toEqual({ offered: true });
+  });
+
+  it("says why it waits while unsaved edits hold it", () => {
+    expect(
+      sharedDiscardOfferOf({ pending: true, mayDiscard: true, unsaved: true })
+    ).toEqual({ offered: false, reason: SAVE_FIRST });
+  });
+
+  it("offers nothing to an author who may not save, or with no shared changes", () => {
+    expect(
+      sharedDiscardOfferOf({ pending: true, mayDiscard: false, unsaved: false })
+    ).toBeUndefined();
+    expect(
+      sharedDiscardOfferOf({ pending: false, mayDiscard: true, unsaved: false })
+    ).toBeUndefined();
   });
 });

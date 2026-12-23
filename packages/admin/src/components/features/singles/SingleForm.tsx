@@ -136,6 +136,7 @@ import { ReviewChanges } from "@admin/components/features/entries/review/ReviewC
 import { ReviewStatusLine } from "@admin/components/features/entries/review/ReviewStatusLine";
 import { StepRefusalNote } from "@admin/components/features/entries/review/StepRefusalNote";
 import { useEditorReview } from "@admin/components/features/entries/review/useEditorReview";
+import type { SharedDiscardOffer } from "@admin/components/features/entries/shared-changes/shared-changes-copy";
 import { SharedChangesNote } from "@admin/components/features/entries/shared-changes/SharedChangesNote";
 import { useSharedChangesNote } from "@admin/components/features/entries/shared-changes/useSharedChangesNote";
 import { TranslationPanes } from "@admin/components/features/entries/TranslationMode/TranslationPanes";
@@ -319,6 +320,11 @@ export interface SingleFormProps {
    * from a publish refused over them: each new number opens the confirmation.
    */
   discardSharedChangesAsked?: number;
+  /**
+   * Told what the status line offers for the language's shared changes, so
+   * the publish dialog offers the same; see `useSharedChangesNote`.
+   */
+  onSharedDiscardOffer?: (offer: SharedDiscardOffer | undefined) => void;
   /** Single schema with field definitions */
   schema: SingleSchema;
   /** Current document data */
@@ -828,6 +834,7 @@ export function SingleForm({
   documentActions,
   documentBanner,
   discardSharedChangesAsked,
+  onSharedDiscardOffer,
   documentView,
   latest,
   revealOutline,
@@ -1623,6 +1630,7 @@ export function SingleForm({
   // read says, and their discard: put back, then the Single read again.
   const sharedChangesNote = useSharedChangesNote({
     asked: discardSharedChangesAsked,
+    onOffer: onSharedDiscardOffer,
     document,
     language: editingLanguage,
     mayDiscard: mayEdit && !lock.readOnly,

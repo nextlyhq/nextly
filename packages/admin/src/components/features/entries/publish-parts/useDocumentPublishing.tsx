@@ -12,7 +12,7 @@
  * @module components/features/entries/publish-parts/useDocumentPublishing
  */
 
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 
 import type { ContributedAction } from "@admin/components/features/entries/EntryForm/DocumentActionBar";
 import type { PartsTarget } from "@admin/hooks/queries/usePublishParts";
@@ -23,6 +23,7 @@ import { singleApi } from "@admin/services/singleApi";
 import { anyLocalePublished } from "../EntryForm/entry-address";
 import type { EntryData } from "../EntryForm/useEntryForm";
 import { languageLabelOf } from "../publishAllOutcomes";
+import type { SharedDiscardOffer } from "../shared-changes/shared-changes-copy";
 
 import type { TranslationOverview } from "./out-of-date";
 import { OutOfDateNotice } from "./OutOfDateNotice";
@@ -102,6 +103,11 @@ export interface DocumentPublishing
    */
   discardSharedChangesAsked: number;
   /**
+   * Told by the form what its status line offers for those changes, so the
+   * dialog offers the same: stable, as the form's effect calls it.
+   */
+  onSharedDiscardOffer: (offer: SharedDiscardOffer | undefined) => void;
+  /**
    * Opens the choice at the languages not on screen; undefined where there is no other language
    * or the person may not publish.
    */
@@ -139,6 +145,19 @@ function publishesOthers(
   );
 }
 
+/**
+ * Between the publish dialog and the editor's form, for the language's shared
+ * changes: the form says what its status line offers, which the dialog offers
+ * too, and each request from the dialog to discard them is a new number the
+ * form opens its confirmation on.
+ */
+function useSharedDiscardBridge() {
+  const [asked, setAsked] = useState(0);
+  const [offer, setOffer] = useState<SharedDiscardOffer | undefined>(undefined);
+  const request = useCallback(() => setAsked(count => count + 1), []);
+  return { asked, request, offer, setOffer };
+}
+
 export function useDocumentPublishing({
   target,
   document,
@@ -151,9 +170,8 @@ export function useDocumentPublishing({
   shown,
 }: UseDocumentPublishingOptions): DocumentPublishing {
   // A publish refused over the language's shared changes asks the editor to
-  // discard them: each request is a new number the editor's form opens its
-  // confirmation on.
-  const [discardSharedChangesAsked, setDiscardSharedChangesAsked] = useState(0);
+  // discard them, where the editor offers that.
+  const sharedDiscard = useSharedDiscardBridge();
   const languages = translated ? locales.map(each => each.code) : [];
   const labelOf = languageLabelOf(locales);
   const onScreen = currentLocale ?? defaultLocale;
@@ -195,8 +213,8 @@ export function useDocumentPublishing({
     sharedPending,
     overview,
     onPublished,
-    onDiscardSharedChanges: () =>
-      setDiscardSharedChangesAsked(asked => asked + 1),
+    onDiscardSharedChanges: sharedDiscard.request,
+    sharedDiscardOffer: sharedDiscard.offer,
   });
   const smartPublish = useSmartPublish({
     target: lifecycleEnabled === true ? target : undefined,
@@ -221,7 +239,8 @@ export function useDocumentPublishing({
     withoutReview,
     dialog,
     smartPublish,
-    discardSharedChangesAsked,
+    discardSharedChangesAsked: sharedDiscard.asked,
+    onSharedDiscardOffer: sharedDiscard.setOffer,
     publishOthers: publishesOthers(contributed, languages)
       ? publishOthers
       : undefined,

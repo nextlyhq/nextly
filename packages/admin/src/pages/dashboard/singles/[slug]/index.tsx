@@ -451,6 +451,7 @@ export default function SingleEditPage({
               shownCopy={shownCopy}
               smartPublish={publishing.smartPublish}
               discardSharedChangesAsked={publishing.discardSharedChangesAsked}
+              onSharedDiscardOffer={publishing.onSharedDiscardOffer}
               onPublishOthers={
                 removedFromCode ? undefined : publishing.publishOthers
               }

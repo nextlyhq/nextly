@@ -68,7 +68,10 @@ import type { PartReview } from "@admin/types/workflows";
 
 import { useReturnFocusOnClose } from "../../releases/dialog-opener";
 import type { LanguageLabel } from "../publishAllOutcomes";
-import { DISCARD_SHARED_CHANGES } from "../shared-changes/shared-changes-copy";
+import {
+  DISCARD_SHARED_CHANGES,
+  type SharedDiscardOffer,
+} from "../shared-changes/shared-changes-copy";
 
 import { changedSinceDescribed, sameMarks } from "./described-changes";
 import type { TranslationOverview } from "./out-of-date";
@@ -153,6 +156,12 @@ export interface PublishPartsDialogProps {
    * dialog closes first, and the editor asks before discarding.
    */
   onDiscardSharedChanges?: () => void;
+  /**
+   * What the editor offers for those changes, as its status line does: the
+   * discard, or why it waits (unsaved edits). Absent where it offers none,
+   * so the dialog offers none either rather than a button that only closes.
+   */
+  sharedDiscardOffer?: SharedDiscardOffer;
 }
 
 /** The request that asks what publishing every language would do. */
@@ -847,6 +856,7 @@ export function PublishPartsDialog(
         />
         <DiscardSharedOffer
           refusal={refusal}
+          offer={props.sharedDiscardOffer}
           onDiscard={props.onDiscardSharedChanges}
           onClose={() => onOpenChange(false)}
         />
@@ -980,18 +990,26 @@ function Facts({ facts }: { facts: readonly string[] }): JSX.Element | null {
 /**
  * The way to publish a language alone when it is refused over its shared
  * changes: discard them, which the editor asks before doing. Drawn only for
- * that refusal, and only where the page gives a way to make the discard.
+ * that refusal, and only as the editor offers it: the action, or why it
+ * waits, in the words its status line uses.
  */
 function DiscardSharedOffer({
   refusal,
+  offer,
   onDiscard,
   onClose,
 }: {
   refusal: unknown;
+  offer: SharedDiscardOffer | undefined;
   onDiscard: (() => void) | undefined;
   onClose: () => void;
 }): JSX.Element | null {
-  if (onDiscard === undefined || !needsShared(refusal)) return null;
+  if (onDiscard === undefined || offer === undefined || !needsShared(refusal)) {
+    return null;
+  }
+  if (!offer.offered) {
+    return <p className="text-sm text-muted-foreground">{offer.reason}</p>;
+  }
   return (
     <Button
       type="button"

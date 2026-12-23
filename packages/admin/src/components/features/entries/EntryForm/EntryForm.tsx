@@ -93,6 +93,7 @@ import { ReviewChanges } from "../review/ReviewChanges";
 import { ReviewStatusLine } from "../review/ReviewStatusLine";
 import { StepRefusalNote } from "../review/StepRefusalNote";
 import { useEditorReview } from "../review/useEditorReview";
+import type { SharedDiscardOffer } from "../shared-changes/shared-changes-copy";
 import { SharedChangesNote } from "../shared-changes/SharedChangesNote";
 import { useSharedChangesNote } from "../shared-changes/useSharedChangesNote";
 import { TranslationPanes } from "../TranslationMode/TranslationPanes";
@@ -294,6 +295,11 @@ export interface EntryFormProps {
    */
   discardSharedChangesAsked?: number;
   /**
+   * Told what the status line offers for the language's shared changes, so
+   * the publish dialog offers the same; see `useSharedChangesNote`.
+   */
+  onSharedDiscardOffer?: (offer: SharedDiscardOffer | undefined) => void;
+  /**
    * @experimental A plugin's document view to draw in place of the form body,
    * when the route names one. Standalone only: an embedded editor has no
    * address for a view to live at.
@@ -436,6 +442,7 @@ export function EntryForm({
   documentActions,
   documentBanner,
   discardSharedChangesAsked,
+  onSharedDiscardOffer,
   documentView,
   shownCopy,
   smartPublish,
@@ -1040,6 +1047,7 @@ export function EntryForm({
   // read says, and their discard: put back, then the entry read again.
   const sharedChangesNote = useSharedChangesNote({
     asked: discardSharedChangesAsked,
+    onOffer: onSharedDiscardOffer,
     document: mode === "edit" ? entry : null,
     language: editingLanguage,
     mayDiscard: canSave && !lock.readOnly,

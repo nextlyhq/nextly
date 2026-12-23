@@ -22,6 +22,7 @@ import type {
   PublishPartsResult,
 } from "@admin/services/publishParts";
 
+import { SAVE_FIRST } from "../../shared-changes/shared-changes-copy";
 import { PublishPartsDialog } from "../PublishPartsDialog";
 
 import { pressConfirm } from "./press-confirm";
@@ -309,7 +310,11 @@ describe("the parts listed", () => {
     );
     const onOpenChange = vi.fn();
     const onDiscardSharedChanges = vi.fn();
-    open({ onOpenChange, onDiscardSharedChanges });
+    open({
+      onOpenChange,
+      onDiscardSharedChanges,
+      sharedDiscardOffer: { offered: true },
+    });
     await screen.findByRole("alert");
 
     await userEvent.click(
@@ -323,8 +328,36 @@ describe("the parts listed", () => {
     api.publishParts.mockRejectedValue(
       refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.")
     );
-    open();
+    open({ sharedDiscardOffer: { offered: true } });
     await screen.findByRole("alert");
+    expect(
+      screen.queryByRole("button", { name: "Discard shared changes" })
+    ).toBeNull();
+  });
+
+  it("offers no discard where the editor offers none, as for an author who may not save", async () => {
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.")
+    );
+    open({ onDiscardSharedChanges: vi.fn() });
+    await screen.findByRole("alert");
+    expect(
+      screen.queryByRole("button", { name: "Discard shared changes" })
+    ).toBeNull();
+    expect(screen.queryByText(SAVE_FIRST)).toBeNull();
+  });
+
+  it("says why the discard waits while unsaved edits hold it, offering no button", async () => {
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.")
+    );
+    const onDiscardSharedChanges = vi.fn();
+    open({
+      onDiscardSharedChanges,
+      sharedDiscardOffer: { offered: false, reason: SAVE_FIRST },
+    });
+    await screen.findByRole("alert");
+    expect(screen.getByText(SAVE_FIRST)).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Discard shared changes" })
     ).toBeNull();
