@@ -167,7 +167,33 @@ export function listColumns(items: readonly Partial<MediaItem>[]): string[] {
     : [...LIST_COLUMNS];
 }
 
-/** The lines `get` prints for one item: one field a line, in the declared order. */
+/**
+ * A stored value as printable text: a caption or a file name is anyone's text, kept as given, and
+ * a control character in it (an escape sequence, a newline, DEL or a C1 control) would act on the
+ * operator's terminal or split a line. Each becomes a space; the value is shown whole.
+ */
+export function printable(value: string): string {
+  return value.replace(/\p{Cc}/gu, " ");
+}
+
+/**
+ * The items as `media list`'s table shows them: each text field printable. Only text needs it,
+ * since the table prints a list (the tags) as JSON, which escapes control characters itself.
+ */
+export function printableItems(
+  items: readonly Partial<MediaItem>[]
+): Record<string, unknown>[] {
+  return items.map(item =>
+    Object.fromEntries(
+      Object.entries(item).map(([field, value]) => [
+        field,
+        typeof value === "string" ? printable(value) : value,
+      ])
+    )
+  );
+}
+
+/** The lines `get` prints for one item: one field a line, in the declared order, printable. */
 export function itemLines(item: Partial<MediaItem>): string[] {
   return MEDIA_FIELDS.filter(field => field in item).map(field => {
     const value = item[field];
@@ -176,6 +202,6 @@ export function itemLines(item: Partial<MediaItem>): string[] {
       : value === null || value === undefined
         ? "-"
         : String(value);
-    return `${field}: ${shown}`;
+    return `${field}: ${printable(shown)}`;
   });
 }

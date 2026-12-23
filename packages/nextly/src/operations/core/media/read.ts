@@ -26,6 +26,7 @@ import {
   mediaItemOf,
   mediaOf,
   pickedFields,
+  printableItems,
 } from "./item";
 
 /** Reads only. */
@@ -210,7 +211,8 @@ const mediaListOperation = defineOperation({
     result.items.length === 0 && result.meta.next === null
       ? ["No media."]
       : listText({
-          items: result.items,
+          // Each cell printable: a stored value is shown as text, never run by the terminal.
+          items: printableItems(result.items),
           columns: listColumns(result.items),
           page: result.meta,
           command: style.again,

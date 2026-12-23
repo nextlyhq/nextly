@@ -33,6 +33,7 @@ import {
   mediaItemById,
   mediaItemOf,
   mediaOf,
+  printable,
 } from "./item";
 
 /** What a plan counts, as one and as several. */
@@ -324,7 +325,7 @@ const mediaUploadOperation = defineOperation({
       return { ...mediaItemOf(uploaded), adminPath: MEDIA_ADMIN_PATH };
     }),
   text: item => [
-    `Uploaded ${item.originalFilename} as ${item.id}.`,
+    `Uploaded ${printable(item.originalFilename)} as ${item.id}.`,
     `See it in the admin's media library: ${item.adminPath}`,
   ],
 });
@@ -379,7 +380,7 @@ const mediaDeleteOperation = defineOperation({
     const named =
       file === null
         ? `media item ${input.id}`
-        : `${file.originalFilename} (${input.id})`;
+        : `${printable(file.originalFilename)} (${input.id})`;
     return {
       steps: [
         `Delete ${named} and its files in storage, for good: there is no media trash to restore it from.`,
@@ -400,7 +401,8 @@ const mediaDeleteOperation = defineOperation({
         action: "Delete",
         count: 1,
         unit: MEDIA_UNIT,
-        detail: file === null ? input.id : file.originalFilename,
+        // Printable, as the step above: the plan is shown on the terminal before the run.
+        detail: file === null ? input.id : printable(file.originalFilename),
       },
     };
   },
@@ -409,8 +411,9 @@ const mediaDeleteOperation = defineOperation({
     await mediaOf(context).delete({ id: input.id });
     return { id: input.id, originalFilename: file?.originalFilename ?? null };
   },
+  // The stored file name printable, as in the plan.
   text: deleted => [
-    `Deleted ${deleted.originalFilename === null ? "media item" : deleted.originalFilename} (${deleted.id}) and its files.`,
+    `Deleted ${deleted.originalFilename === null ? "media item" : printable(deleted.originalFilename)} (${deleted.id}) and its files.`,
   ],
 });
 
