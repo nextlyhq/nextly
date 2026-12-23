@@ -378,8 +378,8 @@ describeEachDialect("a held new instance goes live", dialect => {
 
     // The shared part published on its own carries a new instance's structure and no language's
     // text, which stays held in its language: the instance goes live without it, each text empty.
-    // A required text with a default is then empty too, and refused as before; published with its
-    // language, it goes live with its default.
+    // A required text with a default takes that default, as a direct save fills it; published with
+    // its language, the instance then gets its text.
     describe.each(perLanguageStorage ? ["an entry", "a Single"] : [])(
       "the shared part of %s published alone",
       what => {
@@ -413,47 +413,47 @@ describeEachDialect("a held new instance goes live", dialect => {
           });
         });
 
-        // An entry's publish judges the instance as it goes live. A Single's shared part puts it live
-        // without its text, as before.
-        it.skipIf(what === "a Single")(
-          "refuses a required text it leaves empty, keeps the change, and puts it live with its language",
-          async () => {
-            const path = await documentOf();
-            await by.ok(
-              by.save(path, "en", {
-                lead: { _componentType: "card", words: "new" },
-                cards: [{ id: randomUUID(), words: "row" }],
-              })
-            );
-            const shared = await by.publish(path, {
-              locales: [],
-              shared: true,
-            });
-            expect(shared.status).toBe(400);
-            expect(JSON.stringify(shared.json)).toMatch(/kind/);
-            expect(
-              one((await by.read(path, "en", "&draft=1")).lead)
-            ).toMatchObject({
-              _componentType: "card",
-              words: "new",
-            });
-            const both = await by.send(
-              "PATCH",
-              `${path}?locale=en&fallback-locale=none`,
-              { status: "published", _overwrite: true }
-            );
-            expect(both.status, JSON.stringify(both.json)).toBeLessThan(300);
-            const live = await by.read(path, "en");
-            expect(one(live.lead)).toMatchObject({
-              words: "new",
-              kind: "plain",
-            });
-            expect(one(live.cards)).toMatchObject({
-              words: "row",
-              kind: "plain",
-            });
-          }
-        );
+        // The instance's own default fills its required text, for an entry and a Single alike; its
+        // held text goes live with its language.
+        it("fills a required text from its default, keeps the held text, and puts it live with its language", async () => {
+          const path = await documentOf();
+          await by.ok(
+            by.save(path, "en", {
+              lead: { _componentType: "card", words: "new" },
+              cards: [{ id: randomUUID(), words: "row" }],
+            })
+          );
+          const shared = await by.publish(path, {
+            locales: [],
+            shared: true,
+          });
+          expect(shared.status, JSON.stringify(shared.json)).toBeLessThan(300);
+          expect(one((await by.read(path, "en")).lead)).toMatchObject({
+            _componentType: "card",
+            kind: "plain",
+          });
+          expect(
+            one((await by.read(path, "en", "&draft=1")).lead)
+          ).toMatchObject({
+            _componentType: "card",
+            words: "new",
+          });
+          const both = await by.send(
+            "PATCH",
+            `${path}?locale=en&fallback-locale=none`,
+            { status: "published", _overwrite: true }
+          );
+          expect(both.status, JSON.stringify(both.json)).toBeLessThan(300);
+          const live = await by.read(path, "en");
+          expect(one(live.lead)).toMatchObject({
+            words: "new",
+            kind: "plain",
+          });
+          expect(one(live.cards)).toMatchObject({
+            words: "row",
+            kind: "plain",
+          });
+        });
       }
     );
 

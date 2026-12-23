@@ -108,6 +108,42 @@ describe("the icons a plugin names that the admin cannot draw", () => {
     ).toEqual(["Missing", "AlsoMissing", "AlsoMissing", "Missing"]);
   });
 
+  it("reads the icons of the pages it hosts in Settings", () => {
+    expect(
+      iconsTheAdminCannotDraw(
+        plugin({
+          contributes: {
+            admin: {
+              settingsGroups: [{ id: "reports", label: "Reports" }],
+              settingsPages: [
+                {
+                  group: "reports",
+                  path: "monthly",
+                  label: "Monthly",
+                  component: "x#Monthly",
+                  icon: "Missing",
+                },
+                {
+                  group: "reports",
+                  path: "yearly",
+                  label: "Yearly",
+                  component: "x#Yearly",
+                  icon: "Globe",
+                },
+                {
+                  group: "reports",
+                  path: "open",
+                  label: "Open",
+                  component: "x#Open",
+                },
+              ],
+            },
+          },
+        })
+      )
+    ).toEqual(["Missing"]);
+  });
+
   it("answers nothing when every name is drawn, or none is named", () => {
     expect(
       iconsTheAdminCannotDraw(

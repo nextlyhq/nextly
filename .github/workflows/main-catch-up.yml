@@ -10,6 +10,8 @@ name: Main catch-up
 # the branch's last verdict is over three hours old: under runner starvation
 # every push's run is still queued when this looks, so it then tests the
 # branch anyway.
+# It also warns, in an annotation and its job summary, when the newest commit
+# Integration actually tested trails the branch's head by more than six hours.
 # `scripts/main-catch-up.mjs` has the rule.
 #
 # Also on every push to either branch: under load GitHub delays or drops

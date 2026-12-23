@@ -1,0 +1,26 @@
+---
+title: MCP_AI_TURNED_OFF
+description: '`nextly mcp` was run where AI is turned off, by `NEXTLY_AI=off` or `ai: "off"` in the Nextly config, so no MCP server was started and nothing was loaded.'
+---
+
+## Cause
+
+`nextly mcp` was run where AI is turned off, by `NEXTLY_AI=off` or `ai: "off"` in the Nextly config, so no MCP server was started and nothing was loaded.
+
+`nextly mcp` reads the same setting the site does: `NEXTLY_AI=off` in the environment, or `ai: "off"` in the Nextly config, and either one turns AI off. It refuses before it loads `@nextlyhq/plugin-mcp` or opens the database, and the package's own server refuses under the same setting.
+
+## Fix
+
+- Remove `NEXTLY_AI=off` from the environment, or `ai: "off"` from the Nextly config, then restart your coding tool so it starts `nextly mcp` again.
+- If AI is off on purpose, leave it: no agent reaches the site while it is.
+
+## Example
+
+`nextly mcp` writes this on one line of standard error, with nothing on standard output: `✗ nextly mcp · <what happened> <what to do next> (<CODE>)`. The full shape is below.
+
+```text
+✗ AI is turned off by `NEXTLY_AI=off`, so no MCP server was started.
+  Why:  AI turned off holds every way an agent reaches the site, the local MCP server included, and nothing a command does lifts it.
+  Next: Remove `NEXTLY_AI=off` to turn AI on, then start `nextly mcp` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-ai-turned-off  (MCP_AI_TURNED_OFF)
+```

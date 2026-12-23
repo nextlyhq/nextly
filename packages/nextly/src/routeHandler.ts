@@ -139,6 +139,7 @@ import {
   handleGeneralSettingsRequest,
   handleUsageDataRequest,
   handleAIAccessRequest,
+  handlePluginSuperAdminEmailsRequest,
   handleEnvironmentRequest,
   handleDashboardRequest,
   handleDocumentLockRequest,
@@ -231,6 +232,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "usageData",
   // The AI access setting (`/api/ai-access`).
   "aiAccess",
+  // The emails plugins may send the owners (`/api/plugin-super-admin-emails`).
+  "pluginSuperAdminEmails",
   // Whether the site is held (`/api/environment/held`).
   "environment",
   "languages",
@@ -502,6 +505,16 @@ async function serveServiceRequest(
       const { jobActionRoute } = await import("./api/jobs-action-route");
       return jobActionRoute(method, routeParams?.jobId ?? "")(req);
     }
+    // The "Email system alerts" setting. Imported when asked for, as the
+    // person actions are.
+    if (method === "readAlertEmails" || method === "changeAlertEmails") {
+      const { getSystemAlertEmails, updateSystemAlertEmails } = await import(
+        "./api/system-alert-emails"
+      );
+      return method === "readAlertEmails"
+        ? getSystemAlertEmails(req)
+        : updateSystemAlertEmails(req);
+    }
     throw NextlyError.notFound({
       message: `Unknown jobs operation: ${method}`,
       logContext: { service: "jobs", method },
@@ -580,6 +593,12 @@ async function serveServiceRequest(
   // Owns its auth and its body, and takes its two verbs only.
   if (service === "aiAccess") {
     return handleAIAccessRequest(req, httpMethod);
+  }
+
+  // ============ PLUGIN EMAILS TO OWNERS DIRECT DISPATCH ============
+  // Owns its auth and its body, and takes its two verbs only.
+  if (service === "pluginSuperAdminEmails") {
+    return handlePluginSuperAdminEmailsRequest(req, httpMethod);
   }
 
   // ==================== ENVIRONMENT DIRECT DISPATCH ====================

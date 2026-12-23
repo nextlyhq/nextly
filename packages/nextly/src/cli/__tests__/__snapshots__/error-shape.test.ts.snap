@@ -1480,6 +1480,41 @@ exports[`each code, as a command ends with it > LOCK_HELD_BY_THIS_PROCESS 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/lock-held-by-this-process  (LOCK_HELD_BY_THIS_PROCESS)"
 `;
 
+exports[`each code, as a command ends with it > MCP_AI_TURNED_OFF 1`] = `
+"✗ AI is turned off by \`NEXTLY_AI=off\`, so no MCP server was started.
+  Why:  AI turned off holds every way an agent reaches the site, the local MCP server included, and nothing a command does lifts it.
+  Next: Remove \`NEXTLY_AI=off\` to turn AI on, then start \`nextly mcp\` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-ai-turned-off  (MCP_AI_TURNED_OFF)"
+`;
+
+exports[`each code, as a command ends with it > MCP_INSTALL_FAILED 1`] = `
+"✗ \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\` ended with exit code 1, so @nextlyhq/plugin-mcp was not installed and no MCP server was started.
+  Why:  The package manager's own output, above, says why it failed.
+  Next: Fix what the package manager reported and run \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\` yourself, then restart your coding tool.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-install-failed  (MCP_INSTALL_FAILED)"
+`;
+
+exports[`each code, as a command ends with it > MCP_LIVE_DATABASE 1`] = `
+"✗ \`nextly mcp\` would work on db.example.com:5432/shop · PostgreSQL, which is not on this machine, so no MCP server was started. Nothing was read.
+  Why:  On this machine the server acts as the project's local owner, on a database on this machine; a live site is reached only through its command door, as the person signed in there, with an agent pass.
+  Next: Point DATABASE_URL at a database on this machine, or reach the live site through its command door: save it with \`nextly sites add <name> <url>\`, sign in with \`nextly login <name>\`, then start \`nextly mcp --site <name>\`.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-live-database  (MCP_LIVE_DATABASE)"
+`;
+
+exports[`each code, as a command ends with it > MCP_PACKAGE_MISSING 1`] = `
+"✗ @nextlyhq/plugin-mcp is not installed in this project, so no MCP server was started.
+  Why:  \`nextly mcp\` serves its tools from @nextlyhq/plugin-mcp's \`./stdio\` export, installed in the project. Every Nextly package versions in lockstep, and the server's tools are built from core's operation list, so \`nextly mcp\` loads only the package at exactly core's version, from the project, and never fetches one.
+  Next: Install it with \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\`, then restart your coding tool.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-package-missing  (MCP_PACKAGE_MISSING)"
+`;
+
+exports[`each code, as a command ends with it > MCP_PACKAGE_VERSION 1`] = `
+"✗ @nextlyhq/plugin-mcp 0.0.2-alpha.94 is installed in this project, which is not the version of \`nextly\` it runs with, so no MCP server was started.
+  Why:  Every Nextly package versions in lockstep, and the server's tools are built from core's operation list, so \`nextly mcp\` loads only the package at exactly core's version, from the project, and never fetches one.
+  Next: Install the matching version with \`pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95\`, then restart your coding tool.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-package-version  (MCP_PACKAGE_VERSION)"
+`;
+
 exports[`each code, as a command ends with it > MEDIA_APPLY_OUTSIDE_PROJECT 1`] = `
 "✗ Nothing was changed: --apply was run from outside /home/you/app.
   Why:  The database settings were read before --cwd named /home/you/app, so they may be another project's.

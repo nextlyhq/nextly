@@ -127,11 +127,17 @@ const card = () =>
     ],
   });
 
-/** An outer component whose directly placed inner one is REQUIRED. */
+/**
+ * An outer component whose directly placed inner one is REQUIRED, and a field of its own: a plaque
+ * nobody filled in counts as none, so its required seal is asked for once it holds a motto.
+ */
 const plaque = () =>
   defineFieldGroup({
     slug: "plaque",
-    fields: [fieldGroup({ name: "seal", component: "badge", required: true })],
+    fields: [
+      text({ name: "motto" }),
+      fieldGroup({ name: "seal", component: "badge", required: true }),
+    ],
   });
 
 async function boot(
@@ -280,11 +286,12 @@ describe.each(
         expect.objectContaining({ message: "code cannot be forbidden." })
       );
 
-      // A required one is required: an outer component without it is refused, and one with it kept.
+      // A required one is required: an outer component holding a value without it is refused, and
+      // one with it kept.
       const missing = await outcomeOf(() =>
         t.nextly.create({
           collection: "pages" as never,
-          data: { name: "R", plaque: {} } as never,
+          data: { name: "R", plaque: { motto: "M" } } as never,
         })
       );
       expect(missing.ok).toBe(false);
@@ -315,7 +322,7 @@ describe.each(
           data: { name: "B", box } as never,
         });
 
-      const missing = await outcomeOf(() => create({ plaque: {} }));
+      const missing = await outcomeOf(() => create({ plaque: { motto: "M" } }));
       expect(missing.issues).toContainEqual(
         expect.objectContaining({ path: "box.plaque.seal", code: "REQUIRED" })
       );
@@ -340,7 +347,7 @@ describe.each(
 
       const missing = await update({
         headline: "H",
-        plaque: {},
+        plaque: { motto: "M" },
         status: "published",
       });
       expect(missing.ok).toBe(false);
@@ -385,15 +392,27 @@ describe.each(
           )
         ).toEqual({ ok: true, issues: [] });
       }
-      // An empty object is an instance like any other, so its required field is asked for.
-      const empty = await outcomeOf(() =>
+      // An empty object holds nothing, so it counts as no instance and asks for nothing.
+      expect(
+        await outcomeOf(() =>
+          t.nextly.create({
+            collection: "pages" as never,
+            data: { name: "E", card: { title: "T", badge: {} } } as never,
+          })
+        )
+      ).toEqual({ ok: true, issues: [] });
+      // One holding a value is an instance, so its required field is asked for.
+      const holding = await outcomeOf(() =>
         t.nextly.create({
           collection: "pages" as never,
-          data: { name: "E", card: { title: "T", badge: {} } } as never,
+          data: {
+            name: "E",
+            card: { title: "T", badge: { code: "C" } },
+          } as never,
         })
       );
-      expect(empty.ok).toBe(false);
-      expect(empty.issues).toContainEqual(
+      expect(holding.ok).toBe(false);
+      expect(holding.issues).toContainEqual(
         expect.objectContaining({
           code: "REQUIRED",
           path: expect.stringMatching(/label$/),
@@ -401,14 +420,27 @@ describe.each(
       );
     });
 
-    it("judges one holding only its defaults by its own rules", async () => {
+    it("takes one holding only its defaults for none, and judges one holding a value by its own rules", async () => {
       const t = await boot(dialect, storage);
+      // Each field blank or at its declared default, as the form seeds it: nobody filled it in.
+      expect(
+        await outcomeOf(() =>
+          t.nextly.create({
+            collection: "pages" as never,
+            data: {
+              name: "D",
+              card: { badge: { label: "", tone: "plain", flag: true } },
+            } as never,
+          })
+        )
+      ).toEqual({ ok: true, issues: [] });
+      // Its box, declared ticked, unticked: a value, so its required field is asked for.
       const judged = await outcomeOf(() =>
         t.nextly.create({
           collection: "pages" as never,
           data: {
             name: "D",
-            card: { badge: { label: "", tone: "plain", flag: true } },
+            card: { badge: { label: "", tone: "plain", flag: false } },
           } as never,
         })
       );
