@@ -270,30 +270,6 @@ describe("carryStoredPasswords", () => {
     });
   });
 
-  it("answers a right and a wrong guess at a field its writer may not read alike", () => {
-    // Whether a row sent without its id is the stored row at its place never turns on a value
-    // its writer may not read, so guessing it learns nothing: both keep the stored password.
-    const HIDDEN = [
-      {
-        name: "lines",
-        type: "repeater",
-        fields: [
-          { name: "label", type: "text" },
-          { name: "x", type: "text", access: { read: () => false } },
-          { name: "pw", type: "password" },
-        ],
-      },
-    ];
-    const stored = { lines: [{ id: "a", label: "a", x: "draft", pw: HASH_A }] };
-    for (const guess of ["draft", "guess"]) {
-      const data: Record<string, unknown> = {
-        lines: [{ label: "a", x: guess }],
-      };
-      carryStoredPasswords(data, stored, HIDDEN, NO_FIELD_GROUPS);
-      expect((data.lines as Array<Record<string, unknown>>)[0].pw).toBe(HASH_A);
-    }
-  });
-
   describe("repeater rows, now stored with ids", () => {
     const LINES = [
       {
