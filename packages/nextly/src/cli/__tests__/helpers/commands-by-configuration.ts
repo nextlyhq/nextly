@@ -107,6 +107,22 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ],
   ["sites list", "the project's saved-sites file alone"],
   ["sites remove", "the project's saved-sites file alone"],
+  [
+    "sites diff",
+    "the project's saved-sites file, then each saved site through its command door",
+  ],
+  [
+    "data diff",
+    "the project's saved-sites file, then each saved site through its command door",
+  ],
+  [
+    "sites describe",
+    "runs only through a saved site's command door, refused without one before anything is read",
+  ],
+  [
+    "data summary",
+    "runs only through a saved site's command door, refused without one before anything is read",
+  ],
   ["telemetry status", "this machine's telemetry setting alone"],
   ["telemetry enable", "this machine's telemetry setting alone"],
   ["telemetry disable", "this machine's telemetry setting alone"],

@@ -99,6 +99,14 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "sites add": ["first-line", "https://first-line.invalid"],
     "sites list": [],
     "sites remove": ["first-line"],
+    // Two saved sites the project doesn't save: the run stops before it reaches either.
+    "sites diff": ["first-line", "second-line"],
+    // Without `--site` the run is refused before anything is read.
+    "sites describe": [],
+    data: [],
+    "data diff": ["--from", "first-line", "--to", "second-line"],
+    // Without `--site` the run is refused before anything is read.
+    "data summary": [],
     telemetry: [],
     trash: [],
     "trash empty": [],

@@ -9,6 +9,7 @@
   "codemods",
   "commands",
   "completion",
+  "data",
   "db:sync",
   "events",
   "generate:manifest",

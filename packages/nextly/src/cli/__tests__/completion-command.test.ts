@@ -289,6 +289,8 @@ describe.skipIf(!installed("bash"))(
         expect(bashCompletes("nextly sit")).toEqual(["sites"]);
         expect(bashCompletes("nextly sites ")).toEqual([
           "add",
+          "describe",
+          "diff",
           "list",
           "remove",
         ]);
