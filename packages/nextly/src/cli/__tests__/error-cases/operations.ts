@@ -12,6 +12,7 @@ import {
   backgroundRunCancelled,
   backgroundRunFailed,
   backgroundRunNotFound,
+  backgroundRunSteerRefused,
   backgroundRunStopped,
   operationDoorNotAvailable,
   operationDoorRefused,
@@ -137,6 +138,11 @@ export const OPERATION_CASES = {
   BACKGROUND_RUN_NOT_FOUND: () =>
     backgroundRunNotFound(
       ["jobs", "get"],
+      "0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10"
+    ),
+  BACKGROUND_RUN_STEER_REFUSED: () =>
+    backgroundRunSteerRefused(
+      ["jobs", "cancel"],
       "0b9e3c1e-6f0a-4d7e-9a43-2f1c5d8e7a10"
     ),
   BACKGROUND_RUN_FAILED: () =>

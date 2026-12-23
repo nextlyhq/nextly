@@ -47,6 +47,7 @@ import {
 import { CliError } from "../../cli/errors/cli-error";
 import { approvalRequestView } from "../../domains/agent-access/approvals/request-view";
 import { failureCode } from "../../domains/audit/system-run";
+import type { RunSteerer } from "../../domains/data/runs/run-kinds";
 import { NextlyError } from "../../errors/nextly-error";
 import { getNextlyLogger } from "../../observability/logger";
 import type {
@@ -352,9 +353,19 @@ function accessReadsOf(
   runs: OperationRunReads | undefined
 ): AccessRunReads | undefined {
   if (runs === undefined) return undefined;
+  const { record } = runs;
+  const steer = record.maySteer;
   return {
-    kindOf: (id: string) => runs.record.kindOf(id),
+    kindOf: (id: string) => record.kindOf(id),
     operations: runs.operations,
+    // Only where the record can ask it: a door's early check, before the
+    // site's services start, knows no kind, and the run asks it again.
+    ...(steer === undefined
+      ? {}
+      : {
+          maySteer: (id: string, steerer: RunSteerer) =>
+            steer.call(record, id, steerer),
+        }),
   };
 }
 

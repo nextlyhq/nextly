@@ -53,6 +53,7 @@
     "background-run-cancelled",
     "background-run-failed",
     "background-run-not-found",
+    "background-run-steer-refused",
     "background-run-stopped",
     "baseline-lock-released",
     "block-manifest-stale",

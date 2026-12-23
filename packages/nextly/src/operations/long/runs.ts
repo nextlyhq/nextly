@@ -19,7 +19,7 @@ import type { ListedOperation } from "../list";
  */
 export type OperationRunRecord = Pick<
   DataRuns,
-  "start" | "get" | "list" | "cancel" | "resume" | "kindOf"
+  "start" | "get" | "list" | "cancel" | "resume" | "kindOf" | "maySteer"
 >;
 
 /**
@@ -41,7 +41,13 @@ export interface OperationRunsDependency {
  * @experimental
  */
 export interface OperationRunReads {
-  readonly record: Pick<OperationRunRecord, "kindOf">;
+  /**
+   * A run's kind, and, once the site's services have started, whether a
+   * person may steer a run by its kind's own check: before they start no
+   * kind is known, and the run asks it again with the whole record.
+   */
+  readonly record: Pick<OperationRunRecord, "kindOf"> &
+    Partial<Pick<OperationRunRecord, "maySteer">>;
   readonly operations: readonly ListedOperation[];
 }
 

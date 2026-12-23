@@ -176,6 +176,10 @@ export const OPERATION_CODES = defineCodes({
     cause:
       "No background run has the ID given, or the person asking may not follow the one that has it, so nothing was read or changed.",
   },
+  BACKGROUND_RUN_STEER_REFUSED: {
+    cause:
+      "The person asking may follow the background run but may not cancel or resume it: the kind of run it is lets only some people steer it, so nothing was changed.",
+  },
   BACKGROUND_RUN_FAILED: {
     cause:
       "A background run the command was waiting for failed at a step; what its earlier steps did is kept, and it can be resumed from where it stopped.",
@@ -502,6 +506,23 @@ export function backgroundRunNotFound(
     what: `\`${commandLine(command)}\` found no background run ${id} that you may follow. Nothing was read or changed.`,
     why: "A person follows a run started by an operation whose permission they hold, or any run with manage-background-jobs; a run with no such ID reads the same.",
     next: "Run `nextly jobs list` for the runs you may follow, and check the ID.",
+    context: { id },
+  });
+}
+
+/**
+ * The person may follow the background run `id` but its kind's own steer check refuses them
+ * cancelling or resuming it: a run of a plugin's kind may let only its starter, or those who
+ * manage what it does, steer it.
+ */
+export function backgroundRunSteerRefused(
+  command: readonly string[],
+  id: string
+): CliError {
+  return new CliError("BACKGROUND_RUN_STEER_REFUSED", {
+    what: `\`${commandLine(command)}\` may not steer background run ${id}. Nothing was changed.`,
+    why: "You may follow this run, but the kind of run it is lets only some people cancel or resume it, such as the person who started it.",
+    next: "Ask the person who started the run, or someone who manages what it does, to steer it.",
     context: { id },
   });
 }
