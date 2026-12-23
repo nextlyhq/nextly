@@ -20,6 +20,7 @@ import {
   listsField,
   neverSendFields,
   typeName,
+  type TypesState,
 } from "./instructions-model";
 import { Announcer, Refusal } from "./parts";
 
@@ -132,6 +133,13 @@ const ALWAYS_LEFT_OUT = [
   "Form submissions",
 ];
 
+/** What the field picker says when it offers none, by how the content read stands. */
+const NO_FIELD: Record<TypesState, string> = {
+  ready: "No other fields to add",
+  reading: "Reading the site’s fields…",
+  failed: "The site’s fields couldn’t be read",
+};
+
 /** A never-send entry's value in the picker. */
 function entryValue(entry: NeverSendEntry): string {
   return JSON.stringify([entry.collection, entry.field]);
@@ -153,11 +161,13 @@ function entryName(
 export function NeverSendEditor({
   list,
   types,
+  typesState,
   refused,
   onChange,
 }: {
   list: readonly NeverSendEntry[];
   types: readonly ContentTypeView[];
+  typesState: TypesState;
   refused: string | null;
   onChange: (list: readonly NeverSendEntry[]) => void;
 }): JSX.Element {
@@ -222,7 +232,7 @@ export function NeverSendEditor({
           className={`${SELECT_CLASS} flex-[1_1_180px]`}
         >
           {offered.length === 0 ? (
-            <option value="">No other fields to add</option>
+            <option value="">{NO_FIELD[typesState]}</option>
           ) : (
             offered.map(entry => (
               <option key={entryValue(entry)} value={entryValue(entry)}>

@@ -88,15 +88,6 @@ function withNeverSend(drafts: Drafts, answer: NeverSendAnswer): Drafts {
   };
 }
 
-/** `base` with each part that saved as it was sent. */
-export function afterSave(
-  base: InstructionsDraft,
-  sent: InstructionsDraft,
-  saved: readonly DraftPart[]
-): InstructionsDraft {
-  return withParts(base, sent, saved);
-}
-
 /**
  * The page's reads, and its drafts once the instructions have been read.
  * An answer is folded in only once it is fresh (finished, not failed, not

@@ -203,10 +203,60 @@ export function withParts(
 }
 
 /**
- * `draft` brought up to date with a new `read` of `parts`: each part still as
- * `base` (what the draft was last brought up to date with) holds it takes the
- * read's value, so a change someone else saved is shown rather than undone
- * by the next save; each part edited here stays as typed.
+ * A list brought up to date with a fresh `read`, item by item: an item added,
+ * changed or removed here since `base` stays as it is in `draft`; every
+ * other item is as the read has it, so a change someone else saved to an
+ * item left untouched here is shown, never undone by the next save. Items
+ * are matched by `key`, and an item's value compared by `same`. The read's
+ * order, then what was added here.
+ */
+function mergedList<T>(
+  base: readonly T[],
+  draft: readonly T[],
+  read: readonly T[],
+  key: (item: T) => string,
+  same: (a: T, b: T) => boolean
+): T[] {
+  const before = new Map(base.map(item => [key(item), item]));
+  const now = new Map(draft.map(item => [key(item), item]));
+  const changedHere = (at: string) => {
+    const was = before.get(at);
+    const is = now.get(at);
+    if (was === undefined || is === undefined) return was !== is;
+    return !same(was, is);
+  };
+  const kept = read.flatMap(item => {
+    const at = key(item);
+    if (!changedHere(at)) return [item];
+    const is = now.get(at);
+    return is === undefined ? [] : [is];
+  });
+  const readKeys = new Set(read.map(key));
+  const added = draft.filter(
+    item => !readKeys.has(key(item)) && changedHere(key(item))
+  );
+  return [...kept, ...added];
+}
+
+/** A protected term's key: terms differing only in case are one term. */
+function termKey(term: string): string {
+  return term.toLowerCase();
+}
+
+/** A never-send entry's key, as a run matches it: whatever its case. */
+function fieldKey(entry: NeverSendEntry): string {
+  return entryKey({
+    collection: entry.collection.toLowerCase(),
+    field: entry.field.toLowerCase(),
+  });
+}
+
+/**
+ * `draft` brought up to date with a new `read` of `parts`, `base` being what
+ * the draft was last brought up to date with. The brand voice, one text,
+ * takes the read's value unless it was edited here. The lists are merged item
+ * by item ({@link mergedList}): each instruction by its target, each term,
+ * each never-send field. What was edited here stays as typed.
  */
 export function reconciled(
   base: InstructionsDraft,
@@ -214,12 +264,64 @@ export function reconciled(
   read: InstructionsDraft,
   parts: readonly DraftPart[]
 ): InstructionsDraft {
-  return parts.reduce(
-    (next, part) =>
-      samePart(part, base, draft) ? withPart(next, part, read) : next,
-    draft
-  );
+  const has = (part: DraftPart) => parts.includes(part);
+  return {
+    brandVoice:
+      has("brand-voice") && samePart("brand-voice", base, draft)
+        ? read.brandVoice
+        : draft.brandVoice,
+    protectedTerms: has("protected-terms")
+      ? mergedList(
+          base.protectedTerms,
+          draft.protectedTerms,
+          read.protectedTerms,
+          termKey,
+          (a, b) => a === b
+        )
+      : draft.protectedTerms,
+    instructions: has("instructions")
+      ? mergedList(
+          base.instructions,
+          draft.instructions,
+          read.instructions,
+          targetKey,
+          (a, b) => storedText(a.text) === storedText(b.text)
+        )
+      : draft.instructions,
+    neverSend: has("never-send")
+      ? mergedList(
+          base.neverSend,
+          draft.neverSend,
+          read.neverSend,
+          fieldKey,
+          (a, b) => entryKey(a) === entryKey(b)
+        )
+      : draft.neverSend,
+  };
 }
+
+/**
+ * The instructions as the server holds them after the writes that were
+ * taken: each removal gone, each save in place (a new one at the end).
+ */
+export function withWrites(
+  list: readonly DraftInstruction[],
+  done: InstructionWrites
+): DraftInstruction[] {
+  const kept = list.filter(
+    each => !done.removals.some(target => sameTarget(target, each))
+  );
+  const saved = kept.map(
+    each => done.saves.find(other => sameTarget(other, each)) ?? each
+  );
+  const added = done.saves.filter(
+    each => !kept.some(other => sameTarget(other, each))
+  );
+  return [...saved, ...added];
+}
+
+/** How the content read stands, which the pickers offer from. */
+export type TypesState = "reading" | "failed" | "ready";
 
 /** A collection's or Single's name, from the site's listing, else its slug. */
 export function typeName(

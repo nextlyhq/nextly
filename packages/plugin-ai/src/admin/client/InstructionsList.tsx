@@ -31,6 +31,7 @@ import {
   targetKey,
   targetName,
   type DraftInstruction,
+  type TypesState,
 } from "./instructions-model";
 import { Refusal } from "./parts";
 import { VersionHistory } from "./VersionHistory";
@@ -52,6 +53,21 @@ function offeredTargets(
   );
 }
 
+/** What the picker says when it offers no target, by how the content read stands. */
+const NO_TARGET: Record<TypesState, string> = {
+  ready: "No collection or field left",
+  reading: "Reading the site’s collections and fields…",
+  failed: "The site’s collections and fields couldn’t be read",
+};
+
+/** Why Add instruction can't add one with no target offered, by how the content read stands. */
+const NO_TARGET_PROBLEM: Record<TypesState, string> = {
+  ready: "Every collection and field has an instruction already.",
+  reading: "The site’s collections and fields are still being read.",
+  failed:
+    "The site’s collections and fields couldn’t be read. Try again above.",
+};
+
 /** What the target picker shows: the targets offered, fixed while editing. */
 function TargetPicker({
   id,
@@ -60,6 +76,7 @@ function TargetPicker({
   target,
   fixed,
   types,
+  typesState,
   onChoose,
 }: {
   id: string;
@@ -68,6 +85,7 @@ function TargetPicker({
   target: InstructionTargetView | null;
   fixed: boolean;
   types: readonly ContentTypeView[];
+  typesState: TypesState;
   onChoose: (key: string) => void;
 }): JSX.Element {
   return (
@@ -82,7 +100,7 @@ function TargetPicker({
         className={SELECT_CLASS}
       >
         {offered.length === 0 ? (
-          <option value="">No collection or field left</option>
+          <option value="">{NO_TARGET[typesState]}</option>
         ) : (
           offered.map(each => (
             <option key={targetKey(each)} value={targetKey(each)}>
@@ -127,6 +145,7 @@ function useInstructionForm(
   editing: InstructionTargetView | null,
   instructions: readonly DraftInstruction[],
   types: readonly ContentTypeView[],
+  typesState: TypesState,
   onDone: (instruction: DraftInstruction) => void
 ) {
   const picker = useRef<HTMLSelectElement>(null);
@@ -153,7 +172,7 @@ function useInstructionForm(
   const done = () => {
     const why =
       target === null
-        ? "Every collection and field has an instruction already."
+        ? NO_TARGET_PROBLEM[typesState]
         : textProblem("instruction", text);
     if (why !== null || target === null) {
       setProblem(why);
@@ -235,13 +254,32 @@ function EditButtons({
   );
 }
 
-/** Said in the open form when another was asked for while this one holds typed text. */
-function HeldNote({ held }: { held: boolean }): JSX.Element | null {
-  if (!held) return null;
+/**
+ * What the open form says of itself: that the instruction it edits was
+ * removed meanwhile (`gone`), and that another form was asked for while this
+ * one holds typed text (`held`).
+ */
+function FormNotes({
+  gone,
+  held,
+}: {
+  gone: boolean;
+  held: boolean;
+}): JSX.Element {
   return (
-    <p role="status" className="text-sm text-muted-foreground">
-      Finish this instruction first, or cancel it.
-    </p>
+    <>
+      {gone ? (
+        <p className="text-sm text-warning-text">
+          This instruction was removed while you were editing it. Update
+          instruction adds it back.
+        </p>
+      ) : null}
+      {held ? (
+        <p role="status" className="text-sm text-muted-foreground">
+          Finish this instruction first, or cancel it.
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -290,13 +328,18 @@ function InstructionFormBody({
   onCancel,
   onTyped,
   held,
+  gone,
   boxRef,
+  typesState,
 }: {
   form: InstructionForm;
   instructions: readonly DraftInstruction[];
   /** The instructions as last read, whose targets have a history. */
   saved: readonly InstructionTargetView[];
   types: readonly ContentTypeView[];
+  typesState: TypesState;
+  /** Whether the instruction edited was removed meanwhile, by a fresh read. */
+  gone: boolean;
   revision: number;
   onDone: (instruction: DraftInstruction) => void;
   onRemove: (target: InstructionTargetView) => void;
@@ -309,7 +352,13 @@ function InstructionFormBody({
 }): JSX.Element {
   const forId = useId();
   const editing = form.kind === "edit" ? form.target : null;
-  const state = useInstructionForm(editing, instructions, types, onDone);
+  const state = useInstructionForm(
+    editing,
+    instructions,
+    types,
+    typesState,
+    onDone
+  );
   useTypedReport(state.typed, onTyped);
   const restore = (restored: string) => {
     state.type(restored);
@@ -320,7 +369,7 @@ function InstructionFormBody({
       ref={boxRef}
       className="grid gap-3 border-t border-border bg-muted/40 px-4 py-4 sm:px-5"
     >
-      <HeldNote held={held} />
+      <FormNotes gone={gone} held={held} />
       <TargetPicker
         id={forId}
         pickerRef={state.picker}
@@ -328,6 +377,7 @@ function InstructionFormBody({
         target={state.target}
         fixed={editing !== null}
         types={types}
+        typesState={typesState}
         onChoose={state.setChosen}
       />
       {editing === null ? (
@@ -487,10 +537,12 @@ export function InstructionsList({
   onRemove,
   onFormTyped,
   focusHeading,
+  typesState,
 }: {
   instructions: readonly DraftInstruction[];
   saved: readonly InstructionTargetView[];
   types: readonly ContentTypeView[];
+  typesState: TypesState;
   form: InstructionForm | null;
   revision: number;
   onForm: (form: InstructionForm | null) => void;
@@ -513,13 +565,15 @@ export function InstructionsList({
     const id = index < 0 ? addId : editId(index);
     requestAnimationFrame(() => document.getElementById(id)?.focus());
   };
-  const body = (current: InstructionForm) => (
+  const body = (current: InstructionForm, gone = false) => (
     <InstructionFormBody
       key={current.kind === "add" ? "add" : targetKey(current.target)}
       form={current}
       instructions={instructions}
       saved={saved}
       types={types}
+      typesState={typesState}
+      gone={gone}
       revision={revision}
       onTyped={holding.reportTyped}
       held={holding.held}
@@ -554,6 +608,14 @@ export function InstructionsList({
       />
     )
   );
+  // An instruction removed by a fresh read while its edit form is open keeps
+  // the form, under the same key so what was typed stays, saying so.
+  if (
+    form?.kind === "edit" &&
+    !instructions.some(each => sameTarget(each, form.target))
+  ) {
+    rows.push(<li key={targetKey(form.target)}>{body(form, true)}</li>);
+  }
   return (
     <Card className="overflow-hidden">
       {rows.length === 0 ? null : (

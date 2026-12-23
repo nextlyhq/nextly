@@ -100,6 +100,8 @@ function answers(
     neverSendFails?: boolean;
     /** A version's cached answer, still being read again. */
     versionStale?: boolean;
+    /** The site's collections not yet read. */
+    contentPending?: boolean;
   } = {}
 ): void {
   const instructions: InstructionsAnswer = {
@@ -131,7 +133,10 @@ function answers(
         ? new Error("The never-send list can’t be read.")
         : neverSend,
     ],
-    ["/admin-view/content", CONTENT],
+    [
+      "/admin-view/content",
+      options.contentPending === true ? undefined : CONTENT,
+    ],
     ["/admin-view/people", { people: { u1: "Ada Lovelace" } }],
   ];
   read.mockImplementation(({ path, enabled }) => {
@@ -140,7 +145,7 @@ function answers(
     const failed = answer instanceof Error;
     return {
       data: failed ? undefined : answer,
-      pending: false,
+      pending: answer === undefined && !failed,
       error: failed ? answer : null,
       // A new function on every render, as the admin's own read hands back.
       refetch: () => {
@@ -313,12 +318,12 @@ describe("saving", () => {
     expect(write).not.toHaveBeenCalled();
   });
 
-  it("keeps a part edited here as typed when a fresh read changes it", async () => {
+  it("merges a list edited here with a fresh read item by item, keeping what was edited here", async () => {
     answers();
     renderIn("light", <AIInstructionsPage />);
     fireEvent.click(screen.getByRole("button", { name: "Remove Flat white" }));
     fireEvent.change(voiceBox(), { target: { value: "Short and kind." } });
-    // The terms are refused, while someone else's terms reach the next read.
+    // The terms are refused, while someone else's new term reaches the next read.
     write.mockImplementation(({ path }) => {
       answers({
         instructions: {
@@ -331,13 +336,13 @@ describe("saving", () => {
         : Promise.resolve({});
     });
     await saveChanges();
-    // The terms stay as edited here, still to save.
+    // Flat white stays removed, as edited here; Night Shift is shown.
     expect(
       screen.queryByRole("button", { name: "Remove Flat white" })
     ).toBeNull();
     expect(
-      screen.queryByRole("button", { name: "Remove Night Shift" })
-    ).toBeNull();
+      screen.getByRole("button", { name: "Remove Night Shift" })
+    ).toBeTruthy();
     write.mockClear();
     write.mockResolvedValue({});
     await saveChanges();
@@ -345,7 +350,122 @@ describe("saving", () => {
       {
         method: "PUT",
         path: "/instructions/protected-terms",
-        body: { terms: ["Harbor Café"] },
+        body: { terms: ["Harbor Café", "Night Shift"] },
+      },
+    ]);
+  });
+
+  it("merges the instructions by target: saving one edited here never undoes another changed elsewhere", async () => {
+    const both = [
+      {
+        collection: "menu-items",
+        field: null,
+        text: "Name dishes exactly as the menu does.",
+      },
+      { collection: "posts", field: "excerpt", text: "One sentence." },
+    ];
+    answers({ instructions: { instructions: both } });
+    renderIn("light", <AIInstructionsPage />);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Edit the instruction for Menu items",
+      })
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Instruction" }), {
+      target: { value: "Never change a price." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Update instruction" }));
+    // Its save is refused; meanwhile another manager changes the excerpt's.
+    write.mockImplementation(() => {
+      answers({
+        instructions: {
+          instructions: [
+            both[0] as (typeof both)[number],
+            {
+              collection: "posts",
+              field: "excerpt",
+              text: "Changed elsewhere.",
+            },
+          ],
+        },
+      });
+      return Promise.reject(new Error("Not now."));
+    });
+    await saveChanges();
+    expect(screen.getByText("Changed elsewhere.")).toBeTruthy();
+    write.mockClear();
+    write.mockResolvedValue({});
+    await saveChanges();
+    expect(sent()).toEqual([
+      {
+        method: "PUT",
+        path: "/instructions/item",
+        body: { collection: "menu-items", text: "Never change a price." },
+      },
+    ]);
+  });
+
+  it("keeps the writes that were taken when another instruction's is refused, so a retry sends what is still owed", async () => {
+    const both = [
+      {
+        collection: "menu-items",
+        field: null,
+        text: "Name dishes exactly as the menu does.",
+      },
+      { collection: "posts", field: "excerpt", text: "One sentence." },
+    ];
+    answers({ instructions: { instructions: both } });
+    renderIn("light", <AIInstructionsPage />);
+    // Remove Menu items, and change the excerpt's instruction.
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Edit the instruction for Menu items",
+      })
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Remove instruction" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Edit the instruction for Blog posts › Excerpt",
+      })
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Instruction" }), {
+      target: { value: "Two sentences." },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Update instruction" }));
+    // The removal is taken, the save refused; the reads stay as they were.
+    write.mockImplementation(({ method }) =>
+      method === "DELETE"
+        ? Promise.resolve({})
+        : Promise.reject(new Error("Not now."))
+    );
+    await saveChanges();
+    // Menu items is added back with its old text: it is gone on the server.
+    fireEvent.click(screen.getByRole("button", { name: "Add instruction" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Instruction" }), {
+      target: { value: "Name dishes exactly as the menu does." },
+    });
+    const rules = screen.getByRole("region", {
+      name: "Instructions for collections and fields",
+    });
+    fireEvent.click(
+      within(rules).getByRole("button", { name: "Add instruction" })
+    );
+    write.mockClear();
+    write.mockResolvedValue({});
+    await saveChanges();
+    expect(sent()).toEqual([
+      {
+        method: "PUT",
+        path: "/instructions/item",
+        body: { collection: "posts", field: "excerpt", text: "Two sentences." },
+      },
+      {
+        method: "PUT",
+        path: "/instructions/item",
+        body: {
+          collection: "menu-items",
+          text: "Name dishes exactly as the menu does.",
+        },
       },
     ]);
   });
@@ -387,6 +507,31 @@ describe("saving", () => {
       ).queryByRole("alert")
     ).toBeNull();
     expect(toast).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Some changes weren’t saved. Each part says why.")
+    ).toBeTruthy();
+  });
+});
+
+describe("a brand voice over the limit beside other changes", () => {
+  it("is refused beside it, and the other parts are still sent", async () => {
+    answers();
+    renderIn("light", <AIInstructionsPage />);
+    fireEvent.change(voiceBox(), { target: { value: "a".repeat(2_001) } });
+    fireEvent.click(screen.getByRole("button", { name: "Remove Flat white" }));
+    await saveChanges();
+    expect(sent()).toEqual([
+      {
+        method: "PUT",
+        path: "/instructions/protected-terms",
+        body: { terms: ["Harbor Café"] },
+      },
+    ]);
+    const told = screen.getByRole("region", { name: "What AI is told" });
+    expect(within(told).getByRole("alert").textContent).toBe(
+      "Brand voice can be at most 2,000 characters. Shorten it by 1."
+    );
+    expect(document.activeElement).toBe(voiceBox());
     expect(
       screen.getByText("Some changes weren’t saved. Each part says why.")
     ).toBeTruthy();
@@ -578,6 +723,88 @@ describe("the instructions for collections and fields", () => {
     expect(
       screen.getByRole("button", { name: "Remove instruction" })
     ).toBeTruthy();
+  });
+
+  it("keeps an edit form, and what is typed in it, when a fresh read no longer has its instruction", async () => {
+    const both = [
+      {
+        collection: "menu-items",
+        field: null,
+        text: "Name dishes exactly as the menu does.",
+      },
+      { collection: "posts", field: "excerpt", text: "One sentence." },
+    ];
+    answers({ instructions: { instructions: both } });
+    renderIn("light", <AIInstructionsPage />);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Edit the instruction for Blog posts › Excerpt",
+      })
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Instruction" }), {
+      target: { value: "Two sentences." },
+    });
+    // Another manager removes it; a save of the brand voice reads it again.
+    fireEvent.change(voiceBox(), { target: { value: "Short and kind." } });
+    write.mockImplementation(() => {
+      answers({
+        instructions: {
+          brandVoice: "Short and kind.",
+          instructions: [both[0] as (typeof both)[number]],
+        },
+      });
+      return Promise.resolve({});
+    });
+    await saveChanges();
+    expect(
+      (
+        screen.getByRole("textbox", {
+          name: "Instruction",
+        }) as HTMLTextAreaElement
+      ).value
+    ).toBe("Two sentences.");
+    expect(
+      screen.getByText(
+        "This instruction was removed while you were editing it. Update instruction adds it back."
+      )
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Update instruction" }));
+    write.mockClear();
+    write.mockResolvedValue({});
+    await saveChanges();
+    expect(sent()).toEqual([
+      {
+        method: "PUT",
+        path: "/instructions/item",
+        body: { collection: "posts", field: "excerpt", text: "Two sentences." },
+      },
+    ]);
+  });
+
+  it("says the site's collections are still being read, rather than that none is left", () => {
+    answers({ contentPending: true });
+    renderIn("light", <AIInstructionsPage />);
+    fireEvent.click(screen.getByRole("button", { name: "Add instruction" }));
+    const target = screen.getByRole("combobox", { name: "For" });
+    expect(target.textContent).toBe(
+      "Reading the site’s collections and fields…"
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "Instruction" }), {
+      target: { value: "One sentence." },
+    });
+    const rules = screen.getByRole("region", {
+      name: "Instructions for collections and fields",
+    });
+    fireEvent.click(
+      within(rules).getByRole("button", { name: "Add instruction" })
+    );
+    expect(within(rules).getByRole("alert").textContent).toBe(
+      "The site’s collections and fields are still being read."
+    );
+    expect(
+      screen.getByRole("combobox", { name: "A field to never send" })
+        .textContent
+    ).toBe("Reading the site’s fields…");
   });
 
   it("refuses an instruction over 2,000 characters, or an empty one, in the server's words", () => {

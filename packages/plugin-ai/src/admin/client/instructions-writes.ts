@@ -7,11 +7,17 @@
  */
 import { writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 
-import { AI_PACKAGE, AI_ROUTES, type ContentTypeView } from "../contract";
+import {
+  AI_PACKAGE,
+  AI_ROUTES,
+  type ContentTypeView,
+  type InstructionTargetView,
+} from "../contract";
 
 import {
   instructionWrites,
   targetName,
+  withWrites,
   type DraftInstruction,
   type DraftPart,
   type InstructionsDraft,
@@ -32,56 +38,88 @@ function write(
   });
 }
 
+/** What sending one part came to: why it was refused, if it was, and what the server now holds of it. */
+export interface PartResult {
+  readonly refused: string | null;
+  /** The part as the server holds it after the writes that were taken; empty when none was. */
+  readonly kept: Partial<InstructionsDraft>;
+}
+
 /**
  * The instructions' changes: each removal, then each save, every one sent
- * whatever another met. The first refusal is said, naming its instruction.
+ * whatever another met. The first refusal is said, naming its instruction;
+ * the writes that were taken are kept, so a retry sends only what is still
+ * owed, even before the instructions are read again.
  */
 async function sendInstructions(
-  read: readonly DraftInstruction[],
+  base: readonly DraftInstruction[],
   draft: readonly DraftInstruction[],
   types: readonly ContentTypeView[]
-): Promise<string | null> {
-  const { saves, removals } = instructionWrites(read, draft);
+): Promise<PartResult> {
+  const { saves, removals } = instructionWrites(base, draft);
   let refused: string | null = null;
   const attempt = async (
     target: { collection: string; field: string | null },
     send: () => Promise<unknown>
-  ) => {
+  ): Promise<boolean> => {
     try {
       await send();
+      return true;
     } catch (error) {
       refused ??= `The instruction for ${targetName(types, target)}: ${refusalOf(error)}`;
+      return false;
     }
   };
+  const removed: InstructionTargetView[] = [];
   for (const target of removals) {
-    await attempt(target, () =>
+    const taken = await attempt(target, () =>
       write(
         "DELETE",
         `${AI_ROUTES.instructionItem}?${AI_ROUTES.instructionTarget(target)}`
       )
     );
+    if (taken) removed.push(target);
   }
+  const saved: DraftInstruction[] = [];
   for (const each of saves) {
-    await attempt(each, () =>
+    const taken = await attempt(each, () =>
       write("PUT", AI_ROUTES.instructionItem, {
         collection: each.collection,
         ...(each.field === null ? {} : { field: each.field }),
         text: each.text,
       })
     );
+    if (taken) saved.push(each);
   }
-  return refused;
+  return {
+    refused,
+    kept: {
+      instructions: withWrites(base, { saves: saved, removals: removed }),
+    },
+  };
 }
 
-/** Sends one part of the draft to its route: null when taken, else why not. */
+/** The draft's value of a part sent whole. */
+function wholePart(
+  part: Exclude<DraftPart, "instructions">,
+  draft: InstructionsDraft
+): Partial<InstructionsDraft> {
+  if (part === "brand-voice") return { brandVoice: draft.brandVoice };
+  if (part === "protected-terms") {
+    return { protectedTerms: draft.protectedTerms };
+  }
+  return { neverSend: draft.neverSend };
+}
+
+/** Sends one part of the draft to its route, saying what came of it. */
 export async function sendPart(
   part: DraftPart,
-  read: InstructionsDraft,
+  base: InstructionsDraft,
   draft: InstructionsDraft,
   types: readonly ContentTypeView[]
-): Promise<string | null> {
+): Promise<PartResult> {
   if (part === "instructions") {
-    return sendInstructions(read.instructions, draft.instructions, types);
+    return sendInstructions(base.instructions, draft.instructions, types);
   }
   try {
     if (part === "brand-voice") {
@@ -93,8 +131,8 @@ export async function sendPart(
     } else {
       await write("PUT", AI_ROUTES.neverSend, { fields: draft.neverSend });
     }
-    return null;
+    return { refused: null, kept: wholePart(part, draft) };
   } catch (error) {
-    return refusalOf(error);
+    return { refused: refusalOf(error), kept: {} };
   }
 }

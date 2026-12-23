@@ -26,6 +26,7 @@ import type {
   DraftInstruction,
   DraftPart,
   InstructionsDraft,
+  TypesState,
 } from "./instructions-model";
 import { InstructionsList, type InstructionForm } from "./InstructionsList";
 import { NeverSendEditor, TermsEditor } from "./ListEditors";
@@ -143,6 +144,7 @@ export function RulesSection({
   instructions,
   saved,
   types,
+  typesState,
   typesError,
   retryTypes,
   form,
@@ -156,6 +158,7 @@ export function RulesSection({
   instructions: readonly DraftInstruction[];
   saved: readonly InstructionTargetView[];
   types: readonly ContentTypeView[];
+  typesState: TypesState;
   typesError: Error | null;
   retryTypes: () => void;
   form: InstructionForm | null;
@@ -183,6 +186,7 @@ export function RulesSection({
         instructions={instructions}
         saved={saved}
         types={types}
+        typesState={typesState}
         form={form}
         revision={revision}
         onForm={onForm}
@@ -206,6 +210,7 @@ export function NeverSection({
   error,
   retry,
   types,
+  typesState,
   refused,
   onChange,
 }: {
@@ -213,6 +218,7 @@ export function NeverSection({
   error: Error | null;
   retry: () => void;
   types: readonly ContentTypeView[];
+  typesState: TypesState;
   refused: string | null;
   onChange: (list: readonly NeverSendEntry[]) => void;
 }): JSX.Element {
@@ -221,6 +227,7 @@ export function NeverSection({
       <NeverSendEditor
         list={list}
         types={types}
+        typesState={typesState}
         refused={refused}
         onChange={onChange}
       />

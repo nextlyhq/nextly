@@ -34,6 +34,7 @@ import {
   type DraftInstruction,
   type DraftPart,
   type InstructionsDraft,
+  type TypesState,
 } from "./instructions-model";
 import { sendPart } from "./instructions-writes";
 import type { InstructionForm } from "./InstructionsList";
@@ -47,7 +48,6 @@ import {
 } from "./InstructionsSections";
 import { Announcer } from "./parts";
 import {
-  afterSave,
   useInstructionsDrafts,
   type Drafts,
   type InstructionsReads,
@@ -69,8 +69,8 @@ interface DraftState {
   readonly types: readonly ContentTypeView[];
   /** Asks for the parts again; the answers arrive later. */
   refetch(): void;
-  /** The parts that saved, as `sent` held them: their base moves to it. */
-  onSaved(sent: InstructionsDraft, saved: readonly DraftPart[]): void;
+  /** What the server now holds of the parts sent: their base moves to it. */
+  onSaved(kept: Partial<InstructionsDraft>): void;
 }
 
 /**
@@ -90,18 +90,18 @@ function useInstructionsSave(
   const [revision, setRevision] = useState(0);
   const [said, setSaid] = useState("");
 
-  const send = async () => {
+  /** Sends `parts`, each to its own route; `found` holds the refusals already known. */
+  const send = async (parts: readonly DraftPart[], found: Refusals) => {
     sending.current = true;
     setSaving(true);
-    const found: Refusals = {};
-    const saved: DraftPart[] = [];
-    for (const part of state.parts) {
-      const why = await sendPart(part, state.base, state.draft, state.types);
-      if (why === null) saved.push(part);
-      else found[part] = why;
+    let kept: Partial<InstructionsDraft> = {};
+    for (const part of parts) {
+      const result = await sendPart(part, state.base, state.draft, state.types);
+      if (result.refused !== null) found[part] = result.refused;
+      kept = { ...kept, ...result.kept };
     }
     setRefusals(found);
-    state.onSaved(state.draft, saved);
+    state.onSaved(kept);
     state.refetch();
     setRevision(value => value + 1);
     sending.current = false;
@@ -119,16 +119,22 @@ function useInstructionsSave(
       setSaid("Nothing has changed since the last save.");
       return;
     }
-    // The brand voice is checked first, by the server's own rule: an
-    // over-long one sends nothing at all.
+    // The brand voice is checked here first, by the server's own rule: an
+    // over-long one is refused beside it and not sent, and the other parts
+    // are still sent, as any part's refusal leaves the others to save.
     const voiceProblem = textProblem("brand-voice", state.draft.brandVoice);
-    if (voiceProblem !== null) {
-      setRefusals({ "brand-voice": voiceProblem });
-      setMessage("Not saved: the brand voice is over 2,000 characters.");
-      voiceBox.current?.focus();
+    if (voiceProblem === null) {
+      await send(state.parts, {});
       return;
     }
-    await send();
+    voiceBox.current?.focus();
+    const others = state.parts.filter(part => part !== "brand-voice");
+    if (others.length > 0) {
+      await send(others, { "brand-voice": voiceProblem });
+      return;
+    }
+    setRefusals({ "brand-voice": voiceProblem });
+    setMessage("Not saved: the brand voice is over 2,000 characters.");
   };
 
   /** A part changed: its refusal and the line beside the button no longer hold. */
@@ -213,6 +219,14 @@ function InstructionsEditor({
   const [form, setForm] = useState<InstructionForm | null>(null);
   const typing = usePendingText();
   const types = content.data?.types ?? [];
+  // Until the content read answers, the pickers say so rather than offer
+  // nothing as if the site had no collections.
+  const typesState: TypesState =
+    content.data !== undefined
+      ? "ready"
+      : content.error === null
+        ? "reading"
+        : "failed";
   const listRead = drafts.neverSend !== null;
   const parts = changedParts(base, draft).filter(
     part => part !== "never-send" || listRead
@@ -231,11 +245,9 @@ function InstructionsEditor({
         reads.instructions.refetch();
         neverSend.refetch();
       },
-      onSaved: (sent, saved) =>
+      onSaved: kept =>
         setDrafts(now =>
-          now === null
-            ? now
-            : { ...now, base: afterSave(now.base, sent, saved) }
+          now === null ? now : { ...now, base: { ...now.base, ...kept } }
         ),
     },
     voiceBox
@@ -269,6 +281,7 @@ function InstructionsEditor({
           instructions={text.instructions}
           saved={base.instructions}
           types={types}
+          typesState={typesState}
           typesError={content.error}
           retryTypes={() => void content.refetch()}
           form={form}
@@ -303,6 +316,7 @@ function InstructionsEditor({
           error={neverSend.error}
           retry={() => void neverSend.refetch()}
           types={types}
+          typesState={typesState}
           refused={saver.refusals["never-send"] ?? null}
           onChange={next => {
             edit({ neverSend: next });
