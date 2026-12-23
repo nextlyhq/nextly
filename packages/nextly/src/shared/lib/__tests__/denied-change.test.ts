@@ -123,6 +123,95 @@ describe("resolvePromotedDocument", () => {
       ).resolves.toEqual({ lines: [y, x] });
     });
 
+    it.each([
+      ["a dot", "r.1", [], 0],
+      ["brackets", "r[0]", [], 0],
+      [
+        "a repeat's key",
+        "a~2",
+        [
+          { id: "a", secret: "1" },
+          { id: "a", secret: "2" },
+        ],
+        2,
+      ],
+    ] as const)(
+      "refuses a protected pending edit on a row whose id holds %s",
+      async (_, id, before, at) => {
+        const denySecret = (document: Record<string, unknown>) => {
+          for (const row of (document.lines ?? []) as Record<
+            string,
+            unknown
+          >[]) {
+            delete row.secret;
+          }
+          return Promise.resolve();
+        };
+        const edited = { lines: [...before, { id, secret: "new" }] };
+        await expect(
+          resolve({
+            before: edited,
+            live: { lines: [...before, { id, secret: "old" }] },
+            pending: edited,
+            applyRules: denySecret,
+          })
+        ).rejects.toMatchObject({
+          code: "VALIDATION_ERROR",
+          publicData: { errors: [{ path: `lines[${String(at)}].secret` }] },
+        });
+      }
+    );
+
+    it("refuses a pending deletion of a protected row, whatever order the caller sends", async () => {
+      // An allowed writer deleted `a`, which holds a secret the publisher may not change; the
+      // publisher sends rows in another order, and the field gate puts `a` back. The deletion is
+      // judged by `a`'s id, not by where each document holds it.
+      const denySecret = (document: Record<string, unknown>) => {
+        for (const row of (document.lines ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      await expect(
+        resolve({
+          before: {
+            lines: [{ id: "a", secret: "A" }, { id: "c" }, { id: "b" }],
+          },
+          live: { lines: [{ id: "a", secret: "A" }, { id: "b" }] },
+          pending: { lines: [{ id: "b" }] },
+          callerSupplied: { lines: [{ id: "c" }, { id: "b" }] },
+          applyRules: denySecret,
+        })
+      ).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+        publicData: { errors: [{ path: "lines[0].secret" }] },
+      });
+    });
+
+    it("refuses a protected value on a row the pending change adds, whatever order the caller sends", async () => {
+      const denySecret = (document: Record<string, unknown>) => {
+        for (const row of (document.lines ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const a = { id: "a", secret: "A" };
+      const b = { id: "b", secret: "B" };
+      const n = { id: "n", secret: "X" };
+      await expect(
+        resolve({
+          before: { lines: [b, a, n] },
+          live: { lines: [a, b] },
+          pending: { lines: [a, b, n] },
+          callerSupplied: { lines: [{ id: "b" }, { id: "a" }, { id: "n" }] },
+          applyRules: denySecret,
+        })
+      ).rejects.toMatchObject({
+        code: "VALIDATION_ERROR",
+        publicData: { errors: [{ path: "lines[2].secret" }] },
+      });
+    });
+
     it("judges the pending change against live lined up with it, not with the caller's order", async () => {
       // The pending change swaps the two rows' secrets; the caller, who may not write `secret`,
       // sends the rows in the other order. Lined up with the caller's order, both secrets would
