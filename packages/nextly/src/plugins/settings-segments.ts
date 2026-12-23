@@ -9,6 +9,11 @@
  * there is added here too. Its own module, importing nothing, so the admin
  * reads it without the boot checks' modules.
  *
+ * A segment a removed core page used stays on the list: its old addresses,
+ * bookmarked or linked from elsewhere, then resolve to Not found, as they
+ * did, rather than to the page saying a plugin is needed, and no plugin can
+ * later take an address that once meant something else.
+ *
  * @module plugins/settings-segments
  * @experimental
  */
@@ -20,6 +25,8 @@ export const CORE_SETTINGS_SEGMENTS: readonly string[] = [
   "email-providers",
   "email-templates",
   "environments",
+  // The removed Image Sizes screen's, kept so its old addresses stay Not found.
+  "image-sizes",
   "languages",
   "permissions",
   "plugin-emails",

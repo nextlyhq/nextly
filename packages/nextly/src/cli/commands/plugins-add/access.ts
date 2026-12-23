@@ -1,9 +1,10 @@
 /**
  * What a plugin may access, in the words `nextly plugins add` shows before
- * anything is installed, and the two kinds of access the command never
- * grants: direct database access and deciding who is signed in. For those
- * the app lists the plugin in `nextly.config.ts` itself; the command finds
- * whether the app does, and gives the exact line to add where it does not.
+ * anything is installed, and the kinds of access the command never grants:
+ * direct database access, deciding who is signed in, and issuing AI-app
+ * passes. For those the app lists the plugin in `nextly.config.ts` itself;
+ * the command finds whether the app does, and gives the exact line to add
+ * where it does not.
  *
  * Everything here reads the plugin's declaration as data: nothing runs the
  * plugin's code.
@@ -126,6 +127,10 @@ const ACCESS_KINDS: readonly AccessKind[] = [
   },
   yesOrNo(({ access }) => access?.rawSql, "reaches the database directly"),
   yesOrNo(({ access }) => access?.login, "decides who is signed in"),
+  yesOrNo(
+    ({ access }) => access?.aiAppPasses,
+    "lets AI apps act for the people who connect them"
+  ),
   {
     // Each email by its event, what happened and why the owners must know,
     // so the person adding the plugin reads every one before it can be sent.
@@ -180,8 +185,8 @@ export function accessDifferences(
       ];
 }
 
-/** The two kinds of access the app grants in `nextly.config.ts`, by their consent key. */
-export const CONSENT_KINDS = ["rawSql", "login"] as const;
+/** The kinds of access the app grants in `nextly.config.ts`, by their consent key. */
+export const CONSENT_KINDS = ["rawSql", "login", "aiAppPasses"] as const;
 
 /** @experimental A kind of access the app grants itself, in `nextly.config.ts`. */
 export type ConsentKind = (typeof CONSENT_KINDS)[number];
@@ -191,14 +196,15 @@ export type ConsentKind = (typeof CONSENT_KINDS)[number];
  * own consent check judges it as it judges the real plugin at start.
  */
 function askingFor(kind: ConsentKind, name: string): PluginDefinition {
-  return {
-    name,
-    version: "0.0.0",
-    nextly: "*",
-    capabilities:
-      kind === "rawSql" ? { db: { rawSql: true } } : { auth: { login: true } },
-  };
+  return { name, version: "0.0.0", nextly: "*", capabilities: ASKING[kind] };
 }
+
+/** The manifest capability each kind of access is declared as. */
+const ASKING: Record<ConsentKind, PluginDefinition["capabilities"]> = {
+  rawSql: { db: { rawSql: true } },
+  login: { auth: { login: true } },
+  aiAppPasses: { auth: { aiAppPasses: true } },
+};
 
 /**
  * The line the site's start refusal names for `kind`, or undefined where the
