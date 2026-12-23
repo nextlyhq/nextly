@@ -3316,7 +3316,10 @@ export class FieldGroupMutationService extends BaseService {
     // with the stored instance's rows on an update and fresh on a create.
     // The instance's own id is not a field and is left as the save path set
     // it.
-    assignRepeaterRowIds(instance, stored, componentFields, reach);
+    // A restore's write (`exact`) writes what a version holds: never refused for a row id.
+    assignRepeaterRowIds(instance, stored, componentFields, reach, {
+      malformedIds: writeScope.getStore()?.exact === true ? "keep" : "refuse",
+    });
   }
 
   /**

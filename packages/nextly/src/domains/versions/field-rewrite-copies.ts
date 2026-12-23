@@ -341,7 +341,9 @@ export async function saveRewrittenDraft(
     shaped,
     { [field]: slot.snapshot[field] },
     draft.fields,
-    draft.reach
+    draft.reach,
+    // A field rewrite writes what the system holds: never refused for a row id.
+    { malformedIds: "keep" }
   );
   const patched = { ...slot.snapshot, [field]: shaped[field] };
   let snapshot = patched;

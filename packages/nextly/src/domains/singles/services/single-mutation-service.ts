@@ -126,6 +126,7 @@ import {
 } from "../../../shared/lib/password-fields";
 import {
   assignRepeaterRowIds,
+  malformedIdsOf,
   reachesRepeaterField,
 } from "../../../shared/lib/repeater-row-ids";
 import {
@@ -4118,7 +4119,9 @@ export class SingleMutationService extends BaseService {
         currentData,
         storedContainers,
         fieldConfigs,
-        passwordReach
+        passwordReach,
+        // A restore writes what a version holds: never refused for a row id it carries.
+        { malformedIds: malformedIdsOf(options.sourceVersionNo) }
       );
 
       // 6.6. Coerce date-field strings into `Date` objects so Drizzle can
@@ -9968,7 +9971,9 @@ export class SingleMutationService extends BaseService {
         singleMeta.fields,
         this.fieldGroupDataService,
         tx.getDrizzle()
-      )
+      ),
+      // A field rewrite writes what the system holds: never refused for a row id.
+      { malformedIds: "keep" }
     );
     coerceDateFieldsToDate(data, fields);
     const columns = stripImmutableSystemFields(
