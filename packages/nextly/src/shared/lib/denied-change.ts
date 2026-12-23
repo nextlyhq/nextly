@@ -353,12 +353,12 @@ export async function keepDeniedAtStored(input: {
   // Rows sent without ids are new: where the rules keep stored rows the update leaves out beside
   // them, the list would hold both, so the save is refused and asked for the rows' ids instead.
   // And where the rules would strip a value from those rows: refused rather than blanked.
-  const doubled =
-    input.idlessCopies === "keep"
-      ? undefined
-      : (idlessBesideKept(input.update, out, stored, "") ??
-        idlessBlanked(input.update, permitted, stored, ""));
-  if (doubled !== undefined) refuseIdlessBesideKept(doubled);
+  if (input.idlessCopies !== "keep") {
+    const doubled = idlessBesideKept(input.update, out, stored, "");
+    if (doubled !== undefined) refuseIdlessBesideKept(doubled);
+    const blanked = idlessBlanked(input.update, permitted, stored, "");
+    if (blanked !== undefined) refuseIdlessBesideKept(blanked, "blanked");
+  }
   return {
     kept: input.unread ? await withUnread(out, input.unread) : out,
     permitted,
@@ -507,18 +507,21 @@ export function refuseMalformedRowIds(data: unknown): void {
 }
 
 /**
- * Refuse a save whose rows sent without ids would sit beside stored rows its writer may not remove:
- * the list would double. An id-stripping client is asked for the rows' ids; the editor sends them.
+ * Refuse a save whose rows sent without ids would sit beside stored rows its writer may not remove
+ * (`"kept"`: the list would double), or would land as new rows stripped of values its writer may
+ * not set (`"blanked"`). An id-stripping client is asked for the rows' ids; the editor sends them.
+ * The message names which, since each is a different thing to put right.
  */
-export function refuseIdlessBesideKept(path: string): never {
+export function refuseIdlessBesideKept(
+  path: string,
+  why: "kept" | "blanked" = "kept"
+): never {
+  const message =
+    why === "kept"
+      ? `'${path}' has rows you can't remove, so rows sent without their ids would be added beside them. Send each row's id (from the last read).`
+      : `'${path}' was sent without any saved row's id, so each row would be saved as a new row, without the values you can't set on one. Send each row's id (from the last read).`;
   throw NextlyError.validation({
-    errors: [
-      {
-        path,
-        code: "ROW_ID_REQUIRED",
-        message: `'${path}' has rows you can't remove, so rows sent without their ids would be added beside them. Send each row's id (from the last read).`,
-      },
-    ],
+    errors: [{ path, code: "ROW_ID_REQUIRED", message }],
   });
 }
 

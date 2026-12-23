@@ -602,10 +602,19 @@ describeEachDialect(
             expect(saved.status, JSON.stringify(saved.json)).toBe(400);
             const errors = (
               (saved.json.error as Doc | undefined)?.data as Doc | undefined
-            )?.errors as { code: string; path: string }[] | undefined;
+            )?.errors as
+              | { code: string; path: string; message: string }[]
+              | undefined;
             expect(errors?.map(e => [e.code, e.path])).toEqual([
               ["ROW_ID_REQUIRED", "cards"],
             ]);
+            // The message says which: rows kept beside the copies, or copies saved without the
+            // values a create rule strips. The create rule's check runs first, so "both" says so.
+            expect(errors?.[0]?.message).toContain(
+              row.rule === "update"
+                ? "added beside them"
+                : "values you can't set"
+            );
             expect(await liveIn(path, "en", "cards", field)).toEqual(before);
             return;
           }

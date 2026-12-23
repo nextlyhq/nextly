@@ -942,7 +942,7 @@ async function refuseBlankedIdlessInstances(params: {
             JSON.stringify(left[index]?.[key]) !== JSON.stringify(value)
         )
     );
-    if (blanked) refuseIdlessBesideKept(name);
+    if (blanked) refuseIdlessBesideKept(name, "blanked");
   }
 }
 

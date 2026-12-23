@@ -95,7 +95,15 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
       keepDeniedAtStored({ update, stored, applyRules: denySecret })
     ).rejects.toMatchObject({
       code: "VALIDATION_ERROR",
-      publicData: { errors: [{ code: "ROW_ID_REQUIRED", path: "lines" }] },
+      publicData: {
+        errors: [
+          {
+            code: "ROW_ID_REQUIRED",
+            path: "lines",
+            message: expect.stringContaining("added beside them"),
+          },
+        ],
+      },
     });
   });
 
@@ -114,7 +122,16 @@ describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules
         applyRules: denySecretOnNewRows,
       })
     ).rejects.toMatchObject({
-      publicData: { errors: [{ code: "ROW_ID_REQUIRED", path: "lines" }] },
+      // Named for what it is: nothing is kept beside these rows, so not "added beside them".
+      publicData: {
+        errors: [
+          {
+            code: "ROW_ID_REQUIRED",
+            path: "lines",
+            message: expect.stringContaining("the values you can't set"),
+          },
+        ],
+      },
     });
   });
 
