@@ -179,7 +179,9 @@ describe("the one line Cancel asks with", () => {
 });
 
 describe("the line under the job", () => {
-  it("says when a Stuck job is tried next, a sweep's included", () => {
+  it("says a Stuck job keeps failing, a sweep's included, and leaves when to the Due column", () => {
+    // When it is tried next is the row's Due (its column, or the line under
+    // the name where the table has none): said again here, it read twice.
     expect(
       jobRowNote(
         job({
@@ -190,9 +192,9 @@ describe("the line under the job", () => {
         }),
         NOW
       )
-    ).toBe("Keeps failing · next try in 40 minutes");
+    ).toBe("Keeps failing");
     expect(jobRowNote(job({ status: "stuck", nextAttemptAt: null }), NOW)).toBe(
-      "Keeps failing · next try now"
+      "Keeps failing"
     );
   });
 

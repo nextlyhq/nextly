@@ -217,10 +217,10 @@ export function jobRowNote(
       ? `Cancelled ${byWhen(latest, now, viewerId)}`
       : `Cancel requested ${byWhen(latest, now, viewerId)}`;
   }
-  // A Stuck job says when it is tried next: it is still queued, on a slow
-  // schedule, which the badge alone does not say.
-  if (job.status === "stuck")
-    return `Keeps failing · next try ${nextTry(job, now)}`;
+  // A Stuck job says it keeps failing; when it is tried next is its Due (the
+  // column, or the line under its name where the table has none), so the
+  // time is not said twice in one row.
+  if (job.status === "stuck") return "Keeps failing";
   return job.sweep ? "Runs automatically, every round" : null;
 }
 
