@@ -95,6 +95,18 @@ const oneLanguagePublish = ({
     (locales ?? []).every(locale => locale === only)
   );
 };
+/** May save and publish; a field rule lets it change the ruled containers in French, not English. */
+const RULED_PUBLISHER = "ruled-publisher";
+/** May save and publish; the field rule lets it change the ruled containers in every language. */
+const RULED_EVERYWHERE = "ruled-everywhere";
+/** The ruled containers' update rule: every language for one, every language but English otherwise. */
+const ruledUpdate = ({
+  locale,
+  user,
+}: {
+  locale?: string;
+  user?: { id?: unknown } | null;
+}) => user?.id === RULED_EVERYWHERE || locale !== "en";
 const HOLDERS = ["an entry", "the Single"] as const;
 type Holder = (typeof HOLDERS)[number];
 /** The ways a save is sent: the editor's Save draft, a status-less save, and `?draft=true`. */
@@ -167,6 +179,37 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         ...SHARED_NAMES.map(name => text({ name, localized: false })),
       ],
     };
+    // A group and a repeater each keeping one structure in every language with text inside, whose
+    // changes a field rule allows in French and refuses in English.
+    const ruledShape = {
+      localized: true,
+      status: true,
+      versions: { drafts: true, maxPerDoc: false as const },
+      fields: [
+        text({ name: "title" }),
+        group({
+          name: "banner",
+          access: { update: ruledUpdate },
+          fields: [
+            text({ name: "caption" }),
+            text({ name: "tone", localized: false }),
+          ],
+        }),
+        repeater({
+          name: "lines",
+          access: { update: ruledUpdate },
+          fields: [
+            text({ name: "caption" }),
+            text({ name: "tone", localized: false }),
+          ],
+        }),
+      ],
+    };
+    const ruledAccess = {
+      read: () => true,
+      update: () => true,
+      publish: () => true,
+    };
     // A save that only takes the document down to a draft also stamps a shared value, as a hook
     // keeping an archive date would.
     const archiveHooks = {
@@ -234,6 +277,11 @@ describeEachDialect("a shared value waits for its publish", dialect => {
             access: { create: () => true, ...access },
             hooks: archiveHooks,
           }),
+          defineCollection({
+            slug: "wait_ruled",
+            ...ruledShape,
+            access: { create: () => true, ...ruledAccess },
+          }),
         ],
         singles: [
           defineSingle({ slug: "wait_home", ...shape, access }),
@@ -243,6 +291,11 @@ describeEachDialect("a shared value waits for its publish", dialect => {
             ...shape,
             access,
             hooks: archiveHooks,
+          }),
+          defineSingle({
+            slug: "wait_ruled_home",
+            ...ruledShape,
+            access: ruledAccess,
           }),
         ],
         localization: { locales: ["en", "fr", "de"], defaultLocale: "en" },
@@ -280,6 +333,13 @@ describeEachDialect("a shared value waits for its publish", dialect => {
             "wait_names",
             "wait_names_home",
           ]);
+        }
+      }
+      for (const person of [RULED_PUBLISHER, RULED_EVERYWHERE]) {
+        const ruled = ["wait_ruled", "wait_ruled_home"];
+        await userWhoMay(t, person, "read", ruled);
+        for (const action of ["create", "update", "publish"]) {
+          await grantTo(t, person, action, ruled);
         }
       }
     }, 120_000);
@@ -1914,8 +1974,9 @@ describeEachDialect("a shared value waits for its publish", dialect => {
      */
     async function linkedLiveInEnglish(kind: "entry" | "Single") {
       linkedSeeds += 1;
-      const topics = `wait_linked_topics_${linkedSeeds}`;
-      const slug = `wait_linked_${linkedSeeds}`;
+      // Short slugs: a junction's constraint names hold both.
+      const topics = `wait_tp${linkedSeeds}`;
+      const slug = `wait_lk${linkedSeeds}`;
       await seedBuilderCollection(t.adapter, {
         slug: topics,
         fields: [{ name: "name", type: "text" }],
@@ -2162,5 +2223,107 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         topics: [second],
       });
     });
+
+    // A group or a repeater keeping text inside is translated only in its text: its structure and
+    // shared values are every language's, so a publish putting a French change to them live is
+    // asked each live language's field rule, English's included.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["a group", "a repeater"] as const).flatMap(container =>
+          (
+            [
+              "one the rule lets change it in French alone",
+              "one the rule lets change it in every language",
+            ] as const
+          ).map(caller => ({ what, container, caller }))
+        )
+      )
+    )(
+      "asks a publish of French with the shared part, by $caller, every live language's field rule for $what's $container's changed shared value",
+      async ({ what, container, caller }) => {
+        const everywhere = await documentRequests(t, RULED_EVERYWHERE);
+        let path = "singles/wait_ruled_home";
+        if (what === "an entry") {
+          const created = await everywhere.ok(
+            everywhere.send(
+              "POST",
+              "collections/wait_ruled/entries?locale=en&fallback-locale=none",
+              { title: "one", status: "draft" }
+            )
+          );
+          path = `collections/wait_ruled/entries/${String(created.id)}`;
+        } else {
+          const down = await by.send("POST", `${path}/unpublish`, {
+            locales: "all",
+            shared: true,
+            _overwrite: true,
+          });
+          expect(down.status, JSON.stringify(down.json)).toBeLessThan(500);
+          await t.adapter.delete("nextly_versions", {
+            and: [
+              { column: "scopeKind", op: "=", value: "single" },
+              { column: "scopeSlug", op: "=", value: "wait_ruled_home" },
+              { column: "versionNo", op: "IS NULL" },
+            ],
+          });
+        }
+        await everywhere.ok(
+          everywhere.save(path, "en", {
+            title: "one",
+            banner: { caption: "en", tone: "live" },
+            lines: [{ caption: "en", tone: "live" }],
+            status: "published",
+          })
+        );
+        const rowId = (
+          (await everywhere.read(path, "en")).lines as { id?: unknown }[]
+        )[0]?.id;
+        await everywhere.ok(
+          everywhere.save(path, "fr", {
+            title: "un",
+            banner: { caption: "fr", tone: "live" },
+            lines: [{ id: rowId, caption: "fr", tone: "live" }],
+            status: "published",
+          })
+        );
+        // French's held change to the container's shared value.
+        await everywhere.ok(
+          everywhere.save(
+            path,
+            "fr",
+            container === "a group"
+              ? { banner: { caption: "fr", tone: "held" } }
+              : { lines: [{ id: rowId, caption: "fr", tone: "held" }] }
+          )
+        );
+        const tone = async () => {
+          const doc = await by.read(path, "en");
+          return container === "a group"
+            ? (doc.banner as { tone?: unknown } | undefined)?.tone
+            : (doc.lines as { tone?: unknown }[] | undefined)?.[0]?.tone;
+        };
+        expect(await tone()).toBe("live");
+        const publisher = await documentRequests(
+          t,
+          caller === "one the rule lets change it in French alone"
+            ? RULED_PUBLISHER
+            : RULED_EVERYWHERE
+        );
+        const answer = await publisher.publish(path, {
+          locales: ["fr"],
+          shared: true,
+        });
+        if (caller === "one the rule lets change it in French alone") {
+          expect(
+            answer.status,
+            JSON.stringify(answer.json)
+          ).toBeGreaterThanOrEqual(400);
+          expect(await tone()).toBe("live");
+        } else {
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+          expect(await tone()).toBe("held");
+        }
+      }
+    );
   });
 });

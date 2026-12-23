@@ -473,11 +473,45 @@ export function combinedDraft(
   parts: PartDrafts,
   source: StructureSource
 ): Record<string, unknown> {
-  const shared = withoutLeftOver(
+  return combinedValues(
+    base,
     valuesOf(parts.shared),
-    source.keys.structured
+    valuesOf(parts.language),
+    source
   );
-  const language = valuesOf(parts.language);
+}
+
+/**
+ * A shared change as one language is shown it once a publish writes it: the change's shared
+ * values, and each structured field it holds by its structure alone, under that language's own
+ * live text (`source.live`), as {@link combinedDraft} lays a shared draft. What a field rule asked
+ * in that language judges, whichever way the change is kept: a shared draft holds structure
+ * alone, and a language's whole change holds its own text as well, which is not this language's.
+ */
+export function sharedChangeIn(
+  change: Readonly<Record<string, unknown>>,
+  source: StructureSource
+): Record<string, unknown> {
+  const structureOnly = Object.fromEntries(
+    Object.entries(change).map(([name, value]) => {
+      const shape = source.keys.structured.get(name);
+      return [
+        name,
+        shape ? splitSharedStructure(value, shape).structure : value,
+      ];
+    })
+  );
+  return combinedValues({}, structureOnly, {}, source);
+}
+
+/** {@link combinedDraft} of each part's values, already read. */
+function combinedValues(
+  base: Record<string, unknown>,
+  sharedValues: Record<string, unknown>,
+  language: Record<string, unknown>,
+  source: StructureSource
+): Record<string, unknown> {
+  const shared = withoutLeftOver(sharedValues, source.keys.structured);
   const combined: Record<string, unknown> = {
     ...base,
     ...shared,
