@@ -360,6 +360,7 @@ function gateSlugs(gate: SettingsNavGate): readonly string[] {
     case "capability":
       return gate.capability === "apiKeys" ? API_KEY_SLUGS : WEBHOOK_SLUGS;
     case "signedIn":
+      return [];
     // No grant reaches an owners-only page: an owner holds every grant, so it
     // adds nothing to what reaches the panel.
     case "superAdmin":
