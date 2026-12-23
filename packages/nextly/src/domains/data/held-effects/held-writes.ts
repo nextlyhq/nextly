@@ -22,6 +22,7 @@ import { z } from "zod";
 import type {
   RevalidatePathTarget,
   RevalidationIntent,
+  UnpublishedEntry,
 } from "../../../revalidation/types";
 import { HELD_WRITES_TABLE } from "../../../schemas/held-writes/table-name";
 import type { DataImportedCount } from "../../webhooks/types";
@@ -265,6 +266,15 @@ function readExpires(value: unknown): RevalidationIntent | undefined {
 /**
  * Several intents as one: every tag once, and every path once, in the order
  * first named. Undefined when they name nothing.
+ *
+ * An intent whose entry no visitor could read before its write or after it
+ * (`unpublished`) left that entry's collection tag out, for whoever flushes it
+ * to put back where a due release shows the entry (`withRevealedEntries`). The
+ * merged intent keeps that question where one intent asks it, so a delete
+ * that takes other entries with it still asks it of its own entry. An intent
+ * asks it of one entry only, so where several do, each one's collection tag
+ * is put back among the tags instead, as every doubt counts as public; and
+ * where the tags already expire it, nothing is left to ask.
  */
 export function mergeIntents(
   intents: ReadonlyArray<RevalidationIntent | undefined>
@@ -278,9 +288,37 @@ export function mergeIntents(
       paths.set(`${target.type ?? "page"} ${target.path}`, target);
     }
   }
-  if (tags.size === 0 && paths.size === 0) return undefined;
+  const { asked, putBack } = unpublishedOfMerged(intents, tags);
+  for (const tag of putBack) tags.add(tag);
+  if (tags.size === 0 && paths.size === 0 && asked === undefined) {
+    return undefined;
+  }
   return {
     tags: [...tags],
     ...(paths.size === 0 ? {} : { paths: [...paths.values()] }),
+    ...(asked === undefined ? {} : { unpublished: asked }),
   };
+}
+
+/**
+ * What the merged intent does with the unpublished entries its intents ask
+ * about (`mergeIntents`): the one it still asks about, where exactly one is
+ * asked about and `tags` leave its collection tag out; and the collection
+ * tags it puts back, one for each entry where several are asked about.
+ */
+function unpublishedOfMerged(
+  intents: ReadonlyArray<RevalidationIntent | undefined>,
+  tags: ReadonlySet<string>
+): { asked?: UnpublishedEntry; putBack: string[] } {
+  const unpublished = intents.flatMap(intent =>
+    intent?.unpublished === undefined ? [] : [intent.unpublished]
+  );
+  const [only, ...others] = unpublished;
+  if (only === undefined) return { putBack: [] };
+  if (others.length > 0) {
+    return { putBack: unpublished.map(entry => entry.collectionTag) };
+  }
+  return tags.has(only.collectionTag)
+    ? { putBack: [] }
+    : { asked: only, putBack: [] };
 }
