@@ -3,6 +3,7 @@ import { eq, inArray } from "@nextlyhq/plugin-sdk/db";
 import { z } from "zod";
 
 import { pageById, parsedRows, writeByKey } from "../ledger/archive";
+import { updateRunResult } from "../ledger/record";
 import { suggestions, versionOrigins } from "../schema/tables";
 import { TASK_NAME } from "../task-name";
 
@@ -94,7 +95,9 @@ async function heldIds(
 
 /**
  * Removes the site's open suggestions that hold an open key one of `rows`
- * holds under another id.
+ * holds under another id, and marks their runs discarded in the same
+ * transaction, as a replacement does: no run is left waiting on a
+ * suggestion that is gone.
  */
 async function replaceOpenClashes(
   ctx: PluginContext,
@@ -115,14 +118,23 @@ async function replaceOpenClashes(
     )
     .all();
   const archivedIdOf = new Map(keyed.map(row => [row.openKey, row.id]));
-  const clashing = held
-    .filter(
-      row => row.openKey !== null && archivedIdOf.get(row.openKey) !== row.id
-    )
-    .map(row => row.id);
-  if (clashing.length > 0) {
-    await ctx.db.delete(suggestions).where(inArray(columns.id, clashing));
-  }
+  const clashing = held.filter(
+    row => row.openKey !== null && archivedIdOf.get(row.openKey) !== row.id
+  );
+  if (clashing.length === 0) return;
+  await ctx.db.transaction(async tx => {
+    await tx.delete(suggestions).where(
+      inArray(
+        tx.table(suggestions).id,
+        clashing.map(row => row.id)
+      )
+    );
+    for (const row of clashing) {
+      if (row.runId !== null) {
+        await updateRunResult(tx, row.runId, "discarded");
+      }
+    }
+  });
 }
 
 /** The suggestions, a page at a time by id; one held under an id is replaced. */

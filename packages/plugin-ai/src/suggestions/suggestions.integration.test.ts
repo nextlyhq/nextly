@@ -101,6 +101,11 @@ const altLockedFor = new Set<string>();
  * `screened` field as "blocked", a value that field's rule refuses.
  */
 const screenRewrite = { armed: false };
+/**
+ * While armed, the next note update has a `beforeUpdate` hook add
+ * `blocked: true` to its `settings`, a value that field's rule refuses.
+ */
+const settingsRewrite = { armed: false };
 /** The people the notes' list rows' `secret` child is closed to, by its update rule. */
 const rowSecretLockedFor = new Set<string>();
 /** The people the notes' `meta.secret` child is hidden from, by its read rule. */
@@ -2966,6 +2971,165 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "refuses an accept clearing a JSON value a hook made refusable, the whole of it kept as it was",
+        async () => {
+          const suggestions = await startedSuggestions();
+          /** A note holding settings, and a suggestion clearing them. */
+          const settled = async () => {
+            const made = await site.t.nextly.create({
+              collection: "notes",
+              overrideAccess: true,
+              data: { title: "A heron", alt: "json", settings: { keep: "me" } },
+            } as never);
+            const id = String(
+              (made as unknown as { item: { id: string | number } }).item.id
+            );
+            const { kept } = await keepSuggestion(
+              suggestions.db,
+              suggestions.dialect,
+              {
+                ...seedOf(id, "settings"),
+                contentHash: hashOf({ keep: "me" }),
+                proposedValue: { value: {} },
+              }
+            );
+            return { id, suggestionId: kept.id };
+          };
+          // `{}` passes the rule before the save; the hook adds
+          // `blocked: true`, which the save's own field rules refuse.
+          const rewritten = await settled();
+          settingsRewrite.armed = true;
+          let refused: Answer;
+          try {
+            refused = await route(
+              "POST",
+              `suggestions/${rewritten.suggestionId}/accept`,
+              { cookie: site.cookies.editor }
+            );
+          } finally {
+            settingsRewrite.armed = false;
+          }
+          expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+          expect((await read("notes", rewritten.id))["settings"]).toEqual({
+            keep: "me",
+          });
+          // The control: the same clearing, with no hook adding to it, is
+          // accepted.
+          const plain = await settled();
+          const accepted = await route(
+            "POST",
+            `suggestions/${plain.suggestionId}/accept`,
+            { cookie: site.cookies.editor }
+          );
+          expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+          expect((await read("notes", plain.id))["settings"]).toEqual({});
+        },
+        SLOW
+      );
+
+      it(
+        "settles, as a list is read, only the lapsed claims its caller may see",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "pages",
+            overrideAccess: true,
+            data: { title: "A page", alt: "page alt" },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          await site.t.nextly.update({
+            collection: "pages",
+            id,
+            locale: "fr",
+            overrideAccess: true,
+            data: { title: "Une page", alt: "texte", _overwrite: true },
+          } as never);
+          // A French suggestion from a run, claimed by an accept whose lease
+          // lapsed.
+          expect(
+            await run(
+              "alt-suggestion",
+              "pages",
+              id,
+              { user: site.ids.owner ?? "" },
+              "alt",
+              "fr"
+            )
+          ).toEqual({ code: null, status: null });
+          const french = (await rowsOf(id)).find(row => row.language === "fr");
+          const frenchId = String(french?.id);
+          const runId = String(french?.runId);
+          await claimForAccept(site.suggestions().db, frenchId, {
+            reviewerId: site.ids.owner ?? "",
+            reviewedAt: new Date(Date.now() - ACCEPT_CLAIM_LEASE_MS - 60_000),
+          });
+          const claim = async () =>
+            (await rowsOf(id)).find(row => row.id === frenchId);
+          // The editor reads pages in English, never in French: their list
+          // of the entry settles nothing of the French claim.
+          const listed = await route(
+            "GET",
+            `suggestions?collection=pages&entry=${id}&all=true`,
+            { cookie: site.cookies.editor }
+          );
+          expect(listed.status, JSON.stringify(listed.json)).toBe(200);
+          expect(await claim()).toMatchObject({
+            state: "accepting",
+            reviewerId: site.ids.owner,
+          });
+          expect((await ledgerRow(runId))?.result).toBe("waiting");
+          // The control: a list by one who may see it settles it.
+          await route("GET", `suggestions?collection=pages&entry=${id}`, {
+            cookie: site.cookies.owner,
+          });
+          expect(await claim()).toMatchObject({
+            state: "waiting",
+            reviewerId: null,
+          });
+        },
+        SLOW
+      );
+
+      it(
+        "settles the run of a newer suggestion a restored one replaces",
+        async () => {
+          const id = await entry("notes", "restored over");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const older = await openOne("notes", id);
+          const kit = archiveTestKit(site.t);
+          const backup = await kit.export({ kind: "backup" });
+          const carried = JSON.parse(
+            JSON.stringify(
+              backup.parts.filter(
+                part =>
+                  part.plugin === AI_PLUGIN_NAME && part.name === "suggestions"
+              )
+            )
+          ) as Parameters<typeof kit.importTables>[0];
+          // A newer run's suggestion replaces the one backed up.
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const newer = await openOne("notes", id);
+          expect(newer["id"]).not.toBe(older["id"]);
+          const newerRun = (newer["attribution"] as { runId: string }).runId;
+          expect((await ledgerRow(newerRun))?.result).toBe("waiting");
+          // The restore brings the older one back, open, in its place: the
+          // newer goes, and its run is settled with it.
+          await kit.importTables(carried, { sameSite: true });
+          expect((await openOne("notes", id))["id"]).toBe(older["id"]);
+          expect((await rowsOf(id)).map(row => row.id)).not.toContain(
+            newer["id"]
+          );
+          expect((await ledgerRow(newerRun))?.result).toBe("discarded");
+        },
+        SLOW
+      );
+
+      it(
         "settles nothing of a suggestion for a caller who may not read it: a lapsed claim stays claimed, a superseded one stays, and its run stays waiting",
         async () => {
           const id = await entry("articles", "unread alt");
@@ -3794,6 +3958,16 @@ async function startSite(dialect: TestDialect): Promise<Site> {
             },
           },
           {
+            // JSON, refused only for a value holding `blocked: true`.
+            name: "settings",
+            type: "json" as const,
+            access: {
+              update: ({ data }: { data?: Record<string, unknown> }) =>
+                (data?.["settings"] as { blocked?: unknown } | undefined)
+                  ?.blocked !== true,
+            },
+          },
+          {
             // Refused only for the value "blocked", which a hook may write.
             name: "screened",
             type: "text" as const,
@@ -3928,6 +4102,17 @@ async function startSite(dialect: TestDialect): Promise<Site> {
           // save of it runs its `beforeUpdate` hooks: before its field rules.
           ctx.hooks.on("beforeUpdate", "notes", hook => {
             const data = (hook as { data?: Record<string, unknown> }).data;
+            if (settingsRewrite.armed) {
+              settingsRewrite.armed = false;
+              const settings = data?.["settings"];
+              return {
+                ...data,
+                settings: {
+                  ...(typeof settings === "object" ? settings : {}),
+                  blocked: true,
+                },
+              };
+            }
             if (!screenRewrite.armed) return data;
             screenRewrite.armed = false;
             return { ...data, screened: "blocked" };
@@ -4038,6 +4223,7 @@ async function startSite(dialect: TestDialect): Promise<Site> {
         translator: translatorId,
       },
       cookies: {
+        owner: await sessionOf(ownerId, "Owner", "owner@words.test"),
         editor: await sessionOf(editorId, "Edith Editor", "editor@words.test"),
         fickle: await sessionOf(fickleId, "Fran Fickle", "fickle@words.test"),
         reader: await sessionOf(readerId, "Rita Reader", "reader@words.test"),

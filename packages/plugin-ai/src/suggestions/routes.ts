@@ -153,9 +153,16 @@ export function suggestionRoutes(runtime: AIRuntime): PluginRoute[] {
         await requireReadableInSomeLanguage(site, ctx, req, collection, entry);
         // A claim whose accept stopped mid-save is settled first: reopened
         // where its target is free, discarded where a newer one took it.
+        // Only a claim the caller may see is settled, each judged by their
+        // own read of its field in its language, as the list's rows are: a
+        // caller settles nothing of a suggestion they can't see.
         await recoverLapsedClaims(
           site,
-          await lapsedClaimsOfDocument(site.db, collection, entry)
+          await readableSuggestions(
+            ctx,
+            req,
+            await lapsedClaimsOfDocument(site.db, collection, entry)
+          )
         );
         // Only those whose field the caller may read, each in its own
         // language: a caller who reads the entry in French alone sees its
