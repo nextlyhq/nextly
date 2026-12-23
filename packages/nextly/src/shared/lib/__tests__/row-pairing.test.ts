@@ -216,6 +216,30 @@ describe("pairRowsById, a row sent without an id that is identical to a stored o
     ).toEqual([0]);
   });
 
+  it("never merges a row carrying no value into a stored one", () => {
+    expect(pairRowsById([a, b], [{}]).created).toEqual([0]);
+    expect(pairRowsById([a], [{ id: "" }]).created).toEqual([0]);
+  });
+
+  it("pairs a partial row with the stored row it matches, the value it leaves out kept", () => {
+    // The intended reading of an omission: the row is the stored one, and leaving `body` out is
+    // judged by the save as any omission is (kept where the writer may not remove it).
+    expect(
+      pairRowsById([{ id: "p", t: "x", body: "long" }], [{ t: "x" }]).kept
+    ).toEqual([[0, 0]]);
+  });
+
+  it("gives rows alike in what they carry the stored rows in order, each its own hidden value", () => {
+    const first = { id: "f", t: "x", hidden: "h1" };
+    const second = { id: "s", t: "x", hidden: "h2" };
+    expect(
+      pairRowsById([first, second], [{ t: "x" }, { t: "x" }]).kept
+    ).toEqual([
+      [0, 0],
+      [1, 1],
+    ]);
+  });
+
   it("never pairs a row naming an unknown id by its values", () => {
     expect(pairRowsById([a], [{ id: "z", v: 1 }]).created).toEqual([0]);
   });

@@ -117,6 +117,8 @@ export function identicalStoredRow(
   free: (storedIndex: number) => boolean,
   same: SameRow
 ): number | undefined {
+  // A row carrying no value of its own is a new, blank row, never merged into a stored one.
+  if (!carriesAValue(sentRow)) return undefined;
   if (
     sentIndex < stored.length &&
     free(sentIndex) &&
@@ -147,6 +149,18 @@ function storedClaims(
     byKey.set(key, indices);
   }
   return key => (key === undefined ? undefined : byKey.get(key)?.shift());
+}
+
+/** Whether a row carries a value besides its id and the kind of field group it names. */
+function carriesAValue(row: unknown): boolean {
+  return (
+    typeof row === "object" &&
+    row !== null &&
+    Object.entries(row).some(
+      ([key, value]) =>
+        key !== "id" && key !== "_componentType" && value !== undefined
+    )
+  );
 }
 
 /**
