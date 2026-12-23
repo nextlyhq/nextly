@@ -520,9 +520,10 @@ function strips(row: unknown, left: unknown): boolean {
 }
 
 /**
- * Refuse a save carrying, at `path`, a row whose id holds half of a surrogate pair
- * (`isMalformedRowId`) that its writer introduced: such an id cannot be kept as text, and giving the
- * row another one behind its sender's back would let a later resend of it double.
+ * Refuse a save carrying, at `path`, a row whose id holds a control character or half of a
+ * surrogate pair (`isMalformedRowId`) that its writer introduced: such an id cannot be kept as
+ * text, and giving the row another one behind its sender's back would let a later resend of it
+ * double.
  */
 export function refuseMalformedRowId(path: string): never {
   throw NextlyError.validation({
@@ -531,7 +532,7 @@ export function refuseMalformedRowId(path: string): never {
         path,
         code: "ROW_ID_INVALID",
         message:
-          "Row ids must be valid text: this row's id holds half of a character pair. Send the id from the last read, or leave a new row's id out.",
+          "Row ids must be valid text: this row's id holds a control character or half of a character pair. Send the id from the last read, or leave a new row's id out.",
       },
     ],
   });
@@ -1318,8 +1319,12 @@ function listReordered(
   const inLive = new Set(ids(live));
   const liveOrder = ids(live).filter(id => inOther.has(id));
   const otherOrder = ids(other).filter(id => inLive.has(id));
-  if (liveOrder.join("\u0000") !== otherOrder.join("\u0000"))
-    reordered.add(path);
+  // Element by element: joined into one text, ids holding the joining character could read alike
+  // in either order.
+  const sameOrder =
+    liveOrder.length === otherOrder.length &&
+    liveOrder.every((id, index) => id === otherOrder[index]);
+  if (!sameOrder) reordered.add(path);
   // Every row by the key `keyedByRowId` gives it, through one lookup of `other`: a repeated id's
   // rows in order, and a row without an id (`~<index>`) by its place, since a list inside it is
   // keyed too and its order hidden alike.
@@ -1694,9 +1699,11 @@ function rowsInShapeOf(
   like: readonly unknown[],
   where: ShapePlace
 ): unknown[] {
-  const pairing = rowPairing(rows, like);
+  // `rows` is the stored side (live, or the row a save replaces), as the save pairs them: a list
+  // stored without ids pairs by place, whatever ids `like` has since been given.
+  const likeAt = new Map(pairRowsById(rows, like).kept);
   return rows.map((row, index) => {
-    const at = pairing(index);
+    const at = likeAt.get(index);
     return at === undefined ? row : inShapeOf(row, like[at], where);
   });
 }

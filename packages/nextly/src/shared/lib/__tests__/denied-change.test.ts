@@ -505,6 +505,91 @@ describe("resolvePromotedDocument", () => {
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
     });
 
+    it("refuses a reorder of rows whose ids hold a NUL character, under a denied list", async () => {
+      // Joined into one text, `a` and `a\u0000a` read alike in either order.
+      const first = { id: "a", text: "A" };
+      const second = { id: "a\u0000a", text: "B" };
+      await expect(
+        resolve({
+          before: { payload: [second, first] },
+          live: { payload: [first, second] },
+          applyRules: denies("payload"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("lines up a one-instance field inside a row stored without ids, by the row's place", async () => {
+      // Live's rows carry no ids and hold the instance by itself; the draft has since given the row
+      // an id and holds the instance in a list of one. Live is the stored side, so the rows pair by
+      // place and the instance's two shapes line up: its protected value is unchanged, and the
+      // allowed label edit publishes.
+      const denyZoneSecret = (document: Record<string, unknown>) => {
+        for (const row of (document.lines ?? []) as Record<string, unknown>[]) {
+          const zone = row.zone;
+          const instances = Array.isArray(zone) ? zone : zone ? [zone] : [];
+          for (const instance of instances as Record<string, unknown>[]) {
+            delete instance.secret;
+          }
+        }
+        return Promise.resolve();
+      };
+      const promoted = await resolve({
+        before: {
+          lines: [
+            {
+              id: "r1",
+              label: "new",
+              zone: [{ _componentType: "gem", secret: "s" }],
+            },
+          ],
+        },
+        live: {
+          lines: [
+            { label: "old", zone: { _componentType: "gem", secret: "s" } },
+          ],
+        },
+        applyRules: denyZoneSecret,
+        definitions: severalAt([undefined, "lines.zone"]),
+      });
+      expect((promoted.lines as Record<string, unknown>[])[0]?.label).toBe(
+        "new"
+      );
+    });
+
+    it("still refuses a change of the protected value of that instance", async () => {
+      // The other side of the case above: lined up by place, a changed protected value is a change.
+      const denyZoneSecret = (document: Record<string, unknown>) => {
+        for (const row of (document.lines ?? []) as Record<string, unknown>[]) {
+          const zone = row.zone;
+          const instances = Array.isArray(zone) ? zone : zone ? [zone] : [];
+          for (const instance of instances as Record<string, unknown>[]) {
+            delete instance.secret;
+          }
+        }
+        return Promise.resolve();
+      };
+      await expect(
+        resolve({
+          before: {
+            lines: [
+              {
+                id: "r1",
+                label: "new",
+                zone: [{ _componentType: "gem", secret: "changed" }],
+              },
+            ],
+          },
+          live: {
+            lines: [
+              { label: "old", zone: { _componentType: "gem", secret: "s" } },
+            ],
+          },
+          applyRules: denyZoneSecret,
+          definitions: severalAt([undefined, "lines.zone"]),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
     it("lets rows without ids beside rows with ids stand, their inner lists in order", async () => {
       // The control for the case above: nothing moved, nothing is refused.
       const live = {
