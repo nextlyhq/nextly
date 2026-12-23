@@ -37,6 +37,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  json,
   text,
 } from "../../../config";
 import { describeEachDialectAndStorage } from "../../../plugins/__tests__/helpers/dialect-matrix";
@@ -90,7 +91,8 @@ describeEachDialectAndStorage(
           defineFieldGroup({
             slug: "card",
             localized: true,
-            fields: [text({ name: "words" })],
+            // A content value with an `id` of its own, which an instance's new id never touches.
+            fields: [text({ name: "words" }), json({ name: "meta" })],
           }),
           defineFieldGroup({ slug: "tile", fields: [text({ name: "words" })] }),
         ],
@@ -147,7 +149,8 @@ describeEachDialectAndStorage(
     async function heldInBothThenPublished(
       path: string,
       field: Field,
-      id: string | undefined
+      id: string | undefined,
+      more: Doc = {}
     ) {
       for (const locale of ["en", "de"]) {
         await by.ok(
@@ -155,6 +158,7 @@ describeEachDialectAndStorage(
             [field]: sent(field, {
               ...(id === undefined ? {} : { id }),
               words: `new ${locale}`,
+              ...more,
             }),
           })
         );
@@ -182,9 +186,18 @@ describeEachDialectAndStorage(
           );
           const path = await published(kind);
 
-          await heldInBothThenPublished(path, field, taken);
+          // The taken id is also held as content, which stays as sent in every language.
+          await heldInBothThenPublished(path, field, taken, {
+            meta: { id: taken },
+          });
 
           const live = await liveInBoth(path, field);
+          for (const locale of ["en", "de"]) {
+            const read = await by.read(path, locale);
+            const instance =
+              field === "cards" ? (read.cards as Doc[])[0] : one(read.block);
+            expect(instance?.meta).toEqual({ id: taken });
+          }
           expect(live.en).toHaveLength(1);
           expect(live.en[0]?.words).toBe("new en");
           expect(live.de).toEqual([{ id: live.en[0]?.id, words: "new de" }]);
