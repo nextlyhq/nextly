@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { rowPairing } from "../denied-change";
-import { pairRowsById, rowId, storedIndexOf } from "../row-pairing";
+import {
+  isMalformedRowId,
+  pairRowsById,
+  rowId,
+  storedIndexOf,
+} from "../row-pairing";
 
 const a = { id: "a", v: 1 };
 const b = { id: "b", v: 2 };
@@ -142,6 +147,19 @@ describe("pairRowsById, a row sent without an id", () => {
     for (const v of [1, 99]) {
       expect(pairRowsById([a], [{ v }]).created).toEqual([0]);
     }
+  });
+});
+
+describe("isMalformedRowId", () => {
+  it("tells an id holding half of a surrogate pair from whole text", () => {
+    expect(isMalformedRowId("\ud800x")).toBe(true);
+    expect(isMalformedRowId("x\udc00")).toBe(true);
+    expect(isMalformedRowId("ü😀")).toBe(false);
+    expect(isMalformedRowId("a.b")).toBe(false);
+  });
+
+  it("still names a stored row by such an id, so it reads and is judged as before", () => {
+    expect(rowId({ id: "\ud800x" })).toBe("\ud800x");
   });
 });
 

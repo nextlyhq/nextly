@@ -150,6 +150,33 @@ describe("withNewRowDefaults", () => {
     });
   });
 
+  // The shared part going live alone holds a new row's translated values as `null`, which its
+  // write leaves unset for a default to fill: so does the judgement. A shared value held `null`,
+  // and a translated one with no default, stay `null`.
+  it("fills a new row's translated null where its field has a default, and only that", async () => {
+    const badge = fields(
+      { name: "words", type: "text" },
+      { name: "kind", type: "text", required: true, defaultValue: "plain" },
+      { name: "tone", type: "text", defaultValue: "calm" }
+    );
+    const document = await withNewRowDefaults({
+      document: {
+        one: { id: "n", words: null, kind: null, tone: null },
+      },
+      stored: () => Promise.resolve({}),
+      fields: fields({ name: "one", type: "component", component: "badge" }),
+      fieldGroupFields: new Map([["badge", badge]]),
+      // `tone` is shared: kept on the row every language reads.
+      translatedOf: () => Promise.resolve(new Set(["words", "kind"])),
+    });
+    expect(document.one).toEqual({
+      id: "n",
+      words: null,
+      kind: "plain",
+      tone: null,
+    });
+  });
+
   it("leaves the document it is given as it was", async () => {
     const document = { lead: { _componentType: "card", words: "new" } };
     await filled(document, {});

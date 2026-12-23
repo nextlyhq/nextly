@@ -2118,6 +2118,12 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
     "../domains/notices/notice-kinds"
   );
   const noticeKinds = stagePluginNoticeKinds();
+  // The plugins' emails to the site's owners, held the same way: sent and
+  // listed in Settings by them only once the reload lands.
+  const { stageSuperAdminEmails } = await import(
+    "../plugins/validate-super-admin-emails"
+  );
+  const ownerEmails = stageSuperAdminEmails();
   let loaded = false;
   let landed = false;
   try {
@@ -2130,6 +2136,7 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
           auditKinds.commit();
           auditFilters.commit();
           noticeKinds.commit();
+          ownerEmails.commit();
         },
         configLoaded: () => {
           loaded = true;
@@ -2143,6 +2150,7 @@ async function applyReload(opts?: ReloadOptions): Promise<void> {
     auditKinds.abandon();
     auditFilters.abandon();
     noticeKinds.abandon();
+    ownerEmails.abandon();
   }
   // A start's reload that read a configuration and did not land left some of
   // it behind its declaration (an apply deferred or failed, a sync that

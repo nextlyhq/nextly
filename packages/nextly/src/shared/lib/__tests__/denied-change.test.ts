@@ -80,10 +80,384 @@ function resolve(
   });
 }
 
+describe("keepDeniedAtStored, rows sent without ids beside stored rows the rules keep", () => {
+  const denySecret = (document: Record<string, unknown>) => {
+    for (const row of (document.lines ?? []) as Record<string, unknown>[]) {
+      delete row.secret;
+    }
+    return Promise.resolve();
+  };
+  const stored = { lines: [{ id: "s", secret: "kept" }] };
+  const update = { lines: [{ words: "new" }] };
+
+  it("refuses a save, asking for the rows' ids", async () => {
+    await expect(
+      keepDeniedAtStored({ update, stored, applyRules: denySecret })
+    ).rejects.toMatchObject({
+      code: "VALIDATION_ERROR",
+      publicData: {
+        errors: [
+          {
+            code: "ROW_ID_REQUIRED",
+            path: "lines",
+            message: expect.stringContaining("added beside them"),
+          },
+        ],
+      },
+    });
+  });
+
+  it("refuses a resend whose new rows the rules would blank, rather than blank them", async () => {
+    // As a create rule judges a new row: its `secret` stripped wherever the row has no id.
+    const denySecretOnNewRows = (document: Record<string, unknown>) => {
+      for (const row of (document.lines ?? []) as Record<string, unknown>[]) {
+        if (row.id === undefined) delete row.secret;
+      }
+      return Promise.resolve();
+    };
+    await expect(
+      keepDeniedAtStored({
+        update: { lines: [{ secret: "A" }] },
+        stored: { lines: [{ id: "s" }] },
+        applyRules: denySecretOnNewRows,
+      })
+    ).rejects.toMatchObject({
+      // Named for what it is: nothing is kept beside these rows, so not "added beside them".
+      publicData: {
+        errors: [
+          {
+            code: "ROW_ID_REQUIRED",
+            path: "lines",
+            message: expect.stringContaining("the values you can't set"),
+          },
+        ],
+      },
+    });
+  });
+
+  it("names both ways out of a blanked resend: the rows' ids, or leaving out what can't be created", async () => {
+    const denySecretOnNewRows = (document: Record<string, unknown>) => {
+      for (const row of (document.lines ?? []) as Record<string, unknown>[]) {
+        if (row.id === undefined) delete row.secret;
+      }
+      return Promise.resolve();
+    };
+    await expect(
+      keepDeniedAtStored({
+        update: { lines: [{ secret: "A" }] },
+        stored: { lines: [{ id: "s" }] },
+        applyRules: denySecretOnNewRows,
+      })
+    ).rejects.toMatchObject({
+      publicData: {
+        errors: [
+          {
+            message: expect.stringMatching(
+              /Send each row's id \(from the last read\), or leave out the fields you can't create\.$/
+            ),
+          },
+        ],
+      },
+    });
+  });
+
+  describe("a field holding one instance of several, sent back without its id", () => {
+    const denyLeadSecret = (document: Record<string, unknown>) => {
+      for (const row of (document.lead ?? []) as Record<string, unknown>[]) {
+        delete row.secret;
+      }
+      return Promise.resolve();
+    };
+    const zoneStored = {
+      lead: [{ id: "X", _componentType: "gem", secret: "s" }],
+    };
+    const zoneUpdate = { lead: [{ _componentType: "gem", words: "new" }] };
+
+    it("saves it as the stored instance, its protected value kept, never refused for its id", async () => {
+      const { kept } = await keepDeniedAtStored({
+        update: zoneUpdate,
+        stored: zoneStored,
+        applyRules: denyLeadSecret,
+        holdsOneInstance: key => key === "lead",
+      });
+      expect(kept).toEqual({
+        lead: [{ id: "X", _componentType: "gem", secret: "s", words: "new" }],
+      });
+    });
+
+    it("leaves an instance of another field group a new one", async () => {
+      // Of another kind it is not the stored instance: kept beside it, the list's own rule refuses.
+      await expect(
+        keepDeniedAtStored({
+          update: { lead: [{ _componentType: "pearl", words: "new" }] },
+          stored: zoneStored,
+          applyRules: denyLeadSecret,
+          holdsOneInstance: key => key === "lead",
+        })
+      ).rejects.toMatchObject({
+        publicData: { errors: [{ code: "ROW_ID_REQUIRED", path: "lead" }] },
+      });
+    });
+
+    it("is a list like any other where the field is not one that holds one", async () => {
+      await expect(
+        keepDeniedAtStored({
+          update: zoneUpdate,
+          stored: zoneStored,
+          applyRules: denyLeadSecret,
+        })
+      ).rejects.toMatchObject({
+        publicData: { errors: [{ code: "ROW_ID_REQUIRED", path: "lead" }] },
+      });
+    });
+  });
+
+  it("never refuses a list the rules restore whole, saving the rest", async () => {
+    const { kept } = await keepDeniedAtStored({
+      update: { box: { title: "new", lines: [{ words: "x" }] } },
+      stored: { box: { title: "old", lines: [{ id: "s", words: "s" }] } },
+      applyRules: denies("box.lines"),
+    });
+    expect(kept).toEqual({
+      box: { title: "new", lines: [{ id: "s", words: "s" }] },
+    });
+  });
+
+  it("keeps them beside the stored rows on a restore or a field rewrite, never refusing", async () => {
+    const { kept } = await keepDeniedAtStored({
+      update,
+      stored,
+      applyRules: denySecret,
+      idlessCopies: "keep",
+    });
+    expect(kept.lines).toEqual([{ id: "s", secret: "kept" }, { words: "new" }]);
+  });
+});
+
+describe("rows named alike in every document the publish judges", () => {
+  /** Removes `field` from each row of `list`, as a field rule on a row's field would. */
+  const deniesInRows =
+    (list: string, field: string) =>
+    (document: Record<string, unknown>): Promise<void> => {
+      for (const row of (document[list] ?? []) as Record<string, unknown>[]) {
+        delete row[field];
+      }
+      return Promise.resolve();
+    };
+
+  it("judges a list stored without ids by place, though the held copy has since been given ids", async () => {
+    const promoted = await resolvePromotedDocument({
+      applyRules: deniesInRows("lines", "secret"),
+      slug: "posts",
+      live: { lines: [{ secret: "A", label: "x" }] },
+      before: { lines: [{ id: "new-id", secret: "A", label: "y" }] },
+    });
+    expect(promoted.lines).toEqual([{ id: "new-id", secret: "A", label: "y" }]);
+  });
+
+  it("keeps a row's key where the rules strip the row's own id field", async () => {
+    const promoted = await resolvePromotedDocument({
+      applyRules: deniesInRows("lines", "id"),
+      slug: "posts",
+      live: { lines: [{ id: "a", label: "old" }] },
+      before: { lines: [{ id: "a", label: "new" }] },
+    });
+    expect(promoted.lines).toEqual([{ id: "a", label: "new" }]);
+  });
+
+  it("publishes a writable edit beside a protected own id field, sent as the publish's payload", async () => {
+    // The rows the rules ran over keep the keys of the rows they ran over, so stripping `id` from
+    // them is no change of the row: only `lines.#a.id` is denied, and it is unchanged.
+    const sent = { lines: [{ id: "a", text: "new" }] };
+    const promoted = await resolvePromotedDocument({
+      applyRules: deniesInRows("lines", "id"),
+      slug: "posts",
+      live: { lines: [{ id: "a", text: "old" }] },
+      before: sent,
+      pending: sent,
+      callerSupplied: sent,
+      // The schema declares the rows' `id`, so it is content, judged as any field is.
+      authoredFieldNames: new Set(["lines", "id", "text"]),
+    });
+    expect(promoted.lines).toEqual([{ id: "a", text: "new" }]);
+  });
+
+  it("refuses a real change of a protected own id field", async () => {
+    // The other side of the case above: a row under another id is another row, and the protected
+    // id of the live one is removed with it.
+    await expect(
+      resolvePromotedDocument({
+        applyRules: deniesInRows("lines", "id"),
+        slug: "posts",
+        live: { lines: [{ id: "a", text: "old" }] },
+        before: { lines: [{ id: "b", text: "old" }] },
+        authoredFieldNames: new Set(["lines", "id", "text"]),
+      })
+    ).rejects.toMatchObject({
+      publicData: {
+        errors: expect.arrayContaining([
+          expect.objectContaining({ path: "lines[0].id" }),
+        ]),
+      },
+    });
+  });
+
+  it("refuses a protected list changed into an object holding its rows' keys", async () => {
+    await expect(
+      resolvePromotedDocument({
+        applyRules: denies("payload"),
+        slug: "posts",
+        live: { payload: [{ id: "a", value: "x" }] },
+        before: { payload: { "#a": { id: "a", value: "x" } } },
+      })
+    ).rejects.toBeInstanceOf(NextlyError);
+  });
+
+  it("names an object's key that starts as a row key does by the key itself", async () => {
+    await expect(
+      resolvePromotedDocument({
+        applyRules: denies("payload"),
+        slug: "posts",
+        live: { payload: { "#a": "x" } },
+        before: { payload: { "#a": "y" } },
+      })
+    ).rejects.toMatchObject({
+      publicData: { errors: [expect.objectContaining({ path: "payload.#a" })] },
+    });
+  });
+});
+
+describe("keepDeniedAtStored, a resend inside rows that repeat an id", () => {
+  it("judges each repeated row's own list, refusing id-less copies beside its kept rows", async () => {
+    const denyKidsSecret = (document: Record<string, unknown>) => {
+      for (const parent of (document.parents ?? []) as Record<
+        string,
+        unknown
+      >[]) {
+        for (const kid of (parent.kids ?? []) as Record<string, unknown>[]) {
+          delete kid.secret;
+        }
+      }
+      return Promise.resolve();
+    };
+    await expect(
+      keepDeniedAtStored({
+        update: {
+          parents: [
+            { id: "a", kids: [] },
+            { id: "a", kids: [{ words: "copy" }] },
+          ],
+        },
+        stored: {
+          parents: [
+            { id: "a", kids: [] },
+            { id: "a", kids: [{ id: "n", secret: "S" }] },
+          ],
+        },
+        applyRules: denyKidsSecret,
+      })
+    ).rejects.toMatchObject({
+      publicData: {
+        errors: [{ code: "ROW_ID_REQUIRED", path: "parents[1].kids" }],
+      },
+    });
+  });
+});
+
+describe("storedProvenance of a list with a row the caller adds without an id", () => {
+  it("records only the stored row put back, never the caller's new row", () => {
+    const putBack = { id: "s", secret: "kept" };
+    const kept = { lines: [putBack, { id: "a" }, { words: "new" }] };
+    const permitted = { lines: [{ id: "a" }, { words: "new" }] };
+    expect([...storedProvenance(kept, permitted).paths]).toEqual(["lines[0]"]);
+  });
+});
+
 describe("resolvePromotedDocument", () => {
   describe("rows lined up by id", () => {
     const a = { id: "a", text: "A" };
     const b = { id: "b", text: "B" };
+
+    it("takes a one-of-several field's instance sent back without its id for the live one", async () => {
+      // A read gives the field's one instance as a list of one, and a client may send it back
+      // without its id: the save stores it as the live instance, so its protected value is no
+      // deletion, and nothing is refused.
+      const denySecret = (document: Record<string, unknown>) => {
+        for (const row of (document.lead ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const sent = {
+        lead: [{ _componentType: "gem", secret: "s", words: "new" }],
+      };
+      await expect(
+        resolve({
+          before: sent,
+          live: {
+            lead: [
+              { id: "X", _componentType: "gem", secret: "s", words: "old" },
+            ],
+          },
+          pending: sent,
+          applyRules: denySecret,
+          definitions: severalAt([undefined, "lead"]),
+        })
+      ).resolves.toBeDefined();
+    });
+
+    it("writes a one-of-several field's instance sent without its id as the live one, its protected value kept", async () => {
+      // The instance is named as the live one once, for the judge and for the document written
+      // alike: written from the unnamed copy, the live instance (kept for its protected value)
+      // would sit beside a new one, two instances in a field that holds one.
+      const denySecret = (document: Record<string, unknown>) => {
+        for (const row of (document.lead ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const sent = {
+        lead: [{ _componentType: "gem", secret: "s", words: "new" }],
+      };
+      const promoted = await resolve({
+        before: sent,
+        live: {
+          lead: [{ id: "X", _componentType: "gem", secret: "s", words: "old" }],
+        },
+        pending: sent,
+        callerSupplied: sent,
+        applyRules: denySecret,
+        definitions: severalAt([undefined, "lead"]),
+      });
+      expect(promoted).toEqual({
+        lead: [{ id: "X", _componentType: "gem", secret: "s", words: "new" }],
+      });
+    });
+
+    it("refuses a one-of-several field's instance sent without its id or its protected value, as a deletion", async () => {
+      // Named as the live instance, the one it is, its missing protected value is a deletion of a
+      // value its publisher may not change, refused as one inside a group is. Unnamed, it was a new
+      // instance beside the live one, which the publish wrote as two instances in a field holding one.
+      const denySecret = (document: Record<string, unknown>) => {
+        for (const row of (document.lead ?? []) as Record<string, unknown>[]) {
+          delete row.secret;
+        }
+        return Promise.resolve();
+      };
+      const sent = { lead: [{ _componentType: "gem", words: "new" }] };
+      await expect(
+        resolve({
+          before: sent,
+          live: { lead: [{ id: "X", _componentType: "gem", secret: "s" }] },
+          pending: sent,
+          callerSupplied: sent,
+          applyRules: denySecret,
+          definitions: severalAt([undefined, "lead"]),
+        })
+      ).rejects.toMatchObject({
+        publicData: { errors: [{ path: "lead[0].secret" }] },
+      });
+    });
 
     it("refuses a reorder of a list its publisher may not change at all", async () => {
       await expect(
@@ -93,6 +467,52 @@ describe("resolvePromotedDocument", () => {
           applyRules: denies("lines"),
         })
       ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("refuses a reorder of an id-keyed list inside rows that carry no ids, under a denied list", async () => {
+      await expect(
+        resolve({
+          before: { lines: [{ items: [{ id: "y" }, { id: "x" }] }] },
+          live: { lines: [{ items: [{ id: "x" }, { id: "y" }] }] },
+          applyRules: denies("lines"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("refuses a reorder of id-keyed rows inside a protected JSON array whose rows carry no ids", async () => {
+      await expect(
+        resolve({
+          before: { payload: [{ nested: [{ id: "b" }, { id: "a" }] }] },
+          live: { payload: [{ nested: [{ id: "a" }, { id: "b" }] }] },
+          applyRules: denies("payload"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("refuses a reorder of id-keyed rows inside a row without an id, beside rows with ids", async () => {
+      // A list holding rows with ids and rows without: each row is walked by the key the judge
+      // gives it, a row without an id by its place, so the list inside it is checked too.
+      const rows = [
+        { id: "a", text: "A" },
+        { id: "b", text: "B" },
+      ];
+      await expect(
+        resolve({
+          before: { box: [{ id: "z" }, { rows: [...rows].reverse() }] },
+          live: { box: [{ id: "z" }, { rows }] },
+          applyRules: denies("box"),
+        })
+      ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    });
+
+    it("lets rows without ids beside rows with ids stand, their inner lists in order", async () => {
+      // The control for the case above: nothing moved, nothing is refused.
+      const live = {
+        box: [{ id: "z" }, { rows: [{ id: "a" }, { id: "b" }] }],
+      };
+      await expect(
+        resolve({ before: live, live, applyRules: denies("box") })
+      ).resolves.toEqual(live);
     });
 
     it("refuses a reorder of a list inside a group its publisher may not change", async () => {
@@ -134,6 +554,16 @@ describe("resolvePromotedDocument", () => {
           { id: "a", secret: "2" },
         ],
         2,
+      ],
+      ["a hash", "#x", [], 0],
+      ["a slash", "a/b", [], 0],
+      ["text beyond ascii", "ü😀", [], 0],
+      ["what reads like an escape", "%41", [{ id: "A", secret: "1" }], 1],
+      [
+        "half of a surrogate pair, stored before ids were checked",
+        "\ud800x",
+        [],
+        0,
       ],
     ] as const)(
       "refuses a protected pending edit on a row whose id holds %s",

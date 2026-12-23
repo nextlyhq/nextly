@@ -1,5 +1,6 @@
 import { NextlyError, type PluginContext } from "@nextlyhq/plugin-sdk";
 
+import type { SettingsSaveDeps } from "../../budgets/save";
 import { sealedValuesOf } from "../../keys/sealing";
 import { createKeyStore, type KeyStore } from "../../keys/store";
 import { createRoleStore, type RoleStore } from "../../roles/store";
@@ -8,13 +9,15 @@ import type { AIRuntime } from "../../runtime";
 /**
  * What the AI settings' operations and summary reach once the plugin has
  * started: the plugin's database, and the key and role stores over it, as
- * the settings' own routes build them. Kept at the start, since an
+ * the settings' own routes build them, and what the budgets' save reaches.
+ * Kept at the start, since an
  * operation's run is handed the run's context, not the plugin's.
  */
 export interface SettingsSite {
   readonly db: PluginContext["db"];
   readonly keys: KeyStore;
   readonly roles: RoleStore;
+  readonly budgetsDeps: SettingsSaveDeps;
 }
 
 /** The site each runtime's plugin started with. */
@@ -34,6 +37,7 @@ export function startSettings(runtime: AIRuntime, ctx: PluginContext): void {
       db: ctx.db,
       audit: () => ctx.audit,
     }),
+    budgetsDeps: { db: ctx.db, audit: () => ctx.audit },
   });
 }
 

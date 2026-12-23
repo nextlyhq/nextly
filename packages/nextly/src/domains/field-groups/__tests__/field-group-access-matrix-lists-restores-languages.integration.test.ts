@@ -152,11 +152,14 @@ const LIST_AXIS_NAMES = Object.keys(LIST_AXES) as (keyof ListRow)[];
 
 /**
  * Whether the writer's save is refused for its rows' ids: sent without ids, every row is new and
- * every stored row removed, and the update rule keeps the stored rows from the refused writer, so
- * the list would hold both.
+ * every stored row removed, and either the update rule keeps the stored rows from the refused
+ * writer, so the list would hold both, or the create rule would strip the values the new rows
+ * carry, so they would land blank.
  */
 const refusedForIds = (row: ListRow, writer: Writer) =>
-  writer === "refused" && keepsStored(row.rule) && row.ids === "without ids";
+  writer === "refused" &&
+  (keepsStored(row.rule) || refusesNew(row.rule)) &&
+  row.ids === "without ids";
 
 /** The rows the writer sends for the row's change, as words and values, in English. */
 function listSent(row: ListRow, value: string): Seen[] {
@@ -599,10 +602,19 @@ describeEachDialect(
             expect(saved.status, JSON.stringify(saved.json)).toBe(400);
             const errors = (
               (saved.json.error as Doc | undefined)?.data as Doc | undefined
-            )?.errors as { code: string; path: string }[] | undefined;
+            )?.errors as
+              | { code: string; path: string; message: string }[]
+              | undefined;
             expect(errors?.map(e => [e.code, e.path])).toEqual([
               ["ROW_ID_REQUIRED", "cards"],
             ]);
+            // The message says which: rows kept beside the copies, or copies saved without the
+            // values a create rule strips. The create rule's check runs first, so "both" says so.
+            expect(errors?.[0]?.message).toContain(
+              row.rule === "update"
+                ? "added beside them"
+                : "values you can't set"
+            );
             expect(await liveIn(path, "en", "cards", field)).toEqual(before);
             return;
           }

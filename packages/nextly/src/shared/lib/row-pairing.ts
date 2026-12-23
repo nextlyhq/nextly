@@ -45,6 +45,19 @@ export function rowId(row: unknown): string | undefined {
     : undefined;
 }
 
+/** Half of a surrogate pair with no other half: no text encoding keeps it. */
+const HALF_PAIR =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * Whether a row id holds half of a surrogate pair: no text encoding keeps it. Asked of the rows a
+ * write gives ids (`assignRepeaterRowIds`), which refuses one its writer introduced rather than
+ * give the row another id behind its sender's back, which a later resend of it would double.
+ */
+export function isMalformedRowId(id: string): boolean {
+  return HALF_PAIR.test(id);
+}
+
 /**
  * The rows of `sent` paired with the rows of `stored`, by the rule in the module comment. `keyOf`
  * is a row's identity: its own `id` unless the caller pairs by another key, as a restore pairs a

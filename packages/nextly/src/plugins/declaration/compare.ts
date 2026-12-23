@@ -344,7 +344,53 @@ function compareAccess(
       "decides who is signed in",
       "capabilities.auth.login or a determineUser auth hook"
     ),
+    ...compareFlag(
+      access.aiAppPasses === true,
+      reach.issuesAiAppPasses,
+      "lets AI apps act for the people who connect them",
+      "capabilities.auth.aiAppPasses"
+    ),
+    ...compareSuperAdminEmails(
+      access.superAdminEmails ?? [],
+      definition.contributes?.superAdminEmails ?? []
+    ),
   ];
+}
+
+/**
+ * The emails to the site's owners each side names, by event, and for an
+ * event both name, whether they give it the same words: what the person
+ * adding the plugin was shown is what its code may send.
+ */
+function compareSuperAdminEmails(
+  declared: ReadonlyArray<{ event: string; label: string; why: string }>,
+  defined: ReadonlyArray<{ event: unknown; label?: unknown; why?: unknown }>
+): PluginDeclarationDifference[] {
+  const differences = compareNames(
+    "access",
+    "email to the site's owners",
+    declared.map(email => email.event),
+    defined.flatMap(email =>
+      typeof email.event === "string" ? [email.event] : []
+    )
+  );
+  for (const email of declared) {
+    const match = defined.find(other => other.event === email.event);
+    if (match === undefined) continue;
+    const words = (value: unknown) =>
+      typeof value === "string" ? value.trim() : undefined;
+    if (
+      words(match.label) !== email.label.trim() ||
+      words(match.why) !== email.why.trim()
+    ) {
+      differences.push({
+        kind: "access",
+        direction: "other",
+        message: `The declaration describes the email to the site's owners "${email.event}" in other words than the plugin's definition does (contributes.superAdminEmails).`,
+      });
+    }
+  }
+  return differences;
 }
 
 /** The differences in whether the plugin has install and uninstall steps. */

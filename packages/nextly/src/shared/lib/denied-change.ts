@@ -169,13 +169,28 @@ export async function resolvePromotedDocument(
           definitions,
           path: [],
         }) as Record<string, unknown>);
+  const live = alike(asked.live);
+  // A field offering several field groups holds one instance, which a read gives as a list of one
+  // and a client may send back without its id: it is the live instance, as the save takes it. Named
+  // so once, here, so the judge and the document this publish writes (`restoreDenied`) both pair it
+  // with the live one: written from an unnamed copy, the live instance kept for a value its
+  // publisher may not change would sit beside a new one, two instances in a field holding one.
+  const holdsOne =
+    definitions === undefined
+      ? undefined
+      : (key: string) => definitions.oneOfSeveral(undefined, [key]);
+  const named = (document: Record<string, unknown>) =>
+    oneInstanceNamedAsLive(document, live, holdsOne);
   const input: PromotionAccessInput = {
     ...asked,
-    live: alike(asked.live),
-    ...(asked.pending === undefined ? {} : { pending: alike(asked.pending) }),
+    before: named(asked.before),
+    live,
+    ...(asked.pending === undefined
+      ? {}
+      : { pending: named(alike(asked.pending)) }),
     ...(asked.callerSupplied === undefined
       ? {}
-      : { callerSupplied: alike(asked.callerSupplied) }),
+      : { callerSupplied: named(alike(asked.callerSupplied)) }),
   };
   // Deep copies, because the rules delete in place and a shallow one shares
   // every nested group, repeater row and component with the original: the
@@ -213,21 +228,28 @@ export async function resolvePromotedDocument(
   // its rows in. Keying hides order, so each list whose kept rows changed order is recorded: a path
   // the rules deny whole, at or above such a list, is refused for the order alone. The document the
   // publish writes is built from the documents as they are, below.
-  const keyed = (document: Record<string, unknown>) =>
-    keyedByRowId(document) as Record<string, unknown>;
+  // Each list is keyed as live's decides, and a document the rules ran over keeps the rows' keys of
+  // the document they ran over (`source`), so the documents compared name each row alike.
+  const keyed = (
+    document: Record<string, unknown>,
+    source: Record<string, unknown> = document
+  ) => keyedByRowId(document, source, input.live) as Record<string, unknown>;
   const judged: PromotionAccessInput = {
     ...input,
     before: keyed(input.before),
     live: keyed(input.live),
     ...(input.pending === undefined ? {} : { pending: keyed(input.pending) }),
   };
-  const keyedCredited = credited === undefined ? undefined : keyed(credited);
+  const keyedCredited =
+    credited === undefined || input.callerSupplied === undefined
+      ? undefined
+      : keyed(credited, input.callerSupplied);
   const reordered = new Set<string>();
   listsReordered(input.live, input.before, "", reordered);
   if (input.pending) listsReordered(input.live, input.pending, "", reordered);
   const denied = collectDenied(judged, [
-    [judged.before, keyed(permittedBefore)],
-    [judged.live, keyed(permittedLive)],
+    [judged.before, keyed(permittedBefore, input.before)],
+    [judged.live, keyed(permittedLive, input.live)],
   ]);
   // The document this publish writes: what the rules allow of `before`, and every value they deny
   // back at live.
@@ -240,7 +262,12 @@ export async function resolvePromotedDocument(
   // The pending change judged on its own, with one exemption (`allowedAsProduced`): a plain value
   // the document the publish writes allows, though the draft's own siblings denied it.
   if (judged.pending && permittedPending) {
-    await addPendingDenials(judged, keyed(permittedPending), persisted, denied);
+    await addPendingDenials(
+      judged,
+      keyed(permittedPending, input.pending ?? permittedPending),
+      persisted,
+      denied
+    );
   }
   const refusals = [...denied]
     .flatMap(path => [
@@ -295,6 +322,18 @@ export async function keepDeniedAtStored(input: {
   unread?: UnreadValues;
   /** Rows of `update` an earlier pass settled, which stay as they are. */
   settled?: WeakSet<object>;
+  /**
+   * Whether rows sent without ids beside stored rows the rules keep are refused (`"refuse"`, a
+   * save) or kept beside them (`"keep"`): a restore or a field rewrite, which writes what the
+   * system holds rather than what a client sent, keeps its pairing and is never refused.
+   */
+  idlessCopies?: "refuse" | "keep";
+  /**
+   * Whether a field directly on the update, by name, holds one instance of several field groups
+   * (`holdsOneOfSeveral`): one sent back in a list of one without its id is the stored one, as the
+   * save stores it, so it is paired with it here too rather than kept beside it or refused.
+   */
+  holdsOneInstance?: (key: string) => boolean;
 }): Promise<{
   /** The document to write: the update, with denied values kept from the row. */
   kept: Record<string, unknown>;
@@ -305,14 +344,21 @@ export async function keepDeniedAtStored(input: {
    */
   permitted: Record<string, unknown>;
 }> {
-  const permitted = detachData(input.update);
-  await input.applyRules(permitted);
   const stored: Record<string, unknown> = {};
   for (const key of Object.keys(input.update)) {
     if (hasOwn(input.stored, key)) {
       stored[key] = inShapeOf(input.stored[key], input.update[key]);
     }
   }
+  // A field's one instance sent without its id is the stored one: named so before the rules run,
+  // so the rules, the restoration and the refusals below all take it for the instance it is.
+  const update = oneInstanceNamedAsLive(
+    input.update,
+    stored,
+    input.holdsOneInstance
+  );
+  const permitted = detachData(update);
+  await input.applyRules(permitted);
   // Judged too, so a denied child the update omits is told from an allowed
   // one it deletes: only the first is put back.
   //
@@ -325,19 +371,24 @@ export async function keepDeniedAtStored(input: {
   const permittedStored = detachData(isRecord(asLeft) ? asLeft : stored);
   await input.applyRules(permittedStored);
   const out = restoreDenied(
-    input.update,
+    update,
     permitted,
     stored,
     permittedStored,
     input.settled
   ) as Record<string, unknown>;
-  for (const key of Object.keys(input.update)) {
+  for (const key of Object.keys(update)) {
     if (!hasOwn(permitted, key)) delete out[key];
   }
   // Rows sent without ids are new: where the rules keep stored rows the update leaves out beside
   // them, the list would hold both, so the save is refused and asked for the rows' ids instead.
-  const doubled = idlessBesideKept(input.update, out, stored, "");
-  if (doubled !== undefined) refuseIdlessBesideKept(doubled);
+  // And where the rules would strip a value from those rows: refused rather than blanked.
+  if (input.idlessCopies !== "keep") {
+    const doubled = idlessBesideKept(update, out, stored, "");
+    if (doubled !== undefined) refuseIdlessBesideKept(doubled);
+    const blanked = idlessBlanked(update, permitted, stored, "");
+    if (blanked !== undefined) refuseIdlessBesideKept(blanked, "blanked");
+  }
   return {
     kept: input.unread ? await withUnread(out, input.unread) : out,
     permitted,
@@ -386,21 +437,26 @@ function listIdlessBesideKept(
   // Only a resend that names no stored row at all: where the update carries some rows' ids, a row
   // without one is a row it adds, as an editor adds one.
   const namesAStoredRow = update.some(row => storedIds.has(rowId(row) ?? ""));
+  // And only where the rows sent without ids survive beside them: a list the rules restore whole
+  // keeps none of the writer's rows, and nothing doubles.
   if (
     keptBeside &&
     !namesAStoredRow &&
-    update.some(row => rowId(row) === undefined)
+    kept.some(row => rowId(row) === undefined)
   ) {
     return path;
   }
+  // Each named row against its own stored and kept row: a repeated id's rows in order.
+  const keptAt = rowIndexByKey(kept);
+  const storedAt = rowIndexByKey(stored);
+  const keys = rowKeys(update);
   for (const [index, row] of update.entries()) {
-    const id = rowId(row);
-    if (id === undefined) continue;
-    const byId = (rows: readonly unknown[]) => rows.find(r => rowId(r) === id);
+    const key = keys[index];
+    if (!key.startsWith("#")) continue;
     const inner = idlessBesideKept(
       row,
-      byId(kept),
-      byId(stored),
+      kept[keptAt.get(key) ?? -1],
+      stored[storedAt.get(key) ?? -1],
       `${path}[${index}]`
     );
     if (inner !== undefined) return inner;
@@ -409,18 +465,95 @@ function listIdlessBesideKept(
 }
 
 /**
- * Refuse a save whose rows sent without ids would sit beside stored rows its writer may not remove:
- * the list would double. An id-stripping client is asked for the rows' ids; the editor sends them.
+ * The first list, by path, that names no stored row and sends a row without an id from which the
+ * rules strip a value (`permitted`, the update as the rules leave it, row for row): a resend whose
+ * ids were stripped, whose new rows would land blank where the rows it copies held values.
  */
-export function refuseIdlessBesideKept(path: string): never {
+function idlessBlanked(
+  update: unknown,
+  permitted: unknown,
+  stored: unknown,
+  path: string
+): string | undefined {
+  if (Array.isArray(update) && Array.isArray(stored)) {
+    return listBlanked(update, permitted, stored) ? path : undefined;
+  }
+  if (!isRecord(update) || !isRecord(stored)) return undefined;
+  for (const key of Object.keys(update)) {
+    const inner = idlessBlanked(
+      update[key],
+      isRecord(permitted) ? permitted[key] : undefined,
+      stored[key],
+      path ? `${path}.${key}` : key
+    );
+    if (inner !== undefined) return inner;
+  }
+  return undefined;
+}
+
+/** {@link idlessBlanked} for one list: a resend naming no stored row, a new row of it stripped. */
+function listBlanked(
+  update: readonly unknown[],
+  permitted: unknown,
+  stored: readonly unknown[]
+): boolean {
+  const storedIds = new Set(stored.map(rowId).filter(id => id !== undefined));
+  if (storedIds.size === 0) return false;
+  if (update.some(row => storedIds.has(rowId(row) ?? ""))) return false;
+  // A list the rules remove whole is restored whole: none of its rows lands, blank or not.
+  if (!Array.isArray(permitted)) return false;
+  const left = permitted;
+  return update.some(
+    (row, index) => rowId(row) === undefined && strips(row, left[index])
+  );
+}
+
+/** Whether `left` lacks, or holds otherwise, a value `row` carries. */
+function strips(row: unknown, left: unknown): boolean {
+  if (!isRecord(row)) return false;
+  return Object.entries(row).some(
+    ([key, value]) =>
+      value !== null &&
+      value !== undefined &&
+      !(isRecord(left) && sameStoredValue(left[key], value))
+  );
+}
+
+/**
+ * Refuse a save carrying, at `path`, a row whose id holds half of a surrogate pair
+ * (`isMalformedRowId`) that its writer introduced: such an id cannot be kept as text, and giving the
+ * row another one behind its sender's back would let a later resend of it double.
+ */
+export function refuseMalformedRowId(path: string): never {
   throw NextlyError.validation({
     errors: [
       {
         path,
-        code: "ROW_ID_REQUIRED",
-        message: `'${path}' has rows you can't remove, so rows sent without their ids would be added beside them. Send each row's id (from the last read).`,
+        code: "ROW_ID_INVALID",
+        message:
+          "Row ids must be valid text: this row's id holds half of a character pair. Send the id from the last read, or leave a new row's id out.",
       },
     ],
+  });
+}
+
+/**
+ * Refuse a save whose rows sent without ids would sit beside stored rows its writer may not remove
+ * (`"kept"`: the list would double), or would land as new rows stripped of values its writer may
+ * not set (`"blanked"`). An id-stripping client is asked for the rows' ids; the editor sends them.
+ * The message names which, since each is a different thing to put right: a blanked resend can also
+ * leave out the fields its writer may not create.
+ */
+export function refuseIdlessBesideKept(
+  path: string,
+  why: "kept" | "blanked" = "kept"
+): never {
+  const message =
+    why === "kept"
+      ? `'${path}' has rows you can't remove, so rows sent without their ids would be added beside them. Send each row's id (from the last read).`
+      : `'${path}' was sent without any saved row's id, so each row would be saved as a new row, without the values you can't set on one. Send each row's id (from the last read), or leave out the fields you can't create.`;
+  throw NextlyError.validation({
+    errors: [{ path, code: "ROW_ID_REQUIRED", message }],
   });
 }
 
@@ -793,7 +926,7 @@ function storedListPaths(
     }
     return;
   }
-  const pairing = rowPairing(before, after);
+  const pairing = provenancePairing(before, after);
   before.forEach((row, index) => {
     const at = `${prefix}[${index}]`;
     const paired = pairing(index);
@@ -804,6 +937,36 @@ function storedListPaths(
     }
     storedPaths(row, after[paired], at, paths, values);
   });
+}
+
+/**
+ * Where each row of `restored` sits in `permitted`, the same list before the rules put stored rows
+ * back: a row with an id by it (`rowPairing`), and a row without one, which only the caller sends,
+ * as the next row without one, since both lists hold the caller's rows in the caller's order. A
+ * row put back always carries its stored id, so a new row the caller adds is never taken for one.
+ */
+function provenancePairing(
+  restored: readonly unknown[],
+  permitted: readonly unknown[]
+): (index: number) => number | undefined {
+  const byId = rowPairing(restored, permitted);
+  if (!permitted.some(row => rowId(row) !== undefined)) return byId;
+  const idless = [...permitted.keys()].filter(
+    index => rowId(permitted[index]) === undefined
+  );
+  // Only where every row without an id is the caller's: a stored row put back without one (an
+  // own-id row with a blank id, or one saved before rows had ids) would take a caller's place.
+  const restoredIdless = restored.filter(row => rowId(row) === undefined);
+  if (restoredIdless.length !== idless.length) return byId;
+  const idlessAt = new Map<number, number>();
+  let next = 0;
+  restored.forEach((row, index) => {
+    if (rowId(row) !== undefined) return;
+    const at = idless[next++];
+    if (at !== undefined) idlessAt.set(index, at);
+  });
+  return index =>
+    rowId(restored[index]) === undefined ? idlessAt.get(index) : byId(index);
 }
 
 /** The stored paths under one record: the keys `permitted` does not hold. */
@@ -931,53 +1094,174 @@ function isRefusal(
 
 /**
  * `value` with each list whose rows carry ids turned into a record of its rows, keyed `#<id>`
- * (a row without one, or repeating an id, `#<id>~<n>` or `~<index>`), at every depth, so a path
- * names a row by its id in every document alike. A list whose rows carry no ids stays a list,
- * whose rows pair by place.
+ * (a row without one `~<index>`, a repeated id's later rows `#<id>~<n>`), at every depth, so a
+ * path names a row by its id in every document alike. Two things decide a list's keys, the same
+ * way for every document judged:
+ * - whether it is keyed at all, by `live`'s list where live holds rows there: a list stored without
+ *   ids pairs by place (`pairRowsById`), so a held copy given ids since still names live's rows by
+ *   place. Elsewhere by the list's own rows; a list whose rows carry no ids stays a list;
+ * - each row's key, from `source`, the document the rules ran over: a rule can strip a row's own
+ *   `id` field from `value`, and the row is still the one it was.
+ * An object's own key starting as a row key or an escape does (`authoredKey`) is escaped, so a
+ * keyed list and an object holding such keys never read alike.
  */
-function keyedByRowId(value: unknown): unknown {
+function keyedByRowId(value: unknown, source: unknown, live: unknown): unknown {
   if (Array.isArray(value)) {
-    if (!value.some(row => rowId(row) !== undefined)) {
-      return value.map(keyedByRowId);
-    }
-    const out: Record<string, unknown> = {};
-    const seen = new Map<string, number>();
-    value.forEach((row, index) => {
-      const id = rowId(row);
-      const nth = id === undefined ? 0 : (seen.get(id) ?? 0) + 1;
-      if (id !== undefined) seen.set(id, nth);
-      assign(
-        out,
-        id === undefined ? `~${String(index)}` : rowKey(id, nth),
-        keyedByRowId(row)
-      );
-    });
-    return out;
+    return keyedList(
+      value,
+      Array.isArray(source) ? source : value,
+      Array.isArray(live) ? live : undefined
+    );
   }
   if (!isRecord(value)) return value;
   const out: Record<string, unknown> = {};
-  for (const key of Object.keys(value))
-    assign(out, key, keyedByRowId(value[key]));
+  for (const key of Object.keys(value)) {
+    assign(
+      out,
+      authoredKey(key),
+      keyedByRowId(
+        value[key],
+        isRecord(source) ? source[key] : undefined,
+        isRecord(live) ? live[key] : undefined
+      )
+    );
+  }
   return out;
 }
 
+/** {@link keyedByRowId} for one list: `rows` is the list in `source`, `liveRows` in live. */
+function keyedList(
+  value: readonly unknown[],
+  rows: readonly unknown[],
+  liveRows: readonly unknown[] | undefined
+): unknown {
+  const decides = liveRows?.length ? liveRows : rows;
+  if (!decides.some(row => rowId(row) !== undefined)) {
+    return value.map((row, index) =>
+      keyedByRowId(row, rows[index], liveRows?.[index])
+    );
+  }
+  const keys = rowKeys(rows);
+  const liveAt = rowIndexByKey(liveRows ?? []);
+  const out: Record<string, unknown> = {};
+  value.forEach((row, index) => {
+    const key = keys[index] ?? `~${String(index)}`;
+    const at = liveAt.get(key);
+    const liveRow = at === undefined ? undefined : liveRows?.[at];
+    assign(out, key, keyedByRowId(row, rows[index], liveRow));
+  });
+  return out;
+}
+
+/** Each row's key in a keyed list (`rowKey`), by its id and occurrence; a row without one `~<index>`. */
+function rowKeys(rows: readonly unknown[]): string[] {
+  const seen = new Map<string, number>();
+  return rows.map((row, index) => {
+    const id = rowId(row);
+    if (id === undefined) return `~${String(index)}`;
+    const nth = (seen.get(id) ?? 0) + 1;
+    seen.set(id, nth);
+    return rowKey(id, nth);
+  });
+}
+
 /**
- * A row's key in a keyed list: `#` and its id escaped so that no `.`, `[`, `]` or `~` of the id
- * reads as a step of a path or a repeat, and, for the id's second and later rows, `~<n>`.
+ * The index of each row by its key (`rowKeys`), a row without an id by `~<index>`: built once a
+ * list, so pairing rows is linear, and every traversal of a keyed list pairs its rows alike.
+ */
+function rowIndexByKey(rows: readonly unknown[]): Map<string, number> {
+  return new Map(rowKeys(rows).map((key, index) => [key, index]));
+}
+
+/**
+ * An object's own key as a keyed document holds it: one starting with `#` or `~`, which a row key
+ * starts with, or `%`, which an escape does, has that first character escaped (`%23`, `%7E`, `%25`).
+ */
+function authoredKey(key: string): string {
+  return /^[#~%]/.test(key) ? `%${hex(key, 2)}${key.slice(1)}` : key;
+}
+
+/** {@link authoredKey} undone. */
+function unescapedKey(step: string): string {
+  return /^%[0-9A-F]{2}/.test(step)
+    ? String.fromCharCode(parseInt(step.slice(1, 3), 16)) + step.slice(3)
+    : step;
+}
+
+/**
+ * `document` with the one instance of each field holding one of several field groups (`holdsOne`,
+ * by the field's name on the document) given the stored instance's id where it is sent without
+ * one, of the same field group: the save stores it as that instance (`matchedStored`), so the
+ * judge, the document a publish writes and a save's own rule pass all pair it so too. Fields
+ * directly on the document; a copy where anything changes.
+ */
+function oneInstanceNamedAsLive(
+  document: Record<string, unknown>,
+  live: Record<string, unknown>,
+  holdsOne: ((key: string) => boolean) | undefined
+): Record<string, unknown> {
+  if (holdsOne === undefined) return document;
+  let out = document;
+  for (const key of Object.keys(document)) {
+    const one = holdsOne(key) ? unnamedOne(document[key]) : undefined;
+    const id = one && storedIdOfKind(live[key], readFieldGroupType(one));
+    if (one === undefined || id === undefined) continue;
+    if (out === document) out = { ...document };
+    out[key] = [{ ...one, id }];
+  }
+  return out;
+}
+
+/** The instance of a list of one sent without an id, naming a field group; none otherwise. */
+function unnamedOne(sent: unknown): Record<string, unknown> | undefined {
+  if (!Array.isArray(sent) || sent.length !== 1) return undefined;
+  const [one] = sent as unknown[];
+  return isRecord(one) &&
+    rowId(one) === undefined &&
+    readFieldGroupType(one) !== undefined
+    ? one
+    : undefined;
+}
+
+/** The id of the stored instance, the first of `held`, where it is of the field group `kind`. */
+function storedIdOfKind(
+  held: unknown,
+  kind: string | undefined
+): string | undefined {
+  const [stored] = Array.isArray(held) ? (held as unknown[]) : [];
+  return isRecord(stored) && readFieldGroupType(stored) === kind
+    ? rowId(stored)
+    : undefined;
+}
+
+/**
+ * A row's key in a keyed list: `#` and its id escaped so that no `.`, `[`, `]`, `#`, `~` or `%`
+ * of the id reads as a step of a path, a repeat or an escape, nor a lone surrogate as text (no
+ * escaper here throws), and, for the id's second and later rows, `~<n>`.
  */
 function rowKey(id: string, nth: number): string {
-  const escaped = encodeURIComponent(id).replace(
-    /[.~!*'()]/g,
-    char => `%${char.charCodeAt(0).toString(16).toUpperCase()}`
-  );
+  const escaped = id
+    .replace(/[%#~.[\]]/g, char => `%${hex(char, 2)}`)
+    .replace(LONE_SURROGATE, char => `%u${hex(char, 4)}`);
   return nth > 1 ? `#${escaped}~${String(nth)}` : `#${escaped}`;
 }
+
+/** A code unit that is half of a pair with no other half: never encoded or decoded as text. */
+const LONE_SURROGATE =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g;
+
+/** A code unit as `width` upper-case hex digits. */
+const hex = (char: string, width: number) =>
+  char.charCodeAt(0).toString(16).toUpperCase().padStart(width, "0");
 
 /** The id and the occurrence a row key (`rowKey`) names. */
 function keyedRow(step: string): { id: string; nth: number } {
   const [escaped, nth] = step.slice(1).split("~");
   return {
-    id: decodeURIComponent(escaped),
+    // Every escape in one pass, so an escaped `%` is never read again.
+    id: escaped.replace(/%u([0-9A-F]{4})|%([0-9A-F]{2})/g, (_, wide, narrow) =>
+      String.fromCharCode(parseInt((wide ?? narrow) as string, 16))
+    ),
     nth: nth === undefined ? 1 : Number(nth),
   };
 }
@@ -999,35 +1283,52 @@ function listsReordered(
   reordered: Set<string>
 ): void {
   if (Array.isArray(live) && Array.isArray(other)) {
-    const ids = (rows: readonly unknown[]) =>
-      rows.map(rowId).filter((id): id is string => id !== undefined);
-    const inOther = new Set(ids(other));
-    const inLive = new Set(ids(live));
-    const liveOrder = ids(live).filter(id => inOther.has(id));
-    const otherOrder = ids(other).filter(id => inLive.has(id));
-    if (liveOrder.join("\u0000") !== otherOrder.join("\u0000"))
-      reordered.add(path);
-    // A repeated id's rows matched in order, as they are keyed.
-    const seen = new Map<string, number>();
-    for (const row of live) {
-      const id = rowId(row);
-      if (id === undefined) continue;
-      const nth = (seen.get(id) ?? 0) + 1;
-      seen.set(id, nth);
-      const match = other[nthRowOf(other, id, nth)];
-      listsReordered(row, match, `${path}.${rowKey(id, nth)}`, reordered);
-    }
+    listReordered(live, other, path, reordered);
     return;
   }
   if (!isRecord(live) || !isRecord(other)) return;
   for (const key of Object.keys(live)) {
+    const step = authoredKey(key);
     listsReordered(
       live[key],
       other[key],
-      path ? `${path}.${key}` : key,
+      path ? `${path}.${step}` : step,
       reordered
     );
   }
+}
+
+/** {@link listsReordered} for one list, then the rows in it, by id or, without ids, by place. */
+function listReordered(
+  live: readonly unknown[],
+  other: readonly unknown[],
+  path: string,
+  reordered: Set<string>
+): void {
+  // Rows without ids anywhere are told by place, and a list inside one is walked there.
+  if (!live.some(row => rowId(row) !== undefined)) {
+    live.forEach((row, index) =>
+      listsReordered(row, other[index], `${path}[${String(index)}]`, reordered)
+    );
+    return;
+  }
+  const ids = (rows: readonly unknown[]) =>
+    rows.map(rowId).filter((id): id is string => id !== undefined);
+  const inOther = new Set(ids(other));
+  const inLive = new Set(ids(live));
+  const liveOrder = ids(live).filter(id => inOther.has(id));
+  const otherOrder = ids(other).filter(id => inLive.has(id));
+  if (liveOrder.join("\u0000") !== otherOrder.join("\u0000"))
+    reordered.add(path);
+  // Every row by the key `keyedByRowId` gives it, through one lookup of `other`: a repeated id's
+  // rows in order, and a row without an id (`~<index>`) by its place, since a list inside it is
+  // keyed too and its order hidden alike.
+  const otherAt = rowIndexByKey(other);
+  rowKeys(live).forEach((key, index) => {
+    const at = otherAt.get(key);
+    if (at === undefined) return;
+    listsReordered(live[index], other[at], `${path}.${key}`, reordered);
+  });
 }
 
 /**
@@ -1055,8 +1356,9 @@ function placedPath(path: string, documents: readonly unknown[]): string {
       );
       continue;
     }
-    out += out ? `.${step}` : step;
-    at = at.map(node => (isRecord(node) ? node[step] : undefined));
+    const key = unescapedKey(step);
+    out += out ? `.${key}` : key;
+    at = at.map(node => (isRecord(node) ? node[key] : undefined));
   }
   return out;
 }
@@ -1112,6 +1414,7 @@ async function allowedAsProduced(
     path.includes("[") ||
     path.includes("#") ||
     path.includes("~") ||
+    path.split(".").some(step => step.startsWith("%")) ||
     isRecord(value) ||
     Array.isArray(value)
   ) {
