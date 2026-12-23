@@ -179,6 +179,7 @@ import {
   restoredHistory,
   restoredRevision,
   type RunVersion,
+  documentBeforeRestore,
   setAsideWorkingDrafts,
   storeRestoredHistory,
   storeRestoredWorkingDrafts,
@@ -388,6 +389,7 @@ import {
   holdsPendingChange,
   partKeysOf,
   partsWritten,
+  publishedChangeIds,
   SHARED_DRAFT_SLOT,
   sharedFieldsJudged,
   storePartDrafts,
@@ -5766,6 +5768,10 @@ export class SingleMutationService extends BaseService {
             fields: fieldConfigs,
             data,
             locale: options.locale,
+            // A held change published in one language: a new instance keeps
+            // the id the change gave it where it is free, so a language
+            // published later finds its held text under it.
+            ...publishedChangeIds(promotedDraft),
             // A component instance is validated by its own pass inside the
             // field-group service, so the request has to travel with it for a
             // field rule nested in a field group to see the same `user` a
@@ -6405,8 +6411,11 @@ export class SingleMutationService extends BaseService {
             // named by an id as soon as the held document is whole: before its
             // field rules judge it, as an entry's held save judges the document
             // with its ids, and before it is recorded, answered or split, so
-            // its text is kept by that id in every copy.
-            if (singleParts) pending = withRowIds(pending, fieldConfigs);
+            // its text is kept by that id in every copy. One instance of a field group held with no
+            // id takes the id of the one the save replaced, where it is that instance, as below.
+            if (singleParts) {
+              pending = withRowIds(pending, fieldConfigs, undefined, replaces);
+            }
             // Every value the writer may not change inside a container, kept
             // as this draft's predecessor holds it: the pass before this
             // transaction kept it as it is live, which would undo what
@@ -6626,7 +6635,7 @@ export class SingleMutationService extends BaseService {
             // storage layout (kept by part, it already was, above): a new
             // instance is held as the new row it is, so its publish pairs it
             // with no stored row.
-            pending = withRowIds(pending, fieldConfigs);
+            pending = withRowIds(pending, fieldConfigs, undefined, replaces);
             // The document before and after the save, which a structured
             // field's shares are judged by: one key holds structure and text.
             const heldValues = { before: replaces, after: pending };
@@ -8157,7 +8166,11 @@ export class SingleMutationService extends BaseService {
         tx,
         this.versionCapture,
         { ...ref, entryId: held.id },
-        run.runId
+        run.runId,
+        {
+          fields: singleMeta.fields,
+          live: documentBeforeRestore(held.previous),
+        }
       );
     }
     await storeRestoredWorkingDrafts(tx, ref, entry.workingDrafts);
