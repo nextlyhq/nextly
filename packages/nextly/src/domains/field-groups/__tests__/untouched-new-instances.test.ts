@@ -13,12 +13,24 @@ const fields = [
   { type: "fieldGroup", name: "hero", component: "blurb" },
   { type: "fieldGroup", name: "must", component: "blurb", required: true },
   { type: "fieldGroup", name: "lead", components: ["blurb"] },
+  { type: "fieldGroup", name: "plain", component: "settled" },
+  { type: "fieldGroup", name: "tagged", component: "tagged" },
 ] as unknown as FieldConfig[];
 const blurb = [
   { type: "text", name: "kind", required: true },
   { type: "text", name: "tone", defaultValue: "plain" },
 ];
-const fieldsOf = (slug: string) => (slug === "blurb" ? blurb : undefined);
+// Its required field filled by its own default: nothing refuses it, so it is created.
+const settled = [
+  { type: "text", name: "kind", required: true, defaultValue: "set" },
+];
+// A list with a minimum: an empty one is refused by more than `required`.
+const tagged = [
+  { type: "text", name: "kind", required: true },
+  { type: "chips", name: "tags", minChips: 1 },
+];
+const fieldsOf = (slug: string) =>
+  ({ blurb, settled, tagged })[slug] as typeof blurb | undefined;
 const UNTOUCHED = { kind: "", tone: "plain" };
 
 const drop = (
@@ -82,6 +94,15 @@ describe("withoutUntouchedNewInstances", () => {
     const named: Record<string, unknown> = { ...UNTOUCHED };
     writeFieldGroupType(named, "blurb");
     expect(await drop({ title: "t", lead: named })).toEqual({ title: "t" });
+  });
+
+  it("keeps one its defaults satisfy, and one another rule refuses", async () => {
+    expect(await drop({ plain: { kind: "set" } })).toEqual({
+      plain: { kind: "set" },
+    });
+    expect(await drop({ tagged: { kind: "", tags: [] } })).toEqual({
+      tagged: { kind: "", tags: [] },
+    });
   });
 
   it("gives the same document back where nothing is left out", async () => {

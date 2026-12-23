@@ -61,6 +61,8 @@ describe("untouchedOptionalInstance", () => {
     for (const changed of [
       { featured: false },
       { tone: "" },
+      // Cleared to null: a value against its default, not a field left out.
+      { tone: null },
       { tone: "bold" },
       { shown: true },
       { note: "n" },

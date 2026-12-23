@@ -47,6 +47,8 @@ import { writeFieldGroupType } from "../storage/field-group-type-key";
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
 const MAKER = "untouched-group-maker";
+/** A writer the group's required field is hidden from: its read rule refuses this one person. */
+const HIDDEN = "untouched-group-hidden";
 
 /** The group as the editor's form seeds it before anyone types in it; held to the form's own below. */
 const UNTOUCHED = {
@@ -102,6 +104,8 @@ describeEachDialectAndStorage(
           fieldGroup({ name: "stats", component: "tally" }),
           // A field offering several field groups, holding one instance.
           fieldGroup({ name: "lead", components: ["blurb", "tally"] }),
+          // Its required field filled by its own default: nothing refuses it untouched.
+          fieldGroup({ name: "preset", component: "settled" }),
         ],
       };
       t = await createTestNextly({
@@ -112,11 +116,26 @@ describeEachDialectAndStorage(
             slug: "blurb",
             localized: true,
             fields: [
-              text({ name: "kind", required: true }),
+              text({
+                name: "kind",
+                required: true,
+                access: {
+                  read: ({ user }: { user?: { id?: string } | null }) =>
+                    user?.id !== HIDDEN,
+                },
+              }),
               text({ name: "note" }),
               text({ name: "tone", defaultValue: "plain" }),
               checkbox({ name: "shown" }),
               checkbox({ name: "featured", defaultValue: true }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "settled",
+            localized: true,
+            fields: [
+              text({ name: "label", required: true, defaultValue: "ready" }),
+              text({ name: "aside" }),
             ],
           }),
           defineFieldGroup({
@@ -149,12 +168,13 @@ describeEachDialectAndStorage(
           }),
         ],
         // A Single of its own for each case, so no case starts from another's held change.
-        singles: [1, 2, 3, 4, 5, 6, 7].map(n =>
+        singles: [1, 2, 3, 4, 5, 6, 7, 8].map(n =>
           defineSingle({ slug: `untouched_home_${n}`, ...shape })
         ),
         localization: { locales: ["en", "de"], defaultLocale: "en" },
       });
       await superAdminUser(t, MAKER);
+      await superAdminUser(t, HIDDEN);
     }, 120_000);
 
     beforeEach(async () => {
@@ -448,6 +468,51 @@ describeEachDialectAndStorage(
         expect(one((await by.read(path, "en")).hero)).toBeUndefined();
       });
     }
+
+    // Nobody filled it in, but nothing refuses it either: its defaults satisfy it, so it is created
+    // as a direct save creates it, held or not, in both layouts.
+    for (const [kind, n] of [
+      ["entry", 8],
+      ["Single", 8],
+    ] as const) {
+      it(`${kind}: a group its defaults satisfy, held untouched, goes live with its defaults`, async () => {
+        const path = await existing(kind, n);
+        await by.ok(
+          by.save(path, "en", { preset: { label: "ready", aside: "" } })
+        );
+        const answer = await by.publish(path, {
+          locales: ["en"],
+          shared: true,
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+        expect(one((await by.read(path, "en")).preset)?.label).toBe("ready");
+      });
+    }
+
+    it("entry: a group its defaults satisfy, saved published untouched, goes live with its defaults", async () => {
+      const path = await existing("entry", 0);
+      await by.ok(
+        by.save(path, "en", {
+          preset: { label: "ready", aside: "" },
+          status: "published",
+        })
+      );
+      expect(one((await by.read(path, "en")).preset)?.label).toBe("ready");
+    });
+
+    // Whether the group stays absent is decided from the judging itself, not from what this
+    // writer may read of its issues: a hidden required field is still only a required field.
+    it("entry: a writer who may not read the group's required field saves it untouched", async () => {
+      const path = await existing("entry", 0);
+      const hidden = await documentRequests(t, HIDDEN);
+      const answer = await hidden.save(path, "en", {
+        title: "after",
+        hero: UNTOUCHED,
+        status: "published",
+      });
+      expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+      expect(one((await by.read(path, "en")).hero)).toBeUndefined();
+    });
 
     it("entry: a group its field requires still needs its required field when untouched", async () => {
       const answer = await by.send(

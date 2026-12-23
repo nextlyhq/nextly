@@ -18,9 +18,17 @@
  */
 import type { FieldConfig } from "../../collections/fields/types";
 import {
+  NOT_AN_ENTRY_WRITE,
+  refusedOnlyForRequired,
   untouchedOptionalInstance,
+  validateEntryData,
   type ValidatableField,
 } from "../../shared/lib/entry-validation";
+import { applyFieldDefaults } from "../../shared/lib/field-defaults";
+import {
+  attachFieldValidators,
+  getFieldFunctions,
+} from "../../shared/lib/field-level-registry";
 import { isPlainObject } from "../../shared/lib/plain-copy";
 
 import { directFieldGroupFields } from "./field-group-write-access";
@@ -67,6 +75,28 @@ type DropArgs = {
     | Promise<readonly ValidatableField[] | undefined | null>;
 };
 
+/**
+ * Whether an instance nobody filled in is refused for nothing but required fields it leaves empty,
+ * judged by its field group's rules with its defaults filled, as a new instance's write judges it.
+ * Only such an instance is left out: one its defaults satisfy is created as a direct save creates
+ * it, and one another rule refuses (a list's minimum, say) is refused, whichever way it is saved.
+ */
+async function refusedForRequiredOnly(
+  instance: Record<string, unknown>,
+  slug: string,
+  own: readonly ValidatableField[]
+): Promise<boolean> {
+  const filled = { ...instance };
+  applyFieldDefaults(filled, own, getFieldFunctions("fieldGroup", slug));
+  const issues = await validateEntryData(
+    filled,
+    attachFieldValidators("fieldGroup", slug, [...own]),
+    // A row of its own, judged as a new one; no entry write is being judged here.
+    { mode: "create", write: NOT_AN_ENTRY_WRITE, fieldGroupRow: true }
+  );
+  return refusedOnlyForRequired(issues);
+}
+
 /** What the held change's field is set back to: what it replaces, or what is live. */
 type SetBackTo = "replaces" | "live";
 
@@ -88,9 +118,12 @@ async function setBackTo(
   const instance = instanceHeld(document[name]);
   if (!isPlainObject(instance)) return undefined;
   const slug = slugOf(field, instance);
-  const own = slug === undefined ? undefined : await args.fieldsOf(slug);
-  if (!own || !untouchedOptionalInstance(field, instance, own))
+  if (slug === undefined) return undefined;
+  const own = await args.fieldsOf(slug);
+  if (!own || !untouchedOptionalInstance(field, instance, own)) {
     return undefined;
+  }
+  if (!(await refusedForRequiredOnly(instance, slug, own))) return undefined;
   const current = await live();
   if (current !== undefined && holdsInstance(current, name)) return undefined;
   if (!holdsInstance(args.replaces, name)) return "replaces";

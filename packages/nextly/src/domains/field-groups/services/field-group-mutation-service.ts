@@ -32,6 +32,7 @@ import {
 import {
   isNotAnEntryWrite,
   NOT_AN_ENTRY_WRITE,
+  refusedOnlyForRequired,
   untouchedOptionalInstance,
   validateEntryData,
   type EntryWriteContext,
@@ -696,25 +697,6 @@ async function keepContainersAtStored(
   });
   for (const key of Object.keys(instance)) delete instance[key];
   Object.assign(instance, kept);
-}
-
-/**
- * Whether `error` is a validation refusal naming nothing but required fields left empty: the one
- * refusal a new instance nobody filled in is spared, by staying absent (`unlessLeftAbsent`).
- */
-function refusedOnlyForRequired(error: unknown): boolean {
-  if (!NextlyError.is(error) || error.code !== "VALIDATION_ERROR") return false;
-  const issues = (error.publicData as { errors?: unknown } | undefined)?.errors;
-  return (
-    Array.isArray(issues) &&
-    issues.length > 0 &&
-    issues.every(
-      issue =>
-        typeof issue === "object" &&
-        issue !== null &&
-        (issue as { code?: unknown }).code === "REQUIRED"
-    )
-  );
 }
 
 function isFieldGroupField(field: FieldConfig): field is FieldGroupFieldConfig {
@@ -3185,7 +3167,7 @@ export class FieldGroupMutationService extends BaseService {
    * an id may be a part of a held change whose text another language's change lays on it, which
    * this write cannot see, so it is never left out here.
    */
-  private judgeOneInstance(args: {
+  private async judgeOneInstance(args: {
     data: ComponentInstanceData;
     componentFields: FieldConfig[];
     slug: string | undefined;
@@ -3199,41 +3181,19 @@ export class FieldGroupMutationService extends BaseService {
       args.storedId === undefined &&
       args.data.id === undefined &&
       untouchedOptionalInstance(args.placedBy, args.data, args.componentFields);
-    return this.unlessLeftAbsent(fresh, () =>
-      this.prepareInstanceForWrite(
-        args.data,
-        args.componentFields,
-        args.storedId !== undefined ? "update" : "create",
-        args.req,
-        args.slug,
-        args.storedId,
-        args.write,
-        args.assembledFromStorage
-      )
+    const judged = await this.prepareInstanceForWrite(
+      args.data,
+      args.componentFields,
+      args.storedId !== undefined ? "update" : "create",
+      args.req,
+      args.slug,
+      args.storedId,
+      args.write,
+      args.assembledFromStorage,
+      undefined,
+      fresh
     );
-  }
-
-  /**
-   * Runs `judge`, an instance's judging before its write, and says whether to write it. A `fresh`
-   * instance (new, and nobody filled it in) that nothing refuses but required fields it leaves
-   * empty is not written: an optional field group nobody filled in stays absent, and a required
-   * field it leaves empty never reaches its column. Every other refusal stands.
-   */
-  private async unlessLeftAbsent(
-    fresh: boolean,
-    judge: () => Promise<void>
-  ): Promise<boolean> {
-    if (!fresh) {
-      await judge();
-      return true;
-    }
-    try {
-      await judge();
-      return true;
-    } catch (error) {
-      if (refusedOnlyForRequired(error)) return false;
-      throw error;
-    }
+    return judged === "written";
   }
 
   /**
@@ -3276,8 +3236,15 @@ export class FieldGroupMutationService extends BaseService {
      * The field rules' operation where it is not `mode`'s: an instance put in place of a field's
      * one stored instance is a new row, judged by the field group's update rules.
      */
-    rulesAs?: "update"
-  ): Promise<void> {
+    rulesAs?: "update",
+    /**
+     * A new instance nobody filled in (`judgeOneInstance`): where required fields it leaves empty
+     * are all that refuse it, nothing is written for it and this answers "absent" instead of
+     * refusing. Asked of the issues as judged, before any is hidden from the writer, so what the
+     * writer may read never decides whether the write is accepted.
+     */
+    absentWhenOnlyRequired?: boolean
+  ): Promise<"written" | "absent"> {
     // As a restore's write judges it, where it is one (`judgingOf`), and with
     // what the field rules would change in silence refused there.
     const {
@@ -3356,6 +3323,9 @@ export class FieldGroupMutationService extends BaseService {
         ...textLeft,
       }
     );
+    if (absentWhenOnlyRequired === true && refusedOnlyForRequired(issues)) {
+      return "absent";
+    }
     if (issues.length > 0) {
       throw NextlyError.validation({
         errors: await this.instanceIssuesTheWriterMaySee(issues, {
@@ -3411,6 +3381,7 @@ export class FieldGroupMutationService extends BaseService {
     // The instance's own id is not a field and is left as the save path set
     // it.
     assignRepeaterRowIds(instance, stored, componentFields, reach);
+    return "written";
   }
 
   /**
@@ -3966,21 +3937,20 @@ export class FieldGroupMutationService extends BaseService {
       args.globalExistingMap.size === 0 &&
       instanceId === undefined &&
       untouchedOptionalInstance(args.field, args.instance, componentFields);
-    const written = await this.unlessLeftAbsent(fresh, () =>
-      this.prepareInstanceForWrite(
-        args.instance,
-        componentFields,
-        existingEntry ? "update" : "create",
-        args.req,
-        meta.slug,
-        // The stored row an existing block is, for its stored passwords.
-        existingEntry ? instanceId : undefined,
-        args.write,
-        args.assembledFromStorage,
-        replacesTheOne ? "update" : undefined
-      )
+    const judged = await this.prepareInstanceForWrite(
+      args.instance,
+      componentFields,
+      existingEntry ? "update" : "create",
+      args.req,
+      meta.slug,
+      // The stored row an existing block is, for its stored passwords.
+      existingEntry ? instanceId : undefined,
+      args.write,
+      args.assembledFromStorage,
+      replacesTheOne ? "update" : undefined,
+      fresh
     );
-    if (!written) return null;
+    if (judged === "absent") return null;
     return { meta, componentFields, instanceId, existingEntry, replacesTheOne };
   }
 

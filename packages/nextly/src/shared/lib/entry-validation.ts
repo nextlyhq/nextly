@@ -879,6 +879,17 @@ function holdsNothingPut(
 }
 
 /**
+ * Whether a judging's issues are all required fields left empty: the one refusal a new field-group
+ * instance nobody filled in is spared, by staying absent. Asked of the issues as judged, before any
+ * is hidden from the writer. Exported for the instance write and the held change, which both ask.
+ */
+export function refusedOnlyForRequired(
+  issues: readonly ValidationIssue[]
+): boolean {
+  return issues.length > 0 && issues.every(issue => issue.code === "REQUIRED");
+}
+
+/**
  * Whether one field's value is what the form seeds it with: nothing at all, its declared default,
  * or, for a field declaring none, blank, an unticked box, or a group holding only those. Each field
  * is held to its OWN default, so a box declared ticked that someone unticked holds a value, as does
@@ -889,7 +900,8 @@ function leftAsSeeded(
   field: ValidatableField & { defaultValue?: unknown },
   value: unknown
 ): boolean {
-  if (value === undefined || value === null) return true;
+  // Left out, it holds nothing; an explicit null is a value judged against its default below.
+  if (value === undefined) return true;
   const declared = declaredDefault(field);
   if (declared !== undefined) return isDeepStrictEqual(value, declared);
   return blankForItsType(field, value);
