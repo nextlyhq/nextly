@@ -282,6 +282,25 @@ export interface SaveComponentDataParams {
   languageGoesWith?: boolean;
 }
 
+/** What a field's one instance is saved with, pooled or in a transaction. */
+interface SingleInstanceSave {
+  parentId: string;
+  parentTable: string;
+  fieldName: string;
+  /** The field holding the instance, which says whether an untouched one counts as absent. */
+  placedBy: FieldGroupFieldConfig;
+  /** See {@link SaveComponentDataParams.absent}. */
+  absent?: Set<string>;
+  componentSlug: string;
+  data: ComponentInstanceData;
+  locale?: string;
+  req?: Record<string, unknown>;
+  /** See {@link SaveComponentDataParams.write}. */
+  write: EntryWriteContext | NotAnEntryWrite;
+  /** See {@link SaveComponentDataParams.assembledFromStorage}. */
+  assembledFromStorage?: boolean;
+}
+
 /**
  * Parameters for deleting all component data when a parent entry is removed.
  */
@@ -1925,23 +1944,7 @@ export class FieldGroupMutationService extends BaseService {
     }
   }
 
-  private async saveSingleComponent(params: {
-    parentId: string;
-    parentTable: string;
-    fieldName: string;
-    /** The field holding the instance, which says whether an untouched one counts as absent. */
-    placedBy: FieldGroupFieldConfig;
-    /** See {@link SaveComponentDataParams.absent}. */
-    absent?: Set<string>;
-    componentSlug: string;
-    data: ComponentInstanceData;
-    locale?: string;
-    req?: Record<string, unknown>;
-    /** See {@link SaveComponentDataParams.write}. */
-    write: EntryWriteContext | NotAnEntryWrite;
-    /** See {@link SaveComponentDataParams.assembledFromStorage}. */
-    assembledFromStorage?: boolean;
-  }): Promise<void> {
+  private async saveSingleComponent(params: SingleInstanceSave): Promise<void> {
     const {
       parentId,
       parentTable,
@@ -1968,23 +1971,13 @@ export class FieldGroupMutationService extends BaseService {
       // Hash/prepare password fields on `data` BEFORE splitting: splitLocalizedComponent
       // copies `main`/`companion` from `data` by value, so hashing after the split would
       // leave the pre-hash plaintext in `main` and write it to the comp_ row.
-      const written = await this.judgeOneInstance({
-        data,
-        componentFields,
-        slug: componentMeta.slug,
-        // The row this field's single instance is, whatever id is sent.
-        storedId: existing[0]?.id,
-        req,
-        // The host write, seen through `instanceWriteOf`, as the write in a
-        // transaction hands it: a validator judging by it is not left blind.
-        write: params.write,
-        assembledFromStorage,
-        placedBy: params.placedBy,
-      });
-      if (!written) {
-        params.absent?.add(fieldName);
-        return;
-      }
+      // The row this field's single instance is, whatever id is sent.
+      const written = await this.judgeOneInstance(
+        params,
+        componentMeta,
+        existing[0]?.id
+      );
+      if (!written) return;
 
       // i18n: split translatable values out of the main comp_ write — they live on the
       // companion. `main === data` when the component isn't localized (unchanged path).
@@ -2054,22 +2047,7 @@ export class FieldGroupMutationService extends BaseService {
 
   private async saveSingleComponentInTx(
     tx: TransactionContext,
-    params: {
-      parentId: string;
-      parentTable: string;
-      fieldName: string;
-      /** See `saveSingleComponent`'s `placedBy`. */
-      placedBy: FieldGroupFieldConfig;
-      /** See {@link SaveComponentDataParams.absent}. */
-      absent?: Set<string>;
-      componentSlug: string;
-      data: ComponentInstanceData;
-      locale?: string;
-      req?: Record<string, unknown>;
-      write: EntryWriteContext | NotAnEntryWrite;
-      /** See {@link SaveComponentDataParams.assembledFromStorage}. */
-      assembledFromStorage?: boolean;
-    },
+    params: SingleInstanceSave,
     /** Prepare and validate only; write nothing. */
     validateOnly = false
   ): Promise<void> {
@@ -2104,23 +2082,13 @@ export class FieldGroupMutationService extends BaseService {
       // Hash/prepare password fields on `data` BEFORE splitting: splitLocalizedComponent
       // copies `main`/`companion` from `data` by value, so hashing after the split would
       // leave the pre-hash plaintext in `main` and write it to the comp_ row.
-      const written = await this.judgeOneInstance({
-        data,
-        componentFields,
-        slug: componentMeta.slug,
-        // The row this field's single instance is, whatever id is sent.
-        storedId: existing[0]?.id,
-        req,
-        // The host write, seen through `instanceWriteOf`, as the write in a
-        // transaction hands it: a validator judging by it is not left blind.
-        write: params.write,
-        assembledFromStorage,
-        placedBy: params.placedBy,
-      });
-      if (!written) {
-        params.absent?.add(fieldName);
-        return;
-      }
+      // The row this field's single instance is, whatever id is sent.
+      const written = await this.judgeOneInstance(
+        params,
+        componentMeta,
+        existing[0]?.id
+      );
+      if (!written) return;
       const nested = { tableName, fields: componentFields, data };
       // Validation only: the instance, and the field groups placed directly in it, have been
       // judged as the write would judge them, and nothing is stored.
@@ -3195,32 +3163,30 @@ export class FieldGroupMutationService extends BaseService {
    * an id may be a part of a held change whose text another language's change lays on it, which
    * this write cannot see, so it is never left out here.
    */
-  private async judgeOneInstance(args: {
-    data: ComponentInstanceData;
-    componentFields: FieldConfig[];
-    slug: string | undefined;
-    storedId: string | undefined;
-    req: Record<string, unknown> | undefined;
-    write: EntryWriteContext | NotAnEntryWrite;
-    assembledFromStorage: boolean | undefined;
-    placedBy: FieldGroupFieldConfig;
-  }): Promise<boolean> {
+  private async judgeOneInstance(
+    params: SingleInstanceSave,
+    meta: { slug?: string; fields: FieldConfig[] },
+    storedId: string | undefined
+  ): Promise<boolean> {
     const fresh =
-      args.storedId === undefined &&
-      args.data.id === undefined &&
-      untouchedOptionalInstance(args.placedBy, args.data, args.componentFields);
+      storedId === undefined &&
+      params.data.id === undefined &&
+      untouchedOptionalInstance(params.placedBy, params.data, meta.fields);
     const judged = await this.prepareInstanceForWrite(
-      args.data,
-      args.componentFields,
-      args.storedId !== undefined ? "update" : "create",
-      args.req,
-      args.slug,
-      args.storedId,
-      args.write,
-      args.assembledFromStorage,
+      params.data,
+      meta.fields,
+      storedId !== undefined ? "update" : "create",
+      params.req,
+      meta.slug,
+      storedId,
+      // The host write, seen through `instanceWriteOf`, as the write in a
+      // transaction hands it: a validator judging by it is not left blind.
+      params.write,
+      params.assembledFromStorage,
       undefined,
       fresh
     );
+    if (judged === "absent") params.absent?.add(params.fieldName);
     return judged === "written";
   }
 

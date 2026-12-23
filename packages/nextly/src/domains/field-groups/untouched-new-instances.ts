@@ -123,6 +123,30 @@ function asNew(instance: Record<string, unknown>): Record<string, unknown> {
 }
 
 /**
+ * Each field of the held change whose instance is a candidate (`setBackTo`), with what it would be
+ * set back to and the instance, as new, for the write to judge.
+ */
+async function candidatesIn(
+  document: Record<string, unknown>,
+  args: DropArgs,
+  live: () => Promise<Record<string, unknown> | undefined>
+): Promise<{ to: Map<string, SetBackTo>; judged: Record<string, unknown> }> {
+  const to = new Map<string, SetBackTo>();
+  const judged: Record<string, unknown> = {};
+  for (const field of directFieldGroupFields(args.fields)) {
+    const name = (field as { name?: string }).name;
+    if (name === undefined || !Object.hasOwn(document, name)) continue;
+    const instance = instanceHeld(document[name]);
+    if (!isPlainObject(instance)) continue;
+    const back = await setBackTo(field, name, instance, args, live);
+    if (back === undefined) continue;
+    to.set(name, back);
+    judged[name] = asNew(instance);
+  }
+  return { to, judged };
+}
+
+/**
  * `document`, a held change after this save, with each new field-group instance nobody filled in
  * that the instance write leaves absent set back (`setBackTo`). `live` is read only where the
  * change replaces a held one, which may hold less than live does. Gives `document` back where
@@ -135,27 +159,15 @@ export async function withoutUntouchedNewInstances(
   let read: Promise<Record<string, unknown>> | undefined;
   const live = () =>
     args.live ? (read ??= args.live()) : Promise.resolve(undefined);
-  const candidates = new Map<string, SetBackTo>();
-  const judged: Record<string, unknown> = {};
-  for (const field of directFieldGroupFields(args.fields)) {
-    const name = (field as { name?: string }).name;
-    if (name === undefined || !Object.hasOwn(document, name)) continue;
-    const instance = instanceHeld(document[name]);
-    if (!isPlainObject(instance)) continue;
-    const to = await setBackTo(field, name, instance, args, live);
-    if (to === undefined) continue;
-    candidates.set(name, to);
-    judged[name] = asNew(instance);
-  }
-  if (candidates.size === 0) return document;
+  const { to, judged } = await candidatesIn(document, args, live);
+  if (to.size === 0) return document;
   const absent = await args.judgeAbsent(judged);
-  let out = document;
-  for (const [name, to] of candidates) {
+  const out = { ...document };
+  for (const [name, back] of to) {
     if (!absent.has(name)) continue;
-    const from = to === "replaces" ? args.replaces : ((await live()) ?? {});
-    if (out === document) out = { ...document };
+    const from = back === "replaces" ? args.replaces : ((await live()) ?? {});
     if (Object.hasOwn(from, name)) out[name] = from[name];
     else delete out[name];
   }
-  return out;
+  return absent.size === 0 ? document : out;
 }
