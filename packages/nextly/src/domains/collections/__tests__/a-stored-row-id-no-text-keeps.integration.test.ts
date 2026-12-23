@@ -4,7 +4,8 @@
  * id, and a restore from the trash puts it back as it was, neither refused as a writer's own. A
  * held change holding one, in its field group's rows too, publishes with it, on an entry and on a
  * Single. A version restore holds one a version holds, in a field group's rows too, and its publish
- * puts it live. What is not a
+ * puts it live, for an entry and a Single. A duplicate gives such a row a fresh id, a field group's
+ * row too. What is not a
  * row is content: a duplicate leaves JSON content, and an id its rows author, as written, and an id
  * in JSON content vouches for no row's.
  */
@@ -30,6 +31,8 @@ import { isMalformedRowId } from "../../../shared/lib/row-pairing";
 const SLUG = "odd_rows";
 const HELD = "odd_held";
 const PAGE = "odd_page";
+/** A Single whose versions are restored, kept apart from the one whose held change is published. */
+const PAGE_VERSIONS = "odd_page_versions";
 const ODD = "bell\u0007";
 /** Another, for a field group's row, so neither list's id vouches for the other's. */
 const BOX_ODD = "box\u0007";
@@ -84,6 +87,12 @@ describeEachDialect(
         singles: [
           defineSingle({
             slug: PAGE,
+            status: true,
+            versions: { drafts: true },
+            fields: heldFields(),
+          }),
+          defineSingle({
+            slug: PAGE_VERSIONS,
             status: true,
             versions: { drafts: true },
             fields: heldFields(),
@@ -338,7 +347,14 @@ describeEachDialect(
       expect(after.box.lines).toEqual([{ id: BOX_ODD, caption: "one" }]);
     });
 
-    it("publishes an entry's held change whose rows, its field group's too, hold one, each kept", async () => {
+    /**
+     * An entry whose held change holds such ids in its own row and its field group's row
+     * (`heldWithOddRows`), published: returns its id and a read of it, live or held.
+     */
+    async function publishedWithOddRows(): Promise<{
+      id: string;
+      read: (held: boolean) => Promise<Held>;
+    }> {
       const made = await t.nextly.create({
         collection: HELD,
         data: { ...content("live"), status: "published" },
@@ -359,17 +375,35 @@ describeEachDialect(
         { kind: "collection", slug: HELD, entryId: id },
         read
       );
-
       await t.nextly.update({
         collection: HELD,
         id,
         data: { status: "published", _overwrite: true },
       });
+      return { id, read };
+    }
+
+    it("publishes an entry's held change whose rows, its field group's too, hold one, each kept", async () => {
+      const { read } = await publishedWithOddRows();
 
       const after = await read(false);
       expect(after.title).toBe("held");
       expect(after.lines).toEqual([{ id: ODD, caption: "held" }]);
       expect(after.box.lines).toEqual([{ id: BOX_ODD, caption: "held" }]);
+    });
+
+    it("duplicates an entry whose rows, its field group's too, hold one, each copied row given a fresh id", async () => {
+      const { id } = await publishedWithOddRows();
+
+      const copy = (await t.nextly.duplicate({ collection: HELD, id }))
+        .item as unknown as Held;
+
+      const rows = [...copy.lines, ...copy.box.lines];
+      expect(rows.map(row => row.caption)).toEqual(["held", "held"]);
+      for (const row of rows) {
+        expect(typeof row.id).toBe("string");
+        expect(isMalformedRowId(row.id as string)).toBe(false);
+      }
     });
 
     it("publishes a Single's held change whose rows, its field group's too, hold one, each kept", async () => {
@@ -393,6 +427,70 @@ describeEachDialect(
       expect(after.title).toBe("held");
       expect(after.lines).toEqual([{ id: ODD, caption: "held" }]);
       expect(after.box.lines).toEqual([{ id: BOX_ODD, caption: "held" }]);
+    });
+
+    it("restores a Single's version whose rows, its field group's too, hold one, as the draft it publishes", async () => {
+      const save = (data: Record<string, unknown>) =>
+        t.nextly.updateSingle({
+          slug: PAGE_VERSIONS,
+          data: { ...data, _overwrite: true },
+        });
+      await save({ ...content("one"), status: "published" });
+      await save({ ...content("two"), status: "published" });
+      const versions = await t.nextly.versions.list({
+        single: PAGE_VERSIONS,
+        overrideAccess: true,
+      });
+      const versionNo = Math.min(
+        ...versions.items
+          .map(version => Number(version.versionNo))
+          .filter(Number.isFinite)
+      );
+      const where = {
+        and: [
+          { column: "scopeKind", op: "=" as const, value: "single" },
+          { column: "scopeSlug", op: "=" as const, value: PAGE_VERSIONS },
+          { column: "versionNo", op: "=" as const, value: versionNo },
+        ],
+      };
+      const [version] = await t.adapter.select<{ snapshot: unknown }>(
+        "nextly_versions",
+        { where }
+      );
+      const snapshot = (
+        typeof version?.snapshot === "string"
+          ? JSON.parse(version.snapshot)
+          : structuredClone(version?.snapshot)
+      ) as Held;
+      // As a version saved before such ids were refused holds them.
+      snapshot.lines[0]!.id = ODD;
+      snapshot.box.lines[0]!.id = BOX_ODD;
+      await t.adapter.update(
+        "nextly_versions",
+        { snapshot: JSON.stringify(snapshot) },
+        where
+      );
+      const read = async (held: boolean) =>
+        (await t.nextly.findSingle({
+          slug: PAGE_VERSIONS,
+          ...(held ? { draft: true, status: "all" } : {}),
+        })) as unknown as Held;
+
+      await t.nextly.versions.restore({
+        single: PAGE_VERSIONS,
+        versionNo,
+        overrideAccess: true,
+        _overwrite: true,
+      });
+      const draft = await read(true);
+      expect(draft.lines).toEqual([{ id: ODD, caption: "one" }]);
+      expect(draft.box.lines).toEqual([{ id: BOX_ODD, caption: "one" }]);
+      await save({ status: "published" });
+
+      const after = await read(false);
+      expect(after.title).toBe("one");
+      expect(after.lines).toEqual([{ id: ODD, caption: "one" }]);
+      expect(after.box.lines).toEqual([{ id: BOX_ODD, caption: "one" }]);
     });
   }
 );
