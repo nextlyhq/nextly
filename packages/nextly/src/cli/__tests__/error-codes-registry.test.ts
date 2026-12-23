@@ -488,7 +488,10 @@ describe("what a message tells the user to type", () => {
         ),
     ];
     const unknown = new Set<string>();
-    for (const text of texts) {
+    for (const each of texts) {
+      // Another tool's command, quoted whole, is that tool's to define: the install a message
+      // names (`pnpm add -D --save-exact …`) or a git step (`git rm --cached <file>`).
+      const text = each.replace(/`(?:git|npm|pnpm|yarn|bun) [^`]*`/g, "");
       // A whole flag only: `tsc --noEmit` is another tool's, and not a nextly flag cut short.
       for (const [flag] of text.matchAll(
         /(?<![\w-])--[a-z][a-z-]*[a-z](?![\w-])/g
