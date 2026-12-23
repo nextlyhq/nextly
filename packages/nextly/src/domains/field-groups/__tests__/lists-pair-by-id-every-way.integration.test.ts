@@ -5,7 +5,11 @@
  *   change, is refused for the ids, and nothing slides onto another row when it is published;
  * - rows of a list inside a list keep their values by id when the outer rows are swapped;
  * - removing the only protected instance and adding a new one, with the id the editor gives a new
- *   instance, keeps the protected one and adds the new one.
+ *   instance, keeps the protected one and adds the new one;
+ * - a field's one instance of several, published without its id, is the stored one: written once,
+ *   its protected value kept, never two instances in a field that holds one;
+ * - a field-group list the entity's own rules keep from the writer is never refused for its ids:
+ *   it is not written, and the rest of the save is.
  */
 // Set before the harness boots: signing API keys reads it once.
 process.env.NEXTLY_SECRET =
@@ -35,7 +39,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 
-import { documentRequests, type Doc } from "./helpers/document-requests";
+import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
 const WRITER = "pairs-by-id-writer";
 const MAKER = "pairs-by-id-maker";
@@ -73,6 +77,16 @@ describeEachDialect("lists pair by id", dialect => {
         ],
       }),
       fieldGroup({ name: "cards", component: "card", repeatable: true }),
+      // One instance of several, a value of it the writer may not change.
+      fieldGroup({ name: "lead", components: ["gem", "pearl"] }),
+      // A list the writer may not change at all, whose instances' `secret` no one but the maker
+      // may set on a new one.
+      fieldGroup({
+        name: "badges",
+        component: "badge",
+        repeatable: true,
+        access: { update: notTheWriter },
+      }),
     ];
 
     beforeAll(async () => {
@@ -85,6 +99,24 @@ describeEachDialect("lists pair by id", dialect => {
             fields: [
               text({ name: "words" }),
               text({ name: "secret", access: { update: notTheWriter } }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "gem",
+            fields: [
+              text({ name: "words" }),
+              text({ name: "secret", access: { update: notTheWriter } }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "pearl",
+            fields: [text({ name: "words" })],
+          }),
+          defineFieldGroup({
+            slug: "badge",
+            fields: [
+              text({ name: "words" }),
+              text({ name: "secret", access: { create: notTheWriter } }),
             ],
           }),
         ],
@@ -228,6 +260,49 @@ describeEachDialect("lists pair by id", dialect => {
           expect.objectContaining({ id: old.id, secret: "s" })
         );
         expect(after.filter(row => row.words === "new")).toHaveLength(1);
+      });
+
+      it("publishes a field's one instance sent without its id as the stored one, its protected value kept", async () => {
+        const path = await made(entity, {
+          lead: [{ _componentType: "gem", words: "old", secret: "s" }],
+        });
+        const [stored] = await live(path, "lead");
+        const writer = await documentRequests(t, WRITER);
+        const { id: _id, ...read } = one(
+          (await writer.read(path, "en", "&draft=1")).lead
+        ) as Doc;
+        // Saved as published: the payload laid over the held change and judged as its publish.
+        const answer = await writer.save(path, "en", {
+          lead: [{ ...read, words: "new" }],
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        const after = await live(path, "lead");
+        expect(after).toHaveLength(1);
+        expect(after[0]).toMatchObject({
+          id: stored.id,
+          secret: "s",
+          words: "new",
+        });
+      });
+
+      it("saves the rest of a save whose field-group list, sent without ids, the entity's rules keep from its writer", async () => {
+        const path = await made(entity, {
+          badges: [{ words: "x", secret: "s" }],
+        });
+        const before = await live(path, "badges");
+        const writer = await documentRequests(t, WRITER);
+        const read = (await writer.read(path, "en", "&draft=1"))
+          .badges as Doc[];
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          badges: read.map(({ id: _id, ...row }) => row),
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        const after = await (await documentRequests(t, MAKER)).read(path, "en");
+        expect(after.title).toBe("two");
+        expect(after.badges).toEqual(before);
       });
     });
   });

@@ -1,0 +1,26 @@
+---
+title: MCP_INSTALL_FAILED
+description: "The package manager could not install `@nextlyhq/plugin-mcp` when `nextly mcp` offered it, so no MCP server was started."
+---
+
+## Cause
+
+The package manager could not install `@nextlyhq/plugin-mcp` when `nextly mcp` offered it, so no MCP server was started.
+
+Run in a terminal without the package, `nextly mcp` offered to install `@nextlyhq/plugin-mcp` at the version of `nextly` with the project's package manager, and the person said yes. The package manager ended with an error, so nothing was started.
+
+## Fix
+
+- Read the package manager's output above the message, fix what it reports (a network error, a registry login, a lockfile conflict), and run the install command yourself.
+- Restart your coding tool so it starts `nextly mcp` again.
+
+## Example
+
+`nextly mcp` writes this on one line of standard error, with nothing on standard output: `✗ nextly mcp · <what happened> <what to do next> (<CODE>)`. The full shape is below.
+
+```text
+✗ `pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95` ended with exit code 1, so @nextlyhq/plugin-mcp was not installed and no MCP server was started.
+  Why:  The package manager's own output, above, says why it failed.
+  Next: Fix what the package manager reported and run `pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95` yourself, then restart your coding tool.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-install-failed  (MCP_INSTALL_FAILED)
+```

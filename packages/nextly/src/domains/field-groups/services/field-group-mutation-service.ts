@@ -32,6 +32,8 @@ import {
 import {
   isNotAnEntryWrite,
   NOT_AN_ENTRY_WRITE,
+  refusedOnlyForRequired,
+  untouchedOptionalInstance,
   validateEntryData,
   type EntryWriteContext,
   type JudgedEntryWrite,
@@ -244,6 +246,16 @@ export interface SaveComponentDataParams {
    */
   assembledFromStorage?: boolean;
 
+  /**
+   * Filled with the path of each field whose new instance nobody filled in was left absent:
+   * required fields it leaves empty were all that refused it (`judgeOneInstance`). A field of this
+   * level by its name; one placed directly in a field's one instance, a level down, as
+   * `field.inner` (the validate-only write only). A held change asks the validate-only write for
+   * these, judged with the held write's own caller, language and context, and leaves exactly them
+   * out.
+   */
+  absent?: Set<string>;
+
   /** Who the write is made as; see {@link FieldGroupWriteAccess}. */
   access: FieldGroupWriteAccess;
 
@@ -286,6 +298,25 @@ export interface SaveComponentDataParams {
   languageGoesWith?: boolean;
 }
 
+/** What a field's one instance is saved with, pooled or in a transaction. */
+interface SingleInstanceSave {
+  parentId: string;
+  parentTable: string;
+  fieldName: string;
+  /** The field holding the instance, which says whether an untouched one counts as absent. */
+  placedBy: FieldGroupFieldConfig;
+  /** See {@link SaveComponentDataParams.absent}. */
+  absent?: Set<string>;
+  componentSlug: string;
+  data: ComponentInstanceData;
+  locale?: string;
+  req?: Record<string, unknown>;
+  /** See {@link SaveComponentDataParams.write}. */
+  write: EntryWriteContext | NotAnEntryWrite;
+  /** See {@link SaveComponentDataParams.assembledFromStorage}. */
+  assembledFromStorage?: boolean;
+}
+
 /**
  * Parameters for deleting all component data when a parent entry is removed.
  */
@@ -304,7 +335,7 @@ interface NestedParent {
 /** What a write carries down unchanged from one level to the next. */
 type NestedWriteParams = Pick<
   SaveComponentDataParams,
-  "locale" | "req" | "write" | "assembledFromStorage"
+  "locale" | "req" | "write" | "assembledFromStorage" | "absent"
 >;
 
 /** What the cascading delete reads and deletes through: the transaction, or the pooled adapter. */
@@ -1320,7 +1351,7 @@ export class FieldGroupMutationService extends BaseService {
     params: Omit<SaveComponentDataParams, "access">
   ): Promise<void> {
     const { parentId, parentTable, fields, data, locale, req, write } = params;
-    const { assembledFromStorage } = params;
+    const { assembledFromStorage, absent } = params;
     await this.eachFieldGroupWrite(fields, data, {
       clear: async f => {
         await this.deleteFieldComponentData(parentId, parentTable, f.name, f);
@@ -1337,6 +1368,7 @@ export class FieldGroupMutationService extends BaseService {
             req,
             write,
             assembledFromStorage,
+            absent,
           });
         } else if (f.component) {
           if (f.repeatable) {
@@ -1356,12 +1388,14 @@ export class FieldGroupMutationService extends BaseService {
               parentId,
               parentTable,
               fieldName: f.name,
+              placedBy: f,
               componentSlug: f.component,
               data: fieldData as ComponentInstanceData,
               locale,
               req,
               write,
               assembledFromStorage,
+              absent,
             });
           }
         }
@@ -1547,7 +1581,7 @@ export class FieldGroupMutationService extends BaseService {
     validateOnly: boolean
   ): Promise<void> {
     const { parentId, parentTable, fields, data, locale, req, write } = params;
-    const { assembledFromStorage } = params;
+    const { assembledFromStorage, absent } = params;
     await this.eachFieldGroupWrite(fields, data, {
       clear: async f => {
         // Clearing a field holds nothing to validate.
@@ -1574,6 +1608,7 @@ export class FieldGroupMutationService extends BaseService {
               req,
               write,
               assembledFromStorage,
+              absent,
             },
             validateOnly
           );
@@ -1591,6 +1626,7 @@ export class FieldGroupMutationService extends BaseService {
                 req,
                 write,
                 assembledFromStorage,
+                absent,
               },
               validateOnly
             );
@@ -1601,12 +1637,14 @@ export class FieldGroupMutationService extends BaseService {
                 parentId,
                 parentTable,
                 fieldName: f.name,
+                placedBy: f,
                 componentSlug: f.component,
                 data: fieldData as ComponentInstanceData,
                 locale,
                 req,
                 write,
                 assembledFromStorage,
+                absent,
               },
               validateOnly
             );
@@ -1961,19 +1999,7 @@ export class FieldGroupMutationService extends BaseService {
     }
   }
 
-  private async saveSingleComponent(params: {
-    parentId: string;
-    parentTable: string;
-    fieldName: string;
-    componentSlug: string;
-    data: ComponentInstanceData;
-    locale?: string;
-    req?: Record<string, unknown>;
-    /** See {@link SaveComponentDataParams.write}. */
-    write: EntryWriteContext | NotAnEntryWrite;
-    /** See {@link SaveComponentDataParams.assembledFromStorage}. */
-    assembledFromStorage?: boolean;
-  }): Promise<void> {
+  private async saveSingleComponent(params: SingleInstanceSave): Promise<void> {
     const {
       parentId,
       parentTable,
@@ -1997,23 +2023,16 @@ export class FieldGroupMutationService extends BaseService {
         parentTable,
         fieldName
       );
-
       // Hash/prepare password fields on `data` BEFORE splitting: splitLocalizedComponent
       // copies `main`/`companion` from `data` by value, so hashing after the split would
       // leave the pre-hash plaintext in `main` and write it to the comp_ row.
-      await this.prepareInstanceForWrite(
-        data,
-        componentFields,
-        existing.length > 0 ? "update" : "create",
-        req,
-        componentMeta.slug,
-        // The row this field's single instance is, whatever id is sent.
-        existing[0]?.id,
-        // The host write, seen through `instanceWriteOf`, as the write in a
-        // transaction hands it: a validator judging by it is not left blind.
-        params.write,
-        assembledFromStorage
+      // The row this field's single instance is, whatever id is sent.
+      const written = await this.judgeOneInstance(
+        params,
+        componentMeta,
+        existing[0]?.id
       );
+      if (!written) return;
 
       // i18n: split translatable values out of the main comp_ write — they live on the
       // companion. `main === data` when the component isn't localized (unchanged path).
@@ -2083,18 +2102,7 @@ export class FieldGroupMutationService extends BaseService {
 
   private async saveSingleComponentInTx(
     tx: TransactionContext,
-    params: {
-      parentId: string;
-      parentTable: string;
-      fieldName: string;
-      componentSlug: string;
-      data: ComponentInstanceData;
-      locale?: string;
-      req?: Record<string, unknown>;
-      write: EntryWriteContext | NotAnEntryWrite;
-      /** See {@link SaveComponentDataParams.assembledFromStorage}. */
-      assembledFromStorage?: boolean;
-    },
+    params: SingleInstanceSave,
     /** Prepare and validate only; write nothing. */
     validateOnly = false
   ): Promise<void> {
@@ -2126,30 +2134,25 @@ export class FieldGroupMutationService extends BaseService {
         parentTable,
         fieldName
       );
-
       // Hash/prepare password fields on `data` BEFORE splitting: splitLocalizedComponent
       // copies `main`/`companion` from `data` by value, so hashing after the split would
       // leave the pre-hash plaintext in `main` and write it to the comp_ row.
-      await this.prepareInstanceForWrite(
-        data,
-        componentFields,
-        existing.length > 0 ? "update" : "create",
-        req,
-        componentMeta.slug,
-        // The row this field's single instance is, whatever id is sent.
-        existing[0]?.id,
-        params.write,
-        assembledFromStorage
+      // The row this field's single instance is, whatever id is sent.
+      const written = await this.judgeOneInstance(
+        params,
+        componentMeta,
+        existing[0]?.id
       );
+      if (!written) return;
       const nested = { tableName, fields: componentFields, data };
       // Validation only: the instance, and the field groups placed directly in it, have been
       // judged as the write would judge them, and nothing is stored.
       if (validateOnly) {
-        await this.writeNestedInTx(
+        await this.judgeNestedInTx(
           tx,
           { ...nested, id: existing[0]?.id },
           { locale, req, write: params.write, assembledFromStorage },
-          true
+          { absent: params.absent, under: fieldName }
         );
         return;
       }
@@ -2354,6 +2357,8 @@ export class FieldGroupMutationService extends BaseService {
       write: EntryWriteContext | NotAnEntryWrite;
       /** See {@link SaveComponentDataParams.assembledFromStorage}. */
       assembledFromStorage?: boolean;
+      /** See {@link SaveComponentDataParams.absent}. */
+      absent?: Set<string>;
     },
     /** Prepare and validate only; write nothing. */
     validateOnly = false
@@ -2435,7 +2440,7 @@ export class FieldGroupMutationService extends BaseService {
         // Validation only: judge every instance, and the field groups placed directly in it, store
         // none.
         if (validateOnly) {
-          await this.writeNestedInTx(
+          await this.judgeNestedInTx(
             tx,
             {
               ...nested,
@@ -2445,7 +2450,8 @@ export class FieldGroupMutationService extends BaseService {
                   : undefined,
             },
             carried,
-            true
+            // Each instance of the list named by its place.
+            { absent: params.absent, under: `${fieldName}.${i}` }
           );
           continue;
         }
@@ -2523,6 +2529,8 @@ export class FieldGroupMutationService extends BaseService {
     write: EntryWriteContext | NotAnEntryWrite;
     /** See {@link SaveComponentDataParams.assembledFromStorage}. */
     assembledFromStorage?: boolean;
+    /** See {@link SaveComponentDataParams.absent}. */
+    absent?: Set<string>;
   }): Promise<void> {
     const {
       parentId,
@@ -2608,6 +2616,7 @@ export class FieldGroupMutationService extends BaseService {
           globalExistingMap,
           req,
           assembledFromStorage,
+          absent: params.absent,
         });
         if (!prepared) continue;
         const { meta, componentFields, instanceId, existingEntry } = prepared;
@@ -2673,6 +2682,8 @@ export class FieldGroupMutationService extends BaseService {
       write: EntryWriteContext | NotAnEntryWrite;
       /** See {@link SaveComponentDataParams.assembledFromStorage}. */
       assembledFromStorage?: boolean;
+      /** See {@link SaveComponentDataParams.absent}. */
+      absent?: Set<string>;
     },
     /** Prepare and validate only; write nothing. */
     validateOnly = false
@@ -2777,6 +2788,7 @@ export class FieldGroupMutationService extends BaseService {
           req,
           write: params.write,
           assembledFromStorage,
+          absent: params.absent,
         });
         if (!prepared) continue;
         const { meta, componentFields, instanceId, existingEntry } = prepared;
@@ -2795,11 +2807,15 @@ export class FieldGroupMutationService extends BaseService {
         // none.
         if (validateOnly) {
           await asUnderReplacement(prepared.replacesTheOne, () =>
-            this.writeNestedInTx(
+            this.judgeNestedInTx(
               tx,
               { ...nested, id: existingEntry ? instanceId : undefined },
               carried,
-              true
+              // A list's instance is named by its place, a field's one instance by the field.
+              {
+                absent: params.absent,
+                under: field.repeatable ? `${fieldName}.${i}` : fieldName,
+              }
             )
           );
           continue;
@@ -3249,6 +3265,63 @@ export class FieldGroupMutationService extends BaseService {
   }
 
   /**
+   * Judges a field's one instance before its write ({@link prepareInstanceForWrite}) and says
+   * whether to write it. A new one nobody filled in (no stored row, no id of its own, and nothing
+   * but blanks and defaults) is judged as any new instance is and stays absent where only required
+   * fields it leaves empty refuse it. Every other instance is judged and written as sent: one with
+   * an id may be a part of a held change whose text another language's change lays on it, which
+   * this write cannot see, so it is never left out here.
+   */
+  private async judgeOneInstance(
+    params: SingleInstanceSave,
+    meta: { slug?: string; fields: FieldConfig[] },
+    storedId: string | undefined
+  ): Promise<boolean> {
+    const fresh =
+      storedId === undefined &&
+      params.data.id === undefined &&
+      untouchedOptionalInstance(params.placedBy, params.data, meta.fields);
+    const judged = await this.prepareInstanceForWrite(
+      params.data,
+      meta.fields,
+      storedId !== undefined ? "update" : "create",
+      params.req,
+      meta.slug,
+      storedId,
+      // The host write, seen through `instanceWriteOf`, as the write in a
+      // transaction hands it: a validator judging by it is not left blind.
+      params.write,
+      params.assembledFromStorage,
+      undefined,
+      fresh
+    );
+    if (judged === "absent") params.absent?.add(params.fieldName);
+    return judged === "written";
+  }
+
+  /**
+   * After an instance is judged: true where it stays absent (`absentWhenOnlyRequired`, and required
+   * fields it leaves empty are all that refuse it), a refusal where anything else does, and false
+   * where nothing does. Absence is decided from the issues as judged; only a refusal's issues pass
+   * through what the writer may see.
+   */
+  private async absentOrRefused(
+    issues: ValidationIssue[],
+    absentWhenOnlyRequired: boolean | undefined,
+    seen: Parameters<
+      FieldGroupMutationService["instanceIssuesTheWriterMaySee"]
+    >[1]
+  ): Promise<boolean> {
+    if (issues.length === 0) return false;
+    if (absentWhenOnlyRequired === true && refusedOnlyForRequired(issues)) {
+      return true;
+    }
+    throw NextlyError.validation({
+      errors: await this.instanceIssuesTheWriterMaySee(issues, seen),
+    });
+  }
+
+  /**
    * Enforce the component schema on an instance before it is persisted.
    * Component instances live in their own tables, so the parent entry's
    * validate/hash pass never reaches them; without this, required / length /
@@ -3288,8 +3361,15 @@ export class FieldGroupMutationService extends BaseService {
      * The field rules' operation where it is not `mode`'s: an instance put in place of a field's
      * one stored instance is a new row, judged by the field group's update rules.
      */
-    rulesAs?: "update"
-  ): Promise<void> {
+    rulesAs?: "update",
+    /**
+     * A new instance nobody filled in (`judgeOneInstance`): where required fields it leaves empty
+     * are all that refuse it, nothing is written for it and this answers "absent" instead of
+     * refusing. Asked of the issues as judged, before any is hidden from the writer, so what the
+     * writer may read never decides whether the write is accepted.
+     */
+    absentWhenOnlyRequired?: boolean
+  ): Promise<"written" | "absent"> {
     // As a restore's write judges it, where it is one (`judgingOf`), and with
     // what the field rules would change in silence refused there.
     const {
@@ -3370,15 +3450,15 @@ export class FieldGroupMutationService extends BaseService {
         ...requiredLeft,
       }
     );
-    if (issues.length > 0) {
-      throw NextlyError.validation({
-        errors: await this.instanceIssuesTheWriterMaySee(issues, {
-          instance,
-          componentFields,
-          slug,
-          storedId: judgedStoredId,
-        }),
-      });
+    if (
+      await this.absentOrRefused(issues, absentWhenOnlyRequired, {
+        instance,
+        componentFields,
+        slug,
+        storedId: judgedStoredId,
+      })
+    ) {
+      return "absent";
     }
     // After validation, which judges what the writer sent: each password an
     // update left out of a container keeps its stored hash, whoever writes.
@@ -3424,7 +3504,11 @@ export class FieldGroupMutationService extends BaseService {
     // with the stored instance's rows on an update and fresh on a create.
     // The instance's own id is not a field and is left as the save path set
     // it.
-    assignRepeaterRowIds(instance, stored, componentFields, reach);
+    // A restore's write (`exact`) writes what a version holds: never refused for a row id.
+    assignRepeaterRowIds(instance, stored, componentFields, reach, {
+      malformedIds: writeScope.getStore()?.exact === true ? "keep" : "refuse",
+    });
+    return "written";
   }
 
   /**
@@ -3946,6 +4030,8 @@ export class FieldGroupMutationService extends BaseService {
     globalExistingMap: Map<string, { row: ComponentRow; tableName: string }>;
     req?: Record<string, unknown>;
     assembledFromStorage?: boolean;
+    /** See {@link SaveComponentDataParams.absent}. */
+    absent?: Set<string>;
   }): Promise<{
     meta: DynamicFieldGroupRecord;
     componentFields: FieldConfig[];
@@ -3978,7 +4064,12 @@ export class FieldGroupMutationService extends BaseService {
       existingEntry === undefined &&
       args.field.repeatable !== true &&
       args.globalExistingMap.size > 0;
-    await this.prepareInstanceForWrite(
+    // A new instance nobody filled in, as for a field holding one kind (`saveSingleComponent`).
+    const fresh =
+      args.globalExistingMap.size === 0 &&
+      instanceId === undefined &&
+      untouchedOptionalInstance(args.field, args.instance, componentFields);
+    const judged = await this.prepareInstanceForWrite(
       args.instance,
       componentFields,
       existingEntry ? "update" : "create",
@@ -3988,8 +4079,13 @@ export class FieldGroupMutationService extends BaseService {
       existingEntry ? instanceId : undefined,
       args.write,
       args.assembledFromStorage,
-      replacesTheOne ? "update" : undefined
+      replacesTheOne ? "update" : undefined,
+      fresh
     );
+    if (judged === "absent") {
+      args.absent?.add(args.field.name);
+      return null;
+    }
     return { meta, componentFields, instanceId, existingEntry, replacesTheOne };
   }
 
@@ -4109,6 +4205,29 @@ export class FieldGroupMutationService extends BaseService {
       },
       validateOnly
     );
+  }
+
+  /**
+   * The field groups placed directly in an instance, judged and not written, with each one the
+   * write leaves absent named in `absent` under `under`: the field holding the instance, and its
+   * place where the field holds a list (`cards.1`), so `leaveOutAbsentNested` finds the instance
+   * the held change carries. Every kind of field's instance is judged through this, so the held
+   * change leaves out what any direct write leaves out.
+   */
+  private async judgeNestedInTx(
+    tx: TransactionContext,
+    instance: NestedParent,
+    params: Omit<NestedWriteParams, "absent">,
+    named: { absent: Set<string> | undefined; under: string }
+  ): Promise<void> {
+    const inner = named.absent ? new Set<string>() : undefined;
+    await this.writeNestedInTx(
+      tx,
+      instance,
+      { ...params, absent: inner },
+      true
+    );
+    for (const path of inner ?? []) named.absent?.add(`${named.under}.${path}`);
   }
 
   /** {@link writeNestedInTx} for the pooled write. */

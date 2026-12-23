@@ -40,13 +40,7 @@ import { NextlyError } from "../../errors";
 
 import { detachData } from "./detach";
 import type { ValidationIssue } from "./entry-validation";
-import {
-  malformedRowIdAt,
-  pairRowsById,
-  rowId,
-  type RowKey,
-  storedIndexOf,
-} from "./row-pairing";
+import { pairRowsById, rowId, type RowKey, storedIndexOf } from "./row-pairing";
 
 // Every pairing of rows (denied changes, kept passwords, saved row ids) reads a row's id from the
 // one pairing's own reader.
@@ -175,13 +169,28 @@ export async function resolvePromotedDocument(
           definitions,
           path: [],
         }) as Record<string, unknown>);
+  const live = alike(asked.live);
+  // A field offering several field groups holds one instance, which a read gives as a list of one
+  // and a client may send back without its id: it is the live instance, as the save takes it. Named
+  // so once, here, so the judge and the document this publish writes (`restoreDenied`) both pair it
+  // with the live one: written from an unnamed copy, the live instance kept for a value its
+  // publisher may not change would sit beside a new one, two instances in a field holding one.
+  const holdsOne =
+    definitions === undefined
+      ? undefined
+      : (key: string) => definitions.oneOfSeveral(undefined, [key]);
+  const named = (document: Record<string, unknown>) =>
+    oneInstanceNamedAsLive(document, live, holdsOne);
   const input: PromotionAccessInput = {
     ...asked,
-    live: alike(asked.live),
-    ...(asked.pending === undefined ? {} : { pending: alike(asked.pending) }),
+    before: named(asked.before),
+    live,
+    ...(asked.pending === undefined
+      ? {}
+      : { pending: named(alike(asked.pending)) }),
     ...(asked.callerSupplied === undefined
       ? {}
-      : { callerSupplied: alike(asked.callerSupplied) }),
+      : { callerSupplied: named(alike(asked.callerSupplied)) }),
   };
   // Deep copies, because the rules delete in place and a shallow one shares
   // every nested group, repeater row and component with the original: the
@@ -219,20 +228,12 @@ export async function resolvePromotedDocument(
   // its rows in. Keying hides order, so each list whose kept rows changed order is recorded: a path
   // the rules deny whole, at or above such a list, is refused for the order alone. The document the
   // publish writes is built from the documents as they are, below.
-  // A field offering several field groups holds one instance, which a read gives as a list of one
-  // and a client may send back without its id: it is the live instance, as the save takes it.
   // Each list is keyed as live's decides, and a document the rules ran over keeps the rows' keys of
   // the document they ran over (`source`), so the documents compared name each row alike.
-  const named = (document: Record<string, unknown>) =>
-    oneInstanceNamedAsLive(document, input.live, definitions);
   const keyed = (
     document: Record<string, unknown>,
     source: Record<string, unknown> = document
-  ) =>
-    keyedByRowId(named(document), named(source), input.live) as Record<
-      string,
-      unknown
-    >;
+  ) => keyedByRowId(document, source, input.live) as Record<string, unknown>;
   const judged: PromotionAccessInput = {
     ...input,
     before: keyed(input.before),
@@ -327,6 +328,12 @@ export async function keepDeniedAtStored(input: {
    * system holds rather than what a client sent, keeps its pairing and is never refused.
    */
   idlessCopies?: "refuse" | "keep";
+  /**
+   * Whether a field directly on the update, by name, holds one instance of several field groups
+   * (`holdsOneOfSeveral`): one sent back in a list of one without its id is the stored one, as the
+   * save stores it, so it is paired with it here too rather than kept beside it or refused.
+   */
+  holdsOneInstance?: (key: string) => boolean;
 }): Promise<{
   /** The document to write: the update, with denied values kept from the row. */
   kept: Record<string, unknown>;
@@ -337,14 +344,21 @@ export async function keepDeniedAtStored(input: {
    */
   permitted: Record<string, unknown>;
 }> {
-  const permitted = detachData(input.update);
-  await input.applyRules(permitted);
   const stored: Record<string, unknown> = {};
   for (const key of Object.keys(input.update)) {
     if (hasOwn(input.stored, key)) {
       stored[key] = inShapeOf(input.stored[key], input.update[key]);
     }
   }
+  // A field's one instance sent without its id is the stored one: named so before the rules run,
+  // so the rules, the restoration and the refusals below all take it for the instance it is.
+  const update = oneInstanceNamedAsLive(
+    input.update,
+    stored,
+    input.holdsOneInstance
+  );
+  const permitted = detachData(update);
+  await input.applyRules(permitted);
   // Judged too, so a denied child the update omits is told from an allowed
   // one it deletes: only the first is put back.
   //
@@ -357,22 +371,22 @@ export async function keepDeniedAtStored(input: {
   const permittedStored = detachData(isRecord(asLeft) ? asLeft : stored);
   await input.applyRules(permittedStored);
   const out = restoreDenied(
-    input.update,
+    update,
     permitted,
     stored,
     permittedStored,
     input.settled
   ) as Record<string, unknown>;
-  for (const key of Object.keys(input.update)) {
+  for (const key of Object.keys(update)) {
     if (!hasOwn(permitted, key)) delete out[key];
   }
   // Rows sent without ids are new: where the rules keep stored rows the update leaves out beside
   // them, the list would hold both, so the save is refused and asked for the rows' ids instead.
   // And where the rules would strip a value from those rows: refused rather than blanked.
   if (input.idlessCopies !== "keep") {
-    const doubled = idlessBesideKept(input.update, out, stored, "");
+    const doubled = idlessBesideKept(update, out, stored, "");
     if (doubled !== undefined) refuseIdlessBesideKept(doubled);
-    const blanked = idlessBlanked(input.update, permitted, stored, "");
+    const blanked = idlessBlanked(update, permitted, stored, "");
     if (blanked !== undefined) refuseIdlessBesideKept(blanked, "blanked");
   }
   return {
@@ -506,13 +520,11 @@ function strips(row: unknown, left: unknown): boolean {
 }
 
 /**
- * Refuse a save carrying a row whose id holds half of a surrogate pair (`malformedRowIdAt`): such
- * an id cannot be kept as text, and giving the row another one behind its sender's back would let
- * a later resend of it double.
+ * Refuse a save carrying, at `path`, a row whose id holds half of a surrogate pair
+ * (`isMalformedRowId`) that its writer introduced: such an id cannot be kept as text, and giving the
+ * row another one behind its sender's back would let a later resend of it double.
  */
-export function refuseMalformedRowIds(data: unknown): void {
-  const path = malformedRowIdAt(data);
-  if (path === undefined) return;
+export function refuseMalformedRowId(path: string): never {
   throw NextlyError.validation({
     errors: [
       {
@@ -529,7 +541,8 @@ export function refuseMalformedRowIds(data: unknown): void {
  * Refuse a save whose rows sent without ids would sit beside stored rows its writer may not remove
  * (`"kept"`: the list would double), or would land as new rows stripped of values its writer may
  * not set (`"blanked"`). An id-stripping client is asked for the rows' ids; the editor sends them.
- * The message names which, since each is a different thing to put right.
+ * The message names which, since each is a different thing to put right: a blanked resend can also
+ * leave out the fields its writer may not create.
  */
 export function refuseIdlessBesideKept(
   path: string,
@@ -538,7 +551,7 @@ export function refuseIdlessBesideKept(
   const message =
     why === "kept"
       ? `'${path}' has rows you can't remove, so rows sent without their ids would be added beside them. Send each row's id (from the last read).`
-      : `'${path}' was sent without any saved row's id, so each row would be saved as a new row, without the values you can't set on one. Send each row's id (from the last read).`;
+      : `'${path}' was sent without any saved row's id, so each row would be saved as a new row, without the values you can't set on one. Send each row's id (from the last read), or leave out the fields you can't create.`;
   throw NextlyError.validation({
     errors: [{ path, code: "ROW_ID_REQUIRED", message }],
   });
@@ -1152,13 +1165,12 @@ function rowKeys(rows: readonly unknown[]): string[] {
   });
 }
 
-/** The index of each row carrying an id, by its key: built once a list, so pairing rows is linear. */
+/**
+ * The index of each row by its key (`rowKeys`), a row without an id by `~<index>`: built once a
+ * list, so pairing rows is linear, and every traversal of a keyed list pairs its rows alike.
+ */
 function rowIndexByKey(rows: readonly unknown[]): Map<string, number> {
-  const out = new Map<string, number>();
-  rowKeys(rows).forEach((key, index) => {
-    if (key.startsWith("#")) out.set(key, index);
-  });
-  return out;
+  return new Map(rowKeys(rows).map((key, index) => [key, index]));
 }
 
 /**
@@ -1177,40 +1189,49 @@ function unescapedKey(step: string): string {
 }
 
 /**
- * `document` with the one instance of each field the definitions say offers several field groups
- * given the live instance's id where it is sent without one: the save stores it as that instance
- * (`matchedStored`), so the judge pairs it so too. Fields directly on the document; a copy where
- * anything changes.
+ * `document` with the one instance of each field holding one of several field groups (`holdsOne`,
+ * by the field's name on the document) given the stored instance's id where it is sent without
+ * one, of the same field group: the save stores it as that instance (`matchedStored`), so the
+ * judge, the document a publish writes and a save's own rule pass all pair it so too. Fields
+ * directly on the document; a copy where anything changes.
  */
 function oneInstanceNamedAsLive(
   document: Record<string, unknown>,
   live: Record<string, unknown>,
-  definitions: ShapeDefinitions | undefined
+  holdsOne: ((key: string) => boolean) | undefined
 ): Record<string, unknown> {
-  if (definitions === undefined) return document;
+  if (holdsOne === undefined) return document;
   let out = document;
   for (const key of Object.keys(document)) {
-    if (!definitions.oneOfSeveral(undefined, [key])) continue;
-    const sent = document[key];
-    const held = live[key];
-    const [one] = Array.isArray(sent) ? sent : [];
-    const [stored] = Array.isArray(held) ? held : [];
-    const id = rowId(stored);
-    if (
-      !Array.isArray(sent) ||
-      sent.length !== 1 ||
-      !isRecord(one) ||
-      rowId(one) !== undefined ||
-      id === undefined ||
-      readFieldGroupType(one) !==
-        readFieldGroupType(stored as Record<string, unknown>)
-    ) {
-      continue;
-    }
+    const one = holdsOne(key) ? unnamedOne(document[key]) : undefined;
+    const id = one && storedIdOfKind(live[key], readFieldGroupType(one));
+    if (one === undefined || id === undefined) continue;
     if (out === document) out = { ...document };
     out[key] = [{ ...one, id }];
   }
   return out;
+}
+
+/** The instance of a list of one sent without an id, naming a field group; none otherwise. */
+function unnamedOne(sent: unknown): Record<string, unknown> | undefined {
+  if (!Array.isArray(sent) || sent.length !== 1) return undefined;
+  const [one] = sent as unknown[];
+  return isRecord(one) &&
+    rowId(one) === undefined &&
+    readFieldGroupType(one) !== undefined
+    ? one
+    : undefined;
+}
+
+/** The id of the stored instance, the first of `held`, where it is of the field group `kind`. */
+function storedIdOfKind(
+  held: unknown,
+  kind: string | undefined
+): string | undefined {
+  const [stored] = Array.isArray(held) ? (held as unknown[]) : [];
+  return isRecord(stored) && readFieldGroupType(stored) === kind
+    ? rowId(stored)
+    : undefined;
 }
 
 /**
@@ -1299,11 +1320,13 @@ function listReordered(
   const otherOrder = ids(other).filter(id => inLive.has(id));
   if (liveOrder.join("\u0000") !== otherOrder.join("\u0000"))
     reordered.add(path);
-  // A repeated id's rows matched in order, as they are keyed, through one lookup of `other`.
+  // Every row by the key `keyedByRowId` gives it, through one lookup of `other`: a repeated id's
+  // rows in order, and a row without an id (`~<index>`) by its place, since a list inside it is
+  // keyed too and its order hidden alike.
   const otherAt = rowIndexByKey(other);
   rowKeys(live).forEach((key, index) => {
     const at = otherAt.get(key);
-    if (!key.startsWith("#") || at === undefined) return;
+    if (at === undefined) return;
     listsReordered(live[index], other[at], `${path}.${key}`, reordered);
   });
 }

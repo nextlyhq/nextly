@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { rowPairing } from "../denied-change";
 import {
-  malformedRowIdAt,
+  isMalformedRowId,
   pairRowsById,
   rowId,
   storedIndexOf,
@@ -150,19 +150,12 @@ describe("pairRowsById, a row sent without an id", () => {
   });
 });
 
-describe("malformedRowIdAt", () => {
-  it("finds a row whose id holds half of a surrogate pair, at any depth", () => {
-    expect(malformedRowIdAt({ lines: [{ id: "ok" }, { id: "\ud800x" }] })).toBe(
-      "lines[1]"
-    );
-    expect(
-      malformedRowIdAt({
-        box: { items: [{ id: "a", rows: [{ id: "\udc00" }] }] },
-      })
-    ).toBe("box.items[0].rows[0]");
-    expect(
-      malformedRowIdAt({ lines: [{ id: "ü😀" }, { id: "a.b" }] })
-    ).toBeUndefined();
+describe("isMalformedRowId", () => {
+  it("tells an id holding half of a surrogate pair from whole text", () => {
+    expect(isMalformedRowId("\ud800x")).toBe(true);
+    expect(isMalformedRowId("x\udc00")).toBe(true);
+    expect(isMalformedRowId("ü😀")).toBe(false);
+    expect(isMalformedRowId("a.b")).toBe(false);
   });
 
   it("still names a stored row by such an id, so it reads and is judged as before", () => {

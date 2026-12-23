@@ -58,7 +58,12 @@ import {
   lookupOncePerFieldGroup,
   type FieldGroupFieldsSource,
 } from "./live-read-access";
-import { instanceHeld, isStoredOne, namesNoInstance } from "./one-instance";
+import {
+  holdsOneOfSeveral,
+  instanceHeld,
+  isStoredOne,
+  namesNoInstance,
+} from "./one-instance";
 import {
   instanceKey,
   oneInstanceKey,
@@ -118,8 +123,23 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   if (params.access.overrideAccess) {
     return { storedPaths: new Set(), storedValues: new Map(), putBack };
   }
+  // The fields the entity's own rules leave in the update, asked once, before any refusal for ids:
+  // a field they remove whole is not written (`keepDeniedAtStored` leaves it out), so nothing in it
+  // is refused, whatever its field groups' rules say of the instances sent there.
+  let ownLeft: ReadonlySet<string> | undefined;
+  const writtenFields = async (): Promise<ReadonlySet<string>> => {
+    if (ownLeft === undefined) {
+      const left = detachData(params.data);
+      await params.ownRules(left);
+      ownLeft = new Set(Object.keys(left));
+    }
+    return ownLeft;
+  };
   if (params.idlessCopies !== "keep" && anyFieldGroupHasAccessRule("create")) {
-    await refuseBlankedIdlessInstances(params);
+    await refuseBlankedIdlessInstances({
+      ...params,
+      written: await writtenFields(),
+    });
   }
   if (anyFieldGroupHasAccessRule("update")) {
     const fieldGroupFields = await resolveFieldGroupFields(
@@ -135,6 +155,8 @@ export async function keepDeniedAtStoredOnUpdate(params: {
       fieldGroupFields,
       access: withGrants(params.access, params.executor),
       idlessCopies: params.idlessCopies,
+      written:
+        params.idlessCopies === "keep" ? undefined : await writtenFields(),
       translations: params.storedIn
         ? translationsOf(params.storedIn, params.fields, fieldGroupFields)
         : undefined,
@@ -157,6 +179,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
     },
     unread: params.unread,
     idlessCopies: params.idlessCopies,
+    holdsOneInstance: holdsOneInstanceIn(params.fields),
   });
   // The paths that now hold the row's own value, for the whole-number rule
   // to leave to the row: the write is judged after this, and a legacy
@@ -172,6 +195,25 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   for (const key of Object.keys(params.data)) delete params.data[key];
   Object.assign(params.data, kept);
   return { storedPaths, storedValues, putBack };
+}
+
+/**
+ * Whether the field of `fields` named `key`, directly on the entity, holds one instance of several
+ * field groups (`holdsOneOfSeveral`): one sent back without its id is the stored one, which
+ * `keepDeniedAtStored` pairs it with rather than keep the stored one beside it or refuse the save.
+ */
+export function holdsOneInstanceIn(
+  fields: readonly FieldConfig[]
+): (key: string) => boolean {
+  const names = new Set(
+    directFieldGroupFields(fields)
+      .filter(holdsOneOfSeveral)
+      .flatMap(field => {
+        const name = nameOf(field);
+        return name === undefined ? [] : [name];
+      })
+  );
+  return key => names.has(key);
 }
 
 /**
@@ -844,6 +886,11 @@ async function keepProtectedStoredInstances(params: {
   translations?: (id: string) => Promise<Record<string, unknown>[]>;
   /** See `keepDeniedAtStored`'s `idlessCopies`. */
   idlessCopies?: "refuse" | "keep";
+  /**
+   * The fields the entity's own rules leave in the update: one they remove whole is not written,
+   * so it is never refused for its ids. Absent, every field is.
+   */
+  written?: ReadonlySet<string>;
 }): Promise<void> {
   for (const field of directFieldGroupFields(params.fields)) {
     const name = nameOf(field);
@@ -867,6 +914,7 @@ async function keepProtectedStoredInstances(params: {
     refuseIdlessBesidePutBack(name, sent, kept, storedRows, {
       holdsOne,
       idlessCopies: params.idlessCopies,
+      written: params.written,
     });
     if (kept !== undefined) {
       params.data[name] = putBackAsHeld(kept, storedRows, params, {
@@ -904,11 +952,17 @@ async function refuseBlankedIdlessInstances(params: {
   source: FieldGroupFieldsSource | undefined;
   access: FieldGroupWriteAccess;
   executor?: unknown;
+  /** The fields the entity's own rules leave in the update: only those are judged. */
+  written: ReadonlySet<string>;
 }): Promise<void> {
   const lists = directFieldGroupFields(params.fields).flatMap(field => {
     const name = nameOf(field);
     const sent = name === undefined ? undefined : params.data[name];
     if (name === undefined || !Array.isArray(sent)) return [];
+    if (!params.written.has(name)) return [];
+    // A field holding one instance takes one sent without an id for the stored one (`isStoredOne`),
+    // as `refuseIdlessBesidePutBack` does: it is never a resend whose ids were stripped.
+    if ((field as { repeatable?: unknown }).repeatable !== true) return [];
     const storedIds = new Set(rowsOf(params.stored[name]).map(row => row.id));
     const resend =
       storedIds.size > 0 &&
@@ -956,12 +1010,18 @@ function refuseIdlessBesidePutBack(
   sent: unknown,
   kept: unknown,
   storedRows: readonly Record<string, unknown>[],
-  // A field holding one instance, and a restore or a field rewrite (`"keep"`), are never refused.
-  how: { holdsOne: boolean; idlessCopies: "refuse" | "keep" | undefined }
+  // A field holding one instance, a restore or a field rewrite (`"keep"`), and a field the entity's
+  // own rules keep out of the write (not `written`), are never refused.
+  how: {
+    holdsOne: boolean;
+    idlessCopies: "refuse" | "keep" | undefined;
+    written: ReadonlySet<string> | undefined;
+  }
 ): void {
   if (kept === undefined || how.holdsOne || how.idlessCopies === "keep") {
     return;
   }
+  if (how.written !== undefined && !how.written.has(name)) return;
   const rows = rowsOf(sent);
   // Only a resend that names no stored instance at all: where the update carries some instances'
   // ids, one without an id is an instance it adds, as the editor adds one.

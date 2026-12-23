@@ -50,30 +50,12 @@ const HALF_PAIR =
   /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 /**
- * The path of the first row in `data`, at any depth, whose `id` is a string holding half of a
- * surrogate pair, or `undefined`. A save refuses such a row rather than give it another id behind
- * its sender's back, which a later resend of the same row would double.
+ * Whether a row id holds half of a surrogate pair: no text encoding keeps it. Asked of the rows a
+ * write gives ids (`assignRepeaterRowIds`), which refuses one its writer introduced rather than
+ * give the row another id behind its sender's back, which a later resend of it would double.
  */
-export function malformedRowIdAt(data: unknown, path = ""): string | undefined {
-  const children = Array.isArray(data)
-    ? data.map((row, index) => [row, `${path}[${String(index)}]`] as const)
-    : typeof data === "object" && data !== null
-      ? Object.entries(data).map(
-          ([key, value]) => [value, path ? `${path}.${key}` : key] as const
-        )
-      : [];
-  for (const [child, at] of children) {
-    if (Array.isArray(data) && holdsHalfPairId(child)) return at;
-    const inner = malformedRowIdAt(child, at);
-    if (inner !== undefined) return inner;
-  }
-  return undefined;
-}
-
-/** Whether a row's `id` is a string holding half of a surrogate pair. */
-function holdsHalfPairId(row: unknown): boolean {
-  const id = (row as { id?: unknown } | null)?.id;
-  return typeof id === "string" && HALF_PAIR.test(id);
+export function isMalformedRowId(id: string): boolean {
+  return HALF_PAIR.test(id);
 }
 
 /**
