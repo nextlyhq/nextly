@@ -402,7 +402,11 @@ async function rolesOf(site: OperationSite): Promise<string[] | null> {
     for (let page = 1; ; page += 1) {
       const found = await site.nextly.roles.find({ page, limit: ROLES_PAGE });
       slugs.push(...found.items.map(role => role.slug));
-      if (!found.meta.hasNext) return slugs;
+      // Sorted, so a site's answer reads the same whichever database lists
+      // its roles in whichever order.
+      if (!found.meta.hasNext) {
+        return slugs.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      }
     }
   } catch (error) {
     if (!refusedRead(error)) throw error;

@@ -1,5 +1,551 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
+exports[`data diff and sites diff (mysql) > gives the same comparison as text, as JSON and as Markdown > json 1`] = `
+"{
+  "from": {
+    "site": "production",
+    "schemaVersion": null
+  },
+  "to": {
+    "site": "staging",
+    "schemaVersion": null
+  },
+  "scopes": [
+    {
+      "kind": "collection",
+      "slug": "dcm_posts",
+      "state": "differs",
+      "from": {
+        "readable": true,
+        "count": 3
+      },
+      "to": {
+        "readable": true,
+        "count": 4
+      },
+      "added": [
+        {
+          "id": "<id>",
+          "title": "Autumn menu"
+        },
+        {
+          "id": "<id>",
+          "title": "Winter menu, new on staging"
+        }
+      ],
+      "changed": [
+        {
+          "id": "<id>",
+          "title": "Summer menu, edited",
+          "fields": [
+            "title"
+          ]
+        }
+      ],
+      "missing": [
+        {
+          "id": "<id>",
+          "title": "Production's own post"
+        }
+      ],
+      "notCompared": []
+    },
+    {
+      "kind": "single",
+      "slug": "dcm_settings",
+      "state": "differs",
+      "from": {
+        "readable": true,
+        "count": 1
+      },
+      "to": {
+        "readable": true,
+        "count": 1
+      },
+      "added": [],
+      "changed": [
+        {
+          "id": "dcm_settings",
+          "title": null,
+          "fields": [
+            "tagline"
+          ]
+        }
+      ],
+      "missing": [],
+      "notCompared": []
+    }
+  ],
+  "same": false,
+  "markdown": null
+}"
+`;
+
+exports[`data diff and sites diff (mysql) > gives the same comparison as text, as JSON and as Markdown > markdown 1`] = `
+"### Content: production → staging
+
+Schema version: none → none
+
+| | production | staging | Added | Changed | Missing |
+|---|---:|---:|---:|---:|---:|
+| dcm\\_posts | 3 | 4 | 2 | 1 | 1 |
+| Single: dcm\\_settings | 1 | 1 | 0 | 1 | 0 |
+
+#### dcm\\_posts
+
+- Added: <id> Autumn menu
+- Added: <id> Winter menu, new on staging
+- Changed: <id> Summer menu, edited (title)
+- Missing: <id> Production's own post
+
+#### dcm\\_settings
+
+- Changed: dcm\\_settings (tagline)
+"
+`;
+
+exports[`data diff and sites diff (mysql) > gives the same comparison as text, as JSON and as Markdown > text 1`] = `
+"production → staging
+  schema version  none → none
+
+Collections
+  dcm_posts     3 → 4  2 added, 1 changed, 1 missing
+      + <id>  Autumn menu
+      + <id>  Winter menu, new on staging
+      ~ <id>  Summer menu, edited  (title)
+      - <id>  Production's own post
+
+Singles
+  dcm_settings  1 → 1  1 changed
+      ~ dcm_settings  (tagline)
+
+2 of 2 collections and Singles differ. + added on staging, ~ changed, - missing from staging.
+"
+`;
+
+exports[`data diff and sites diff (mysql) > lines the two setups up, warns of the shared storage, as text and JSON > json 1`] = `
+"{
+  "from": {
+    "site": "production",
+    "setup": {
+      "nextly": "<version>",
+      "schemaVersion": null,
+      "environment": "production",
+      "plugins": [],
+      "roles": [
+        "dcm-editor",
+        "super-admin"
+      ],
+      "email": {
+        "provider": {
+          "kind": null
+        },
+        "catchAllSet": false
+      },
+      "webhooks": "normal",
+      "storage": {
+        "kind": "local",
+        "fingerprint": "<fingerprint>"
+      },
+      "changedDefaults": []
+    }
+  },
+  "to": {
+    "site": "staging",
+    "setup": {
+      "nextly": "<version>",
+      "schemaVersion": null,
+      "environment": "production",
+      "plugins": [],
+      "roles": [
+        "dcm-editor",
+        "dcm-translator",
+        "super-admin"
+      ],
+      "email": {
+        "provider": {
+          "kind": null
+        },
+        "catchAllSet": true
+      },
+      "webhooks": "normal",
+      "storage": {
+        "kind": "local",
+        "fingerprint": "<fingerprint>"
+      },
+      "changedDefaults": []
+    }
+  },
+  "rows": [
+    {
+      "fact": "Nextly",
+      "from": "<version>",
+      "to": "<version>",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Schema version",
+      "from": "none",
+      "to": "none",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Environment",
+      "from": "production",
+      "to": "production",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Roles",
+      "from": "dcm-editor, super-admin",
+      "to": "dcm-editor, dcm-translator, super-admin",
+      "compared": true,
+      "differs": true
+    },
+    {
+      "fact": "Email provider",
+      "from": "none",
+      "to": "none",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Catch-all address",
+      "from": "not set",
+      "to": "set",
+      "compared": true,
+      "differs": true
+    },
+    {
+      "fact": "Webhooks",
+      "from": "normal",
+      "to": "normal",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Storage",
+      "from": "local",
+      "to": "local",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Changed defaults",
+      "from": "none",
+      "to": "none",
+      "compared": true,
+      "differs": false
+    }
+  ],
+  "roles": {
+    "onlyFrom": [],
+    "onlyTo": [
+      "dcm-translator"
+    ]
+  },
+  "sharedStorage": true,
+  "warnings": [
+    "production and staging keep their media in the same storage and folder: deleting a file on one deletes it for both."
+  ],
+  "same": false
+}"
+`;
+
+exports[`data diff and sites diff (mysql) > lines the two setups up, warns of the shared storage, as text and JSON > text 1`] = `
+"                     production               staging
+  Nextly             <version>          <version>
+  Schema version     none                     none
+  Environment        production               production
+≠ Roles              dcm-editor, super-admin  dcm-editor, dcm-translator, super-admin
+  Email provider     none                     none
+≠ Catch-all address  not set                  set
+  Webhooks           normal                   normal
+  Storage            local                    local
+  Changed defaults   none                     none
+
+Warning: production and staging keep their media in the same storage and folder: deleting a file on one deletes it for both.
+
+2 of 9 facts differ.
+"
+`;
+
+exports[`data diff and sites diff (postgresql) > gives the same comparison as text, as JSON and as Markdown > json 1`] = `
+"{
+  "from": {
+    "site": "production",
+    "schemaVersion": null
+  },
+  "to": {
+    "site": "staging",
+    "schemaVersion": null
+  },
+  "scopes": [
+    {
+      "kind": "collection",
+      "slug": "dcm_posts",
+      "state": "differs",
+      "from": {
+        "readable": true,
+        "count": 3
+      },
+      "to": {
+        "readable": true,
+        "count": 4
+      },
+      "added": [
+        {
+          "id": "<id>",
+          "title": "Autumn menu"
+        },
+        {
+          "id": "<id>",
+          "title": "Winter menu, new on staging"
+        }
+      ],
+      "changed": [
+        {
+          "id": "<id>",
+          "title": "Summer menu, edited",
+          "fields": [
+            "title"
+          ]
+        }
+      ],
+      "missing": [
+        {
+          "id": "<id>",
+          "title": "Production's own post"
+        }
+      ],
+      "notCompared": []
+    },
+    {
+      "kind": "single",
+      "slug": "dcm_settings",
+      "state": "differs",
+      "from": {
+        "readable": true,
+        "count": 1
+      },
+      "to": {
+        "readable": true,
+        "count": 1
+      },
+      "added": [],
+      "changed": [
+        {
+          "id": "dcm_settings",
+          "title": null,
+          "fields": [
+            "tagline"
+          ]
+        }
+      ],
+      "missing": [],
+      "notCompared": []
+    }
+  ],
+  "same": false,
+  "markdown": null
+}"
+`;
+
+exports[`data diff and sites diff (postgresql) > gives the same comparison as text, as JSON and as Markdown > markdown 1`] = `
+"### Content: production → staging
+
+Schema version: none → none
+
+| | production | staging | Added | Changed | Missing |
+|---|---:|---:|---:|---:|---:|
+| dcm\\_posts | 3 | 4 | 2 | 1 | 1 |
+| Single: dcm\\_settings | 1 | 1 | 0 | 1 | 0 |
+
+#### dcm\\_posts
+
+- Added: <id> Autumn menu
+- Added: <id> Winter menu, new on staging
+- Changed: <id> Summer menu, edited (title)
+- Missing: <id> Production's own post
+
+#### dcm\\_settings
+
+- Changed: dcm\\_settings (tagline)
+"
+`;
+
+exports[`data diff and sites diff (postgresql) > gives the same comparison as text, as JSON and as Markdown > text 1`] = `
+"production → staging
+  schema version  none → none
+
+Collections
+  dcm_posts     3 → 4  2 added, 1 changed, 1 missing
+      + <id>  Autumn menu
+      + <id>  Winter menu, new on staging
+      ~ <id>  Summer menu, edited  (title)
+      - <id>  Production's own post
+
+Singles
+  dcm_settings  1 → 1  1 changed
+      ~ dcm_settings  (tagline)
+
+2 of 2 collections and Singles differ. + added on staging, ~ changed, - missing from staging.
+"
+`;
+
+exports[`data diff and sites diff (postgresql) > lines the two setups up, warns of the shared storage, as text and JSON > json 1`] = `
+"{
+  "from": {
+    "site": "production",
+    "setup": {
+      "nextly": "<version>",
+      "schemaVersion": null,
+      "environment": "production",
+      "plugins": [],
+      "roles": [
+        "dcm-editor",
+        "super-admin"
+      ],
+      "email": {
+        "provider": {
+          "kind": null
+        },
+        "catchAllSet": false
+      },
+      "webhooks": "normal",
+      "storage": {
+        "kind": "local",
+        "fingerprint": "<fingerprint>"
+      },
+      "changedDefaults": []
+    }
+  },
+  "to": {
+    "site": "staging",
+    "setup": {
+      "nextly": "<version>",
+      "schemaVersion": null,
+      "environment": "production",
+      "plugins": [],
+      "roles": [
+        "dcm-editor",
+        "dcm-translator",
+        "super-admin"
+      ],
+      "email": {
+        "provider": {
+          "kind": null
+        },
+        "catchAllSet": true
+      },
+      "webhooks": "normal",
+      "storage": {
+        "kind": "local",
+        "fingerprint": "<fingerprint>"
+      },
+      "changedDefaults": []
+    }
+  },
+  "rows": [
+    {
+      "fact": "Nextly",
+      "from": "<version>",
+      "to": "<version>",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Schema version",
+      "from": "none",
+      "to": "none",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Environment",
+      "from": "production",
+      "to": "production",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Roles",
+      "from": "dcm-editor, super-admin",
+      "to": "dcm-editor, dcm-translator, super-admin",
+      "compared": true,
+      "differs": true
+    },
+    {
+      "fact": "Email provider",
+      "from": "none",
+      "to": "none",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Catch-all address",
+      "from": "not set",
+      "to": "set",
+      "compared": true,
+      "differs": true
+    },
+    {
+      "fact": "Webhooks",
+      "from": "normal",
+      "to": "normal",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Storage",
+      "from": "local",
+      "to": "local",
+      "compared": true,
+      "differs": false
+    },
+    {
+      "fact": "Changed defaults",
+      "from": "none",
+      "to": "none",
+      "compared": true,
+      "differs": false
+    }
+  ],
+  "roles": {
+    "onlyFrom": [],
+    "onlyTo": [
+      "dcm-translator"
+    ]
+  },
+  "sharedStorage": true,
+  "warnings": [
+    "production and staging keep their media in the same storage and folder: deleting a file on one deletes it for both."
+  ],
+  "same": false
+}"
+`;
+
+exports[`data diff and sites diff (postgresql) > lines the two setups up, warns of the shared storage, as text and JSON > text 1`] = `
+"                     production               staging
+  Nextly             <version>          <version>
+  Schema version     none                     none
+  Environment        production               production
+≠ Roles              dcm-editor, super-admin  dcm-editor, dcm-translator, super-admin
+  Email provider     none                     none
+≠ Catch-all address  not set                  set
+  Webhooks           normal                   normal
+  Storage            local                    local
+  Changed defaults   none                     none
+
+Warning: production and staging keep their media in the same storage and folder: deleting a file on one deletes it for both.
+
+2 of 9 facts differ.
+"
+`;
+
 exports[`data diff and sites diff (sqlite) > gives the same comparison as text, as JSON and as Markdown > json 1`] = `
 "{
   "from": {
