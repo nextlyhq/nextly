@@ -2,6 +2,7 @@ import type { Tracer } from "@opentelemetry/api";
 import type { AIProviderRunRequest } from "nextly/ai-contract";
 
 import { meteredEmbed } from "../ledger/embedding";
+import { newRunId } from "../ledger/run-id";
 import { embedAnswered, pipelinePendingRunner } from "../provider";
 import type { AIRunner, AIRuntime } from "../runtime";
 
@@ -47,17 +48,16 @@ export function pipelineSteps(
     // What only the pipeline knows is whether it can keep the result where
     // the task says, and whether it can send what the task needs a model to
     // see.
-    permissions: run =>
-      Promise.resolve().then(() => {
-        checkResultTarget(run.task);
-        checkAbilities(run.task);
-        checkTarget(run.task, run.request);
-        // A Nextly too old to re-check the run's caller: every run reads or
-        // calls a model, and none goes on with a caller nobody can re-check.
-        if (run.request.recheckCaller === undefined) {
-          throw callerNotRecheckable(`${run.task.owner}/${run.task.name}`);
-        }
-      }),
+    permissions: async run => {
+      await checkResultTarget(run, deps);
+      checkAbilities(run.task);
+      checkTarget(run.task, run.request);
+      // A Nextly too old to re-check the run's caller: every run reads or
+      // calls a model, and none goes on with a caller nobody can re-check.
+      if (run.request.recheckCaller === undefined) {
+        throw callerNotRecheckable(`${run.task.owner}/${run.task.name}`);
+      }
+    },
     budget: run => checkBudget(run, deps),
     data: run => gatherData(run, sources.site),
     instructions: (run, data) => siteInstructions(run, data, deps),
@@ -69,7 +69,8 @@ export function pipelineSteps(
     check: checkWithCore,
     cacheKeep: (run, prepared, handed, answer) =>
       keepInCache(run, prepared, handed, answer, deps),
-    result: (run, handed) => handResult(run, handed, deps),
+    result: (run, handed, answeredBy) =>
+      handResult(run, handed, answeredBy, deps),
     usage: record => recordUsage(record, deps),
   };
   return { ...steps, ...sources.steps };
@@ -108,7 +109,9 @@ export function pipelineRunner(
       const task = taskOf(request);
       const role = await runtime.role(task.role);
       return runPipeline(
-        { request, task, role, startedAt },
+        // The run's id from its start, so a result kept for review names the
+        // run its ledger row is then written under.
+        { request, task, role, startedAt, runId: newRunId(startedAt) },
         pipelineSteps(runtime, sources),
         sources.tracer ?? siteTracer()
       );

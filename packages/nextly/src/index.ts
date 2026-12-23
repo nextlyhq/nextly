@@ -1107,6 +1107,9 @@ export type {
   PluginUpdateDryRun,
   PluginUpdateResult,
 } from "./plugins/service-opts";
+// The durable versions an update recorded, as `PluginUpdateResult.versions`
+// names them.
+export type { RecordedVersion } from "./domains/versions/version-watch";
 // An update's dry run: the hook context key its hooks are handed, and what
 // the collection service's `updateEntry` takes to make one.
 export {

@@ -3,7 +3,7 @@ title: How an AI run works
 description: The order every AI task's run follows, what is sent to a model and what never is, time limits and retries, the errors a run can end with, and its tracing.
 ---
 
-> **Alpha (`0.x`) — `@experimental`.** A run hands its answer back to the caller. Saving a result as a suggestion or a draft, and streaming a task's text, come in a later version.
+> **Alpha (`0.x`) — `@experimental`.** A run hands its answer back to the caller, and keeps it as a suggestion or saves it as a draft where its task says so ([AI suggestions and drafts](/docs/ai/suggestions)). Streaming a task's text comes in a later version.
 
 Every run of an AI task, whoever starts it (a button in the admin, the command line, an agent or a bulk job), goes through one pipeline in `@nextlyhq/plugin-ai`, in a fixed order:
 
@@ -14,7 +14,7 @@ Every run of an AI task, whoever starts it (a button in the admin, the command l
 5. **The request** is built in two parts (below).
 6. **The call** to the model the task's role is mapped to, with a time limit and at most two retries.
 7. **The check.** Nextly's own check of the answer against the shape the task declares, right after the model answers. An answer that doesn't match is never kept or handed on, and the run fails with what it cost recorded.
-8. **The result** is handed where the task says.
+8. **The result** is handed where the task says: back to the caller, kept as a suggestion beside the entry's field for a person to accept or dismiss, or saved into the field as a draft as the run's caller. AI never publishes. See [AI suggestions and drafts](/docs/ai/suggestions).
 9. **The record** of the run, a row in the [usage ledger](/docs/ai/usage): what ran, on which model, what it used, its estimated cost and how it ended. It holds no content, prompt or answer. A run refused before it was let through has no row.
 
 ## What a model is sent

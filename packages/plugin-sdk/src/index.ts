@@ -1043,6 +1043,14 @@ export type {
  * undo leaves it to the update that commits. See STABILITY.md.
  */
 export type { PluginUpdateDryRun, PluginUpdateResult } from "nextly";
+/**
+ * @experimental `RecordedVersion`: a durable version an update recorded of
+ * its entry (its number and language), as `PluginUpdateResult.versions`
+ * names them, so a plugin attributes its own save to exactly that version.
+ * Also `ServiceOpts.withWorkingDraft`, an editor's view on
+ * `collections.findEntryById`. See STABILITY.md.
+ */
+export type { RecordedVersion } from "nextly";
 export { DRY_RUN_CONTEXT } from "nextly";
 
 /**

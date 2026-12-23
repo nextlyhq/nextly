@@ -81,10 +81,15 @@ export interface AITaskContentReader {
     collection: string,
     options?: Parameters<PluginCollectionService["listEntries"]>[1]
   ): ReturnType<PluginCollectionService["listEntries"]>;
-  /** One entry the person may read. */
+  /**
+   * One entry the person may read; with `withWorkingDraft`, an editor's view of
+   * it (its editable working draft where they may edit it, relationships as
+   * ids).
+   */
   findEntryById(
     collection: string,
-    id: string
+    id: string,
+    options?: { withWorkingDraft?: boolean }
   ): ReturnType<PluginCollectionService["findEntryById"]>;
   /** How many entries of `collection` the person may read match. */
   count(

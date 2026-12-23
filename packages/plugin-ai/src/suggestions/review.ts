@@ -1,0 +1,706 @@
+import { isDeepStrictEqual } from "node:util";
+
+import {
+  mayWriteEntry,
+  NextlyError,
+  type PluginRouteContext,
+  type ServiceOpts,
+} from "@nextlyhq/plugin-sdk";
+import { isUniqueViolation } from "@nextlyhq/plugin-sdk/schema";
+
+import { updateRunResult } from "../ledger/record";
+
+import { factsOf, SUGGESTION_AUDIT_KINDS, writeActivity } from "./activity";
+import { attributionOf, type AIAttribution } from "./attribution";
+import { deciderOf } from "./caller";
+import { contentHashOf } from "./hash";
+import { recordVersionOrigin } from "./origins";
+import type { SuggestionSite } from "./started";
+import type { AISuggestionState } from "./states";
+import {
+  claimForAccept,
+  completeClaim,
+  findSuggestion,
+  isOpenNow,
+  moveSuggestion,
+  openKeyOf,
+  removeClaim,
+  removeOpenSuggestion,
+  reopenClaim,
+  type ClaimHolder,
+  type SuggestionRow,
+} from "./store";
+import { fieldShapeOf, shownWithin, type ValueShape } from "./visibility";
+
+/** The document version key a read answers and a write hands back. */
+const REV = "_rev";
+
+/**
+ * @experimental A suggestion as the routes answer it: where it goes, the
+ * value proposed, its state, its review, and what made it.
+ */
+export interface AISuggestionView {
+  readonly id: string;
+  readonly collection: string;
+  readonly entryId: string;
+  readonly field: string;
+  readonly language: string | null;
+  readonly proposedValue: unknown;
+  /** The field's content hash when the suggestion was made. */
+  readonly contentHash: string;
+  readonly state: AISuggestionState;
+  readonly reviewerId: string | null;
+  readonly reviewedAt: string | null;
+  readonly createdAt: string;
+  readonly attribution: AIAttribution;
+}
+
+/**
+ * @experimental A suggestion beside its field's current value, as the caller
+ * reads it now: what a person must have seen before an outdated suggestion
+ * is accepted, with the hash an accept hands back to say they saw it.
+ */
+export interface AISuggestionReview extends AISuggestionView {
+  readonly currentValue: unknown;
+  readonly currentHash: string;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** A stored state, read as one of the states; anything else as outdated, never accepted. */
+function stateOf(row: SuggestionRow): AISuggestionState {
+  // A claim whose accept stopped mid-save is open again once its lease has
+  // lapsed: shown, accepted and dismissed as waiting (a review brings it in
+  // line with its field).
+  if (row.state === "accepting" && isOpenNow(row)) return "waiting";
+  return row.state === "waiting" ||
+    row.state === "accepting" ||
+    row.state === "accepted"
+    ? row.state
+    : "outdated";
+}
+
+/** The proposed value, unwrapped from the `{ value }` it is stored in. */
+function proposedOf(row: SuggestionRow): unknown {
+  return isRecord(row.proposedValue) ? row.proposedValue["value"] : null;
+}
+
+/** A suggestion as the routes answer it. */
+export function suggestionView(row: SuggestionRow): AISuggestionView {
+  return {
+    id: row.id,
+    collection: row.collection,
+    entryId: row.entryId,
+    field: row.field,
+    language: row.language,
+    proposedValue: proposedOf(row),
+    contentHash: row.contentHash,
+    state: stateOf(row),
+    reviewerId: row.reviewerId,
+    reviewedAt: row.reviewedAt?.toISOString() ?? null,
+    createdAt: row.createdAt.toISOString(),
+    attribution: attributionOf(row),
+  };
+}
+
+/**
+ * How a route's caller is named on a content read or write: as the person
+ * (a key's owner, narrowed to the key's own scope where they came on one),
+ * with the request, in `language` where one is named.
+ */
+function asCallerIn(
+  ctx: PluginRouteContext,
+  req: Request,
+  language: string | null
+): ServiceOpts {
+  if (ctx.user === null) {
+    throw NextlyError.authRequired({
+      logContext: { reason: "ai-suggestion-no-caller" },
+    });
+  }
+  return {
+    as: "user",
+    user: ctx.user,
+    request: req,
+    ...(ctx.authenticatedScope === undefined
+      ? {}
+      : { authenticatedScope: ctx.authenticatedScope }),
+    ...(language === null ? {} : { locale: language }),
+  };
+}
+
+/** The refusal of a suggestion that isn't there: gone, or never one. */
+function notFound(): NextlyError {
+  return NextlyError.notFound({
+    logContext: { reason: "ai-suggestion-not-found" },
+  });
+}
+
+/**
+ * The entry a suggestion goes to, read as the route's caller in its
+ * language: refused as missing where they may not read it, as their own REST
+ * read would be.
+ */
+async function readTargetAs(
+  ctx: PluginRouteContext,
+  req: Request,
+  row: Pick<SuggestionRow, "collection" | "entryId" | "language">
+): Promise<Record<string, unknown>> {
+  // An editor's view, as a run hashes its target: the working draft where
+  // one is held and the caller may edit it, so a pending edit to the field
+  // makes the suggestion outdated and is shown beside it; relationships as
+  // ids, so an edit to a related entry changes nothing.
+  const entry: unknown = await ctx.services.collections.findEntryById(
+    row.collection,
+    row.entryId,
+    { ...asCallerIn(ctx, req, row.language), withWorkingDraft: true }
+  );
+  if (!isRecord(entry)) throw notFound();
+  return entry;
+}
+
+/**
+ * Whether the caller may read a suggestion's field: whether their own read
+ * of its entry, in its language, answers the field at all. The entry read
+ * applies the field's read rules (and every other redaction a read makes),
+ * so a field they may not read is not in it, and neither its value nor a
+ * proposal for it is theirs to see.
+ */
+function fieldReadable(
+  entry: Readonly<Record<string, unknown>>,
+  field: string
+): boolean {
+  return Object.hasOwn(entry, field);
+}
+
+/**
+ * Whether the caller may see a suggestion, by their own read of its entry
+ * in its language: its field is in the read, and its proposal shows nothing
+ * the read leaves out, judged by the field's shape ({@link shownWithin}).
+ */
+function suggestionReadable(
+  entry: Readonly<Record<string, unknown>>,
+  row: SuggestionRow,
+  shape: ValueShape
+): boolean {
+  return (
+    fieldReadable(entry, row.field) &&
+    shownWithin(proposedOf(row), entry[row.field], shape)
+  );
+}
+
+/**
+ * The entry a suggestion goes to, read as the route's caller, refused as
+ * missing where they may not read it or its field: a suggestion for a field
+ * they can't read is, to them, not there.
+ */
+async function readFieldAs(
+  ctx: PluginRouteContext,
+  req: Request,
+  row: SuggestionRow
+): Promise<Record<string, unknown>> {
+  const entry = await readTargetAs(ctx, req, row);
+  const shape = await fieldShapeOf(ctx, row.collection, row.field);
+  if (!suggestionReadable(entry, row, shape)) throw notFound();
+  return entry;
+}
+
+/**
+ * The entry a document's suggestions are listed for, read as the caller:
+ * the list is theirs to see only where the entry is.
+ */
+export async function requireReadable(
+  ctx: PluginRouteContext,
+  req: Request,
+  collection: string,
+  entryId: string
+): Promise<void> {
+  await readTargetAs(ctx, req, { collection, entryId, language: null });
+}
+
+/**
+ * Of one document's suggestions, those whose field the caller may read, in
+ * each suggestion's language: the entry is read as them once per language,
+ * and a suggestion for a field their read leaves out is left out too, as is
+ * every suggestion in a language they may not read the entry in.
+ */
+export async function readableSuggestions(
+  ctx: PluginRouteContext,
+  req: Request,
+  rows: readonly SuggestionRow[]
+): Promise<SuggestionRow[]> {
+  const reads = new Map<string, Promise<Record<string, unknown> | null>>();
+  const shapes = new Map<string, Promise<ValueShape>>();
+  const shown: SuggestionRow[] = [];
+  for (const row of rows) {
+    const key = row.language ?? "";
+    let read = reads.get(key);
+    if (read === undefined) {
+      read = readTargetAs(ctx, req, row).catch(unreadableAsNull);
+      reads.set(key, read);
+    }
+    const entry = await read;
+    if (entry === null) continue;
+    // Each field's shape read once, from its collection's record.
+    const shapeKey = `${row.collection}\u0000${row.field}`;
+    let shape = shapes.get(shapeKey);
+    if (shape === undefined) {
+      shape = fieldShapeOf(ctx, row.collection, row.field);
+      shapes.set(shapeKey, shape);
+    }
+    if (suggestionReadable(entry, row, await shape)) shown.push(row);
+  }
+  return shown;
+}
+
+/**
+ * A language the caller may not read the entry in (refused, or not there
+ * for them, as a read in a language the entry isn't published in is): its
+ * suggestions are left out of the list, as the entry is from their read.
+ * Anything else a read meets is not a refusal, and is thrown.
+ */
+function unreadableAsNull(error: unknown): null {
+  if (
+    NextlyError.is(error) &&
+    (error.code === "NOT_FOUND" || error.code === "FORBIDDEN")
+  ) {
+    return null;
+  }
+  throw error;
+}
+
+/**
+ * Brings a suggestion's state in line with its field now: outdated where the
+ * field's hash moved since it was made, waiting again where it moved back.
+ * Each move is guarded, so a decision made meanwhile is left as it is.
+ */
+async function reconcile(
+  site: SuggestionSite,
+  row: SuggestionRow,
+  currentHash: string
+): Promise<SuggestionRow> {
+  const changed = currentHash !== row.contentHash;
+  const state = stateOf(row);
+  if (changed && state === "waiting") {
+    await moveSuggestion(site.db, row.id, ["waiting"], "outdated");
+  } else if (!changed && state === "outdated") {
+    await moveSuggestion(site.db, row.id, ["outdated"], "waiting");
+  } else {
+    return row;
+  }
+  return (await findSuggestion(site.db, row.id)) ?? row;
+}
+
+/**
+ * A suggestion beside its field's current value, as the caller reads it,
+ * its state brought in line with that value: refused as missing where the
+ * suggestion is gone or the caller may not read its entry.
+ */
+export async function reviewSuggestion(
+  site: SuggestionSite,
+  ctx: PluginRouteContext,
+  req: Request,
+  id: string
+): Promise<AISuggestionReview> {
+  const row = await recovered(site, id);
+  if (row === null) throw notFound();
+  const entry = await readFieldAs(ctx, req, row);
+  const currentValue = entry[row.field] ?? null;
+  const currentHash = contentHashOf(currentValue);
+  const now = await reconcile(site, row, currentHash);
+  return { ...suggestionView(now), currentValue, currentHash };
+}
+
+/**
+ * A suggestion as it stands now, a claim whose accept stopped mid-save
+ * settled first: reopened where its target is still free, or, where a newer
+ * suggestion took the target meanwhile, removed and its run discarded
+ * ({@link putBack}). Null where it isn't there.
+ */
+async function recovered(
+  site: SuggestionSite,
+  id: string
+): Promise<SuggestionRow | null> {
+  const row = await findSuggestion(site.db, id);
+  if (row === null || row.state !== "accepting" || !isOpenNow(row)) {
+    return row;
+  }
+  await putBack(site, row, "waiting", "lapsed");
+  return findSuggestion(site.db, id);
+}
+
+/**
+ * Settles every lapsed claim among `rows` ({@link recovered}): each is put
+ * back under recovery's own guard, so one an accept finished meanwhile is
+ * left as it is.
+ */
+export async function recoverLapsedClaims(
+  site: SuggestionSite,
+  rows: readonly SuggestionRow[]
+): Promise<void> {
+  const lapsed = rows.filter(
+    row => row.state === "accepting" && isOpenNow(row)
+  );
+  for (const row of lapsed) await putBack(site, row, "waiting", "lapsed");
+}
+
+/** The answer to an accept whose claim lapsed and was taken up during its save. */
+function claimLost(id: string): NextlyError {
+  return NextlyError.conflict({
+    reason: "state",
+    message:
+      "Your change was saved, but the suggestion was opened again while it saved, so it isn't marked accepted. Look at the field before deciding the suggestion.",
+    logContext: { reason: "ai-suggestion-claim-lapsed", id },
+  });
+}
+
+/** The refusal of a suggestion someone already decided on. */
+function alreadyDecided(id: string): NextlyError {
+  return NextlyError.conflict({
+    reason: "state",
+    message: "This suggestion was already accepted or dismissed.",
+    logContext: { reason: "ai-suggestion-already-decided", id },
+  });
+}
+
+/**
+ * The signed-in person a route serves, or the refusal that only a person may
+ * accept a suggestion: an API key, a plugin-defined person or no one is
+ * refused, whatever they may otherwise do.
+ */
+export function requirePerson(ctx: PluginRouteContext): {
+  kind: "person";
+  userId: string;
+} {
+  const decider = deciderOf(ctx);
+  if (decider.kind !== "person") {
+    throw NextlyError.personOnly({
+      doing: "accept an AI suggestion",
+      logContext: { reason: "ai-suggestion-accept-not-a-person" },
+    });
+  }
+  return decider;
+}
+
+/**
+ * Accepts a suggestion as the signed-in person the route serves: written
+ * into the target's field as they would save it, through the ordinary save
+ * (their permissions, the field's rules, hooks and versions), as one save
+ * and so one step in the entry's history, against the version they read, and
+ * held as a draft where the collection keeps drafts. The person is recorded
+ * as its reviewer, with the time.
+ *
+ * Only a person accepts: an API key, a plugin-defined person or no one is
+ * refused before anything is read. Where the field changed since the
+ * suggestion was made, the accept also needs the hash of the current value
+ * the person was shown (`seenHash`, which `GET /suggestions/:id` answers);
+ * one missing or stale is refused, and the refusal doesn't say the hash.
+ *
+ * The suggestion is claimed (`accepting`) before the write, so two accepts
+ * at once write once; a write that fails puts the claim back and is answered
+ * as it came (a person who lost the right to edit is refused, and the
+ * suggestion is still theirs to decide). The claim's end, either way, matches
+ * this accept's own claim, so one whose lease lapsed mid-save and was taken
+ * again neither completes nor reopens the newer claim.
+ */
+export async function acceptSuggestion(
+  site: SuggestionSite,
+  ctx: PluginRouteContext,
+  req: Request,
+  id: string,
+  seenHash: string | undefined
+): Promise<{ suggestion: AISuggestionView; rev: string | null }> {
+  const decider = requirePerson(ctx);
+  const row = await recovered(site, id);
+  if (row === null) throw notFound();
+  const entry = await readFieldAs(ctx, req, row);
+  const currentHash = contentHashOf(entry[row.field] ?? null);
+  const before = stateOf(await reconcile(site, row, currentHash));
+  if (before === "accepted" || before === "accepting") {
+    throw alreadyDecided(id);
+  }
+  if (currentHash !== row.contentHash && seenHash !== currentHash) {
+    throw NextlyError.conflict({
+      reason: "state",
+      message:
+        "This field changed after the suggestion was made. Look at its current value beside the suggestion, then accept again.",
+      logContext: { reason: "ai-suggestion-outdated-unseen", id },
+    });
+  }
+  // Asked before anything is claimed or saved: whether this person may make
+  // this write, as core's own write check answers it (the update gate, and
+  // the field's update rule in the suggestion's language). A refusal claims
+  // nothing, saves nothing and runs no hook; the suggestion stays open.
+  await requireWritable(ctx, row);
+  // Claimed, and no longer open: its open key is released. `accepting`, not
+  // yet accepted, until the save is done: nothing settles the run on a claim
+  // whose save may still fail.
+  const claim = await claimForAccept(site.db, id, {
+    reviewerId: decider.userId,
+    reviewedAt: new Date(),
+  });
+  if (claim === null) throw alreadyDecided(id);
+  let written: unknown;
+  try {
+    written = await ctx.services.collections.updateEntry(
+      row.collection,
+      row.entryId,
+      acceptedValues(row, entry[REV]),
+      asCallerIn(ctx, req, row.language)
+    );
+    assertStored(row, entry[row.field], written);
+  } catch (error) {
+    await putBack(site, row, before, claim);
+    throw error;
+  }
+  // The save is done: now accepted, and its run kept, while this accept's
+  // claim still holds it. One whose lease lapsed during the save, and that
+  // was reopened or claimed again, is someone else's to decide now.
+  if (!(await completeClaim(site.db, id, claim))) throw claimLost(id);
+  await recordAccepted(site, row, decider.userId, req, written);
+  const item = isRecord(written) ? written["item"] : undefined;
+  const after = isRecord(item) ? item[REV] : undefined;
+  return {
+    suggestion: suggestionView((await findSuggestion(site.db, id)) ?? row),
+    rev: typeof after === "string" ? after : null,
+  };
+}
+
+/** The refusal of an accept whose field the person may not change. */
+function notWritable(row: SuggestionRow, reason: string): NextlyError {
+  return new NextlyError({
+    code: "FORBIDDEN",
+    publicMessage: `You may not change ${row.field}, so this suggestion can't be accepted. It is still open.`,
+    logContext: { reason, id: row.id },
+  });
+}
+
+/**
+ * Refuses, before anything is claimed or written, an accept this person
+ * couldn't save: core's write check (`mayWriteEntry`) asked for the route's
+ * own caller, the suggestion's entry and language, and the one field with
+ * the value proposed, so a field rule that reads the value judges it.
+ */
+async function requireWritable(
+  ctx: PluginRouteContext,
+  row: SuggestionRow
+): Promise<void> {
+  if (ctx.caller === null) {
+    throw notWritable(row, "ai-suggestion-accept-no-caller");
+  }
+  const may = await mayWriteEntry(await ctx.caller.identity(), {
+    collection: row.collection,
+    id: row.entryId,
+    fields: [row.field],
+    data: { [row.field]: proposedOf(row) },
+    ...(row.language === null ? {} : { locale: row.language }),
+  });
+  if (!may) throw notWritable(row, "ai-suggestion-field-not-writable");
+}
+
+/**
+ * The final guard: refuses an accept whose save discarded the proposed
+ * value: the save's
+ * own field rules strip a field the person may not change without a word,
+ * so the stored entry the save answers is what says whether the value was
+ * written. Thrown before anything of the suggestion is consumed: the claim
+ * is put back, and it stays open.
+ *
+ * @throws NextlyError (`FORBIDDEN`) naming the field, never a value.
+ */
+function assertStored(
+  row: SuggestionRow,
+  previous: unknown,
+  written: unknown
+): void {
+  const item = isRecord(written) ? written["item"] : undefined;
+  const proposed = proposedOf(row);
+  // Discarded: the field is gone from what was stored, or it still holds the
+  // value it had though a different one was proposed. A value a hook made
+  // of the proposal (trimmed, say) is a save that went through.
+  const discarded =
+    !isRecord(item) ||
+    !Object.hasOwn(item, row.field) ||
+    (isDeepStrictEqual(item[row.field], previous) &&
+      !isDeepStrictEqual(proposed, previous));
+  if (discarded) throw notWritable(row, "ai-suggestion-value-not-stored");
+}
+
+/**
+ * Puts a claimed suggestion back as it was, open again with its target's
+ * open key, so it is still there to decide. Where a newer suggestion took
+ * the target meanwhile, this one is superseded: it is removed, and its run
+ * discarded, as a replaced suggestion's is. The one rule for a claim that
+ * ends without an accept: a failed save's, which ends its own claim alone,
+ * and a lapsed claim's ({@link recovered}), which ends only a claim whose
+ * lease has lapsed. Either way a claim someone else holds now is left.
+ */
+async function putBack(
+  site: SuggestionSite,
+  row: SuggestionRow,
+  before: AISuggestionState,
+  holder: ClaimHolder
+): Promise<void> {
+  try {
+    await reopenClaim(site.db, row.id, before, openKeyOf(row), holder);
+  } catch (error) {
+    if (!isUniqueViolation(site.dialect, error)) throw error;
+    // Removed, and its run discarded, only while `holder` still holds it.
+    const removed = await removeClaim(site.db, row.id, holder);
+    if (removed && row.runId !== null) {
+      await updateRunResult(site.db, row.runId, "discarded");
+    }
+  }
+}
+
+/**
+ * What an accept saves: the proposed value in its field, against the entry
+ * version the person was shown (`rev`), so a save made since fails as stale
+ * rather than being written over; and, for a value per language, the machine
+ * origin with the model as its engine, as the site's provenance reads it.
+ */
+function acceptedValues(
+  row: SuggestionRow,
+  rev: unknown
+): Record<string, unknown> {
+  const engine = `${row.provider ?? "unknown"}:${row.model ?? "unknown"}`;
+  return {
+    [row.field]: proposedOf(row),
+    ...(typeof rev === "string" ? { [REV]: rev } : {}),
+    ...(row.language === null
+      ? {}
+      : {
+          _provenance: {
+            [row.field]: { origin: "machine", engine: engine.slice(0, 191) },
+          },
+        }),
+  };
+}
+
+/**
+ * Records an accept once it is saved: the run's ledger row kept, what AI made
+ * the version it wrote with (and who accepted it), and one activity row.
+ */
+async function recordAccepted(
+  site: SuggestionSite,
+  row: SuggestionRow,
+  reviewerId: string,
+  req: Request,
+  written: unknown
+): Promise<void> {
+  if (row.runId !== null) await updateRunResult(site.db, row.runId, "kept");
+  await recordVersionOrigin(site, {
+    collection: row.collection,
+    entryId: row.entryId,
+    language: row.language,
+    via: "accepted",
+    attribution: row,
+    // Exactly the versions the person's save recorded, as it answered them.
+    versions: recordedVersionsOf(written),
+    suggestionId: row.id,
+    reviewerId,
+  });
+  await writeActivity(
+    site.audit,
+    SUGGESTION_AUDIT_KINDS.accepted,
+    reviewerId,
+    factsOf(attributionOf(row), placeOfRow(row), "session"),
+    req
+  );
+}
+
+/** The durable versions a save answered it recorded (`versions`), or none. */
+function recordedVersionsOf(
+  written: unknown
+): { versionNo: number; locale: string | null }[] {
+  const versions = isRecord(written) ? written["versions"] : undefined;
+  if (!Array.isArray(versions)) return [];
+  return versions.flatMap((version: unknown) =>
+    isRecord(version) && typeof version["versionNo"] === "number"
+      ? [
+          {
+            versionNo: version["versionNo"],
+            locale:
+              typeof version["locale"] === "string" ? version["locale"] : null,
+          },
+        ]
+      : []
+  );
+}
+
+/** Where a stored suggestion goes, for a row's facts. */
+function placeOfRow(row: SuggestionRow) {
+  return {
+    collection: row.collection,
+    entryId: row.entryId,
+    field: row.field,
+    language: row.language,
+    suggestionId: row.id,
+  };
+}
+
+/**
+ * Dismisses an open suggestion, removing it at once: by a signed-in person
+ * who may read its entry and edit it, both in the suggestion's language, or
+ * by an API key, for
+ * suggestions made for the key's owner (its own, as a key acts for its
+ * owner). Which key made a suggestion is recorded for attribution alone and
+ * decides nothing here. An accepted suggestion is a record of a person's
+ * review, and isn't dismissed.
+ */
+export async function dismissSuggestion(
+  site: SuggestionSite,
+  ctx: PluginRouteContext,
+  req: Request,
+  id: string
+): Promise<void> {
+  const decider = deciderOf(ctx);
+  if (decider.kind === "principal" || decider.kind === "none") {
+    throw NextlyError.personOnly({
+      doing: "dismiss an AI suggestion",
+      logContext: { reason: "ai-suggestion-dismiss-no-staff" },
+    });
+  }
+  const row = await recovered(site, id);
+  if (row === null) throw notFound();
+  await readFieldAs(ctx, req, row);
+  // A person dismisses where they may edit the entry in the suggestion's
+  // language: core's write check for this entry, asked in that language, as
+  // their own save in it is judged.
+  const allowed =
+    decider.kind === "person"
+      ? ctx.caller !== null &&
+        (await mayWriteEntry(await ctx.caller.identity(), {
+          collection: row.collection,
+          id: row.entryId,
+          ...(row.language === null ? {} : { locale: row.language }),
+        }))
+      : row.personId !== null && row.personId === decider.userId;
+  if (!allowed) {
+    throw NextlyError.forbidden({
+      logContext: { reason: "ai-suggestion-dismiss-not-allowed", id },
+    });
+  }
+  if (stateOf(row) === "accepted" || stateOf(row) === "accepting") {
+    throw alreadyDecided(id);
+  }
+  if (!(await removeOpenSuggestion(site.db, id))) {
+    throw alreadyDecided(id);
+  }
+  if (row.runId !== null) {
+    await updateRunResult(site.db, row.runId, "discarded");
+  }
+  await writeActivity(
+    site.audit,
+    SUGGESTION_AUDIT_KINDS.dismissed,
+    decider.userId,
+    factsOf(
+      attributionOf(row),
+      placeOfRow(row),
+      decider.kind === "person" ? "session" : "api-key"
+    ),
+    req
+  );
+}

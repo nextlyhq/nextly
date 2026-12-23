@@ -62,6 +62,7 @@ describe("keeping an answer for reuse", () => {
         setIn: "config",
       },
       startedAt: 0,
+      runId: "0190a7f0-0000-7000-8000-000000000004",
     };
     const answer: ModelAnswer = {
       answer: tooDeep(),

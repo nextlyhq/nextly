@@ -84,6 +84,8 @@ export async function runPipeline(
   let leftOutFields = 0;
   let admitted = false;
   let recorded = false;
+  let resultKept = false;
+  let suggestionId: string | null = null;
 
   // A record that can't be written never fails the run: a run that failed
   // has its own failure for its caller to see, and one that succeeded has
@@ -112,6 +114,11 @@ export async function runPipeline(
       leftOutFields,
       personId: run.request.personId,
       agentId: run.request.agent?.id ?? null,
+      runId: run.runId,
+      // Only a suggestion waits for a person; it was kept only if the result
+      // step got as far as keeping it, which an answered run's did.
+      awaitsReview: resultKept && run.task.resultGoesTo === "suggestion",
+      suggestionId,
     };
     try {
       const kept = await steps.usage(ended);
@@ -172,7 +179,13 @@ export async function runPipeline(
     if (fresh !== undefined) {
       await steps.cacheKeep(run, prepared, handed, fresh);
     }
-    await steps.result(run, handed);
+    const kept = await steps.result(run, handed, {
+      provider,
+      model: usage.model ?? run.role.model,
+      cached: fresh === undefined,
+    });
+    resultKept = true;
+    suggestionId = kept.suggestionId;
     await record(ended, null);
     // Core is handed back the answer it checked, never the value its check
     // made: core knows the answer it checked and hands on its own value, so

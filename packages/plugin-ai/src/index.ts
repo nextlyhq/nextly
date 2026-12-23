@@ -15,6 +15,14 @@ export {
 export type { AIProviderWarning } from "./providers/warnings";
 export type { AITestCode } from "./test-my-key/codes";
 export { AI_PLUGIN_NAME } from "./name";
+export { activityWords, type AIActivityFacts } from "./suggestions/activity";
+export type { AIAttribution } from "./suggestions/attribution";
+export type { AIVersionOrigin, AIOriginVia } from "./suggestions/origins";
+export type {
+  AISuggestionReview,
+  AISuggestionView,
+} from "./suggestions/review";
+export type { AISuggestionState } from "./suggestions/states";
 /**
  * @experimental The owner's instructions: the collection they are kept in,
  * and the limits a screen counts against as the owner types, with the same

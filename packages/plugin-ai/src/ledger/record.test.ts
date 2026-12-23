@@ -32,6 +32,9 @@ function record(overrides: Partial<RunRecord> = {}): RunRecord {
     leftOutFields: 2,
     personId: "person-1",
     agentId: null,
+    runId: "0190a7f0-0000-7000-8000-000000000003",
+    awaitsReview: false,
+    suggestionId: null,
     ...overrides,
   };
 }
@@ -81,6 +84,20 @@ describe("a run's ledger row", () => {
       jobId: null,
       result: "kept",
     });
+  });
+
+  it("keeps an answered run whose suggestion waits for a person as waiting, and a cached one as cached", () => {
+    expect(
+      ledgerRowOf(record({ awaitsReview: true }), AT, 0, API_START)?.result
+    ).toBe("waiting");
+    expect(
+      ledgerRowOf(
+        record({ result: "cached", awaitsReview: true }),
+        AT,
+        0,
+        API_START
+      )?.result
+    ).toBe("cached");
   });
 
   it("keeps an answered run as kept, a cached one as cached and a failed one as failed", () => {

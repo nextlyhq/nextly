@@ -8,9 +8,11 @@ import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 import migration0 from "./20261214_095837_235_create_ai_tables";
 import migration1 from "./20261214_145051_172_create_ai_keys";
 import migration2 from "./20261218_013444_268_create_ai_spend";
+import migration3 from "./20261222_094659_355_ai_suggestions";
 
 export const migrations: PluginMigration[] = [
   migration0,
   migration1,
   migration2,
+  migration3,
 ];

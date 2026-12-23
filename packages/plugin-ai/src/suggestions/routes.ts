@@ -1,0 +1,249 @@
+import {
+  NextlyError,
+  respondDoc,
+  respondList,
+  respondMutation,
+  type PluginRoute,
+} from "@nextlyhq/plugin-sdk";
+import { z } from "zod";
+
+import { pageFacts, pageQuery } from "../list-page";
+import type { AIRuntime } from "../runtime";
+
+import { aiOriginsOfEntry } from "./origins";
+import {
+  acceptSuggestion,
+  dismissSuggestion,
+  readableSuggestions,
+  recoverLapsedClaims,
+  requirePerson,
+  requireReadable,
+  reviewSuggestion,
+  suggestionView,
+} from "./review";
+import { suggestionsOf, type SuggestionSite } from "./started";
+import { lapsedClaimsOfDocument, suggestionsForDocument } from "./store";
+
+/** A suggestion is about one entry's content: its answers are the caller's own. */
+const PRIVATE = { headers: { "Cache-Control": "private, no-store" } };
+
+/** The most a page of a document's list holds; a caller asks for fewer. */
+const MOST_PER_PAGE = 100;
+
+const LIST_QUERY = z.object({
+  collection: z.string().min(1).max(100),
+  entry: z.string().min(1).max(64),
+  all: z.enum(["true", "false"]).optional(),
+  // A page at a time, as the package's other lists are paged: a modest page
+  // when none is asked for, and never more than the most a page holds.
+  ...pageQuery(MOST_PER_PAGE, 50),
+});
+
+/** A document a list names, and the page of it asked for. */
+type NamedDocument = {
+  collection: string;
+  entry: string;
+  all: boolean;
+  page: number;
+  limit: number;
+};
+
+const ACCEPT_BODY = z.strictObject({
+  seenHash: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+});
+
+/** The started site, or the refusal of a route asked before the plugin started. */
+function siteOf(runtime: AIRuntime): SuggestionSite {
+  const site = suggestionsOf(runtime);
+  if (site === undefined) {
+    throw NextlyError.serviceUnavailable({
+      publicMessage: "AI isn't ready yet: the AI plugin hasn't started.",
+      logContext: { reason: "ai-suggestions-not-started" },
+    });
+  }
+  return site;
+}
+
+/** An accept's body: none, or `{ "seenHash": "<64 hex digits>" }`. */
+async function acceptBody(req: Request): Promise<{ seenHash?: string }> {
+  const text = await req.text();
+  let body: unknown = {};
+  if (text.trim() !== "") {
+    try {
+      body = JSON.parse(text) as unknown;
+    } catch {
+      body = undefined;
+    }
+  }
+  const parsed = ACCEPT_BODY.safeParse(body);
+  if (!parsed.success) {
+    throw NextlyError.invalidInput({
+      message:
+        'Send nothing, or { "seenHash": "..." } with the current value\'s hash you were shown.',
+      logContext: { reason: "ai-suggestion-accept-body-invalid" },
+    });
+  }
+  return parsed.data;
+}
+
+/**
+ * The document a list names (`?collection=&entry=`), as the query names it,
+ * and the page of it asked for (`?page=&limit=`).
+ */
+function documentNamed(req: Request): NamedDocument {
+  const query = LIST_QUERY.safeParse(
+    Object.fromEntries(new URL(req.url).searchParams)
+  );
+  if (!query.success) {
+    throw NextlyError.invalidInput({
+      message: `Name the document: ?collection=<collection>&entry=<entry id>, with ?page= and ?limit= (at most ${String(MOST_PER_PAGE)}) to page through it.`,
+      logContext: { reason: "ai-suggestions-query-invalid" },
+    });
+  }
+  const { collection, entry, all, page, limit } = query.data;
+  return { collection, entry, all: all === "true", page, limit };
+}
+
+/**
+ * The document a list names, once the caller is shown to read it (in the
+ * site's default language): what they may see of its origins.
+ */
+async function documentOf(
+  req: Request,
+  ctx: Parameters<PluginRoute["handler"]>[1]
+): Promise<NamedDocument> {
+  const named = documentNamed(req);
+  await requireReadable(ctx, req, named.collection, named.entry);
+  return named;
+}
+
+/** The suggestion a path names, by its `:id`. */
+function idOf(params: Record<string, string>): string {
+  const id = params["id"] ?? "";
+  if (id.length === 0 || id.length > 36) {
+    throw NextlyError.notFound({
+      logContext: { reason: "ai-suggestion-not-found" },
+    });
+  }
+  return id;
+}
+
+/**
+ * The suggestions' routes. Each decides in the route itself what its caller
+ * may do, by reading the suggestion's entry as them (a caller who may not
+ * read it is answered as if the suggestion weren't there):
+ *
+ * - `GET /suggestions?collection=&entry=`: a document's open suggestions
+ *   (every one with `all=true`), newest first, a page at a time;
+ * - `GET /suggestions/origins?collection=&entry=`: what AI made the entry's
+ *   versions with (a run's draft, or an accepted suggestion), by version, a
+ *   page at a time;
+ * - `GET /suggestions/:id`: one, beside its field's current value and that
+ *   value's hash, its state brought in line with the value;
+ * - `POST /suggestions/:id/accept`: a signed-in person's accept, written into
+ *   the field as their own save; `{ "seenHash" }` where the field changed;
+ * - `DELETE /suggestions/:id`: a dismissal, which removes it at once.
+ *
+ * Both lists take `?page=` (from 1) and `?limit=` (50 unless asked, at most
+ * 100), and answer `{ items, meta }` with the whole list's page facts.
+ */
+export function suggestionRoutes(runtime: AIRuntime): PluginRoute[] {
+  return [
+    {
+      method: "GET",
+      path: "/suggestions",
+      checksAccess: true,
+      handler: async (req, ctx) => {
+        const site = siteOf(runtime);
+        const { collection, entry, all, page, limit } = documentNamed(req);
+        // A claim whose accept stopped mid-save is settled first: reopened
+        // where its target is free, discarded where a newer one took it.
+        await recoverLapsedClaims(
+          site,
+          await lapsedClaimsOfDocument(site.db, collection, entry)
+        );
+        // Only those whose field the caller may read, each in its own
+        // language: a caller who reads the entry in French alone sees its
+        // French suggestions. Where none is theirs to see, the entry itself
+        // is asked of, so one they may not read at all is answered as
+        // missing, as before. Which the caller may read is judged on each
+        // suggestion's own value, so the whole list is read and judged, then
+        // paged: every page and its facts count exactly what they may see.
+        const listed = await suggestionsForDocument(
+          site.db,
+          collection,
+          entry,
+          all
+        );
+        const rows = await readableSuggestions(ctx, req, listed);
+        if (rows.length === 0) {
+          await requireReadable(ctx, req, collection, entry);
+        }
+        const start = (page - 1) * limit;
+        return respondList(
+          rows.slice(start, start + limit).map(suggestionView),
+          pageFacts(rows.length, page, limit),
+          PRIVATE
+        );
+      },
+    },
+    {
+      method: "GET",
+      path: "/suggestions/origins",
+      checksAccess: true,
+      handler: async (req, ctx) => {
+        const site = siteOf(runtime);
+        const { collection, entry, page, limit } = await documentOf(req, ctx);
+        const origins = await aiOriginsOfEntry(site.db, collection, entry, {
+          page,
+          limit,
+        });
+        return respondList(
+          origins.items.map(origin => ({
+            ...origin,
+            at: origin.at.toISOString(),
+          })),
+          pageFacts(origins.total, page, limit),
+          PRIVATE
+        );
+      },
+    },
+    {
+      method: "GET",
+      path: "/suggestions/:id",
+      checksAccess: true,
+      handler: async (req, ctx) =>
+        respondDoc(
+          await reviewSuggestion(siteOf(runtime), ctx, req, idOf(ctx.params)),
+          PRIVATE
+        ),
+    },
+    {
+      method: "POST",
+      path: "/suggestions/:id/accept",
+      checksAccess: true,
+      handler: async (req, ctx) => {
+        const site = siteOf(runtime);
+        const id = idOf(ctx.params);
+        // Only a person accepts: refused before the body is even read.
+        requirePerson(ctx);
+        const { seenHash } = await acceptBody(req);
+        const accepted = await acceptSuggestion(site, ctx, req, id, seenHash);
+        return respondMutation("The suggestion is accepted.", accepted);
+      },
+    },
+    {
+      method: "DELETE",
+      path: "/suggestions/:id",
+      checksAccess: true,
+      handler: async (req, ctx) => {
+        const id = idOf(ctx.params);
+        await dismissSuggestion(siteOf(runtime), ctx, req, id);
+        return respondMutation("The suggestion is dismissed.", { id });
+      },
+    },
+  ];
+}

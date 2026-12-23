@@ -486,6 +486,11 @@ import {
 } from "../../versions/draft-components";
 import { resolveDraftHold } from "../../versions/draft-hold";
 import {
+  draftOnlyWriteRefused,
+  isDraftOnlyWrite,
+  sharedPartChanges,
+} from "../../versions/draft-only-write";
+import {
   draftDocumentFacts,
   resolveDraftOverlay,
   type DraftDocumentConfig,
@@ -19647,6 +19652,64 @@ export class CollectionMutationService extends BaseService {
             requestLocale: params.locale ?? null,
             defaultLocale: this.localization?.defaultLocale ?? null,
           }).hold;
+
+          // A write held to a draft (an AI run's draft writer) never changes
+          // what is live, whatever a hook did to its data: judged on this hold
+          // decision, it is refused where it would publish, or where it is not
+          // held and would write a published entry's live row (an edit, or a
+          // move out of published). Thrown inside the transaction, before
+          // anything is written.
+          // Its shared values are told too: a change to a value every language
+          // shares, while the shared part is live in any language, is refused
+          // as a change to what is live. Judged on what the hooks left before it is shaped for its columns (`writtenNames`,
+          // many-to-many and field-group values still in it), by draft
+          // storage's own rule. Read only for such a write.
+          const sharedChanged =
+            isDraftOnlyWrite(params.collectionName, params.entryId) &&
+            !storeAsWorkingDraft &&
+            documentLocalized
+              ? sharedPartChanges(
+                  await partKeysOf(fields, {
+                    translated: Boolean(localizedUpdate),
+                    executor: tx.getDrizzle(),
+                  }),
+                  writtenNames,
+                  previousDocument ?? {},
+                  draftLocaleKey
+                )
+              : [];
+          const sharedChangeLive =
+            sharedChanged.length > 0 &&
+            ((preUpdateRow as { status?: unknown } | undefined)?.status ===
+              "published" ||
+              [
+                ...(
+                  await this.priorCompanionStatusesOnTx(tx, {
+                    companion: gateCompanion,
+                    collectionName: params.collectionName,
+                    entryId: params.entryId,
+                  })
+                ).values(),
+              ].includes("published"));
+          if (
+            draftOnlyWriteRefused(params.collectionName, params.entryId, {
+              held: storeAsWorkingDraft,
+              liveStatus: draftLiveStatus,
+              intendedStatus,
+              sharedChangeLive,
+            })
+          ) {
+            throw NextlyError.conflict({
+              reason: "state",
+              message: sharedChangeLive
+                ? `This save may only hold a draft, and ${sharedChanged.join(", ")} ${sharedChanged.length === 1 ? "is" : "are"} shared by every language and live in one, so nothing was saved.`
+                : "This save may only hold a draft, and after its hooks it would change what is live, so nothing was saved.",
+              logContext: {
+                reason: "draft-only-write-would-go-live",
+                collection: params.collectionName,
+              },
+            });
+          }
 
           // A draft held before the `localized-component` rule names no
           // language, so neither a save beside it nor a publish of it can say

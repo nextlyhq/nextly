@@ -241,7 +241,8 @@
           "suggestions",
           "cache",
           "keys",
-          "spend"
+          "spend",
+          "version_origins"
         ],
         "env": [
           {

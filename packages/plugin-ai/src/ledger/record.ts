@@ -43,6 +43,13 @@ export function ledgerRowOf(
   start: RunStart
 ): LedgerRow | null {
   if (record.result === "refused") return null;
+  // An answered run whose result waits for a person's review (a suggestion)
+  // waits too, until they accept or dismiss it. A cached one stays cached:
+  // the suggestion holds the decision.
+  const result: LedgerResult =
+    record.result === "answered" && record.awaitsReview
+      ? "waiting"
+      : RESULT_OF[record.result];
   return {
     at,
     month: monthOf(at),
@@ -59,7 +66,7 @@ export function ledgerRowOf(
     agentId: record.agentId,
     startedBy: start.startedBy,
     jobId: start.jobId,
-    result: RESULT_OF[record.result],
+    result,
   };
 }
 

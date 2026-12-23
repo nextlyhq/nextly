@@ -1,0 +1,2791 @@
+/**
+ * AI results kept for a person, on a started site: a suggestion task's run
+ * keeps its answer as a suggestion beside the target's field, a draft task's
+ * run saves it as a draft as the run's caller, and only a signed-in person
+ * accepts a suggestion, through the ordinary save.
+ *
+ * Every run goes through core's `nextly.ai.run` to the package's pipeline and
+ * a model server on this machine; every decision goes through the package's
+ * routes, through core's handler, with a real session or a real API key. One
+ * site per dialect, its entries made fresh by each case.
+ */
+// Set before the harness boots (env validation reads it once).
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import { createHash } from "node:crypto";
+
+import { definePlugin, type AuthenticatedScope } from "@nextlyhq/plugin-sdk";
+import { eq, isNotNull } from "@nextlyhq/plugin-sdk/db";
+import {
+  archiveTestKit,
+  createTestNextly,
+  getConfiguredTestDialects,
+  type TestDialect,
+  type TestNextly,
+} from "@nextlyhq/plugin-sdk/testing";
+import { ServiceContainer } from "nextly";
+import { buildClaims, signAccessToken } from "nextly/auth";
+import { createDynamicHandlers } from "nextly/runtime";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+
+import { updateRunResult } from "../ledger/record";
+import { newRunId } from "../ledger/run-id";
+import { noteRunStart } from "../ledger/started-by";
+import { usageTable } from "../ledger/tables";
+import { pipelineSiteOf } from "../pipeline/register";
+import { pipelineRunner } from "../pipeline/runner";
+import { recordUsage } from "../pipeline/steps/usage";
+import { aiPlugin } from "../plugin";
+import type { AIRuntime } from "../runtime";
+import { AI_PLUGIN_NAME } from "../name";
+import {
+  suggestions as suggestionsTable,
+  versionOrigins,
+} from "../schema/tables";
+import {
+  startStubModelServer,
+  type StubModelServer,
+} from "../test-support/stub-model-server";
+
+import { activityWords } from "./activity";
+import { cleanUpSuggestions } from "./cleanup";
+import { aiOriginsOfEntry, recordVersionOrigin } from "./origins";
+import { suggestionsOf, type SuggestionSite } from "./started";
+import {
+  ACCEPT_CLAIM_LEASE_MS,
+  claimForAccept,
+  keepSuggestion,
+  moveSuggestion,
+  openKeyOf,
+} from "./store";
+
+const ORIGIN = "http://localhost";
+const PREFIX = ["plugins", "@nextlyhq", "plugin-ai"];
+const OWNER = "@test/words";
+/** What the model answers every run with: the value proposed for the field. */
+const ANSWER = "A heron standing in reeds at dusk.";
+const SLOW = 120_000;
+
+/** One task on the fast role, its result going where `resultGoesTo` says. */
+function task(
+  name: string,
+  resultGoesTo: "suggestion" | "draft",
+  reads: readonly string[] = ["title"]
+) {
+  return {
+    name,
+    version: 2,
+    title: name,
+    description: `The ${name} task.`,
+    input: z.object({}),
+    output: z.string(),
+    role: "fast" as const,
+    instructions: "Write alt text for the entry's image.",
+    reads,
+    resultGoesTo,
+  };
+}
+
+/** The people the notes' `alt` field is hidden from, by its read rule. */
+const altHiddenFrom = new Set<string>();
+/** The people the notes' `alt` field is closed to, by its update rule. */
+const altLockedFor = new Set<string>();
+/** The people the notes' `meta.secret` child is hidden from, by its read rule. */
+const secretHiddenFrom = new Set<string>();
+/** How many updates of a note its `beforeChange` hook was run for. */
+const noteUpdates = { count: 0 };
+/** Work the next note update's `beforeChange` hook does mid-save, once. */
+const noteSaving: { during?: () => Promise<void> } = {};
+
+/** The id a field rule is told its caller is, as text. */
+function callerIdOf(args: { user?: unknown }): string {
+  const id = (args.user as { id?: unknown } | undefined)?.id;
+  return typeof id === "string" || typeof id === "number" ? String(id) : "";
+}
+
+/** A hex SHA-256 of a field value, as a suggestion's content hash is made. */
+function hashOf(value: unknown): string {
+  return createHash("sha256")
+    .update(JSON.stringify({ value: value ?? null }))
+    .digest("hex");
+}
+
+interface Answer {
+  status: number;
+  json: Record<string, unknown>;
+}
+
+interface Site {
+  t: TestNextly;
+  models: StubModelServer;
+  runtime: () => AIRuntime;
+  suggestions: () => SuggestionSite;
+  ids: Record<string, string>;
+  cookies: Record<string, string>;
+  keys: Record<string, string>;
+  scopes: Record<string, { actor: AuthenticatedScope; apiKeyId: string }>;
+}
+
+function describeSuggestions(dialect: TestDialect): void {
+  const configured = getConfiguredTestDialects().includes(dialect);
+  (configured ? describe : describe.skip)(
+    `AI results kept for a person (${dialect})`,
+    () => {
+      let site: Site;
+
+      beforeAll(async () => {
+        site = await startSite(dialect);
+      }, 180_000);
+
+      afterAll(async () => {
+        vi.unstubAllEnvs();
+        await site?.t.destroy();
+        await site?.models.close();
+      });
+
+      /** A package route through core's handler, with a session or a key. */
+      async function route(
+        method: "GET" | "POST" | "DELETE",
+        path: string,
+        who: { cookie?: string; bearer?: string },
+        body?: unknown
+      ): Promise<Answer> {
+        const [pathname, query] = path.split("?");
+        const params = [
+          ...PREFIX,
+          ...(pathname ?? "").split("/").filter(Boolean),
+        ];
+        const response = await createDynamicHandlers()[method](
+          new Request(
+            `${ORIGIN}/api/${params.join("/")}${query === undefined ? "" : `?${query}`}`,
+            {
+              method,
+              headers: {
+                origin: ORIGIN,
+                ...(who.cookie === undefined ? {} : { cookie: who.cookie }),
+                ...(who.bearer === undefined
+                  ? {}
+                  : { authorization: `Bearer ${who.bearer}` }),
+                ...(body === undefined
+                  ? {}
+                  : { "content-type": "application/json" }),
+              },
+              ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+            }
+          ),
+          { params: Promise.resolve({ params }) }
+        );
+        const text = await response.text();
+        let json: Record<string, unknown> = {};
+        try {
+          json = JSON.parse(text) as Record<string, unknown>;
+        } catch {
+          json = { text };
+        }
+        return { status: response.status, json };
+      }
+
+      /** A published entry of `collection`, its alt text `alt`. */
+      async function entry(
+        collection: string,
+        alt: string,
+        status: "published" | "draft" = "published"
+      ): Promise<string> {
+        const made = await site.t.nextly.create({
+          collection,
+          overrideAccess: true,
+          data: {
+            title: "A heron",
+            alt,
+            ...(collection === "articles" ? { status } : {}),
+          },
+        } as never);
+        return String(
+          (made as unknown as { item: { id: string | number } }).item.id
+        );
+      }
+
+      /** A run of `name` on `collection`'s entry `id`, as `who`, for `field` (`alt`). */
+      async function run(
+        name: string,
+        collection: string,
+        id: string,
+        who: {
+          user: string;
+          key?: string;
+          agent?: { id: string; name: string };
+        },
+        field = "alt",
+        locale?: string
+      ): Promise<{ code: string | null; status: number | null }> {
+        try {
+          await site.t.nextly.ai.run({
+            user: { id: who.user },
+            ...(who.key === undefined ? {} : site.scopes[who.key]),
+            ...(who.agent === undefined ? {} : { agent: who.agent }),
+            task: { owner: OWNER, name },
+            input: {},
+            target: {
+              collection,
+              id,
+              field,
+              ...(locale === undefined ? {} : { locale }),
+            },
+          } as never);
+          return { code: null, status: null };
+        } catch (error) {
+          const failed = error as { code?: unknown; statusCode?: unknown };
+          return {
+            code: String(failed.code),
+            status:
+              typeof failed.statusCode === "number" ? failed.statusCode : null,
+          };
+        }
+      }
+
+      /** Every suggestion row for one entry, read straight from the table. */
+      async function rowsOf(entryId: string) {
+        const db = site.suggestions().db;
+        return db
+          .select(suggestionsTable)
+          .where(eq(db.table(suggestionsTable).entryId, entryId))
+          .all();
+      }
+
+      /** The one open suggestion of an entry, by the list route, as `cookie`. */
+      async function openOne(
+        collection: string,
+        entryId: string,
+        cookie = site.cookies.editor
+      ) {
+        const listed = await route(
+          "GET",
+          `suggestions?collection=${collection}&entry=${entryId}`,
+          { cookie }
+        );
+        expect(listed.status, JSON.stringify(listed.json)).toBe(200);
+        const items = listed.json["items"] as Record<string, unknown>[];
+        expect(items).toHaveLength(1);
+        return items[0] ?? {};
+      }
+
+      /** The ledger row of a run, by its id. */
+      async function ledgerRow(runId: string) {
+        const db = site.suggestions().db;
+        return db
+          .select(usageTable)
+          .where(eq(db.table(usageTable).id, runId))
+          .first();
+      }
+
+      /** An entry's versions, newest first, as the system reads them. */
+      async function versionsOf(collection: string, id: string) {
+        const listed = await site.t.nextly.versions.list({
+          collection,
+          id,
+          overrideAccess: true,
+        } as never);
+        return (
+          listed as unknown as {
+            items: { versionNo: number | null; createdBy: string | null }[];
+          }
+        ).items;
+      }
+
+      /** An entry as the system reads it: the live copy, or its working draft. */
+      async function read(collection: string, id: string, draft = false) {
+        return (await site.t.nextly.findByID({
+          collection,
+          id,
+          overrideAccess: true,
+          status: "all",
+          ...(draft ? { draft: true } : {}),
+        } as never)) as Record<string, unknown>;
+      }
+
+      it(
+        "keeps a suggestion with its target, proposed value, content hash, run and what made it, and writes nothing to the entry",
+        async () => {
+          const id = await entry("articles", "old alt");
+          const before = (await versionsOf("articles", id)).length;
+          expect(
+            await run("alt-suggestion", "articles", id, {
+              user: site.ids.editor ?? "",
+            })
+          ).toEqual({ code: null, status: null });
+
+          const listed = await openOne("articles", id);
+          expect(listed).toMatchObject({
+            collection: "articles",
+            entryId: id,
+            field: "alt",
+            // The site's default language, named on the run's target.
+            language: "en",
+            proposedValue: ANSWER,
+            contentHash: hashOf("old alt"),
+            state: "waiting",
+            reviewerId: null,
+            attribution: {
+              origin: "ai",
+              task: { owner: OWNER, name: "alt-suggestion", version: 2 },
+              provider: "stub",
+              model: "small",
+              personId: site.ids.editor,
+              agent: null,
+              apiKeyId: null,
+            },
+          });
+          // The run's ledger row waits for the person, under the run's id.
+          const runId = (listed["attribution"] as { runId: string }).runId;
+          expect((await ledgerRow(runId))?.result).toBe("waiting");
+          // Nothing was written to the entry: its live copy and its history
+          // are as they were.
+          expect((await read("articles", id))["alt"]).toBe("old alt");
+          expect(await versionsOf("articles", id)).toHaveLength(before);
+        },
+        SLOW
+      );
+
+      it(
+        "keeps any JSON value and a newer suggestion for the same field replaces the waiting one, its run discarded",
+        async () => {
+          const id = await entry("notes", "n");
+          // Stored values on an entry of their own, so this one's list holds
+          // only its runs' suggestions.
+          const stored = await entry("notes", "stored");
+          const db = site.suggestions().db;
+          const base = {
+            collection: "notes",
+            entryId: stored,
+            field: "alt",
+            language: null,
+            contentHash: hashOf("n"),
+            taskOwner: OWNER,
+            taskName: "alt-suggestion",
+            taskVersion: 2,
+            provider: "stub",
+            model: "small",
+            personId: site.ids.editor ?? null,
+            agentId: null,
+            agentName: null,
+            startedBy: "api",
+            madeByKeyId: null,
+            runId: null,
+          };
+          for (const value of [null, "text", { a: [1, { b: true }] }, [1, 2]]) {
+            const { kept } = await keepSuggestion(
+              db,
+              site.suggestions().dialect,
+              {
+                ...base,
+                field: `f${String(Math.random()).slice(2, 8)}`,
+                proposedValue: { value },
+              }
+            );
+            expect(
+              (kept.proposedValue as { value: unknown }).value
+            ).toStrictEqual(value);
+          }
+          expect(
+            await run("alt-suggestion", "notes", id, {
+              user: site.ids.editor ?? "",
+            })
+          ).toEqual({ code: null, status: null });
+          const first = await openOne("notes", id);
+          const firstRun = (first["attribution"] as { runId: string }).runId;
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const second = await openOne("notes", id);
+          expect(second["id"]).not.toBe(first["id"]);
+          expect((await ledgerRow(firstRun))?.result).toBe("discarded");
+        },
+        SLOW
+      );
+
+      it(
+        "leaves a published entry's published version unchanged, and records what AI made the draft version with",
+        async () => {
+          const id = await entry("articles", "published alt");
+          expect(
+            await run("alt-draft", "articles", id, {
+              user: site.ids.editor ?? "",
+            })
+          ).toEqual({ code: null, status: null });
+
+          // The live copy is the published one, as it was; the draft holds
+          // the AI's value, for a person to publish or not.
+          const live = await read("articles", id);
+          expect(live["alt"]).toBe("published alt");
+          expect(live["status"]).toBe("published");
+          expect((await read("articles", id, true))["alt"]).toBe(ANSWER);
+
+          const versions = await versionsOf("articles", id);
+          const origins = await route(
+            "GET",
+            `suggestions/origins?collection=articles&entry=${id}`,
+            { cookie: site.cookies.editor }
+          );
+          expect(origins.status, JSON.stringify(origins.json)).toBe(200);
+          const items = origins.json["items"] as Record<string, unknown>[];
+          expect(items).toHaveLength(1);
+          expect(items[0]).toMatchObject({
+            origin: "ai",
+            via: "draft",
+            versionNo: versions[0]?.versionNo,
+            task: { owner: OWNER, name: "alt-draft", version: 2 },
+            provider: "stub",
+            model: "small",
+            personId: site.ids.editor,
+            agent: null,
+            reviewerId: null,
+          });
+          expect(versions[0]?.versionNo).not.toBeNull();
+          expect(versions[0]?.createdBy).toBe(site.ids.editor);
+        },
+        SLOW
+      );
+
+      it(
+        "refuses a draft run on a collection whose saves go live, before anything is sent",
+        async () => {
+          const id = await entry("notes", "live alt");
+          const sent = site.models.requests.length;
+          const refused = await run("alt-draft", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          expect(refused).toEqual({ code: "CONFLICT", status: 409 });
+          expect(site.models.requests.length).toBe(sent);
+          expect((await read("notes", id))["alt"]).toBe("live alt");
+        },
+        SLOW
+      );
+
+      it(
+        "accepts as the signed-in person: one save in the history, by them, the reviewer and time recorded, the run kept",
+        async () => {
+          const id = await entry("articles", "old alt");
+          await run("alt-suggestion", "articles", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("articles", id);
+          const before = await versionsOf("articles", id);
+
+          const accepted = await route(
+            "POST",
+            `suggestions/${String(suggestion["id"])}/accept`,
+            { cookie: site.cookies.editor }
+          );
+          expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+          const item = accepted.json["item"] as {
+            suggestion: Record<string, unknown>;
+          };
+          expect(item.suggestion).toMatchObject({
+            state: "accepted",
+            reviewerId: site.ids.editor,
+          });
+          expect(typeof item.suggestion["reviewedAt"]).toBe("string");
+
+          // Held as the draft of the published entry, as the person's own
+          // save of a published article is; the live copy is unchanged.
+          expect((await read("articles", id, true))["alt"]).toBe(ANSWER);
+          expect((await read("articles", id))["alt"]).toBe("old alt");
+          // One save, so one new version, by the person: one step to undo.
+          const after = await versionsOf("articles", id);
+          expect(after).toHaveLength(before.length + 1);
+          expect(after[0]?.createdBy).toBe(site.ids.editor);
+          const runId = (suggestion["attribution"] as { runId: string }).runId;
+          expect((await ledgerRow(runId))?.result).toBe("kept");
+
+          // The version it wrote records the AI origin and its reviewer.
+          const origins = await route(
+            "GET",
+            `suggestions/origins?collection=articles&entry=${id}`,
+            { cookie: site.cookies.editor }
+          );
+          expect(
+            (origins.json["items"] as Record<string, unknown>[])[0]
+          ).toMatchObject({
+            via: "accepted",
+            versionNo: after[0]?.versionNo,
+            suggestionId: suggestion["id"],
+            reviewerId: site.ids.editor,
+            personId: site.ids.editor,
+            model: "small",
+          });
+
+          // Accepting it again is refused: it was decided.
+          expect(
+            (
+              await route(
+                "POST",
+                `suggestions/${String(suggestion["id"])}/accept`,
+                { cookie: site.cookies.editor }
+              )
+            ).status
+          ).toBe(409);
+        },
+        SLOW
+      );
+
+      it(
+        "accepts in a collection with no drafts as the person's ordinary save",
+        async () => {
+          const id = await entry("notes", "old note alt");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("notes", id);
+          const accepted = await route(
+            "POST",
+            `suggestions/${String(suggestion["id"])}/accept`,
+            { cookie: site.cookies.editor }
+          );
+          expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+          expect((await read("notes", id))["alt"]).toBe(ANSWER);
+        },
+        SLOW
+      );
+
+      it(
+        "refuses the accept of a person who lost the right to edit since the run, and the suggestion still waits",
+        async () => {
+          const id = await entry("notes", "kept alt");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.fickle ?? "",
+          });
+          const suggestion = await openOne("notes", id, site.cookies.fickle);
+          // The person's role keeps reading notes, and no longer edits them.
+          await site.t.nextly.roles.setPermissions({
+            roleId: site.ids.fickleRole,
+            permissionIds: await permissionIds(site.t, [
+              "use-ai",
+              "read-notes",
+            ]),
+          });
+          const refused = await route(
+            "POST",
+            `suggestions/${String(suggestion["id"])}/accept`,
+            { cookie: site.cookies.fickle }
+          );
+          expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+          expect((await read("notes", id))["alt"]).toBe("kept alt");
+          const [row] = await rowsOf(id);
+          expect(row).toMatchObject({
+            state: "waiting",
+            reviewerId: null,
+            reviewedAt: null,
+          });
+        },
+        SLOW
+      );
+
+      it(
+        "marks a suggestion outdated once its field changed, and accepts it only with the current value's hash the person was shown",
+        async () => {
+          const id = await entry("notes", "first alt");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("notes", id);
+          const path = `suggestions/${String(suggestion["id"])}`;
+          await site.t.nextly.update({
+            collection: "notes",
+            id,
+            overrideAccess: true,
+            data: { alt: "edited by hand", _overwrite: true },
+          } as never);
+
+          const reviewed = await route("GET", path, {
+            cookie: site.cookies.editor,
+          });
+          expect(reviewed.status).toBe(200);
+          expect(reviewed.json).toMatchObject({
+            state: "outdated",
+            currentValue: "edited by hand",
+            currentHash: hashOf("edited by hand"),
+            proposedValue: ANSWER,
+          });
+
+          const missing = await route("POST", `${path}/accept`, {
+            cookie: site.cookies.editor,
+          });
+          expect(missing.status).toBe(409);
+          expect(JSON.stringify(missing.json)).not.toContain(
+            hashOf("edited by hand")
+          );
+          const stale = await route(
+            "POST",
+            `${path}/accept`,
+            { cookie: site.cookies.editor },
+            { seenHash: hashOf("first alt") }
+          );
+          expect(stale.status).toBe(409);
+          expect((await read("notes", id))["alt"]).toBe("edited by hand");
+
+          const seen = await route(
+            "POST",
+            `${path}/accept`,
+            { cookie: site.cookies.editor },
+            { seenHash: reviewed.json["currentHash"] }
+          );
+          expect(seen.status, JSON.stringify(seen.json)).toBe(200);
+          expect((await read("notes", id))["alt"]).toBe(ANSWER);
+        },
+        SLOW
+      );
+
+      it(
+        "lets an API key produce a suggestion and dismiss its owner's, never accept one, and decides nothing on which key made it",
+        async () => {
+          const id = await entry("notes", "key alt");
+          expect(
+            await run("alt-suggestion", "notes", id, {
+              user: site.ids.editor ?? "",
+              key: "editor",
+            })
+          ).toEqual({ code: null, status: null });
+          const suggestion = await openOne("notes", id);
+          const path = `suggestions/${String(suggestion["id"])}`;
+          // The key that made it is recorded, for attribution.
+          expect(suggestion["attribution"]).toMatchObject({
+            apiKeyId: site.scopes.editor?.apiKeyId,
+            personId: site.ids.editor,
+          });
+
+          const accept = await route("POST", `${path}/accept`, {
+            bearer: site.keys.editor,
+          });
+          expect(accept.status).toBe(403);
+          expect(JSON.stringify(accept.json)).toContain(
+            "Only a signed-in person can accept an AI suggestion."
+          );
+          expect((await read("notes", id))["alt"]).toBe("key alt");
+
+          // Another person's key may not dismiss it, a super admin's included.
+          expect(
+            (await route("DELETE", path, { bearer: site.keys.owner })).status
+          ).toBe(403);
+          expect(await rowsOf(id)).toHaveLength(1);
+
+          // A second key of the same person dismisses it: which key made a
+          // suggestion is attribution, and decides nothing.
+          const dismissed = await route("DELETE", path, {
+            bearer: site.keys.editorSecond,
+          });
+          expect(dismissed.status, JSON.stringify(dismissed.json)).toBe(200);
+          expect(await rowsOf(id)).toHaveLength(0);
+          const runId = (suggestion["attribution"] as { runId: string }).runId;
+          expect((await ledgerRow(runId))?.result).toBe("discarded");
+        },
+        SLOW
+      );
+
+      it(
+        "takes one accept of two sent at once",
+        async () => {
+          const id = await entry("notes", "race alt");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("notes", id);
+          const path = `suggestions/${String(suggestion["id"])}/accept`;
+          const answers = await Promise.all([
+            route("POST", path, { cookie: site.cookies.editor }),
+            route("POST", path, { cookie: site.cookies.editor }),
+          ]);
+          expect(answers.map(answer => answer.status).sort()).toEqual([
+            200, 409,
+          ]);
+          // The claim itself is guarded: a suggestion already accepted is
+          // claimed by no second accept, however the two interleave.
+          const db = site.suggestions().db;
+          expect(
+            await moveSuggestion(
+              db,
+              String(suggestion["id"]),
+              ["waiting", "outdated"],
+              "accepted",
+              { reviewerId: site.ids.fickle ?? null, reviewedAt: new Date() }
+            )
+          ).toBe(false);
+          expect((await rowsOf(id))[0]?.reviewerId).toBe(site.ids.editor);
+        },
+        SLOW
+      );
+
+      it(
+        "records each run in the activity log, worded for the person, and for an agent acting for them",
+        async () => {
+          const id = await entry("notes", "words alt");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const agentEntry = await entry("notes", "agent alt");
+          await run("alt-suggestion", "notes", agentEntry, {
+            user: site.ids.editor ?? "",
+            agent: { id: "docs-agent", name: "Docs Agent" },
+          });
+          const rows = await site.t.adapter.executeQuery<{
+            kind: string;
+            actor_user_id?: string | null;
+            actorUserId?: string | null;
+            metadata: unknown;
+          }>("SELECT * FROM audit_log");
+          const made = rows
+            .filter(row => row.kind === "nextlyhq-plugin-ai.suggestion-made")
+            .map(row => ({
+              actor: row.actor_user_id ?? row.actorUserId,
+              facts: (typeof row.metadata === "string"
+                ? JSON.parse(row.metadata)
+                : row.metadata) as Record<string, unknown>,
+            }));
+          const forEntry = (entryId: string) =>
+            made.find(row => row.facts["entryId"] === entryId);
+          expect(forEntry(id)?.actor).toBe(site.ids.editor);
+          expect(activityWords(forEntry(id)?.facts ?? {}, "Edith Editor")).toBe(
+            "AI (alt-suggestion, small) for Edith Editor"
+          );
+          expect(
+            activityWords(forEntry(agentEntry)?.facts ?? {}, "Edith Editor")
+          ).toBe("Docs Agent for Edith Editor, using the site's AI");
+          // Never the proposed value or the field's content.
+          expect(JSON.stringify(made)).not.toContain(ANSWER);
+          expect(JSON.stringify(made)).not.toContain("words alt");
+        },
+        SLOW
+      );
+
+      it(
+        "shows a suggestion only to a caller who may read its field, in the list and alone",
+        async () => {
+          const id = await entry("notes", "hidden alt");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("notes", id);
+          const list = `suggestions?collection=notes&entry=${id}`;
+          const detail = `suggestions/${String(suggestion["id"])}`;
+          // The control: a reader who may read the field sees it.
+          const shown = await route("GET", list, {
+            cookie: site.cookies.reader,
+          });
+          expect(shown.json["items"]).toHaveLength(1);
+          altHiddenFrom.add(site.ids.reader ?? "");
+          try {
+            const listed = await route("GET", list, {
+              cookie: site.cookies.reader,
+            });
+            expect(listed.status).toBe(200);
+            expect(listed.json["items"]).toEqual([]);
+            const alone = await route("GET", detail, {
+              cookie: site.cookies.reader,
+            });
+            expect(alone.status).toBe(404);
+            expect(JSON.stringify([listed.json, alone.json])).not.toContain(
+              ANSWER
+            );
+          } finally {
+            altHiddenFrom.delete(site.ids.reader ?? "");
+          }
+        },
+        SLOW
+      );
+
+      it(
+        "shows a proposal adding properties to a JSON field to whoever may read the field, and hides it from whoever may not",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "notes",
+            overrideAccess: true,
+            data: { title: "A heron", alt: "json", data: {} },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          const { kept } = await keepSuggestion(
+            site.suggestions().db,
+            site.suggestions().dialect,
+            {
+              ...seedOf(id, "data"),
+              proposedValue: { value: { summary: "New content" } },
+              contentHash: hashOf({}),
+            }
+          );
+          const list = `suggestions?collection=notes&entry=${id}`;
+          const detail = `suggestions/${kept.id}`;
+          // The property is new to the value, not a child field the read
+          // left out: one who may read the field sees the proposal.
+          const listed = await route("GET", list, {
+            cookie: site.cookies.reader,
+          });
+          expect(
+            (listed.json["items"] as Record<string, unknown>[]).map(
+              item => item["id"]
+            )
+          ).toEqual([kept.id]);
+          expect(
+            (await route("GET", detail, { cookie: site.cookies.reader })).status
+          ).toBe(200);
+          altHiddenFrom.add(site.ids.reader ?? "");
+          try {
+            const hidden = await route("GET", list, {
+              cookie: site.cookies.reader,
+            });
+            expect(hidden.json["items"]).toEqual([]);
+            expect(
+              (await route("GET", detail, { cookie: site.cookies.reader }))
+                .status
+            ).toBe(404);
+          } finally {
+            altHiddenFrom.delete(site.ids.reader ?? "");
+          }
+        },
+        SLOW
+      );
+
+      it(
+        "judges each proposed list row by the caller's read of that row, so a secret one row hides isn't shown through another",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "notes",
+            overrideAccess: true,
+            data: {
+              title: "A heron",
+              alt: "rows",
+              rows: [
+                { visibility: "public", secret: "open" },
+                { visibility: "private", secret: "closed" },
+              ],
+            },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          const stored = (await site.t.nextly.findByID({
+            collection: "notes",
+            id,
+            overrideAccess: true,
+          } as never)) as unknown as { rows: { id: string }[] };
+          const [open, closed] = stored.rows;
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const list = `suggestions?collection=notes&entry=${id}`;
+          const listedFor = async () =>
+            (
+              (await route("GET", list, { cookie: site.cookies.reader })).json[
+                "items"
+              ] as Record<string, unknown>[]
+            ).map(item => item["id"]);
+          // A secret for the private row, which the reader's read of that
+          // row leaves out: held back, though the public row shows the key.
+          const leak = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "rows"),
+            proposedValue: {
+              value: [
+                { id: open?.id, visibility: "public", secret: "new" },
+                { id: closed?.id, visibility: "private", secret: "leak" },
+              ],
+            },
+          });
+          expect(await listedFor()).not.toContain(leak.kept.id);
+          // The same rows with the private row's secret left out: shown.
+          const fine = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "rows"),
+            proposedValue: {
+              value: [
+                { id: open?.id, visibility: "public", secret: "new" },
+                { id: closed?.id, visibility: "private" },
+              ],
+            },
+          });
+          expect(await listedFor()).toEqual([fine.kept.id]);
+        },
+        SLOW
+      );
+
+      it(
+        "judges a new list row by what every row's read shows at every depth, so a nested secret one row hides isn't shown",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "notes",
+            overrideAccess: true,
+            data: {
+              title: "A heron",
+              alt: "cards",
+              cards: [
+                { meta: { visibility: "public", secret: "open" } },
+                { meta: { visibility: "private", secret: "closed" } },
+              ],
+            },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const list = `suggestions?collection=notes&entry=${id}`;
+          const listedFor = async () =>
+            (
+              (await route("GET", list, { cookie: site.cookies.reader })).json[
+                "items"
+              ] as Record<string, unknown>[]
+            ).map(item => item["id"]);
+          // A new row carrying a secret: the second row's read leaves its
+          // group's secret out, so the key isn't one every row shows.
+          const leak = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "cards"),
+            proposedValue: {
+              value: [{ meta: { visibility: "private", secret: "leak" } }],
+            },
+          });
+          expect(await listedFor()).not.toContain(leak.kept.id);
+          // A new row without it: shown.
+          const fine = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "cards"),
+            proposedValue: { value: [{ meta: { visibility: "private" } }] },
+          });
+          expect(await listedFor()).toEqual([fine.kept.id]);
+        },
+        SLOW
+      );
+
+      it(
+        "lets a translator dismiss a suggestion in the language their rules allow, and not one in another",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "dossiers",
+            overrideAccess: true,
+            data: { title: "A heron", alt: "english" },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          await site.t.nextly.update({
+            collection: "dossiers",
+            id,
+            locale: "fr",
+            overrideAccess: true,
+            data: { title: "Un héron", alt: "français", _overwrite: true },
+          } as never);
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const french = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "alt"),
+            collection: "dossiers",
+            language: "fr",
+          });
+          const english = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "alt"),
+            collection: "dossiers",
+            language: "en",
+          });
+          const inFrench = await route(
+            "DELETE",
+            `suggestions/${french.kept.id}`,
+            { cookie: site.cookies.translator }
+          );
+          expect(inFrench.status, JSON.stringify(inFrench.json)).toBe(200);
+          const inEnglish = await route(
+            "DELETE",
+            `suggestions/${english.kept.id}`,
+            { cookie: site.cookies.translator }
+          );
+          expect(inEnglish.status).not.toBe(200);
+          expect(
+            (
+              await db
+                .select(suggestionsTable)
+                .where(eq(db.table(suggestionsTable).id, english.kept.id))
+                .first()
+            )?.state
+          ).toBe("waiting");
+        },
+        SLOW
+      );
+
+      it(
+        "refuses a dismissal by one who may read the entry in the suggestion's language but not edit it there",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "folios",
+            overrideAccess: true,
+            data: { title: "A heron", alt: "english" },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          const db = site.suggestions().db;
+          const { kept } = await keepSuggestion(
+            db,
+            site.suggestions().dialect,
+            {
+              ...seedOf(id, "alt"),
+              collection: "folios",
+              language: "en",
+              contentHash: hashOf("english"),
+            }
+          );
+          // The translator reads it in English, so the read lets them see it.
+          const shown = await route("GET", `suggestions/${kept.id}`, {
+            cookie: site.cookies.translator,
+          });
+          expect(shown.status, JSON.stringify(shown.json)).toBe(200);
+          // They may edit the entry in French alone: no English dismissal.
+          const dismissed = await route("DELETE", `suggestions/${kept.id}`, {
+            cookie: site.cookies.translator,
+          });
+          expect(dismissed.status, JSON.stringify(dismissed.json)).toBe(403);
+          expect(
+            (
+              await db
+                .select(suggestionsTable)
+                .where(eq(db.table(suggestionsTable).id, kept.id))
+                .first()
+            )?.state
+          ).toBe("waiting");
+        },
+        SLOW
+      );
+
+      /** Every item of a document's list, page after page, at `limit` a page. */
+      async function everyPage(query: string, limit: number) {
+        const ids: unknown[] = [];
+        const metas: Record<string, unknown>[] = [];
+        for (let page = 1; page <= 10; page += 1) {
+          const answer = await route(
+            "GET",
+            `${query}&limit=${String(limit)}&page=${String(page)}`,
+            { cookie: site.cookies.editor }
+          );
+          expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+          const items = answer.json["items"] as Record<string, unknown>[];
+          const meta = answer.json["meta"] as Record<string, unknown>;
+          ids.push(...items.map(item => item["id"]));
+          metas.push(meta);
+          if (meta["hasNext"] !== true) break;
+        }
+        return { ids, metas };
+      }
+
+      it(
+        "pages a document's kept suggestions past one page, losing none, with honest page facts",
+        async () => {
+          const id = await entry("notes", "many kept");
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const made: string[] = [];
+          for (let index = 0; index < 105; index += 1) {
+            const { kept } = await keepSuggestion(db, dialect, {
+              ...seedOf(id, "alt"),
+              contentHash: hashOf("many kept"),
+            });
+            // Accepted, so the next one for the field is a new suggestion.
+            await moveSuggestion(db, kept.id, ["waiting"], "accepted", {
+              reviewerId: site.ids.editor ?? null,
+              reviewedAt: new Date(),
+              openKey: null,
+            });
+            made.push(kept.id);
+          }
+          const query = `suggestions?collection=notes&entry=${id}&all=true`;
+          const { ids, metas } = await everyPage(query, 100);
+          expect(ids).toHaveLength(105);
+          expect(new Set(ids)).toEqual(new Set(made));
+          expect(metas[0]).toMatchObject({
+            total: 105,
+            page: 1,
+            limit: 100,
+            totalPages: 2,
+            hasNext: true,
+            hasPrev: false,
+          });
+          expect(metas[1]).toMatchObject({ page: 2, hasNext: false });
+          // A modest page when none is asked for.
+          const first = await route("GET", query, {
+            cookie: site.cookies.editor,
+          });
+          expect(first.json["items"]).toHaveLength(50);
+          expect(first.json["meta"]).toMatchObject({ total: 105, limit: 50 });
+        },
+        SLOW
+      );
+
+      it(
+        "pages a document's open suggestions past one page, losing none of its targets",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "wide",
+            overrideAccess: true,
+            data: { f0: "a" },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const kept: string[] = [];
+          for (let index = 0; index < 105; index += 1) {
+            const field = `f${String(index)}`;
+            const one = await keepSuggestion(db, dialect, {
+              ...seedOf(id, field),
+              collection: "wide",
+              contentHash: hashOf(index === 0 ? "a" : null),
+            });
+            kept.push(one.kept.id);
+          }
+          const { ids } = await everyPage(
+            `suggestions?collection=wide&entry=${id}`,
+            100
+          );
+          expect(ids).toHaveLength(105);
+          expect(new Set(ids)).toEqual(new Set(kept));
+        },
+        SLOW
+      );
+
+      it(
+        "pages an entry's AI origins past one page, losing none, with honest page facts",
+        async () => {
+          const id = await entry("notes", "many origins");
+          const versions = Array.from({ length: 105 }, (_, index) => ({
+            versionNo: index + 1,
+            locale: null,
+          }));
+          await recordVersionOrigin(site.suggestions(), {
+            collection: "notes",
+            entryId: id,
+            language: null,
+            via: "draft",
+            attribution: {
+              taskOwner: OWNER,
+              taskName: "alt-draft",
+              taskVersion: 2,
+              provider: "stub",
+              model: "small",
+              personId: site.ids.editor ?? null,
+              agentId: null,
+              agentName: null,
+              startedBy: "api",
+              madeByKeyId: null,
+              runId: null,
+            },
+            versions,
+          });
+          const numbers: unknown[] = [];
+          const metas: Record<string, unknown>[] = [];
+          for (let page = 1; page <= 10; page += 1) {
+            const answer = await route(
+              "GET",
+              `suggestions/origins?collection=notes&entry=${id}&limit=100&page=${String(page)}`,
+              { cookie: site.cookies.editor }
+            );
+            expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+            const items = answer.json["items"] as Record<string, unknown>[];
+            const meta = answer.json["meta"] as Record<string, unknown>;
+            numbers.push(...items.map(item => item["versionNo"]));
+            metas.push(meta);
+            if (meta["hasNext"] !== true) break;
+          }
+          expect(numbers).toHaveLength(105);
+          expect(new Set(numbers)).toEqual(
+            new Set(versions.map(version => version.versionNo))
+          );
+          expect(metas[0]).toMatchObject({
+            total: 105,
+            page: 1,
+            limit: 100,
+            totalPages: 2,
+            hasNext: true,
+            hasPrev: false,
+          });
+          expect(metas[1]).toMatchObject({
+            page: 2,
+            hasNext: false,
+            hasPrev: true,
+          });
+        },
+        SLOW
+      );
+
+      it(
+        "refuses a page past the most a list answers, or no page at all",
+        async () => {
+          const id = await entry("notes", "page bounds");
+          for (const list of ["suggestions", "suggestions/origins"]) {
+            for (const asked of ["limit=101", "limit=0", "page=0"]) {
+              const answer = await route(
+                "GET",
+                `${list}?collection=notes&entry=${id}&${asked}`,
+                { cookie: site.cookies.editor }
+              );
+              expect(answer.status, `${list} ${asked}`).toBe(400);
+            }
+          }
+        },
+        SLOW
+      );
+
+      it(
+        "refuses an accept once the field's own rule closes it to the person, and leaves the suggestion open",
+        async () => {
+          const id = await entry("notes", "locked alt");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("notes", id);
+          const runId = (suggestion["attribution"] as { runId: string }).runId;
+          const updatesBefore = noteUpdates.count;
+          altLockedFor.add(site.ids.editor ?? "");
+          try {
+            const refused = await route(
+              "POST",
+              `suggestions/${String(suggestion["id"])}/accept`,
+              { cookie: site.cookies.editor }
+            );
+            expect(refused.status, JSON.stringify(refused.json)).toBe(403);
+          } finally {
+            altLockedFor.delete(site.ids.editor ?? "");
+          }
+          // Refused before the save: no hook ran.
+          expect(noteUpdates.count).toBe(updatesBefore);
+          expect((await read("notes", id))["alt"]).toBe("locked alt");
+          expect((await rowsOf(id))[0]).toMatchObject({
+            state: "waiting",
+            reviewerId: null,
+          });
+          expect((await ledgerRow(runId))?.result).toBe("waiting");
+        },
+        SLOW
+      );
+
+      it(
+        "refuses a suggestion for an entry that isn't there before a model is asked, whatever the task reads",
+        async () => {
+          const sent = site.models.requests.length;
+          const refused = await run(
+            "alt-blind",
+            "notes",
+            "0190a7f0-0000-7000-8000-00000000dead",
+            { user: site.ids.editor ?? "" }
+          );
+          expect(refused.code).toBe("AI_TARGET_NOT_FOUND");
+          expect(site.models.requests.length).toBe(sent);
+        },
+        SLOW
+      );
+
+      it(
+        "keeps a suggestion a person accepted while a newer one was replacing it",
+        async () => {
+          const id = await entry("notes", "race");
+          const db = site.suggestions().db;
+          const first = await keepSuggestion(
+            db,
+            site.suggestions().dialect,
+            seedOf(id, "alt")
+          );
+          // The accept lands between the replacement's read and its delete.
+          const racing = interleaved(db, tx =>
+            tx
+              .update(suggestionsTable, { state: "accepted", openKey: null })
+              .where(eq(tx.table(suggestionsTable).id, first.kept.id))
+          );
+          const { replaced } = await keepSuggestion(
+            racing,
+            site.suggestions().dialect,
+            seedOf(id, "alt")
+          );
+          expect(replaced).toEqual([]);
+          const rows = await rowsOf(id);
+          expect(rows.map(row => row.state).sort()).toEqual([
+            "accepted",
+            "waiting",
+          ]);
+        },
+        SLOW
+      );
+
+      it(
+        "leaves the run of a suggestion accepted during the clean-up to its accept",
+        async () => {
+          const id = await entry("notes", "late");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("notes", id);
+          const runId = (suggestion["attribution"] as { runId: string }).runId;
+          const db = site.suggestions().db;
+          const table = db.table(suggestionsTable);
+          await db
+            .update(suggestionsTable, {
+              createdAt: new Date(Date.now() - 31 * 24 * 60 * 60 * 1000),
+            })
+            .where(eq(table.id, String(suggestion["id"])));
+          // The accept claims it between the clean-up's read and its delete.
+          const racing = interleaved(db, tx =>
+            tx
+              .update(suggestionsTable, { state: "accepted", openKey: null })
+              .where(
+                eq(tx.table(suggestionsTable).id, String(suggestion["id"]))
+              )
+          );
+          await cleanUpSuggestions(
+            { db: racing },
+            new Date(),
+            new Date(Date.now() + 60_000)
+          );
+          expect((await rowsOf(id))[0]?.state).toBe("accepted");
+          // The accept's save finishes, and its run is kept.
+          await updateRunResult(db, runId, "kept");
+          expect((await ledgerRow(runId))?.result).toBe("kept");
+        },
+        SLOW
+      );
+
+      it(
+        "goes into this site's backup and never an export, and a restore brings it back by id",
+        async () => {
+          // A suggestion and a version origin, at least, from the cases above.
+          const db = site.suggestions().db;
+          const allOf = async () => ({
+            suggestions: (await db.select(suggestionsTable).all())
+              .map(row => row.id)
+              .sort(),
+            origins: (await db.select(versionOrigins).all())
+              .map(row => row.id)
+              .sort(),
+          });
+          const held = await allOf();
+          expect(held.suggestions.length).toBeGreaterThan(0);
+          expect(held.origins.length).toBeGreaterThan(0);
+          const ours = (part: { plugin: string; name: string }) =>
+            part.plugin === AI_PLUGIN_NAME &&
+            (part.name === "suggestions" || part.name === "version_origins");
+
+          const kit = archiveTestKit(site.t);
+          const exported = await kit.export({
+            kind: "export",
+            includePersonal: true,
+          });
+          expect(
+            exported.parts.filter(ours).flatMap(part => part.rows)
+          ).toEqual([]);
+          const backup = await kit.export({ kind: "backup" });
+          const carried = JSON.parse(
+            JSON.stringify(backup.parts.filter(ours))
+          ) as Parameters<typeof kit.importTables>[0];
+          expect(carried.flatMap(part => part.rows)).toHaveLength(
+            held.suggestions.length + held.origins.length
+          );
+
+          // Gone, then restored; handed twice, to no other effect.
+          await db
+            .delete(suggestionsTable)
+            .where(isNotNull(db.table(suggestionsTable).id));
+          await db
+            .delete(versionOrigins)
+            .where(isNotNull(db.table(versionOrigins).id));
+          await kit.importTables(carried, { sameSite: true });
+          await kit.importTables(carried, { sameSite: true });
+          expect(await allOf()).toEqual(held);
+        },
+        SLOW
+      );
+
+      it(
+        "keeps an unchanged relationship suggestion waiting: the review reads the target as the run did",
+        async () => {
+          const article = await entry("articles", "a");
+          const made = await site.t.nextly.create({
+            collection: "notes",
+            overrideAccess: true,
+            data: { title: "linked", alt: "x", related: article },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          expect(
+            await run(
+              "alt-suggestion",
+              "notes",
+              id,
+              { user: site.ids.editor ?? "" },
+              "related"
+            )
+          ).toEqual({ code: null, status: null });
+          const suggestion = await openOne("notes", id);
+          const reviewed = await route(
+            "GET",
+            `suggestions/${String(suggestion["id"])}`,
+            { cookie: site.cookies.editor }
+          );
+          expect(reviewed.status).toBe(200);
+          expect(reviewed.json["state"]).toBe("waiting");
+        },
+        SLOW
+      );
+
+      it(
+        "shows a structured proposal only to a reader whose read shows every value in it",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "notes",
+            overrideAccess: true,
+            data: {
+              title: "grouped",
+              alt: "x",
+              meta: { caption: "c", secret: "s" },
+            },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          const { kept } = await keepSuggestion(
+            site.suggestions().db,
+            site.suggestions().dialect,
+            {
+              ...seedOf(id, "meta"),
+              proposedValue: {
+                value: { caption: "new caption", secret: "leaked-secret" },
+              },
+            }
+          );
+          const list = `suggestions?collection=notes&entry=${id}`;
+          const detail = `suggestions/${kept.id}`;
+          // The control: a reader who may read the child sees the proposal.
+          const shown = await route("GET", list, {
+            cookie: site.cookies.reader,
+          });
+          expect(shown.json["items"]).toHaveLength(1);
+          secretHiddenFrom.add(site.ids.reader ?? "");
+          try {
+            const listed = await route("GET", list, {
+              cookie: site.cookies.reader,
+            });
+            expect(listed.json["items"]).toEqual([]);
+            const alone = await route("GET", detail, {
+              cookie: site.cookies.reader,
+            });
+            expect(alone.status).toBe(404);
+            expect(JSON.stringify([listed.json, alone.json])).not.toContain(
+              "leaked-secret"
+            );
+          } finally {
+            secretHiddenFrom.delete(site.ids.reader ?? "");
+          }
+        },
+        SLOW
+      );
+
+      it(
+        "accepts a proposal a hook changes as it saves it, once",
+        async () => {
+          const id = await entry("notes", "plain");
+          const { kept } = await keepSuggestion(
+            site.suggestions().db,
+            site.suggestions().dialect,
+            {
+              ...seedOf(id, "alt"),
+              contentHash: hashOf("plain"),
+              proposedValue: { value: "  padded alt  " },
+            }
+          );
+          const updatesBefore = noteUpdates.count;
+          const accepted = await route(
+            "POST",
+            `suggestions/${kept.id}/accept`,
+            { cookie: site.cookies.editor }
+          );
+          expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+          expect((await read("notes", id))["alt"]).toBe("padded alt");
+          expect((await rowsOf(id))[0]?.state).toBe("accepted");
+          expect(noteUpdates.count - updatesBefore).toBe(1);
+        },
+        SLOW
+      );
+
+      it(
+        "holds one open suggestion per target when two runs finish at once",
+        async () => {
+          const id = await entry("notes", "twice");
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const first = await keepSuggestion(db, dialect, seedOf(id, "alt"));
+          // The second read nothing to replace, as a run that read before the
+          // first committed does.
+          const { kept, replaced } = await keepSuggestion(
+            staleOnce(db),
+            dialect,
+            seedOf(id, "alt")
+          );
+          expect(replaced.map(row => row.id)).toEqual([first.kept.id]);
+          const open = (await rowsOf(id)).filter(
+            row => row.state === "waiting"
+          );
+          expect(open.map(row => row.id)).toEqual([kept.id]);
+        },
+        SLOW
+      );
+
+      it(
+        "records a run whose suggestion was replaced before its row was written as discarded",
+        async () => {
+          const id = await entry("notes", "early");
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const runId = newRunId();
+          const first = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "alt"),
+            runId,
+          });
+          // A newer run replaces it before the first run's row exists: its
+          // decision falls on no row.
+          await keepSuggestion(db, dialect, seedOf(id, "alt"));
+          const deps = {
+            runtime: site.runtime(),
+            site: pipelineSiteOf(site.runtime()),
+          };
+          noteRunStart(deps, { startedBy: "api", jobId: null });
+          await recordUsage(
+            {
+              task: { owner: OWNER, name: "alt-suggestion", version: 2 },
+              role: "fast",
+              provider: "stub",
+              model: "small",
+              usage: {
+                model: "small",
+                tokensIn: 5,
+                tokensOut: 3,
+                estimatedCostMicroUsd: null,
+              },
+              result: "answered",
+              code: null,
+              leftOutFields: 0,
+              personId: site.ids.editor ?? null,
+              agentId: null,
+              runId,
+              awaitsReview: true,
+              suggestionId: first.kept.id,
+            },
+            deps
+          );
+          expect((await ledgerRow(runId))?.result).toBe("discarded");
+        },
+        SLOW
+      );
+
+      it(
+        "leaves a run waiting while an accept has only claimed its suggestion, so a failed save and a later dismissal settle it discarded",
+        async () => {
+          const id = await entry("notes", "claimed");
+          // A run first, as every site's first run starts the package.
+          await run(
+            "alt-suggestion",
+            "notes",
+            id,
+            { user: site.ids.editor ?? "" },
+            "title"
+          );
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const runId = newRunId();
+          const { kept } = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "alt"),
+            runId,
+          });
+          // A person's accept claims it, its save not yet done, when the
+          // run's row is written.
+          await moveSuggestion(db, kept.id, ["waiting"], "accepting", {
+            reviewerId: site.ids.editor ?? null,
+            reviewedAt: new Date(),
+            openKey: null,
+          });
+          const deps = {
+            runtime: site.runtime(),
+            site: pipelineSiteOf(site.runtime()),
+          };
+          noteRunStart(deps, { startedBy: "api", jobId: null });
+          await recordUsage(
+            {
+              task: { owner: OWNER, name: "alt-suggestion", version: 2 },
+              role: "fast",
+              provider: "stub",
+              model: "small",
+              usage: {
+                model: "small",
+                tokensIn: 5,
+                tokensOut: 3,
+                estimatedCostMicroUsd: null,
+              },
+              result: "answered",
+              code: null,
+              leftOutFields: 0,
+              personId: site.ids.editor ?? null,
+              agentId: null,
+              runId,
+              awaitsReview: true,
+              suggestionId: kept.id,
+            },
+            deps
+          );
+          expect((await ledgerRow(runId))?.result).toBe("waiting");
+          // The save fails: the suggestion is put back, open again.
+          await moveSuggestion(db, kept.id, ["accepting"], "waiting", {
+            reviewerId: null,
+            reviewedAt: null,
+            openKey: openKeyOf({
+              collection: "notes",
+              entryId: id,
+              field: "alt",
+              language: null,
+            }),
+          });
+          const dismissed = await route("DELETE", `suggestions/${kept.id}`, {
+            cookie: site.cookies.editor,
+          });
+          expect(dismissed.status, JSON.stringify(dismissed.json)).toBe(200);
+          expect((await ledgerRow(runId))?.result).toBe("discarded");
+        },
+        SLOW
+      );
+
+      it(
+        "attributes an accept to exactly the version its save recorded, though the same person saves again before the origin is written",
+        async () => {
+          const id = await entry("articles", "old alt");
+          await run("alt-suggestion", "articles", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("articles", id);
+          // Paused between the accept's save and its origin being written:
+          // when the accept settles the run's ledger row (the step just
+          // before), the same person saves the entry again.
+          const started = site.suggestions() as { db: Db };
+          const db = started.db;
+          let competing: number | null | undefined;
+          started.db = new Proxy(db, {
+            get(target, prop, receiver) {
+              if (prop === "update") {
+                return (table: unknown, set: unknown) => {
+                  const builder = target.update(
+                    table as Parameters<Db["update"]>[0],
+                    set as Parameters<Db["update"]>[1]
+                  );
+                  if (table !== usageTable || competing !== undefined) {
+                    return builder;
+                  }
+                  return {
+                    where: async (condition: unknown) => {
+                      await site.t.nextly.update({
+                        collection: "articles",
+                        id,
+                        overrideAccess: true,
+                        user: { id: site.ids.editor },
+                        data: { title: "Edited meanwhile", _overwrite: true },
+                      } as never);
+                      competing =
+                        (await versionsOf("articles", id))[0]?.versionNo ??
+                        null;
+                      return builder.where(
+                        condition as Parameters<typeof builder.where>[0]
+                      );
+                    },
+                  };
+                };
+              }
+              const value: unknown = Reflect.get(target, prop, receiver);
+              return typeof value === "function" ? value.bind(target) : value;
+            },
+          });
+          let accepted: Answer;
+          try {
+            accepted = await route(
+              "POST",
+              `suggestions/${String(suggestion["id"])}/accept`,
+              { cookie: site.cookies.editor }
+            );
+          } finally {
+            started.db = db;
+          }
+          expect(accepted.status).toBe(200);
+          const versions = await versionsOf("articles", id);
+          // The competing save is the newest version, by the same person.
+          expect(competing).toBe(versions[0]?.versionNo);
+          const acceptedVersion = versions[1]?.versionNo;
+          const origins = await route(
+            "GET",
+            `suggestions/origins?collection=articles&entry=${id}`,
+            { cookie: site.cookies.editor }
+          );
+          const items = origins.json["items"] as Record<string, unknown>[];
+          expect(items.map(item => item["versionNo"])).toEqual([
+            acceptedVersion,
+          ]);
+        },
+        SLOW
+      );
+
+      it(
+        "lists a document's suggestions in the languages the caller may read it in, leaving out the others",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "pages",
+            overrideAccess: true,
+            data: { title: "A page", alt: "page alt" },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const english = await keepSuggestion(db, dialect, {
+            ...seedOf(id, "alt"),
+            collection: "pages",
+            language: "en",
+          });
+          await keepSuggestion(db, dialect, {
+            ...seedOf(id, "alt"),
+            collection: "pages",
+            language: "fr",
+          });
+          const listed = await route(
+            "GET",
+            `suggestions?collection=pages&entry=${id}`,
+            { cookie: site.cookies.editor }
+          );
+          expect(listed.status, JSON.stringify(listed.json)).toBe(200);
+          expect(
+            (listed.json["items"] as Record<string, unknown>[]).map(
+              item => item["id"]
+            )
+          ).toEqual([english.kept.id]);
+        },
+        SLOW
+      );
+
+      it(
+        "lists a French suggestion to a caller who may read the entry in French but not in the default language",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "leaflets",
+            overrideAccess: true,
+            data: { title: "A leaflet", alt: "leaflet alt" },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          await site.t.nextly.update({
+            collection: "leaflets",
+            id,
+            locale: "fr",
+            overrideAccess: true,
+            data: { title: "Un dépliant", alt: "texte", _overwrite: true },
+          } as never);
+          const { kept } = await keepSuggestion(
+            site.suggestions().db,
+            site.suggestions().dialect,
+            { ...seedOf(id, "alt"), collection: "leaflets", language: "fr" }
+          );
+          const listed = await route(
+            "GET",
+            `suggestions?collection=leaflets&entry=${id}`,
+            { cookie: site.cookies.editor }
+          );
+          expect(listed.status, JSON.stringify(listed.json)).toBe(200);
+          expect(
+            (listed.json["items"] as Record<string, unknown>[]).map(
+              item => item["id"]
+            )
+          ).toEqual([kept.id]);
+        },
+        SLOW
+      );
+
+      it(
+        "opens an accept's claim again once its lease lapses, while a live claim still blocks",
+        async () => {
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const table = db.table(suggestionsTable);
+          // A claim whose accept stopped mid-save, made longer ago than the
+          // lease: open again.
+          const staleId = await entry("notes", "stale");
+          const stale = await keepSuggestion(db, dialect, {
+            ...seedOf(staleId, "alt"),
+            contentHash: hashOf("stale"),
+          });
+          await claimForAccept(db, stale.kept.id, {
+            reviewerId: site.ids.editor ?? "",
+            reviewedAt: new Date(Date.now() - ACCEPT_CLAIM_LEASE_MS - 60_000),
+          });
+          const listed = await openOne("notes", staleId);
+          expect(listed["state"]).toBe("waiting");
+          const accepted = await route(
+            "POST",
+            `suggestions/${stale.kept.id}/accept`,
+            { cookie: site.cookies.editor }
+          );
+          expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+          expect((await rowsOf(staleId))[0]?.state).toBe("accepted");
+
+          // A live claim blocks a second accept and a dismissal.
+          const liveId = await entry("notes", "live");
+          const live = await keepSuggestion(db, dialect, {
+            ...seedOf(liveId, "alt"),
+            contentHash: hashOf("live"),
+          });
+          await claimForAccept(db, live.kept.id, {
+            reviewerId: site.ids.editor ?? "",
+            reviewedAt: new Date(),
+          });
+          const blocked = await route(
+            "POST",
+            `suggestions/${live.kept.id}/accept`,
+            { cookie: site.cookies.editor }
+          );
+          expect(blocked.status).toBe(409);
+          const notDismissed = await route(
+            "DELETE",
+            `suggestions/${live.kept.id}`,
+            { cookie: site.cookies.editor }
+          );
+          expect(notDismissed.status).toBe(409);
+          expect(
+            (
+              await db
+                .select(suggestionsTable)
+                .where(eq(table.id, live.kept.id))
+                .first()
+            )?.state
+          ).toBe("accepting");
+        },
+        SLOW
+      );
+
+      it(
+        "ends only its own claim: an accept whose claim lapsed and was taken again neither completes nor reopens the newer one",
+        async () => {
+          const db = site.suggestions().db;
+          const table = db.table(suggestionsTable);
+          /** Mid-save: the accept's claim lapses, and a second person claims it. */
+          const takenDuringSave = (id: string, then?: () => never) => {
+            const taken: { claim: unknown } = { claim: null };
+            noteSaving.during = async () => {
+              await db
+                .update(suggestionsTable, {
+                  reviewedAt: new Date(
+                    Date.now() - ACCEPT_CLAIM_LEASE_MS - 60_000
+                  ),
+                })
+                .where(eq(table.id, id));
+              taken.claim = await claimForAccept(db, id, {
+                reviewerId: "second-person",
+                reviewedAt: new Date(),
+              });
+              then?.();
+            };
+            return taken;
+          };
+          try {
+            // The first accept's save finishes late: it doesn't complete the
+            // second person's claim.
+            const doneId = await entry("notes", "late done");
+            await run("alt-suggestion", "notes", doneId, {
+              user: site.ids.editor ?? "",
+            });
+            const done = String((await openOne("notes", doneId))["id"]);
+            const first = takenDuringSave(done);
+            const late = await route("POST", `suggestions/${done}/accept`, {
+              cookie: site.cookies.editor,
+            });
+            expect(first.claim).not.toBeNull();
+            expect(late.status, JSON.stringify(late.json)).toBe(409);
+            const held = (await rowsOf(doneId))[0];
+            expect(held?.state).toBe("accepting");
+            expect(held?.reviewerId).toBe("second-person");
+
+            // The first accept's save fails late: it doesn't reopen the
+            // second person's claim.
+            const failId = await entry("notes", "late fail");
+            await run("alt-suggestion", "notes", failId, {
+              user: site.ids.editor ?? "",
+            });
+            const fail = String((await openOne("notes", failId))["id"]);
+            const second = takenDuringSave(fail, () => {
+              throw new Error("The save failed.");
+            });
+            const failed = await route("POST", `suggestions/${fail}/accept`, {
+              cookie: site.cookies.editor,
+            });
+            expect(second.claim).not.toBeNull();
+            expect(failed.status).not.toBe(200);
+            const kept = (await rowsOf(failId))[0];
+            expect(kept?.state).toBe("accepting");
+            expect(kept?.reviewerId).toBe("second-person");
+          } finally {
+            noteSaving.during = undefined;
+          }
+        },
+        SLOW
+      );
+
+      it(
+        "refuses a target naming a field in another case, before anything is sent",
+        async () => {
+          const id = await entry("notes", "case");
+          const sent = site.models.requests.length;
+          const refused = await run(
+            "alt-suggestion",
+            "notes",
+            id,
+            { user: site.ids.editor ?? "" },
+            "ALT"
+          );
+          expect(refused.status).toBe(400);
+          expect(site.models.requests.length).toBe(sent);
+          expect(await rowsOf(id)).toHaveLength(0);
+        },
+        SLOW
+      );
+
+      it(
+        "records an origin against its version's own language, none for a version of the shared part",
+        async () => {
+          const id = await entry("notes", "origin language");
+          await recordVersionOrigin(site.suggestions(), {
+            collection: "notes",
+            entryId: id,
+            // The result named the default language, as every result does;
+            // the version it wrote holds no language's values.
+            language: "en",
+            via: "draft",
+            attribution: {
+              taskOwner: OWNER,
+              taskName: "alt-draft",
+              taskVersion: 2,
+              provider: "stub",
+              model: "small",
+              personId: site.ids.editor ?? null,
+              agentId: null,
+              agentName: null,
+              startedBy: "api",
+              madeByKeyId: null,
+              runId: null,
+            },
+            versions: [
+              { versionNo: 7, locale: null },
+              { versionNo: 8, locale: "fr" },
+            ],
+          });
+          const origins = await aiOriginsOfEntry(
+            site.suggestions().db,
+            "notes",
+            id,
+            { page: 1, limit: 100 }
+          );
+          expect(
+            origins.items
+              .map(origin => [origin.versionNo, origin.language])
+              .sort((a, b) => Number(a[0]) - Number(b[0]))
+          ).toEqual([
+            [7, null],
+            [8, "fr"],
+          ]);
+        },
+        SLOW
+      );
+
+      it(
+        "keeps a French suggestion off every language until it's accepted, and its accept changes only French",
+        async () => {
+          const made = await site.t.nextly.create({
+            collection: "brochures",
+            overrideAccess: true,
+            data: { title: "A heron", alt: "english alt", credit: "shared" },
+          } as never);
+          const id = String(
+            (made as unknown as { item: { id: string | number } }).item.id
+          );
+          await site.t.nextly.update({
+            collection: "brochures",
+            id,
+            locale: "fr",
+            overrideAccess: true,
+            data: { title: "Un héron", alt: "texte", _overwrite: true },
+          } as never);
+          /** The brochure as stored, in `locale`. */
+          const storedIn = async (locale: string) =>
+            (await site.t.nextly.findByID({
+              collection: "brochures",
+              id,
+              locale,
+              overrideAccess: true,
+            } as never)) as unknown as Record<string, unknown>;
+          const editor = { user: site.ids.editor ?? "" };
+
+          // A French run for the field every language shares is refused
+          // before a model is paid.
+          const sent = site.models.requests.length;
+          const shared = await run(
+            "alt-suggestion",
+            "brochures",
+            id,
+            editor,
+            "credit",
+            "fr"
+          );
+          expect(shared.status).toBe(400);
+          expect(site.models.requests.length).toBe(sent);
+          expect(await rowsOf(id)).toHaveLength(0);
+
+          // A French suggestion changes nothing anywhere until it's accepted.
+          await run("alt-suggestion", "brochures", id, editor, "alt", "fr");
+          const french = await openOne("brochures", id);
+          expect(french["language"]).toBe("fr");
+          expect((await storedIn("fr"))["alt"]).toBe("texte");
+          expect((await storedIn("en"))["alt"]).toBe("english alt");
+          for (const locale of ["en", "fr"]) {
+            expect((await storedIn(locale))["credit"]).toBe("shared");
+          }
+
+          // Accepted in French: French's value changes, and nothing else.
+          const accepted = await route(
+            "POST",
+            `suggestions/${String(french["id"])}/accept`,
+            { cookie: site.cookies.editor }
+          );
+          expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+          expect((await storedIn("fr"))["alt"]).toBe(ANSWER);
+          expect((await storedIn("fr"))["title"]).toBe("Un héron");
+          expect((await storedIn("en"))["alt"]).toBe("english alt");
+          expect((await storedIn("en"))["title"]).toBe("A heron");
+          for (const locale of ["en", "fr"]) {
+            expect((await storedIn(locale))["credit"]).toBe("shared");
+          }
+        },
+        SLOW
+      );
+
+      it(
+        "discards a lapsed claim, not reopens it, once a newer suggestion holds its target",
+        async () => {
+          const db = site.suggestions().db;
+          const table = db.table(suggestionsTable);
+          const id = await entry("notes", "lapsed behind newer");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const claimed = await openOne("notes", id);
+          const claimedRun = (claimed["attribution"] as { runId: string })
+            .runId;
+          await claimForAccept(db, String(claimed["id"]), {
+            reviewerId: site.ids.editor ?? "",
+            reviewedAt: new Date(),
+          });
+          // A live claim is not replaced: the next run's suggestion lands
+          // beside it and takes the target.
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          expect(await rowsOf(id)).toHaveLength(2);
+          await db
+            .update(suggestionsTable, {
+              reviewedAt: new Date(Date.now() - ACCEPT_CLAIM_LEASE_MS - 60_000),
+            })
+            .where(eq(table.id, String(claimed["id"])));
+
+          const newer = await openOne("notes", id);
+          expect(newer["id"]).not.toBe(claimed["id"]);
+          expect((await rowsOf(id)).map(row => row.id)).toEqual([newer["id"]]);
+          expect((await ledgerRow(claimedRun))?.result).toBe("discarded");
+        },
+        SLOW
+      );
+
+      it(
+        "takes naming the default language and naming none as one target",
+        async () => {
+          const id = await entry("notes", "default");
+          await run("alt-suggestion", "notes", id, {
+            user: site.ids.editor ?? "",
+          });
+          const first = await openOne("notes", id);
+          expect(first["language"]).toBe("en");
+          await run(
+            "alt-suggestion",
+            "notes",
+            id,
+            { user: site.ids.editor ?? "" },
+            "alt",
+            "en"
+          );
+          const second = await openOne("notes", id);
+          expect(second["id"]).not.toBe(first["id"]);
+          expect(second["language"]).toBe("en");
+          const runId = (first["attribution"] as { runId: string }).runId;
+          expect((await ledgerRow(runId))?.result).toBe("discarded");
+        },
+        SLOW
+      );
+
+      it(
+        "reviews the working draft: a pending edit to the field outdates the suggestion and must be seen before it is overwritten",
+        async () => {
+          const id = await entry("articles", "live alt");
+          await run("alt-suggestion", "articles", id, {
+            user: site.ids.editor ?? "",
+          });
+          const suggestion = await openOne("articles", id);
+          const path = `suggestions/${String(suggestion["id"])}`;
+          // A person's edit held as the published entry's working draft.
+          await site.t.nextly.update({
+            collection: "articles",
+            id,
+            overrideAccess: true,
+            data: { alt: "a pending human edit", _overwrite: true },
+          } as never);
+          expect((await read("articles", id))["alt"]).toBe("live alt");
+
+          const reviewed = await route("GET", path, {
+            cookie: site.cookies.editor,
+          });
+          expect(reviewed.json).toMatchObject({
+            state: "outdated",
+            currentValue: "a pending human edit",
+          });
+          const unseen = await route("POST", `${path}/accept`, {
+            cookie: site.cookies.editor,
+          });
+          expect(unseen.status).toBe(409);
+          expect((await read("articles", id, true))["alt"]).toBe(
+            "a pending human edit"
+          );
+          const seen = await route(
+            "POST",
+            `${path}/accept`,
+            { cookie: site.cookies.editor },
+            { seenHash: reviewed.json["currentHash"] }
+          );
+          expect(seen.status, JSON.stringify(seen.json)).toBe(200);
+          expect((await read("articles", id, true))["alt"]).toBe(ANSWER);
+        },
+        SLOW
+      );
+
+      it(
+        "restores a backup's open suggestion over the site's open one for the same target",
+        async () => {
+          const id = await entry("notes", "restored");
+          const db = site.suggestions().db;
+          const dialect = site.suggestions().dialect;
+          const archived = await keepSuggestion(db, dialect, seedOf(id, "alt"));
+          const kit = archiveTestKit(site.t);
+          const backup = await kit.export({ kind: "backup" });
+          const carried = JSON.parse(
+            JSON.stringify(
+              backup.parts.filter(
+                part =>
+                  part.plugin === AI_PLUGIN_NAME && part.name === "suggestions"
+              )
+            )
+          ) as Parameters<typeof kit.importTables>[0];
+          // The site moves on: its own open suggestion for the same target.
+          const own = await keepSuggestion(db, dialect, seedOf(id, "alt"));
+          await kit.importTables(carried, { sameSite: true });
+          const open = (await rowsOf(id)).filter(
+            row => row.state === "waiting"
+          );
+          expect(open.map(row => row.id)).toEqual([archived.kept.id]);
+          expect((await rowsOf(id)).map(row => row.id)).not.toContain(
+            own.kept.id
+          );
+        },
+        SLOW
+      );
+
+      it(
+        "removes open suggestions 30 days after they were made and accepted ones 13 months after they were accepted",
+        async () => {
+          const id = await entry("notes", "old");
+          const db = site.suggestions().db;
+          const now = new Date();
+          const day = 24 * 60 * 60 * 1000;
+          const seed = async (
+            field: string,
+            state: string,
+            createdAt: Date,
+            reviewedAt: Date | null = null
+          ) => {
+            const { kept } = await keepSuggestion(
+              db,
+              site.suggestions().dialect,
+              {
+                collection: "notes",
+                entryId: id,
+                field,
+                language: null,
+                proposedValue: { value: field },
+                contentHash: hashOf("old"),
+                taskOwner: OWNER,
+                taskName: "alt-suggestion",
+                taskVersion: 2,
+                provider: "stub",
+                model: "small",
+                personId: null,
+                agentId: null,
+                agentName: null,
+                startedBy: "api",
+                madeByKeyId: null,
+                runId: null,
+              }
+            );
+            await db
+              .update(suggestionsTable, {
+                state,
+                createdAt,
+                reviewedAt,
+              })
+              .where(eq(db.table(suggestionsTable).id, kept.id));
+          };
+          const daysAgo = (days: number) =>
+            new Date(now.getTime() - days * day);
+          await seed("waiting29", "waiting", daysAgo(29));
+          await seed("waiting31", "waiting", daysAgo(31));
+          await seed("outdated29", "outdated", daysAgo(29));
+          await seed("outdated31", "outdated", daysAgo(31));
+          // Accepted about 12 months ago, and about 14.
+          await seed("accepted12m", "accepted", daysAgo(380), daysAgo(365));
+          await seed("accepted14m", "accepted", daysAgo(440), daysAgo(430));
+
+          expect(
+            await cleanUpSuggestions(
+              site.suggestions(),
+              now,
+              new Date(Date.now() + 60_000),
+              2
+            )
+          ).toBe("done");
+          expect((await rowsOf(id)).map(row => row.field).sort()).toEqual([
+            "accepted12m",
+            "outdated29",
+            "waiting29",
+          ]);
+        },
+        SLOW
+      );
+    }
+  );
+}
+
+/** A suggestion for `field` of the notes entry `entryId`, as the store keeps one. */
+function seedOf(entryId: string, field: string) {
+  return {
+    collection: "notes",
+    entryId,
+    field,
+    language: null,
+    proposedValue: { value: field },
+    contentHash: hashOf(null),
+    taskOwner: OWNER,
+    taskName: "alt-suggestion",
+    taskVersion: 2,
+    provider: "stub",
+    model: "small",
+    personId: null,
+    agentId: null,
+    agentName: null,
+    startedBy: "api",
+    madeByKeyId: null,
+    runId: null,
+  };
+}
+
+type Db = SuggestionSite["db"];
+
+/**
+ * `db`, with `between` run once just before its first delete (inside a
+ * transaction, on the transaction): another request's write landing between
+ * a read and the delete that follows it.
+ */
+function interleaved(
+  db: Db,
+  between: (tx: Pick<Db, "update" | "table">) => Promise<unknown>
+): Db {
+  let ran = false;
+  const wrap = <T extends Pick<Db, "delete" | "update" | "table">>(
+    handle: T
+  ): T =>
+    new Proxy(handle, {
+      get(target, prop, receiver) {
+        if (prop === "delete") {
+          return (table: Parameters<Db["delete"]>[0]) => ({
+            where: async (
+              condition: Parameters<ReturnType<Db["delete"]>["where"]>[0]
+            ) => {
+              if (!ran) {
+                ran = true;
+                await between(target);
+              }
+              return target.delete(table).where(condition);
+            },
+          });
+        }
+        if (prop === "transaction") {
+          return (work: (tx: unknown) => Promise<unknown>) =>
+            db.transaction(tx => work(wrap(tx)));
+        }
+        const value: unknown = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  return wrap(db);
+}
+
+/**
+ * `db`, whose first select inside a transaction finds nothing: a writer that
+ * read before another writer's row was committed.
+ */
+function staleOnce(db: Db): Db {
+  let stale = true;
+  const wrapTx = <T extends object>(tx: T): T =>
+    new Proxy(tx, {
+      get(target, prop, receiver) {
+        if (prop === "select" && stale) {
+          return () => ({
+            where: () => ({
+              all: () => {
+                stale = false;
+                return Promise.resolve([]);
+              },
+            }),
+          });
+        }
+        const value: unknown = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+  return new Proxy(db, {
+    get(target, prop, receiver) {
+      if (prop === "transaction") {
+        return (work: (tx: unknown) => Promise<unknown>) =>
+          target.transaction(tx => work(wrapTx(tx)));
+      }
+      const value: unknown = Reflect.get(target, prop, receiver);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+/** Each permission's id, by its slug. */
+async function permissionIds(t: TestNextly, slugs: readonly string[]) {
+  const all = (
+    await t.nextly.permissions.find({ overrideAccess: true, limit: 1000 })
+  ).items as { id: unknown; slug: string }[];
+  return slugs.map(slug => {
+    const found = all.find(permission => permission.slug === slug);
+    if (found === undefined) throw new Error(`no permission ${slug}`);
+    return String(found.id);
+  });
+}
+
+/** A new role of exactly `slugs`, by its id. */
+async function roleWith(t: TestNextly, slug: string, slugs: string[]) {
+  const role = await t.nextly.roles.create({
+    data: { name: slug, slug, permissionIds: await permissionIds(t, slugs) },
+  } as never);
+  return String((role as { item: { id: unknown } }).item.id);
+}
+
+/** A person holding the role `roleId`, by their id. */
+async function personIn(
+  t: TestNextly,
+  name: string,
+  email: string,
+  roleId: string | null
+) {
+  const made = await t.nextly.users.create({
+    email,
+    password: "Password123!",
+    data: { name, isActive: true },
+  });
+  const id = String((made.item as { id: string | number }).id);
+  if (roleId !== null) {
+    const assigned = await new ServiceContainer(
+      t.adapter
+    ).userRoles.assignRoleToUser(id, roleId);
+    if (!assigned.success) throw new Error(assigned.message);
+  }
+  return id;
+}
+
+/** A session cookie for `userId`, as signing in makes one. */
+async function sessionOf(userId: string, name: string, email: string) {
+  const token = await signAccessToken(
+    buildClaims({
+      userId,
+      email,
+      name,
+      image: null,
+      roleIds: [],
+      sessionEpoch: 0,
+    }),
+    process.env.NEXTLY_SECRET ?? ""
+  );
+  return `nextly_session=${token}`;
+}
+
+/** The site, its model server, its people, their sessions and keys. */
+async function startSite(dialect: TestDialect): Promise<Site> {
+  vi.stubEnv("AI_STUB_KEY", "sk-stub-suggestions");
+  const models = await startStubModelServer(ANSWER);
+  let runtime: AIRuntime | undefined;
+  const ai = aiPlugin(
+    {
+      providers: [
+        {
+          kind: "openai-compatible",
+          id: "stub",
+          baseURL: models.baseURL,
+          apiKeyEnv: "AI_STUB_KEY",
+        },
+      ],
+      roles: { fast: { provider: "stub", model: "small" } },
+    },
+    started => {
+      runtime = started;
+      return pipelineRunner(started, { site: pipelineSiteOf(started) });
+    }
+  );
+  const t = await createTestNextly({
+    ...(dialect === "sqlite" ? {} : { dialect }),
+    localization: { locales: ["en", "fr"], defaultLocale: "en" },
+    collections: [
+      {
+        // Translated, and closed to a read in the default language.
+        slug: "leaflets",
+        localized: true,
+        access: {
+          read: ({ locale }: { locale?: string }) => locale !== "en",
+        },
+        fields: [
+          { name: "title", type: "text" as const, localized: true },
+          { name: "alt", type: "text" as const, localized: true },
+        ],
+      },
+      {
+        // Translated, with one value every language shares.
+        slug: "brochures",
+        localized: true,
+        fields: [
+          { name: "title", type: "text" as const, localized: true },
+          { name: "alt", type: "text" as const, localized: true },
+          { name: "credit", type: "text" as const, localized: false },
+        ],
+      },
+      {
+        // More fields than one page of a document's suggestions holds. Long
+        // text, kept out of the row, so 105 of them fit MySQL's row size.
+        slug: "wide",
+        fields: Array.from({ length: 105 }, (_, index) => ({
+          name: `f${String(index)}`,
+          type: "textarea" as const,
+        })),
+      },
+      {
+        // Translated, read in every language and changed in French alone.
+        slug: "folios",
+        localized: true,
+        access: {
+          read: () => true,
+          update: ({ locale }: { locale?: string }) => locale === "fr",
+        },
+        fields: [
+          { name: "title", type: "text" as const, localized: true },
+          { name: "alt", type: "text" as const, localized: true },
+        ],
+      },
+      {
+        // Translated, read and changed in French alone.
+        slug: "dossiers",
+        localized: true,
+        access: {
+          read: ({ locale }: { locale?: string }) => locale === "fr",
+          update: ({ locale }: { locale?: string }) => locale === "fr",
+        },
+        fields: [
+          { name: "title", type: "text" as const, localized: true },
+          { name: "alt", type: "text" as const, localized: true },
+        ],
+      },
+      {
+        // Translated, and closed to a read in French.
+        slug: "pages",
+        localized: true,
+        access: {
+          read: ({ locale }: { locale?: string }) => locale !== "fr",
+        },
+        fields: [
+          { name: "title", type: "text" as const, localized: true },
+          { name: "alt", type: "text" as const, localized: true },
+        ],
+      },
+      {
+        slug: "articles",
+        status: true,
+        versions: { drafts: true },
+        fields: [
+          { name: "title", type: "text" as const },
+          { name: "alt", type: "text" as const },
+        ],
+      },
+      {
+        slug: "notes",
+        hooks: {
+          beforeChange: [
+            async ({
+              data,
+              operation,
+            }: {
+              data?: Record<string, unknown>;
+              operation?: string;
+            }) => {
+              if (operation === "update") {
+                noteUpdates.count += 1;
+                const during = noteSaving.during;
+                noteSaving.during = undefined;
+                if (during !== undefined) await during();
+              }
+              // Alt text is kept trimmed: a hook that changes the value a
+              // save stores without refusing it.
+              const alt = data?.["alt"];
+              return typeof alt === "string"
+                ? { ...data, alt: alt.trim() }
+                : data;
+            },
+          ],
+        },
+        fields: [
+          { name: "title", type: "text" as const },
+          {
+            name: "alt",
+            type: "text" as const,
+            access: {
+              read: (args: { user?: unknown }) =>
+                !altHiddenFrom.has(callerIdOf(args)),
+              update: (args: { user?: unknown }) =>
+                !altLockedFor.has(callerIdOf(args)),
+            },
+          },
+          {
+            name: "related",
+            type: "relationship" as const,
+            relationTo: "articles",
+          },
+          {
+            // A list whose rows' secret is readable only on a public row.
+            name: "rows",
+            type: "repeater" as const,
+            fields: [
+              { name: "visibility", type: "text" as const },
+              {
+                name: "secret",
+                type: "text" as const,
+                access: {
+                  read: ({ data }: { data?: Record<string, unknown> }) =>
+                    data?.["visibility"] === "public",
+                },
+              },
+            ],
+          },
+          {
+            // A list whose rows hold a group, whose secret is readable only
+            // where the group says it is public.
+            name: "cards",
+            type: "repeater" as const,
+            fields: [
+              {
+                name: "meta",
+                type: "group" as const,
+                fields: [
+                  { name: "visibility", type: "text" as const },
+                  {
+                    name: "secret",
+                    type: "text" as const,
+                    access: {
+                      read: ({ data }: { data?: Record<string, unknown> }) =>
+                        data?.["visibility"] === "public",
+                    },
+                  },
+                ],
+              },
+            ],
+          },
+          {
+            // JSON: one value, whatever properties it holds, read by whoever
+            // may read the alt text.
+            name: "data",
+            type: "json" as const,
+            access: {
+              read: (args: { user?: unknown }) =>
+                !altHiddenFrom.has(callerIdOf(args)),
+            },
+          },
+          {
+            name: "meta",
+            type: "group" as const,
+            fields: [
+              { name: "caption", type: "text" as const },
+              {
+                name: "secret",
+                type: "text" as const,
+                access: {
+                  read: (args: { user?: unknown }) =>
+                    !secretHiddenFrom.has(callerIdOf(args)),
+                },
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    seedPublic: true,
+    plugins: [
+      definePlugin({
+        name: OWNER,
+        version: "1.0.0",
+        nextly: ">=0.0.0",
+        contributes: {
+          aiTasks: [
+            task("alt-suggestion", "suggestion"),
+            task("alt-draft", "draft"),
+            // Reads nothing of the entry for its request.
+            task("alt-blind", "suggestion", []),
+          ],
+        },
+      }),
+      ai,
+    ],
+  } as never);
+  try {
+    const ownerId = await personIn(t, "Owner", "owner@words.test", null);
+    const editing = [
+      "use-ai",
+      "read-articles",
+      "update-articles",
+      "read-notes",
+      "read-wide",
+      "update-notes",
+      "read-pages",
+      "update-pages",
+      "read-leaflets",
+      "update-leaflets",
+      "read-brochures",
+      "update-brochures",
+    ];
+    const editorRole = await roleWith(t, "words_editor", editing);
+    const fickleRole = await roleWith(t, "words_fickle", editing);
+    const editorId = await personIn(
+      t,
+      "Edith Editor",
+      "editor@words.test",
+      editorRole
+    );
+    const fickleId = await personIn(
+      t,
+      "Fran Fickle",
+      "fickle@words.test",
+      fickleRole
+    );
+    const readerRole = await roleWith(t, "words_reader", ["read-notes"]);
+    const readerId = await personIn(
+      t,
+      "Rita Reader",
+      "reader@words.test",
+      readerRole
+    );
+    // A translator: the French-only collection, whose rules let them read
+    // and change it in French alone.
+    const translatorRole = await roleWith(t, "words_translator", [
+      "use-ai",
+      "read-dossiers",
+      "update-dossiers",
+      "read-folios",
+      "update-folios",
+    ]);
+    const translatorId = await personIn(
+      t,
+      "Tomas Translator",
+      "translator@words.test",
+      translatorRole
+    );
+    const keyOf = async (userId: string, name: string, roleId?: string) =>
+      (
+        await t.nextly.apiKeys.create({
+          userId,
+          name,
+          ...(roleId === undefined
+            ? { tokenType: "full-access" }
+            : { tokenType: "role-based", roleId }),
+          expiresIn: "unlimited",
+        } as never)
+      ).key;
+    const keys = {
+      owner: await keyOf(ownerId, "owner key"),
+      editor: await keyOf(editorId, "editor key", editorRole),
+      editorSecond: await keyOf(editorId, "editor key 2", editorRole),
+    };
+    const scopeOf = async (rawKey: string) => {
+      const checked = await t.nextly.access.checkApiKey({ rawKey });
+      if (!checked.valid || checked.actor === undefined) {
+        throw new Error("the key did not check out");
+      }
+      return { actor: checked.actor, apiKeyId: String(checked.apiKeyId) };
+    };
+    return {
+      t,
+      models,
+      runtime: () => {
+        if (runtime === undefined) throw new Error("the plugin never started");
+        return runtime;
+      },
+      suggestions: () => {
+        const started =
+          runtime === undefined ? undefined : suggestionsOf(runtime);
+        if (started === undefined) throw new Error("the plugin never started");
+        return started;
+      },
+      ids: {
+        owner: ownerId,
+        editor: editorId,
+        fickle: fickleId,
+        fickleRole,
+        reader: readerId,
+        translator: translatorId,
+      },
+      cookies: {
+        editor: await sessionOf(editorId, "Edith Editor", "editor@words.test"),
+        fickle: await sessionOf(fickleId, "Fran Fickle", "fickle@words.test"),
+        reader: await sessionOf(readerId, "Rita Reader", "reader@words.test"),
+        translator: await sessionOf(
+          translatorId,
+          "Tomas Translator",
+          "translator@words.test"
+        ),
+      },
+      keys,
+      scopes: { editor: await scopeOf(keys.editor) },
+    };
+  } catch (error) {
+    await t.destroy().catch(() => undefined);
+    await models.close();
+    throw error;
+  }
+}
+
+for (const dialect of ["sqlite", "postgresql", "mysql"] as const) {
+  describeSuggestions(dialect);
+}

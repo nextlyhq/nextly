@@ -183,12 +183,30 @@ function checkedForProvider(owner: string, task: AITaskDeclaration): void {
     );
   }
   if (!Object.hasOwn(RESULT_TARGETS, task.resultGoesTo)) {
+    // Named as declared, so the owner sees which target was refused: an AI
+    // result is only ever a suggestion, a draft or an answer to its caller,
+    // never a publish, unpublish, delete, email or settings change.
+    const declared = declaredTarget(task.resultGoesTo);
     throw resolutionError(
       "ai-task-bad-result-target",
-      `Plugin "${owner}" declares the AI task "${task.name}" with a result that goes nowhere a task's may (one of ${Object.keys(RESULT_TARGETS).join(", ")}).`,
-      named
+      `Plugin "${owner}" declares the AI task "${task.name}" with a result that goes to ${declared}, which no task's may: one of ${Object.keys(RESULT_TARGETS).join(", ")}.`,
+      { ...named, resultGoesTo: declared }
     );
   }
+}
+
+/** The longest declared result target a refusal quotes whole. */
+const DECLARED_TARGET_MAX = 64;
+
+/**
+ * A declared result target as a refusal names it: a string quoted (cut to
+ * {@link DECLARED_TARGET_MAX} characters, so a plugin's slip can't fill the
+ * log), anything else by its type, since a plain-JavaScript plugin can pass
+ * any value.
+ */
+function declaredTarget(value: unknown): string {
+  if (typeof value !== "string") return `a ${typeof value}`;
+  return JSON.stringify(value.slice(0, DECLARED_TARGET_MAX));
 }
 
 /**
@@ -440,6 +458,10 @@ export type AITaskSinglesSource = () => Pick<SingleEntryService, "get">;
  * captured. Required: a context that can't ask would read on authority that
  * may already be gone.
  *
+ * `locale`, where given, is the language every read is made in: the run's
+ * target's, which core has already checked the site configures. Absent, each
+ * read is made in the site's default language.
+ *
  * @throws NextlyError (`AUTH_REQUIRED`) with no person: a read with no person
  *   would run as the system.
  * @throws NextlyError (`INTERNAL_ERROR`) when the scope, the claims or the
@@ -452,6 +474,7 @@ export function createAITaskContext(sources: {
   scope: AuthenticatedScope | null;
   claims: AITaskClaims;
   recheckCaller: () => Promise<void>;
+  locale?: string;
 }): AITaskContext {
   const { content, singles, person, scope, claims, recheckCaller } = sources;
   if (person?.id === undefined || person.id === null || person.id === "") {
@@ -481,14 +504,11 @@ export function createAITaskContext(sources: {
       logContext: { reason: "ai-task-context-without-claims" },
     });
   }
-  // The claims first and the person over them, so a claim named `id` or
-  // `email` can't change who the read is judged as.
-  const user: AITaskPerson =
-    claims === null ? person : { ...claims, ...person };
-  const asPerson =
-    scope === null
-      ? ({ as: "user", user } as const)
-      : ({ as: "user", user, authenticatedScope: scope } as const);
+  const asPerson = aiCallerOpts(
+    aiCallerUser(person, claims),
+    scope,
+    sources.locale
+  );
   // Each read on its own, outside the request it may be made inside: the
   // plugin services fall back to a key scope the request pinned when a call
   // names none, so a session's read would be judged by that key's grants.
@@ -506,10 +526,20 @@ export function createAITaskContext(sources: {
         content.listEntries(collection, copied, asPerson)
       );
     },
-    findEntryById: async (collection: string, id: string) => {
+    findEntryById: async (
+      collection: string,
+      id: string,
+      options?: { withWorkingDraft?: boolean }
+    ) => {
+      // The editor's view only where asked, and nothing else of the options.
+      const editorView = options?.withWorkingDraft === true;
       await recheckCaller();
       return runDetachedFromRequest(() =>
-        content.findEntryById(collection, id, asPerson)
+        content.findEntryById(
+          collection,
+          id,
+          editorView ? { ...asPerson, withWorkingDraft: true } : asPerson
+        )
       );
     },
     count: async (collection: string, options?: AITaskCountOptions) => {
@@ -528,6 +558,37 @@ export function createAITaskContext(sources: {
     },
   });
   return Object.freeze({ content: reader });
+}
+
+/**
+ * The person a run's reads and writes are judged as: their claims first and
+ * their identity over them, so a claim named `id` or `email` can't change who
+ * a call is judged as, as `buildUserContext` orders them for a REST read.
+ */
+export function aiCallerUser(
+  person: AITaskPerson,
+  claims: AITaskClaims
+): AITaskPerson {
+  return claims === null ? person : { ...claims, ...person };
+}
+
+/**
+ * How a run's caller is named on a plugin service call: as the person, with
+ * their API key's own scope where they came on one (never widened to the
+ * key's owner), in the run's language where it names one. The one spelling
+ * the run's reads and its draft writes are made with.
+ */
+export function aiCallerOpts(
+  user: AITaskPerson,
+  scope: AuthenticatedScope | null,
+  locale: string | undefined
+): ServiceOpts {
+  return {
+    as: "user",
+    user,
+    ...(scope === null ? {} : { authenticatedScope: scope }),
+    ...(locale === undefined ? {} : { locale }),
+  };
 }
 
 /**
@@ -585,6 +646,8 @@ async function readSingleAs(
           user: resolved.user,
           overrideAccess: resolved.overrideAccess,
           authenticatedScope: resolved.authenticatedScope,
+          // The run's language, as the collection reads are made in it.
+          ...(asPerson.locale === undefined ? {} : { locale: asPerson.locale }),
           createIfMissing: false,
           whenAbsent: "default",
           // Named only when the task named it, so the read's own default

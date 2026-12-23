@@ -31,6 +31,10 @@ import {
   type FieldRewriteResult,
 } from "../domains/versions/field-rewrite";
 import { holdsFieldOfType } from "../domains/versions/tag-component-types";
+import {
+  watchVersions,
+  type RecordedVersion,
+} from "../domains/versions/version-watch";
 import { NextlyError } from "../errors/nextly-error";
 import { collectingWarnings } from "../hooks/side-effect-warnings";
 import type {
@@ -203,6 +207,16 @@ export interface ServiceOpts {
    * `?fallback=document`: a list or a write has no one document to answer for.
    */
   wholeDocumentFallback?: boolean;
+
+  /**
+   * @experimental An editor's view, for `collections.findEntryById` only: the
+   * entry's editable working draft in place of its live row where the
+   * collection keeps drafts beside the published copy and one is held, with
+   * relationships as ids (depth 0), as an editor's form holds them. Gated by
+   * the read itself on the caller's right to update the entry: a caller who
+   * may only read it gets the live row. Every other method refuses it.
+   */
+  withWorkingDraft?: boolean;
 
   /**
    * @experimental A dry run, for `collections.updateEntry` only: the update is
@@ -385,6 +399,13 @@ export async function resolveServiceOpts(
     throw NextlyError.invalidInput({
       message: "wholeDocumentFallback applies to findEntryById only.",
       logContext: { reason: "service-opts-whole-document-fallback" },
+    });
+  }
+  // The same for an editor's view, honoured by `findEntryById` alone.
+  if (opts.withWorkingDraft !== undefined) {
+    throw NextlyError.invalidInput({
+      message: "withWorkingDraft applies to findEntryById only.",
+      logContext: { reason: "service-opts-working-draft" },
     });
   }
   // The same for a dry run, honoured by `updateEntry` alone: dropped
@@ -613,6 +634,13 @@ type WriteResult<K extends WriteMethod> = K extends "deleteEntry"
 export type PluginUpdateResult = MutationResult<CollectionEntry> & {
   dryRun?: true;
   judged?: unknown;
+  /**
+   * @experimental The durable versions this update recorded of its entry, as
+   * it recorded them (usually one; none where the collection keeps no
+   * versions or the save changed nothing): what a plugin attributes to its
+   * own save names these, never the newest version by the time it looks.
+   */
+  versions?: readonly RecordedVersion[];
 };
 
 /** Replace a write's trailing context AND widen its result to the envelope. */
@@ -1160,10 +1188,8 @@ function translateServiceOpts(
       ];
       const accessCall = async (args: unknown[]) => {
         const named = (args[idx] as ServiceOpts | undefined) ?? {};
-        const { opts, wholeDocumentFallback, dryRun } = methodOptionsOf(
-          prop,
-          named
-        );
+        const { opts, wholeDocumentFallback, withWorkingDraft, dryRun } =
+          methodOptionsOf(prop, named);
         const wholeDocument = prop === "findEntryById";
         // What a dry run's `within` answers, kept for the envelope.
         const dry = coreDryRun(dryRun);
@@ -1193,6 +1219,9 @@ function translateServiceOpts(
           ...resolved,
           ...(wholeDocument && wholeDocumentFallback === true
             ? { wholeDocumentFallback }
+            : {}),
+          ...(wholeDocument && withWorkingDraft === true
+            ? { withWorkingDraft }
             : {}),
           ...(dry === undefined ? {} : { dryRun: dry.dryRun }),
         } satisfies RequestContext;
@@ -1235,7 +1264,21 @@ function translateServiceOpts(
         // what lets the failure reach the plugin that caused it. A scope
         // already open still receives the same failures, so an in-process write
         // cannot hide one from the request waiting on it.
-        const { result, warnings } = await collectingWarnings(call);
+        // An update watches its own document's versions, so it can say which
+        // it recorded: what a caller attributes to its save names exactly that
+        // version, never the newest by the time it looks.
+        const watched =
+          prop === "updateEntry" && dry === undefined
+            ? await watchVersions(
+                {
+                  scopeKind: "collection",
+                  scopeSlug: args[0] as string,
+                  entryId: String(args[1]),
+                },
+                () => collectingWarnings(call)
+              )
+            : { result: await collectingWarnings(call), versions: undefined };
+        const { result, warnings } = watched.result;
         if (dry !== undefined) return dryRunEnvelope(result, warnings, dry);
         return {
           message: buildMutationMessage(args[0] as string, verb as "created"),
@@ -1244,6 +1287,9 @@ function translateServiceOpts(
           // shape the Direct API reports for a delete.
           item: result === undefined ? { id: args[1] as string } : result,
           ...(warnings ? { warnings } : {}),
+          ...(watched.versions === undefined
+            ? {}
+            : { versions: watched.versions }),
         };
       };
       // Each call with one memo of access lookups, so the caller named by
@@ -1272,13 +1318,15 @@ function methodOptionsOf(
 ): {
   opts: ServiceOpts;
   wholeDocumentFallback?: boolean;
+  withWorkingDraft?: boolean;
   dryRun?: unknown;
 } {
-  const { wholeDocumentFallback, dryRun, ...rest } = named;
+  const { wholeDocumentFallback, withWorkingDraft, dryRun, ...rest } = named;
   if (method === "findEntryById") {
     return {
       opts: { ...rest, ...(dryRun === undefined ? {} : { dryRun }) },
       wholeDocumentFallback,
+      withWorkingDraft,
     };
   }
   if (method === "updateEntry") {
@@ -1288,6 +1336,7 @@ function methodOptionsOf(
         ...(wholeDocumentFallback === undefined
           ? {}
           : { wholeDocumentFallback }),
+        ...(withWorkingDraft === undefined ? {} : { withWorkingDraft }),
       },
       dryRun,
     };

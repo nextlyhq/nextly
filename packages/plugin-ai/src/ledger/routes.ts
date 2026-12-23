@@ -8,6 +8,7 @@ import { z } from "zod";
 import { budgetsInMonth, budgetStatuses } from "../budgets/status";
 import { readBudgets } from "../budgets/store";
 import { MANAGE_AI_SETTINGS } from "../keys/routes";
+import { pageFacts, pageQuery } from "../list-page";
 
 import { usageCsv } from "./csv";
 import { MONTH, monthOf } from "./month";
@@ -16,8 +17,7 @@ import { monthTotals, type UsageTotals } from "./totals";
 /** What the usage routes are asked: a month, the current one by default. */
 const USAGE_QUERY = z.strictObject({
   month: z.string().regex(MONTH).optional(),
-  page: z.coerce.number().int().min(1).max(10_000).default(1),
-  limit: z.coerce.number().int().min(1).max(500).default(100),
+  ...pageQuery(500, 100),
   // One grouping's lines alone, paged and counted alone; every grouping, one
   // after another, when left out.
   by: z.enum(["task", "person", "model", "provider"]).optional(),
@@ -102,14 +102,8 @@ export function usageRoutes(): PluginRoute[] {
               )
             : null;
         const start = (query.page - 1) * query.limit;
-        const totalPages = Math.max(1, Math.ceil(lines.length / query.limit));
         const meta = {
-          total: lines.length,
-          page: query.page,
-          limit: query.limit,
-          totalPages,
-          hasNext: query.page < totalPages,
-          hasPrev: query.page > 1,
+          ...pageFacts(lines.length, query.page, query.limit),
           month,
           monthTotal: totals.total,
           budgets:

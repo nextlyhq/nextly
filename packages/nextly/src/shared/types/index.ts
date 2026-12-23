@@ -71,6 +71,13 @@ export interface RequestContext {
    */
   wholeDocumentFallback?: boolean;
   /**
+   * @experimental An editor's view of one entry by id: its editable working
+   * draft in place of the live row where it has one and the caller may edit
+   * it, with relationships as ids (depth 0), as the editor holds them. Read
+   * only by `findEntryById`.
+   */
+  withWorkingDraft?: boolean;
+  /**
    * @experimental Make the update and roll it back: it answers the entry the
    * update would store, and stores nothing. Read only by `updateEntry`; every
    * other method refuses it, since it would otherwise make the write it was

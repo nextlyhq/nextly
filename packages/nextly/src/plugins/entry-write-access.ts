@@ -24,7 +24,8 @@
  *   keeping the document's status asks nothing more, as the update does;
  * - for each field named, the field's own update rule, which an update
  *   applies by leaving out a field the person may not set: a field it would
- *   leave out answers no. The rules are run over the body the write would
+ *   leave out answers no, and so does a group or repeater whose sent value
+ *   holds a child it would leave out. The rules are run over the body the write would
  *   send, as the update runs them over its own: the values `data` gives, the
  *   status the check names, and `null` for a field named only in `fields`.
  *   A rule reading `data` therefore judges what it will judge on the write
@@ -195,9 +196,7 @@ async function singleGates(
 
 /**
  * Whether every field named survives the field update rules an update
- * applies: the same pass the write runs, as the person, over the body the
- * write would send (see the module docblock). The body is copied first, since
- * the pass removes what it refuses from the object it is handed.
+ * applies ({@link fieldsWritable}).
  */
 async function fieldsKept(
   identity: PluginRouteIdentity,
@@ -214,7 +213,37 @@ async function fieldsKept(
 ): Promise<boolean> {
   const sent = write.data ?? {};
   const fields = [...new Set([...write.fields, ...Object.keys(sent)])];
-  if (fields.length === 0) return true;
+  const kept = new Set(await fieldsWritable(identity, asked, write));
+  return fields.every(field => kept.has(field));
+}
+
+/**
+ * Of the fields named (and those `data` gives), those that survive the field
+ * update rules an update applies: the same pass the write runs, as the
+ * person, over the body the write would send (see the module docblock),
+ * told the language the caller's frame sets. The body is copied first, since
+ * the pass removes what it refuses from the object it is handed. A field
+ * counts only if the pass leaves its value whole: a group or repeater whose
+ * sent child it refuses is not one the person may set as sent. Core's one
+ * answer to "which of these may this person set here", which a plugin's
+ * write check and an AI run's draft writer both ask.
+ */
+export async function fieldsWritable(
+  identity: Pick<PluginRouteIdentity, "user" | "authenticatedScope">,
+  asked: {
+    readonly single?: string;
+    readonly collection?: string;
+    readonly id?: string;
+  },
+  write: {
+    readonly fields: readonly string[];
+    readonly data?: Readonly<Record<string, unknown>>;
+    readonly status?: string;
+  }
+): Promise<string[]> {
+  const sent = write.data ?? {};
+  const fields = [...new Set([...write.fields, ...Object.keys(sent)])];
+  if (fields.length === 0) return [];
   const data: Record<string, unknown> = {
     ...Object.fromEntries(fields.map(field => [field, null])),
     ...structuredClone(sent),
@@ -231,7 +260,34 @@ async function fieldsKept(
       : { authenticatedScope: identity.authenticatedScope }),
     ...(asked.id === undefined ? {} : { id: asked.id }),
   });
-  return fields.every(field => Object.hasOwn(data, field));
+  // A field survives only whole: the pass removes a refused group or
+  // repeater child in place, so a field whose value lost anything at any
+  // depth is one the person may not set as sent.
+  return fields.filter(
+    field =>
+      Object.hasOwn(data, field) &&
+      (!Object.hasOwn(sent, field) || keptWhole(sent[field], data[field]))
+  );
+}
+
+/**
+ * Whether `left`, what the write access pass left of `sent`, still holds
+ * every key `sent` held at every depth. The pass only removes keys, so a
+ * missing one is a refused field.
+ */
+function keptWhole(sent: unknown, left: unknown): boolean {
+  if (Array.isArray(sent)) {
+    return (
+      Array.isArray(left) &&
+      sent.every((row, index) => keptWhole(row, left[index]))
+    );
+  }
+  if (sent === null || typeof sent !== "object") return true;
+  if (left === null || typeof left !== "object") return false;
+  const kept = left as Record<string, unknown>;
+  return Object.entries(sent).every(
+    ([key, value]) => Object.hasOwn(kept, key) && keptWhole(value, kept[key])
+  );
 }
 
 const IDENTITY_REFUSAL =

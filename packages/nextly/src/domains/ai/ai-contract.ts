@@ -147,7 +147,25 @@ export interface AIRunTarget {
   collection: string;
   /** The entry, when the run is about one. */
   id?: string;
+  /**
+   * @experimental The field the run's result is for, by its name, where the
+   * task's result is written beside or into one field (a suggestion or a
+   * draft). Core carries it to the provider and decides nothing on it: the
+   * caller's right to edit the target is checked whatever field is named, and
+   * the write itself is judged by the field's own rules.
+   */
+  field?: string;
+  /**
+   * @experimental The language the run reads and writes in, one of the
+   * site's configured languages: the run's reader reads the target in it, and
+   * its draft writer writes into it. Absent, the site's default language. A
+   * language the site doesn't configure is refused before the run starts.
+   */
+  locale?: string;
 }
+
+/** @experimental The longest field name a run's target may name. */
+export const AI_RUN_TARGET_FIELD_MAX = 200;
 
 /** @experimental An agent acting for the person, recorded with the run. */
 export interface AIAgent {
@@ -292,6 +310,15 @@ export interface AIRunEntryPage {
 }
 
 /**
+ * @experimental How a run's read of one entry may ask for it: `withWorkingDraft`
+ * for an editor's view, its editable working draft in place of the live row
+ * where the caller may edit it, with relationships as ids.
+ */
+export interface AIRunEntryReadOptions {
+  withWorkingDraft?: boolean;
+}
+
+/**
  * @experimental What a run's list of entries may ask: which entries, in what
  * order, how many, and which of their fields.
  */
@@ -329,7 +356,11 @@ export interface AIRunContentReader {
     options?: AIRunListOptions
   ): Promise<AIRunEntryPage>;
   /** One entry the caller may read; refused as missing where they may not. */
-  findEntryById(collection: string, id: string): Promise<AIRunDocument>;
+  findEntryById(
+    collection: string,
+    id: string,
+    options?: AIRunEntryReadOptions
+  ): Promise<AIRunDocument>;
   /** How many entries of `collection` the caller may read match. */
   count(
     collection: string,
@@ -345,6 +376,70 @@ export interface AIRunContentReader {
     slug: string,
     options?: { depth?: number }
   ): Promise<AIRunDocument>;
+}
+
+/**
+ * @experimental What a run's draft writer is asked to say of a value it
+ * writes for a field that holds a value per language: that a machine wrote
+ * it, and which engine, as the site's value provenance records it.
+ */
+export interface AIRunDraftSaveOptions {
+  /** The engine to record, such as `openai:gpt-5-mini`. At most 191 characters. */
+  machineEngine?: string;
+}
+
+/** @experimental What a run's draft writer answers once a save is held. */
+export interface AIRunDraftSaved {
+  /** The entry written. */
+  readonly id: string;
+  /** The entry's version after the save, as a read answers it (`_rev`). */
+  readonly rev: string | null;
+  /**
+   * The durable versions the save recorded (number and language), as it
+   * recorded them: what is attributed to this save names exactly these.
+   * Empty where the collection keeps no versions or nothing changed.
+   */
+  readonly versions: readonly {
+    readonly versionNo: number;
+    readonly locale: string | null;
+  }[];
+}
+
+/**
+ * @experimental Saves into the run's target, as the run's caller, held as a
+ * draft: the write a person's own save of those fields would be, through the
+ * ordinary save path with its access, field rules, hooks and versions, judged
+ * as the caller (the person, their API key's own scope, their claims), never
+ * as a key's owner. Bound to the run's target entry and language: it writes
+ * nowhere else.
+ *
+ * It never publishes and never changes a live document. A save is refused
+ * unless it would be held: on an entry whose collection keeps drafts beside
+ * its published copy, or on an entry not yet published. A collection with no
+ * drafts, whose every save goes live, is always refused, as is a lifecycle
+ * field (`status`) or a system field (one beginning with `_`, `id`) among the
+ * values.
+ *
+ * For one run only, as the reader is: once the run ends every save is
+ * refused, and each first asks again whether the caller still stands.
+ */
+export interface AIRunDraftWriter {
+  /**
+   * Refuses, writing nothing, when a save to the target couldn't be held as a
+   * draft now: the check {@link save} makes first, for a provider to ask
+   * before it spends anything on a result it couldn't write.
+   */
+  check(): Promise<void>;
+  /**
+   * Saves `values` (fields by name) into the target, held as a draft, after
+   * {@link check}'s refusal and against the version read for it, so a target
+   * published or changed between the check and the write is refused rather
+   * than written live.
+   */
+  save(
+    values: Readonly<Record<string, unknown>>,
+    options?: AIRunDraftSaveOptions
+  ): Promise<AIRunDraftSaved>;
 }
 
 /**
@@ -385,6 +480,15 @@ export interface AIProviderRunRequest {
    */
   jobId: string | null;
   /**
+   * @experimental The API key the run's caller came on, by its id, or null
+   * for a session, trusted server code or a caller with no key.
+   *
+   * Attribution only, never authority, as {@link startedBy} is: core decides
+   * no permission on it, and neither may a provider. Reads and writes are
+   * judged by the key's scope core captured, never by this id.
+   */
+  apiKeyId?: string | null;
+  /**
    * @experimental The caller asked for a new result rather than a reused
    * one. Absent, or false, when they didn't. Core only passes it on.
    */
@@ -403,6 +507,13 @@ export interface AIProviderRunRequest {
    * no reader, the provider reads nothing.
    */
   content?: AIRunContentReader;
+  /**
+   * @experimental Saves into the run's target as this run's caller, held as a
+   * draft, for this run only. Present where the run has a caller, a target
+   * entry and a task whose result is written there; absent otherwise, and
+   * for trusted server code, which names no caller to write as.
+   */
+  drafts?: AIRunDraftWriter;
   /**
    * @experimental Core's own check of an answer against this run's task's
    * output shape: the parsed answer, as `value`, or the refusal core gives

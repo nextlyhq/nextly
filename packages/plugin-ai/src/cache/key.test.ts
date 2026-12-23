@@ -59,6 +59,7 @@ function runOf(
     task,
     role: { ...ROLE, ...options.role },
     startedAt: 0,
+    runId: "0190a7f0-0000-7000-8000-000000000005",
   };
 }
 
