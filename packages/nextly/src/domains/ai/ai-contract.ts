@@ -230,6 +230,29 @@ function rowKeptBack(
   );
 }
 
+/**
+ * The timestamps a field-group instance's own row carries beside its values,
+ * in both spellings: read back with it, never sent by an editor.
+ */
+const STORE_OWN_TIMESTAMPS: ReadonlySet<string> = new Set([
+  "created_at",
+  "updated_at",
+  "createdAt",
+  "updatedAt",
+]);
+
+/**
+ * Whether a key of a stored object is the store's own rather than authored
+ * content: a row's or an instance's id, a system key (`_`, such as an
+ * instance's type and its place in its parent), or an instance row's
+ * timestamps. Core's own list of these for a field-group instance is
+ * `COMPONENT_META_KEYS`; this contract imports nothing, so a test holds the
+ * two together.
+ */
+function isStoreOwnKey(key: string): boolean {
+  return key === "id" || key.startsWith("_") || STORE_OWN_TIMESTAMPS.has(key);
+}
+
 /** Whether any key of a proposed object was kept back. */
 function keyKeptBack(
   proposed: Record<string, unknown>,
@@ -240,10 +263,10 @@ function keyKeptBack(
   const after = isPlainRecord(stored) ? stored : {};
   // The keys proposed, and those the previous value held that the proposal
   // leaves out, each a removal: a save stores a group as sent, and puts a
-  // refused removal back as it was. A row's id and a system key (`_`) are
-  // the store's own, never a proposal's to remove.
+  // refused removal back as it was. A key the store keeps of its own is
+  // never a proposal's to remove.
   const removed = Object.keys(before).filter(
-    key => !Object.hasOwn(proposed, key) && key !== "id" && !key.startsWith("_")
+    key => !Object.hasOwn(proposed, key) && !isStoreOwnKey(key)
   );
   return [...Object.keys(proposed), ...removed].some(key =>
     savedKeptBack(proposed[key], before[key], after[key])
@@ -301,6 +324,11 @@ function sameValue(left: unknown, right: unknown): boolean {
   if (a === b) return true;
   if (Array.isArray(a) || Array.isArray(b)) return sameList(a, b);
   if (isPlainRecord(a) && isPlainRecord(b)) return sameRecord(a, b);
+  return sameInstant(a, b);
+}
+
+/** Whether two values are dates of the same instant. */
+function sameInstant(a: unknown, b: unknown): boolean {
   return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
 }
 

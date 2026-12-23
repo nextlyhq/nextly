@@ -5,6 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { COMPONENT_META_KEYS } from "../../field-groups/services/field-group-utils";
 import { savedKeptBack } from "../ai-contract";
 
 describe("a part the proposal changed, stored as it was before", () => {
@@ -116,6 +117,48 @@ describe("a part the proposal changed, stored as it was before", () => {
           { id: 7, label: "b" },
           { id: 8, label: "c2" },
         ]
+      )
+    ).toBe(true);
+  });
+
+  it("counts no key a stored field-group instance carries of its own as one the proposal removed", () => {
+    // A field-group instance reads back with its row's id and timestamps,
+    // which a proposal never sends and the save keeps.
+    expect(
+      savedKeptBack(
+        { label: "new label" },
+        {
+          id: "row-1",
+          created_at: "2026-12-23T16:43:51.000Z",
+          updated_at: "2026-12-23T16:43:51.000Z",
+          label: "old label",
+        },
+        {
+          id: "row-1",
+          created_at: "2026-12-23T16:43:51.000Z",
+          updated_at: "2026-12-23T16:43:51.000Z",
+          label: "new label",
+        }
+      )
+    ).toBe(false);
+    // Every key core counts as an instance's own rather than authored data
+    // (`COMPONENT_META_KEYS`), whatever its spelling.
+    for (const key of COMPONENT_META_KEYS) {
+      expect(
+        savedKeptBack(
+          { label: "new" },
+          { label: "old", [key]: "kept" },
+          { label: "new", [key]: "kept" }
+        ),
+        key
+      ).toBe(false);
+    }
+    // The control: an authored child left out and put back is still kept back.
+    expect(
+      savedKeptBack(
+        { label: "new" },
+        { label: "old", code: "kept" },
+        { label: "new", code: "kept" }
       )
     ).toBe(true);
   });
