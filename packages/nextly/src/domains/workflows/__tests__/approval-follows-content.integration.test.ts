@@ -522,7 +522,10 @@ describe.each(getConfiguredTestDialects())(
             locale: "es",
             overrideAccess: true,
           });
-        expect(discarded.data).toMatchObject({ discarded: ["code"] });
+        expect(discarded, JSON.stringify(discarded)).toMatchObject({
+          success: true,
+          data: { discarded: ["code"] },
+        });
         const after = await stateOf(n, partOf("posts", post, "es"));
         expect(after).toMatchObject({ approval: null });
         // As an edit leaves it: still under review, with one withdrawal recorded.
