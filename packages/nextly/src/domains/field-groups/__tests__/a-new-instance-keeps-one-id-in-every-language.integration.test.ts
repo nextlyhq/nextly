@@ -38,6 +38,7 @@ import {
   defineSingle,
   fieldGroup,
   json,
+  repeater,
   text,
 } from "../../../config";
 import { describeEachDialectAndStorage } from "../../../plugins/__tests__/helpers/dialect-matrix";
@@ -50,7 +51,7 @@ import { perLanguageStorageEnabled } from "../../i18n/per-language-storage";
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
 const MAKER = "one-id-maker";
-const SINGLES = 5;
+const SINGLES = 9;
 
 type Field = "cards" | "block";
 
@@ -84,6 +85,8 @@ describeEachDialectAndStorage(
           fieldGroup({ name: "cards", component: "card", repeatable: true }),
           // A second list of the same field group, for one id copied into both.
           fieldGroup({ name: "more", component: "card", repeatable: true }),
+          // A list whose instances hold a list of their own.
+          fieldGroup({ name: "decks", component: "deck", repeatable: true }),
         ],
       };
       t = await createTestNextly({
@@ -93,8 +96,25 @@ describeEachDialectAndStorage(
           defineFieldGroup({
             slug: "card",
             localized: true,
-            // A content value with an `id` of its own, which an instance's new id never touches.
-            fields: [text({ name: "words" }), json({ name: "meta" })],
+            // Content holding an `id` of its own (a JSON value's, a repeater row's), which an
+            // instance's new id never touches.
+            fields: [
+              text({ name: "words" }),
+              json({ name: "meta" }),
+              repeater({ name: "points", fields: [text({ name: "line" })] }),
+            ],
+          }),
+          defineFieldGroup({
+            slug: "deck",
+            localized: true,
+            fields: [
+              text({ name: "words" }),
+              fieldGroup({
+                name: "cards",
+                component: "card",
+                repeatable: true,
+              }),
+            ],
           }),
           defineFieldGroup({ slug: "tile", fields: [text({ name: "words" })] }),
         ],
@@ -176,6 +196,22 @@ describeEachDialectAndStorage(
       };
     }
 
+    it("refuses one id named on two instances of a list, at a held save and at a published one", async () => {
+      const path = await published("entry");
+      const id = randomUUID();
+      const twice = {
+        cards: [
+          { id, words: "first" },
+          { id, words: "second" },
+        ],
+      };
+      for (const body of [twice, { ...twice, status: "published" }]) {
+        const answer = await by.save(path, "en", body);
+        expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        expect(JSON.stringify(answer.json)).toContain("ROW_ID_REPEATED");
+      }
+    });
+
     for (const kind of ["entry", "Single"] as const) {
       for (const field of ["cards", "block"] as const) {
         it(`${kind} ${field}: an id another document's instance holds makes one new instance with every language's text`, async () => {
@@ -251,6 +287,97 @@ describeEachDialectAndStorage(
         expect([en.cards[0]?.[0], en.more[0]?.[0]]).not.toContain(taken);
       });
 
+      it(`${kind}: a taken id on a list instance and on one in its own list makes new instances for both, every language's text on each`, async () => {
+        const otherPath = await createEntry({
+          title: "other",
+          decks: [{ words: "theirs", cards: [{ words: "theirs inside" }] }],
+        });
+        const theirs = (await by.read(otherPath, "en")).decks as Doc[];
+        const parent = String(theirs[0]?.id);
+        const child = String((theirs[0]?.cards as Doc[])[0]?.id);
+        const path = await published(kind);
+        for (const locale of ["en", "de"]) {
+          await by.ok(
+            by.save(path, locale, {
+              decks: [
+                {
+                  id: parent,
+                  words: `deck ${locale}`,
+                  cards: [{ id: child, words: `inside ${locale}` }],
+                },
+              ],
+            })
+          );
+        }
+        expect((await by.publish(path, { locales: "all" })).status).toBe(200);
+        const live = async (locale: string) => {
+          const decks = (await by.read(path, locale)).decks as Doc[];
+          const inner = (decks[0]?.cards as Doc[]) ?? [];
+          return {
+            decks: decks.map(d => [d.id, d.words]),
+            cards: inner.map(c => [c.id, c.words]),
+          };
+        };
+        const en = await live("en");
+        const de = await live("de");
+        expect(en.decks).toHaveLength(1);
+        expect(en.cards).toHaveLength(1);
+        expect(en.decks[0]?.[1]).toBe("deck en");
+        expect(en.cards[0]?.[1]).toBe("inside en");
+        expect(de).toEqual({
+          decks: [[en.decks[0]?.[0], "deck de"]],
+          cards: [[en.cards[0]?.[0], "inside de"]],
+        });
+        expect([en.decks[0]?.[0], en.cards[0]?.[0]]).not.toContain(parent);
+        expect([en.decks[0]?.[0], en.cards[0]?.[0]]).not.toContain(child);
+        // The other document keeps both of its instances.
+        const after = (await by.read(otherPath, "en")).decks as Doc[];
+        expect(after[0]?.id).toBe(parent);
+        expect((after[0]?.cards as Doc[])[0]?.id).toBe(child);
+      });
+
+      it(`${kind} cards: an id that is no UUID makes one instance, under a UUID, with every language's text`, async () => {
+        const path = await published(kind);
+        await heldInBothThenPublished(path, "cards", "row-1");
+        const live = await liveInBoth(path, "cards");
+        expect(live.en).toHaveLength(1);
+        expect(live.en[0]?.words).toBe("new en");
+        expect(live.de).toEqual([{ id: live.en[0]?.id, words: "new de" }]);
+        expect(live.en[0]?.id).not.toBe("row-1");
+        expect(String(live.en[0]?.id)).toMatch(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+        );
+      });
+
+      it(`${kind} cards: a repeater row inside an instance keeps the id it was sent with`, async () => {
+        const otherPath = await createEntry({
+          title: "other",
+          cards: [{ words: "theirs" }],
+        });
+        const taken = String(
+          instancesOf(await by.read(otherPath, "en"), "cards")[0]?.id
+        );
+        const path = await published(kind);
+        await heldInBothThenPublished(path, "cards", taken, {
+          points: [{ id: taken, line: "a point" }],
+        });
+        for (const locale of ["en", "de"]) {
+          const row = ((await by.read(path, locale)).cards as Doc[])[0];
+          expect(row?.id).not.toBe(taken);
+          expect(((row?.points as Doc[]) ?? [])[0]?.id).toBe(taken);
+        }
+      });
+
+      it(`${kind} block: a client-made id for a new instance is kept, with every language's text`, async () => {
+        const path = await published(kind);
+        const id = randomUUID();
+        await heldInBothThenPublished(path, "block", id);
+        expect(await liveInBoth(path, "block")).toEqual({
+          en: [{ id, words: "new en" }],
+          de: [{ id, words: "new de" }],
+        });
+      });
+
       it(`${kind} cards: a client-made id saved in both languages is kept, with every language's text`, async () => {
         const path = await published(kind);
         const id = randomUUID();
@@ -277,8 +404,8 @@ describeEachDialectAndStorage(
         await heldInBothThenPublished(path, "block", randomUUID());
 
         // Today's result, pinned: one new instance under an id of its own, holding the last
-        // language's text alone. The default language's text is lost. It goes once a one-instance
-        // field's held text records the instance it was written for (see the module docblock).
+        // language's text alone. The default language's text is lost. Fixed by the follow-up that
+        // keeps a one-instance field's held text by the instance it was written for.
         const live = await liveInBoth(path, "block");
         expect(live.en).toEqual([{ id: live.de[0]?.id, words: null }]);
         expect(live.de).toEqual([{ id: live.de[0]?.id, words: "new de" }]);

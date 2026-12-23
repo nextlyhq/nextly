@@ -121,6 +121,7 @@ import {
   refuseNonObjects,
   typeWritten,
 } from "../one-instance";
+import { refuseRepeatedInstanceIds } from "../repeated-instance-ids";
 import {
   isFieldGroupFieldType,
   withResolvedFieldGroupReferences,
@@ -2263,6 +2264,7 @@ export class FieldGroupMutationService extends BaseService {
       const incomingIds = new Set<string>();
 
       const instances = data as ComponentInstanceData[];
+      refuseRepeatedInstanceIds(instances, fieldName);
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
         const instanceId = withRecordedId(instance, {
@@ -2389,6 +2391,7 @@ export class FieldGroupMutationService extends BaseService {
       const incomingIds = new Set<string>();
 
       const instances = data as ComponentInstanceData[];
+      refuseRepeatedInstanceIds(instances, fieldName);
       for (let i = 0; i < instances.length; i++) {
         const instance = instances[i];
         const instanceId = withRecordedId(instance, {
@@ -2530,6 +2533,7 @@ export class FieldGroupMutationService extends BaseService {
     // Shared with the pre-transaction check, so the two cannot disagree about which
     // instances this payload holds.
     const instances = resolveZoneInstances(field, data);
+    refuseRepeatedInstanceIds(instances, fieldName);
 
     if (instances.length === 0 && data !== null && data !== undefined) {
       this.logger.warn("Multi-component data is not an array", { fieldName });
@@ -2682,6 +2686,7 @@ export class FieldGroupMutationService extends BaseService {
     // Shared with the pre-transaction check, so the two cannot disagree about which
     // instances this payload holds.
     const instances = resolveZoneInstances(field, data);
+    refuseRepeatedInstanceIds(instances, fieldName);
 
     if (instances.length === 0 && data !== null && data !== undefined) {
       this.logger.warn("Multi-component data is not an array", { fieldName });
@@ -3150,9 +3155,15 @@ export class FieldGroupMutationService extends BaseService {
    * change gave the new one each language's change would lay that text onto it. A fresh id
    * otherwise.
    *
-   * In a publish (`givenIds`), every write keeps a given UUID by the same rule, and records the id
-   * the instance went under when it is not the given one, so each later write of the publish names
-   * the same instance (`withRecordedId`). Not for an instance put in place of the field's one stored
+   * In a publish (`givenIds`), every write keeps a given UUID by the same rule, stores an instance
+   * given any other id under a new UUID, and records the id the instance went under where it is not
+   * the given one, so each later write of the publish names the same instance (`withRecordedId`).
+   * Two documents published at the same moment, each giving the same never-stored UUID, both find
+   * it free: the second insert is refused by the table's primary key, and that publish fails and
+   * rolls back, its records with it (they live only in its memory). Nothing is lost, and publishing
+   * again stores the instance under a new id.
+   *
+   * Not for an instance put in place of the field's one stored
    * instance, which keeps the rule above: a language's held text there is kept by field name, not
    * by instance, so it may be the stored instance's, and recorded, every language's text would be
    * laid on the new instance.
@@ -3165,12 +3176,15 @@ export class FieldGroupMutationService extends BaseService {
   ): Promise<string> {
     const scope = writeScope.getStore();
     const givenIds = scope?.givenIds;
+    // Any id the held change gave, a UUID or not: one that is no UUID is stored under a new one,
+    // recorded so each later write of the publish names the same instance.
     if (
       givenIds !== undefined &&
       options.owner !== undefined &&
       scope?.exact !== true &&
       options.replacesTheOne !== true &&
-      isUuid(given)
+      typeof given === "string" &&
+      given !== ""
     ) {
       const stored = await usableGivenInstanceId(store, tableName, given);
       if (stored !== given)

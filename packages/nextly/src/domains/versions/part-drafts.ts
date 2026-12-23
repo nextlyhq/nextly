@@ -36,6 +36,7 @@ import {
   isAnother,
   withUnnamedFromLive,
 } from "../field-groups/one-instance";
+import { refuseRepeatedInstanceIds } from "../field-groups/repeated-instance-ids";
 import { newRowsOf } from "../field-groups/row-standing";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
 import { resolveLocalizedFieldNames } from "../i18n/classify-fields";
@@ -562,7 +563,7 @@ function structuredShares(
 
 /**
  * `document` with an id on each instance of a field-group list placed on the document that names
- * none of its own (no id, or one an earlier instance of its list already carries).
+ * none of its own. A list naming one id on two of its instances is refused (`refuseRepeatedInstanceIds`).
  *
  * A held change is split by row id: each instance's structure to the shared part, its text to the
  * language's, keyed by that id (`splitSharedStructure`). An instance with no id has no key to keep
@@ -598,6 +599,8 @@ export function withRowIds(
     const name = field.name;
     const rows = document[name];
     if (!Array.isArray(rows)) continue;
+    // One id on two instances is refused, not given out again: see `refuseRepeatedInstanceIds`.
+    refuseRepeatedInstanceIds(rows, name);
     const ids = rowKeys(rows);
     if (ids.every(key => key !== undefined)) continue;
     if (out === document) out = { ...document };
