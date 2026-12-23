@@ -277,12 +277,12 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     personOnly: false,
   },
   // Every row names a person, so every export is personal data leaving the site: critical, kept
-  // for a person, and each export is recorded again.
+  // for a person, only from this machine's database, and each export is recorded again.
   "activity.export": {
     level: "critical",
     raises: [],
     effects: { ...PLAIN, idempotent: false },
-    doors: ["local", "site"],
+    doors: ["local"],
     chatExposed: false,
     personOnly: true,
   },

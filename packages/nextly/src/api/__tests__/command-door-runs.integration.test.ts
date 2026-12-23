@@ -540,15 +540,16 @@ for (const dialect of getConfiguredTestDialects()) {
       );
     });
 
-    it("refuses an agent's export of the activity log, kept for a person, recording nothing", async () => {
+    it("does not serve an agent the activity log's export, which runs only on this machine, recording nothing", async () => {
       await storeLevel("full");
       const refused = await serve(
         { operation: "activity.export", input: { format: "csv" } },
         tokens.pass
       );
       // Refused, never held: an approved request would keep the whole file.
+      // The site's door serves no export at all.
       expect(refused.status).not.toBe(202);
-      expect(codeOf(refused)).toBe("OPERATION_KEPT_FOR_PERSON");
+      expect(codeOf(refused)).toBe("NOT_FOUND");
       const exported = await t.adapter.select<{ id: string }>("audit_log", {
         columns: ["id"],
         where: {

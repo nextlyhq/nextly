@@ -181,7 +181,9 @@ export const APPROVAL_LIST: readonly ApprovalListRow[] = deepFreeze([
     group: "data-leaving-and-security",
     action:
       "Exporting personal data, an export with people or form submissions included",
-    placed: ["activity.export"],
+    // The activity log's export runs only against a database on this
+    // machine, so no run of it reaches this page.
+    placed: [],
     pending: ["forms.submissions-export"],
   },
   {

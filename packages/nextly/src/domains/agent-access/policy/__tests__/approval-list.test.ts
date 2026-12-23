@@ -51,7 +51,8 @@ const EXPECTED_GROUPS: Readonly<Record<string, ApprovalGroup>> = {
   "keys.revoke": "people-roles-and-keys",
   // Data leaving the site, and security.
   "forms.submissions-export": "data-leaving-and-security",
-  "activity.export": "data-leaving-and-security",
+  // Not "activity.export": it runs only against a database on this machine,
+  // so it never waits on the page.
   "backups.download": "data-leaving-and-security",
   "settings.set": "data-leaving-and-security",
 };
