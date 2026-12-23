@@ -10,9 +10,11 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { describe, expect, it, vi } from "vitest";
 
+import { TEMPLATE_TARGET_FIELDS } from "./templates/template-preview-contract";
 import type { planUnbind } from "./unbind-kept";
 import {
   answerUnbindPlan,
+  pageReadFields,
   unbindPlanRequestOf,
   type UnbindPlanReads,
 } from "./unbind-plan-route";
@@ -180,5 +182,23 @@ describe("the editor's unbind plan", () => {
     expect(() =>
       unbindPlanRequestOf(body({ action: { kind: "unbind-prop" } }))
     ).toThrow();
+  });
+});
+
+describe("the fields the page is read with", () => {
+  // Only a template has the fields naming the collection it draws in. A read
+  // naming a field the page's collection does not have is one a stricter
+  // read refuses, which would end the plan for every ordinary page.
+  it("asks a template for the collection it draws in", () => {
+    expect(
+      pageReadFields({ collection: "pb-templates", id: "t1" }, "pb-templates")
+    ).toEqual(TEMPLATE_TARGET_FIELDS);
+  });
+
+  it("asks any other page, and a Single, for its id alone", () => {
+    expect(
+      pageReadFields({ collection: "pages", id: "p1" }, "pb-templates")
+    ).toEqual(["id"]);
+    expect(pageReadFields({ single: "home" }, "pb-templates")).toEqual(["id"]);
   });
 });

@@ -137,6 +137,31 @@ export function unbindPlanRequestOf(
   return { page: body.page, document, action };
 }
 
+/**
+ * Whether the page is a template: an entry of the collection templates are
+ * stored in. Only a template names the collection it draws in; an ordinary
+ * collection may have a field of the same name, which names nothing.
+ */
+function isTemplatePage(
+  page: UnbindPlanRequest["page"],
+  templates: string
+): boolean {
+  return !("single" in page) && page.collection === templates;
+}
+
+/**
+ * The fields the page is read with: a template's target fields, which the
+ * plan reads of it, and for any other page (a Single included) its id alone.
+ * A read naming fields the page's collection does not have is one the server
+ * may refuse, which would end the plan for every ordinary page.
+ */
+export function pageReadFields(
+  page: UnbindPlanRequest["page"],
+  templates: string
+): readonly string[] {
+  return isTemplatePage(page, templates) ? TEMPLATE_TARGET_FIELDS : ["id"];
+}
+
 /** Answer one ask: the page read as the caller first, then the plan. */
 export async function answerUnbindPlan(
   request: UnbindPlanRequest,
@@ -151,10 +176,9 @@ export async function answerUnbindPlan(
   const { page: at } = request;
   // A template's collection, read only from a template: an ordinary
   // collection may have a field of the same name, which names nothing.
-  const target =
-    !("single" in at) && at.collection === reads.templates
-      ? templateTargetOf(page)
-      : undefined;
+  const target = isTemplatePage(at, reads.templates)
+    ? templateTargetOf(page)
+    : undefined;
   const source: UnbindSource = {
     // A Single's page reads the Single, named as the collection and the id.
     ...("single" in at
@@ -176,22 +200,21 @@ function directUnbindPlanReads(
   ctx: PluginRouteContext,
   { blocks, namedQueries }: Pick<UnbindPlanReads, "blocks" | "namedQueries">
 ): UnbindPlanReads {
+  const templates = ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG;
   return {
     readPage: async page => {
       const reader = await editorReaderAsCaller(ctx, page.locale);
       const at = page.locale === undefined ? {} : { locale: page.locale };
-      // Only what the plan reads of it, the template's collection: the
-      // document itself is the editor's, sent with the ask.
+      // Only what the plan reads of it, a template's collection
+      // (`pageReadFields`): the document itself is the editor's, sent with
+      // the ask.
+      const select = pageReadFields(page, templates);
       return "single" in page
-        ? reader.findSingle({
-            slug: page.single,
-            select: TEMPLATE_TARGET_FIELDS,
-            ...at,
-          })
+        ? reader.findSingle({ slug: page.single, select, ...at })
         : reader.findById({
             collection: page.collection,
             id: page.id,
-            select: TEMPLATE_TARGET_FIELDS,
+            select,
             ...at,
           });
     },
@@ -206,7 +229,7 @@ function directUnbindPlanReads(
         keep,
         unbindReadsOf(ctx.services.collections)
       ),
-    templates: ctx.self.collections[TEMPLATES_SLUG] ?? TEMPLATES_SLUG,
+    templates,
     blocks,
     ...(namedQueries === undefined ? {} : { namedQueries }),
   };
