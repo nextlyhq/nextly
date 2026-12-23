@@ -8,10 +8,11 @@
  * registering it is refused, which fails its boot, and once every `init` has
  * run, registering throws.
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CompleteLoginDeps } from "../../auth/plugin-auth-api";
 import { NextlyError } from "../../errors/nextly-error";
+import { _resetEnvCache } from "../../shared/lib/env";
 import {
   closeAiAppAudiences,
   getPluginAuthApiFor,
@@ -48,8 +49,16 @@ function boot() {
   );
 }
 
+// The site's configured address, which a door's path is joined to.
+beforeEach(() => {
+  vi.stubEnv("NEXT_PUBLIC_APP_URL", "https://site.example");
+  _resetEnvCache();
+});
+
 afterEach(() => {
   resetPluginAuthApi();
+  vi.unstubAllEnvs();
+  _resetEnvCache();
 });
 
 describe("ctx.auth.aiAppPasses", () => {
@@ -81,11 +90,11 @@ describe("ctx.auth.aiAppPasses", () => {
     const secondPasses = getPluginAuthApiFor(second, grants).aiAppPasses;
     if (!firstPasses || !secondPasses) throw new Error("capability not given");
 
-    firstPasses.registerAudience(AUDIENCE);
-    expect(() => secondPasses.registerAudience(AUDIENCE)).toThrow();
+    expect(firstPasses.registerAudience("/admin/api/mcp")).toBe(AUDIENCE);
+    expect(() => secondPasses.registerAudience("/admin/api/mcp")).toThrow();
     // A new boot starts the registry again: the second may take it then.
     boot();
-    expect(() => secondPasses.registerAudience(AUDIENCE)).not.toThrow();
+    expect(() => secondPasses.registerAudience("/admin/api/mcp")).not.toThrow();
   });
 
   it("refuses a registration once the boot closes the registry, until the next boot", () => {
@@ -97,16 +106,30 @@ describe("ctx.auth.aiAppPasses", () => {
     ).aiAppPasses;
     if (!passes) throw new Error("capability not given");
 
-    passes.registerAudience(AUDIENCE);
+    passes.registerAudience("/admin/api/mcp");
     closeAiAppAudiences();
-    expect(() =>
-      passes.registerAudience("https://late.example/admin/api/mcp")
-    ).toThrow(NextlyError);
+    expect(() => passes.registerAudience("/admin/api/late-door")).toThrow(
+      NextlyError
+    );
     // A new boot opens a new registry, for that boot's `init`s.
     boot();
-    expect(() =>
-      passes.registerAudience("https://late.example/admin/api/mcp")
-    ).not.toThrow();
+    expect(() => passes.registerAudience("/admin/api/late-door")).not.toThrow();
+  });
+
+  it("joins only the configured NEXT_PUBLIC_APP_URL, and with none registers nothing and answers null", () => {
+    boot();
+    const door = plugin("@acme/ai-door", true);
+    const passes = getPluginAuthApiFor(
+      door,
+      decidePluginGrants([door])
+    ).aiAppPasses;
+    if (!passes) throw new Error("capability not given");
+    // No configured address: the site still starts, and the door takes no
+    // pass. A host platform's address or a request's Host is never used.
+    vi.stubEnv("NEXT_PUBLIC_APP_URL", undefined);
+    vi.stubEnv("VERCEL_PROJECT_PRODUCTION_URL", "site.vercel.example");
+    _resetEnvCache();
+    expect(passes.registerAudience("/admin/api/mcp")).toBeNull();
   });
 });
 
