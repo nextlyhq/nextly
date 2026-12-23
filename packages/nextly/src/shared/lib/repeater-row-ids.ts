@@ -61,7 +61,8 @@ import { sameApartFromIds, type InstanceFieldsOf } from "./same-apart-from-ids";
 /** What one walk carries through every level. */
 interface RowIdWalk {
   reach: FieldGroupReach;
-  newId: () => string;
+  /** A fresh id, or none where the walk only names rows by the stored ones they are. */
+  newId: () => string | undefined;
 }
 
 /**
@@ -78,9 +79,25 @@ export function assignRepeaterRowIds(
   stored: Record<string, unknown> | undefined,
   fields: readonly NamedField[],
   reach: FieldGroupReach,
-  newId: () => string = randomUUID
+  newId: () => string | undefined = randomUUID
 ): void {
   assignLevel(data, stored, fields, { reach, newId }, true, new WeakSet());
+}
+
+/**
+ * Give each repeater row in `data` sent without an id the id of the stored row it is identical to
+ * (`identicalStoredRow`), in place, at every depth, and leave every other row as it is: run before
+ * the field rules, so they and every later step pair each row by id, a row sent back unchanged
+ * without its id being the stored row rather than a new one beside it. The ids every row is
+ * finally stored under are still given by {@link assignRepeaterRowIds}, last.
+ */
+export function nameUnchangedRepeaterRows(
+  data: Record<string, unknown>,
+  stored: Record<string, unknown> | undefined,
+  fields: readonly NamedField[],
+  reach: FieldGroupReach
+): void {
+  assignRepeaterRowIds(data, stored, fields, reach, () => undefined);
 }
 
 /**
@@ -231,8 +248,10 @@ function assignRows(
       storedById,
       newId: walk.newId,
     });
-    used.add(id);
-    row.id = id;
+    if (id !== undefined) {
+      used.add(id);
+      row.id = id;
+    }
     assignLevel(row, partner, fields, walk, false, new WeakSet());
   });
 }
@@ -251,9 +270,9 @@ function rowIdentity(
     carried: ReadonlySet<string>;
     used: ReadonlySet<string>;
     storedById: ReadonlyMap<string, Record<string, unknown>>;
-    newId: () => string;
+    newId: () => string | undefined;
   }
-): { id: string; partner: Record<string, unknown> | undefined } {
+): { id: string | undefined; partner: Record<string, unknown> | undefined } {
   const given = rowId(row);
   if (given !== undefined) {
     // A repeat names a row the list already has, so this one is a copy.
@@ -340,8 +359,10 @@ function assignInstances(
       const candidate = storedInstanceFor(instance, index, storedList);
       const given = rowId(instance);
       const id = given !== undefined && !used.has(given) ? given : walk.newId();
-      instance.id = id;
-      used.add(id);
+      if (id !== undefined) {
+        instance.id = id;
+        used.add(id);
+      }
       visit(instance, candidate);
     });
     return;

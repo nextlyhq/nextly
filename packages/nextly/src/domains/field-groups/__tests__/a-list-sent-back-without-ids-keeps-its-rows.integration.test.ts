@@ -147,6 +147,38 @@ describeEachDialect("a list sent back without ids", dialect => {
       expect(after).toHaveLength(3);
     });
 
+    it("answers a right and a wrong guess at a value its writer may not read alike", async () => {
+      // Ids, the list's length and the answer are what the writer sees; none may turn on whether
+      // their guess at a value hidden from them was right.
+      const seen = [];
+      for (const guess of [
+        ["s1", "s2"],
+        ["wrong", "worse"],
+      ]) {
+        const { path, stored, before } = await page("notes");
+        const writer = await documentRequests(t, WRITER);
+        const read = await writer.ok(writer.send("GET", path));
+        const rows = (read.notes as Doc[]).map(({ id: _id, ...row }, at) => ({
+          ...row,
+          secret: guess[at],
+        }));
+        const answer = await writer.save(path, "en", {
+          title: "two",
+          notes: rows,
+        });
+        const after = await stored();
+        seen.push({
+          status: answer.status,
+          length: after.length,
+          sameIds:
+            after.map(row => row.id).join() ===
+            before.map(row => row.id).join(),
+        });
+      }
+      expect(seen[1]).toEqual(seen[0]);
+      expect(seen[0]).toEqual({ status: 200, length: 2, sameIds: true });
+    });
+
     it("keeps every row, its id and the value its writer may not read, save after save", async () => {
       const { path, stored, before } = await page("notes");
       for (const _ of [1, 2]) {

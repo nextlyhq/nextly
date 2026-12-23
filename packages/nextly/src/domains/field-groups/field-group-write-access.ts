@@ -38,9 +38,14 @@ import {
 } from "../../shared/lib/field-level-registry";
 import { isJsonBacked } from "../../shared/lib/normalize-stored-value";
 import {
+  type FieldGroupReach,
+  instanceFieldsFor,
+} from "../../shared/lib/password-fields";
+import {
   takePutBackFromPending,
   type PutBackFromLive,
 } from "../../shared/lib/put-back-in-draft";
+import { nameUnchangedRepeaterRows } from "../../shared/lib/repeater-row-ids";
 import { identicalStoredRow, rowId } from "../../shared/lib/row-pairing";
 import { sameApartFromIds } from "../../shared/lib/same-apart-from-ids";
 import { getFieldType } from "../schema/field-types/field-type-registry";
@@ -114,18 +119,22 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   putBack: ReadonlySet<string>;
 }> {
   const putBack = new Set<string>();
-  // First, before anything pairs instances by id: each instance sent without an id that is
-  // identical to a stored one is that instance, under its id.
-  giveUnchangedInstancesTheirIds(params);
+  const fieldGroupFields = await resolveFieldGroupFields(
+    params.fields,
+    params.source,
+    params.executor
+  );
+  // First, before anything pairs rows by id: each row or instance sent without an id that is
+  // identical to a stored one, never judged on a field a rule may hide, is that one, under its id.
+  const reach: FieldGroupReach = {
+    fieldsOf: slug => fieldGroupFields.get(slug),
+  };
+  nameUnchangedRepeaterRows(params.data, params.stored, params.fields, reach);
+  giveUnchangedInstancesTheirIds({ ...params, fieldGroupFields, reach });
   if (params.access.overrideAccess) {
     return { storedPaths: new Set(), storedValues: new Map(), putBack };
   }
   if (anyFieldGroupHasAccessRule("update")) {
-    const fieldGroupFields = await resolveFieldGroupFields(
-      params.fields,
-      params.source,
-      params.executor
-    );
     await keepProtectedStoredInstances({
       data: params.data,
       stored: params.stored,
@@ -1379,6 +1388,8 @@ function giveUnchangedInstancesTheirIds(params: {
   data: Record<string, unknown>;
   stored: Record<string, unknown>;
   fields: readonly FieldConfig[];
+  fieldGroupFields: FieldGroupFieldsBySlug;
+  reach: FieldGroupReach;
 }): void {
   for (const field of directFieldGroupFields(params.fields)) {
     const name = nameOf(field);
@@ -1386,15 +1397,29 @@ function giveUnchangedInstancesTheirIds(params: {
     const sent = params.data[name];
     const held = params.stored[name];
     if (!Array.isArray(sent) || !Array.isArray(held)) continue;
+    const { single } = extractFieldGroupReferences(field);
+    // The fields of an instance, by the field group it names (or the field's one); unknown, the
+    // instance is not matched at all.
+    const fieldsOf = (instance: unknown) => {
+      const slug =
+        single ??
+        (typeof instance === "object" && instance !== null
+          ? readFieldGroupType(instance)
+          : undefined);
+      return slug === undefined ? undefined : params.fieldGroupFields.get(slug);
+    };
     const named = new Set(sent.map(row => rowId(row)));
     const taken = new Set<number>();
     sent.forEach((row, index) => {
       if (typeof row !== "object" || row === null || rowId(row) !== undefined) {
         return;
       }
+      const fields = fieldsOf(row);
+      if (fields === undefined) return;
       // Compared with the instance as live holds it in the save's language (`stored`), in what
-      // the sent instance carries: a value its writer may not read is not sent back, and the
-      // write keeps it, so a list resent by a writer who cannot see a field never grows.
+      // the sent instance carries, and never on a field a rule may hide (`sameApartFromIds`): a
+      // value hidden from the writer is not sent back, and the write keeps it, so the list never
+      // grows, and whether the instance pairs tells them nothing of that value.
       const at = identicalStoredRow(
         row,
         index,
@@ -1403,7 +1428,9 @@ function giveUnchangedInstancesTheirIds(params: {
           const id = rowId(held[storedIndex]);
           return id !== undefined && !named.has(id) && !taken.has(storedIndex);
         },
-        (one, other) => sameApartFromIds(one, other)
+        (one, other) =>
+          fieldsOf(other) === fields &&
+          sameApartFromIds(one, other, fields, instanceFieldsFor(params.reach))
       );
       if (at === undefined) return;
       taken.add(at);

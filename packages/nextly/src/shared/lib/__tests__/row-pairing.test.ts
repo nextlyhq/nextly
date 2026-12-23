@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { rowPairing } from "../denied-change";
 import { pairRowsById, rowId, storedIndexOf } from "../row-pairing";
+import { sameApartFromIds } from "../same-apart-from-ids";
+
+/** The comparison a caller that knows no fields gives the rule. */
+const SAME = (sent: unknown, stored: unknown) => sameApartFromIds(sent, stored);
 
 const a = { id: "a", v: 1 };
 const b = { id: "b", v: 2 };
@@ -130,7 +134,7 @@ describe("pairRowsById", () => {
 
 describe("pairRowsById, a row sent without an id that is identical to a stored one", () => {
   it("keeps the ids of a list sent back unchanged without them", () => {
-    expect(pairRowsById([a, b], [{ v: 1 }, { v: 2 }])).toEqual({
+    expect(pairRowsById([a, b], [{ v: 1 }, { v: 2 }], rowId, SAME)).toEqual({
       kept: [
         [0, 0],
         [1, 1],
@@ -142,7 +146,9 @@ describe("pairRowsById, a row sent without an id that is identical to a stored o
 
   it("tells a row added at the front as new, and gives the moved rows no other row's values", () => {
     // Each moved row is the stored row it is identical to, so no value slides by place.
-    expect(pairRowsById([a, b], [{ v: 9 }, { v: 1 }, { v: 2 }])).toEqual({
+    expect(
+      pairRowsById([a, b], [{ v: 9 }, { v: 1 }, { v: 2 }], rowId, SAME)
+    ).toEqual({
       kept: [
         [0, 1],
         [1, 2],
@@ -153,7 +159,7 @@ describe("pairRowsById, a row sent without an id that is identical to a stored o
   });
 
   it("tells a swap sent without ids as the same rows, moved", () => {
-    expect(pairRowsById([a, b], [{ v: 2 }, { v: 1 }])).toEqual({
+    expect(pairRowsById([a, b], [{ v: 2 }, { v: 1 }], rowId, SAME)).toEqual({
       kept: [
         [1, 0],
         [0, 1],
@@ -164,7 +170,7 @@ describe("pairRowsById, a row sent without an id that is identical to a stored o
   });
 
   it("tells an edited row as new, and its stored row as removed", () => {
-    expect(pairRowsById([a, b], [{ v: 7 }, { v: 2 }])).toEqual({
+    expect(pairRowsById([a, b], [{ v: 7 }, { v: 2 }], rowId, SAME)).toEqual({
       kept: [[1, 1]],
       created: [0],
       deleted: [0],
@@ -172,7 +178,7 @@ describe("pairRowsById, a row sent without an id that is identical to a stored o
   });
 
   it("removes a dropped front row and keeps the next, never doubling it", () => {
-    expect(pairRowsById([a, b], [{ v: 2 }])).toEqual({
+    expect(pairRowsById([a, b], [{ v: 2 }], rowId, SAME)).toEqual({
       kept: [[1, 0]],
       created: [],
       deleted: [0],
@@ -182,7 +188,9 @@ describe("pairRowsById, a row sent without an id that is identical to a stored o
   it("pairs identical rows one each, and a further copy is new", () => {
     const p = { id: "p", v: 1 };
     const q = { id: "q", v: 1 };
-    expect(pairRowsById([p, q], [{ v: 1 }, { v: 1 }, { v: 1 }])).toEqual({
+    expect(
+      pairRowsById([p, q], [{ v: 1 }, { v: 1 }, { v: 1 }], rowId, SAME)
+    ).toEqual({
       kept: [
         [0, 0],
         [1, 1],
@@ -195,12 +203,17 @@ describe("pairRowsById, a row sent without an id that is identical to a stored o
   it("sets aside the ids of a list's rows inside the row, at any depth", () => {
     const nested = { id: "n", rows: [{ id: "r", v: 1, more: [{ id: "m" }] }] };
     expect(
-      pairRowsById([nested], [{ rows: [{ v: 1, more: [{}] }] }]).kept
+      pairRowsById([nested], [{ rows: [{ v: 1, more: [{}] }] }], rowId, SAME)
+        .kept
     ).toEqual([[0, 0]]);
     // A group's own id, outside a list, is a value like any other.
     expect(
-      pairRowsById([{ id: "g", meta: { id: "x" } }], [{ meta: { id: "y" } }])
-        .created
+      pairRowsById(
+        [{ id: "g", meta: { id: "x" } }],
+        [{ meta: { id: "y" } }],
+        rowId,
+        SAME
+      ).created
     ).toEqual([0]);
   });
 
@@ -208,24 +221,31 @@ describe("pairRowsById, a row sent without an id that is identical to a stored o
     // A writer who may not read a field sends rows without it: the row is still the stored one,
     // and the save judges leaving the value out as it judges any omission.
     expect(
-      pairRowsById([{ id: "a", v: 1, hidden: "h" }], [{ v: 1 }]).kept
+      pairRowsById([{ id: "a", v: 1, hidden: "h" }], [{ v: 1 }], rowId, SAME)
+        .kept
     ).toEqual([[0, 0]]);
     // A value the sent row carries and the stored one lacks is a change.
     expect(
-      pairRowsById([{ id: "a", v: 1 }], [{ v: 1, extra: "e" }]).created
+      pairRowsById([{ id: "a", v: 1 }], [{ v: 1, extra: "e" }], rowId, SAME)
+        .created
     ).toEqual([0]);
   });
 
   it("never merges a row carrying no value into a stored one", () => {
-    expect(pairRowsById([a, b], [{}]).created).toEqual([0]);
-    expect(pairRowsById([a], [{ id: "" }]).created).toEqual([0]);
+    expect(pairRowsById([a, b], [{}], rowId, SAME).created).toEqual([0]);
+    expect(pairRowsById([a], [{ id: "" }], rowId, SAME).created).toEqual([0]);
   });
 
   it("pairs a partial row with the stored row it matches, the value it leaves out kept", () => {
     // The intended reading of an omission: the row is the stored one, and leaving `body` out is
     // judged by the save as any omission is (kept where the writer may not remove it).
     expect(
-      pairRowsById([{ id: "p", t: "x", body: "long" }], [{ t: "x" }]).kept
+      pairRowsById(
+        [{ id: "p", t: "x", body: "long" }],
+        [{ t: "x" }],
+        rowId,
+        SAME
+      ).kept
     ).toEqual([[0, 0]]);
   });
 
@@ -233,7 +253,7 @@ describe("pairRowsById, a row sent without an id that is identical to a stored o
     const first = { id: "f", t: "x", hidden: "h1" };
     const second = { id: "s", t: "x", hidden: "h2" };
     expect(
-      pairRowsById([first, second], [{ t: "x" }, { t: "x" }]).kept
+      pairRowsById([first, second], [{ t: "x" }, { t: "x" }], rowId, SAME).kept
     ).toEqual([
       [0, 0],
       [1, 1],
@@ -241,7 +261,33 @@ describe("pairRowsById, a row sent without an id that is identical to a stored o
   });
 
   it("never pairs a row naming an unknown id by its values", () => {
-    expect(pairRowsById([a], [{ id: "z", v: 1 }]).created).toEqual([0]);
+    expect(pairRowsById([a], [{ id: "z", v: 1 }], rowId, SAME).created).toEqual(
+      [0]
+    );
+  });
+});
+
+describe("a field its writer may not read", () => {
+  const fields = [
+    { name: "t", type: "text" },
+    { name: "x", type: "text", access: { read: () => false } },
+  ];
+  const same = (sent: unknown, stored: unknown) =>
+    sameApartFromIds(sent, stored, fields);
+  const stored = [{ id: "r1", t: "a", x: "draft" }];
+
+  it("is never compared, so a right and a wrong guess pair alike", () => {
+    for (const x of ["draft", "guess"]) {
+      expect(pairRowsById(stored, [{ t: "a", x }], rowId, same).kept).toEqual([
+        [0, 0],
+      ]);
+    }
+  });
+
+  it("decides nothing even sent alone", () => {
+    const right = pairRowsById(stored, [{ x: "draft" }], rowId, same);
+    const wrong = pairRowsById(stored, [{ x: "guess" }], rowId, same);
+    expect(wrong).toEqual(right);
   });
 });
 

@@ -24,6 +24,8 @@ interface RowField {
   readonly fields?: readonly RowField[];
   /** A relationship's target, a list where it may point at several. */
   readonly relationTo?: unknown;
+  /** The field's own rules: one that names `read` may hide the field from a writer. */
+  readonly access?: { readonly read?: unknown };
 }
 
 /**
@@ -43,7 +45,8 @@ interface Copying {
 
 /**
  * Whether a sent row holds what the stored one does, once the system's row
- * ids are set aside, and only in what the sent row carries (`asSentHoldsIt`). `fields` are the row's own fields; without them the
+ * ids are set aside, and only in what the sent row carries (`asSentHoldsIt`).
+ * Given `fields`, a field whose rules name `read` is left out on both sides. `fields` are the row's own fields; without them the
  * row's own `id` and the `id` of every row of a list it holds, at any depth,
  * are set aside, as the pairing of rows reads ids (`rowId`), for a row or an
  * instance whose fields are not known. `instanceFields` opens inline field-group instances, so the row ids
@@ -132,6 +135,10 @@ function copyLevel(
     // An instant as the text it is stored and read as, so a row read back holds the same value.
     const child = held instanceof Date ? held.toISOString() : held;
     const field = named?.get(key);
+    // A field a rule may hide from its writer is never compared, on either side: whether a row
+    // is a stored one must not turn on a value its writer may not read, or the answer would tell
+    // them that value.
+    if (field?.access?.read !== undefined) continue;
     out[key] =
       field !== undefined
         ? copyHeld(child, field, copying)

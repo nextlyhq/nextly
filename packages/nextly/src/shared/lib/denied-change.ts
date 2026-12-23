@@ -503,10 +503,8 @@ function isStoredRow(
   stored: readonly unknown[]
 ): (row: unknown, storedRow: unknown) => boolean {
   if (stored.some(row => rowId(row) !== undefined)) {
-    // By its own id, or, sent without one, as the stored row it is identical to in what it
-    // carries (`identicalStoredRow`): a value hidden from its writer stays with that row.
     return (row, storedRow) =>
-      rowId(row) === undefined || rowId(row) === rowId(storedRow);
+      rowId(row) !== undefined && rowId(row) === rowId(storedRow);
   }
   return (row, storedRow) =>
     isRecord(row) &&

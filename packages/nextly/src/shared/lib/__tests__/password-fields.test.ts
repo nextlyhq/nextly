@@ -270,6 +270,30 @@ describe("carryStoredPasswords", () => {
     });
   });
 
+  it("answers a right and a wrong guess at a field its writer may not read alike", () => {
+    // Whether a row sent without its id is the stored row at its place never turns on a value
+    // its writer may not read, so guessing it learns nothing: both keep the stored password.
+    const HIDDEN = [
+      {
+        name: "lines",
+        type: "repeater",
+        fields: [
+          { name: "label", type: "text" },
+          { name: "x", type: "text", access: { read: () => false } },
+          { name: "pw", type: "password" },
+        ],
+      },
+    ];
+    const stored = { lines: [{ id: "a", label: "a", x: "draft", pw: HASH_A }] };
+    for (const guess of ["draft", "guess"]) {
+      const data: Record<string, unknown> = {
+        lines: [{ label: "a", x: guess }],
+      };
+      carryStoredPasswords(data, stored, HIDDEN, NO_FIELD_GROUPS);
+      expect((data.lines as Array<Record<string, unknown>>)[0].pw).toBe(HASH_A);
+    }
+  });
+
   describe("repeater rows, now stored with ids", () => {
     const LINES = [
       {
@@ -316,18 +340,12 @@ describe("carryStoredPasswords", () => {
       expect(copied.rows.map(row => row.pw)).toEqual([HASH_A, undefined]);
     });
 
-    it("keeps each password on its own row through a reorder sent without ids", () => {
-      // Reordered by a writer that sends no ids: by position, a's row would be handed b's
-      // password; each row, unchanged, is the stored row it is identical to, and keeps its own.
-      const { rows } = carried([{ label: "b" }, { label: "a" }]);
-      expect(rows.map(row => row.pw)).toEqual([HASH_B, HASH_A]);
-    });
-
     it("refuses a row sent without its id that changed, rather than guess whose password it keeps", () => {
-      // Changed, the row is no stored row, and the unnamed one at its place is not taken for it.
+      // Reordered by a writer that sends no ids: by position, a's row would
+      // be handed b's password.
       let refused: unknown;
       try {
-        carried([{ label: "a changed" }, { id: "b" }]);
+        carried([{ label: "b" }, { label: "a" }]);
       } catch (error) {
         refused = error;
       }
@@ -409,15 +427,13 @@ describe("carryStoredPasswords", () => {
           { id: "b", meta: { id: "y" }, pw: HASH_B },
         ],
       };
-      // Swapped by a writer sending no ids: by position, x would get y's. Each row is told apart
-      // by its authored id, as by any value, and keeps the password of the row it is identical to.
+      // Swapped by a writer sending no ids: by position, x would get y's.
       const data: Record<string, unknown> = {
         creds: [{ meta: { id: "y" } }, { meta: { id: "x" } }],
       };
-      carryStoredPasswords(data, stored, tagged, NO_FIELD_GROUPS);
-      expect(
-        (data.creds as Array<Record<string, unknown>>).map(row => row.pw)
-      ).toEqual([HASH_B, HASH_A]);
+      expect(() =>
+        carryStoredPasswords(data, stored, tagged, NO_FIELD_GROUPS)
+      ).toThrow();
     });
 
     it("keeps the password of an unchanged id-less row among rows with ids", () => {

@@ -6,8 +6,10 @@
  * - a sent row naming an id the stored list carries is that stored row, whatever its place;
  * - a sent row with an id the stored list does not carry is a NEW row, judged as a create, so it
  *   takes no value of any stored row;
- * - a sent row with no id is a NEW row too, unless it is IDENTICAL to a stored row no sent row
- *   names (`identicalStoredRow`, the one rule besides ids);
+ * - a sent row with no id is a NEW row too, unless a caller that knows the rows' fields asks
+ *   whether it is IDENTICAL to a stored row no sent row names (`identicalStoredRow`, the one rule
+ *   besides ids). The saves ask it once, before anything else pairs rows, and give such a row
+ *   the stored row's id, so every later step pairs by id alone;
  * - a stored row no sent row names is removed.
  * Order alone is never an edit: a row that only moved is the same row.
  *
@@ -18,7 +20,6 @@
  *
  * @module shared/lib/row-pairing
  */
-import { sameApartFromIds } from "./same-apart-from-ids";
 
 /** How the rows of a sent list stand to the rows of the stored one. */
 export interface RowPairs {
@@ -63,8 +64,12 @@ export function pairRowsById(
   stored: readonly unknown[],
   sent: readonly unknown[],
   keyOf: RowKey = rowId,
-  /** What makes a row sent without an id identical to a stored one (`identicalStoredRow`). */
-  same: SameRow = (sentRow, storedRow) => sameApartFromIds(sentRow, storedRow)
+  /**
+   * What makes a row sent without an id identical to a stored one (`identicalStoredRow`), from a
+   * caller that knows the rows' fields, so a field its writer may not read is never compared.
+   * Absent, rows pair by id alone, and a row sent without one is new.
+   */
+  same?: SameRow
 ): RowPairs {
   if (!stored.some(row => keyOf(row) !== undefined)) {
     return pairByPlace(stored.length, sent.length);
@@ -79,7 +84,7 @@ export function pairRowsById(
   const named = new Set(pairs.kept.map(([storedIndex]) => storedIndex));
   // A row sent without an id, identical to a stored row no sent row names, is that row.
   pairs.created = pairs.created.filter(sentIndex => {
-    if (keyOf(sent[sentIndex]) !== undefined) return true;
+    if (same === undefined || keyOf(sent[sentIndex]) !== undefined) return true;
     const at = identicalStoredRow(
       sent[sentIndex],
       sentIndex,
@@ -101,13 +106,15 @@ export function pairRowsById(
  * The second rule, besides ids: a row sent without an id is the IDENTICAL stored row, at any
  * position, not named by a sent id. The stored row at its own place is tried first, else the
  * first such one in order: the position does not matter, since the two rows are the same. It is
- * safe because nothing can move: every value the row carries is the stored row's (`same`, by
- * default `sameApartFromIds`: equal once the ids rows are given are set aside; a value the row
+ * safe because nothing can move: every value the row carries is the stored row's (`same`, as
+ * `sameApartFromIds` with the rows' fields judges it: equal once the ids rows are given are set aside, and
+ * never on a field its writer may not read; a value the row
  * leaves out, one its writer may not read among them, is not compared, and the save judges
  * leaving it out as it judges any omission), so pairing them changes no value of any row. A row sent back unchanged without its id keeps its id and is not doubled beside the stored
- * row the field rules keep, while a changed row, or a new one, is new. Saving a repeater's row ids
- * (`assignRepeaterRowIds`) and keeping a row's passwords (`carryStoredPasswords`) answer the same
- * question through this rule and this comparison. `free` says which stored rows no sent row has
+ * row the field rules keep, while a changed row, or a new one, is new. Naming a repeater's rows
+ * (`nameUnchangedRepeaterRows`, `assignRepeaterRowIds`) and a field-group list's instances
+ * (`giveUnchangedInstancesTheirIds`) ask this rule, and keeping a row's passwords
+ * (`carryStoredPasswords`) the same comparison. `free` says which stored rows no sent row has
  * named yet.
  */
 export function identicalStoredRow(
@@ -151,14 +158,23 @@ function storedClaims(
   return key => (key === undefined ? undefined : byKey.get(key)?.shift());
 }
 
-/** Whether a row carries a value besides its id and the kind of field group it names. */
+/** The keys a row carries that are no value of its own: its id, its kind, and when it was written. */
+const NOT_VALUES = new Set([
+  "id",
+  "_componentType",
+  "createdAt",
+  "updatedAt",
+  "created_at",
+  "updated_at",
+]);
+
+/** Whether a row carries a value besides its id, the kind of field group it names, and its times. */
 function carriesAValue(row: unknown): boolean {
   return (
     typeof row === "object" &&
     row !== null &&
     Object.entries(row).some(
-      ([key, value]) =>
-        key !== "id" && key !== "_componentType" && value !== undefined
+      ([key, value]) => !NOT_VALUES.has(key) && value !== undefined
     )
   );
 }
