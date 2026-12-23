@@ -137,6 +137,7 @@ import {
   type ComponentInstanceData,
 } from "./field-group-utils";
 import { INSTANCE_ORDER, instanceKey } from "./instance-query";
+import { usableGivenInstanceId } from "./usable-given-instance-id";
 
 /**
  * Who a field-group write is made as, for the write rules declared on the
@@ -262,6 +263,13 @@ export interface SaveComponentDataParams {
    * write, in which a text left out of a group or a row it sends is emptied.
    */
   sharedPartAlone?: boolean;
+  /**
+   * With {@link sharedPartAlone}: whether a language's change goes live in the same publish,
+   * carrying the text of the instances the shared part lays down. Left out, it is taken to; `false`
+   * where the shared part is published with no language, so a new instance's required translated
+   * field is judged here, as nothing else will give it.
+   */
+  languageGoesWith?: boolean;
 }
 
 /**
@@ -378,6 +386,8 @@ interface WriteScope {
   exact?: boolean;
   /** See {@link SaveComponentDataParams.sharedPartAlone}. */
   sharedPartAlone?: boolean;
+  /** See {@link SaveComponentDataParams.languageGoesWith}. */
+  languageGoesWith?: boolean;
   /**
    * Whether the instances written are placed, at any depth, in one put in place of a field's one
    * stored instance: each it creates stands in for what the stored one held, and is judged by its
@@ -387,6 +397,34 @@ interface WriteScope {
 }
 
 const writeScope = new AsyncLocalStorage<WriteScope>();
+
+/**
+ * The fields of each instance this write created that took their declared default, by name. The
+ * write of the shared part alone stores no language's text, but a new instance's translated
+ * defaults are its own, not any language's edit: they go in the default language, as a direct
+ * save writes them, or the instance would go live with none.
+ */
+const defaultedFields = new WeakMap<object, ReadonlySet<string>>();
+
+/**
+ * Of an instance's translated values, by column, those its own declared defaults gave it in this
+ * write (`defaultedFields`): none for an instance the write did not create.
+ */
+function defaultedTextOf(
+  companion: Record<string, unknown>,
+  localizedFields: readonly { name: string; column: string }[],
+  defaulted: ReadonlySet<string> | undefined
+): Record<string, unknown> {
+  if (defaulted === undefined || defaulted.size === 0) return {};
+  return Object.fromEntries(
+    localizedFields
+      .filter(
+        field =>
+          defaulted.has(field.name) && Object.hasOwn(companion, field.column)
+      )
+      .map(field => [field.column, companion[field.column]])
+  );
+}
 
 /**
  * `work`, the write of what an instance holds in tables of its own, with every instance it creates
@@ -403,6 +441,21 @@ function asUnderReplacement<T>(
     return work();
   }
   return writeScope.run({ ...scope, underReplacement: true }, work);
+}
+
+/**
+ * `instance`, a new one the shared part alone writes, less each translated value it holds empty:
+ * that part holds no text, so an empty one is no value given (`textLeft`, none elsewhere).
+ */
+function withoutEmptyText(
+  instance: Record<string, unknown>,
+  textLeft: { localizedFieldNames?: ReadonlySet<string> }
+): void {
+  for (const name of textLeft.localizedFieldNames ?? []) {
+    if (instance[name] === null || instance[name] === undefined) {
+      delete instance[name];
+    }
+  }
 }
 
 /**
@@ -501,12 +554,17 @@ async function refusingSilentChanges<T>(
 
 /**
  * The id a new instance is stored under in a restore's write
- * ({@link SaveComponentDataParams.exact}): the one it was given, where that is
- * a UUID, so every language of the restored document writes the same instance
- * and the instance keeps the id it had. Undefined otherwise, for a new id.
+ * ({@link SaveComponentDataParams.exact}), or in the write of the shared part
+ * alone: the one it was given, where that is a UUID, so every language writes
+ * the same instance and the instance keeps the id it had. Undefined otherwise,
+ * for a new id.
  */
 function keptInstanceId(given: unknown): string | undefined {
-  return writeScope.getStore()?.exact === true && isUuid(given)
+  const scope = writeScope.getStore();
+  // The shared part alone lays down a new instance's structure for each language to write its
+  // text onto: under the id the held change gave it, so every language finds it.
+  return (scope?.exact === true || scope?.sharedPartAlone === true) &&
+    isUuid(given)
     ? given
     : undefined;
 }
@@ -516,7 +574,7 @@ function newWriteScope(
   access: FieldGroupWriteAccess,
   connection: Pick<
     WriteScope,
-    "locale" | "select" | "exact" | "sharedPartAlone"
+    "locale" | "select" | "exact" | "sharedPartAlone" | "languageGoesWith"
   >
 ): WriteScope {
   // One grants resolver for the whole write, read on its own connection, so
@@ -1006,16 +1064,51 @@ export class FieldGroupMutationService extends BaseService {
     // The main row goes through serializeComponentRow, but the companion is upserted directly.
     // Serialize the companion values the same way so a JSON-backed localized field (richText/
     // group/json) is JSON-stringified and a Date is stored as text, not written as a raw object.
+    // The shared part alone writes no language's text: only a new instance's own defaults, which
+    // go in the default language (`defaultedFields`).
+    const written =
+      writeScope.getStore()?.sharedPartAlone === true
+        ? defaultedTextOf(companion, localizedFields, defaultedFields.get(data))
+        : companion;
     return {
       schema: shaped,
       main,
-      companion:
-        writeScope.getStore()?.sharedPartAlone === true
-          ? {}
-          : this.serializeCompanionValues(companion, shaped, meta.fields),
+      companion: this.serializeCompanionValues(written, shaped, meta.fields),
       sharedStructures,
       companionExists,
     };
+  }
+
+  /**
+   * Validation options that leave a translated field's `required` to the languages, where the
+   * write is of the shared part alone (`sharedPartAlone`), which stores no text; none otherwise.
+   */
+  private async textLeftToLanguages(slug: string | undefined): Promise<
+    | {
+        localizedFieldNames: ReadonlySet<string>;
+        enforceLocalizedRequired: false;
+      }
+    | Record<string, never>
+  > {
+    const scope = writeScope.getStore();
+    if (scope?.sharedPartAlone !== true || !this.localization || !slug) {
+      return {};
+    }
+    const meta = await this.registryService.getComponent(slug, scope.executor);
+    if (!storesPerLanguage(meta)) return {};
+    const schema = buildCompanionSchema({
+      slug: meta.slug,
+      tableName: meta.tableName,
+      fields: meta.fields as { name: string; type: string }[],
+      dialect: this.adapter.dialect,
+      status: false,
+    });
+    return schema
+      ? {
+          localizedFieldNames: new Set(schema.localizedFields.map(f => f.name)),
+          enforceLocalizedRequired: false,
+        }
+      : {};
   }
 
   /**
@@ -1377,6 +1470,7 @@ export class FieldGroupMutationService extends BaseService {
         tx.select<Record<string, unknown>>(tableName, options),
       exact: params.exact === true,
       sharedPartAlone: params.sharedPartAlone === true,
+      languageGoesWith: params.languageGoesWith !== false,
     };
     await writeScope.run(
       newWriteScope(tx.getDrizzle(), params.access, connection),
@@ -2035,7 +2129,7 @@ export class FieldGroupMutationService extends BaseService {
       } else {
         const row = this.buildInsertRow({
           data: main,
-          givenId: data.id,
+          id: await this.newInstanceId(tx, tableName, data.id),
           componentFields,
           tableName,
           parentId,
@@ -2667,6 +2761,7 @@ export class FieldGroupMutationService extends BaseService {
           {
             existing: existingRow,
             givenId: instanceId,
+            replacesTheOne: prepared.replacesTheOne,
             tableName: meta.tableName,
             split: { schema, main, companion, sharedStructures },
             componentFields,
@@ -2902,8 +2997,10 @@ export class FieldGroupMutationService extends BaseService {
       | undefined,
     params: {
       existing: { id: string; tableName: string } | undefined;
-      /** The id a new instance was given; see `buildInsertRow`. */
+      /** The id a new instance was given; see `newInstanceId`. */
       givenId?: unknown;
+      /** Put in place of the field's one stored instance (`prepareZoneBlock`). */
+      replacesTheOne?: boolean;
       tableName: string;
       split: Pick<
         Awaited<
@@ -2958,7 +3055,9 @@ export class FieldGroupMutationService extends BaseService {
     } else {
       const row = this.buildInsertRow({
         data: split.main,
-        givenId: params.givenId,
+        id: await this.newInstanceId(store, params.tableName, params.givenId, {
+          replacesTheOne: params.replacesTheOne === true,
+        }),
         componentFields,
         tableName: params.tableName,
         ...params.parent,
@@ -2985,10 +3084,31 @@ export class FieldGroupMutationService extends BaseService {
     return written;
   }
 
+  /**
+   * The id a new instance is inserted under. A restore's write keeps the UUID it was given
+   * (`keptInstanceId`). The shared part alone keeps one only where it is free in the table
+   * (`usableGivenInstanceId`), and never for an instance put in place of the field's one stored
+   * instance: the languages' held text there is the stored instance's, and under the id the held
+   * change gave the new one each language's change would lay that text onto it. A fresh id
+   * otherwise.
+   */
+  private async newInstanceId(
+    store: Pick<TransactionContext, "selectOne">,
+    tableName: string,
+    given: unknown,
+    options: { replacesTheOne?: boolean } = {}
+  ): Promise<string> {
+    const kept = keptInstanceId(given);
+    if (kept === undefined) return crypto.randomUUID();
+    if (writeScope.getStore()?.exact === true) return kept;
+    if (options.replacesTheOne === true) return crypto.randomUUID();
+    return usableGivenInstanceId(store, tableName, kept);
+  }
+
   private buildInsertRow(params: {
     data: ComponentInstanceData;
-    /** The id the instance was given; kept only by a restore's write (`keptInstanceId`). */
-    givenId?: unknown;
+    /** The id to insert under (`newInstanceId`); left out, a fresh one. */
+    id?: string;
     componentFields: FieldConfig[];
     /** The table the row is inserted into. */
     tableName: string;
@@ -3017,7 +3137,7 @@ export class FieldGroupMutationService extends BaseService {
     );
 
     return {
-      id: keptInstanceId(params.givenId) ?? crypto.randomUUID(),
+      id: params.id ?? crypto.randomUUID(),
       [STORAGE_FORMAT.columns.parentId]: parentId,
       [STORAGE_FORMAT.columns.parentTable]: parentTable,
       [STORAGE_FORMAT.columns.parentField]: fieldName,
@@ -3080,6 +3200,16 @@ export class FieldGroupMutationService extends BaseService {
     } = judgingOf(mode, storedId, instance.id);
     const rulesMode = rulesModeOf(judgedMode, rulesAs);
     refuseUnkeptInstanceId(instance);
+    // The shared part alone holds no language's text: a new instance's empty translated values
+    // there say nothing, and are left unset, so its defaults are its own (`textLeftToLanguages`).
+    // Published with no language, nothing will give a new instance its text: its required
+    // translated fields are judged here, as an entry's publish judges them.
+    const textLeft =
+      judgedMode === "create" &&
+      writeScope.getStore()?.languageGoesWith === false
+        ? {}
+        : await this.textLeftToLanguages(slug);
+    if (judgedMode === "create") withoutEmptyText(instance, textLeft);
     const restoredHashes = rules
       ? await refusingSilentChanges(
           instance,
@@ -3134,6 +3264,9 @@ export class FieldGroupMutationService extends BaseService {
         // A field type that reads the library judges this instance with the
         // host write's context, as it judges the host's own field.
         ...instanceValidationWrite(write, componentFields),
+        // The shared part alone writes no language's text: whether a translated field is given
+        // is each language's to answer, as the publish judged the document going live.
+        ...textLeft,
       }
     );
     if (issues.length > 0) {
@@ -3288,10 +3421,17 @@ export class FieldGroupMutationService extends BaseService {
     // A restore's write takes none: a value it was not given stays empty, and
     // a required one is refused by validation.
     if (mode === "create" && writeScope.getStore()?.exact !== true) {
+      const given = new Set(
+        Object.keys(instance).filter(name => instance[name] !== undefined)
+      );
       applyFieldDefaults(
         instance,
         componentFields,
         slug ? getFieldFunctions("fieldGroup", slug) : undefined
+      );
+      defaultedFields.set(
+        instance,
+        new Set(Object.keys(instance).filter(name => !given.has(name)))
       );
       // Judged again: a default is a value like any other, so a field the
       // writer may not create does not take one, as an entry's does not.

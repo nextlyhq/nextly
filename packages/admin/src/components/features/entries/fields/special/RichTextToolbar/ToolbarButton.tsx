@@ -24,6 +24,13 @@ export interface ToolbarButtonProps {
   shortcut?: string;
   children: React.ReactNode;
   className?: string;
+  /**
+   * Called as the pointer presses the button, before the focus would move: the selection
+   * toolbar refuses that press so the text keeps the focus and its selection.
+   */
+  onMouseDown?: (event: React.MouseEvent<HTMLButtonElement>) => void;
+  /** Its place in the tab order, for a toolbar that keeps one stop and moves with the arrows. */
+  tabIndex?: number;
 }
 
 // ============================================================
@@ -38,6 +45,8 @@ export function ToolbarButton({
   shortcut,
   children,
   className,
+  onMouseDown,
+  tabIndex,
 }: ToolbarButtonProps): JSX.Element {
   return (
     <Tooltip>
@@ -52,6 +61,8 @@ export function ToolbarButton({
             className
           )}
           onClick={onClick}
+          onMouseDown={onMouseDown}
+          tabIndex={tabIndex}
           disabled={disabled}
           aria-pressed={isActive}
           // The button shows only an icon, and a tooltip's text names nothing

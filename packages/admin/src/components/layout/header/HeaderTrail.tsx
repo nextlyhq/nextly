@@ -32,6 +32,8 @@ import { cn } from "@admin/lib/utils";
 
 import { useMountRegistry } from "../lib/mount-registry";
 
+import { UNFOLDED_BAR_ONLY } from "./bar-fold";
+
 /**
  * One step of the trail above the page on screen: a link to its page, or its
  * name alone where it opens nothing for the reader.
@@ -268,14 +270,25 @@ const BACK_STEP_COMPACT = "min-w-0";
  * and the first to shrink (its whole name a tooltip); then the way back, at a
  * hundredth of that (`BACK_STEP_WIDE`); then Content, short, at a thousandth.
  * Each keeps a floor that holds a few letters, so none is drawn over the next.
+ * A name no longer than the floor holds (`SHORT_LABEL`) is never cut short,
+ * so it keeps its own width and no floor: a floor wider than "AI" would pad
+ * the step with blank space after its "/".
  */
 const GROUP_STEP = "min-w-12 max-w-40 shrink";
 const CONTENT_STEP = "min-w-12 shrink-[0.001]";
+const SHORT_STEP = "shrink-0";
+
+/** The longest name, in characters, the 3rem floor holds whole at the trail's 13px. */
+const SHORT_LABEL = 6;
 const CURRENT_STEP = "min-w-16";
 
 /** An outer step's size: Content's, or a group's (`GROUP_STEP`). */
 function outerStepClass(step: BarTrailStep): string {
-  return step.opensMenu === true ? CONTENT_STEP : GROUP_STEP;
+  if (step.opensMenu === true) return CONTENT_STEP;
+  const text = labelText(step);
+  return text !== undefined && text.length <= SHORT_LABEL
+    ? SHORT_STEP
+    : GROUP_STEP;
 }
 
 /** A step's label as text, for a tooltip, where it is text. */
@@ -443,7 +456,11 @@ export function BarTrail({
   const shownRow = compact ? "inline-flex" : NARROW_SHOWN_ROW;
   const backStep = compact ? BACK_STEP_COMPACT : BACK_STEP_WIDE;
   return (
-    <nav aria-label="Breadcrumb" className="min-w-0">
+    // Never drawn past its own box: what the trail cannot fit is cut at its
+    // edge rather than drawn over what sits beside it in the bar (a
+    // document's language, its status). Sideways only, so a focused step's
+    // ring above and below it still shows.
+    <nav aria-label="Breadcrumb" className="min-w-0 overflow-x-clip">
       <ol className="flex min-w-0 items-center gap-1.5 text-[13px] text-muted-foreground">
         {steps.map((step, index) => {
           const isBack = index === back.index;
@@ -455,7 +472,12 @@ export function BarTrail({
                 // The way back's size (`backStep`); the outer steps are short
                 // and keep theirs.
                 isBack ? backStep : outerStepClass(step),
-                !isBack && narrow.hidden
+                !isBack && narrow.hidden,
+                // Where the bar folds for a document's controls, the trail has
+                // under a third of the room: the steps before the way back
+                // step aside, so the way back and the page's name have the
+                // room to show, cut short with their whole text a tooltip.
+                !isBack && back.index !== -1 && UNFOLDED_BAR_ONLY
               )}
             >
               <TrailStep

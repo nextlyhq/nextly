@@ -247,8 +247,13 @@ export function GroupInput({
 
   return (
     <Card
+      /* Names the card a structured field draws, for whatever needs to find it. */
+      data-field-card=""
       className={cn(
-        "shadow-none  border border-border dark:border-border overflow-hidden",
+        // `overflow-clip` rounds the corners as `overflow-hidden` did but makes no scroll container,
+        // so a sticky part inside (the rich-text toolbar) follows the page's scrolling. `flow-root`
+        // keeps the formatting context `overflow-hidden` gave, so margins and floats sit as before.
+        "shadow-none  border border-border dark:border-border overflow-clip flow-root",
         field.admin?.className
       )}
     >

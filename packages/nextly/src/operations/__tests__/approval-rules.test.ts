@@ -34,6 +34,8 @@ function question(
       id: "posts.publish",
       command: ["posts", "publish"],
       personOnly: false,
+      pageOnly: false,
+      handsOver: false,
     },
     door,
     caller: "person",
@@ -112,7 +114,13 @@ describe("the approval rules for this machine and a deploy", () => {
         expect(
           await answerOf(
             question("deploy", level, {
-              operation: { id, command: id.split("."), personOnly: false },
+              operation: {
+                id,
+                command: id.split("."),
+                personOnly: false,
+                pageOnly: false,
+                handsOver: false,
+              },
               caller: "deployment",
             })
           ),
@@ -129,6 +137,8 @@ describe("the approval rules for this machine and a deploy", () => {
               id: "migrate",
               command: ["migrate"],
               personOnly: false,
+              pageOnly: false,
+              handsOver: false,
             },
             caller,
           })
