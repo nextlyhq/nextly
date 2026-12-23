@@ -28,6 +28,13 @@ beforeAll(() => {
     name: "@nextlyhq/plugin-real",
     nextly: { format: 1, plugin: { export: "realPlugin" } },
   });
+  // As first-party plugins publish: an exports map that does not expose
+  // ./package.json.
+  install("@nextlyhq/plugin-exported", {
+    name: "@nextlyhq/plugin-exported",
+    exports: { ".": { import: "./dist/index.mjs" } },
+    nextly: { format: 1, plugin: { export: "exportedPlugin" } },
+  });
   install("@nextlyhq/not-a-plugin", { name: "@nextlyhq/not-a-plugin" });
   // A real plugin outside the scope: installed and declared, never Nextly's.
   install("@acme/plugin-real", {
@@ -47,6 +54,12 @@ afterAll(() => {
 describe("a plugin's claim to be Nextly's own", () => {
   it("holds for an installed @nextlyhq/ package that declares a plugin", () => {
     expect(isVerifiedNextlyPackage("@nextlyhq/plugin-real", app)).toBe(true);
+  });
+
+  it("holds for one whose exports map does not expose its package.json", () => {
+    expect(isVerifiedNextlyPackage("@nextlyhq/plugin-exported", app)).toBe(
+      true
+    );
   });
 
   it.each([

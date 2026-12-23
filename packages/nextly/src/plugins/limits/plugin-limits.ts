@@ -11,6 +11,7 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import { globalForReg } from "../../di/boot/registry-state";
 import { container } from "../../di/container";
 import type { LimitRule } from "../../domains/limits/limit-rules";
 import type { LimitStore } from "../../domains/limits/limit-store";
@@ -72,13 +73,20 @@ export function ownerEmailLimiterDeps(): Omit<
   const adapter = container.get<DrizzleAdapter>("adapter");
   let store = databaseStores.get(adapter);
   if (store === undefined) {
-    store = selectLimitStore("database", {
+    const selected = selectLimitStore("database", {
       adapter,
       secret: env.NEXTLY_SECRET,
       timeoutMs:
         container.get<LimitsConfig>("config").rateLimit?.storeTimeoutMs,
-    }).store;
+    });
+    store = selected.store;
     databaseStores.set(adapter, store);
+    // Stopped with the site's services, as the selected store is, so its
+    // sweep never outlives them; the next registration builds its own.
+    globalForReg.__nextly_closeOwnerEmailLimitStore = async () => {
+      databaseStores.delete(adapter);
+      await selected.close();
+    };
   }
   return { ...siteLimiterDeps(), store };
 }

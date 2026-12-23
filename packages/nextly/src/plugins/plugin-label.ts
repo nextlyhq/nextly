@@ -5,7 +5,7 @@
  *
  * @module plugins/plugin-label
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
@@ -90,19 +90,31 @@ export function isVerifiedNextlyPackage(
   const key = `${fromDir}\u241f${name}`;
   const known = verdicts.get(key);
   if (known !== undefined) return known;
-  let verdict = false;
+  const verdict = installedNextlyPlugin(name, fromDir);
+  verdicts.set(key, verdict);
+  return verdict;
+}
+
+/**
+ * Whether the package installed as `name`, found where Node looks for it from
+ * `fromDir`, names itself so and declares a Nextly plugin. It is found
+ * without resolving through its exports map, which need not expose its
+ * package.json. Anything unreadable counts as not installed.
+ */
+function installedNextlyPlugin(name: string, fromDir: string): boolean {
   try {
-    const manifest = createRequire(join(fromDir, "package.json")).resolve(
-      `${name}/package.json`
-    );
+    const lookups =
+      createRequire(join(fromDir, "package.json")).resolve.paths(name) ?? [];
+    const manifest = lookups
+      .map(folder => join(folder, name, "package.json"))
+      .find(candidate => existsSync(candidate));
+    if (manifest === undefined) return false;
     const read = JSON.parse(readFileSync(manifest, "utf8")) as {
       name?: unknown;
       nextly?: { plugin?: unknown };
     };
-    verdict = read.name === name && read.nextly?.plugin !== undefined;
+    return read.name === name && read.nextly?.plugin !== undefined;
   } catch {
-    verdict = false;
+    return false;
   }
-  verdicts.set(key, verdict);
-  return verdict;
 }
