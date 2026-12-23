@@ -15,6 +15,7 @@
 
 import type { FieldConfig } from "../../collections/fields/types";
 import { NextlyError } from "../../errors/nextly-error";
+import { isJsonFieldType } from "../collections/services/collection-utils";
 
 import { isDraftSplitEligible } from "./draft-split-eligibility";
 import type { ComponentSchemas } from "./restore-snapshot";
@@ -114,6 +115,44 @@ export function inFieldShape(
       field.json && typeof value === "string" ? decodedJson(value) : value;
   }
   return shaped;
+}
+
+/** Each named field of `fields`, and whether its value is kept as JSON, for `inFieldShape`. */
+export function namedFieldShapes(
+  fields: readonly unknown[]
+): { name: string; json: boolean }[] {
+  return fields.flatMap(field => {
+    const { name, type } = field as { name?: unknown; type?: unknown };
+    return typeof name === "string" && typeof type === "string"
+      ? [
+          {
+            name,
+            json: isJsonFieldType(
+              type,
+              field as { hasMany?: boolean; relationTo?: unknown }
+            ),
+          },
+        ]
+      : [];
+  });
+}
+
+/**
+ * Of the fields a document's comparison names shared (`sharedComparison`), those a save's change
+ * to is a change to the shared part: never the document's status, which a publish moves and is
+ * judged as a publish, nor a password, which is kept as a hash.
+ */
+export function comparedSharedFields(
+  shared: readonly string[],
+  fields: readonly unknown[]
+): string[] {
+  const passwords = new Set(
+    fields.flatMap(field => {
+      const { name, type } = field as { name?: unknown; type?: unknown };
+      return type === "password" && typeof name === "string" ? [name] : [];
+    })
+  );
+  return shared.filter(name => name !== "status" && !passwords.has(name));
 }
 
 /** A JSON value stored as text, decoded; text that is not JSON as it is. */
