@@ -547,8 +547,8 @@ export type {
 export { createShortcutManager } from "./lib/shortcuts/manager";
 /**
  * @experimental Declares an editing surface (a canvas, an editor's panel): spread onto its
- * element, and a sequence opening on a plain character is held to the typing rule inside it, so a
- * word typed there cannot run one.
+ * element, and a shortcut opening on a plain character, a single key or a sequence, is held to the
+ * typing rule inside it, so a word typed there runs none.
  */
 export { EDITING_SHORTCUT_SCOPE } from "./lib/shortcuts/manager";
 /**

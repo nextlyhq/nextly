@@ -120,10 +120,10 @@ function CanvasRegion({
       aria-label="Canvas"
       /*
        * An editing surface: the author types at the page with no field
-       * focused, so a word typed here cannot run a key sequence that opens
-       * on a plain letter, such as the admin's go-to keys (`g r`). The frame
-       * the page is drawn in sits inside this region, and keys typed in the
-       * frame are found to be inside it too.
+       * focused, so a word typed here runs no shortcut that opens on a plain
+       * character, neither the editor's panel keys nor the admin's go-to
+       * keys (`g r`). The frame the page is drawn in sits inside this region,
+       * and keys typed in the frame are found to be inside it too.
        */
       {...EDITING_SHORTCUT_SCOPE}
       /*

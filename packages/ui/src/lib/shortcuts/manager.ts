@@ -41,8 +41,9 @@
  * Fields are found without anyone declaring them, and a binding says whether it fires while one
  * has the keystroke (`whenTyping`). An editor's canvas and panels are not fields, yet an author
  * types there as though they were, so an element declares itself an editing surface by spreading
- * `EDITING_SHORTCUT_SCOPE` (or by carrying `role="application"`), and inside one a sequence that
- * opens on a plain character is held to the typing rule. Any surface declares itself the same way.
+ * `EDITING_SHORTCUT_SCOPE` (or by carrying `role="application"`), and inside one a shortcut that
+ * opens on a plain character, a single key or a sequence, is held to the typing rule. Any surface
+ * declares itself the same way.
  *
  * ## What it deliberately does not do
  *
@@ -95,8 +96,9 @@ export interface ShortcutBinding {
    * sequence that OPENS on a plain character cannot fire while typing whatever it ends with:
    * allowing `g Escape` would mean swallowing the `g` of every word containing one.
    *
-   * A sequence is held to the same answer on an editing surface (`EDITING_SHORTCUT_SCOPE`), where
-   * a keystroke lands with no field to catch it while the author still believes they are typing.
+   * A binding that opens on a plain character is held to the same answer on an editing surface
+   * (`EDITING_SHORTCUT_SCOPE`), where a keystroke lands with no field to catch it while the author
+   * still believes they are typing.
    */
   whenTyping?: boolean;
   /** Whether to call `preventDefault()` when it fires. Defaults to true. */
@@ -393,13 +395,15 @@ const NON_TEXT_INPUT_TYPES = new Set([
  * Spread onto the element of an editing surface to declare it one: a canvas, an editor's panel,
  * any region an author works in where a keystroke lands without a field to catch it.
  *
- * Inside an editing surface, a SEQUENCE that opens on a plain character (`g d`) is judged as
- * though the keystroke went into a field: it does not start unless it says it fires while typing.
- * Typing on such a surface is ordinary, since the author believes they are writing, and every
- * word with a `g` in it would otherwise be half a command: `background` holds `g` then `r`.
- * Single keys are left alone, because they are the surface's own tools (an editor's panel keys),
- * scoped by their own `when` and switched off by their own setting; so are chords with Ctrl,
- * Command or Alt, and Escape, which is why the command palette's `mod+k` still opens there.
+ * Inside an editing surface, a shortcut that opens on a plain character (a letter, a digit,
+ * punctuation or Space, with or without Shift) is judged as though the keystroke went into a
+ * field: it does not fire unless it says it fires while typing. That holds for a single key
+ * (`a`, `/`) and for a sequence (`g d`) alike. Typing on such a surface is ordinary, since the
+ * author believes they are writing, and every letter of a word would otherwise be a command:
+ * `background` holds `g` then `r`, and `raised` holds the `a` and `d` that open an editor's panels.
+ * Named keys (Delete, Backspace, Enter, Escape, the arrows, the function keys, Tab) still answer,
+ * and so do chords with Ctrl, Command or Alt, which is why the command palette's `mod+k` still
+ * opens there. A character-key shortcut still answers wherever focus is on no editing surface.
  *
  * An element with `role="application"` is one too, without saying so: that role is how a widget
  * declares it handles the keys pressed inside it itself.
@@ -488,7 +492,8 @@ function inEditingScope(target: EventTarget | null): boolean {
  *
  * Two facts rather than one flag, because they reach different bindings: `typing` (a field has
  * the keystroke) holds back every binding that does not fire while typing, and `editing` (an
- * editing surface has it) holds back only the sequences among them.
+ * editing surface has it) holds back only those among them that open on a plain character, so
+ * Delete, the arrows and Escape keep working on a canvas where they would not in a field.
  */
 interface KeyPlace {
   typing: boolean;
@@ -499,12 +504,27 @@ interface KeyPlace {
  * Whether a binding may answer a keystroke that landed at `place`.
  *
  * The one rule both facts go through, so an editing surface is the typing rule applied to
- * sequences rather than a second rule beside it: a sequence on a surface is judged by
+ * character keys rather than a second rule beside it: such a binding on a surface is judged by
  * `firesWhileTyping` exactly as it would be in a field.
  */
 function answersAt(prepared: PreparedBinding, place: KeyPlace): boolean {
-  const typing = place.typing || (place.editing && prepared.keys.length > 1);
+  const typing = place.typing || (place.editing && opensOnCharacter(prepared));
   return !typing || firesWhileTyping(prepared);
+}
+
+/**
+ * Whether a binding opens on a plain character: a key that types one (a letter, a digit,
+ * punctuation, Space), with nothing held but Shift, which only picks which character it types.
+ *
+ * One code point rather than one code unit, as `insertsText` counts, so a binding on a character
+ * written as two UTF-16 units is a character key too. A named key (`Delete`, `ArrowUp`, `F2`) is
+ * several characters long and is not.
+ */
+function opensOnCharacter(prepared: PreparedBinding): boolean {
+  const first = prepared.keys[0];
+  if (first === undefined) return false;
+  if (first.mod || first.ctrl || first.meta || first.alt) return false;
+  return [...first.key].length === 1;
 }
 
 /**

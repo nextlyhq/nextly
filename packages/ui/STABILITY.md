@@ -127,8 +127,9 @@ cannot arbitrate between two listeners that never told it they exist.
 
 `EDITING_SHORTCUT_SCOPE` is how a surface that is not a field, but where an author types as if
 it were (an editor's canvas, its panels), declares so: spread onto its element, it holds every
-sequence opening on a plain character to the typing rule inside it. `role="application"` counts
-as the same declaration.
+shortcut opening on a plain character, a single key or a sequence, to the typing rule inside it.
+Named keys (Delete, Enter, Escape, the arrows) and chords with a modifier still answer there.
+`role="application"` counts as the same declaration.
 
 The context menu and the resizable split are the editor-shell primitives: an editor needs
 a right-click menu and draggable regions, and both belong in the kit rather than inside

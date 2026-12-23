@@ -26,7 +26,7 @@ import { renderToString } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SLOTS_ATTRIBUTE } from "@nextlyhq/blocks-react";
-import { useShortcuts } from "@nextlyhq/ui";
+import { EDITING_SHORTCUT_SCOPE, useShortcuts } from "@nextlyhq/ui";
 
 import { useNoticeQueue, useNoticeSink } from "./builder-notices";
 import { BuilderShell, type SettingsDialogState } from "./builder-shell";
@@ -335,34 +335,47 @@ describe("the rail's panel keys", () => {
     expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("acts while focus is in the canvas's frame", () => {
-    // That the keys are heard in the frame's own document is shown below
-    // ("the shell's keys inside the canvas's frame"); this is whether they
-    // act while focus is there, which the editor's document reads as the
-    // frame being focused.
-    const frame = document.createElement("iframe");
+  it("passes the key on while focus is in the canvas's frame, an editing surface", () => {
+    // A key typed with focus in the frame is dispatched in the frame's own
+    // document, inside the canvas's region, which declares itself an editing
+    // surface: the shortcut manager holds a letter there, so a word typed at
+    // the page opens no panel. They still act from the rail (above), and with
+    // nothing focused.
     stubContainerFits(true);
-    render(
-      <CanvasFrameProvider frame={frame}>
-        <BuilderShell
-          onExit={vi.fn()}
-          store={memoryStore()}
-          renderPanel={panel => <p>{panel} panel</p>}
-        >
-          <span />
-        </BuilderShell>
-      </CanvasFrameProvider>
-    );
-    screen.getByRole("region", { name: "Canvas" }).append(frame);
-    act(() => frame.focus());
-    expect(document.activeElement).toBe(frame);
+    function Framed(): React.JSX.Element {
+      const [frame, setFrame] = React.useState<HTMLIFrameElement | null>(null);
+      return (
+        <CanvasFrameProvider frame={frame}>
+          <BuilderShell
+            onExit={vi.fn()}
+            store={memoryStore()}
+            renderPanel={panel => <p>{panel} panel</p>}
+          >
+            <iframe title="Page" ref={setFrame} />
+          </BuilderShell>
+        </CanvasFrameProvider>
+      );
+    }
+    render(<Framed />);
+    const frame = screen.getByTitle("Page") as HTMLIFrameElement;
+    const inner = frame.contentDocument;
+    if (inner === null) throw new Error("no frame document");
 
-    fireEvent.keyDown(document, { key: "l" });
+    fireEvent.keyDown(inner.body, { key: "l" });
+    expect(railItem("Layers").getAttribute("aria-pressed")).toBe("false");
 
+    // The control: the same key on the same path, with the region's
+    // declaration taken off, opens the panel, so the declaration is what
+    // held it and the frame's keys do reach the editor.
+    const region = screen.getByRole("region", { name: "Canvas" });
+    for (const name of Object.keys(EDITING_SHORTCUT_SCOPE)) {
+      region.removeAttribute(name);
+    }
+    fireEvent.keyDown(inner.body, { key: "l" });
     expect(railItem("Layers").getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("acts from the canvas's region, which keeps focus while the page is zoomed past it", () => {
+  it("passes the key on from the canvas's region, which keeps focus while the page is zoomed past it", () => {
     vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(2000);
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
     const frame = document.createElement("iframe");
@@ -385,7 +398,14 @@ describe("the rail's panel keys", () => {
       expect(document.activeElement).toBe(region);
 
       fireEvent.keyDown(region, { key: "p" });
+      expect(railItem("Pages").getAttribute("aria-pressed")).toBe("false");
 
+      // The control: with the region's declaration taken off, the same key
+      // opens Pages from the same place.
+      for (const name of Object.keys(EDITING_SHORTCUT_SCOPE)) {
+        region.removeAttribute(name);
+      }
+      fireEvent.keyDown(region, { key: "p" });
       expect(railItem("Pages").getAttribute("aria-pressed")).toBe("true");
     } finally {
       vi.restoreAllMocks();

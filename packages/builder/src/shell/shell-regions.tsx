@@ -285,8 +285,9 @@ export function ShellRegions({
                   aria-label={panelLabel(openPanel)}
                   className={SIDE_PANEL_CLASS}
                   // An editing surface: a word typed here with no field
-                  // focused cannot run a key sequence that opens on a plain
-                  // letter, such as the admin's go-to keys (`g r`).
+                  // focused runs no shortcut that opens on a plain character,
+                  // neither the editor's panel keys nor the admin's go-to
+                  // keys (`g r`).
                   {...EDITING_SHORTCUT_SCOPE}
                 >
                   {/* Keyed by the panel, because the prop's contract says the

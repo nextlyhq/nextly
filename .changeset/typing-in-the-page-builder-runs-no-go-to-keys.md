@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Typing in the page builder with focus on the canvas or a panel, rather than in a field, no longer runs the admin's go-to keys: a word such as "background" held G then R and navigated to Roles. Any editing surface can declare itself the same way with `EDITING_SHORTCUT_SCOPE` from `@nextlyhq/ui`, and an element with `role="application"` counts as one.
+Typing in the page builder with focus on the canvas, a panel or one of its popups, rather than in a field, no longer runs shortcuts: a word such as "background" held G then R and navigated to Roles, and a phrase such as "Footer raised" opened the Add and Design panels. On those surfaces a shortcut that starts with a plain character waits for a field, while Delete, the arrows, Escape and Ctrl/Command shortcuts such as the command palette keep working; the builder's single-letter panel keys still work from the rail. Any editing surface can declare itself the same way with `EDITING_SHORTCUT_SCOPE` from `@nextlyhq/ui`, and an element with `role="application"` counts as one. Links in the page builder now follow on Enter only, not Space, as links do.

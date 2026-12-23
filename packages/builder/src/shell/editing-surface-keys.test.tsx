@@ -2,21 +2,25 @@
 /**
  * Words typed on the editor's canvas and panels stay words.
  *
- * The editor shares one shortcut manager with the page it is mounted in, and
- * the admin around it binds go-to sequences that open on a plain letter
- * (`g r`, go to roles). With focus on the canvas or a panel rather than a
- * field, an author typing `background` completed `g r` and was navigated out
- * of the editor. The canvas's region and both side panels now declare
- * themselves editing surfaces, so such a sequence is held to the typing rule
- * there; the host's binding stands in for the admin's below, registered
- * outside the shell exactly as the admin registers its own.
+ * The editor shares one shortcut manager with the page it is mounted in. The
+ * admin around it binds go-to sequences that open on a plain letter (`g r`, go
+ * to roles), and the editor binds single letters of its own (`a` opens Add,
+ * `d` opens Design). With a block selected and focus on the canvas or a panel
+ * rather than a field (a click on a search box that did not reach its input
+ * leaves it there), an author typing `background` completed `g r` and was
+ * navigated out of the editor, and typing `Footer raised` opened Add and then
+ * Design. The canvas's region, both side panels and the overlay host that
+ * holds the editor's popups now declare themselves editing surfaces, so a
+ * shortcut that opens on a plain character is held to the typing rule there.
  *
- * Each suppressing case types the same word that, in the control, runs the
- * host's binding with the editor mounted, so what separates them is where the
- * keystroke lands, not whether the editor is on the page.
+ * The host's binding stands in for the admin's, registered outside the shell
+ * exactly as the admin registers its own. Each suppressing case types the
+ * words that, in a control, do run the host's binding or open a panel with the
+ * editor mounted, so what separates them is where the keystroke lands, not
+ * whether the editor is on the page. The keys the editor does want on the
+ * canvas (Delete, Alt+arrows, Escape, mod+k) are shown still working there.
  */
 import {
-  act,
   cleanup,
   fireEvent,
   render,
@@ -26,12 +30,19 @@ import {
 import * as React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import type { BlockDocument } from "@nextlyhq/blocks-engine";
 import { ShortcutProvider, useShortcuts } from "@nextlyhq/ui";
 
 import { BuilderShell } from "./builder-shell";
 import { CanvasFrameProvider } from "../canvas/canvas-frame-context";
 import { CommandPalette } from "./command-palette";
-import { MIN_SHELL_WIDTH, type PreferenceStore } from "../shell-state";
+import { BlockKeyboardActions } from "./keyboard-actions";
+import type { EditorState } from "../store/editor-state";
+import {
+  CANVAS_ROOT_CLASS,
+  MIN_SHELL_WIDTH,
+  type PreferenceStore,
+} from "../shell-state";
 
 afterEach(cleanup);
 
@@ -76,6 +87,49 @@ function memoryStore(): PreferenceStore {
   };
 }
 
+/** Three top-level blocks, one of them holding a child. */
+function pageDocument(): BlockDocument {
+  return {
+    formatVersion: 1,
+    kind: "page",
+    nodes: [
+      { id: "a", type: "acme/text", version: 1, props: {} },
+      {
+        id: "b",
+        type: "acme/box",
+        version: 1,
+        props: {},
+        children: [{ id: "b1", type: "acme/text", version: 1, props: {} }],
+      },
+      { id: "c", type: "acme/text", version: 1, props: {} },
+    ],
+  } as BlockDocument;
+}
+
+type EditorSpy = EditorState & {
+  applyAll: ReturnType<typeof vi.fn>;
+  select: ReturnType<typeof vi.fn>;
+};
+
+/** The open editor with `selectedId` selected, its edits recorded. */
+function editorSpy(selectedId: string): EditorSpy {
+  const doc = pageDocument();
+  return {
+    document: doc,
+    selectedId,
+    selection: { ids: [selectedId], primary: selectedId },
+    select: vi.fn(),
+    apply: vi.fn(() => doc),
+    applyAll: vi.fn(() => doc),
+    undo: vi.fn(() => Promise.resolve(true)),
+    redo: vi.fn(() => Promise.resolve(true)),
+    canUndo: false,
+    canRedo: false,
+    undoDepth: 0,
+    lockRefusalFor: () => undefined,
+  } as unknown as EditorSpy;
+}
+
 /** The host page's go-to key, as the admin registers it: outside the shell. */
 function HostGoTo({ onGo }: { onGo: () => void }): null {
   useShortcuts([{ keys: "g r", description: "Go to roles", run: onGo }], {
@@ -84,18 +138,26 @@ function HostGoTo({ onGo }: { onGo: () => void }): null {
   return null;
 }
 
+interface HostPageProps {
+  onGo: () => void;
+  editor: EditorState;
+  onAddBlockHere: () => void;
+  /** Draw the canvas in a frame inside the canvas's region, as the editor does. */
+  framed?: boolean;
+  children?: React.ReactNode;
+}
+
 /**
- * The editor inside a host page, with the canvas drawn in a frame inside the
- * canvas's region as the editor draws it, and a control of the host's own
- * outside the editor.
+ * The editor inside a host page, with a block selected, the editor's own keys
+ * registered, and a control of the host's own outside the editor.
  */
 function HostPage({
   onGo,
+  editor,
+  onAddBlockHere,
+  framed = false,
   children,
-}: {
-  onGo: () => void;
-  children?: React.ReactNode;
-}): React.JSX.Element {
+}: HostPageProps): React.JSX.Element {
   const [frame, setFrame] = React.useState<HTMLIFrameElement | null>(null);
   return (
     <ShortcutProvider>
@@ -108,7 +170,16 @@ function HostPage({
           renderPanel={panel => <p>{panel} panel</p>}
           inspector={<p>Style tab</p>}
         >
-          <iframe title="Page" ref={setFrame} />
+          {framed ? (
+            <iframe title="Page" ref={setFrame} />
+          ) : (
+            <div className={CANVAS_ROOT_CLASS} />
+          )}
+          <BlockKeyboardActions
+            editor={editor}
+            onSaveAsPattern={() => undefined}
+            onAddBlockHere={onAddBlockHere}
+          />
           {children}
         </BuilderShell>
       </CanvasFrameProvider>
@@ -116,75 +187,168 @@ function HostPage({
   );
 }
 
-/** Each character of `text` pressed on `target`, as typing it does. */
-function type(target: Element, text: string): void {
-  for (const key of text) fireEvent.keyDown(target, { key });
+function renderHostPage(
+  options: {
+    framed?: boolean;
+    selected?: string;
+    children?: React.ReactNode;
+  } = {}
+) {
+  const onGo = vi.fn();
+  const onAddBlockHere = vi.fn();
+  const editor = editorSpy(options.selected ?? "a");
+  render(
+    <HostPage
+      onGo={onGo}
+      editor={editor}
+      onAddBlockHere={onAddBlockHere}
+      framed={options.framed}
+    >
+      {options.children}
+    </HostPage>
+  );
+  return { onGo, onAddBlockHere, editor };
 }
 
-function renderHostPage(children?: React.ReactNode) {
-  const onGo = vi.fn();
-  render(<HostPage onGo={onGo}>{children}</HostPage>);
-  return { onGo };
+/** Each character of `text` pressed on `target`, as typing it does. */
+function type(target: Element, text: string): void {
+  for (const key of text) {
+    fireEvent.keyDown(target, { key, shiftKey: key !== key.toLowerCase() });
+  }
+}
+
+const RAIL_ITEMS = ["Add", "Layers", "Pages", "Components", "Design"];
+
+function railItem(name: string): HTMLElement {
+  return within(
+    screen.getByRole("navigation", { name: "Editor panels" })
+  ).getByRole("button", { name });
+}
+
+/** Which of the rail's panels is open, by whether its item is pressed. */
+function openPanels(): string[] {
+  return RAIL_ITEMS.filter(
+    name => railItem(name).getAttribute("aria-pressed") === "true"
+  );
 }
 
 const canvasRegion = () => screen.getByRole("region", { name: "Canvas" });
 
-describe("a word typed with the editor on the page", () => {
-  it("runs the host's go-to key from the host's own control (the control)", () => {
-    const { onGo } = renderHostPage();
+/** The two strings from the report, then the editor's other character keys. */
+const TYPED = ["background", "Footer raised", "and/or!"];
+
+/** Types every string on `target` and says what moved. */
+function typeEverything(
+  target: Element,
+  page: { onGo: () => void; onAddBlockHere: () => void }
+) {
+  const before = openPanels();
+  for (const text of TYPED) type(target, text);
+  expect(page.onGo).not.toHaveBeenCalled();
+  expect(page.onAddBlockHere).not.toHaveBeenCalled();
+  expect(openPanels()).toEqual(before);
+}
+
+describe("words typed with the editor on the page and a block selected", () => {
+  it("run the host's go-to key from the host's own control (the control)", () => {
+    const page = renderHostPage();
     const control = screen.getByRole("button", { name: "Host control" });
-    act(() => control.focus());
     type(control, "background");
-    expect(onGo).toHaveBeenCalledTimes(1);
+    expect(page.onGo).toHaveBeenCalledTimes(1);
   });
 
-  it("runs nothing of the host's from the canvas's region", () => {
-    const { onGo } = renderHostPage();
-    type(canvasRegion(), "background");
-    expect(onGo).not.toHaveBeenCalled();
+  it("open a panel, and add a block, from the rail (the control)", () => {
+    const page = renderHostPage();
+    const rail = railItem("Pages");
+    type(rail, "raised");
+    expect(openPanels()).toEqual(["Design"]);
+    fireEvent.keyDown(rail, { key: "/" });
+    expect(page.onAddBlockHere).toHaveBeenCalledTimes(1);
   });
 
-  it("runs nothing of the host's from inside the canvas's frame", () => {
-    const { onGo } = renderHostPage();
+  it("run nothing from the canvas's region", () => {
+    const page = renderHostPage();
+    typeEverything(canvasRegion(), page);
+  });
+
+  it("run nothing from inside the canvas's frame", () => {
+    const page = renderHostPage({ framed: true });
     const frame = screen.getByTitle("Page") as HTMLIFrameElement;
     const inner = frame.contentDocument;
     if (inner === null) throw new Error("jsdom gave the frame no document");
     // A key typed with focus in the frame is dispatched in the frame's own
     // document, which the shell's manager listens on as well.
-    type(inner.body, "background");
-    expect(onGo).not.toHaveBeenCalled();
+    typeEverything(inner.body, page);
   });
 
-  it("runs nothing of the host's from the open left panel", () => {
-    const { onGo } = renderHostPage();
-    fireEvent.click(
-      within(
-        screen.getByRole("navigation", { name: "Editor panels" })
-      ).getByRole("button", { name: "Layers" })
-    );
+  it("run nothing from the open left panel", () => {
+    const page = renderHostPage();
+    fireEvent.click(railItem("Layers"));
     const panel = screen.getByText("layers panel").closest("section");
     if (panel === null) throw new Error("the left panel did not open");
-    type(panel, "background");
-    expect(onGo).not.toHaveBeenCalled();
+    typeEverything(panel, page);
+    expect(openPanels()).toEqual(["Layers"]);
   });
 
-  it("runs nothing of the host's from the right panel", () => {
-    const { onGo } = renderHostPage();
-    type(
+  it("run nothing from the right panel", () => {
+    const page = renderHostPage();
+    typeEverything(
       screen.getByRole("complementary", { name: "Right panel" }),
-      "background"
+      page
     );
-    expect(onGo).not.toHaveBeenCalled();
+  });
+
+  it("run nothing from a popup the editor holds, where a click missed its field", () => {
+    const page = renderHostPage();
+    // A colour picker's popup portals into the editor's overlay host: a part
+    // of it that is not its search field, as a click that missed the field
+    // leaves focus on.
+    const host = document.querySelector('[data-slot="builder-overlay-host"]');
+    if (host === null) throw new Error("the shell drew no overlay host");
+    const popupPart = document.createElement("div");
+    popupPart.tabIndex = -1;
+    host.append(popupPart);
+    typeEverything(popupPart, page);
   });
 });
 
-describe("the command palette, from the canvas", () => {
-  it("still opens on mod+k", () => {
-    renderHostPage(
-      <CommandPalette
-        commands={[{ id: "add", label: "Add a section", run: () => {} }]}
-      />
-    );
+describe("the editor's own keys on the canvas", () => {
+  it("still delete the selected block", () => {
+    const page = renderHostPage({ selected: "a" });
+    canvasRegion().focus();
+    fireEvent.keyDown(canvasRegion(), { key: "Delete" });
+    expect(page.editor.applyAll.mock.calls[0]?.[0]?.[0]?.kind).toBe("remove");
+  });
+
+  it("still move it with Alt and an arrow", () => {
+    renderHostPage({ selected: "c" });
+    canvasRegion().focus();
+    const event = new KeyboardEvent("keydown", {
+      key: "ArrowUp",
+      altKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    canvasRegion().dispatchEvent(event);
+    // Taken by the editor's move binding, which consumes the keys it answers.
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("still go up a level on Escape", () => {
+    const page = renderHostPage({ selected: "b1" });
+    canvasRegion().focus();
+    fireEvent.keyDown(canvasRegion(), { key: "Escape" });
+    expect(page.editor.select).toHaveBeenCalledWith("b");
+  });
+
+  it("still open the command palette on mod+k", () => {
+    renderHostPage({
+      children: (
+        <CommandPalette
+          commands={[{ id: "add", label: "Add a section", run: () => {} }]}
+        />
+      ),
+    });
     const region = canvasRegion();
     // One of the two is `mod` on whichever platform the manager detects.
     fireEvent.keyDown(region, { key: "k", ctrlKey: true });
