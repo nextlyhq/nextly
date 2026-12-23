@@ -36,6 +36,9 @@ import { fieldShapeOf, shownWithin, type ValueShape } from "./visibility";
 /** The document version key a read answers and a write hands back. */
 const REV = "_rev";
 
+/** The mark core sets on a read answered with an entry's working draft. */
+const WORKING_DRAFT = "_isWorkingDraft";
+
 /**
  * @experimental A suggestion as the routes answer it: where it goes, the
  * value proposed, its state, its review, and what made it.
@@ -496,6 +499,11 @@ export async function acceptSuggestion(
   // the field's update rule in the suggestion's language). A refusal claims
   // nothing, saves nothing and runs no hook; the suggestion stays open.
   await requireWritable(ctx, row);
+  // A staleness check, not an access decision: the person's right to make
+  // this write was asked just above. Where their view of the entry wasn't
+  // its editable one, a pending edit they haven't seen would be written
+  // over, so the accept is refused before anything is claimed.
+  await requireEditableViewShown(ctx, row, entry);
   // Claimed, and no longer open: its open key is released. `accepting`, not
   // yet accepted, until the save is done: nothing settles the run on a claim
   // whose save may still fail.
@@ -553,6 +561,48 @@ export async function acceptSuggestion(
     suggestion: suggestionView((await findSuggestion(site.db, id)) ?? row),
     rev: typeof after === "string" ? after : null,
   };
+}
+
+/**
+ * Refuses an accept made from a view of the entry that isn't its editable
+ * one. Core shows a caller whose read rule answers a row filter the live
+ * row, never a working draft held beside it (the filter is judged against
+ * the live row alone), so a pending edit there is one the person hasn't
+ * seen, and the accept would write over it. The entry's editor view is read
+ * as the system, in the suggestion's language, and only what says which
+ * view it is (its revision, and whether it is a working draft) is compared
+ * with the person's view: nothing else of that read is answered, logged or
+ * used. A staleness check, not an access
+ * decision: the person's right to make this write is asked before it.
+ */
+async function requireEditableViewShown(
+  ctx: PluginRouteContext,
+  row: SuggestionRow,
+  shown: Readonly<Record<string, unknown>>
+): Promise<void> {
+  const editable: unknown = await ctx.services.collections.findEntryById(
+    row.collection,
+    row.entryId,
+    {
+      as: "system",
+      withWorkingDraft: true,
+      ...(row.language === null ? {} : { locale: row.language }),
+    }
+  );
+  // The same view: the same revision, and a working draft in both or in
+  // neither. The revision alone can't tell them apart, as a held draft
+  // carries the live row's.
+  const sameView =
+    isRecord(editable) &&
+    editable[REV] === shown[REV] &&
+    (editable[WORKING_DRAFT] === true) === (shown[WORKING_DRAFT] === true);
+  if (sameView) return;
+  throw NextlyError.conflict({
+    reason: "state",
+    message:
+      "This entry has a pending edit your view of it doesn't show, so the suggestion can't be accepted here. Look at the entry first.",
+    logContext: { reason: "ai-suggestion-pending-edit-unseen", id: row.id },
+  });
 }
 
 /** The refusal of an accept whose field the person may not change. */

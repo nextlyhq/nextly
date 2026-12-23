@@ -2496,6 +2496,76 @@ function describeSuggestions(dialect: TestDialect): void {
       );
 
       it(
+        "refuses an accept made from a view that doesn't show a pending edit of the entry, and leaves the edit as it was",
+        async () => {
+          const suggestions = await startedSuggestions();
+          /** A published dispatch and an open suggestion for its alt text. */
+          const dispatchWithSuggestion = async (alt: string) => {
+            const made = await site.t.nextly.create({
+              collection: "dispatches",
+              overrideAccess: true,
+              data: { title: "A heron", alt, status: "published" },
+            } as never);
+            const id = String(
+              (made as unknown as { item: { id: string | number } }).item.id
+            );
+            const { kept } = await keepSuggestion(
+              suggestions.db,
+              suggestions.dialect,
+              {
+                ...seedOf(id, "alt"),
+                collection: "dispatches",
+                contentHash: hashOf(alt),
+                proposedValue: { value: ANSWER },
+              }
+            );
+            return { id, suggestionId: kept.id };
+          };
+          // The control: with no pending edit, the accept goes through.
+          const plain = await dispatchWithSuggestion("plain dispatch");
+          const accepted = await route(
+            "POST",
+            `suggestions/${plain.suggestionId}/accept`,
+            { cookie: site.cookies.editor }
+          );
+          expect(accepted.status, JSON.stringify(accepted.json)).toBe(200);
+          expect((await read("dispatches", plain.id, true))["alt"]).toBe(
+            ANSWER
+          );
+          // A person's edit of the field is held as the draft, which the
+          // editor's filtered view of the entry doesn't show.
+          const held = await dispatchWithSuggestion("live dispatch");
+          await site.t.nextly.update({
+            collection: "dispatches",
+            id: held.id,
+            overrideAccess: true,
+            data: { alt: "a pending edit", _overwrite: true },
+          } as never);
+          expect((await read("dispatches", held.id, true))["alt"]).toBe(
+            "a pending edit"
+          );
+          expect((await read("dispatches", held.id))["alt"]).toBe(
+            "live dispatch"
+          );
+          const refused = await route(
+            "POST",
+            `suggestions/${held.suggestionId}/accept`,
+            { cookie: site.cookies.editor }
+          );
+          expect(refused.status, JSON.stringify(refused.json)).toBe(409);
+          expect(JSON.stringify(refused.json)).toContain(
+            "pending edit your view of it doesn't show"
+          );
+          // The pending edit is as it was, and the suggestion still open.
+          expect((await read("dispatches", held.id, true))["alt"]).toBe(
+            "a pending edit"
+          );
+          expect((await rowsOf(held.id))[0]?.state).toBe("waiting");
+        },
+        SLOW
+      );
+
+      it(
         "completes an accept whose save a hook turns back into the value the field already holds",
         async () => {
           const id = await entry("notes", "padded alt");
@@ -3181,6 +3251,20 @@ async function startSite(dialect: TestDialect): Promise<Site> {
         ],
       },
       {
+        // Drafts beside the published copy, and a read rule that answers a
+        // row filter: its editors are shown the live row, never a draft.
+        slug: "dispatches",
+        status: true,
+        versions: { drafts: true },
+        access: {
+          read: () => ({ title: { equals: "A heron" } }) as unknown as boolean,
+        },
+        fields: [
+          { name: "title", type: "text" as const },
+          { name: "alt", type: "text" as const },
+        ],
+      },
+      {
         slug: "notes",
         hooks: {
           beforeChange: [
@@ -3341,6 +3425,8 @@ async function startSite(dialect: TestDialect): Promise<Site> {
       "update-leaflets",
       "read-brochures",
       "update-brochures",
+      "read-dispatches",
+      "update-dispatches",
     ];
     const editorRole = await roleWith(t, "words_editor", editing);
     const fickleRole = await roleWith(t, "words_fickle", editing);
