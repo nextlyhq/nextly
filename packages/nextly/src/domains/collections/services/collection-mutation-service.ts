@@ -7707,6 +7707,37 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * Whether a save continues work held for its language: the language holds a working draft, or,
+   * kept by part, a shared draft waits and the save sends a value that may be shared, which goes
+   * on into that draft rather than onto the row while the draft holds an older one.
+   */
+  private async continuesHeldWork(
+    tx: TransactionContext,
+    args: Pick<
+      SharedSaveJudged,
+      "collectionName" | "entryId" | "fields" | "save"
+    > & {
+      /** The key the language's draft is kept under. */
+      draftLocale: string | null;
+    }
+  ): Promise<boolean> {
+    const repo = new VersionsRepository(tx);
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: args.collectionName,
+      entryId: args.entryId,
+    };
+    if ((await repo.findWorkingDraft(ref, args.draftLocale)) !== undefined) {
+      return true;
+    }
+    return (
+      draftsKeptByPart() &&
+      mayChangeShared(args.fields, this.keysSaveSends(args)) &&
+      (await repo.findWorkingDraft(ref, SHARED_DRAFT_SLOT)) !== undefined
+    );
+  }
+
+  /**
    * The shared fields of `judged` that a document changes against the live one: `base` with the
    * save's values laid over it as a held save or a promotion lays them (`mergeComponentPatches`),
    * each shared field compared through its view, and each structured container by its shared
@@ -20044,14 +20075,17 @@ export class CollectionMutationService extends BaseService {
             takesLanguageDown === undefined &&
             transitionNextStatus !== "published" &&
             !changesLiveShared &&
-            (await new VersionsRepository(tx).findWorkingDraft(
-              {
-                scopeKind: "collection",
-                scopeSlug: params.collectionName,
-                entryId: params.entryId,
+            (await this.continuesHeldWork(tx, {
+              collectionName: params.collectionName,
+              entryId: params.entryId,
+              fields,
+              save: {
+                values: finalData,
+                components: componentFieldData,
+                manyToMany: manyToManyData,
               },
-              draftLocaleKey
-            )) !== undefined;
+              draftLocale: draftLocaleKey,
+            }));
           storeAsWorkingDraft = resolveDraftHold({
             collectionHasStatus,
             draftsVersioningEnabled: versionsConfig?.drafts?.enabled === true,
@@ -27868,14 +27902,17 @@ export class CollectionMutationService extends BaseService {
           ) &&
           finalData.status !== "published" &&
           sharedEdit !== "hold" &&
-          (await new VersionsRepository(tx).findWorkingDraft(
-            {
-              scopeKind: "collection",
-              scopeSlug: params.collectionName,
-              entryId,
+          (await this.continuesHeldWork(tx, {
+            collectionName: params.collectionName,
+            entryId,
+            fields,
+            save: {
+              values: finalData,
+              components: componentFieldData,
+              manyToMany: manyToManyData,
             },
-            defaultLanguage
-          )) !== undefined,
+            draftLocale: defaultLanguage,
+          })),
         // Inside the caller-owned transaction.
         executor: tx.getDrizzle(),
       });
