@@ -263,6 +263,18 @@ export interface SaveComponentDataParams {
    * write, in which a text left out of a group or a row it sends is emptied.
    */
   sharedPartAlone?: boolean;
+
+  /**
+   * A publish's record of the ids its pending changes gave new instances and the ids those
+   * instances were stored under, shared by each write the publish makes (the shared part's and
+   * every language's) and by nothing else. Each language's held change names a new instance by
+   * the id it was given; where that id cannot be kept (another document's instance holds it, or
+   * the instance replaces a field's one stored instance), the first write stores the instance
+   * under a new id and records it here, and every later write of the publish finds it under that
+   * id, so the instance is one, carrying every language's text. Held in memory for the one
+   * publish: never stored.
+   */
+  givenIds?: Map<string, string>;
 }
 
 /**
@@ -379,6 +391,8 @@ interface WriteScope {
   exact?: boolean;
   /** See {@link SaveComponentDataParams.sharedPartAlone}. */
   sharedPartAlone?: boolean;
+  /** See {@link SaveComponentDataParams.givenIds}. */
+  givenIds?: Map<string, string>;
   /**
    * Whether the instances written are placed, at any depth, in one put in place of a field's one
    * stored instance: each it creates stands in for what the stored one held, and is judged by its
@@ -560,12 +574,45 @@ function keptInstanceId(given: unknown): string | undefined {
     : undefined;
 }
 
+/**
+ * `value` with every instance id that `givenIds` maps (a publish's given ids, each to the id an
+ * earlier write of the publish stored its instance under) replaced by the stored one, at any
+ * depth. Only ids a write of the same publish recorded are replaced: an id names one instance
+ * within a document, and a given id that was recorded named no stored instance of it.
+ */
+function withStoredIds(
+  value: Record<string, unknown>,
+  givenIds: ReadonlyMap<string, string>
+): Record<string, unknown> {
+  const swap = (node: unknown): unknown => {
+    if (Array.isArray(node)) return node.map(swap);
+    // Plain values only: a date or another object kept as it came.
+    if (
+      typeof node !== "object" ||
+      node === null ||
+      (Object.getPrototypeOf(node) !== Object.prototype &&
+        Object.getPrototypeOf(node) !== null)
+    ) {
+      return node;
+    }
+    const out: Record<string, unknown> = {};
+    for (const [key, entry] of Object.entries(node)) {
+      out[key] =
+        key === "id" && typeof entry === "string"
+          ? (givenIds.get(entry) ?? entry)
+          : swap(entry);
+    }
+    return out;
+  };
+  return swap(value) as Record<string, unknown>;
+}
+
 function newWriteScope(
   executor: unknown,
   access: FieldGroupWriteAccess,
   connection: Pick<
     WriteScope,
-    "locale" | "select" | "exact" | "sharedPartAlone"
+    "locale" | "select" | "exact" | "sharedPartAlone" | "givenIds"
   >
 ): WriteScope {
   // One grants resolver for the whole write, read on its own connection, so
@@ -1461,7 +1508,14 @@ export class FieldGroupMutationService extends BaseService {
         tx.select<Record<string, unknown>>(tableName, options),
       exact: params.exact === true,
       sharedPartAlone: params.sharedPartAlone === true,
+      ...(params.givenIds === undefined ? {} : { givenIds: params.givenIds }),
     };
+    // An instance an earlier write of the same publish stored under a new id is named by that id
+    // (`givenIds`), so this write finds it rather than making another.
+    const written =
+      params.givenIds === undefined || params.givenIds.size === 0
+        ? params
+        : { ...params, data: withStoredIds(params.data, params.givenIds) };
     await writeScope.run(
       newWriteScope(tx.getDrizzle(), params.access, connection),
       () =>
@@ -1469,7 +1523,7 @@ export class FieldGroupMutationService extends BaseService {
           adapter: this.adapter,
           rows: this.registryService,
           executor: tx.getDrizzle(),
-          work: () => this.writeFieldGroupsInTx(tx, params, validateOnly),
+          work: () => this.writeFieldGroupsInTx(tx, written, validateOnly),
         })
     );
   }
@@ -3081,6 +3135,13 @@ export class FieldGroupMutationService extends BaseService {
    * instance: the languages' held text there is the stored instance's, and under the id the held
    * change gave the new one each language's change would lay that text onto it. A fresh id
    * otherwise.
+   *
+   * In a publish (`givenIds`), every write keeps a given UUID by the same rule, and records the id
+   * the instance went under when it is not the given one, so each later write of the publish names
+   * the same instance (`withStoredIds`). Not for an instance put in place of the field's one stored
+   * instance, which keeps the rule above: a language's held text there is kept by field name, not
+   * by instance, so it may be the stored instance's, and recorded, every language's text would be
+   * laid on the new instance.
    */
   private async newInstanceId(
     store: Pick<TransactionContext, "selectOne">,
@@ -3088,6 +3149,18 @@ export class FieldGroupMutationService extends BaseService {
     given: unknown,
     options: { replacesTheOne?: boolean } = {}
   ): Promise<string> {
+    const scope = writeScope.getStore();
+    const givenIds = scope?.givenIds;
+    if (
+      givenIds !== undefined &&
+      scope?.exact !== true &&
+      options.replacesTheOne !== true &&
+      isUuid(given)
+    ) {
+      const stored = await usableGivenInstanceId(store, tableName, given);
+      if (stored !== given) givenIds.set(given, stored);
+      return stored;
+    }
     const kept = keptInstanceId(given);
     if (kept === undefined) return crypto.randomUUID();
     if (writeScope.getStore()?.exact === true) return kept;
