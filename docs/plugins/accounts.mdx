@@ -49,11 +49,11 @@ waiting for it.
 
 An email that waits longer than that still goes out, as long as its link works:
 
-| When the queue runs | What happens |
-|---|---|
-| While the code works (10 minutes) | The email goes out with its link and its code |
-| After the code expired, while the link works (24 hours) | The email goes out with its link alone |
-| After the link expired | No email. The job shows as **Failed** with `ACCOUNTS_EMAIL_LINK_EXPIRED` in **Settings › Background Jobs**, and isn't retried |
+| When the queue runs                                     | What happens                                                                                                                  |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| While the code works (10 minutes)                       | The email goes out with its link and its code                                                                                 |
+| After the code expired, while the link works (24 hours) | The email goes out with its link alone                                                                                        |
+| After the link expired                                  | No email. The job shows as **Failed** with `ACCOUNTS_EMAIL_LINK_EXPIRED` in **Settings › Background Jobs**, and isn't retried |
 
 Emails that carry only a link, such as a password reset or an invitation, follow the first and
 last rows. An email whose link or code was used, or replaced by a newer email, is never sent.
@@ -61,9 +61,9 @@ last rows. An email whose link or code was used, or replaced by a newer email, i
 An email with its link alone has a template of its own, so wording about a code never reaches
 someone who has none:
 
-| Template | Sent instead, after its code expired |
-|---|---|
-| Verify an address | Verify an address, sent after its code expired |
+| Template              | Sent instead, after its code expired               |
+| --------------------- | -------------------------------------------------- |
+| Verify an address     | Verify an address, sent after its code expired     |
 | Confirm a new address | Confirm a new address, sent after its code expired |
 
 **If you translated or branded the first template, edit the second one too.** It doesn't take the
@@ -83,6 +83,13 @@ Switching the first template off switches its second one off too.
   for sites where only the people it chooses have accounts.
 - **Ending access** from the site's own code: ending an account's sessions, and deactivating
   and reactivating it, each recorded in the audit log.
+- **Events** for the site's own code and other plugins: `nextlyhq-plugin-accounts.account.deleted`,
+  `.account.deactivated`, `.account.reactivated` and `.invitation.accepted`, each with the
+  `accountId`. An account deleted is a [durable event](/docs/plugins/api-reference#durable-events-experimental):
+  subscribe with `ctx.events.onDurable` and the handler is given it at least once, retried after it
+  fails or the server stops, so remove or anonymise what you hold in a way that is safe to run
+  twice, or de-duplicate on `event.id`. A plain `ctx.events.on` listener hears it once,
+  best-effort.
 
 The accounts live in the plugin's own tables rather than a collection, so no built-in role is
 opened to them as one: staff reach them through the plugin's `read-accounts` and

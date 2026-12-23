@@ -1,6 +1,6 @@
 import { accountIdsAfter } from "../storage/accounts";
 
-import { accountDeleted, reportAccountDeleted } from "./account-deleted";
+import { accountDeleted, accountDeletedInTransaction } from "./account-deleted";
 import type { FlowDeps } from "./deps";
 
 /** How many accounts one transaction reports at most. */
@@ -22,7 +22,7 @@ export async function reportEveryAccountDeleted(
     const from = after;
     const ids = await deps.db.transaction(async tx => {
       const page = await accountIdsAfter(tx, from, options.batch ?? BATCH);
-      for (const id of page) await reportAccountDeleted(deps, tx, id);
+      for (const id of page) await accountDeletedInTransaction(deps, tx, id);
       return page;
     });
     for (const id of ids) accountDeleted(deps, id);
