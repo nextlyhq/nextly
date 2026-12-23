@@ -92,6 +92,39 @@ export function sharedEditTakingLanguageDownRefusal(
   });
 }
 
+/**
+ * A write's values, or a stored row's, for `fields`, keyed by field name and read in one shape:
+ * each value under its field name or else its column name (snake_case, as a row or a Single's
+ * payload carries it), a JSON-backed one decoded where it arrives as text. So one value compares
+ * equal whichever path wrote or read it, and a shared value a write leaves as it was is never
+ * counted as changed. A field the record does not carry is left out.
+ */
+export function inFieldShape(
+  fields: readonly { name: string; json: boolean }[],
+  record: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const shaped: Record<string, unknown> = {};
+  for (const field of fields) {
+    const column = field.name.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`);
+    const key =
+      field.name in record ? field.name : column in record ? column : undefined;
+    if (key === undefined) continue;
+    const value = record[key];
+    shaped[field.name] =
+      field.json && typeof value === "string" ? decodedJson(value) : value;
+  }
+  return shaped;
+}
+
+/** A JSON value stored as text, decoded; text that is not JSON as it is. */
+function decodedJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
 /** Decide whether this write holds its edit, and under which locale key. */
 export function resolveDraftHold(input: DraftHoldInput): DraftHoldDecision {
   const draftLocale = workingDraftLocale({

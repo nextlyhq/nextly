@@ -485,6 +485,7 @@ import {
   mergeComponentPatches,
 } from "../../versions/draft-components";
 import {
+  inFieldShape,
   resolveDraftHold,
   sharedEditTakingLanguageDownRefusal,
   type SharedEditWhileLive,
@@ -7576,23 +7577,12 @@ export class CollectionMutationService extends BaseService {
       takesDown?: { locale: string; mainRowIsItsOwn: boolean };
     }
   ): Promise<SharedEditWhileLive> {
-    const localized =
-      (args.collection as { localized?: boolean }).localized === true;
-    if (!localized) return "none";
-    const edited = sharedFieldsEdited(
-      args.fields.flatMap(field =>
-        typeof field.name === "string" && field.name !== "status"
-          ? [
-              {
-                name: field.name,
-                translatable: isFieldLocalized(
-                  field as Parameters<typeof isFieldLocalized>[0],
-                  localized
-                ),
-              },
-            ]
-          : []
-      ),
+    if ((args.collection as { localized?: boolean }).localized !== true) {
+      return "none";
+    }
+    const edited = this.sharedFieldsChanged(
+      args.collection,
+      args.fields,
       args.data,
       args.liveRow ?? {}
     );
@@ -7618,6 +7608,79 @@ export class CollectionMutationService extends BaseService {
     ))
       ? "refuse"
       : "none";
+  }
+
+  /**
+   * The shared fields `data` changes against `live`, both read in one shape (`inFieldShape`), so a
+   * value under its column name, or a JSON value stored as text, compares as the value it is.
+   */
+  private sharedFieldsChanged(
+    collection: unknown,
+    fields: readonly FieldDefinition[],
+    data: Readonly<Record<string, unknown>>,
+    live: Readonly<Record<string, unknown>>
+  ): string[] {
+    const localized =
+      (collection as { localized?: boolean }).localized === true;
+    const shared = fields.flatMap(field =>
+      typeof field.name === "string" && field.name !== "status"
+        ? [
+            {
+              name: field.name,
+              translatable: isFieldLocalized(
+                field as Parameters<typeof isFieldLocalized>[0],
+                localized
+              ),
+              json: isJsonFieldType(field.type, field),
+            },
+          ]
+        : []
+    );
+    return sharedFieldsEdited(
+      shared,
+      inFieldShape(shared, data),
+      inFieldShape(shared, live)
+    );
+  }
+
+  /**
+   * Whether the working draft a publish of one language promotes changes a shared value, read on
+   * `tx` under the row lock: kept by part, a shared draft is waiting; kept whole, the language's own
+   * draft holds shared values that differ from the live row's.
+   */
+  private async promotedDraftChangesShared(
+    tx: TransactionContext,
+    args: {
+      collection: unknown;
+      collectionName: string;
+      entryId: string;
+      fields: readonly FieldDefinition[];
+      /** The key the language's draft is kept under. */
+      draftLocale: string | null;
+      liveRow: Readonly<Record<string, unknown>> | undefined;
+    }
+  ): Promise<boolean> {
+    const repo = new VersionsRepository(tx);
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: args.collectionName,
+      entryId: args.entryId,
+    };
+    if (draftsKeptByPart()) {
+      return (
+        (await repo.findWorkingDraft(ref, SHARED_DRAFT_SLOT)) !== undefined
+      );
+    }
+    const draft = await repo.findWorkingDraft(ref, args.draftLocale);
+    return (
+      draft !== undefined &&
+      this.sharedFieldsChanged(
+        args.collection,
+        args.fields,
+        snapshotRecord(draft.snapshot),
+        args.liveRow ?? {}
+      ).length > 0
+    );
   }
 
   /**
@@ -19808,15 +19871,14 @@ export class CollectionMutationService extends BaseService {
           if (
             sharedPublishRefusal &&
             (changesLiveShared ||
-              (draftsKeptByPart() &&
-                (await new VersionsRepository(tx).findWorkingDraft(
-                  {
-                    scopeKind: "collection",
-                    scopeSlug: params.collectionName,
-                    entryId: params.entryId,
-                  },
-                  SHARED_DRAFT_SLOT
-                )) !== undefined))
+              (await this.promotedDraftChangesShared(tx, {
+                collection,
+                collectionName: params.collectionName,
+                entryId: params.entryId,
+                fields,
+                draftLocale: draftLocaleKey,
+                liveRow: preUpdateRow as Record<string, unknown> | undefined,
+              })))
           ) {
             transitionDeniedResult = sharedPublishRefusal;
             throw new StatusTransitionDeniedError();
@@ -20025,7 +20087,10 @@ export class CollectionMutationService extends BaseService {
           // which no earlier save recorded: the trail reads that publish as a
           // save too.
           let promotionCarriesContent = false;
-          if (promotePossible && promoteRestoreCtx) {
+          // A save held as a working draft promotes nothing: it names a status only where it also
+          // changes a shared value, which waits (`changesLiveShared`), and folding the draft
+          // there would store it and then consume it.
+          if (promotePossible && promoteRestoreCtx && !storeAsWorkingDraft) {
             const promoteRef = {
               scopeKind: "collection" as const,
               scopeSlug: params.collectionName,
