@@ -5430,7 +5430,10 @@ export class CollectionMutationService extends BaseService {
       locale: string | null;
     }
   ): Promise<SharedComparison & { live: Record<string, unknown> }> {
-    const { collectionName, entryId, tableName, fields, main } = args;
+    const { collectionName, entryId, tableName, main } = args;
+    // Judged with the system `title` and `slug` the rows carry undeclared, on the shared row, for
+    // every caller of the comparison alike (`sharedJudgedFields`).
+    const fields = this.sharedJudgedFields(args.fields);
     const executor = tx.getDrizzle();
     const junctions = fields.filter(
       f => f.type === "relationship" && f.options?.relationType === "manyToMany"
@@ -8063,8 +8066,14 @@ export class CollectionMutationService extends BaseService {
       if (denied) return denied;
       // A shared field's rewrite of a translated entry, judged told every language while another
       // language is live: asked here, off the transaction's connection.
+      // Judged as shared where the storage does not keep the field translated whole
+      // (`translatedAsStored`): a group or repeater keeping text inside has its rows and shared
+      // values on the shared row, though its text is written in one language.
       const sharedRewrite =
-        localized && !translated
+        localized &&
+        !translatedAsStored(companion?.localizedFields, fields).whole.has(
+          field.name
+        )
           ? await this.sharedRewriteJudgement(params, collection, companion)
           : undefined;
       // Resolved before the transaction: they take a pooled connection.
@@ -15673,7 +15682,7 @@ export class CollectionMutationService extends BaseService {
       /** Each language that shows the shared part. */
       locales: readonly string[];
       /** Their live documents, as read. */
-      documents: ReadonlyMap<string, Record<string, unknown>>;
+      documents: ReadonlyMap<string | null, Record<string, unknown>>;
       /** The live document a language whose own was not read is judged on. */
       fallback: Record<string, unknown>;
       /** What the gate lays the change over, in the language asked. */
@@ -15690,11 +15699,18 @@ export class CollectionMutationService extends BaseService {
       change: args.change,
       locales: args.locales,
       keys: await partKeysOf(args.fields, { executor: tx.getDrizzle() }),
+      // In the shape a snapshot is read in, as the gate reads the change: JSON as values.
       liveIn: locale =>
-        Promise.resolve(args.documents.get(locale) ?? args.fallback),
+        Promise.resolve(
+          this.deserializeJsonFieldsForSnapshot(
+            args.documents.get(locale) ?? args.fallback,
+            args.fields
+          )
+        ),
       ask: (locale, shown, live) =>
-        withRuleLanguage(writeLanguagesFor(this.localization, locale), () =>
-          this.promotionAccessIssues(args.context(locale), {
+        withRuleLanguage(writeLanguagesFor(this.localization, locale), () => {
+          const context = args.context(locale);
+          return this.promotionAccessIssues(context, {
             collectionName: args.collectionName,
             entryId: args.storedId,
             snapshot: shown,
@@ -15703,8 +15719,8 @@ export class CollectionMutationService extends BaseService {
             user: args.user,
             authenticatedScope: args.authenticatedScope,
             grants: args.grants,
-          })
-        ),
+          });
+        }),
     });
     if (issues.length > 0) throw NextlyError.validation({ errors: issues });
   }
@@ -15728,6 +15744,10 @@ export class CollectionMutationService extends BaseService {
       promotes: boolean;
       /** The language the publish puts live, judged by the write's own gate. */
       writtenLocale: string | undefined;
+      /** The split the write's translated values went to (`foldWorkingDraft`'s `callerSplit`). */
+      callerSplit: Parameters<
+        CollectionMutationService["foldWorkingDraft"]
+      >[1]["callerSplit"];
       restoreCtx: RestoreSchemaContext;
       user: UserContext | undefined;
       authenticatedScope?: AuthenticatedScope;
@@ -15792,7 +15812,16 @@ export class CollectionMutationService extends BaseService {
    */
   private async sharedChangeGoingLive(
     tx: TransactionContext,
-    args: SharedSaveJudged & { draftLocale: string | null; promotes: boolean }
+    args: SharedSaveJudged & {
+      draftLocale: string | null;
+      promotes: boolean;
+      manyToManyFields: FieldDefinition[];
+      /** The split the write's translated values went to (`foldWorkingDraft`'s `callerSplit`). */
+      callerSplit: Parameters<
+        CollectionMutationService["foldWorkingDraft"]
+      >[1]["callerSplit"];
+      restoreCtx: RestoreSchemaContext;
+    }
   ): Promise<Record<string, unknown> | undefined> {
     const draft = args.promotes
       ? await new VersionsRepository(tx).findWorkingDraft(
@@ -15813,16 +15842,33 @@ export class CollectionMutationService extends BaseService {
       judged: new Set([...Object.keys(document), ...this.keysSaveSends(args)]),
     });
     if (names.length === 0) return undefined;
-    const values: Record<string, unknown> = {
-      ...document,
-      ...inFieldShape(
-        namedFieldShapes(this.sharedJudgedFields(args.fields)),
-        args.save.values
-      ),
-      ...args.save.components,
-      ...args.save.manyToMany,
-    };
-    return Object.fromEntries(names.map(name => [name, values[name]]));
+    // The values from the document the promotion writes, built by the promotion's own builder
+    // (`foldedDocument`): a component patch merged onto the held change's component, never laid
+    // over it whole.
+    const { mergedPromoteData } = this.foldedDocument({
+      snapshot: document,
+      finalData: args.save.values,
+      callerSplit: args.callerSplit,
+      componentFieldData: args.save.components,
+      manyToManyData: args.save.manyToMany,
+      fields: args.fields,
+      manyToManyFields: args.manyToManyFields,
+      componentSchemas: args.componentSchemas ?? null,
+      restoreContext: args.restoreCtx,
+    });
+    // The system `title` and `slug`, which no declared field names, as the write sends them.
+    const system = inFieldShape(
+      namedFieldShapes(this.sharedJudgedFields(args.fields)),
+      args.save.values
+    );
+    return Object.fromEntries(
+      names.map(name => [
+        name,
+        Object.hasOwn(mergedPromoteData, name)
+          ? mergedPromoteData[name]
+          : system[name],
+      ])
+    );
   }
 
   /**
@@ -17404,6 +17450,65 @@ export class CollectionMutationService extends BaseService {
    * promoted content with no separate code path.
    */
   /**
+   * The document a promotion of the pending change `snapshot` with this write puts live: the
+   * change with the write's own values over it, its translated values as written, its
+   * single-component patches merged onto the change's components and its links replacing the
+   * change's (`assemblePromotedDocument`), read as a snapshot reads. The one builder the
+   * promotion (`foldWorkingDraft`) and the check of what it puts live in another language
+   * (`sharedChangeGoingLive`) both read, so the check judges the document that is written.
+   */
+  private foldedDocument(
+    args: Pick<
+      Parameters<CollectionMutationService["foldWorkingDraft"]>[1],
+      | "snapshot"
+      | "finalData"
+      | "callerSplit"
+      | "componentFieldData"
+      | "manyToManyData"
+      | "fields"
+      | "manyToManyFields"
+      | "componentSchemas"
+      | "restoreContext"
+    >
+  ): {
+    finalData: Record<string, unknown>;
+    judgedData: Record<string, unknown>;
+    draftInput: Record<string, unknown>;
+    mergedPromoteData: Record<string, unknown>;
+  } {
+    const { fields } = args;
+    // The caller's translated values as written, over the pending change's: the split moved them
+    // off `finalData`, so folded without them the change would win over what the caller sent. It
+    // left a repeater or group keeping one structure there as its structure alone, which would
+    // replace the change's whole value and lose both its text and the caller's.
+    const finalData = withWrittenTranslations(args.finalData, args.callerSplit);
+    // Judged with the status the write moves its language to, which the split took to the
+    // language's row. It is written there (`withStatusWritten`): the main row's status is the
+    // default language's, which a write in another language leaves as it is.
+    const judgedData = withLanguageStatus(finalData, args.callerSplit);
+    const { payload: draftInput } = buildRestorePayload(
+      args.snapshot,
+      fields as unknown as FieldConfig[],
+      args.restoreContext
+    );
+    // Logical, for the same reason as the check before the transaction: `finalData` is already
+    // column-encoded, and a group left as its string is one leaf to the resolver.
+    const mergedPromoteData = this.deserializeJsonFieldsForSnapshot(
+      this.assemblePromotedDocument(
+        draftInput,
+        judgedData,
+        args.componentFieldData,
+        args.manyToManyData,
+        fields,
+        args.manyToManyFields,
+        args.componentSchemas
+      ),
+      fields
+    );
+    return { finalData, judgedData, draftInput, mergedPromoteData };
+  }
+
+  /**
    * What a publish's caller contributes over a pending change: the payload
    * the field gate has already judged, never the raw request, as one logical
    * document. The fold credits the caller with it, and the out-of-date check
@@ -17472,20 +17577,8 @@ export class CollectionMutationService extends BaseService {
     const { fields, manyToManyFields, componentSchemas, componentFieldData } =
       args;
     const { manyToManyData } = args;
-    // The caller's translated values as written, over the pending change's: the split moved them
-    // off `finalData`, so folded without them the change would win over what the caller sent. It
-    // left a repeater or group keeping one structure there as its structure alone, which would
-    // replace the change's whole value and lose both its text and the caller's.
-    const finalData = withWrittenTranslations(args.finalData, args.callerSplit);
-    // Judged with the status the write moves its language to, which the split took to the
-    // language's row. It is written there (`withStatusWritten`): the main row's status is the
-    // default language's, which a write in another language leaves as it is.
-    const judgedData = withLanguageStatus(finalData, args.callerSplit);
-    const { payload: draftInput } = buildRestorePayload(
-      args.snapshot,
-      fields as unknown as FieldConfig[],
-      args.restoreContext
-    );
+    const { judgedData, draftInput, mergedPromoteData } =
+      this.foldedDocument(args);
     // Assemble the full document the promotion persists (the locked draft,
     // the caller's scalars overlaid, the caller's single-component patches
     // merged onto the draft's components, and the caller's m2m), then judge it
@@ -17500,18 +17593,6 @@ export class CollectionMutationService extends BaseService {
     // one leaf to the resolver, so a denied field inside it is never found and
     // an untouched group compares unequal to the parsed live row. The write
     // encodes it again, once.
-    const mergedPromoteData = this.deserializeJsonFieldsForSnapshot(
-      this.assemblePromotedDocument(
-        draftInput,
-        judgedData,
-        componentFieldData,
-        manyToManyData,
-        fields,
-        manyToManyFields,
-        componentSchemas
-      ),
-      fields
-    );
     // The caller's own contribution, from the payload the field gate has
     // ALREADY judged, never the raw request. Read from the request, it would
     // credit the publisher with the pending change's edit whenever they echo
@@ -22122,6 +22203,7 @@ export class CollectionMutationService extends BaseService {
               draftLocale: draftLocaleKey,
               promotes: promotesHeldDraft,
               writtenLocale: languageWritten,
+              callerSplit: localizedUpdate,
               restoreCtx:
                 promoteRestoreCtx ??
                 promoteRestoreContext({
@@ -29891,6 +29973,54 @@ export class CollectionMutationService extends BaseService {
         throw sharedEditCannotWaitRefusal({
           collection: params.collectionName,
           entryId,
+        });
+      }
+      // A publish putting a shared change live is asked each other live language's field rules
+      // for that change, as the entry's own save asks it (`refuseSharedChangeOfPublish`), on this
+      // transaction's connection. This path writes the default language and promotes no held
+      // change.
+      if (
+        params.overrideAccess !== true &&
+        finalData.status === "published" &&
+        (collection as { localized?: boolean }).localized === true &&
+        !storeAsWorkingDraft &&
+        this.promotionRulesCanAsk(params.collectionName)
+      ) {
+        await this.refuseSharedChangeOfPublish(tx, {
+          collection,
+          collectionName: params.collectionName,
+          entryId,
+          storedId: String(existingEntry.id),
+          tableName,
+          fields,
+          manyToManyFields,
+          liveRow: existingEntry,
+          locale: defaultLanguage,
+          save: {
+            values: finalData,
+            components: componentFieldData,
+            manyToMany: manyToManyData,
+          },
+          componentSchemas: splitComponentSchemas,
+          draftLocale,
+          promotes: false,
+          writtenLocale: defaultLanguage,
+          callerSplit: null,
+          restoreCtx: promoteRestoreContext({
+            collection,
+            fields,
+            collectionHasStatus:
+              (collection as { status?: boolean }).status === true,
+            splitComponentSchemas,
+            documentLocalized: true,
+          }),
+          user: params.user,
+          authenticatedScope: params.authenticatedScope,
+          grants: this.callerGrants(
+            params.user,
+            params.authenticatedScope,
+            tx.getDrizzle()
+          ),
         });
       }
 

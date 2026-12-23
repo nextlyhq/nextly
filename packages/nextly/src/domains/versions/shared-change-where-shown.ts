@@ -17,8 +17,9 @@ import { sharedChangeIn, type PartKeys } from "./part-drafts";
 
 /**
  * The refusals of `change` in each of `locales`, each tagged with its language: `ask` is the
- * caller's own field-write gate, handed the change as that language is shown it and that
- * language's live document. A gate that refuses by throwing ends the walk with its refusal.
+ * caller's own field-write gate, handed the change as that language is shown it (each field a
+ * whole value) and that language's live values of the same fields. A gate that refuses by
+ * throwing ends the walk with its refusal.
  */
 export async function sharedChangeRefusalsWhereShown(args: {
   change: Readonly<Record<string, unknown>>;
@@ -36,8 +37,18 @@ export async function sharedChangeRefusalsWhereShown(args: {
   const issues: ValidationIssue[] = [];
   for (const locale of args.locales) {
     const live = await args.liveIn(locale);
+    // Each field the change holds is its whole value, merged where it was built, with this
+    // language's text on any structure it holds.
     const shown = sharedChangeIn(args.change, { keys: args.keys, live });
-    for (const issue of await args.ask(locale, shown, live)) {
+    // This language's live values of the same fields, with the document's identity: a gate judges
+    // every protected field the live document it is handed holds, and a field the change leaves
+    // out is no edit of it, so it is not handed one.
+    const judged = Object.fromEntries(
+      ["id", ...Object.keys(shown)]
+        .filter(name => Object.hasOwn(live, name))
+        .map(name => [name, live[name]])
+    );
+    for (const issue of await args.ask(locale, shown, judged)) {
       issues.push({ ...issue, locale });
     }
   }
