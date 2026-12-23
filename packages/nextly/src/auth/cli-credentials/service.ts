@@ -552,6 +552,20 @@ function isBoundedText(value: unknown, max: number): value is string {
 }
 
 /**
+ * A value for a column kept as bytes on MySQL (the connection id and the
+ * audience): a string of 1 to `max` UTF-8 bytes. MySQL's `varbinary` counts
+ * bytes where the other dialects count characters, so the limit counts bytes
+ * on every database, and a value accepted on one is accepted on all.
+ */
+export function fitsByteColumn(value: unknown, max: number): value is string {
+  return (
+    typeof value === "string" &&
+    value !== "" &&
+    Buffer.byteLength(value, "utf8") <= max
+  );
+}
+
+/**
  * Whether what a door gives at consent is what an AI-app pass's columns hold:
  * each text value within its column, an S256 challenge, and a scope that is
  * absent or fits.
@@ -565,8 +579,8 @@ function consentFitsColumns(input: {
   scope: unknown;
 }): boolean {
   return (
-    isBoundedText(input.connectionId, CONNECTION_ID_MAX) &&
-    isBoundedText(input.audience, AUDIENCE_MAX) &&
+    fitsByteColumn(input.connectionId, CONNECTION_ID_MAX) &&
+    fitsByteColumn(input.audience, AUDIENCE_MAX) &&
     isBoundedText(input.clientId, CLIENT_ID_MAX) &&
     isBoundedText(input.redirectUri, REDIRECT_URI_MAX) &&
     typeof input.codeChallenge === "string" &&

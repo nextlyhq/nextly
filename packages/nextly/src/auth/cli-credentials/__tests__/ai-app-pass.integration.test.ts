@@ -117,8 +117,26 @@ describeEachDialect("AI-app passes", dialect => {
   let roleId: string;
 
   /** Every stored row, every column, as the adapter reads it. */
+  // The rows as stored, read past the store. MySQL keeps the connection id
+  // and the audience as bytes and may hand them back so; they are decoded as
+  // the store decodes them, so each dialect's rows compare as text.
   const storedRows = async () =>
-    current.adapter.select<Record<string, unknown>>(CLI_CREDENTIALS_TABLE, {});
+    (
+      await current.adapter.select<Record<string, unknown>>(
+        CLI_CREDENTIALS_TABLE,
+        {}
+      )
+    ).map(row => ({
+      ...row,
+      connectionId:
+        row.connectionId instanceof Uint8Array
+          ? new TextDecoder().decode(row.connectionId)
+          : row.connectionId,
+      audience:
+        row.audience instanceof Uint8Array
+          ? new TextDecoder().decode(row.audience)
+          : row.audience,
+    }));
   const storedRow = async (id: string) =>
     (await storedRows()).find(row => row.id === id);
 

@@ -18,11 +18,12 @@
  */
 import { NextlyError } from "../../errors/nextly-error";
 
-import type {
-  AiAppConsent,
-  AiAppPassTokens,
-  CliCredentialRefusal,
-  CliCredentialService,
+import {
+  fitsByteColumn,
+  type AiAppConsent,
+  type AiAppPassTokens,
+  type CliCredentialRefusal,
+  type CliCredentialService,
 } from "./service";
 
 /**
@@ -253,13 +254,8 @@ export function aiAppAudiences(): AiAppAudiences {
  * `new URL` alone also takes javascript:, data: and custom schemes.
  */
 function isAbsoluteAddress(value: unknown): value is string {
-  if (
-    typeof value !== "string" ||
-    value === "" ||
-    value.length > AUDIENCE_MAX
-  ) {
-    return false;
-  }
+  // The same byte limit the token service holds a consent's audience to.
+  if (!fitsByteColumn(value, AUDIENCE_MAX)) return false;
   try {
     const { protocol } = new URL(value);
     return protocol === "https:" || protocol === "http:";

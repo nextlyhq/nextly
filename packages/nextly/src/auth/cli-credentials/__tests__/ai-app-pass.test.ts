@@ -228,7 +228,9 @@ describe("a consent", () => {
 
   it("is refused for a connection id that is empty or longer than its column", async () => {
     const { passes, store } = setup();
-    for (const connectionId of ["", "c".repeat(65)]) {
+    // 33 "é" are 33 characters but 66 UTF-8 bytes: the column holds 64
+    // bytes on MySQL, so the limit counts bytes on every database.
+    for (const connectionId of ["", "c".repeat(65), "é".repeat(33)]) {
       expect(
         await passes.beginConsent(consentPost(), {
           connectionId,
@@ -335,7 +337,13 @@ describe("the audience", () => {
 
   it("is refused by the token service when empty or longer than its column", async () => {
     const { service, store } = setup();
-    for (const audience of ["", "a".repeat(513)]) {
+    // 300 "é" are 300 characters but 600 UTF-8 bytes, over the 512 bytes
+    // the column holds on MySQL.
+    for (const audience of [
+      "",
+      "a".repeat(513),
+      `https://a.example/${"é".repeat(300)}`,
+    ]) {
       expect(
         await service.beginAiAppConsent({
           userId: "u1",
@@ -709,6 +717,8 @@ describe("an audience registry", () => {
       "",
       "not an address",
       `https://a.example/${"p".repeat(512)}`,
+      // Fewer than 512 characters, more than 512 UTF-8 bytes.
+      `https://a.example/${"é".repeat(300)}`,
     ]) {
       expect(() => audiences.register(PLUGIN, audience)).toThrow();
     }
