@@ -34,6 +34,7 @@ export function toJobListRow(
     sweep: isSweepJob(registry, row.slug),
     cancelRequestedAt: row.cancelRequestedAt,
     personActions: readPersonActions(row.personActions),
+    stuckSince: row.stuckSince,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
