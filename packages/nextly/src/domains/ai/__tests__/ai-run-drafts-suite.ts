@@ -1006,6 +1006,16 @@ export function describeAIRunDrafts(dialect: TestDialect): void {
           steps: [{ id: steps[0]?.id, label: "premier" }],
         });
         expect(saved.status, await saved.clone().text()).toBe(200);
+        // The French working draft holds the new label in that same row...
+        expect(
+          (await readIn(id, "fr", true))["steps"] as {
+            id?: unknown;
+            label?: unknown;
+          }[]
+        ).toEqual([
+          expect.objectContaining({ id: steps[0]?.id, label: "premier" }),
+        ]);
+        // ...and the live English row is as it was.
         expect(
           ((await readIn(id, "en"))["steps"] as { label?: unknown }[])[0]?.label
         ).toBe("first");
