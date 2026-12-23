@@ -288,6 +288,13 @@ const SLUG_EXACT_COLLATION_AND_DRAFT_REQUIRED_NULLABLE =
 const DESIGN_CHANGES_KEPT =
   'The site style gains a nullable column holding the design changes waiting for "Publish design changes". It is new and NULL on the site style an installation holds, which reads as no changes waiting, so the published design and every value it held stay as they were.';
 
+/**
+ * Why the table of the entries and Singles each person opened last is created
+ * (#6199): the content panel and the command palette list them back.
+ */
+const RECENT_ITEMS_TABLE =
+  "The table the entries and Singles each person opened last are kept in (`nextly_recent_items`) is created empty: no release before it kept any, so the content panel and the command palette list nothing until a person opens something after the upgrade.";
+
 export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
   ...JOB_STUCK_MARK_OPERATIONS,
   {
@@ -2069,5 +2076,9 @@ export const ALLOWED_OPERATIONS: readonly AllowedOperation[] = [
     operation: "add column single_site_style.design_changes: json null",
     dialects: ["mysql"],
     reason: DESIGN_CHANGES_KEPT,
+  },
+  {
+    operation: "create table nextly_recent_items",
+    reason: RECENT_ITEMS_TABLE,
   },
 ];
