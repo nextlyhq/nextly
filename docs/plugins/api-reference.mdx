@@ -142,6 +142,7 @@ interface PluginContext {
   auth: PluginAuthApi; // always present; completeLogin needs the boot's login grant: capabilities.auth.login or a determineUser hook, AND the auth.loginPlugins listing
   settings?: PluginSettingsApi; // with contributes.settings
   fetch?: typeof fetch; // with a non-empty capabilities.net.outbound
+  publicDocuments?: PluginPublicDocuments; // @experimental; capabilities.publicDocuments AND the security.publicDocumentPlugins listing
   audit?: PluginAuditApi; // with contributes.audit
   hooks: PluginHookRegistry; // in-transaction, modify/abort
   events: PluginEvents; // post-commit, observe-only, best-effort
@@ -850,6 +851,26 @@ declare the send again. The types are `PluginSiteView`, `PluginBulkSends`,
 `PluginBulkSendDeclaration`, `PluginBulkSendDecision`, `PluginBulkSendHandlers`, `PluginHeldSend`
 and `PluginHeldKind`.
 
+#### The site's own hosts
+
+`ctx.site.ownHosts` lists the hostnames the site is served from, lower case and without a port:
+its own origin (`NEXT_PUBLIC_APP_URL`, else the address the request came in on when the site knows
+it), the origins in `NEXTLY_ALLOWED_ORIGINS` and `NEXTLY_PRODUCTION_ADDRESSES`, Vercel's addresses
+for the deployment, and the host each storage adapter serves its public files from: its bucket, the
+CDN or custom domain in front of it, or a public Vercel Blob store's own host. A plugin that accepts an address from outside reads it to refuse
+one on the site's own domains, where anyone who can upload a file can put content the site appears
+to publish:
+
+```ts
+const host = new URL(address).hostname.toLowerCase();
+const ownSite = ctx.site.ownHosts.some(
+  own => host === own || host.endsWith(`.${own}`)
+);
+if (ownSite) return refuse("That address is on this site.");
+```
+
+It's read at each ask, needs no database, and every plugin has it.
+
 ### `ctx.fetch`
 
 Declare a non-empty `capabilities.net.outbound` to get it. Each request has 30 seconds, redirects
@@ -864,6 +885,65 @@ const res = await ctx.fetch(
 ```
 
 Reaches only the declared hosts, and only addresses outside your own network.
+
+### `ctx.publicDocuments` (`@experimental`)
+
+Fetches one public document, such as the JSON file a service publishes about itself, from an
+address your plugin is handed rather than one its manifest names. Use it when the address comes
+from outside, such as an app's client ID that is the address of its own metadata document. For an
+API your plugin calls, declare the host and use `ctx.fetch`.
+
+Declare `capabilities.publicDocuments: true` to ask for it. The site must also list the plugin in
+`security.publicDocumentPlugins`, or it refuses to start, naming the line to add. Without both,
+`ctx.publicDocuments` is undefined.
+
+```ts
+if (!ctx.publicDocuments) throw new Error("declare capabilities.publicDocuments");
+const answer = await ctx.publicDocuments.fetch(clientId, {
+  maxBytes: 5120,
+  timeoutMs: 5000,
+});
+if (answer.outcome !== "answered" || answer.status !== 200) {
+  return refuse(answer);
+}
+const document = JSON.parse(answer.body) as unknown;
+```
+
+Every request is one narrow kind, whatever the plugin passes:
+
+- A `GET` over `https` to port 443, with no body. Any other scheme or port, or an address with a
+  user name or password in it, is refused before anything is sent.
+- `Accept` is the only header the plugin sets: `application/json` unless it passes `accept`. Core
+  adds a `User-Agent` naming the plugin. No cookie or credential is ever sent.
+- No redirect is followed. A 3xx answer is refused, never read as the document.
+- The name is resolved first and every address it answers with is judged by the same rules as
+  `ctx.fetch`: loopback, private, link-local (the cloud metadata service among it), carrier-grade
+  NAT, unique-local, multicast and reserved addresses are refused, and so is an IPv6 address that
+  carries one of them (mapped, compatible, NAT64 or 6to4). One such answer among public ones
+  refuses the fetch. The request then goes to an address that was judged, so a name can't answer
+  publicly for the check and privately for the request. There's no exception for `localhost`,
+  even in development.
+- At most 64 KiB of body, after any compression is undone, and 10 seconds from resolving the name
+  to the last byte. `maxBytes` and `timeoutMs` may lower either. Asking for more is refused.
+
+Nothing that happens at the other end throws. The answer is one of:
+
+| `outcome`     | Means                                                                                                                                        |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `answered`    | The server replied with `status` (not a 3xx). `body` is the text it sent; `contentType` and `cacheControl` are its headers, or `null`.        |
+| `refused`     | Not sent, or the answer was a redirect. `reason` is `url`, `scheme`, `port`, `address` or `redirect`.                                          |
+| `too-large`   | The body went past `maxBytes`.                                                                                                               |
+| `timed-out`   | `timeoutMs` passed first.                                                                                                                    |
+| `unreachable` | The name didn't resolve, no connection was made, or the reply wasn't usable HTTP.                                                            |
+
+A call core won't make at all throws an `INVALID_INPUT` error instead: an option other than
+`accept`, `maxBytes` and `timeoutMs` (such as `headers`, `method` or `body`), a limit raised past its
+default, or an `accept` that isn't one printable header value.
+
+The helper judges addresses, not owners. A public address on your site's own domain or media CDN
+is still public, so check `ctx.site.ownHosts` before fetching when that matters. The types are
+`PluginPublicDocuments`, `PublicDocumentOptions`, `PublicDocumentAnswer` and
+`PublicDocumentRefusal`.
 
 ### `ctx.audit`
 

@@ -349,4 +349,19 @@ export interface PluginCapabilities {
    * who is signed in.
    */
   auth?: { login?: boolean };
+  /**
+   * `publicDocuments: true` gives the plugin `ctx.publicDocuments`, to fetch
+   * one public document (a JSON file a service publishes about itself) from
+   * an address the plugin is handed rather than one its manifest names:
+   * a GET over https to port 443, `Accept` as its only header, no redirect
+   * followed, the name's every address judged public and the request pinned
+   * to one of them, within a size and a time limit it may only lower.
+   *
+   * The app must also list the plugin in `security.publicDocumentPlugins`,
+   * or the boot refuses, naming the line to add: the address is chosen by
+   * whoever hands it to the plugin, so the site's own review decides which
+   * plugins may make the site fetch it. Without both, `ctx.publicDocuments`
+   * is undefined. `@experimental`.
+   */
+  publicDocuments?: boolean;
 }

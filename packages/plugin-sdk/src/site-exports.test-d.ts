@@ -4,8 +4,9 @@
  * What these pin: the environment is exactly the three environments, the
  * reading is the environment and the held flag and nothing a plugin can change
  * (both read-only), and the view offers a read, the plugin's bulk sends, the
- * declaration of what it holds and the production addresses (a read-only list
- * of strings), and nothing that sets the environment.
+ * declaration of what it holds, the production addresses and the site's own
+ * hosts (each a read-only list of strings), and nothing that sets the
+ * environment.
  * A bulk send's declaration, its decision, its handlers and the held send
  * they are handed are pinned field by field, as is a held kind. Each is an
  * assertion the checker evaluates, so an environment widened to a string, a
@@ -53,6 +54,7 @@ expectTypeOf<{
     readonly bulkSends: PluginBulkSends;
     declareHeld(kind: string, held: PluginHeldKind): void;
     readonly productionAddresses: readonly string[];
+    readonly ownHosts: readonly string[];
   };
   reading: {
     readonly environment: "local" | "staging" | "production";

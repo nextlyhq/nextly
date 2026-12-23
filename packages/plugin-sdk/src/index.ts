@@ -1087,9 +1087,12 @@ export type {
  * @experimental The site a plugin runs in, to read and never to set:
  * `ctx.site` (`PluginSiteView`), whose `read()` answers the site's environment
  * and whether it is held (`PluginSiteReading`), the environment being one of
- * `local`, `staging` and `production` (`SiteEnvironment`), and whose
+ * `local`, `staging` and `production` (`SiteEnvironment`), whose
  * `productionAddresses` are the origins the deploy names in
- * `NEXTLY_PRODUCTION_ADDRESSES`, read with no database. A plugin holds its
+ * `NEXTLY_PRODUCTION_ADDRESSES`, read with no database, and whose `ownHosts`
+ * are the hostnames the site is served from, its storage's CDN or bucket host
+ * included, for a plugin that must refuse an address on the site's own
+ * domains. A plugin holds its
  * own outgoing side effects outside `production` and while the site is held. Read
  * off the context's own type, so these cannot drift from what core hands a
  * plugin. Experimental until held mode and adopting a copy are finished: the
@@ -1130,6 +1133,38 @@ export type PluginHeldSend = Parameters<PluginBulkSendHandlers["release"]>[0];
  * holds stays in its own package. Experimental with the environments.
  */
 export type PluginHeldKind = Parameters<PluginSiteView["declareHeld"]>[1];
+
+/**
+ * @experimental Fetching one public document, such as the JSON file a service
+ * publishes about itself, from an address a plugin is handed rather than one
+ * its manifest names: `ctx.publicDocuments` (`PluginPublicDocuments`), present
+ * only for a plugin that declares `capabilities.publicDocuments` and that the
+ * app lists in `security.publicDocumentPlugins`. Its `fetch` is one GET over
+ * https to port 443, with `Accept` as the only header a plugin sets
+ * (`PublicDocumentOptions`, beside a lower `maxBytes` and `timeoutMs`), no
+ * redirect followed, and every address the name resolves to judged public
+ * before the request is sent to one of them. Every outcome is an answer
+ * (`PublicDocumentAnswer`), and a refusal names its reason
+ * (`PublicDocumentRefusal`). Read off the context's own type, so these cannot
+ * drift from what core hands a plugin. Intended to become stable once a
+ * first-party plugin has used it in production; experimental until then.
+ */
+export type PluginPublicDocuments = NonNullable<
+  PluginContext["publicDocuments"]
+>;
+/** @experimental What a plugin may ask of one `ctx.publicDocuments.fetch`. */
+export type PublicDocumentOptions = NonNullable<
+  Parameters<PluginPublicDocuments["fetch"]>[1]
+>;
+/** @experimental What one `ctx.publicDocuments.fetch` came to. */
+export type PublicDocumentAnswer = Awaited<
+  ReturnType<PluginPublicDocuments["fetch"]>
+>;
+/** @experimental Why a `ctx.publicDocuments.fetch` was refused. */
+export type PublicDocumentRefusal = Extract<
+  PublicDocumentAnswer,
+  { outcome: "refused" }
+>["reason"];
 
 /**
  * @experimental Review state for the person or API key a plugin acts for:

@@ -443,6 +443,19 @@ export interface IStorageAdapter {
   /** Get public URL for file */
   getPublicUrl(filePath: string): string;
 
+  /**
+   * The hostname this storage's public files are served from (optional), for
+   * a storage whose `getPublicUrl` cannot show it from a path alone: one
+   * whose stored paths are already full URLs on a host it chose, as a Vercel
+   * Blob store's are. Undefined where it serves none, as a private store
+   * does. Without the method, the host of `getPublicUrl("")` is read.
+   * Plugins read the answer among the site's own hosts
+   * (`ctx.site.ownHosts`).
+   *
+   * @experimental
+   */
+  publicHost?(): string | undefined;
+
   /** Get storage type identifier */
   getType(): string;
 

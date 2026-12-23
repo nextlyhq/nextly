@@ -159,7 +159,10 @@ import {
   type PluginGrants,
 } from "./plugin-consent";
 import { currentDependencies } from "./plugin-dependencies";
-import { createPluginFetchFor } from "./plugin-fetch-provider";
+import {
+  createPluginFetchFor,
+  createPluginPublicDocumentsFor,
+} from "./plugin-fetch-provider";
 import { createPluginFiles, declaresFiles } from "./plugin-files";
 import { mediaForPlugin } from "./plugin-media";
 import { pluginNoticesOf } from "./plugin-notices";
@@ -202,6 +205,7 @@ import {
   type ServiceOpts,
 } from "./service-opts";
 import { buildPluginServicesNamespace } from "./services/plugin-services-registry";
+import { siteOwnHosts, type PublicAddressHolder } from "./site-own-hosts";
 import { recordPluginSubscription } from "./subscription-tracker";
 import { type TransactionScope, transactionScope } from "./transaction-scope";
 
@@ -922,7 +926,9 @@ function pluginSiteView(
    * The registration's own `nextly_meta`, where held sends are kept: an older
    * registration's callback, run after a reload, keeps to its own database.
    */
-  heldSendStore: () => DeclaringMeta
+  heldSendStore: () => DeclaringMeta,
+  /** The configured storage plugins, whose public hosts are the site's own. */
+  storage: () => readonly PublicAddressHolder[]
 ): PluginSiteView {
   const owner = pluginName ?? CORE_SENDS_OWNER;
   /** Take a registration back when the plugin starts again. */
@@ -987,6 +993,9 @@ function pluginSiteView(
     },
     get productionAddresses(): readonly string[] {
       return deployProductionAddresses();
+    },
+    get ownHosts(): readonly string[] {
+      return siteOwnHosts(storage());
     },
   });
 }
@@ -1510,6 +1519,15 @@ export function createPluginContext(
         privateHostsFor(config.pluginConsent, bootNameOf(plugin))
       )
     : undefined;
+  // Only for a plugin the boot GRANTED it: it declared
+  // `capabilities.publicDocuments` before setup and the app lists it in
+  // `security.publicDocumentPlugins`. A declaration alone gives nothing, so
+  // a context built outside a boot, which holds no grants, has none.
+  const pluginPublicDocuments =
+    plugin !== undefined &&
+    (grants.publicDocuments ?? []).includes(bootNameOf(plugin))
+      ? createPluginPublicDocumentsFor(bootNameOf(plugin))
+      : undefined;
   const pluginPrincipals = plugin ? createPluginPrincipals(plugin) : undefined;
   const pluginLimits = plugin ? createPluginLimits(plugin) : undefined;
   // Whose secrets and webhook types this context reaches: the plugin's, or
@@ -1868,7 +1886,13 @@ export function createPluginContext(
     // The site's environment and held state, read-only. A plain frozen object,
     // as it holds no per-request state; the environment service keeps the one
     // answer.
-    site: pluginSiteView(pluginName, () => getServiceFn("metaService")),
+    site: pluginSiteView(
+      pluginName,
+      () => getServiceFn("metaService"),
+      // The registration's own storage, read at each ask: its adapters name
+      // the hosts media is served from.
+      () => getServiceFn("config").storagePlugins ?? []
+    ),
     webhooks: createPluginWebhooks(
       owner,
       () => asSecretsAdapter(getServiceFn("adapter")),
@@ -1897,6 +1921,9 @@ export function createPluginContext(
         }
       : {}),
     ...(pluginFetch ? { fetch: pluginFetch } : {}),
+    ...(pluginPublicDocuments
+      ? { publicDocuments: pluginPublicDocuments }
+      : {}),
     ...(plugin?.contributes?.audit ? { audit: createPluginAudit(plugin) } : {}),
     // Only for a plugin that declares Inbox kinds, bound to them: it records
     // and fixes its own, never core's or another plugin's.

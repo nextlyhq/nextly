@@ -66,8 +66,9 @@ as a number or a boolean (an unknown path is caught only where the schema can
 be walked; see [Secrets](#secrets)).
 
 `nextly plugins info <name>` prints a plugin's manifest: the hosts it may
-reach, whether it declares raw SQL, whether it finishes logins, its secret
-paths, what it provides and requires, and its `schemaVersion`.
+reach, whether it declares raw SQL, whether it finishes logins, whether it
+fetches public documents, its secret paths, what it provides and requires,
+and its `schemaVersion`.
 
 Capability names are global, and two plugins cannot provide the same one, so
 prefix them with your vendor (`acme/auth-provider`). `requires` is checked at
@@ -603,10 +604,43 @@ who is signed in; an enabled plugin holding either spelling without being
 listed refuses the boot, naming the line to add. See
 [plugin authentication](/docs/plugins/auth).
 
+## Public documents
+
+A plugin that reads a document at an address it is handed (an app's client
+ID that is the address of the app's own metadata document, for one) can't
+name that host in `capabilities.net.outbound`. It declares
+`capabilities.publicDocuments: true` instead, and you list it in
+`nextly.config.ts`:
+
+```ts
+export default defineConfig({
+  security: { publicDocumentPlugins: ["@nextlyhq/plugin-mcp"] },
+});
+```
+
+Only with both does it get `ctx.publicDocuments`; declared without the
+listing, the boot refuses, naming the line to add. The address is chosen by
+whoever hands it to the plugin, which is why it's your decision rather than
+the plugin's. Core keeps every such request narrow: one `GET` over `https` to
+port 443, `Accept` as its only header, no redirect followed, every address
+the name resolves to judged public by the same rules as `ctx.fetch` (no
+loopback, private, link-local or cloud metadata address, in any IPv6
+spelling) and the request sent to one of those, at most 64 KiB in at most 10
+seconds. See [`ctx.publicDocuments`](/docs/plugins/api-reference#ctxpublicdocuments-experimental).
+
+It judges addresses, not who owns them: your own domain and your media CDN
+are public too. `ctx.site.ownHosts` lists the hosts your site is served
+from, the CDN in front of your storage included, for a plugin that must
+refuse an address on them.
+
 ## A checklist before installing
 
 - Read the manifest. Does what it declares match what the plugin says it does?
 - Does it ask for outbound hosts you recognise?
+- Does it fetch public documents (`capabilities.publicDocuments`)? It can make
+  your site request a document from any public address someone hands it, so
+  it should be a plugin whose job needs that, and the boot refuses it until
+  you add it to `security.publicDocumentPlugins`.
 - Does it finish logins (`capabilities.auth.login`, or a `determineUser`
   hook)? That plugin can sign in any account it names, so it should be a
   sign-in provider you chose — and the boot refuses it until you add it to

@@ -25,6 +25,7 @@ import type { PluginSinglesService } from "../plugin-singles";
 import type { PluginUserService } from "../plugin-users";
 import type { PluginWorkflowsService } from "../plugin-workflows";
 import type { PluginPrincipalsApi } from "../principals/types";
+import type { PluginPublicDocuments } from "../runtime/public-document";
 import type { PluginSelf } from "../self";
 import type {
   PluginCollectionService,
@@ -313,6 +314,20 @@ export interface PluginContext {
     input: string | URL | Request,
     init?: RequestInit
   ) => Promise<Response>;
+
+  /**
+   * @experimental Fetching one public document, such as the JSON file a
+   * service publishes about itself, from an address the plugin is handed
+   * rather than one its manifest names: a GET over https to port 443, with
+   * `Accept` as the only header the plugin sets, no redirect followed, every
+   * address the name resolves to judged public and the request sent to one
+   * of them, and a size and a time limit the plugin may lower and never
+   * raise. Every outcome is an answer, never a throw.
+   *
+   * Present only when the plugin declares `capabilities.publicDocuments` AND
+   * the app lists it in `security.publicDocumentPlugins`.
+   */
+  publicDocuments?: PluginPublicDocuments;
 
   /**
    * @experimental Writing to the audit trail.

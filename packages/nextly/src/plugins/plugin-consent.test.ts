@@ -318,6 +318,22 @@ describe("decidePluginGrants for login", () => {
   });
 });
 
+describe("decidePluginGrants for public documents", () => {
+  it("grants the enabled plugins that declare it, and no other", () => {
+    const grants = decidePluginGrants([
+      plugin("@acme/directory", { capabilities: { publicDocuments: true } }),
+      plugin("@acme/off", {
+        enabled: false,
+        capabilities: { publicDocuments: true },
+      }),
+      plugin("@acme/no", { capabilities: { publicDocuments: false } }),
+      login("@acme/sso"),
+    ]);
+
+    expect(grants.publicDocuments).toEqual(["@acme/directory"]);
+  });
+});
+
 describe("the consent an app's config makes", () => {
   it("is a copy nothing can push onto, nor is the empty consent", () => {
     const listed = ["@acme/reports"];
@@ -338,10 +354,16 @@ describe("the consent an app's config makes", () => {
   it("is read from db.rawSqlPlugins, and is empty without it", () => {
     expect(
       pluginConsentFromConfig({ db: { rawSqlPlugins: ["@acme/reports"] } })
-    ).toEqual({ rawSql: ["@acme/reports"], login: [], privateHosts: {} });
+    ).toEqual({
+      rawSql: ["@acme/reports"],
+      login: [],
+      publicDocuments: [],
+      privateHosts: {},
+    });
     expect(pluginConsentFromConfig({})).toEqual({
       rawSql: [],
       login: [],
+      publicDocuments: [],
       privateHosts: {},
     });
   });
@@ -355,11 +377,36 @@ describe("the consent an app's config makes", () => {
     ).toEqual({
       rawSql: ["@acme/reports"],
       login: ["@acme/sso"],
+      publicDocuments: [],
       privateHosts: {},
     });
     expect(
       pluginConsentFromConfig({ auth: { loginPlugins: ["@acme/sso"] } })
-    ).toEqual({ rawSql: [], login: ["@acme/sso"], privateHosts: {} });
+    ).toEqual({
+      rawSql: [],
+      login: ["@acme/sso"],
+      publicDocuments: [],
+      privateHosts: {},
+    });
+  });
+
+  it("is read from security.publicDocumentPlugins, as a copy nothing can push onto", () => {
+    const listed = ["@acme/directory"];
+    const consent = pluginConsentFromConfig({
+      security: { publicDocumentPlugins: listed },
+    });
+
+    expect(consent).toEqual({
+      rawSql: [],
+      login: [],
+      publicDocuments: ["@acme/directory"],
+      privateHosts: {},
+    });
+    expect(() => (consent.publicDocuments as string[]).push("@evil/p")).toThrow(
+      TypeError
+    );
+    listed.push("@evil/p");
+    expect(consent.publicDocuments).toEqual(["@acme/directory"]);
   });
 
   it("survives sanitizing the config", () => {
@@ -385,6 +432,7 @@ describe("the consent an app's config makes", () => {
     expect(result.pluginConsent).toEqual({
       rawSql: ["@acme/reports"],
       login: ["@acme/sso"],
+      publicDocuments: [],
       privateHosts: {},
     });
   });
@@ -411,6 +459,18 @@ describe("setupTransformerInput", () => {
   // The `auth` block is one a transformer receives (`setupConfigKeysOf`),
   // so its listing arrives frozen like the `db` block's: pushing onto the
   // app's list would otherwise grant a plugin on the next read.
+  it("freezes security.publicDocumentPlugins, so a transformer cannot push onto it", () => {
+    const input = setupTransformerInput(
+      { security: { publicDocumentPlugins: ["@acme/directory"] } },
+      []
+    );
+
+    expect(() => input.security.publicDocumentPlugins.push("@evil/p")).toThrow(
+      TypeError
+    );
+    expect(input.security.publicDocumentPlugins).toEqual(["@acme/directory"]);
+  });
+
   it("freezes auth.loginPlugins, so a transformer cannot push onto it", () => {
     const input = setupTransformerInput(
       { auth: { loginPlugins: ["@acme/sso"] } },
@@ -433,6 +493,20 @@ describe("unmatchedConsentWarnings", () => {
 
     expect(warnings).toEqual([
       'db.rawSqlPlugins lists "@acme/removed", which matches no configured plugin, so it grants nothing. Remove it, or correct the name if it is misspelt.',
+    ]);
+  });
+
+  it("warns for a listed public document name that matches no configured plugin", () => {
+    const warnings = unmatchedConsentWarnings(
+      [plugin("@acme/directory", { capabilities: { publicDocuments: true } })],
+      snapshotPluginConsent({
+        rawSql: [],
+        publicDocuments: ["@acme/directory", "@acme/removed"],
+      })
+    );
+
+    expect(warnings).toEqual([
+      'security.publicDocumentPlugins lists "@acme/removed", which matches no configured plugin, so it grants nothing. Remove it, or correct the name if it is misspelt.',
     ]);
   });
 

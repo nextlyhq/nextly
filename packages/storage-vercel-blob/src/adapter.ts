@@ -803,6 +803,28 @@ export class VercelBlobStorageAdapter implements IStorageAdapter {
   }
 
   /**
+   * The host this public store's blobs are served from,
+   * `<store id>.public.blob.vercel-storage.com`. `getPublicUrl("")` cannot
+   * say it, since a blob's path is already its full URL, so the store names
+   * it for the site's own hosts. Undefined for a private store, whose files
+   * have no public address, and where the credentials are missing or name no
+   * store.
+   *
+   * @experimental
+   */
+  publicHost(): string | undefined {
+    if (this.isPrivate()) return undefined;
+    let credentials: BlobCredentials;
+    try {
+      credentials = this.credentials();
+    } catch {
+      // No token and no store id: nothing is served from anywhere yet.
+      return undefined;
+    }
+    return blobStoreHost(credentials, this.resolvedConfig.access);
+  }
+
+  /**
    * Get storage type identifier.
    */
   getType(): "vercel-blob" {

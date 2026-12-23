@@ -12,6 +12,7 @@ export interface SiteViewOptions {
   environment?: SiteEnvironment;
   held?: boolean;
   productionAddresses?: readonly string[];
+  ownHosts?: readonly string[];
 }
 
 /** The read-only site view of a site `options` describe. */
@@ -32,5 +33,7 @@ export function siteView(options: SiteViewOptions = {}): PluginContext["site"] {
     productionAddresses: Object.freeze([
       ...(options.productionAddresses ?? []),
     ]),
+    // The hostnames the site is served from; none unless the test names them.
+    ownHosts: Object.freeze([...(options.ownHosts ?? [])]),
   });
 }
