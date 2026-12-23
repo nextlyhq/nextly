@@ -389,9 +389,6 @@ const NON_TEXT_INPUT_TYPES = new Set([
   "submit",
 ]);
 
-/** The attribute an editing surface declares itself with: see {@link EDITING_SHORTCUT_SCOPE}. */
-const SHORTCUT_SCOPE_ATTRIBUTE = "data-nx-shortcut-scope";
-
 /**
  * Spread onto the element of an editing surface to declare it one: a canvas, an editor's panel,
  * any region an author works in where a keystroke lands without a field to catch it.
@@ -413,9 +410,20 @@ const SHORTCUT_SCOPE_ATTRIBUTE = "data-nx-shortcut-scope";
  *
  * @experimental
  */
-export const EDITING_SHORTCUT_SCOPE = Object.freeze({
-  [SHORTCUT_SCOPE_ATTRIBUTE]: "editing",
-} as const);
+export const EDITING_SHORTCUT_SCOPE: Readonly<{
+  "data-nx-shortcut-scope": "editing";
+}> = Object.freeze({ "data-nx-shortcut-scope": "editing" });
+
+/**
+ * The attribute {@link EDITING_SHORTCUT_SCOPE} sets, as the walk up from a keystroke reads it.
+ *
+ * Typed as the declaration's own key, so the spelling here and the one a surface spreads cannot
+ * drift apart: renaming the key there fails to compile here. The declaration states its type in
+ * full rather than through this constant because every export of this package does, for the
+ * declaration files written one source file at a time (`isolatedDeclarations`).
+ */
+const SHORTCUT_SCOPE_ATTRIBUTE: keyof typeof EDITING_SHORTCUT_SCOPE =
+  "data-nx-shortcut-scope";
 
 /**
  * The parts of a node the walk up from a keystroke's target reads, structurally for the same

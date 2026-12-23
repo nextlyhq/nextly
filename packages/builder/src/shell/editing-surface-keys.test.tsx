@@ -117,7 +117,7 @@ function HostPage({
 }
 
 /** Each character of `text` pressed on `target`, as typing it does. */
-function type(target: EventTarget, text: string): void {
+function type(target: Element, text: string): void {
   for (const key of text) fireEvent.keyDown(target, { key });
 }
 
