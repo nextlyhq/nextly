@@ -1,0 +1,542 @@
+/**
+ * A shared value saved in a language that is not published waits for a publish: no save writes a
+ * shared value onto the live document while any language is live. It is held, and goes live only
+ * with a publish that includes the shared part, which needs the publish permission.
+ *
+ * A publish of one language that brings or finds a shared change includes the shared part, and is
+ * judged as a publish of every language.
+ */
+// Set before the harness boots: signing API keys reads it once.
+process.env.NEXTLY_SECRET =
+  process.env.NEXTLY_SECRET ??
+  "test-secret-must-be-at-least-32-characters-long!!";
+
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest";
+
+import {
+  grantTo,
+  superAdminUser,
+  userWhoMay,
+} from "../../../__tests__/fixtures/permission-holders";
+import { defineCollection, defineSingle, text } from "../../../config";
+import {
+  describeEachDialect,
+  STORAGE_MODES,
+} from "../../../plugins/__tests__/helpers/dialect-matrix";
+import {
+  createTestNextly,
+  type TestNextly,
+} from "../../../plugins/test-nextly";
+import { NextCacheRevalidator } from "../../../runtime/cache/next-cache-revalidator";
+
+import { documentRequests } from "./helpers/document-requests";
+
+const MAKER = "shared-maker";
+/** May read and save, and not publish. */
+const SAVER = "shared-saver";
+/** Holds publish, under a rule passing a publish of French alone. */
+const FRENCH_PUBLISHER = "french-publisher";
+/** A publish rule passing only where every language the publish involves is French. */
+const frenchOnly = ({ locales }: { locales?: readonly string[] }) =>
+  (locales ?? []).length > 0 &&
+  (locales ?? []).every(locale => locale === "fr");
+const HOLDERS = ["an entry", "the Single"] as const;
+type Holder = (typeof HOLDERS)[number];
+/** The ways a save is sent: the editor's Save draft, a status-less save, and `?draft=true`. */
+const PATHS = {
+  "the editor's Save draft": { query: "", body: { status: "draft" } },
+  "a save naming no status": { query: "", body: {} },
+  "a save asking for a draft": { query: "&draft=true", body: {} },
+} as const;
+type Path = keyof typeof PATHS;
+
+describeEachDialect("a shared value waits for its publish", dialect => {
+  describe.each(STORAGE_MODES)("$name", ({ perLanguageStorage }) => {
+    let t: TestNextly;
+    let by: Awaited<ReturnType<typeof documentRequests>>;
+    let saver: Awaited<ReturnType<typeof documentRequests>>;
+
+    const shape = {
+      localized: true,
+      status: true,
+      // Every version kept, so a publish can always tell which of two languages saved last.
+      versions: { drafts: true, maxPerDoc: false },
+      fields: [
+        text({ name: "title" }),
+        text({ name: "flag", localized: false }),
+      ],
+    };
+    const access = {
+      read: () => true,
+      update: () => true,
+      publish: frenchOnly,
+    };
+
+    beforeAll(async () => {
+      t = await createTestNextly({
+        dialect,
+        perLanguageStorage,
+        collections: [
+          defineCollection({
+            slug: "wait_pages",
+            ...shape,
+            access: { create: () => true, ...access },
+          }),
+        ],
+        singles: [defineSingle({ slug: "wait_home", ...shape, access })],
+        localization: { locales: ["en", "fr", "de"], defaultLocale: "en" },
+      });
+      await superAdminUser(t, MAKER);
+      await userWhoMay(t, SAVER, "read", ["wait_pages", "wait_home"]);
+      await grantTo(t, SAVER, "update", ["wait_pages", "wait_home"]);
+      await userWhoMay(t, FRENCH_PUBLISHER, "read", [
+        "wait_pages",
+        "wait_home",
+      ]);
+      for (const action of ["update", "publish"]) {
+        await grantTo(t, FRENCH_PUBLISHER, action, ["wait_pages", "wait_home"]);
+      }
+    }, 120_000);
+
+    beforeEach(async () => {
+      by = await documentRequests(t, MAKER);
+      saver = await documentRequests(t, SAVER);
+    });
+
+    afterAll(async () => {
+      await t?.destroy();
+    });
+
+    /** The Single afresh: no language live, nothing held, so a save writes in place. */
+    async function singleAfresh(path: string): Promise<void> {
+      const down = await by.send("POST", `${path}/unpublish`, {
+        locales: "all",
+        shared: true,
+        _overwrite: true,
+      });
+      expect(down.status, JSON.stringify(down.json)).toBeLessThan(500);
+      // Every change an earlier case left held, each language's and the shared part's, which no
+      // request discards for a Single alone.
+      await t.adapter.delete("nextly_versions", {
+        and: [
+          { column: "scopeKind", op: "=", value: "single" },
+          { column: "scopeSlug", op: "=", value: "wait_home" },
+          { column: "versionNo", op: "IS NULL" },
+        ],
+      });
+    }
+
+    /** An entry, or the Single, published in English only, its shared `flag` "live". */
+    async function publishedInEnglish(what: Holder): Promise<string> {
+      let path = "singles/wait_home";
+      if (what === "an entry") {
+        const created = await by.ok(
+          by.send(
+            "POST",
+            "collections/wait_pages/entries?locale=en&fallback-locale=none",
+            { title: "one", status: "published" }
+          )
+        );
+        path = `collections/wait_pages/entries/${String(created.id)}`;
+      } else {
+        await singleAfresh(path);
+      }
+      await by.ok(
+        by.save(path, "en", { title: "one", flag: "live", status: "published" })
+      );
+      return path;
+    }
+
+    const liveFlag = async (path: string) => (await by.read(path, "en")).flag;
+
+    it.each(
+      HOLDERS.flatMap(what =>
+        (Object.keys(PATHS) as Path[]).flatMap(path =>
+          (
+            [
+              ["by one who may publish", MAKER],
+              ["by one who may only save", SAVER],
+            ] as const
+          ).map(([who, person]) => ({ what, path, who, person }))
+        )
+      )
+    )(
+      "a French save never changes $what's live shared value: $path, $who",
+      async ({ what, path: way, person }) => {
+        const path = await publishedInEnglish(what);
+        const as = person === MAKER ? by : saver;
+        const { query, body } = PATHS[way];
+        const saved = await as.send(
+          "PATCH",
+          `${path}?locale=fr&fallback-locale=none${query}`,
+          { title: "un", flag: "held", ...body, _overwrite: true }
+        );
+        expect(saved.status, JSON.stringify(saved.json)).toBeLessThan(300);
+        // Nothing goes live with the save.
+        expect(await liveFlag(path)).toBe("live");
+        // French's own draft read shows what French saved.
+        expect(await by.read(path, "fr", "&status=all&draft=1")).toMatchObject({
+          title: "un",
+          flag: "held",
+        });
+        // Put live only by a publish that includes the shared part, which one who may only save
+        // cannot make.
+        const refused = await saver.publish(path, {
+          locales: ["fr"],
+          shared: true,
+        });
+        expect(
+          refused.status,
+          JSON.stringify(refused.json)
+        ).toBeGreaterThanOrEqual(400);
+        expect(await liveFlag(path)).toBe("live");
+        const published = await by.publish(path, {
+          locales: ["fr"],
+          shared: true,
+        });
+        expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+          300
+        );
+        expect(await liveFlag(path)).toBe("held");
+      }
+    );
+
+    // Kept by part, every language's draft read shows the held shared value, and says one waits.
+    it.each(HOLDERS)(
+      "shows %s's held shared value in every language's draft, never live",
+      async what => {
+        if (!perLanguageStorage) return;
+        const path = await publishedInEnglish(what);
+        await by.ok(
+          by.save(path, "fr", { title: "un", flag: "held", status: "draft" })
+        );
+        for (const locale of ["en", "fr"]) {
+          expect(
+            await by.read(path, locale, "&status=all&draft=1")
+          ).toMatchObject({
+            flag: "held",
+          });
+        }
+        expect(await liveFlag(path)).toBe("live");
+      }
+    );
+
+    // A publish of French alone that brings a shared value, or finds one held, changes every language,
+    // so it is judged as a publish of the shared part too.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["in the publish", "held already"] as const).map(shared => ({
+          what,
+          shared,
+        }))
+      )
+    )(
+      "a publish of French alone that changes $what's shared value asks the shared part's permission, $shared",
+      async ({ what, shared }) => {
+        const path = await publishedInEnglish(what);
+        const frenchPublisher = await documentRequests(t, FRENCH_PUBLISHER);
+        if (shared === "held already") {
+          await by.ok(by.save(path, "en", { flag: "held" }));
+        }
+        const answer = await frenchPublisher.save(path, "fr", {
+          title: "un",
+          ...(shared === "in the publish" ? { flag: "brought" } : {}),
+          status: "published",
+        });
+        // Kept whole, English's held change is English's own and a French publish leaves it held.
+        if (shared === "in the publish" || perLanguageStorage) {
+          expect(
+            answer.status,
+            JSON.stringify(answer.json)
+          ).toBeGreaterThanOrEqual(400);
+        }
+        expect(await liveFlag(path)).toBe("live");
+      }
+    );
+
+    // Kept whole, French's held change carries its shared edit: a publish of French alone is
+    // refused, and the refusal says who may publish the shared part with it.
+    it.each(HOLDERS)(
+      "refuses publishing French alone while its held change edits %s's shared value",
+      async what => {
+        if (perLanguageStorage) return;
+        const path = await publishedInEnglish(what);
+        await by.ok(
+          by.save(path, "fr", { title: "un", flag: "held", status: "draft" })
+        );
+        const refused = await by.publish(path, { locales: ["fr"] });
+        expect(
+          refused.status,
+          JSON.stringify(refused.json)
+        ).toBeGreaterThanOrEqual(400);
+        const answer = JSON.stringify(refused.json);
+        expect(answer).toContain("SHARED_EDITS_PENDING");
+        expect(answer).toContain(
+          "Publishing the shared part needs someone allowed to publish every language."
+        );
+        expect(await liveFlag(path)).toBe("live");
+      }
+    );
+
+    // English a draft, French live: English's shared save is held too, since French shows it.
+    it.each(HOLDERS)(
+      "holds %s's shared value saved in English while only French is live",
+      async what => {
+        const path = await publishedInEnglish(what);
+        await by.ok(by.save(path, "fr", { title: "un", status: "draft" }));
+        const french = await by.publish(path, { locales: ["fr"] });
+        expect(french.status, JSON.stringify(french.json)).toBeLessThan(300);
+        const english = await by.send("POST", `${path}/unpublish`, {
+          locales: ["en"],
+          _overwrite: true,
+        });
+        expect(english.status, JSON.stringify(english.json)).toBeLessThan(300);
+        expect((await by.read(path, "fr")).flag).toBe("live");
+        await by.ok(by.save(path, "en", { flag: "held", status: "draft" }));
+        expect((await by.read(path, "fr")).flag).toBe("live");
+      }
+    );
+
+    // Two languages save the shared field before a publish: the later save is the one held.
+    it.each(HOLDERS)(
+      "holds the later of two languages' saves of %s's shared value",
+      async what => {
+        const path = await publishedInEnglish(what);
+        await by.ok(
+          by.save(path, "fr", { title: "un", flag: "from fr", status: "draft" })
+        );
+        await by.ok(
+          by.save(path, "de", {
+            title: "eins",
+            flag: "from de",
+            status: "draft",
+          })
+        );
+        expect(await liveFlag(path)).toBe("live");
+        const published = await by.publish(path, { locales: "all" });
+        expect(published.status, JSON.stringify(published.json)).toBeLessThan(
+          300
+        );
+        expect(await liveFlag(path)).toBe("from de");
+      }
+    );
+
+    // English itself, published, saving the shared field without publishing: held, as before.
+    it.each(HOLDERS)(
+      "holds %s's shared value saved in English while English is published",
+      async what => {
+        const path = await publishedInEnglish(what);
+        await by.ok(by.save(path, "en", { flag: "held" }));
+        expect(await liveFlag(path)).toBe("live");
+      }
+    );
+
+    /** An entry, or the Single, live in English and French, its shared `flag` "live". */
+    async function liveInEnglishAndFrench(what: Holder): Promise<string> {
+      const path = await publishedInEnglish(what);
+      await by.ok(by.save(path, "fr", { title: "un", status: "draft" }));
+      const french = await by.publish(path, { locales: ["fr"] });
+      expect(french.status, JSON.stringify(french.json)).toBeLessThan(300);
+      return path;
+    }
+
+    // A version restored is a save naming no status: its shared value waits as any other does.
+    it.each(HOLDERS)(
+      "a French version restored never changes %s's live shared value",
+      async what => {
+        let path = "singles/wait_home";
+        if (what === "an entry") {
+          const created = await by.ok(
+            by.send(
+              "POST",
+              "collections/wait_pages/entries?locale=en&fallback-locale=none",
+              { title: "one", status: "draft" }
+            )
+          );
+          path = `collections/wait_pages/entries/${String(created.id)}`;
+        } else {
+          await singleAfresh(path);
+        }
+        // Nothing live yet: French's save writes in place, and its version records "old".
+        await by.ok(
+          by.save(path, "fr", { title: "un", flag: "old", status: "draft" })
+        );
+        await by.ok(
+          by.save(path, "en", {
+            title: "one",
+            flag: "live",
+            status: "published",
+          })
+        );
+        expect(await liveFlag(path)).toBe("live");
+        const restored = await by.restore(
+          path,
+          "fr",
+          snapshot => snapshot.flag === "old"
+        );
+        expect(restored.status, JSON.stringify(restored.json)).toBeLessThan(
+          300
+        );
+        expect(await liveFlag(path)).toBe("live");
+        expect(await by.read(path, "fr", "&status=all&draft=1")).toMatchObject({
+          flag: "old",
+        });
+      }
+    );
+
+    // Server code's own save, which no rule judges, waits for a publish of the shared part too.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["naming no status", "naming a draft"] as const).map(named => ({
+          what,
+          named,
+        }))
+      )
+    )(
+      "a trusted French save never changes $what's live shared value, $named",
+      async ({ what, named }) => {
+        const path = await publishedInEnglish(what);
+        const data = {
+          title: "un",
+          flag: "held",
+          ...(named === "naming a draft" ? { status: "draft" } : {}),
+          _overwrite: true,
+        };
+        if (what === "an entry") {
+          await t.nextly.update({
+            collection: "wait_pages",
+            id: path.split("/").pop(),
+            data,
+            locale: "fr",
+          } as never);
+        } else {
+          await t.nextly.updateSingle({
+            slug: "wait_home",
+            data,
+            locale: "fr",
+          } as never);
+        }
+        expect(await liveFlag(path)).toBe("live");
+      }
+    );
+
+    // A batch, and a save on a transaction server code holds, write the default language: with
+    // English a draft and French live, their shared value waits for French's sake.
+    it.each(["a batch save", "a save on a held transaction"] as const)(
+      "holds an entry's shared value from %s while only French is live",
+      async way => {
+        const path = await liveInEnglishAndFrench("an entry");
+        const id = path.split("/").pop() as string;
+        const english = await by.send("POST", `${path}/unpublish`, {
+          locales: ["en"],
+          _overwrite: true,
+        });
+        expect(english.status, JSON.stringify(english.json)).toBeLessThan(300);
+        if (way === "a batch save") {
+          const batch = await by.send(
+            "POST",
+            "collections/wait_pages/entries/bulk-update",
+            { ids: [id], data: { flag: "held", _overwrite: true } }
+          );
+          expect(batch.status, JSON.stringify(batch.json)).toBeLessThan(300);
+        } else {
+          const service = t.getService("collectionService");
+          await service.withTransaction(tx =>
+            service.updateEntryInTransaction(
+              tx,
+              "wait_pages",
+              id,
+              { flag: "held", _overwrite: true },
+              { overrideAccess: true } as never
+            )
+          );
+        }
+        expect((await by.read(path, "fr")).flag).toBe("live");
+      }
+    );
+
+    // Taking one language down in the save that changes a shared value another live language
+    // shows is refused, and nothing of it is written; taken down alone, it goes down.
+    it.each(
+      HOLDERS.flatMap(what =>
+        (["fr", "en"] as const).map(locale => ({ what, locale }))
+      )
+    )(
+      "refuses taking $what's $locale down with a shared change while another language is live",
+      async ({ what, locale }) => {
+        const path = await liveInEnglishAndFrench(what);
+        const other = locale === "fr" ? "en" : "fr";
+        const refused = await by.save(path, locale, {
+          flag: "changed",
+          status: "draft",
+        });
+        expect(refused.status, JSON.stringify(refused.json)).toBe(409);
+        // The refusal says how to make the change instead.
+        expect(JSON.stringify(refused.json)).toContain(
+          "unpublish the language on its own first"
+        );
+        expect((await by.read(path, other)).flag).toBe("live");
+        expect((await by.read(path, locale)).flag).toBe("live");
+        const down = await by.send("POST", `${path}/unpublish`, {
+          locales: [locale],
+          _overwrite: true,
+        });
+        expect(down.status, JSON.stringify(down.json)).toBeLessThan(300);
+        expect((await by.read(path, other)).flag).toBe("live");
+      }
+    );
+
+    // A held save changes nothing a visitor sees, so no cached page of the document is expired
+    // and no event says it changed.
+    it.each(HOLDERS)(
+      "expires no cached page of %s and records no event for a held French save",
+      async what => {
+        // The route registers the Next cache revalidator, made afresh on each resolve, so every
+        // instance's flush is watched.
+        const flush = vi.spyOn(NextCacheRevalidator.prototype, "flush");
+        const flushed = () =>
+          flush.mock.calls.flatMap(call =>
+            (call[0] as { tags: string[] }[]).flatMap(intent => intent.tags)
+          );
+        try {
+          const path = await publishedInEnglish(what);
+          const tag =
+            what === "an entry"
+              ? `nextly:wait_pages:id:${path.split("/").pop() as string}`
+              : "nextly:single:wait_home";
+          // The publish that set it up expired its pages, so the spy sees what a save expires.
+          expect(flushed()).toContain(tag);
+          flush.mockClear();
+          // By id, not by position: a select has no order on every dialect.
+          const eventsBefore = new Set(
+            (await t.adapter.select<{ id: string }>("nextly_events")).map(
+              row => row.id
+            )
+          );
+          await by.ok(
+            by.save(path, "fr", { title: "un", flag: "held", status: "draft" })
+          );
+          // Nor does it record an event telling subscribers the document changed.
+          const recorded = (
+            await t.adapter.select<{ id: string; type: string }>(
+              "nextly_events"
+            )
+          ).filter(row => !eventsBefore.has(row.id));
+          expect(recorded.map(row => row.type)).toEqual([]);
+          expect(await liveFlag(path)).toBe("live");
+          expect(flushed().filter(name => name.startsWith(tag))).toEqual([]);
+        } finally {
+          flush.mockRestore();
+        }
+      }
+    );
+  });
+});
