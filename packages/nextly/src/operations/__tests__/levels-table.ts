@@ -230,6 +230,62 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
+  // One test email: it leaves the site, and each run sends another, so a change that can't be
+  // called back.
+  "email.test": {
+    level: "change",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false, outside: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // The site's email templates: reads only.
+  "email.templates.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // The site's settings: reads only.
+  "settings.get": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // A setting's change replaces its value; one guarding sign-in or security is critical.
+  "settings.set": {
+    level: "change",
+    raises: [{ level: "critical" }],
+    effects: { ...PLAIN, destroys: true },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // The activity log's rows the person may see: reads only.
+  "activity.list": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Every row names a person, so every export is personal data leaving the site: critical, and
+  // each export is recorded again.
+  "activity.export": {
+    level: "critical",
+    raises: [],
+    effects: { ...PLAIN, idempotent: false },
+    doors: ["local", "site"],
+    chatExposed: false,
+    personOnly: false,
+  },
 };
 
 /**

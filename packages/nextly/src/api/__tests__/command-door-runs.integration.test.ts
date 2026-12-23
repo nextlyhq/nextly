@@ -95,6 +95,7 @@ import {
   localFixtures,
 } from "../../operations/__tests__/local-door-fixtures";
 import { ApprovalRequests } from "../../domains/agent-access/approvals/approval-requests";
+import { ACTIVITY_OPERATIONS } from "../../operations/core/activity";
 import { assembleOperationList } from "../../operations/list";
 import { OPERATION_RUN_ACTIVITY_COLLECTION } from "../../operations/run/activity";
 import { rateLimitClient } from "../../plugins/routes/route-options";
@@ -344,6 +345,8 @@ for (const dialect of getConfiguredTestDialects()) {
           sweep,
           localOnly,
           contentUpdateLike,
+          // The real Activity log export, for an agent's export of personal data.
+          ...ACTIVITY_OPERATIONS,
         ],
       });
       const door = createCommandDoor(() =>
@@ -535,6 +538,28 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(codeOf(await serve(critical, tokens.pass))).toBe(
         "AI_ACCESS_LEVEL_EXCEEDED"
       );
+    });
+
+    it("holds an agent's export of the activity log for the page, as exporting personal data", async () => {
+      await storeLevel("full");
+      const held = await serve(
+        { operation: "activity.export", input: { format: "csv" } },
+        tokens.pass
+      );
+      expect(held.status).toBe(202);
+      expect(held.body).toMatchObject({
+        status: "held",
+        exitCode: 5,
+        approval: { state: "waiting", link: expect.any(String) as unknown },
+      });
+      // Held, not run: no export was recorded, and no file was made.
+      const exported = await t.adapter.select<{ id: string }>("audit_log", {
+        columns: ["id"],
+        where: {
+          and: [{ column: "kind", op: "=", value: "activity-log-exported" }],
+        },
+      });
+      expect(exported).toEqual([]);
     });
 
     it("reads an environment that can't be read as production", async () => {

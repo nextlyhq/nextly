@@ -12,11 +12,14 @@
  */
 import type { OperationDefinition } from "../definition";
 
+import { ACTIVITY_OPERATIONS } from "./activity";
 import { API_KEYS_OPERATIONS } from "./api-keys";
 import { APPROVALS_OPERATIONS } from "./approvals";
 import { DISCOVER_OPERATIONS } from "./discover";
+import { EMAIL_OPERATIONS } from "./email";
 import { JOBS_OPERATIONS } from "./jobs";
 import { PLUGINS_OPERATIONS } from "./plugins";
+import { SETTINGS_OPERATIONS } from "./settings";
 import { SITES_OPERATIONS } from "./sites";
 import { TELEMETRY_OPERATIONS } from "./telemetry";
 
@@ -28,4 +31,7 @@ export const CORE_OPERATIONS: readonly OperationDefinition[] = [
   ...SITES_OPERATIONS,
   ...TELEMETRY_OPERATIONS,
   ...PLUGINS_OPERATIONS,
+  ...EMAIL_OPERATIONS,
+  ...SETTINGS_OPERATIONS,
+  ...ACTIVITY_OPERATIONS,
 ];

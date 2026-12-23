@@ -126,6 +126,10 @@ import {
   createUserFieldsNamespace,
   createUsersNamespace,
   createWebhooksNamespace,
+  createSettingsNamespace,
+  createActivityNamespace,
+  type SettingsNamespace,
+  type ActivityNamespace,
   type AINamespace,
   type AccessNamespace,
   type ApiKeysNamespace,
@@ -339,6 +343,10 @@ export class Nextly implements NextlyContext {
   public readonly releases: ReleasesNamespace;
   /** @experimental The webhook endpoints, read as REST reads them. */
   public readonly webhooks: WebhooksNamespace;
+  /** @experimental The site's settings, read and changed as the settings screen's route does. */
+  public readonly settings: SettingsNamespace;
+  /** @experimental The Activity log, read and exported as its own routes do. */
+  public readonly activity: ActivityNamespace;
   /** A person's own notices. */
   public readonly notices: NoticesNamespace;
   /** @experimental AI: run, stream, embed, status, and the usage hook. */
@@ -437,6 +445,17 @@ export class Nextly implements NextlyContext {
     );
     this.webhooks = withLanguagesPinned(
       createWebhooksNamespace(this),
+      this.defaultConfig
+    );
+    // The settings service is asked at each call, as `publicSiteSettings` asks it.
+    this.settings = withLanguagesPinned(
+      createSettingsNamespace(this, () =>
+        container.get<GeneralSettingsService>("generalSettingsService")
+      ),
+      this.defaultConfig
+    );
+    this.activity = withLanguagesPinned(
+      createActivityNamespace(this),
       this.defaultConfig
     );
     this.notices = withLanguagesPinned(createNoticesNamespace());

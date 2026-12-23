@@ -28,6 +28,9 @@
  * @packageDocumentation
  */
 
+import { z } from "zod";
+
+import type { AuthContext } from "../../auth/middleware";
 import {
   SYSTEM_READ_POLICY,
   SYSTEM_WRITE_POLICY,
@@ -225,6 +228,63 @@ export interface EmailNamespace {
   retryQueued(
     args: RetryQueuedEmailArgs
   ): Promise<MutationResult<{ id: string; state: string }>>;
+  /**
+   * @experimental Send one test email, to `to` or, where none is given, to the
+   * caller's own address: never to more than one address. Refused where no
+   * provider is configured, saying so, rather than going to the log in
+   * silence. A checked call needs what the providers screen's own test send
+   * needs (`create-email-providers`).
+   */
+  sendTest(args?: SendTestEmailArgs): Promise<SentTestEmail>;
+}
+
+/** Arguments for `email.sendTest`. @experimental */
+export interface SendTestEmailArgs extends DirectAPIConfig {
+  /** One address; the caller's own where none is given. */
+  to?: string;
+}
+
+/** A test email's send: the one address it went to, and the provider's answer. @experimental */
+export interface SentTestEmail extends SendEmailResult {
+  readonly to: string;
+}
+
+/**
+ * One address, as given, or nothing where `to` holds anything else: a list in
+ * any spelling (commas, semicolons, spaces, an array) is not one address.
+ */
+const ONE_ADDRESS = z.string().trim().email().max(320);
+
+/**
+ * The one address a test email goes to: `to` where it is one address, else
+ * the caller's own. Refused where `to` is not one address, and where there is
+ * no caller to send to and none was given.
+ */
+async function testRecipient(
+  ctx: NextlyContext,
+  caller: AuthContext | null,
+  to: unknown
+): Promise<string> {
+  if (to !== undefined) {
+    const parsed = ONE_ADDRESS.safeParse(to);
+    if (!parsed.success) {
+      throw NextlyError.invalidInput({
+        message:
+          "A test email goes to one address only: give one email address, or none to send it to your own.",
+        logContext: { reason: "test-email-not-one-address" },
+      });
+    }
+    return parsed.data;
+  }
+  if (caller?.userId === undefined) {
+    throw NextlyError.invalidInput({
+      message:
+        "Name the address a test email goes to: there is no caller whose own address it could be.",
+      logContext: { reason: "test-email-no-recipient" },
+    });
+  }
+  const user = await ctx.userAccountService.getCurrentUser(caller.userId);
+  return user.email;
 }
 
 /**
@@ -235,6 +295,34 @@ export function createEmailNamespace(ctx: NextlyContext): EmailNamespace {
     async send(args: SendEmailArgs): Promise<SendEmailResult> {
       const result = await siteSender(ctx).send(messageOptions(args));
       return directResult(result);
+    },
+
+    async sendTest(args: SendTestEmailArgs = {}): Promise<SentTestEmail> {
+      // Asked first, before an address is read or anything is sent.
+      const caller = await checkWrite(
+        ctx.defaultConfig,
+        args,
+        SYSTEM_WRITE_POLICY.emailProviders.sendTest
+      );
+      const to = await testRecipient(ctx, caller, args.to);
+      // A send with no provider goes to the log and reports success, which is
+      // the one answer a test must not give.
+      if (!(await ctx.emailSendService.isConfigured())) {
+        throw new NextlyError({
+          code: "BUSINESS_RULE_VIOLATION",
+          publicMessage:
+            "No email provider is configured, so no test email was sent. Add a provider in Email > Sending, or configure one in defineConfig({ email: { providerConfig } }).",
+        });
+      }
+      const result = await siteSender(ctx).send(
+        messageOptions({
+          to,
+          subject: "Test email from Nextly",
+          html: "<p>This is a test email from your Nextly site. If you can read it, your site can send email.</p>",
+          text: "This is a test email from your Nextly site. If you can read it, your site can send email.",
+        })
+      );
+      return { ...directResult(result), to };
     },
 
     async sendWithTemplate(

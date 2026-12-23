@@ -181,8 +181,8 @@ export const APPROVAL_LIST: readonly ApprovalListRow[] = deepFreeze([
     group: "data-leaving-and-security",
     action:
       "Exporting personal data, an export with people or form submissions included",
-    placed: [],
-    pending: ["forms.submissions-export", "activity.export"],
+    placed: ["activity.export"],
+    pending: ["forms.submissions-export"],
   },
   {
     group: "data-leaving-and-security",
@@ -199,8 +199,8 @@ export const APPROVAL_LIST: readonly ApprovalListRow[] = deepFreeze([
   {
     group: "data-leaving-and-security",
     action: "Changing security or sign-in settings",
-    placed: [],
-    pending: ["settings.set"],
+    placed: ["settings.set"],
+    pending: [],
   },
 ] satisfies ApprovalListRow[]);
 

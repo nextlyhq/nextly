@@ -6,9 +6,15 @@ import { runInNewContext } from "node:vm";
 
 import { describe, expect, it } from "vitest";
 
+import { SECURITY_SETTINGS, SETTINGS_OPERATIONS } from "../core/settings";
 import { levelForRun } from "../levels";
 
-import { BULK_THRESHOLD, contentUpdateLike, settingsSetLike } from "./fixtures";
+import { BULK_THRESHOLD, contentUpdateLike } from "./fixtures";
+
+/** The real settings change, whose level depends on the setting it changes. */
+const settingsSet = SETTINGS_OPERATIONS.find(op => op.id === "settings.set");
+if (settingsSet === undefined)
+  throw new Error("settings.set is in core's list");
 
 function ids(count: number): string[] {
   return Array.from({ length: count }, (_, index) => String(index + 1));
@@ -33,20 +39,39 @@ describe("the level of a content update", () => {
 });
 
 describe("the level of a settings change", () => {
-  it("stays a change for the site's title", () => {
+  it("stays a change for the site's name", () => {
     expect(
-      levelForRun(settingsSetLike, {
-        input: { key: "site.title", value: "Corner Bakery" },
+      levelForRun(settingsSet, {
+        input: { key: "applicationName", value: "Corner Bakery" },
       })
     ).toEqual({ level: "change" });
   });
 
-  it("is critical for a sign-in setting", () => {
-    expect(
-      levelForRun(settingsSetLike, {
-        input: { key: "auth.allowRegistration", value: true },
-      })
-    ).toEqual({ level: "critical" });
+  it("is critical for each setting that guards sign-in or security", () => {
+    // Named, so a list that lost one fails here rather than passing the loop.
+    expect([...SECURITY_SETTINGS].sort()).toEqual(["adminEmail", "siteUrl"]);
+    for (const key of SECURITY_SETTINGS) {
+      expect(
+        levelForRun(settingsSet, {
+          input: { key, value: "https://corner.example" },
+        }),
+        key
+      ).toEqual({ level: "critical" });
+    }
+  });
+
+  it("stays a change for every other setting", () => {
+    for (const key of [
+      "timezone",
+      "dateFormat",
+      "timeFormat",
+      "logoUrl",
+    ] as const) {
+      expect(
+        levelForRun(settingsSet, { input: { key, value: "x" } }),
+        key
+      ).toEqual({ level: "change" });
+    }
   });
 });
 

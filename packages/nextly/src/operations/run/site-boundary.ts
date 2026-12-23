@@ -84,6 +84,20 @@ const NAMESPACES: ReadonlySet<string> = new Set([
   "workflows",
 ]);
 
+/**
+ * Namespaces open to named calls only, each with the calls an operation may
+ * make there: the site's settings and Activity log, read and changed as the
+ * caller, and of email only the one-address test send and the templates'
+ * list, never a send to any address the operation names. A call off its
+ * namespace's list is refused as one off `NAMESPACES` is.
+ */
+const NAMED_CALLS_ONLY: ReadonlyMap<string, ReadonlySet<string>> = new Map([
+  ["settings", new Set(["get", "update"])],
+  ["activity", new Set(["list", "export"])],
+  ["email", new Set(["sendTest"])],
+  ["emailTemplates", new Set(["find"])],
+]);
+
 /** A namespace's calls a plan may make: reads, by the names the Direct API gives them. */
 const NAMESPACE_READS: ReadonlySet<string> = new Set([
   "find",
@@ -792,8 +806,13 @@ function viewOf<T extends object>(
 /** A namespace of the Direct API, held to `held`. */
 function boundedNamespace(namespace: object, held: Held, path: string): object {
   const { bounds } = held;
+  // The calls a namespace open to named calls only allows, at its top level.
+  const named = NAMED_CALLS_ONLY.get(path);
   return viewOf(key => {
     const call = `${path}.${key}`;
+    if (named !== undefined && listed(bounds) && !named.has(key)) {
+      throw refused("not on the list", call);
+    }
     // Only the namespace's own keys: what it inherits (`valueOf`,
     // `constructor`, `__proto__`) could hand back the namespace unbounded.
     if (!Object.hasOwn(namespace, key)) {
@@ -826,7 +845,11 @@ function boundedNextly(nextly: object, held: Held): object {
     // The list first: a property off it is never read, so a getter of one
     // does no work before the refusal.
     const read = TOP_READS.has(key);
-    const open = read || TOP_WRITES.has(key) || NAMESPACES.has(key);
+    const open =
+      read ||
+      TOP_WRITES.has(key) ||
+      NAMESPACES.has(key) ||
+      NAMED_CALLS_ONLY.has(key);
     if (listed(held.bounds) && !open) throw refused("not on the list", key);
     const value: unknown = Reflect.get(nextly, key, nextly);
     if (typeof value === "function") {

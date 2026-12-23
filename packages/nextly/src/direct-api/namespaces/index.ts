@@ -78,3 +78,5 @@ export {
 } from "./releases";
 export { createAINamespace, type AINamespace } from "./ai";
 export { createWebhooksNamespace, type WebhooksNamespace } from "./webhooks";
+export { createSettingsNamespace, type SettingsNamespace } from "./settings";
+export { createActivityNamespace, type ActivityNamespace } from "./activity";
