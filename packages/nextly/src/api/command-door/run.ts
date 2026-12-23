@@ -561,9 +561,7 @@ export async function runAtCommandDoor(
       runs: { record: deps.runs(), operations: list.operations },
       ...ownApprovalsOf(caller, origin, deps.approvals),
       ...(actor.apiKeys === undefined ? {} : { apiKeys: actor.apiKeys }),
-      ...(actor.siteFacts === undefined
-        ? {}
-        : { siteFacts: actor.siteFacts }),
+      ...(actor.siteFacts === undefined ? {} : { siteFacts: actor.siteFacts }),
     }
   );
   return answerOf(op, outcome);

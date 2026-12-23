@@ -25,7 +25,10 @@ import { CliError } from "../../../cli/errors/cli-error";
 import type { ResolvedPerson } from "../../../cli/local-owner/person";
 import { defineCollection, defineSingle, text } from "../../../config";
 import { CORE_OPERATIONS } from "../../../operations/core";
-import { assembleOperationList, type OperationList } from "../../../operations/list";
+import {
+  assembleOperationList,
+  type OperationList,
+} from "../../../operations/list";
 import type { ApprovalDecider } from "../../../operations/run/approval";
 import { localCaller } from "../../../operations/run/local-door";
 import { LOCAL_SITE } from "../../../operations/run/local-site";
@@ -89,7 +92,9 @@ const SINGLES = [
 ];
 
 /** The site door's approval rules are another test's: every read here goes ahead. */
-const RUNS: ApprovalDecider = { decide: () => Promise.resolve({ kind: "run" }) };
+const RUNS: ApprovalDecider = {
+  decide: () => Promise.resolve({ kind: "run" }),
+};
 
 let t: TestNextly | undefined;
 
@@ -127,7 +132,11 @@ async function install(dialect: TestDialect) {
   await account(n, "ed", "Ed", minute(2));
   await giveRole(n, "ed", await role(n, "dsr-editor", [["read", POSTS]]));
   await account(n, "sam", "Sam", minute(3));
-  await giveRole(n, "sam", await role(n, "dsr-settings", [["read", "settings"]]));
+  await giveRole(
+    n,
+    "sam",
+    await role(n, "dsr-settings", [["read", "settings"]])
+  );
   await n.nextly.create({
     collection: POSTS,
     data: { title: "Spring menu", body: "Asparagus", note: NOTE },
@@ -137,14 +146,21 @@ async function install(dialect: TestDialect) {
     data: { title: "Summer menu", body: "Tomatoes", note: "x" },
   });
   await n.nextly.create({ collection: SECRETS, data: { title: "Only Ada" } });
-  await n.nextly.updateSingle({ slug: SETTINGS, data: { tagline: "Fresh", _overwrite: true } });
+  await n.nextly.updateSingle({
+    slug: SETTINGS,
+    data: { tagline: "Fresh", _overwrite: true },
+  });
   await setCatchAllAddress(n.getService("metaService"), CATCH_ALL);
   const list = await assembleOperationList({ core: CORE_OPERATIONS });
   const adapter = adapterOf(n);
   const caller = (id: string, name: string): RunCaller =>
-    localCaller(adapter, { kind: "person", person: personOf(id, name) }, {
-      collections: COLLECTIONS,
-    });
+    localCaller(
+      adapter,
+      { kind: "person", person: personOf(id, name) },
+      {
+        collections: COLLECTIONS,
+      }
+    );
   return {
     n,
     list,
@@ -184,114 +200,152 @@ interface Scope {
   readable: boolean;
   fields: string[];
   count: number | null;
-  entries: { id: string; title: string | null; fields: Record<string, string> }[];
+  entries: {
+    id: string;
+    title: string | null;
+    fields: Record<string, string>;
+  }[];
 }
 
 const scopesOf = (result: unknown): Scope[] =>
   (result as { scopes: Scope[] }).scopes;
 
-describe.each(getConfiguredTestDialects())("site reads for a comparison (%s)", dialect => {
-  it("summarises only what the person may read, and never a value", async () => {
-    const { list, ed, ada } = await install(dialect);
+describe.each(getConfiguredTestDialects())(
+  "site reads for a comparison (%s)",
+  dialect => {
+    it("summarises only what the person may read, and never a value", async () => {
+      const { list, ed, ada } = await install(dialect);
 
-    const whole = await onSite(list, "data.summary", {}, ed);
-    expect(whole.status).toBe("done");
-    const bySlug = Object.fromEntries(
-      scopesOf(whole.result).map(scope => [scope.slug, scope])
-    );
-    expect(bySlug[POSTS]).toMatchObject({ readable: true, count: 2 });
-    // A collection the person may not read isn't named at all: its slug, and any count of it,
-    // would tell them it exists.
-    expect(Object.keys(bySlug)).not.toContain(SECRETS);
-    expect(JSON.stringify(whole.result)).not.toContain(SECRETS);
-    // The control: Ada may read it, so her summary names and counts it.
-    const adasWhole = await onSite(list, "data.summary", {}, ada);
-    expect(
-      scopesOf(adasWhole.result).find(scope => scope.slug === SECRETS)
-    ).toMatchObject({ readable: true, count: 1 });
-    // Asked for by name, it is not one the person's lists show, so it is not found.
-    const asked = await onSite(list, "data.summary", { collection: SECRETS }, ed);
-    expect(asked.status).not.toBe("done");
+      const whole = await onSite(list, "data.summary", {}, ed);
+      expect(whole.status).toBe("done");
+      const bySlug = Object.fromEntries(
+        scopesOf(whole.result).map(scope => [scope.slug, scope])
+      );
+      expect(bySlug[POSTS]).toMatchObject({ readable: true, count: 2 });
+      // A collection the person may not read isn't named at all: its slug, and any count of it,
+      // would tell them it exists.
+      expect(Object.keys(bySlug)).not.toContain(SECRETS);
+      expect(JSON.stringify(whole.result)).not.toContain(SECRETS);
+      // The control: Ada may read it, so her summary names and counts it.
+      const adasWhole = await onSite(list, "data.summary", {}, ada);
+      expect(
+        scopesOf(adasWhole.result).find(scope => scope.slug === SECRETS)
+      ).toMatchObject({ readable: true, count: 1 });
+      // Asked for by name, it is not one the person's lists show, so it is not found.
+      const asked = await onSite(
+        list,
+        "data.summary",
+        { collection: SECRETS },
+        ed
+      );
+      expect(asked.status).not.toBe("done");
 
-    const page = await onSite(list, "data.summary", { collection: POSTS }, ed);
-    expect(page.status).toBe("done");
-    const [posts] = scopesOf(page.result);
-    // `slug` is the collection's own system field, readable by anyone who reads the posts.
-    expect(posts?.fields).toEqual(["body", "slug", "title"]);
-    expect(posts?.entries.map(entry => entry.title).sort()).toEqual([
-      "Spring menu",
-      "Summer menu",
-    ]);
-    const answer = JSON.stringify(page.result);
-    expect(answer).not.toContain(NOTE);
-    expect(answer).not.toContain(fieldHash(NOTE));
-    expect(answer).not.toContain("Asparagus");
-    expect(answer).toContain(fieldHash("Asparagus"));
+      const page = await onSite(
+        list,
+        "data.summary",
+        { collection: POSTS },
+        ed
+      );
+      expect(page.status).toBe("done");
+      const [posts] = scopesOf(page.result);
+      // `slug` is the collection's own system field, readable by anyone who reads the posts.
+      expect(posts?.fields).toEqual(["body", "slug", "title"]);
+      expect(posts?.entries.map(entry => entry.title).sort()).toEqual([
+        "Spring menu",
+        "Summer menu",
+      ]);
+      const answer = JSON.stringify(page.result);
+      expect(answer).not.toContain(NOTE);
+      expect(answer).not.toContain(fieldHash(NOTE));
+      expect(answer).not.toContain("Asparagus");
+      expect(answer).toContain(fieldHash("Asparagus"));
 
-    // The control: Ada may read the note, so its hash is in her answer.
-    const adas = await onSite(list, "data.summary", { collection: POSTS }, ada);
-    expect(scopesOf(adas.result)[0]?.fields).toEqual(["body", "note", "slug", "title"]);
-    expect(JSON.stringify(adas.result)).toContain(fieldHash(NOTE));
-    expect(JSON.stringify(adas.result)).not.toContain(NOTE);
-  });
-
-  it("lists every Single from the schema, and creates none it reads", async () => {
-    const { n, list, ada } = await install(dialect);
-    const whole = await onSite(list, "data.summary", {}, ada);
-    const singles = scopesOf(whole.result).filter(scope => scope.kind === "single");
-    expect(singles.map(scope => scope.slug).sort()).toEqual([SETTINGS, UNSAVED]);
-    expect(singles.find(scope => scope.slug === UNSAVED)).toMatchObject({
-      readable: true,
-      count: 0,
-      entries: [],
+      // The control: Ada may read the note, so its hash is in her answer.
+      const adas = await onSite(
+        list,
+        "data.summary",
+        { collection: POSTS },
+        ada
+      );
+      expect(scopesOf(adas.result)[0]?.fields).toEqual([
+        "body",
+        "note",
+        "slug",
+        "title",
+      ]);
+      expect(JSON.stringify(adas.result)).toContain(fieldHash(NOTE));
+      expect(JSON.stringify(adas.result)).not.toContain(NOTE);
     });
-    expect(
-      singles.find(scope => scope.slug === SETTINGS)?.entries[0]?.fields.tagline
-    ).toBe(fieldHash("Fresh"));
-    // Still no document for the Single nobody saved.
-    expect(
-      await n.nextly.findSingle({
-        slug: UNSAVED,
-        createIfMissing: false,
-        overrideAccess: true,
-      })
-    ).toBeNull();
-  });
 
-  it("describes the setup with no secret in it, to settings readers only", async () => {
-    const { list, ada, ed, sam } = await install(dialect);
+    it("lists every Single from the schema, and creates none it reads", async () => {
+      const { n, list, ada } = await install(dialect);
+      const whole = await onSite(list, "data.summary", {}, ada);
+      const singles = scopesOf(whole.result).filter(
+        scope => scope.kind === "single"
+      );
+      expect(singles.map(scope => scope.slug).sort()).toEqual([
+        SETTINGS,
+        UNSAVED,
+      ]);
+      expect(singles.find(scope => scope.slug === UNSAVED)).toMatchObject({
+        readable: true,
+        count: 0,
+        entries: [],
+      });
+      expect(
+        singles.find(scope => scope.slug === SETTINGS)?.entries[0]?.fields
+          .tagline
+      ).toBe(fieldHash("Fresh"));
+      // Still no document for the Single nobody saved.
+      expect(
+        await n.nextly.findSingle({
+          slug: UNSAVED,
+          createIfMissing: false,
+          overrideAccess: true,
+        })
+      ).toBeNull();
+    });
 
-    const described = await onSite(list, "sites.describe", {}, ada);
-    expect(described.status).toBe("done");
-    const setup = described.result as Record<string, unknown>;
-    expect(Object.keys(setup).sort()).toEqual([
-      "changedDefaults",
-      "email",
-      "environment",
-      "nextly",
-      "plugins",
-      "roles",
-      "schemaVersion",
-      "storage",
-      "webhooks",
-    ]);
-    expect(setup.email).toMatchObject({ catchAllSet: true });
-    expect(setup.roles).toEqual(expect.arrayContaining(["dsr-editor", "dsr-settings"]));
-    const text = JSON.stringify(setup);
-    expect(text).not.toContain(CATCH_ALL);
-    const url = process.env[`TEST_${dialect === "postgresql" ? "POSTGRES" : dialect.toUpperCase()}_URL`];
-    if (url !== undefined && url !== "") expect(text).not.toContain(url);
+    it("describes the setup with no secret in it, to settings readers only", async () => {
+      const { list, ada, ed, sam } = await install(dialect);
 
-    // Ed holds no settings permission: refused, naming it.
-    const refused = await onSite(list, "sites.describe", {}, ed);
-    expect(refused.status).toBe("refused");
-    expect(refused.error instanceof CliError ? refused.error.code : null).toBe(
-      "ACTING_PERSON_NOT_PERMITTED"
-    );
+      const described = await onSite(list, "sites.describe", {}, ada);
+      expect(described.status).toBe("done");
+      const setup = described.result as Record<string, unknown>;
+      expect(Object.keys(setup).sort()).toEqual([
+        "changedDefaults",
+        "email",
+        "environment",
+        "nextly",
+        "plugins",
+        "roles",
+        "schemaVersion",
+        "storage",
+        "webhooks",
+      ]);
+      expect(setup.email).toMatchObject({ catchAllSet: true });
+      expect(setup.roles).toEqual(
+        expect.arrayContaining(["dsr-editor", "dsr-settings"])
+      );
+      const text = JSON.stringify(setup);
+      expect(text).not.toContain(CATCH_ALL);
+      const url =
+        process.env[
+          `TEST_${dialect === "postgresql" ? "POSTGRES" : dialect.toUpperCase()}_URL`
+        ];
+      if (url !== undefined && url !== "") expect(text).not.toContain(url);
 
-    // Sam reads settings but not roles: the roles come back as not readable.
-    const sams = await onSite(list, "sites.describe", {}, sam);
-    expect(sams.status).toBe("done");
-    expect((sams.result as { roles: unknown }).roles).toBeNull();
-  });
-});
+      // Ed holds no settings permission: refused, naming it.
+      const refused = await onSite(list, "sites.describe", {}, ed);
+      expect(refused.status).toBe("refused");
+      expect(
+        refused.error instanceof CliError ? refused.error.code : null
+      ).toBe("ACTING_PERSON_NOT_PERMITTED");
+
+      // Sam reads settings but not roles: the roles come back as not readable.
+      const sams = await onSite(list, "sites.describe", {}, sam);
+      expect(sams.status).toBe("done");
+      expect((sams.result as { roles: unknown }).roles).toBeNull();
+    });
+  }
+);

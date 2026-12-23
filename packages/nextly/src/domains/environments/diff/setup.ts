@@ -140,7 +140,9 @@ function pluginRows(
     new Map(plugins.map(plugin => [plugin.name, plugin.version ?? "unknown"]));
   const fromVersions = versions(from);
   const toVersions = versions(to);
-  const names = sorted([...new Set([...fromVersions.keys(), ...toVersions.keys()])]);
+  const names = sorted([
+    ...new Set([...fromVersions.keys(), ...toVersions.keys()]),
+  ]);
   return names.map(name =>
     row(
       `Plugin ${name}`,
@@ -168,7 +170,11 @@ export function compareSetup(
     row("Environment", a.environment, b.environment),
     ...pluginRows(a.plugins, b.plugins),
     row("Roles", rolesShown(a.roles), rolesShown(b.roles)),
-    row("Email provider", a.email.provider ?? "none", b.email.provider ?? "none"),
+    row(
+      "Email provider",
+      a.email.provider ?? "none",
+      b.email.provider ?? "none"
+    ),
     row(
       "Catch-all address",
       a.email.catchAllSet ? "set" : "not set",
@@ -176,7 +182,11 @@ export function compareSetup(
     ),
     row("Webhooks", a.webhooks, b.webhooks),
     row("Storage", a.storage.kind ?? "unknown", b.storage.kind ?? "unknown"),
-    row("Changed defaults", listed(a.changedDefaults), listed(b.changedDefaults)),
+    row(
+      "Changed defaults",
+      listed(a.changedDefaults),
+      listed(b.changedDefaults)
+    ),
   ];
   const fromRoles = new Set(a.roles ?? []);
   const toRoles = new Set(b.roles ?? []);

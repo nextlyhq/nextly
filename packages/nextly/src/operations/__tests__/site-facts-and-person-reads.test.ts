@@ -11,13 +11,23 @@ import { describe, expect, it, vi } from "vitest";
 
 import { NextlyError } from "../../errors/nextly-error";
 import type { Nextly } from "../../direct-api/nextly";
-import type { OperationContext, OperationDefinition, OperationSiteFacts } from "../definition";
+import type {
+  OperationContext,
+  OperationDefinition,
+  OperationSiteFacts,
+} from "../definition";
 import { assembleOperationList, type OperationListSources } from "../list";
 import { LOCAL_SITE } from "../run/local-site";
 import type { SiteHandles } from "../run/request";
 
 import { readOperation } from "./fixtures";
-import { NO_ONE, NO_ROWS, newWorld, personCaller, recordingRules } from "./run-fixtures";
+import {
+  NO_ONE,
+  NO_ROWS,
+  newWorld,
+  personCaller,
+  recordingRules,
+} from "./run-fixtures";
 
 const PERSON_READS = {
   kind: "person-reads",
@@ -36,7 +46,8 @@ async function refusal(sources: OperationListSources): Promise<string[]> {
   );
   if (!NextlyError.is(error)) throw new Error("the list was not refused");
   const problems = error.logContext?.problems;
-  if (!Array.isArray(problems)) throw new Error("the refusal lists no problems");
+  if (!Array.isArray(problems))
+    throw new Error("the refusal lists no problems");
   return problems.map(String);
 }
 
@@ -47,7 +58,9 @@ function fromPlugin(op: OperationDefinition): OperationListSources {
       {
         name: "@nextlyhq/plugin-seo",
         owns: { collections: [], permissions: [] },
-        operations: [{ ...op, source: { kind: "plugin", name: "@nextlyhq/plugin-seo" } }],
+        operations: [
+          { ...op, source: { kind: "plugin", name: "@nextlyhq/plugin-seo" } },
+        ],
       },
     ],
   };
@@ -62,7 +75,9 @@ describe("person-reads, as the list checks it", () => {
   });
 
   it("refuses it to a plugin", async () => {
-    const problems = await refusal(fromPlugin(readOperation({ permission: PERSON_READS })));
+    const problems = await refusal(
+      fromPlugin(readOperation({ permission: PERSON_READS }))
+    );
     expect(problems.join("\n")).toContain(
       "it reads as the person with no one permission (person-reads), which only Nextly's own operations may"
     );
@@ -70,7 +85,13 @@ describe("person-reads, as the list checks it", () => {
 
   it("refuses it to anything that writes", async () => {
     const problems = await refusal({
-      core: [readOperation({ permission: PERSON_READS, level: "change", dryRun: true })],
+      core: [
+        readOperation({
+          permission: PERSON_READS,
+          level: "change",
+          dryRun: true,
+        }),
+      ],
     });
     expect(problems.join("\n")).toContain(
       "an operation that reads as the person with no one permission (person-reads) may only read"
@@ -107,7 +128,9 @@ describe("person-reads, as a run meets it", () => {
     const world = newWorld();
     const run = vi.fn(() => Promise.resolve({ items: [] }));
     const list = await assembleOperationList({
-      core: [readOperation({ permission: PERSON_READS, doors: ["local"], run })],
+      core: [
+        readOperation({ permission: PERSON_READS, doors: ["local"], run }),
+      ],
     });
     const outcome = await list.run(
       { operation: "posts.list", input: {}, door: "local", caller: NO_ONE },
@@ -138,7 +161,12 @@ describe("readsSiteFacts", () => {
     });
     for (const operation of ["posts.list", "posts.find"]) {
       const outcome = await list.run(
-        { operation, input: {}, door: "site", caller: personCaller(world, ["read-posts"]) },
+        {
+          operation,
+          input: {},
+          door: "site",
+          caller: personCaller(world, ["read-posts"]),
+        },
         {
           activity: NO_ROWS,
           approval: recordingRules(world),
@@ -153,7 +181,9 @@ describe("readsSiteFacts", () => {
   });
 
   it("refuses the mark to a plugin", async () => {
-    const problems = await refusal(fromPlugin(readOperation({ readsSiteFacts: true })));
+    const problems = await refusal(
+      fromPlugin(readOperation({ readsSiteFacts: true }))
+    );
     expect(problems.join("\n")).toContain(
       "it is handed the site's schema and setup facts, which only Nextly's own operations may be"
     );
@@ -161,7 +191,9 @@ describe("readsSiteFacts", () => {
 
   it("refuses the mark to anything that writes", async () => {
     const problems = await refusal({
-      core: [readOperation({ readsSiteFacts: true, level: "change", dryRun: true })],
+      core: [
+        readOperation({ readsSiteFacts: true, level: "change", dryRun: true }),
+      ],
     });
     expect(problems.join("\n")).toContain(
       "it is handed the site's schema and setup facts, which only a read may be"
@@ -177,7 +209,7 @@ describe("readsSiteFacts", () => {
       ],
     });
     expect(problems.join("\n")).toContain(
-      'its site-facts mark is false; it may only be true, or left out'
+      "its site-facts mark is false; it may only be true, or left out"
     );
   });
 });
@@ -186,7 +218,9 @@ describe("roles through the site handle", () => {
   it("answers the roles read a comparison names, and refuses every other roles call", async () => {
     const world = newWorld();
     const roles = {
-      find: vi.fn(() => Promise.resolve({ items: [], meta: { hasNext: false } })),
+      find: vi.fn(() =>
+        Promise.resolve({ items: [], meta: { hasNext: false } })
+      ),
       create: vi.fn(() => Promise.resolve({ item: {} })),
       delete: vi.fn(() => Promise.resolve({})),
     };
@@ -203,7 +237,11 @@ describe("roles through the site handle", () => {
           run: async context => {
             for (const call of ["find", "create", "delete"] as const) {
               try {
-                await (context.site?.nextly.roles[call] as (args: object) => Promise<unknown>)({});
+                await (
+                  context.site?.nextly.roles[call] as (
+                    args: object
+                  ) => Promise<unknown>
+                )({});
                 tried[call] = "answered";
               } catch (error) {
                 tried[call] = NextlyError.is(error) ? error.code : "threw";
@@ -215,11 +253,20 @@ describe("roles through the site handle", () => {
       ],
     });
     const outcome = await list.run(
-      { operation: "posts.list", input: {}, door: "site", caller: personCaller(world, []) },
+      {
+        operation: "posts.list",
+        input: {},
+        door: "site",
+        caller: personCaller(world, []),
+      },
       { activity: NO_ROWS, approval: recordingRules(world), site }
     );
     expect(outcome.status).toBe("done");
-    expect(tried).toEqual({ find: "answered", create: "FORBIDDEN", delete: "FORBIDDEN" });
+    expect(tried).toEqual({
+      find: "answered",
+      create: "FORBIDDEN",
+      delete: "FORBIDDEN",
+    });
     expect(roles.find).toHaveBeenCalledTimes(1);
     expect(roles.create).not.toHaveBeenCalled();
     expect(roles.delete).not.toHaveBeenCalled();

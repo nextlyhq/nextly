@@ -303,12 +303,18 @@ export function compareContent(
   const scopes = [...keys.entries()]
     .sort(([, a], [, b]) => {
       const byKind =
-        CONTENT_SCOPE_KINDS.indexOf(a.kind) - CONTENT_SCOPE_KINDS.indexOf(b.kind);
+        CONTENT_SCOPE_KINDS.indexOf(a.kind) -
+        CONTENT_SCOPE_KINDS.indexOf(b.kind);
       if (byKind !== 0) return byKind;
       return a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0;
     })
     .map(([key, scope]) =>
-      compareScope(scope.kind, scope.slug, fromScopes.get(key), toScopes.get(key))
+      compareScope(
+        scope.kind,
+        scope.slug,
+        fromScopes.get(key),
+        toScopes.get(key)
+      )
     );
   return {
     from: { site: from.site, schemaVersion: from.schemaVersion },

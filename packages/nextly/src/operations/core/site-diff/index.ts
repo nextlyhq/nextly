@@ -186,11 +186,7 @@ async function siteScopes(
             entries: [],
           };
         }
-        const { entry, fields } = entryOf(
-          doc as Record<string, unknown>,
-          slug,
-          null
-        );
+        const { entry, fields } = entryOf(doc, slug, null);
         return {
           kind: "single",
           slug,
@@ -242,8 +238,7 @@ async function collectionPage(
     });
     const fields = new Set<string>();
     const entries = found.items.map(item => {
-      const doc = item as Record<string, unknown>;
-      const read = entryOf(doc, String(doc.id), collection.titleField);
+      const read = entryOf(item, String(item.id), collection.titleField);
       for (const field of read.fields) fields.add(field);
       return read.entry;
     });
@@ -408,7 +403,10 @@ function safeText<T>(value: T): T {
 function savedSitesOf(context: OperationContext): OperationSavedSites {
   if (context.savedSites === undefined) {
     throw NextlyError.internal({
-      logContext: { reason: "site-diff-without-saved-sites", door: context.door },
+      logContext: {
+        reason: "site-diff-without-saved-sites",
+        door: context.door,
+      },
     });
   }
   return context.savedSites;
@@ -494,7 +492,9 @@ async function contentOf(
 }
 
 const DATA_DIFF_INPUT = z.object({
-  from: SITE_NAME.describe("The saved site to compare from, such as production"),
+  from: SITE_NAME.describe(
+    "The saved site to compare from, such as production"
+  ),
   to: SITE_NAME.describe("The saved site to compare with it, such as staging"),
   format: z
     .enum(["text", "markdown"])
@@ -550,7 +550,11 @@ const dataDiffOperation = defineOperation({
       contentOf(to),
     ]);
     const diff = compareContent(
-      { site: input.from, schemaVersion: from.schemaVersion, scopes: fromScopes },
+      {
+        site: input.from,
+        schemaVersion: from.schemaVersion,
+        scopes: fromScopes,
+      },
       { site: input.to, schemaVersion: to.schemaVersion, scopes: toScopes }
     );
     return {
@@ -560,7 +564,9 @@ const dataDiffOperation = defineOperation({
     };
   },
   text: result =>
-    result.markdown === null ? contentText(result) : result.markdown.split("\n"),
+    result.markdown === null
+      ? contentText(result)
+      : result.markdown.split("\n"),
 });
 
 /** The describe operation, as the comparison asks each site for it. */
@@ -594,7 +600,11 @@ const sitesDiffOperation = defineOperation({
   source: { kind: "core" },
   stability: "experimental",
   run: async (context, input) => {
-    const { from, to } = await reachBoth(context, [input.a, input.b], DESCRIBE_CALL);
+    const { from, to } = await reachBoth(
+      context,
+      [input.a, input.b],
+      DESCRIBE_CALL
+    );
     const [fromSetup, toSetup] = await Promise.all([
       resultFrom(from, DESCRIBE_CALL.id, {}, siteSetupSummarySchema),
       resultFrom(to, DESCRIBE_CALL.id, {}, siteSetupSummarySchema),

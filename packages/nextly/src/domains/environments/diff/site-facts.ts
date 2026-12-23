@@ -22,10 +22,10 @@
 import type { ReadAccessCaller } from "../../../auth/entity-read-access";
 import { getService } from "../../../di/service-access";
 import { getCoreVersion } from "../../../plugins/core-version";
+import { readableSlugAllowlist } from "../../../services/lib/readable-slug-allowlist";
 import { readEmailHealth } from "../../health/email-health";
 import { pluginsHealth } from "../../health/runtime-health";
 import { reportedSchemaVersion } from "../../schema/schema-version";
-import { readableSlugAllowlist } from "../../../services/lib/readable-slug-allowlist";
 import { readCatchAllAddress } from "../catch-all/store";
 import { currentSiteEnvironment, thisStorageFingerprint } from "../current";
 import { changedSafetyDefaults } from "../defaults";

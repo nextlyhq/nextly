@@ -23,7 +23,10 @@ const PRODUCTION: SiteSetupSummary = {
   roles: ["admin", "editor", "super-admin"],
   email: { provider: "Resend", catchAllSet: false },
   webhooks: "normal",
-  storage: { kind: "s3", fingerprint: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+  storage: {
+    kind: "s3",
+    fingerprint: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  },
   changedDefaults: [],
 };
 
@@ -39,7 +42,10 @@ const STAGING: SiteSetupSummary = {
   roles: ["admin", "super-admin", "translator"],
   email: { provider: "Resend", catchAllSet: true },
   webhooks: "one-by-one",
-  storage: { kind: "s3", fingerprint: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+  storage: {
+    kind: "s3",
+    fingerprint: "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  },
   changedDefaults: ["email"],
 };
 
@@ -86,7 +92,11 @@ describe("compareSetup", () => {
       to: "email",
       differs: true,
     });
-    expect(row("Storage")).toMatchObject({ from: "s3", to: "s3", differs: false });
+    expect(row("Storage")).toMatchObject({
+      from: "s3",
+      to: "s3",
+      differs: false,
+    });
   });
 
   it("gives each plugin its own row, by name, with a missing side as not installed", () => {
@@ -113,7 +123,10 @@ describe("compareSetup", () => {
       to: "admin, super-admin, translator",
       differs: true,
     });
-    expect(diff.roles).toEqual({ onlyFrom: ["editor"], onlyTo: ["translator"] });
+    expect(diff.roles).toEqual({
+      onlyFrom: ["editor"],
+      onlyTo: ["translator"],
+    });
   });
 
   it("says roles are not readable on a side where the person may not read them, and compares none", () => {
@@ -170,7 +183,10 @@ describe("compareSetup", () => {
           ...PRODUCTION,
           roles: [...(PRODUCTION.roles ?? [])].reverse(),
           plugins: [...PRODUCTION.plugins].reverse(),
-          storage: { kind: "s3", fingerprint: "sha256:cccccccccccccccccccccccccccccccc" },
+          storage: {
+            kind: "s3",
+            fingerprint: "sha256:cccccccccccccccccccccccccccccccc",
+          },
         },
       }
     );

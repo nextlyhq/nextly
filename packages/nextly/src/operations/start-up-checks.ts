@@ -1094,7 +1094,9 @@ const savedSitesMarkProblems: DefinitionCheck = op => {
     );
   }
   if (mayWrite(op)) {
-    problems.push("it reads from the project's saved sites, which only a read may");
+    problems.push(
+      "it reads from the project's saved sites, which only a read may"
+    );
   }
   if (op.permission?.kind !== "project") {
     problems.push(

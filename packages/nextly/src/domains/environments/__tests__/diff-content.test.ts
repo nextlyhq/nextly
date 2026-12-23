@@ -145,9 +145,7 @@ describe("compareContent", () => {
     // The second site lets this person read `body` no more: a body that
     // differs there must not show as a change, nor as the same.
     const from = site([posts([first], ["title", "body"])]);
-    const to = site([
-      posts([entry("p1", { title: "First" })], ["title"]),
-    ]);
+    const to = site([posts([entry("p1", { title: "First" })], ["title"])]);
     const diff = compareContent({ site: "a", ...from }, { site: "b", ...to });
     expect(diff.scopes[0]).toMatchObject({
       state: "same",

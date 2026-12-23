@@ -4,7 +4,11 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { compareContent, fieldHash, type ContentScopeSummary } from "../diff/content";
+import {
+  compareContent,
+  fieldHash,
+  type ContentScopeSummary,
+} from "../diff/content";
 import {
   contentMarkdown,
   contentText,
@@ -51,12 +55,17 @@ const DIFF = compareContent(
         entry("p2", { title: "Second", body: "Two" }),
         entry("p3", { title: "Third", body: "Three" }),
       ]),
-      scope("collection", "pages", [entry("g1", { title: "Home", body: "Hi" })]),
+      scope("collection", "pages", [
+        entry("g1", { title: "Home", body: "Hi" }),
+      ]),
       scope("collection", "tags", []),
       scope("collection", "secrets", [entry("s1", { title: "x" })]),
-      scope("single", "site-settings", [
-        entry("site-settings", { tagline: "Old" }),
-      ], ["tagline"]),
+      scope(
+        "single",
+        "site-settings",
+        [entry("site-settings", { tagline: "Old" })],
+        ["tagline"]
+      ),
     ],
   },
   {
@@ -68,11 +77,16 @@ const DIFF = compareContent(
         entry("p2", { title: "Second, edited", body: "Two" }),
         entry("p4", { title: "Fourth | with a pipe", body: "Four" }),
       ]),
-      scope("collection", "pages", [entry("g1", { title: "Home", body: "Hi" })]),
+      scope("collection", "pages", [
+        entry("g1", { title: "Home", body: "Hi" }),
+      ]),
       REFUSED("secrets"),
-      scope("single", "site-settings", [
-        entry("site-settings", { tagline: "New" }),
-      ], ["tagline"]),
+      scope(
+        "single",
+        "site-settings",
+        [entry("site-settings", { tagline: "New" })],
+        ["tagline"]
+      ),
     ],
   }
 );
@@ -84,8 +98,16 @@ describe("contentText", () => {
 
   it("says so in one line when nothing differs", () => {
     const same = compareContent(
-      { site: "a", schemaVersion: "v1", scopes: [scope("collection", "posts", [])] },
-      { site: "b", schemaVersion: "v1", scopes: [scope("collection", "posts", [])] }
+      {
+        site: "a",
+        schemaVersion: "v1",
+        scopes: [scope("collection", "posts", [])],
+      },
+      {
+        site: "b",
+        schemaVersion: "v1",
+        scopes: [scope("collection", "posts", [])],
+      }
     );
     expect(contentText(same)).toContain(
       "a and b hold the same content, as far as you may read it."
@@ -97,12 +119,24 @@ describe("contentText", () => {
       entry(`n${String(index).padStart(2, "0")}`, { title: `New ${index}` })
     );
     const diff = compareContent(
-      { site: "a", schemaVersion: null, scopes: [scope("collection", "posts", [], ["title"])] },
-      { site: "b", schemaVersion: null, scopes: [scope("collection", "posts", many, ["title"])] }
+      {
+        site: "a",
+        schemaVersion: null,
+        scopes: [scope("collection", "posts", [], ["title"])],
+      },
+      {
+        site: "b",
+        schemaVersion: null,
+        scopes: [scope("collection", "posts", many, ["title"])],
+      }
     );
     const lines = contentText(diff);
-    expect(lines.filter(line => line.trimStart().startsWith("+ "))).toHaveLength(20);
-    expect(lines).toContain("      … and 5 more added (--json lists every one)");
+    expect(
+      lines.filter(line => line.trimStart().startsWith("+ "))
+    ).toHaveLength(20);
+    expect(lines).toContain(
+      "      … and 5 more added (--json lists every one)"
+    );
   });
 });
 
@@ -134,7 +168,10 @@ describe("setupText", () => {
     roles: ["admin", "editor", "super-admin"],
     email: { provider: "Resend", catchAllSet: false },
     webhooks: "normal",
-    storage: { kind: "s3", fingerprint: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    storage: {
+      kind: "s3",
+      fingerprint: "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    },
     changedDefaults: [],
   };
   const STAGING: SiteSetupSummary = {

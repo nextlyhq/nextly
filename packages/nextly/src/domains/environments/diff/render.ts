@@ -51,8 +51,12 @@ function scopeSummary(scope: ScopeDiff, diff: ContentDiff): string {
     case "differs": {
       const parts = [
         ...(scope.added.length > 0 ? [`${scope.added.length} added`] : []),
-        ...(scope.changed.length > 0 ? [`${scope.changed.length} changed`] : []),
-        ...(scope.missing.length > 0 ? [`${scope.missing.length} missing`] : []),
+        ...(scope.changed.length > 0
+          ? [`${scope.changed.length} changed`]
+          : []),
+        ...(scope.missing.length > 0
+          ? [`${scope.missing.length} missing`]
+          : []),
       ];
       return parts.length === 0 ? "counts differ" : parts.join(", ");
     }
@@ -66,7 +70,9 @@ function listedLines<T extends EntryRef>(
   kind: string,
   line: (entry: T) => string
 ): string[] {
-  const lines = entries.slice(0, LISTED).map(entry => `      ${mark} ${line(entry)}`);
+  const lines = entries
+    .slice(0, LISTED)
+    .map(entry => `      ${mark} ${line(entry)}`);
   if (entries.length > LISTED) {
     lines.push(
       `      … and ${entries.length - LISTED} more ${kind} (--json lists every one)`
@@ -159,7 +165,9 @@ export function contentMarkdown(diff: ContentDiff): string[] {
     "",
   ];
   if (diff.same) {
-    lines.push(`${from} and ${to} hold the same content, as far as the person comparing may read it.`);
+    lines.push(
+      `${from} and ${to} hold the same content, as far as the person comparing may read it.`
+    );
     return lines;
   }
   lines.push(
@@ -168,12 +176,16 @@ export function contentMarkdown(diff: ContentDiff): string[] {
   );
   for (const scope of diff.scopes) {
     const name =
-      scope.kind === "single" ? `Single: ${markdownCell(scope.slug)}` : markdownCell(scope.slug);
+      scope.kind === "single"
+        ? `Single: ${markdownCell(scope.slug)}`
+        : markdownCell(scope.slug);
     // A scope compared shows its three counts; one that wasn't says why
     // once, across the three cells.
     const compared = scope.state === "same" || scope.state === "differs";
     const cells = compared
-      ? [scope.added, scope.changed, scope.missing].map(entries => String(entries.length))
+      ? [scope.added, scope.changed, scope.missing].map(entries =>
+          String(entries.length)
+        )
       : [markdownCell(scopeSummary(scope, diff)), "", ""];
     lines.push(
       `| ${name} | ${countOf(scope.from.count)} | ${countOf(scope.to.count)} | ${cells.join(" | ")} |`
@@ -182,7 +194,9 @@ export function contentMarkdown(diff: ContentDiff): string[] {
   for (const scope of diff.scopes) {
     if (scope.state !== "differs") continue;
     const items = [
-      ...scope.added.slice(0, LISTED).map(entry => `- Added: ${markdownCell(entryName(entry))}`),
+      ...scope.added
+        .slice(0, LISTED)
+        .map(entry => `- Added: ${markdownCell(entryName(entry))}`),
       ...scope.changed
         .slice(0, LISTED)
         .map(
@@ -220,10 +234,15 @@ export function setupText(diff: SetupDiff): string[] {
     `${mark} ${fact.padEnd(factWidth)}  ${from.padEnd(fromWidth)}  ${to}`.trimEnd();
   const lines = [
     line(" ", "", diff.from.site, diff.to.site),
-    ...diff.rows.map(row => line(row.differs ? "≠" : " ", row.fact, row.from, row.to)),
+    ...diff.rows.map(row =>
+      line(row.differs ? "≠" : " ", row.fact, row.from, row.to)
+    ),
   ];
   if (diff.sharedStorage === null) {
-    lines.push("", "Whether they share storage is not known: a site has no storage fingerprint yet.");
+    lines.push(
+      "",
+      "Whether they share storage is not known: a site has no storage fingerprint yet."
+    );
   }
   for (const warning of diff.warnings) lines.push("", `Warning: ${warning}`);
   lines.push(
