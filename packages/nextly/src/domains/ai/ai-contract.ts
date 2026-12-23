@@ -197,6 +197,22 @@ export function savedKeptBack(
   previous: unknown,
   stored: unknown
 ): boolean {
+  return keptBackAt(proposed, previous, stored, "value");
+}
+
+/**
+ * Where a value sits: a field's value or a group's (`value`), or a row of a
+ * list (`row`), whose `id` is the store's.
+ */
+type Place = "value" | "row";
+
+/** {@link savedKeptBack} for a value at `place`. */
+function keptBackAt(
+  proposed: unknown,
+  previous: unknown,
+  stored: unknown,
+  place: Place
+): boolean {
   // Stored exactly as proposed: nothing kept back.
   if (sameValue(stored, proposed)) return false;
   // Changed, and stored exactly as it was: a leaf, or a container whole.
@@ -205,7 +221,7 @@ export function savedKeptBack(
   }
   if (Array.isArray(proposed)) return rowKeptBack(proposed, previous, stored);
   if (isPlainRecord(proposed)) {
-    return keyKeptBack(proposed, previous, stored);
+    return keyKeptBack(proposed, previous, stored, place);
   }
   return false;
 }
@@ -223,32 +239,36 @@ function rowKeptBack(
   const after = Array.isArray(stored) ? stored : [];
   return (
     proposed.some((row, index) =>
-      savedKeptBack(
+      keptBackAt(
         row,
         rowMatching(row, proposed, index, before),
-        rowMatching(row, proposed, index, after)
+        rowMatching(row, proposed, index, after),
+        "row"
       )
     ) || droppedRowKeptBack(proposed, before, after)
   );
 }
 
 /**
- * Whether a row the previous list held, by its id, that the proposal leaves
- * out is still stored: a save stores a list as sent, and puts back a row
- * whose removal its rules refuse (one holding a value the caller may not
- * change). A row with no id has none to be found by.
+ * Whether a row the previous list held, by its id, that no proposed row
+ * stands for (by its id, or by its place where it sends none) is still
+ * stored: a save stores a list as sent, and puts back a row whose removal
+ * its rules refuse (one holding a value the caller may not change). A row
+ * with no id has none to be found by.
  */
 function droppedRowKeptBack(
   proposed: readonly unknown[],
   before: readonly unknown[],
   after: readonly unknown[]
 ): boolean {
-  const sent = new Set(proposed.map(rowIdOf));
+  const paired = new Set(
+    proposed.map((row, index) => rowMatching(row, proposed, index, before))
+  );
   return before.some(row => {
     const id = rowIdOf(row);
     return (
       id !== undefined &&
-      !sent.has(id) &&
+      !paired.has(row) &&
       after.some(each => rowIdOf(each) === id)
     );
   });
@@ -271,22 +291,46 @@ const STORE_OWN_TIMESTAMPS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether a key of a stored object is the store's own rather than authored
- * content: a row's or an instance's id, a system key (`_`, such as an
- * instance's type and its place in its parent), or an instance row's
- * timestamps. Core's own list of these for a field-group instance is
- * `COMPONENT_META_KEYS`; this contract imports nothing, so a test holds the
- * two together.
+ * Whether a stored object is a field-group instance as its own row reads
+ * back: its id beside both of its row's timestamps, in one spelling.
  */
-function isStoreOwnKey(key: string): boolean {
-  return key === "id" || key.startsWith("_") || STORE_OWN_TIMESTAMPS.has(key);
+function isFieldGroupInstance(stored: Record<string, unknown>): boolean {
+  const has = (key: string) => Object.hasOwn(stored, key);
+  return (
+    has("id") &&
+    ((has("created_at") && has("updated_at")) ||
+      (has("createdAt") && has("updatedAt")))
+  );
+}
+
+/**
+ * Whether a key of a stored object at `place` is the store's own rather than
+ * authored content: a system key (`_`, such as an instance's type and its
+ * place in its parent) anywhere; a list row's id; and a field-group
+ * instance's id and its row's timestamps. A field named `id` or `createdAt`
+ * in a plain group is authored, and counts. Core's own list of an instance's
+ * keys is `COMPONENT_META_KEYS`; this contract imports nothing, so a test
+ * holds the two together.
+ */
+function isStoreOwnKey(
+  key: string,
+  stored: Record<string, unknown>,
+  place: Place
+): boolean {
+  if (key.startsWith("_")) return true;
+  if (key === "id" && place === "row") return true;
+  return (
+    (key === "id" || STORE_OWN_TIMESTAMPS.has(key)) &&
+    isFieldGroupInstance(stored)
+  );
 }
 
 /** Whether any key of a proposed object was kept back. */
 function keyKeptBack(
   proposed: Record<string, unknown>,
   previous: unknown,
-  stored: unknown
+  stored: unknown,
+  place: Place
 ): boolean {
   const before = isPlainRecord(previous) ? previous : {};
   const after = isPlainRecord(stored) ? stored : {};
@@ -295,10 +339,10 @@ function keyKeptBack(
   // refused removal back as it was. A key the store keeps of its own is
   // never a proposal's to remove.
   const removed = Object.keys(before).filter(
-    key => !Object.hasOwn(proposed, key) && !isStoreOwnKey(key)
+    key => !Object.hasOwn(proposed, key) && !isStoreOwnKey(key, before, place)
   );
   return [...Object.keys(proposed), ...removed].some(key =>
-    savedKeptBack(proposed[key], before[key], after[key])
+    keptBackAt(proposed[key], before[key], after[key], "value")
   );
 }
 

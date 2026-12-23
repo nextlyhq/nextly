@@ -187,16 +187,23 @@ describe("a part the proposal changed, stored as it was before", () => {
       )
     ).toBe(false);
     // Every key core counts as an instance's own rather than authored data
-    // (`COMPONENT_META_KEYS`), whatever its spelling.
-    for (const key of COMPONENT_META_KEYS) {
-      expect(
-        savedKeptBack(
-          { label: "new" },
-          { label: "old", [key]: "kept" },
-          { label: "new", [key]: "kept" }
-        ),
-        key
-      ).toBe(false);
+    // (`COMPONENT_META_KEYS`), whatever its spelling, on an instance read
+    // back in either spelling of its row's timestamps.
+    const instances = [
+      { id: "row-1", created_at: "t", updated_at: "t" },
+      { id: "row-1", createdAt: "t", updatedAt: "t" },
+    ];
+    for (const instance of instances) {
+      for (const key of COMPONENT_META_KEYS) {
+        expect(
+          savedKeptBack(
+            { label: "new" },
+            { ...instance, label: "old", [key]: "kept" },
+            { ...instance, label: "new", [key]: "kept" }
+          ),
+          key
+        ).toBe(false);
+      }
     }
     // The control: an authored child left out and put back is still kept back.
     expect(
@@ -206,6 +213,33 @@ describe("a part the proposal changed, stored as it was before", () => {
         { label: "new", code: "kept" }
       )
     ).toBe(true);
+  });
+
+  it("counts a field named like a store's own key as authored, outside a field-group instance", () => {
+    // A plain group's own `createdAt` and `id`, left out and put back.
+    expect(
+      savedKeptBack(
+        { title: "new" },
+        { title: "old", createdAt: "authored" },
+        { title: "new", createdAt: "authored" }
+      )
+    ).toBe(true);
+    expect(
+      savedKeptBack(
+        { title: "new" },
+        { title: "old", id: "authored" },
+        { title: "new", id: "authored" }
+      )
+    ).toBe(true);
+    // A list row's id is the store's: a row sent without it, paired by its
+    // place, keeps nothing back.
+    expect(
+      savedKeptBack(
+        [{ label: "new" }],
+        [{ id: 1, label: "old" }],
+        [{ id: 1, label: "new" }]
+      )
+    ).toBe(false);
   });
 
   it("is not kept back where the save stored the proposal, or a value of a hook's own", () => {
