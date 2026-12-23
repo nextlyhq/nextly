@@ -13,9 +13,11 @@
  * @module domains/versions/draft-hold
  */
 
+import { isFieldGroupField } from "../../collections/fields/guards";
 import type { FieldConfig } from "../../collections/fields/types";
 import { NextlyError } from "../../errors/nextly-error";
 import { isJsonFieldType } from "../collections/services/collection-utils";
+import { isFieldLocalized } from "../i18n/classify-fields";
 
 import { isDraftSplitEligible } from "./draft-split-eligibility";
 import type { ComponentSchemas } from "./restore-snapshot";
@@ -153,6 +155,28 @@ export function comparedSharedFields(
     })
   );
   return shared.filter(name => name !== "status" && !passwords.has(name));
+}
+
+/**
+ * Whether a save setting the keys `touched` can change a shared value at all: it sets a field that
+ * is not translated, or a field group, which holds shared instances whatever it translates. A save
+ * of translated values alone cannot, and is judged without reading the live document.
+ */
+export function mayChangeShared(
+  fields: readonly unknown[],
+  touched: ReadonlySet<string>
+): boolean {
+  return fields.some(field => {
+    const { name, type } = field as { name?: unknown; type?: unknown };
+    if (typeof name !== "string" || typeof type !== "string") return false;
+    if (!touched.has(name) || name === "status" || type === "password") {
+      return false;
+    }
+    return (
+      isFieldGroupField(field as Parameters<typeof isFieldGroupField>[0]) ||
+      !isFieldLocalized(field as Parameters<typeof isFieldLocalized>[0], true)
+    );
+  });
 }
 
 /** A JSON value stored as text, decoded; text that is not JSON as it is. */
