@@ -126,17 +126,22 @@ describeEachDialect("AI-app passes", dialect => {
         CLI_CREDENTIALS_TABLE,
         {}
       )
-    ).map(row => ({
-      ...row,
-      connectionId:
-        row.connectionId instanceof Uint8Array
-          ? new TextDecoder().decode(row.connectionId)
-          : row.connectionId,
-      audience:
-        row.audience instanceof Uint8Array
-          ? new TextDecoder().decode(row.audience)
-          : row.audience,
-    }));
+    ).map(
+      // Typed as the row it came from: spreading a record into a literal
+      // would keep only the two keys written here, and every other column
+      // would read as missing.
+      (row): Record<string, unknown> => ({
+        ...row,
+        connectionId:
+          row.connectionId instanceof Uint8Array
+            ? new TextDecoder().decode(row.connectionId)
+            : row.connectionId,
+        audience:
+          row.audience instanceof Uint8Array
+            ? new TextDecoder().decode(row.audience)
+            : row.audience,
+      })
+    );
   const storedRow = async (id: string) =>
     (await storedRows()).find(row => row.id === id);
 
