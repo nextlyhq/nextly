@@ -534,3 +534,58 @@ export function placeOf(address: DatabaseAddress): DatabasePlace {
 export function databasePlace(input: DatabaseAddressInput): DatabasePlace {
   return placeOf(readDatabaseAddress(input));
 }
+
+/**
+ * An environment a database's stamp can hold: the site environments, spelled
+ * here so this module imports no application code (a test holds the two lists
+ * equal).
+ */
+export type StampedEnvironment = "local" | "staging" | "production";
+
+/**
+ * What the database itself holds that bears on where it is, as a command read
+ * it once it reached the database:
+ * - `not-reached`: nothing was read, as there is no database to reach or it
+ *   could not be reached; the command's own connection reports why;
+ * - `unreadable`: it was reached and its record could not be read, or is in
+ *   a form this release can't read, so it may say anything, production
+ *   included;
+ * - `read`: its stamp's environment (null where it has none yet) and whether
+ *   it carries a development mark.
+ */
+export type DatabaseRecord =
+  | { kind: "not-reached" }
+  | { kind: "unreadable" }
+  | { kind: "read"; stamp: StampedEnvironment | null; marked: boolean };
+
+/**
+ * Where the database is once what it holds is known: `address` is its place by
+ * its address (`placeOf`), and `record` what was read from it.
+ *
+ * The stamp comes first and only ever makes a database live: one stamped
+ * `production` or `staging` keeps that role wherever it is, an address on this
+ * machine included (a single-server production site, or production reached
+ * through a tunnel), and a development mark beside such a stamp is ignored, so
+ * a copy of a marked database that later runs as production is never local. A
+ * record that can't be read may hold such a stamp, so it is live too. Only
+ * then does the mark count: the database says it is a development copy, so it
+ * is local wherever it is. Otherwise the address decides, a `local` stamp
+ * included: a remote database becomes local by its mark alone. A database not
+ * reached is judged by its address, as nothing else is known of it.
+ */
+export function settledPlace(
+  address: DatabasePlace,
+  record: DatabaseRecord
+): DatabasePlace {
+  switch (record.kind) {
+    case "not-reached":
+      return address;
+    case "unreadable":
+      return "live";
+    case "read":
+      if (record.stamp === "production" || record.stamp === "staging") {
+        return "live";
+      }
+      return record.marked ? "local" : address;
+  }
+}

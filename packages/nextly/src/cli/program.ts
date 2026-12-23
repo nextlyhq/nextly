@@ -63,13 +63,15 @@ import { registerWebhooksPruneCommand } from "./commands/webhooks-prune.command"
 import { registerWhoamiCommand } from "./commands/whoami.command";
 import { registerWorkflowStrandedCommands } from "./commands/workflow-stranded.command";
 import { createContext, type CommandContext } from "./context";
-import { CLI_MODES, setModeLineWriter } from "./environment";
+import { runTargetOf } from "./door-client/target";
+import { CLI_MODES, setModeLineWriter, settleRunDatabase } from "./environment";
 import { addExitCodesHelp } from "./exit-codes";
-import { declareFirstLine, ownLine } from "./first-line";
+import { declaredFirstLine, declareFirstLine, ownLine } from "./first-line";
 import { printFirstLine } from "./first-line-print";
 import { beginLocalOwnerRun } from "./local-owner/setup-only";
 import { addOperationCommands } from "./render/build";
 import { outputModeOf } from "./render/output-mode";
+import { takesSiteFlag } from "./render/site-flag";
 import { agentDetectedIn, jsonHintFor, promptsOff } from "./render/terminal";
 import { refuseHelpForUnknownCommands } from "./unknown-command-help";
 
@@ -216,6 +218,10 @@ ${pc.bold("Documentation:")}
         ? undefined
         : line => process.stderr.write(`${line}\n`)
     );
+    // What the database holds of its environment stamp and development mark, read once before
+    // the first line names it, so the line and every rule after it judge the database by what it
+    // holds as well as by its address.
+    if (mayReachThisMachinesDatabase(actionCommand)) await settleRunDatabase();
     // The command's first line, before any of its code is imported: loading it takes
     // seconds, and the run should say at once what it is doing.
     printFirstLine(actionCommand);
@@ -230,6 +236,20 @@ ${pc.bold("Documentation:")}
   });
 
   return program;
+}
+
+/**
+ * Whether `command` may reach the database this machine's settings name: its first line names
+ * that database, or says the command may connect, and the run is not on a saved site, which is
+ * reached through its door alone.
+ */
+function mayReachThisMachinesDatabase(command: Command): boolean {
+  const first = declaredFirstLine(command);
+  const mayConnect =
+    first?.kind === "database" ||
+    (first?.kind === "start" && first.database === "may connect");
+  if (!mayConnect) return false;
+  return !(takesSiteFlag(command) && runTargetOf(command).kind === "site");
 }
 
 /**

@@ -19,6 +19,12 @@
  *   it), or whose stamp is in a form this release can't read, is told apart
  *   as a stamp that couldn't be read, never taken for none.
  *
+ * - What the database holds for where it is (`readThisDatabaseRecord`): its
+ *   stamp's environment and whether it carries a development mark, read from
+ *   the one row that holds both; no table or no row is a database with
+ *   neither, and a read that errors or a row this release can't read is
+ *   unreadable, never neither.
+ *
  * What separates a correct reading from a plausible broken one: a read that
  * stamps (the unstamped database would carry one after it), the deploy's
  * environment named in the stamp's place (the `production` setting on a
@@ -49,8 +55,15 @@ import { consoleLogger } from "../../../shared/types";
 import { MetaService } from "../../meta/services/meta-service";
 import type { SiteEnvironment } from "../environments";
 import type { SiteStamp } from "../stamp/shape";
-import { readSiteRecord, writeFirstStamp } from "../stamp/store";
-import { readThisDatabaseEnvironment } from "../this-database";
+import {
+  readSiteRecord,
+  setDevelopmentMark,
+  writeFirstStamp,
+} from "../stamp/store";
+import {
+  readThisDatabaseEnvironment,
+  readThisDatabaseRecord,
+} from "../this-database";
 
 /** Every variable the environment is read from, unset unless a case sets it. */
 const ENVIRONMENT_VARIABLES = [
@@ -264,6 +277,79 @@ describe.each(getConfiguredTestDialects())(
         held: false,
         stampUnreadable: false,
       });
+    }, 120_000);
+
+    const record = (adapter: DrizzleAdapter) =>
+      readThisDatabaseRecord(adapter, consoleLogger);
+
+    const MARK = { by: "Dana", at: "2026-12-23T10:00:00.000Z" };
+
+    it("reads the development mark beside the stamp, and keeps it once a stamp is written", async () => {
+      const adapter = await newDatabase("tdb_marked");
+      expect(await record(adapter)).toEqual({
+        kind: "read",
+        stamp: null,
+        marked: false,
+      });
+      expect(await setDevelopmentMark(meta(adapter), MARK)).toEqual({
+        kind: "set",
+      });
+      expect(await record(adapter)).toEqual({
+        kind: "read",
+        stamp: null,
+        marked: true,
+      });
+      // A first start under `next start` stamps it afterwards: the mark stays
+      // in the row beside the stamp, and both are read.
+      await writeFirstStamp(meta(adapter), stampOf("production"));
+      expect(await record(adapter)).toEqual({
+        kind: "read",
+        stamp: "production",
+        marked: true,
+      });
+      // The mark taken away: the stamp alone.
+      await setDevelopmentMark(meta(adapter), null);
+      expect(await record(adapter)).toEqual({
+        kind: "read",
+        stamp: "production",
+        marked: false,
+      });
+    }, 120_000);
+
+    it("reads neither stamp nor mark where the database has no table for them", async () => {
+      let url: string;
+      if (dialect === "sqlite") {
+        const dir = mkdtempSync(join(tmpdir(), "nextly-tdb-record-empty-"));
+        url = `file:${join(dir, "site.db")}`;
+        own.push({
+          url,
+          drop: async () => rmSync(dir, { recursive: true, force: true }),
+        });
+      } else {
+        const db = await createScratchDatabase(
+          dialect,
+          "nextly_tdb_record_empty"
+        );
+        own.push(db);
+        url = db.url;
+      }
+      const adapter = await adapterFor(url);
+      open.push(adapter);
+      expect(await record(adapter)).toEqual({
+        kind: "read",
+        stamp: null,
+        marked: false,
+      });
+    }, 120_000);
+
+    it("reads a record that errors, or that this release can't read, as unreadable", async () => {
+      const adapter = await newDatabase("tdb_record_broken");
+      await meta(adapter).upsert("site.stamp", { v: 99 });
+      expect(await record(adapter)).toEqual({ kind: "unreadable" });
+      await adapter.executeQuery(
+        "ALTER TABLE nextly_meta RENAME COLUMN value TO value_moved"
+      );
+      expect(await record(adapter)).toEqual({ kind: "unreadable" });
     }, 120_000);
   }
 );

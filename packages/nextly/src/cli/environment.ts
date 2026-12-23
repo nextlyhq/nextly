@@ -34,11 +34,16 @@ import type { Command } from "commander";
 import pc from "picocolors";
 
 import {
+  readDatabaseAddress,
   settingsDisagreement,
+  settledPlace,
+  type DatabaseAddressInput,
   type DatabasePlace,
+  type DatabaseRecord,
 } from "../shared/lib/database-place";
 import { schemaDatabaseUrl } from "../shared/lib/database-url";
 
+import type { RecordSource } from "./database-record";
 import {
   databaseTarget,
   databaseText,
@@ -70,6 +75,14 @@ let writeModeLine: ((line: string) => void) | undefined;
 let modeLinePrinted = false;
 /** The database this run uses and where it is, decided once a run (`runDatabase`). */
 let decided: DatabaseTarget | undefined;
+/**
+ * What the run's database holds for where it is, read once before its first
+ * line (`settleRunDatabase`), with the database it was read from in the words
+ * its line names it by.
+ */
+let settled: { database: string; record: DatabaseRecord } | undefined;
+/** Nothing read of the database: its address decides. */
+const NOT_REACHED: DatabaseRecord = { kind: "not-reached" };
 
 function isMode(value: string | undefined): value is CliMode {
   return (CLI_MODES as readonly string[]).includes(value ?? "");
@@ -127,6 +140,7 @@ export function loadCliEnvironment(
   // A run starts here: its line is printed, and its database judged, once a run.
   modeLinePrinted = false;
   decided = undefined;
+  settled = undefined;
   startRunWithoutRefusal();
   current = {
     mode,
@@ -263,7 +277,19 @@ export function environmentFolder(): string | undefined {
  */
 function runDatabase(): DatabaseTarget | undefined {
   if (!current) return undefined;
-  decided ??= databaseTarget({
+  if (decided === undefined) {
+    const byAddress = databaseTarget(runAddressInput());
+    decided = {
+      ...byAddress,
+      place: settledPlace(byAddress.place, recordFor(byAddress)),
+    };
+  }
+  return decided;
+}
+
+/** The run's database settings, as its connection reads them. */
+function runAddressInput(): DatabaseAddressInput & { folder: string } {
+  return {
     // The URL the run's commands connect with: the direct one where it is set.
     url: schemaDatabaseUrl(process.env)?.url,
     dialect: process.env.DB_DIALECT,
@@ -271,8 +297,61 @@ function runDatabase(): DatabaseTarget | undefined {
     // Where the connection resolves a relative file: the folder the
     // process is in now, which a command told to work elsewhere has entered.
     folder: process.cwd(),
-  });
-  return decided;
+  };
+}
+
+/** A database in the words of its line: its kind, dialect and target. */
+function identityOf(database: DatabaseTarget): string {
+  return `${database.kind}\u0000${database.dialect ?? ""}\u0000${database.target}`;
+}
+
+/**
+ * What was read from `database` before the run's first line, or nothing where
+ * nothing was read from that database: a run that has since entered another
+ * folder names another database, and is never judged by the first one's
+ * record.
+ */
+function recordFor(database: DatabaseTarget): DatabaseRecord {
+  return settled !== undefined && settled.database === identityOf(database)
+    ? settled.record
+    : NOT_REACHED;
+}
+
+/** The record as `cli/database-record` reads it, loaded only when a run asks. */
+async function readRecord(source: RecordSource): Promise<DatabaseRecord> {
+  const { readRunDatabaseRecord } = await import("./database-record");
+  return readRunDatabaseRecord(source);
+}
+
+/**
+ * Reads what the run's database holds for where it is, its environment stamp
+ * and development mark, once a run and before its first line names the
+ * database, so the line and every rule that reads the run's one answer judge
+ * the database by what it holds as well as by its address: a database stamped
+ * `production` is live on this machine too, and one marked as a development
+ * copy is local wherever it is. Reads nothing where the run's answer is
+ * already decided, where there is no database or none of a known dialect, and
+ * where the settings name two databases (refused before either opens).
+ * `read` stands in for the reading in a test.
+ */
+export async function settleRunDatabase(
+  read: (source: RecordSource) => Promise<DatabaseRecord> = readRecord
+): Promise<void> {
+  if (!current || decided !== undefined || settled !== undefined) return;
+  if (runSettingsRefusal() !== undefined) return;
+  const input = runAddressInput();
+  const address = readDatabaseAddress(input);
+  if (input.url === undefined) return;
+  let source: RecordSource;
+  if (address.kind === "sqlite") {
+    source = { dialect: "sqlite", url: input.url, file: address.file };
+  } else if (address.kind === "server") {
+    source = { dialect: address.dialect, url: input.url };
+  } else {
+    return;
+  }
+  const record = await read(source);
+  settled = { database: identityOf(databaseTarget(input)), record };
 }
 
 /**
@@ -354,6 +433,26 @@ const LIVE_HINT =
   "This database isn't on this machine. If it's a development copy: nextly db mark-dev";
 
 /**
+ * What a live database's line adds outside a deploy pipeline: why it is live
+ * where what it holds decided that, since a database stamped `staging` or
+ * `production` can't be marked as a development copy and the hint to mark it
+ * would send the person to a refusal; else how to mark a development copy.
+ */
+function liveHint(database: DatabaseTarget): string {
+  const record = recordFor(database);
+  if (record.kind === "unreadable") {
+    return "This database's environment stamp can't be read, so it is treated as live.";
+  }
+  if (
+    record.kind === "read" &&
+    (record.stamp === "production" || record.stamp === "staging")
+  ) {
+    return `This database is stamped ${record.stamp}, so it is live wherever it is.`;
+  }
+  return LIVE_HINT;
+}
+
+/**
  * Whether this run is a CI or hosting build's, where a live database is the
  * one it means to reach, so the line needs no hint. The one list of CI and
  * host markers, telemetry's, read through its light entry so the first line
@@ -426,8 +525,8 @@ export function announceMode(): void {
   modeLinePrinted = true;
   const place = decided?.kind === "none" ? undefined : decided?.place;
   writeModeLine(colored(line, place));
-  if (place === "live" && !inDeployPipeline()) {
-    const hint = `  ${LIVE_HINT}`;
+  if (place === "live" && decided !== undefined && !inDeployPipeline()) {
+    const hint = `  ${liveHint(decided)}`;
     writeModeLine(runLineInColor() ? pc.dim(hint) : hint);
   }
 }

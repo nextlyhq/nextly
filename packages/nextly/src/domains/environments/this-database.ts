@@ -28,13 +28,14 @@
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import type { DatabaseRecord } from "../../shared/lib/database-place";
 import type { Logger } from "../../shared/types";
 import { MetaService } from "../meta/services/meta-service";
 
 import { ruleInputsOfThisProcess } from "./deploy";
 import type { SiteEnvironment } from "./environments";
 import { decideSiteEnvironment } from "./service";
-import { readSiteRecord } from "./stamp/store";
+import { readSiteRecord, type StoredSiteRecord } from "./stamp/store";
 
 /**
  * The environment of the database a command connected to, and whether a
@@ -97,6 +98,68 @@ async function heldUnder(
 }
 
 /**
+ * The site's record as `adapter`'s database holds it, read writing nothing, or
+ * `no-table` for a database with no table for it (one `nextly migrate` has not
+ * prepared). Throws where the table is there, or couldn't be looked for, and
+ * the read failed: such a database may hold any record, so each caller takes
+ * it as unreadable, never as none.
+ */
+async function siteRecordOn(
+  adapter: DrizzleAdapter,
+  meta: MetaService
+): Promise<StoredSiteRecord | { kind: "no-table" }> {
+  if (!(await adapter.tableExists(META_TABLE))) return { kind: "no-table" };
+  return readSiteRecord(meta);
+}
+
+/**
+ * What the database holds for where it is (`settledPlace`), from the record
+ * as read: its stamp's environment and whether it carries a development mark,
+ * both kept in the one row; a row this release can't read is unreadable.
+ */
+function placeRecordOf(
+  found: StoredSiteRecord | { kind: "no-table" }
+): DatabaseRecord {
+  switch (found.kind) {
+    case "no-table":
+    case "absent":
+      return { kind: "read", stamp: null, marked: false };
+    case "unreadable":
+      return { kind: "unreadable" };
+    case "present":
+      return {
+        kind: "read",
+        stamp: found.record.stamp?.environment ?? null,
+        marked: found.record.developmentMark !== null,
+      };
+  }
+}
+
+/**
+ * What `adapter`'s database holds for where it is: its stamp and its
+ * development mark, read on that connection, writing nothing. A read that
+ * fails is unreadable, as a record this release can't read is: either may
+ * hold a `production` stamp.
+ *
+ * @experimental
+ */
+export async function readThisDatabaseRecord(
+  adapter: DrizzleAdapter,
+  logger: Logger
+): Promise<DatabaseRecord> {
+  try {
+    return placeRecordOf(
+      await siteRecordOn(adapter, new MetaService(adapter, logger))
+    );
+  } catch (error) {
+    logger.debug(
+      `This database's environment stamp was not read: ${error instanceof Error ? error.message : String(error)}`
+    );
+    return { kind: "unreadable" };
+  }
+}
+
+/**
  * What a command on this machine can know of `adapter`'s database's
  * environment and held state, read on its connection, writing nothing.
  *
@@ -115,9 +178,10 @@ export async function readThisDatabaseEnvironment(
   let found: Awaited<ReturnType<typeof readSiteRecord>>;
   const meta = new MetaService(adapter, logger);
   try {
+    const read = await siteRecordOn(adapter, meta);
     // No table for the stamp: a database `nextly migrate` has not prepared, which has none.
-    if (!(await adapter.tableExists(META_TABLE))) return NO_STAMP;
-    found = await readSiteRecord(meta);
+    if (read.kind === "no-table") return NO_STAMP;
+    found = read;
   } catch (error) {
     // The table is there, or couldn't be looked for, and the read failed: the database may
     // carry any stamp, so it is unknown, never taken for none.
