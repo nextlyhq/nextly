@@ -120,6 +120,10 @@ export const OPERATIONS_WITHOUT_PERMISSION: Readonly<
   // Reads the plugin catalogue shipped with Nextly and the project's configuration, no site data.
   "plugins.search": "project",
   "schema.pull": "project",
+  // Compare two saved sites: each is reached through its own door with the person's sign-in, and
+  // checks them there; nothing on this machine but the saved-sites file is read.
+  "data.diff": "project",
+  "sites.diff": "project",
   // The project's saved-sites file: read or changed with no site data reached.
   "sites.add": "project",
   "sites.list": "project",
@@ -531,6 +535,25 @@ function ownApprovalRequestsProblems(op: OperationDefinition): string[] {
   ];
 }
 
+/**
+ * An operation that reads as the person, each collection and Single checked as it is read: only
+ * core's, and only a read, since no one permission stands for what it reaches.
+ */
+function personReadsProblems(op: OperationDefinition): string[] {
+  const problems: string[] = [];
+  if (op.source?.kind !== "core") {
+    problems.push(
+      "it reads as the person with no one permission (person-reads), which only Nextly's own operations may"
+    );
+  }
+  if (mayWrite(op)) {
+    problems.push(
+      "an operation that reads as the person with no one permission (person-reads) may only read"
+    );
+  }
+  return problems;
+}
+
 /** A project or maintenance operation stays on the doors it is safe on. */
 function unpermittedDoorProblems(
   op: OperationDefinition,
@@ -564,13 +587,14 @@ function permissionNameProblems(name: unknown): string[] {
  */
 const JUDGED_OTHERWISE: Readonly<
   Record<
-    "own-data" | "background-run" | "own-approval-requests",
+    "own-data" | "background-run" | "own-approval-requests" | "person-reads",
     (op: OperationDefinition) => string[]
   >
 > = {
   "own-data": ownDataProblems,
   "background-run": backgroundRunProblems,
   "own-approval-requests": ownApprovalRequestsProblems,
+  "person-reads": personReadsProblems,
 };
 
 /** Whether `kind` is one of the kinds judged otherwise. */
@@ -1036,6 +1060,27 @@ function handOverProblems(op: OperationDefinition): string[] {
 }
 
 /**
+ * The site-facts mark: a yes, or left out, and only on one of core's reads. The facts it is handed
+ * (the schema's collections and Singles, the site's setup) are read past any one permission, so
+ * no plugin's operation, and nothing that writes, is handed them.
+ */
+const siteFactsMarkProblems: DefinitionCheck = op => {
+  const problems = yesOrLeftOut("site-facts", op.readsSiteFacts);
+  if (op.readsSiteFacts !== true) return problems;
+  if (op.source?.kind !== "core") {
+    problems.push(
+      "it is handed the site's schema and setup facts, which only Nextly's own operations may be"
+    );
+  }
+  if (mayWrite(op)) {
+    problems.push(
+      "it is handed the site's schema and setup facts, which only a read may be"
+    );
+  }
+  return problems;
+};
+
+/**
  * What it does to content: reads it, at the read level, or writes it, above it; or left out. A
  * write declared at the read level would let an agent change content under a read's approval.
  */
@@ -1122,6 +1167,7 @@ const DEFINITION_CHECKS: readonly DefinitionCheck[] = [
   secretInputsProblems,
   personOnlyMarkProblems,
   pageOnlyMarkProblems,
+  siteFactsMarkProblems,
   contentMarkProblems,
   positionalProblems,
   exampleShapeProblems,

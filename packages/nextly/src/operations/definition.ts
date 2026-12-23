@@ -15,6 +15,7 @@
 import type { Nextly } from "../direct-api/nextly";
 import type { JsonValue } from "../direct-api/types/jobs";
 import type { ApprovalRequestView } from "../domains/agent-access/approvals/request-view";
+import type { SiteFacts } from "../domains/environments/diff/site-facts";
 
 import type { OperationRunsContext } from "./long/runs";
 import type {
@@ -102,6 +103,12 @@ export interface OperationEffects {
  *   (`OperationContext.approvals`). Only a door that knows the caller's
  *   sign-in hands them, so on any other door, and for an API key, the run is
  *   refused. Only core's `approvals.` operations may declare it.
+ * - `person-reads`: reads only what the person may read, each collection and
+ *   Single checked by its own permission as it is read, so no one permission
+ *   stands for the run: one the person may not read is named as such rather
+ *   than read. Runs as the person, never as no one. Only core's operations
+ *   may declare it, and only to read.
+ *   Experimental: its name may change.
  *   Experimental: its name and what it hands may change.
  *
  * The kinds without a fixed permission each carry the reason, so a reader of
@@ -116,7 +123,9 @@ export type OperationPermission =
         | "own-data"
         | "background-run"
         /** @experimental */
-        | "own-approval-requests";
+        | "own-approval-requests"
+        /** @experimental */
+        | "person-reads";
       readonly reason: string;
     };
 
@@ -396,6 +405,15 @@ export interface OperationSite {
 }
 
 /**
+ * The site's own facts that the Direct API does not answer: which
+ * collections and Singles its schema has, and how it is set up. Handed only
+ * to an operation that declares `readsSiteFacts`, on a door that gives them.
+ *
+ * @experimental
+ */
+export type OperationSiteFacts = SiteFacts;
+
+/**
  * The approval requests made through the caller's own command-line sign-in
  * and the agent passes made from it, as an operation that declares the
  * `own-approval-requests` permission is handed them: held to that sign-in
@@ -552,6 +570,13 @@ export interface OperationContext {
    */
   readonly apiKeys?: OperationApiKeysContext;
   /**
+   * The site's schema and setup facts: given only to an operation that
+   * declares `readsSiteFacts`, on a door that gives them.
+   *
+   * @experimental
+   */
+  readonly siteFacts?: OperationSiteFacts;
+  /**
    * The configuration file the run was pointed at (`--config`), for project
    * work on the person's machine: an operation that reads the project's
    * configuration loads this file rather than the one its folder's search
@@ -694,6 +719,15 @@ export interface OperationDefinition<
    * @experimental
    */
   readonly handsOver?: true;
+  /**
+   * Set on a read that is handed the site's schema and setup facts
+   * (`OperationContext.siteFacts`): which collections and Singles there are,
+   * and the facts a comparison of two sites' setup reads. Core's operations
+   * only, at the read level. Left out on every other operation.
+   *
+   * @experimental
+   */
+  readonly readsSiteFacts?: true;
   /**
    * Whether it reads or writes a collection's or Single's content: its command takes
    * `--locale <code>`, for one language. Left out on an operation that touches no content.

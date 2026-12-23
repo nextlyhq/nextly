@@ -193,9 +193,12 @@ const MEDIA_COLLECTION = "media";
 
 /**
  * The type of the storage adapter the media library writes through, or
- * nothing when storage could not say.
+ * nothing when storage could not say. Also what `sites diff` names as a
+ * site's storage, so both say the same.
+ *
+ * @experimental
  */
-function storageType(): { type?: string } {
+export function storageType(): { type?: string } {
   try {
     const type = container
       .get<{ getStorageType: (collection?: string) => string }>("mediaStorage")

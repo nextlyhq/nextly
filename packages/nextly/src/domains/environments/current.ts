@@ -27,7 +27,7 @@ import {
   logSiteEnvironment,
   type SiteEnvironmentState,
 } from "./service";
-import { databaseFingerprint } from "./stamp/fingerprint";
+import { databaseFingerprint, storageFingerprint } from "./stamp/fingerprint";
 
 // The name carries the shape's version (`_v1`), raised with any change to it:
 // a dev server keeps `globalThis` across a module reload, and must not hand
@@ -77,6 +77,18 @@ function storageLocationOf(): string | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The fingerprint of where the site keeps its media now, as a stamp records
+ * it (`storageFingerprint`), or null where storage is not registered. Two
+ * sites answering the same keep their media in the same storage and folder.
+ *
+ * @experimental
+ */
+export function thisStorageFingerprint(): string | null {
+  const location = storageLocationOf();
+  return location === null ? null : storageFingerprint(location);
 }
 
 /**

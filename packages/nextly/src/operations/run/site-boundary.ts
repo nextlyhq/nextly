@@ -122,6 +122,28 @@ const NAMED_READS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * Reads of namespaces that are not in `NAMESPACES`, each added by name with
+ * why. Only the read named is answered: every other call of its namespace is
+ * refused, writes above all.
+ */
+const NAMED_ONLY_READS: ReadonlySet<string> = new Set([
+  // The roles' slugs a comparison of two sites' setup names. Read as the
+  // person, so one who may not read roles is refused by the read itself.
+  "roles.find",
+]);
+
+/** The namespaces `NAMED_ONLY_READS` reaches into, each by the first word of its calls. */
+const NAMED_ONLY_NAMESPACES: ReadonlySet<string> = new Set(
+  [...NAMED_ONLY_READS].map(call => call.slice(0, call.indexOf(".")))
+);
+
+/** Whether `call` is in a namespace reached only for the reads named in `NAMED_ONLY_READS`. */
+function inNamedOnlyNamespace(call: string): boolean {
+  const dot = call.indexOf(".");
+  return NAMED_ONLY_NAMESPACES.has(dot === -1 ? call : call.slice(0, dot));
+}
+
+/**
  * The options a person's call may not carry, whatever their value: each key
  * the Direct API reads for its caller (`CALLER_OPTION_KEYS`), and
  * `frameworkFilter`, the framework's word that a `where` is its own, which
@@ -807,6 +829,20 @@ function boundedNamespace(namespace: object, held: Held, path: string): object {
       if (listed(bounds)) throw refused("not on the list", call);
       return value;
     }
+    // A namespace reached for named reads alone answers only those.
+    if (inNamedOnlyNamespace(call)) {
+      if (listed(bounds) && !NAMED_ONLY_READS.has(call)) {
+        throw refused("not on the list", call);
+      }
+      return boundedCall(
+        namespace,
+        value as (...a: unknown[]) => unknown,
+        held,
+        key,
+        call,
+        NAMED_ONLY_READS.has(call)
+      );
+    }
     const read = NAMESPACE_READS.has(key) || NAMED_READS.has(call);
     return boundedCall(
       namespace,
@@ -826,7 +862,11 @@ function boundedNextly(nextly: object, held: Held): object {
     // The list first: a property off it is never read, so a getter of one
     // does no work before the refusal.
     const read = TOP_READS.has(key);
-    const open = read || TOP_WRITES.has(key) || NAMESPACES.has(key);
+    const open =
+      read ||
+      TOP_WRITES.has(key) ||
+      NAMESPACES.has(key) ||
+      NAMED_ONLY_NAMESPACES.has(key);
     if (listed(held.bounds) && !open) throw refused("not on the list", key);
     const value: unknown = Reflect.get(nextly, key, nextly);
     if (typeof value === "function") {

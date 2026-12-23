@@ -1,0 +1,63 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`contentMarkdown > gives a table a pull request can show, then the entries that differ 1`] = `
+"### Content: production → staging
+
+Schema version: 20261201\\_init → 20261215\\_tags
+
+| | production | staging | Added | Changed | Missing |
+|---|---:|---:|---:|---:|---:|
+| pages | 1 | 1 | 0 | 0 | 0 |
+| posts | 3 | 3 | 1 | 1 | 1 |
+| secrets | 1 | - | not compared: you may not read it on staging |  |  |
+| tags | 0 | - | only on production |  |  |
+| Single: site-settings | 1 | 1 | 0 | 1 | 0 |
+
+#### posts
+
+- Added: p4 Fourth \\| with a pipe
+- Changed: p2 Second, edited (title)
+- Missing: p3 Third
+
+#### site-settings
+
+- Changed: site-settings (tagline)"
+`;
+
+exports[`contentText > shows each collection and Single, both counts, and the entries that differ 1`] = `
+"production → staging
+  schema version  20261201_init → 20261215_tags
+
+Collections
+  pages          1 → 1  same
+  posts          3 → 3  1 added, 1 changed, 1 missing
+      + p4  Fourth | with a pipe
+      ~ p2  Second, edited  (title)
+      - p3  Third
+  secrets        1 → -  not compared: you may not read it on staging
+  tags           0 → -  only on production
+
+Singles
+  site-settings  1 → 1  1 changed
+      ~ site-settings  (tagline)
+
+4 of 5 collections and Singles differ. + added on staging, ~ changed, - missing from staging."
+`;
+
+exports[`setupText > lines the two sites up, marking each fact that differs 1`] = `
+"                               production                  staging
+  Nextly                       0.0.2-alpha.106             0.0.2-alpha.106
+  Schema version               20261201_init               20261201_init
+≠ Environment                  production                  staging
+  Plugin @nextlyhq/plugin-seo  0.0.2-alpha.106             0.0.2-alpha.106
+  Roles                        admin, editor, super-admin  admin, editor, super-admin
+  Email provider               Resend                      Resend
+≠ Catch-all address            not set                     set
+≠ Webhooks                     normal                      one-by-one
+  Storage                      s3                          s3
+  Changed defaults             none                        none
+
+Warning: production and staging keep their media in the same storage and folder: deleting a file on one deletes it for both.
+
+3 of 10 facts differ."
+`;

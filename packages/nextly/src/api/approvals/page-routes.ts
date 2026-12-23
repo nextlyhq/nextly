@@ -173,8 +173,8 @@ async function decisionOf(request: Request): Promise<boolean> {
  * - `permission`: that stored permission;
  * - `background-run`: the permission to follow every background run, since
  *   the page can't tell which run the item reads or steers;
- * - `own-data` and `own-approval-requests`: to be the person the run acts
- *   for, and no more;
+ * - `own-data`, `own-approval-requests` and `person-reads`: to be the
+ *   person the run acts for, and no more;
  * - `project` and `maintenance`: never, since no site door runs them and the
  *   page can't show what they would do.
  *
@@ -193,6 +193,7 @@ function approverNeedOf(permission: OperationPermission): ApproverNeed {
       return { kind: "permission", name: MANAGE_BACKGROUND_JOBS };
     case "own-data":
     case "own-approval-requests":
+    case "person-reads":
       return { kind: "the-person" };
     case "project":
     case "maintenance":

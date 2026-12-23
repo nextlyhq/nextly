@@ -161,6 +161,11 @@ export async function accessFor(
       // A plugin reading its own data needs no stored permission, but it
       // still runs as a person, never as no one.
       return asPerson(op, caller);
+    case "person-reads":
+      // Core's reads that reach each collection and Single as the person:
+      // every read is checked by its own permission as it is made, so no one
+      // permission is asked here, and it never runs as no one.
+      return asPerson(op, caller);
     case "maintenance":
       if (!mayRunWithoutPermission(op, "maintenance")) {
         return refused(operationNotTrusted(op.command, "maintenance"));

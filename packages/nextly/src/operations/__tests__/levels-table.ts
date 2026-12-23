@@ -165,6 +165,42 @@ export const CORE_LEVELS_TABLE: Readonly<Record<string, LevelsRow>> = {
     chatExposed: false,
     personOnly: false,
   },
+  // On a site: counts and hashes of the content the person may read there, never a value.
+  "data.summary": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // On a site: its versions, plugins, roles and sending setup, never a secret.
+  "sites.describe": {
+    level: "read",
+    raises: [],
+    effects: PLAIN,
+    doors: ["site"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  // Reads two saved sites through their doors and compares them: outside this machine, writes
+  // nothing.
+  "data.diff": {
+    level: "read",
+    raises: [],
+    effects: { ...PLAIN, outside: true },
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
+  "sites.diff": {
+    level: "read",
+    raises: [],
+    effects: { ...PLAIN, outside: true },
+    doors: ["local"],
+    chatExposed: false,
+    personOnly: false,
+  },
   // Says whether this machine sends usage data: reads only the environment and its setting.
   "telemetry.status": {
     level: "read",
@@ -269,12 +305,14 @@ export const MAINTENANCE_ROWS: readonly string[] = [
 
 /**
  * Project work, touching files in the project, or this machine's own
- * settings, and no site data: types, migration files, schema pull, widgets,
- * adding plugins and the usage-data setting.
+ * settings, and no site data on this machine: types, migration files, schema
+ * pull, widgets, adding plugins, the usage-data setting, and comparing two
+ * saved sites, which each check the person on their own door.
  */
 export const PROJECT_ROWS: readonly string[] = [
   "commands.list",
   "completion",
+  "data.diff",
   "info",
   "migrations.create",
   "plugins.add",
@@ -283,6 +321,7 @@ export const PROJECT_ROWS: readonly string[] = [
   "plugins.search",
   "schema.pull",
   "sites.add",
+  "sites.diff",
   "sites.list",
   "sites.remove",
   "telemetry.disable",

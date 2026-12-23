@@ -68,17 +68,17 @@ export interface SiteContentSummary {
   readonly scopes: readonly ContentScopeSummary[];
 }
 
-/** An entry a comparison names. */
-export interface EntryRef {
-  readonly id: string;
-  readonly title: string | null;
-}
+/** An entry a comparison names. @experimental */
+export const entryRefSchema = z.object({
+  id: z.string(),
+  title: z.string().nullable(),
+});
 
-/** An entry both sites hold, whose readable fields differ. */
-export interface ChangedEntry extends EntryRef {
+/** An entry both sites hold, whose readable fields differ. @experimental */
+export const changedEntrySchema = entryRefSchema.extend({
   /** The fields readable on both sides whose values differ, by name. */
-  readonly fields: readonly string[];
-}
+  fields: z.array(z.string()),
+});
 
 /**
  * How a collection or Single compares:
@@ -88,43 +88,62 @@ export interface ChangedEntry extends EntryRef {
  * - `not-readable`: both have it, and the person may not read it on one or
  *   both, so nothing of it is compared.
  */
-export type ScopeState =
-  | "same"
-  | "differs"
-  | "only-from"
-  | "only-to"
-  | "not-readable";
+export const SCOPE_STATES = [
+  "same",
+  "differs",
+  "only-from",
+  "only-to",
+  "not-readable",
+] as const;
 
 /** One side of a scope's comparison: whether the person could read it, and its count. */
-export interface ScopeSide {
-  readonly readable: boolean;
-  readonly count: number | null;
-}
+const scopeSideSchema = z.object({
+  readable: z.boolean(),
+  count: z.number().int().nonnegative().nullable(),
+});
 
 /** @experimental */
-export interface ScopeDiff {
-  readonly kind: ContentScopeSummary["kind"];
-  readonly slug: string;
-  readonly state: ScopeState;
-  readonly from: ScopeSide;
-  readonly to: ScopeSide;
+export const scopeDiffSchema = z.object({
+  kind: z.enum(CONTENT_SCOPE_KINDS),
+  slug: z.string(),
+  state: z.enum(SCOPE_STATES),
+  from: scopeSideSchema,
+  to: scopeSideSchema,
   /** On the second site and not the first. */
-  readonly added: readonly EntryRef[];
-  readonly changed: readonly ChangedEntry[];
+  added: z.array(entryRefSchema),
+  changed: z.array(changedEntrySchema),
   /** On the first site and not the second. */
-  readonly missing: readonly EntryRef[];
+  missing: z.array(entryRefSchema),
   /** Fields readable on one side only, never compared. */
-  readonly notCompared: readonly string[];
-}
+  notCompared: z.array(z.string()),
+});
+
+const comparedSiteSchema = z.object({
+  site: z.string(),
+  schemaVersion: z.string().nullable(),
+});
 
 /** @experimental */
-export interface ContentDiff {
-  readonly from: { readonly site: string; readonly schemaVersion: string | null };
-  readonly to: { readonly site: string; readonly schemaVersion: string | null };
-  readonly scopes: readonly ScopeDiff[];
+export const contentDiffSchema = z.object({
+  from: comparedSiteSchema,
+  to: comparedSiteSchema,
+  scopes: z.array(scopeDiffSchema),
   /** Whether every scope is the same on both sides. */
-  readonly same: boolean;
-}
+  same: z.boolean(),
+});
+
+/** @experimental */
+export type EntryRef = z.output<typeof entryRefSchema>;
+/** @experimental */
+export type ChangedEntry = z.output<typeof changedEntrySchema>;
+/** @experimental */
+export type ScopeState = (typeof SCOPE_STATES)[number];
+/** @experimental */
+export type ScopeSide = z.output<typeof scopeSideSchema>;
+/** @experimental */
+export type ScopeDiff = z.output<typeof scopeDiffSchema>;
+/** @experimental */
+export type ContentDiff = z.output<typeof contentDiffSchema>;
 
 /**
  * `value` as one string, the same for the same value: object keys sorted at

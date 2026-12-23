@@ -234,10 +234,15 @@ function contextFor(
   // The person's keys only for an operation that hands a secret over: no
   // other operation's code is handed a way to make one.
   const apiKeys = op.handsOver === true ? dependencies.apiKeys : undefined;
+  // The site's schema and setup facts only for an operation that declares it
+  // reads them: no other operation's code is handed them.
+  const siteFacts =
+    op.readsSiteFacts === true ? dependencies.siteFacts : undefined;
   const handed = {
     ...(runs === undefined ? {} : { runs }),
     ...(approvals === undefined ? {} : { approvals }),
     ...(apiKeys === undefined ? {} : { apiKeys }),
+    ...(siteFacts === undefined ? {} : { siteFacts }),
   };
   if (access.kind === "project") {
     // Project work reads the project's own files: the configuration file the caller named, where

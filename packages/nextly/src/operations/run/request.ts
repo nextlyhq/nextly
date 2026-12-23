@@ -15,6 +15,7 @@ import type {
   OperationHandOver,
   OperationPlan,
   OperationSite,
+  OperationSiteFacts,
   RunPerson,
 } from "../definition";
 import type { OperationJob } from "../long/job";
@@ -132,6 +133,13 @@ export interface OperationRunDependencies {
    * @experimental
    */
   readonly apiKeys?: OperationApiKeysContext;
+  /**
+   * The site's schema and setup facts: what an operation that declares
+   * `readsSiteFacts` is handed. Left out by a door that gives none.
+   *
+   * @experimental
+   */
+  readonly siteFacts?: OperationSiteFacts;
 }
 
 /**

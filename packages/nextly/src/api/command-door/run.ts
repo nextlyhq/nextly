@@ -66,7 +66,10 @@ import {
 } from "../../domains/command-door/door-level";
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 import { NextlyError } from "../../errors/nextly-error";
-import type { OperationApiKeysContext } from "../../operations/definition";
+import type {
+  OperationApiKeysContext,
+  OperationSiteFacts,
+} from "../../operations/definition";
 import type { ListedOperation, OperationList } from "../../operations/list";
 import type { OperationRunRecord } from "../../operations/long/runs";
 import type { OperationRunActivity } from "../../operations/run/activity";
@@ -122,6 +125,13 @@ export interface CommandDoorActor {
    * hands a secret over is handed them. Left out where the site makes none.
    */
   readonly apiKeys?: OperationApiKeysContext;
+  /**
+   * The site's schema and setup facts, as an operation that declares it
+   * reads them is handed them. Left out where the site gives none.
+   *
+   * @experimental
+   */
+  readonly siteFacts?: OperationSiteFacts;
 }
 
 /** What the door runs operations with. */
@@ -551,6 +561,9 @@ export async function runAtCommandDoor(
       runs: { record: deps.runs(), operations: list.operations },
       ...ownApprovalsOf(caller, origin, deps.approvals),
       ...(actor.apiKeys === undefined ? {} : { apiKeys: actor.apiKeys }),
+      ...(actor.siteFacts === undefined
+        ? {}
+        : { siteFacts: actor.siteFacts }),
     }
   );
   return answerOf(op, outcome);
