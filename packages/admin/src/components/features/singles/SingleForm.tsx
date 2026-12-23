@@ -1653,6 +1653,9 @@ export function SingleForm({
       queryKey: singleDocumentKeys.detail(schema.slug),
       version: version.startedFrom,
       fields: allFields,
+      // Counted as a save: the discard moves no timestamp the preview reads,
+      // so the pane reloads on the count.
+      onDiscarded: () => setSavedCount(n => n + 1),
     },
   });
   hasUnsavedWorkNow.current = hasUnsavedWork;

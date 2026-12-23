@@ -889,6 +889,7 @@ export function PublishPartsDialog(
         />
         <DiscardSharedOffer
           refusal={refusal}
+          onScreen={props.currentLocale}
           offer={props.sharedDiscardOffer}
           onDiscard={props.onDiscardSharedChanges}
           onClose={() => onOpenChange(false)}
@@ -1021,23 +1022,46 @@ function Facts({ facts }: { facts: readonly string[] }): JSX.Element | null {
 }
 
 /**
+ * Whether the refusal is over the shared changes of the language on screen:
+ * the only language the editor's discard reaches. Kept whole, a publish of
+ * another language chosen in the dialog can be refused over that language's
+ * own changes, which a discard from this editor would not touch.
+ */
+function sharedEditsRefusedFor(
+  refusal: unknown,
+  language: string | undefined
+): boolean {
+  if (language === undefined) return false;
+  return validationIssues(refusal).some(
+    issue => issue.code === SHARED_EDITS_PENDING && issue.locale === language
+  );
+}
+
+/**
  * The way to publish a language alone when it is refused over its shared
  * changes: discard them, which the editor asks before doing. Drawn only for
- * that refusal, and only as the editor offers it: the action, or why it
- * waits, in the words its status line uses.
+ * that refusal of the language on screen, and only as the editor offers it:
+ * the action, or why it waits, in the words its status line uses.
  */
 function DiscardSharedOffer({
   refusal,
+  onScreen,
   offer,
   onDiscard,
   onClose,
 }: {
   refusal: unknown;
+  /** The language on screen, whose shared changes the editor's discard reaches. */
+  onScreen: string | undefined;
   offer: SharedDiscardOffer | undefined;
   onDiscard: (() => void) | undefined;
   onClose: () => void;
 }): JSX.Element | null {
-  if (onDiscard === undefined || offer === undefined || !needsShared(refusal)) {
+  if (
+    onDiscard === undefined ||
+    offer === undefined ||
+    !sharedEditsRefusedFor(refusal, onScreen)
+  ) {
     return null;
   }
   if (!offer.offered) {

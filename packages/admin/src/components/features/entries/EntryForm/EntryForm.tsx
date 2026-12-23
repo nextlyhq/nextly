@@ -1164,6 +1164,9 @@ export function EntryForm({
       queryKey: entryKeys.detail(collection.name, String(entry?.id ?? "")),
       version: versionStartedFrom,
       fields: allFields,
+      // Counted as a save, as a recovery's rewrite is: the discard moves no
+      // timestamp the preview reads, so the pane reloads on the count.
+      onDiscarded: () => setSavedCount(n => n + 1),
     },
   });
 

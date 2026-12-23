@@ -40,8 +40,14 @@ function useDiscardSharedChanges(args: {
   version: () => string | undefined;
   /** The document's fields, whose labels the editor is told the outcome in. */
   fields: readonly { name?: unknown; label?: unknown }[];
+  /**
+   * Told once a discard has landed. It keeps the pending change and its
+   * timestamps, so nothing the preview reads moves: the editor counts it as a
+   * save, as it counts a recovery's rewrite, and the preview reloads.
+   */
+  onDiscarded?: () => void;
 }): () => Promise<void> {
-  const { scope, locale, queryKey, version, fields } = args;
+  const { scope, locale, queryKey, version, fields, onDiscarded } = args;
   const queryClient = useQueryClient();
   // A field by its label where it has one, else by its name.
   const labelOf = useMemo(() => fieldLabelIn(fields), [fields]);
@@ -67,6 +73,8 @@ function useDiscardSharedChanges(args: {
       );
       throw error;
     }
+    // The discard landed: the editor counts it, so its preview reloads.
+    onDiscarded?.();
     // After the toast: a reload that fails is said on its own, the discard
     // having been done.
     try {
@@ -76,7 +84,7 @@ function useDiscardSharedChanges(args: {
         "The shared changes were discarded, but the page couldn't be read again. Reload it to see the current values."
       );
     }
-  }, [scope, locale, queryKey, version, labelOf, queryClient]);
+  }, [scope, locale, queryKey, version, labelOf, queryClient, onDiscarded]);
 }
 
 /**

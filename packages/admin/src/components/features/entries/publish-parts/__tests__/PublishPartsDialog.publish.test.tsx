@@ -88,14 +88,14 @@ function serve(
   );
 }
 
-function refusal(path: string, code: string, message: string) {
+function refusal(path: string, code: string, message: string, locale?: string) {
   return parseApiError(
     {
       error: {
         code: "VALIDATION_ERROR",
         message: "Validation failed.",
         requestId: "r1",
-        data: { errors: [{ path, code, message }] },
+        data: { errors: [{ path, code, message, locale }] },
       },
     },
     400
@@ -305,7 +305,8 @@ describe("the parts listed", () => {
       refusal(
         "tagline",
         "SHARED_EDITS_PENDING",
-        "English (en)'s pending change also edits tagline."
+        "English (en)'s pending change also edits tagline.",
+        "en"
       )
     );
     const onOpenChange = vi.fn();
@@ -324,9 +325,38 @@ describe("the parts listed", () => {
     expect(onDiscardSharedChanges).toHaveBeenCalledTimes(1);
   });
 
+  it("offers the discard only for the language on screen: Spanish refused with English on screen offers none, and English's discard is never asked", async () => {
+    const onDiscardSharedChanges = vi.fn();
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.", "es")
+    );
+    const spanish = open({
+      onDiscardSharedChanges,
+      sharedDiscardOffer: { offered: true },
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Shared changes from Spanish are waiting to be published"
+    );
+    expect(
+      screen.queryByRole("button", { name: "Discard shared changes" })
+    ).toBeNull();
+    expect(onDiscardSharedChanges).not.toHaveBeenCalled();
+    spanish.unmount();
+
+    // The same dialog, refused over English, the language on screen: offered.
+    api.publishParts.mockRejectedValue(
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.", "en")
+    );
+    open({ onDiscardSharedChanges, sharedDiscardOffer: { offered: true } });
+    await screen.findByRole("alert");
+    expect(
+      screen.getByRole("button", { name: "Discard shared changes" })
+    ).toBeInTheDocument();
+  });
+
   it("offers no discard where the page gives no way to make one", async () => {
     api.publishParts.mockRejectedValue(
-      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.")
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.", "en")
     );
     open({ sharedDiscardOffer: { offered: true } });
     await screen.findByRole("alert");
@@ -337,7 +367,7 @@ describe("the parts listed", () => {
 
   it("offers no discard where the editor offers none, as for an author who may not save", async () => {
     api.publishParts.mockRejectedValue(
-      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.")
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.", "en")
     );
     open({ onDiscardSharedChanges: vi.fn() });
     await screen.findByRole("alert");
@@ -349,7 +379,7 @@ describe("the parts listed", () => {
 
   it("says why the discard waits while unsaved edits hold it, offering no button", async () => {
     api.publishParts.mockRejectedValue(
-      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.")
+      refusal("tagline", "SHARED_EDITS_PENDING", "Also edits tagline.", "en")
     );
     const onDiscardSharedChanges = vi.fn();
     open({

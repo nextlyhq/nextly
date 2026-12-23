@@ -3,7 +3,8 @@
  * language's shared changes, so the dialog never offers a discard the form
  * cannot open: the discard itself, why it waits, or nothing. And the
  * confirmation opens from the note's action, or from a request the dialog
- * makes, with or without the note drawn.
+ * makes, with or without the note drawn. A discard that lands is told to the
+ * editor, which moves its preview on.
  */
 import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -12,11 +13,22 @@ import { describe, expect, it, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
 
 import {
+  act,
   createTestQueryClient,
   render,
   renderHook,
   screen,
 } from "@admin/__tests__/utils";
+
+const api = vi.hoisted(() => ({ discard: vi.fn() }));
+vi.mock("@admin/services/versionApi", async importOriginal => {
+  const real =
+    await importOriginal<typeof import("@admin/services/versionApi")>();
+  return {
+    ...real,
+    versionApi: { ...real.versionApi, discardSharedChanges: api.discard },
+  };
+});
 
 import { SAVE_FIRST, type SharedDiscardOffer } from "../shared-changes-copy";
 import { SharedChangesConfirm, SharedChangesNote } from "../SharedChangesNote";
@@ -189,4 +201,35 @@ describe("what the note and its confirmation show", () => {
       );
     }
   );
+});
+
+describe("after a discard", () => {
+  it("tells the editor once the discard has landed, so its preview moves on, and not when it is refused", async () => {
+    const onDiscarded = vi.fn();
+    const { result } = renderHook(
+      () =>
+        useSharedChangesNote({
+          ...OFFERED,
+          language: "French",
+          discard: { ...DISCARD, onDiscarded },
+        }),
+      { wrapper }
+    );
+
+    api.discard.mockResolvedValueOnce({
+      message: "Shared changes discarded.",
+      item: { discarded: ["price"], kept: [] },
+    });
+    await act(() => result.current.confirm.onDiscard());
+    expect(api.discard).toHaveBeenCalledTimes(1);
+    expect(onDiscarded).toHaveBeenCalledTimes(1);
+
+    api.discard.mockRejectedValueOnce(new Error("refused"));
+    await act(async () => {
+      await expect(result.current.confirm.onDiscard()).rejects.toThrow(
+        "refused"
+      );
+    });
+    expect(onDiscarded).toHaveBeenCalledTimes(1);
+  });
 });
