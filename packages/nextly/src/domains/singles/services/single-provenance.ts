@@ -21,6 +21,11 @@ import {
   translationSuggestionsPresent,
 } from "../../i18n/pipeline/suggestion-rows";
 import { componentSourceReaderOf } from "../../i18n/provenance/component-source-text";
+import {
+  type FieldGroupsOfWrite,
+  languageBehindWithFieldGroups,
+  withFieldGroupsLeftOut,
+} from "../../i18n/provenance/field-groups-left-out";
 import type { ProvenanceClaims } from "../../i18n/provenance/provenance-claims";
 import {
   clearsContainer,
@@ -336,15 +341,18 @@ type SingleWrittenLanguage = Pick<
  * Before a live write of one language of a Single moves its stamp: each value of that language from
  * before origins were recorded, which the write gives no value, is recorded as made from a source
  * that has since changed, where the stamp says the language is behind (`recordUnrecordedBehind`),
- * as a collection's write records them, a group or repeater by each of its texts. Nothing is
- * recorded for a site without languages, or until the table is there.
+ * as a collection's write records them, a group or repeater by each of its texts, and a top-level
+ * field group the write gives no value by each of its texts too (`fieldGroups`), read from its own
+ * tables. Nothing is recorded for a site without languages, or until the table is there.
  *
  * @experimental
  */
 export async function recordSingleUnrecordedBehind(
   deps: SingleProvenanceDeps,
   tx: TransactionContext,
-  write: SingleWrittenLanguage
+  write: SingleWrittenLanguage,
+  /** The Single's fields and the write's field group values; absent, no field group is pinned. */
+  fieldGroups?: FieldGroupsOfWrite
 ): Promise<void> {
   const { defaultLocale } = deps;
   if (defaultLocale === undefined || write.locale === defaultLocale) return;
@@ -365,8 +373,20 @@ export async function recordSingleUnrecordedBehind(
   ) {
     return;
   }
-  const sources = await singleWriteSources(deps, tx, write);
-  if (sources === undefined) return;
+  const own = await singleWriteSources(deps, tx, write);
+  if (own === undefined) return;
+  // The top-level field groups the write gives no value, read from their own tables beside the
+  // translation row: their texts are judged by the stamp this write moves, as the containers' are.
+  const leftOut =
+    fieldGroups === undefined
+      ? { containers: [], sources: own }
+      : await withFieldGroupsLeftOut({
+          adapter: deps.adapter,
+          executor: tx.getDrizzle(),
+          entryId: write.entryId,
+          fieldGroups,
+          sources: own,
+        });
   const scope = { scopeKind: "single" as const, scopeSlug: write.slug };
   await recordUnrecordedBehind({
     document: { ...scope, entryId: write.entryId },
@@ -381,23 +401,43 @@ export async function recordSingleUnrecordedBehind(
           !Object.hasOwn(write.values, field.column)
       )
       .map(field => field.name),
-    containers: write.localizedFields
-      .filter(
-        field =>
-          field.sharedStructure !== undefined &&
-          !Object.hasOwn(write.values, field.column)
-      )
-      .map(field => field.name),
-    sources,
-    behindOf: () =>
-      stampBehindOf(tx.getDrizzle(), {
-        companionTableName,
-        dialect: deps.adapter.dialect,
-        entryId: write.entryId,
-        locale: write.locale,
-        defaultLocale,
-        scope,
-      }),
+    containers: [
+      ...write.localizedFields
+        .filter(
+          field =>
+            field.sharedStructure !== undefined &&
+            !Object.hasOwn(write.values, field.column)
+        )
+        .map(field => field.name),
+      ...leftOut.containers,
+    ],
+    sources: leftOut.sources,
+    behindOf: () => {
+      const ownBehind = () =>
+        stampBehindOf(tx.getDrizzle(), {
+          companionTableName,
+          dialect: deps.adapter.dialect,
+          entryId: write.entryId,
+          locale: write.locale,
+          defaultLocale,
+          scope,
+        });
+      // A Single with field groups is judged with their stamps beside its own row's, as its
+      // badges and the stale tab judge it.
+      return fieldGroups === undefined
+        ? ownBehind()
+        : languageBehindWithFieldGroups({
+            adapter: deps.adapter,
+            executor: tx.getDrizzle(),
+            companionTableName,
+            entryId: write.entryId,
+            locale: write.locale,
+            defaultLocale,
+            scope,
+            fieldGroups,
+            ownBehind,
+          });
+    },
   });
 }
 

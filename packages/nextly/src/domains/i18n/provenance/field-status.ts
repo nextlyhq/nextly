@@ -381,24 +381,61 @@ export async function fieldProvenanceOf(
     fields[path] = fieldStatusOf(row);
     out.set(key, fields);
   }
-  for (const row of textRows) addText(out, row);
+  // The containers whose texts alone have records, which those records speak for.
+  const spokenFor = new Set<FieldProvenance>();
+  for (const row of textRows) addText(out, row, spokenFor);
   for (const fields of out.values()) {
     for (const field of Object.values(fields)) rollUpTexts(field);
   }
+  for (const field of spokenFor) takeOriginOfTexts(field);
   return out;
 }
 
-/** Puts a text's answer beside its field's: never an entry of its own. */
+/**
+ * Puts a text's answer beside its field's: never an entry of its own. A container with no record of
+ * its own is given one its texts speak for (`spokenFor`): a save that left it out recorded each of
+ * its texts alone (`recordUnrecordedBehind`), a top-level field group's among them, whose texts are
+ * kept in its own tables. Dropped, those records would say nothing of their field, and the queue
+ * and the badges would judge it by its document's language as a whole.
+ */
 function addText(
-  out: ReadonlyMap<string, Record<string, FieldProvenance>>,
-  row: Record<string, unknown>
+  out: Map<string, Record<string, FieldProvenance>>,
+  row: Record<string, unknown>,
+  spokenFor: Set<FieldProvenance>
 ): void {
   const key = documentLanguageKey(String(row.entryId), String(row.locale));
   const path = String(row.fieldPath);
   const fields = out.get(key) ?? {};
   const field = fieldOfPath(path);
-  if (!Object.hasOwn(fields, field)) return;
+  if (!Object.hasOwn(fields, field)) {
+    // Its origin is its texts' (`takeOriginOfTexts`), once they are all in.
+    const entry: FieldProvenance = { origin: "unknown" };
+    fields[field] = entry;
+    out.set(key, fields);
+    spokenFor.add(entry);
+  }
   (fields[field].texts ??= {})[path] = fieldStatusOf(row);
+}
+
+/**
+ * Gives a container its texts speak for the origin of the text that says most of it: one out of date
+ * of a known origin before one out of date of an unknown one, either before one that is not, and the
+ * first by path among equals, so every read names the same one. The queue names a field by that
+ * origin, and tells it as out of date, rather than maybe, only where a text is known to be.
+ */
+function takeOriginOfTexts(field: FieldProvenance): void {
+  const rank = (text: FieldProvenance): number =>
+    (text.outOfDate === true ? 0 : 2) + (text.origin === "unknown" ? 1 : 0);
+  const [first] = Object.entries(field.texts ?? {})
+    .sort(
+      ([pathA, a], [pathB, b]) =>
+        rank(a) - rank(b) || (pathA < pathB ? -1 : pathA > pathB ? 1 : 0)
+    )
+    .map(([, text]) => text);
+  if (first === undefined) return;
+  field.origin = first.origin;
+  if (first.engine !== undefined) field.engine = first.engine;
+  if (first.sourceLocale !== undefined) field.sourceLocale = first.sourceLocale;
 }
 
 /** Whether a text's record says where it came from, as {@link textRecordSql} asks. */

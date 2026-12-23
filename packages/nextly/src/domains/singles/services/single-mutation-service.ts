@@ -5934,15 +5934,26 @@ export class SingleMutationService extends BaseService {
               claimed = judged.claimed;
               // Set only for an overwrite of the language this save judges.
               languageBefore = judged.before;
-              await recordSingleUnrecordedBehind(this.provenanceDeps, tx, {
-                slug,
-                entryId: existingDoc.id,
-                locale: writeLocale,
-                values: companionData,
-                localizedFields: shapedRefs,
-                languagesTable: companion.companionTableName,
-                companionTable: companion.table,
-              });
+              await recordSingleUnrecordedBehind(
+                this.provenanceDeps,
+                tx,
+                {
+                  slug,
+                  entryId: existingDoc.id,
+                  locale: writeLocale,
+                  values: companionData,
+                  localizedFields: shapedRefs,
+                  languagesTable: companion.companionTableName,
+                  companionTable: companion.table,
+                },
+                // The field groups this save gives no value are pinned with
+                // the translated fields it leaves out.
+                {
+                  parentTable: singleMeta.tableName,
+                  fields: fieldConfigs,
+                  given: attemptComponentData,
+                }
+              );
               await writeCompanionValues({
                 tx,
                 dialect: this.adapter.dialect,
@@ -10037,15 +10048,26 @@ export class SingleMutationService extends BaseService {
       args.actor,
       args.staleWrite
     );
-    await recordSingleUnrecordedBehind(this.provenanceDeps, tx, {
-      slug: singleMeta.slug,
-      entryId,
-      locale: translatedIn,
-      values: translation,
-      localizedFields: companion.localizedFields,
-      languagesTable: companion.companionTableName,
-      companionTable: companion.table,
-    });
+    await recordSingleUnrecordedBehind(
+      this.provenanceDeps,
+      tx,
+      {
+        slug: singleMeta.slug,
+        entryId,
+        locale: translatedIn,
+        values: translation,
+        localizedFields: companion.localizedFields,
+        languagesTable: companion.companionTableName,
+        companionTable: companion.table,
+      },
+      // The rewrite gives one field a value: every field group but it is
+      // pinned with the translated fields it leaves out.
+      {
+        parentTable: singleMeta.tableName,
+        fields: singleMeta.fields,
+        given: { [field]: write.value },
+      }
+    );
     await writeCompanionValues({
       tx,
       dialect: this.adapter.dialect,

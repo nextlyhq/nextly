@@ -166,9 +166,11 @@ interface TranslationStatusArgs {
 /**
  * Each page document's own translation rows' `_updated_at`, by {@link documentLanguageKey}, in
  * epoch milliseconds: read only where a document has component text to weigh them against.
- * Empty where the column is not there, as {@link readStaleLocales} reports nothing then.
+ * Empty where the column is not there, as {@link readStaleLocales} reports nothing then. A
+ * write's pin reads them through its transaction (`languageBehindWithFieldGroups`), on a table
+ * whose column the write has already found there.
  */
-async function readEntityStamps(
+export async function readEntityStamps(
   db: SelectableDb,
   companionTableName: string,
   dialect: SupportedDialect,

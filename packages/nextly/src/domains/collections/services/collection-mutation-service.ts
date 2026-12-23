@@ -356,6 +356,11 @@ import {
 } from "../../i18n/pipeline/suggestion-rows";
 import { componentSourceReaderOf } from "../../i18n/provenance/component-source-text";
 import {
+  type FieldGroupsOfWrite,
+  languageBehindWithFieldGroups,
+  withFieldGroupsLeftOut,
+} from "../../i18n/provenance/field-groups-left-out";
+import {
   assertClaimsAllowed,
   assertCopySources,
   provenanceClaimsOf,
@@ -7342,6 +7347,13 @@ export class CollectionMutationService extends BaseService {
       entryId: params.entryId,
       columns,
       translation,
+      // The rewrite gives one field a value: every field group but it is
+      // pinned with the translated fields it leaves out.
+      fieldGroups: {
+        parentTable: tableName,
+        fields,
+        given: { [field]: write.value },
+      },
       savedBy: args.actor,
       // Where the rewritten value came from, as any live write records it:
       // a rewrite of a source value puts its translations out of date.
@@ -12029,6 +12041,13 @@ export class CollectionMutationService extends BaseService {
                   columns: promoted.columns,
                   translation: promoted.translation,
                   structuresFrom: promoted.structuresFrom,
+                  // The field groups the promoted draft gives no value are
+                  // pinned with the translated fields it leaves out.
+                  fieldGroups: {
+                    parentTable: tableName,
+                    fields: promotion?.context.fields ?? fields,
+                    given: promoted.componentFieldData,
+                  },
                   savedBy: actorForWrite(params.actor, params.user),
                   // The held draft's record of where its values came from goes
                   // live with them.
@@ -15472,6 +15491,12 @@ export class CollectionMutationService extends BaseService {
        */
       componentWriteLocale?: string;
       /**
+       * The collection's fields and the write's field group values: the
+       * field groups it gives no value are pinned with the translation row's
+       * fields it leaves out (`recordUnrecordedBehindOf`).
+       */
+      fieldGroups?: FieldGroupsOfWrite;
+      /**
        * Who the write is made as: recorded on the translation row, whose
        * counter the upsert moves with it.
        */
@@ -15791,8 +15816,9 @@ export class CollectionMutationService extends BaseService {
    * the stamp says the language is behind (`recordUnrecordedBehind`). Saving
    * one field then leaves the others out of date until each is saved or
    * reviewed. A group or repeater the write gives no value is taken by its
-   * texts, each recorded by its own path. Nothing is recorded until the table
-   * is there.
+   * texts, each recorded by its own path, and so is a top-level field group
+   * the write gives no value (`fieldGroups`), whose texts are kept in its own
+   * tables. Nothing is recorded until the table is there.
    */
   private async recordUnrecordedBehindOf(
     tx: TransactionContext,
@@ -15805,6 +15831,12 @@ export class CollectionMutationService extends BaseService {
         companionTableName?: string;
       } | null;
       provenance?: { collectionName: string; partState?: "live" | "draft" };
+      /**
+       * The collection's fields and the write's field group values, with the
+       * document's own table each instance names: the field groups the write
+       * gives no value are pinned by their texts. Absent, none is.
+       */
+      fieldGroups?: FieldGroupsOfWrite;
     }
   ): Promise<void> {
     const { translation, provenance } = args;
@@ -15855,6 +15887,19 @@ export class CollectionMutationService extends BaseService {
       undefined
     );
     if (!sources) return;
+    // The top-level field groups the write gives no value, read from their
+    // own tables beside the translation row: their texts are judged by the
+    // stamp this write moves, as the containers' are.
+    const leftOut =
+      args.fieldGroups === undefined
+        ? { containers: [], sources }
+        : await withFieldGroupsLeftOut({
+            adapter: this.adapter,
+            executor: db,
+            entryId: args.entryId,
+            fieldGroups: args.fieldGroups,
+            sources,
+          });
     const scope = {
       scopeKind: "collection" as const,
       scopeSlug: provenance.collectionName,
@@ -15872,23 +15917,43 @@ export class CollectionMutationService extends BaseService {
             !Object.hasOwn(translation.companionData, field.column)
         )
         .map(field => field.name),
-      containers: companion.localizedFields
-        .filter(
-          field =>
-            field.sharedStructure !== undefined &&
-            !Object.hasOwn(translation.companionData, field.column)
-        )
-        .map(field => field.name),
-      sources,
-      behindOf: () =>
-        stampBehindOf(db, {
-          companionTableName: companion.companionTableName,
-          dialect: this.dialect,
-          entryId: args.entryId,
-          locale,
-          defaultLocale,
-          scope,
-        }),
+      containers: [
+        ...companion.localizedFields
+          .filter(
+            field =>
+              field.sharedStructure !== undefined &&
+              !Object.hasOwn(translation.companionData, field.column)
+          )
+          .map(field => field.name),
+        ...leftOut.containers,
+      ],
+      sources: leftOut.sources,
+      behindOf: () => {
+        const ownBehind = () =>
+          stampBehindOf(db, {
+            companionTableName: companion.companionTableName,
+            dialect: this.dialect,
+            entryId: args.entryId,
+            locale,
+            defaultLocale,
+            scope,
+          });
+        // A collection with field groups is judged with their stamps beside
+        // its own row's, as its badges and its stale tab judge it.
+        return args.fieldGroups === undefined
+          ? ownBehind()
+          : languageBehindWithFieldGroups({
+              adapter: this.adapter,
+              executor: db,
+              companionTableName: companion.companionTableName,
+              entryId: args.entryId,
+              locale,
+              defaultLocale,
+              scope,
+              fieldGroups: args.fieldGroups,
+              ownBehind,
+            });
+      },
     });
   }
 
@@ -20254,6 +20319,13 @@ export class CollectionMutationService extends BaseService {
               tableName,
               entryId: params.entryId,
               columns,
+              // The field groups this save gives no value are pinned with the
+              // translated fields it leaves out.
+              fieldGroups: {
+                parentTable: tableName,
+                fields,
+                given: componentFieldData,
+              },
               savedBy: actorForWrite(params.actor, params.user),
               provenance: {
                 collectionName: params.collectionName,
@@ -27599,6 +27671,13 @@ export class CollectionMutationService extends BaseService {
             entryId,
             translation: localizedUpdate,
             provenance: { collectionName: params.collectionName },
+            // The field groups this update gives no value are pinned with
+            // the translated fields it leaves out.
+            fieldGroups: {
+              parentTable: tableName,
+              fields,
+              given: componentFieldData,
+            },
           });
           await upsertCompanionRow(
             companionWriteVia(tx, this.dialect),

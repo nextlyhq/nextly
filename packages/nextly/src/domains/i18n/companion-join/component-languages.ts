@@ -20,6 +20,7 @@ import {
   type FieldProvenance,
 } from "../provenance/field-status";
 import {
+  cachedCompanionColumn,
   cachedCompanionReadiness,
   isCompanionReady,
   resolveCompanionColumn,
@@ -40,6 +41,17 @@ export interface ComponentLanguage {
    * epoch milliseconds; absent where no row has one or the stamps were not read.
    */
   updatedAt?: number;
+}
+
+/**
+ * A write's transaction a read of the components runs on: its handle, which every statement goes
+ * through, so it sees what the write has put down. Only what was resolved before the transaction
+ * opened is asked of each component's tables (`cachedCompanionReadiness`,
+ * `cachedCompanionColumn`): a probe of a table that is not there would abort it on PostgreSQL. A
+ * table whose verdict is not remembered is read as not there.
+ */
+export interface WithinWrite {
+  executor: Parameters<DrizzleAdapter["select"]>[2];
 }
 
 /** A stamp as Drizzle reads it back, in epoch milliseconds, or undefined for none. */
@@ -96,10 +108,12 @@ export interface PlacedComponentTranslations {
  */
 export async function placedComponentTranslations(
   adapter: DrizzleAdapter,
-  fields: readonly unknown[]
+  fields: readonly unknown[],
+  /** The write's transaction, where one is open; see {@link WithinWrite}. */
+  within?: WithinWrite
 ): Promise<PlacedComponentTranslations[]> {
   const out: PlacedComponentTranslations[] = [];
-  const shapes = await componentFieldShapesOf(fields);
+  const shapes = await componentFieldShapesOf(fields, within?.executor);
   if (shapes.size === 0) return out;
   // The shapes are read through a group with no name (`componentFieldShapesOf`), so the
   // definitions are looked up through it too: the placement it holds is stored where the group
@@ -118,7 +132,7 @@ export async function placedComponentTranslations(
     for (const slug of slugs) {
       const meta = await getService(
         "fieldGroupRegistryService"
-      ).getComponentBySlug(slug);
+      ).getComponentBySlug(slug, within?.executor);
       if (meta === null) continue;
       const companion = buildCompanionSchema({
         slug: meta.slug,
@@ -133,7 +147,7 @@ export async function placedComponentTranslations(
       const name = companion.companionTableName;
       const ready =
         cachedCompanionReadiness(adapter, name) === "ready" ||
-        (await isCompanionReady(adapter, name));
+        (within === undefined && (await isCompanionReady(adapter, name)));
       if (!ready) continue;
       out.push({
         mainTable: meta.tableName,
@@ -171,12 +185,15 @@ export async function readComponentLanguages(args: {
   stamps: boolean;
   /** The entity's placed components, where the caller has resolved them already. */
   placed?: readonly PlacedComponentTranslations[];
+  /** The write's transaction, where one is open; see {@link WithinWrite}. */
+  within?: WithinWrite;
 }): Promise<Map<string, ComponentLanguage>> {
   const out = new Map<string, ComponentLanguage>();
   if (args.ids.length === 0 || args.locales.length === 0) return out;
+  const { within } = args;
   const placed =
     args.placed ??
-    (await placedComponentTranslations(args.adapter, args.fields));
+    (await placedComponentTranslations(args.adapter, args.fields, within));
   if (placed.length === 0) return out;
   const parentIds = args.ids.map(String);
   const entryOf = (key: string): ComponentLanguage => {
@@ -211,7 +228,8 @@ export async function readComponentLanguages(args: {
             },
           ],
         },
-      }
+      },
+      within?.executor
     );
     // Each instance's document, by the instance's id as its translation rows name it.
     const documentOf = new Map<string, string>();
@@ -229,15 +247,19 @@ export async function readComponentLanguages(args: {
         (id): id is string | number =>
           typeof id === "string" || typeof id === "number"
       );
-    const rows = await args.adapter.select<Record<string, unknown>>(name, {
-      columns: ["_parent", "_locale", ...columns],
-      where: {
-        and: [
-          { column: "_parent", op: "IN", value: instanceIds },
-          { column: "_locale", op: "IN", value: [...args.locales] },
-        ],
+    const rows = await args.adapter.select<Record<string, unknown>>(
+      name,
+      {
+        columns: ["_parent", "_locale", ...columns],
+        where: {
+          and: [
+            { column: "_parent", op: "IN", value: instanceIds },
+            { column: "_locale", op: "IN", value: [...args.locales] },
+          ],
+        },
       },
-    });
+      within?.executor
+    );
     for (const row of rows) {
       const document = documentOf.get(String(row._parent));
       if (document === undefined) continue;
@@ -248,19 +270,27 @@ export async function readComponentLanguages(args: {
     }
     // The stamps through their own narrow handle, as the entity's are, and only where the
     // translation table physically carries the column: one that predates it has none to give,
-    // and its languages are then judged by the entity's own rows alone.
-    if (
-      !args.stamps ||
-      !(await resolveCompanionColumn(
-        args.adapter,
-        name,
-        COMPANION_UPDATED_AT_COLUMN
-      ))
-    ) {
-      continue;
-    }
+    // and its languages are then judged by the entity's own rows alone. Inside a write, only the
+    // verdict remembered from before it opened is asked.
+    if (!args.stamps) continue;
+    const carriesStamp =
+      within === undefined
+        ? await resolveCompanionColumn(
+            args.adapter,
+            name,
+            COMPANION_UPDATED_AT_COLUMN
+          )
+        : cachedCompanionColumn(
+            args.adapter,
+            name,
+            COMPANION_UPDATED_AT_COLUMN
+          ) === true;
+    if (!carriesStamp) continue;
     const stamp = buildCompanionStampTable(name, args.adapter.dialect);
-    const db = args.adapter.getDrizzle<SelectableDb>();
+    const db =
+      within === undefined
+        ? args.adapter.getDrizzle<SelectableDb>()
+        : (within.executor as SelectableDb);
     const stamped = await db
       .select({
         _parent: stamp.parent,

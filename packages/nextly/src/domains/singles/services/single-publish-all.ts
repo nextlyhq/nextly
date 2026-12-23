@@ -2947,15 +2947,26 @@ export class SinglePublishAllService extends BaseService {
         draft.locale &&
         Object.keys(companionValues).length > 0
       ) {
-        await recordSingleUnrecordedBehind(this.provenanceDeps(), tx, {
-          slug: singleMeta.slug,
-          entryId: existingDoc.id,
-          locale: draft.locale,
-          values: companionValues,
-          localizedFields: companion.localizedFields,
-          languagesTable: companion.companionTableName,
-          companionTable: companion.table,
-        });
+        await recordSingleUnrecordedBehind(
+          this.provenanceDeps(),
+          tx,
+          {
+            slug: singleMeta.slug,
+            entryId: existingDoc.id,
+            locale: draft.locale,
+            values: companionValues,
+            localizedFields: companion.localizedFields,
+            languagesTable: companion.companionTableName,
+            companionTable: companion.table,
+          },
+          // The field groups the promoted draft gives no value are pinned
+          // with the translated fields it leaves out.
+          {
+            parentTable: singleMeta.tableName,
+            fields: plan.fieldConfigs,
+            given: components,
+          }
+        );
         await writeCompanionValues({
           tx,
           dialect: this.adapter.dialect,
