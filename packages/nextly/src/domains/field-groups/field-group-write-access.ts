@@ -103,6 +103,8 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   storedIn?: StoredFieldGroupsInLanguages;
   /** What the writer may not read of the document they save; see {@link unreadBy}. */
   unread?: UnreadValues;
+  /** See `keepDeniedAtStored`'s `idlessCopies`: `"keep"` for a restore or a field rewrite. */
+  idlessCopies?: "refuse" | "keep";
 }): Promise<{
   storedPaths: ReadonlySet<string>;
   storedValues: ReadonlyMap<string, unknown>;
@@ -115,6 +117,9 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   const putBack = new Set<string>();
   if (params.access.overrideAccess) {
     return { storedPaths: new Set(), storedValues: new Map(), putBack };
+  }
+  if (params.idlessCopies !== "keep" && anyFieldGroupHasAccessRule("create")) {
+    await refuseBlankedIdlessInstances(params);
   }
   if (anyFieldGroupHasAccessRule("update")) {
     const fieldGroupFields = await resolveFieldGroupFields(
@@ -129,6 +134,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
       fields: params.fields,
       fieldGroupFields,
       access: withGrants(params.access, params.executor),
+      idlessCopies: params.idlessCopies,
       translations: params.storedIn
         ? translationsOf(params.storedIn, params.fields, fieldGroupFields)
         : undefined,
@@ -150,6 +156,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
       });
     },
     unread: params.unread,
+    idlessCopies: params.idlessCopies,
   });
   // The paths that now hold the row's own value, for the whole-number rule
   // to leave to the row: the write is judged after this, and a legacy
@@ -835,6 +842,8 @@ async function keepProtectedStoredInstances(params: {
   fieldGroupFields: FieldGroupFieldsBySlug;
   access: FieldGroupWriteAccess;
   translations?: (id: string) => Promise<Record<string, unknown>[]>;
+  /** See `keepDeniedAtStored`'s `idlessCopies`. */
+  idlessCopies?: "refuse" | "keep";
 }): Promise<void> {
   for (const field of directFieldGroupFields(params.fields)) {
     const name = nameOf(field);
@@ -855,7 +864,10 @@ async function keepProtectedStoredInstances(params: {
           params
         )
       : await keptInstanceList(name, sent, storedRows, slugOf, params);
-    if (!holdsOne) refuseIdlessBesidePutBack(name, sent, kept, storedRows);
+    refuseIdlessBesidePutBack(name, sent, kept, storedRows, {
+      holdsOne,
+      idlessCopies: params.idlessCopies,
+    });
     if (kept !== undefined) {
       params.data[name] = putBackAsHeld(kept, storedRows, params, {
         name,
@@ -881,6 +893,60 @@ async function keepProtectedStoredInstances(params: {
 }
 
 /**
+ * Refuse a resend of a field-group list whose ids were stripped (it names no stored instance)
+ * where the create rules would strip a value from an instance it sends without an id: each is a
+ * new instance, and would land blank where the instance it copies held a value.
+ */
+async function refuseBlankedIdlessInstances(params: {
+  data: Record<string, unknown>;
+  stored: Record<string, unknown>;
+  fields: readonly FieldConfig[];
+  source: FieldGroupFieldsSource | undefined;
+  access: FieldGroupWriteAccess;
+  executor?: unknown;
+}): Promise<void> {
+  const lists = directFieldGroupFields(params.fields).flatMap(field => {
+    const name = nameOf(field);
+    const sent = name === undefined ? undefined : params.data[name];
+    if (name === undefined || !Array.isArray(sent)) return [];
+    const storedIds = new Set(rowsOf(params.stored[name]).map(row => row.id));
+    const resend =
+      storedIds.size > 0 &&
+      !rowsOf(sent).some(row => storedIds.has(row.id)) &&
+      rowsOf(sent).some(row => typeof row.id !== "string" || row.id === "");
+    return resend ? [{ field, name, sent }] : [];
+  });
+  if (lists.length === 0) return;
+  const fieldGroupFields = await resolveFieldGroupFields(
+    params.fields,
+    params.source,
+    params.executor
+  );
+  for (const { field, name, sent } of lists) {
+    const judged = detachData({ [name]: sent });
+    await applyFieldGroupWriteAccessToDocument({
+      document: judged,
+      fields: [field],
+      fieldGroupFields,
+      access: withGrants(params.access, params.executor),
+      live: params.stored,
+    });
+    const left = rowsOf(judged[name]);
+    const blanked = rowsOf(sent).some(
+      (row, index) =>
+        (typeof row.id !== "string" || row.id === "") &&
+        Object.entries(row).some(
+          ([key, value]) =>
+            value !== null &&
+            value !== undefined &&
+            JSON.stringify(left[index]?.[key]) !== JSON.stringify(value)
+        )
+    );
+    if (blanked) refuseIdlessBesideKept(name, "blanked");
+  }
+}
+
+/**
  * Instances sent without ids are new: where an update names no stored instance and a stored one its
  * writer may not remove is put back beside them (`kept`), the list would double, so the save is
  * refused and asked for the ids.
@@ -889,9 +955,13 @@ function refuseIdlessBesidePutBack(
   name: string,
   sent: unknown,
   kept: unknown,
-  storedRows: readonly Record<string, unknown>[]
+  storedRows: readonly Record<string, unknown>[],
+  // A field holding one instance, and a restore or a field rewrite (`"keep"`), are never refused.
+  how: { holdsOne: boolean; idlessCopies: "refuse" | "keep" | undefined }
 ): void {
-  if (kept === undefined) return;
+  if (kept === undefined || how.holdsOne || how.idlessCopies === "keep") {
+    return;
+  }
   const rows = rowsOf(sent);
   // Only a resend that names no stored instance at all: where the update carries some instances'
   // ids, one without an id is an instance it adds, as the editor adds one.
@@ -1520,6 +1590,13 @@ export async function withNewRowDefaults(params: {
   stored: () => Promise<Record<string, unknown>>;
   fields: readonly FieldConfig[];
   fieldGroupFields: ReadonlyMap<string, readonly FieldConfig[]>;
+  /**
+   * Where the document is the shared part going live alone: each field group's fields kept per
+   * language. Its new rows hold each of those values as `null`, which its write leaves unset, so
+   * the save fills a declared default there; here too. A translated field with no default keeps
+   * its `null`, and a required one is refused; a shared value held `null` stays `null`.
+   */
+  translatedOf?: (slug: string) => Promise<ReadonlySet<string> | undefined>;
 }): Promise<Record<string, unknown>> {
   const { fields, fieldGroupFields } = params;
   // With no default to fill, every instance is judged as it is, new or stored.
@@ -1539,22 +1616,43 @@ export async function withNewRowDefaults(params: {
     filled,
     fields,
     fieldGroupFields,
-    reached => {
+    async reached => {
       // One held inline is judged with its defaults wherever it is judged.
-      if (reached.inline) return Promise.resolve();
+      if (reached.inline) return;
       const own = fieldGroupFields.get(reached.slug);
       if (own && rowStanding(reached, existing, identity).newRow) {
-        applyFieldDefaults(
-          reached.instance,
-          own,
-          getFieldFunctions("fieldGroup", reached.slug)
-        );
+        const functions = getFieldFunctions("fieldGroup", reached.slug);
+        const translated = await params.translatedOf?.(reached.slug);
+        if (translated) {
+          unsetNullsWithDefaults(reached.instance, own, functions, translated);
+        }
+        applyFieldDefaults(reached.instance, own, functions);
       }
-      return Promise.resolve();
     },
     { declaredComponentDecides: true }
   );
   return filled;
+}
+
+/**
+ * `instance` less each value of `translated` that is `null` where its field declares a default, so
+ * the default fills it (`applyFieldDefaults` fills only an absent key).
+ */
+function unsetNullsWithDefaults(
+  instance: Record<string, unknown>,
+  own: readonly FieldConfig[],
+  functions: ReturnType<typeof getFieldFunctions>,
+  translated: ReadonlySet<string>
+): void {
+  for (const field of own) {
+    const name = (field as { name?: unknown }).name;
+    if (typeof name !== "string" || !translated.has(name)) continue;
+    if (instance[name] !== null) continue;
+    const declared =
+      (field as { defaultValue?: unknown }).defaultValue ??
+      functions?.[name]?.defaultValue;
+    if (declared !== undefined) delete instance[name];
+  }
 }
 
 /** The one judgment both passes make, over the instances the walk reaches. */

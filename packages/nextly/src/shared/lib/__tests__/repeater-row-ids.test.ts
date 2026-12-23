@@ -211,6 +211,25 @@ describe("assignRepeaterRowIds", () => {
     expect(rowsOf(data).map(row => row.id)).toEqual(["new-1", "new-2"]);
   });
 
+  it("refuses a row whose id holds half of a surrogate pair, naming the row", () => {
+    const data = { lines: [{ id: "\ud800x", label: "x" }] };
+    expect(() =>
+      assignRepeaterRowIds(data, undefined, LINES, NO_FIELD_GROUPS, counter())
+    ).toThrow(
+      expect.objectContaining({
+        code: "VALIDATION_ERROR",
+        publicData: {
+          errors: [
+            expect.objectContaining({
+              code: "ROW_ID_INVALID",
+              path: "lines[0]",
+            }),
+          ],
+        },
+      })
+    );
+  });
+
   it("never gives one stored id to two rows", () => {
     // Row 0 is unchanged and id-less, so it would keep `a`, but row 1 names
     // `a` itself: the id stays with the row that names it.

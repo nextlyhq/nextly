@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import { rowPairing } from "../denied-change";
-import { pairRowsById, rowId, storedIndexOf } from "../row-pairing";
+import {
+  malformedRowIdAt,
+  pairRowsById,
+  rowId,
+  storedIndexOf,
+} from "../row-pairing";
 
 const a = { id: "a", v: 1 };
 const b = { id: "b", v: 2 };
@@ -142,6 +147,26 @@ describe("pairRowsById, a row sent without an id", () => {
     for (const v of [1, 99]) {
       expect(pairRowsById([a], [{ v }]).created).toEqual([0]);
     }
+  });
+});
+
+describe("malformedRowIdAt", () => {
+  it("finds a row whose id holds half of a surrogate pair, at any depth", () => {
+    expect(malformedRowIdAt({ lines: [{ id: "ok" }, { id: "\ud800x" }] })).toBe(
+      "lines[1]"
+    );
+    expect(
+      malformedRowIdAt({
+        box: { items: [{ id: "a", rows: [{ id: "\udc00" }] }] },
+      })
+    ).toBe("box.items[0].rows[0]");
+    expect(
+      malformedRowIdAt({ lines: [{ id: "ü😀" }, { id: "a.b" }] })
+    ).toBeUndefined();
+  });
+
+  it("still names a stored row by such an id, so it reads and is judged as before", () => {
+    expect(rowId({ id: "\ud800x" })).toBe("\ud800x");
   });
 });
 

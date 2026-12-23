@@ -138,6 +138,7 @@ import {
   type ComponentInstanceData,
 } from "./field-group-utils";
 import { INSTANCE_ORDER, instanceKey } from "./instance-query";
+import { translatedFieldNames } from "./translated-field-names";
 import { usableGivenInstanceId } from "./usable-given-instance-id";
 
 /**
@@ -276,6 +277,13 @@ export interface SaveComponentDataParams {
    * publish: never stored.
    */
   givenIds?: Map<string, string>;
+  /**
+   * With {@link sharedPartAlone}: whether a language's change goes live in the same publish,
+   * carrying the text of the instances the shared part lays down. Left out, it is taken to; `false`
+   * where the shared part is published with no language, so a new instance's required translated
+   * field is judged here, as nothing else will give it.
+   */
+  languageGoesWith?: boolean;
 }
 
 /**
@@ -394,6 +402,8 @@ interface WriteScope {
   sharedPartAlone?: boolean;
   /** See {@link SaveComponentDataParams.givenIds}. */
   givenIds?: Map<string, string>;
+  /** See {@link SaveComponentDataParams.languageGoesWith}. */
+  languageGoesWith?: boolean;
   /**
    * Whether the instances written are placed, at any depth, in one put in place of a field's one
    * stored instance: each it creates stands in for what the stored one held, and is judged by its
@@ -620,7 +630,12 @@ function newWriteScope(
   access: FieldGroupWriteAccess,
   connection: Pick<
     WriteScope,
-    "locale" | "select" | "exact" | "sharedPartAlone" | "givenIds"
+    | "locale"
+    | "select"
+    | "exact"
+    | "sharedPartAlone"
+    | "givenIds"
+    | "languageGoesWith"
   >
 ): WriteScope {
   // One grants resolver for the whole write, read on its own connection, so
@@ -1141,19 +1156,9 @@ export class FieldGroupMutationService extends BaseService {
       return {};
     }
     const meta = await this.registryService.getComponent(slug, scope.executor);
-    if (!storesPerLanguage(meta)) return {};
-    const schema = buildCompanionSchema({
-      slug: meta.slug,
-      tableName: meta.tableName,
-      fields: meta.fields as { name: string; type: string }[],
-      dialect: this.adapter.dialect,
-      status: false,
-    });
-    return schema
-      ? {
-          localizedFieldNames: new Set(schema.localizedFields.map(f => f.name)),
-          enforceLocalizedRequired: false,
-        }
+    const names = translatedFieldNames(meta, this.adapter.dialect);
+    return names
+      ? { localizedFieldNames: names, enforceLocalizedRequired: false }
       : {};
   }
 
@@ -1517,6 +1522,7 @@ export class FieldGroupMutationService extends BaseService {
       exact: params.exact === true,
       sharedPartAlone: params.sharedPartAlone === true,
       ...(params.givenIds === undefined ? {} : { givenIds: params.givenIds }),
+      languageGoesWith: params.languageGoesWith !== false,
     };
     await writeScope.run(
       newWriteScope(tx.getDrizzle(), params.access, connection),
@@ -3297,6 +3303,14 @@ export class FieldGroupMutationService extends BaseService {
     // there say nothing, and are left unset, so its defaults are its own (`textLeftToLanguages`).
     const textLeft = await this.textLeftToLanguages(slug);
     if (judgedMode === "create") withoutEmptyText(instance, textLeft);
+    // Whether a translated field is given is left to the languages going live with it; published
+    // with no language, nothing will give a new instance its text, so its required translated
+    // fields are judged here, defaults filled, as an entry's publish judges them.
+    const requiredLeft =
+      judgedMode === "create" &&
+      writeScope.getStore()?.languageGoesWith === false
+        ? {}
+        : textLeft;
     const restoredHashes = rules
       ? await refusingSilentChanges(
           instance,
@@ -3353,7 +3367,7 @@ export class FieldGroupMutationService extends BaseService {
         ...instanceValidationWrite(write, componentFields),
         // The shared part alone writes no language's text: whether a translated field is given
         // is each language's to answer, as the publish judged the document going live.
-        ...textLeft,
+        ...requiredLeft,
       }
     );
     if (issues.length > 0) {

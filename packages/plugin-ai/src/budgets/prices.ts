@@ -1,6 +1,7 @@
 import type { AIProviderKind } from "../options";
 
 import type { TokenPrice } from "./money";
+import { periodOn } from "./price-period";
 
 /**
  * A model's price from a day on: micro-dollars per million tokens, in and
@@ -149,14 +150,7 @@ export function listedPrice(
   )
     ? PRICE_LIST[kind].models[model]
     : undefined;
-  let found: PricePeriod | null = null;
-  for (const period of periods ?? []) {
-    // Dates as `YYYY-MM-DD` compare as text in date order.
-    const starts = period.since ?? "";
-    if (starts <= day && (found === null || starts >= (found.since ?? ""))) {
-      found = period;
-    }
-  }
+  const found = periodOn(periods, day);
   return found === null
     ? null
     : {

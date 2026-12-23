@@ -760,6 +760,14 @@ If a repeater declares a field of its own named `id`, that field is yours: its v
 
 Send each row's `id` back, from your last read, when you update a repeater with a password field. A row sent without its `id` that keeps its saved password but has other values changed is refused, with `ROW_ID_REQUIRED` naming the row: by position alone, a reorder could hand one row's password to another. Send the row's `id`, or send the password again.
 
+Field rules ([`access`](#access)) tell a list's rows apart by their `id` alone, never by position or by what a row holds. This holds for a repeater's rows and a repeatable field group's instances:
+
+- a row sent with a saved row's `id` is that row, wherever it sits, so moving rows is not an edit;
+- a row sent without an `id`, or with one the list doesn't hold, is a new row, judged by the `create` rules;
+- a saved row that no row sent names is removed, judged by the `update` rules.
+
+So send each row's `id`, from your last read, when the list's fields have rules. A save that names no saved row's `id` is refused with `ROW_ID_REQUIRED` when the rules would keep saved rows beside the rows it sends (the list would hold both), or would strip a value from the rows it sends, as new rows. A row `id` must be valid text: one holding half of a character pair is refused with `ROW_ID_INVALID`. Where no saved row has an `id` (rows saved before rows had ids, or a repeater declaring its own `id` field that every row leaves blank), rows are paired by position, as before.
+
 **Cross-links:** [Field Groups](/docs/configuration/field-groups#repeatable-single-field-group) covers the alternative repeatable field-group pattern when you want a typed schema instead of inline fields.
 
 ---

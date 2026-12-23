@@ -816,6 +816,7 @@ export type SharedRendererProps = Pick<
   | "hostPolicy"
   | "bindings"
   | "onBindingIssues"
+  | "fontsStylesheet"
 >;
 
 /** The page's own renderer props, less the site sheet decision. */

@@ -42,7 +42,7 @@ import { randomUUID } from "node:crypto";
 import { declaresOwnId } from "../../collections/fields/repeater-row-identity";
 import { extractFieldGroupReferences } from "../../domains/field-groups/storage/field-group-field-type";
 
-import { rowId } from "./denied-change";
+import { refuseMalformedRowIds, rowId } from "./denied-change";
 import {
   instanceFields,
   instanceFieldsFor,
@@ -78,6 +78,8 @@ export function assignRepeaterRowIds(
   reach: FieldGroupReach,
   newId: () => string = randomUUID
 ): void {
+  // A row id no text keeps is refused before any is kept or given (`refuseMalformedRowIds`).
+  refuseMalformedRowIds(data);
   assignLevel(data, stored, fields, { reach, newId }, true, new WeakSet());
 }
 

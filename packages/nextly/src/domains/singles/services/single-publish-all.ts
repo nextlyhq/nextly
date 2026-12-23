@@ -2884,6 +2884,9 @@ export class SinglePublishAllService extends BaseService {
     // stored under, for this publish's writes alone, so every language's text
     // lands on the one instance (`givenIds`).
     const givenIds = new Map<string, string>();
+    // Whether a language's change goes live with the shared part's, giving the instances it lays
+    // down their text.
+    const languageGoesWith = pending.some(change => change.locale !== null);
     for (const draft of pending) {
       // The pending change carries no lifecycle of its own; the statuses this
       // publish writes are the ones that count.
@@ -2994,7 +2997,7 @@ export class SinglePublishAllService extends BaseService {
         tx,
         plan,
         components,
-        draft.locale,
+        { locale: draft.locale, languageGoesWith },
         access,
         givenIds,
         // The whole pending change, published: what the instances' validators
@@ -3072,12 +3075,17 @@ export class SinglePublishAllService extends BaseService {
     tx: TransactionContext,
     plan: PublishPlan,
     components: Record<string, unknown>,
-    locale: string | null,
+    part: {
+      locale: string | null;
+      /** See `SaveComponentDataParams.languageGoesWith`. */
+      languageGoesWith: boolean;
+    },
     access: FieldGroupWriteAccess,
     /** See `SaveComponentDataParams.givenIds`: this publish's writes alone. */
     givenIds: Map<string, string>,
     payload: Record<string, unknown>
   ): Promise<void> {
+    const { locale } = part;
     if (!this.fieldGroupDataService || Object.keys(components).length === 0) {
       return;
     }
@@ -3091,6 +3099,7 @@ export class SinglePublishAllService extends BaseService {
       // holds no text, and writes none.
       sharedPartAlone: draftsKeptByPart() && locale === SHARED_DRAFT_SLOT,
       givenIds,
+      languageGoesWith: part.languageGoesWith,
       req: access.user ? { user: access.user } : {},
       access,
       // The Single's write, on its transaction, so a field inside an instance

@@ -84,3 +84,16 @@ describe("a save held over a change of rows that live holds without ids", () => 
     ]);
   });
 });
+
+describe("a save held over a change, adding a row without an id beside rows with them", () => {
+  it("keeps the added row in the draft, taken for no stored row put back", async () => {
+    const live = [{ id: "a", price: "a" }];
+    const pending = [{ id: "a", price: "a" }];
+    expect(
+      await heldOver(live, pending, [{ id: "a" }, { words: "new" }])
+    ).toEqual([
+      ["a", "a"],
+      ["fresh1", undefined],
+    ]);
+  });
+});
