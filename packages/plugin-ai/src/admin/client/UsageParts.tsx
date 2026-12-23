@@ -656,6 +656,7 @@ export function PricesSection({
   onToggle,
   rows,
   error,
+  onRetry,
   nameOf,
   onPrice,
 }: {
@@ -664,6 +665,8 @@ export function PricesSection({
   /** Null until the prices have been read: none can be set before then. */
   rows: readonly PriceRow[] | null;
   error: string | null;
+  /** Reads again what failed. */
+  onRetry: () => void;
   nameOf: (provider: string) => string;
   onPrice: (row: PriceRow) => void;
 }): JSX.Element {
@@ -682,7 +685,17 @@ export function PricesSection({
             with no price is refused while a budget applies.
           </p>
           {error !== null ? (
-            <Refusal>{error}</Refusal>
+            <div className="grid justify-items-start gap-2">
+              <Refusal>{error}</Refusal>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onRetry}
+              >
+                Try again
+              </Button>
+            </div>
           ) : rows === null ? (
             <p role="status" className="text-sm text-muted-foreground">
               Reading the prices…

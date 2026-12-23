@@ -111,6 +111,8 @@ function answers(options: {
   pendingBy?: UsageLine["by"];
   /** Whether the people route refuses. */
   peopleFail?: boolean;
+  /** Whether the settings read fails, with nothing in hand. */
+  settingsFail?: boolean;
   /** The prices route's answer, or that it is still being read. */
   prices?: PricesAnswer;
   pricesPending?: boolean;
@@ -183,7 +185,9 @@ function answers(options: {
             : path === "/prices"
               ? options.prices
               : path === "/settings"
-                ? settings
+                ? options.settingsFail === true
+                  ? new Error("The AI settings couldn’t be read.")
+                  : settings
                 : path.startsWith("/admin-view/people")
                   ? people(path)
                   : undefined;
@@ -354,7 +358,7 @@ describe("the Usage page", () => {
   });
 
   it("names every person of a long breakdown, asking for at most 200 at a time", () => {
-    const many: UsageLine[] = Array.from({ length: 250 }, (_, index) => ({
+    const many: UsageLine[] = Array.from({ length: 500 }, (_, index) => ({
       by: "person",
       personId: `p${index + 1}`,
       ...COUNTS,
@@ -368,7 +372,9 @@ describe("the Usage page", () => {
       name: /Estimated cost by person/,
     });
     expect(within(table).getByText("Name of p1")).toBeTruthy();
-    expect(within(table).getByText("Name of p250")).toBeTruthy();
+    // A full page: the third batch's people are named too.
+    expect(within(table).getByText("Name of p401")).toBeTruthy();
+    expect(within(table).getByText("Name of p500")).toBeTruthy();
     expect(within(table).queryByText("Unnamed person")).toBeNull();
     const asked = read.mock.calls
       .map(([options]) => options)
@@ -384,6 +390,7 @@ describe("the Usage page", () => {
             .filter(Boolean).length
       );
     expect(Math.max(...asked)).toBeLessThanOrEqual(200);
+    expect(asked.filter(count => count > 0).length).toBeGreaterThanOrEqual(3);
   });
 
   it("reads names in three batches, which hold a whole page of a breakdown", () => {
@@ -553,6 +560,36 @@ describe("the Usage page", () => {
     ).toBe("42");
   });
 
+  it("opens no budget draft while the browser is offline, whose reads wait rather than run", () => {
+    answers({});
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(screen.getByRole("button", { name: "Change site budget" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    online.mockRestore();
+  });
+
+  it("says the settings couldn't be read, with Try again, rather than show an empty price table", () => {
+    answers({
+      settingsFail: true,
+      prices: {
+        list: { openai: { models: { "gpt-5": [] } } },
+        overrides: [],
+      } as unknown as PricesAnswer,
+    });
+    renderIn("light", <AIUsagePage />);
+    fireEvent.click(
+      screen.getByRole("button", { name: "How costs are estimated" })
+    );
+    expect(screen.getByRole("alert").textContent).toContain(
+      "The AI settings couldn’t be read."
+    );
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(
+      screen.queryByRole("table", { name: "Prices per million tokens" })
+    ).toBeNull();
+  });
+
   it("saves a new price with every other price kept", async () => {
     const kept = {
       provider: "openai",
@@ -625,6 +662,9 @@ describe("the Usage page", () => {
     vi.stubGlobal("fetch", fetched);
     URL.createObjectURL = vi.fn(() => "blob:usage");
     URL.revokeObjectURL = vi.fn();
+    const clicked = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => {});
     renderIn("light", <AIUsagePage />);
     const month = screen.getByRole("combobox", {
       name: "Month",
@@ -637,6 +677,12 @@ describe("the Usage page", () => {
       "renew",
       `/admin/api/plugins/@nextlyhq/plugin-ai/usage/csv?month=${earlier}`,
     ]);
+    // Saved as the file: the answer's bytes, under the month's name.
+    await waitFor(() => expect(clicked).toHaveBeenCalled());
+    expect(vi.mocked(URL.createObjectURL).mock.calls[0]?.[0]).toBeInstanceOf(
+      Blob
+    );
+    expect(clicked.mock.contexts[0]?.download).toBe(`ai-usage-${earlier}.csv`);
     expect(
       screen.queryByRole("heading", { name: "Monthly budgets" })
     ).toBeNull();

@@ -170,7 +170,14 @@ function isFresh(read: {
   fetching: boolean;
   error: Error | null;
 }): boolean {
-  return read.data !== undefined && !read.fetching && read.error === null;
+  // Offline, a read waits (paused) rather than runs, and says it isn't
+  // fetching: what is in hand may be older than the last save.
+  return (
+    read.data !== undefined &&
+    !read.fetching &&
+    read.error === null &&
+    navigator.onLine !== false
+  );
 }
 
 /**
@@ -248,7 +255,7 @@ function saveBudgetTo(
   if (budgets.data === undefined || budgets.error) {
     return Promise.resolve("The budgets haven’t been read yet.");
   }
-  if (budgets.fetching) {
+  if (budgets.fetching || navigator.onLine === false) {
     return Promise.resolve(
       "The budgets are being read again after the last save. Try again in a moment."
     );
@@ -284,7 +291,7 @@ function savePriceTo(
   row: PriceRow,
   price: TypedPrice | null
 ): Promise<string | null> {
-  if (prices.data === undefined || prices.fetching || prices.error) {
+  if (prices.data === undefined || !isFresh(prices)) {
     return Promise.resolve("The prices haven’t been read yet.");
   }
   return sendWrite(
@@ -365,25 +372,12 @@ function useUsageReads(month: string, by: GroupBy, pricesWanted: boolean) {
     fresh: true,
   });
   const taskLines = usage.data?.items ?? [];
-  const lines = breakdown.data?.items ?? [];
-  const more =
-    breakdown.data?.meta.hasNext === true
-      ? { shown: lines.length, total: breakdown.data.meta.total }
-      : null;
+  const { lines, more } = breakdownOf(breakdown.data);
   const people = usePeopleNamed(peopleIn(lines));
-  const providers = settings.data?.providers ?? [];
-  const roles = settings.data?.roles;
-  // None until the stored prices are read, and again while they are read
-  // after a save: a price set then would be saved with a set lacking the
-  // newest prices.
-  const priceTable =
-    prices.data === undefined || prices.fetching || prices.error
-      ? null
-      : priceRows(providers, prices.data, roles);
-  const nameOf = (id: string): string => {
-    const provider = providers.find(each => each.id === id);
-    return provider === undefined ? id : providerName(id, provider.kind);
-  };
+  const { priceTable, pricesError, retryPrices, nameOf } = pricesOf(
+    settings,
+    prices
+  );
   return {
     usage,
     breakdown,
@@ -394,6 +388,65 @@ function useUsageReads(month: string, by: GroupBy, pricesWanted: boolean) {
     lines,
     more,
     priceTable,
+    pricesError,
+    retryPrices,
+    nameOf,
+  };
+}
+
+/** The breakdown's lines, and how many it has in all where it has more than were sent. */
+function breakdownOf(answer: UsageAnswer | undefined): {
+  lines: readonly UsageLine[];
+  more: { shown: number; total: number } | null;
+} {
+  const lines = answer?.items ?? [];
+  const more =
+    answer?.meta.hasNext === true
+      ? { shown: lines.length, total: answer.meta.total }
+      : null;
+  return { lines, more };
+}
+
+/** A read as the page holds it. */
+interface HeldRead<T> {
+  data?: T;
+  fetching: boolean;
+  error: Error | null;
+  refetch: () => unknown;
+}
+
+/**
+ * The price table and what it needs from the settings: rows only once both
+ * the prices and the settings are freshly read (a price set before then
+ * would be saved with a set lacking the newest prices, and without the
+ * settings no provider's models are known), else why not, with a retry.
+ */
+function pricesOf(
+  settings: HeldRead<SettingsStatus>,
+  prices: HeldRead<PricesAnswer>
+) {
+  const providers = settings.data?.providers ?? [];
+  const nameOf = (id: string): string => {
+    const provider = providers.find(each => each.id === id);
+    return provider === undefined ? id : providerName(id, provider.kind);
+  };
+  // The settings' failure counts only while there are none in hand.
+  const failed =
+    (settings.data === undefined ? settings.error : null) ?? prices.error;
+  const priceTable =
+    prices.data !== undefined && isFresh(prices) && settings.data !== undefined
+      ? priceRows(providers, prices.data, settings.data.roles)
+      : null;
+  return {
+    priceTable,
+    pricesError:
+      failed === null
+        ? null
+        : apiErrorMessage(failed, "The prices couldn’t be read."),
+    retryPrices: () => {
+      if (settings.error) void settings.refetch();
+      if (prices.error) void prices.refetch();
+    },
     nameOf,
   };
 }
@@ -541,11 +594,8 @@ export function AIUsagePage(): JSX.Element {
             open={showPrices}
             onToggle={() => setShowPrices(value => !value)}
             rows={reads.priceTable}
-            error={
-              prices.error
-                ? apiErrorMessage(prices.error, "The prices couldn’t be read.")
-                : null
-            }
+            error={reads.pricesError}
+            onRetry={reads.retryPrices}
             nameOf={nameOf}
             onPrice={setPriceFor}
           />
