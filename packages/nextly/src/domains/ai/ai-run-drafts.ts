@@ -28,6 +28,7 @@ import {
   type PluginCollectionService,
   type ServiceOpts,
 } from "../../plugins/service-opts";
+import { runReadsInTransaction } from "../../shared/lib/read-transaction-scope";
 import { withDraftOnlyWrite } from "../versions/draft-only-write";
 import { schemaDraftSplit } from "../versions/draft-split-eligibility";
 import { resolvedCollectionView } from "../versions/resolved-collection-view";
@@ -445,8 +446,15 @@ function createRunDraftWriter(sources: RunDraftSources): AIRunDraftWriter {
           logContext: { reason: "ai-draft-no-transaction" },
         });
       }
+      // Every read the save and the guard make runs on the transaction too
+      // (`runReadsInTransaction`), as plain reads that take no row lock, as
+      // they take none made alone: on PostgreSQL and MySQL a read from the
+      // pool would run on another connection, blind to what the save wrote.
       const result = await runDetachedFromRequest(() =>
-        adapter.transaction(() => saveWhole(), versionConflictRetries())
+        adapter.transaction(
+          tx => runReadsInTransaction(tx, () => saveWhole(), "none"),
+          versionConflictRetries()
+        )
       );
       const item: unknown = (result as { item?: unknown }).item;
       return savedOf(target.id, item, result.versions ?? []);
