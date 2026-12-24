@@ -18,6 +18,7 @@ import { actorFromAuthContext } from "../auth/request-actor";
 import { container } from "../di";
 import { SYSTEM_WRITE_POLICY } from "../domains/auth/system-write-policy";
 import { getCachedNextly } from "../init";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { EmailProviderService } from "../services/email/email-provider-service";
 
 import { respondAction } from "./response-shapes";
@@ -50,7 +51,7 @@ async function getEmailProviderService(): Promise<EmailProviderService> {
  * Response: `{ "data": EmailProvider }`; updated provider with `isDefault:
  * true` and masked configuration.
  */
-export const PATCH = withErrorHandler(
+const handlePatch = withErrorHandler(
   async (request: Request, context: RouteContext): Promise<Response> => {
     // The permission check already RESOLVES the caller; this handler used to
     // discard it. These standalone handlers are a published surface an app may
@@ -72,3 +73,6 @@ export const PATCH = withErrorHandler(
     return respondAction("Default email provider updated.", { provider });
   }
 );
+
+/** `handlePatch`, asked the session-write checks first (`claimedWrite`). */
+export const PATCH = claimedWrite(handlePatch);

@@ -33,6 +33,7 @@ import { resolveBuilderWebhooks } from "../domains/webhooks/builder-webhooks";
 import { getFilterRegistry, FilterSeams } from "../filters";
 import { getCachedNextly } from "../init";
 import { resolveBuilderRevalidate } from "../revalidation/builder-revalidate";
+import { claimedWrite } from "../route-handler/request/session-write-checks";
 import type { CollectionRegistryService } from "../services/collections/collection-registry-service";
 import { assertGlobalResourceSlugAvailable } from "../services/lib/resource-slug-guard";
 import { addressSchema } from "../shared/address-rule";
@@ -229,7 +230,7 @@ function pageOf<T>(all: T[], limit: number, offset: number) {
  * - 409 Conflict: Collection with slug already exists
  * - 500 Internal Server Error: Creation failed
  */
-export const POST = withErrorHandler(async (request: Request) => {
+const handlePost = withErrorHandler(async (request: Request) => {
   // Creating a collection is DDL. Refuse before auth so a disabled builder
   // reads the same to every caller, super-admin or not.
   requireBuilderEnabled("create-collection");
@@ -347,6 +348,9 @@ export const POST = withErrorHandler(async (request: Request) => {
   // alongside the new collection so the admin can confirm success.
   return respondMutation("Collection created.", collection, { status: 201 });
 });
+
+/** `handlePost`, asked the session-write checks first (`claimedWrite`). */
+export const POST = claimedWrite(handlePost);
 
 // NOTE: previewSchemaChanges and applySchemaChanges live in the
 // dispatcher (collection-dispatcher.ts). Wire-routes:

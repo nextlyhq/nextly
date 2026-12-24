@@ -105,7 +105,7 @@ const TARGETS: readonly Target[] = [
 /** Table names of this file's own, so files sharing these slugs never share a table. */
 const ENTRIES = { true: "pv_pages", false: "pv_plain" } as const;
 /** Singles are one document each, so every case gets Singles of its own. */
-const SINGLE_CASES = 16;
+const SINGLE_CASES = 20;
 const singleSlug = (translated: boolean, slot: number) =>
   `pv_${translated ? "t" : "u"}${slot}`;
 
@@ -437,6 +437,31 @@ describe.each(
       }
     }
 
+    /** The document's parts as its review read shows them. */
+    async function reviewParts(doc: Live): Promise<Doc[]> {
+      const review = (await t.nextly.workflows.reviewState({
+        document:
+          doc.target.kind === "collection"
+            ? { collection: doc.slug, id: doc.id }
+            : { single: doc.slug },
+      } as never)) as unknown as { parts: Doc[] };
+      return review.parts;
+    }
+
+    /** The approvals withdrawn from the document by a save, as its history records them. */
+    async function withdrawalsOf(doc: Live) {
+      const { items } = await new ContentEventsRepository(t.adapter, {
+        debug: () => undefined,
+        info: () => undefined,
+        warn: () => undefined,
+        error: () => undefined,
+      }).listForSubject(
+        { kind: doc.target.kind, slug: doc.slug, id: doc.id },
+        { limit: 100 }
+      );
+      return items.filter(item => item.kind === "workflow-approval-withdrawn");
+    }
+
     /**
      * Holds a new English title as a pending draft and approves it: the parts an English draft
      * holds, the shared part with it where a language's draft keeps the whole document.
@@ -513,9 +538,9 @@ describe.each(
               _overwrite: true,
             }
           );
-          // An entry's save withdraws an approval its content moved off; a Single's save leaves
-          // it. Either way the publish is judged on what it writes and refused as not approved,
-          // so nothing unapproved goes live. Asserted as the workflow's own refusal: a failure of
+          // The save withdraws the approval its content moved off, an entry's and a Single's
+          // alike, and the publish is judged on what it writes and refused as not approved, so
+          // nothing unapproved goes live. Asserted as the workflow's own refusal: a failure of
           // another kind, rolled back, would leave live unchanged too.
           expect(answer.status, refusalText(answer)).toBe(400);
           expect(
@@ -523,6 +548,120 @@ describe.each(
           ).toBe("VALIDATION_ERROR");
           expect(refusalText(answer)).toContain('"code":"NOT_APPROVED"');
           expect(await visitorSees(doc)).toEqual(live0(target));
+        });
+
+        // Broken by a save that leaves an approval on content it no longer covers, as a Single's
+        // save did: an entry and a Single withdraw it through the one step every save takes.
+        it("a save that changes approved content withdraws its approval and returns it to review", async () => {
+          const doc = await liveDocument(target);
+          await approvedDraft(doc);
+          // The part the English title is kept in: its own where the document keeps
+          // translations, the shared one otherwise.
+          const edited = target.translated ? "en" : null;
+          const before = (await reviewParts(doc)).find(
+            part => part.part === edited
+          );
+          expect(before?.approval).not.toBeNull();
+
+          const saved = await rest("PATCH", `${doc.path}${doc.en}`, publisher, {
+            title: "Changed after approval",
+            _overwrite: true,
+          });
+          expect(saved.status, refusalText(saved)).toBe(200);
+
+          const after = (await reviewParts(doc)).find(
+            part => part.part === edited
+          );
+          expect(after).toMatchObject({ approval: null, stage: "review" });
+          const withdrawals = await withdrawalsOf(doc);
+          expect(withdrawals).toHaveLength(1);
+          expect(withdrawals[0]).toMatchObject({
+            fromState: "approved",
+            toState: "review",
+          });
+        });
+
+        // Broken by a rewrite that leaves an approval on content it changed: an entry's and a
+        // Single's rewrite withdraw it through the one step (`withdrawApprovalsOnRewrite`).
+        it("a field rewrite that changes approved content withdraws its approval", async () => {
+          const doc = await liveDocument(target);
+          await approvedDraft(doc);
+          const edited = target.translated ? "en" : null;
+          const result = await t.nextly.rewriteField({
+            ...(doc.target.kind === "collection"
+              ? { collection: doc.slug as never, id: doc.id }
+              : { single: doc.slug as never }),
+            field: "title",
+            ...(doc.target.translated ? { locale: "en" } : {}),
+            expectedVersion: await revisionOf(doc, edited),
+            set: {
+              from: (current: unknown, copy: { form: string }) =>
+                copy.form === "draft" ? "Rewritten draft" : current,
+            },
+            reason: "Correcting a typo in the approved draft",
+          } as never);
+          expect(result.item.copies.length).toBeGreaterThan(0);
+
+          expect(
+            (await reviewParts(doc)).find(part => part.part === edited)
+          ).toMatchObject({ approval: null, stage: "review" });
+          expect(await withdrawalsOf(doc)).toHaveLength(1);
+        });
+
+        // Broken by a restore that records its versions without asking, as a Single's did.
+        it("a restore over approved content withdraws its approval", async () => {
+          const doc = await liveDocument(target);
+          await approvedDraft(doc);
+          const edited = target.translated ? "en" : null;
+          const where =
+            doc.target.kind === "collection"
+              ? { collection: doc.slug, id: doc.id }
+              : { single: doc.slug };
+          const { items } = (await t.nextly.versions.list({
+            ...where,
+            overrideAccess: true,
+          } as never)) as unknown as {
+            items: { versionNo: number | null; locale?: string | null }[];
+          };
+          // The oldest version, of the edited language where the document keeps translations:
+          // the content before the approved draft.
+          const older = items
+            .filter(item => edited === null || item.locale === edited)
+            .at(-1);
+          expect(older?.versionNo).toBeTypeOf("number");
+          await t.nextly.versions.restore({
+            ...where,
+            versionNo: older?.versionNo ?? 0,
+            overrideAccess: true,
+            _overwrite: true,
+          } as never);
+
+          expect(
+            (await reviewParts(doc)).find(part => part.part === edited)
+          ).toMatchObject({ approval: null, stage: "review" });
+          expect(await withdrawalsOf(doc)).toHaveLength(1);
+        });
+
+        it("a save that changes nothing approved keeps its approval", async () => {
+          const doc = await liveDocument(target);
+          await approvedDraft(doc);
+          const approvals = async () =>
+            (await reviewParts(doc)).map(part => ({
+              part: part.part,
+              stage: part.stage,
+              approved: (part.approval as Doc | null)?.versionNo ?? null,
+            }));
+          const before = await approvals();
+          expect(before.some(part => part.approved !== null)).toBe(true);
+
+          const saved = await rest("PATCH", `${doc.path}${doc.en}`, publisher, {
+            title: "Approved title",
+            _overwrite: true,
+          });
+          expect(saved.status, refusalText(saved)).toBe(200);
+
+          expect(await approvals()).toEqual(before);
+          expect(await withdrawalsOf(doc)).toEqual([]);
         });
 
         it("control: a status-only publish of an approved draft goes live", async () => {

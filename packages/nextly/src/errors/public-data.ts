@@ -339,6 +339,19 @@ export type ApprovalBlockedPublicData = {
 };
 
 /**
+ * Which operations of a plan sent to the command door an error is about, by
+ * their place in the plan, counting from 0: the one whose refusal refused the
+ * whole plan, or the two that would change the same entry. Carried beside the
+ * error's own words and data, which stay what that operation alone would
+ * answer, so the message never names a place in the plan.
+ *
+ * @experimental
+ */
+export type PlanItemsPublicData = {
+  planItems: number[];
+};
+
+/**
  * Which failure kept Nextly from starting, carried by a `SERVICE_UNAVAILABLE`
  * outside production only, so the admin can say Nextly could not start rather
  * than that it cannot reach the server, and show the error's message, which
@@ -371,4 +384,5 @@ export type PublicData =
   | WorkflowSubmitPublicData
   | ProtocolVersionPublicData
   | ApprovalBlockedPublicData
+  | PlanItemsPublicData
   | undefined;

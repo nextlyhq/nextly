@@ -38,6 +38,7 @@ import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import type { FieldConfig } from "../../../collections/fields/types";
 import { NextlyError } from "../../../errors";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
+import { comparableDecimalsIn } from "../../../shared/lib/decimal-text";
 import {
   declaredFieldNames,
   keepDeniedAtStored,
@@ -519,7 +520,8 @@ async function promotedDocument(
         await keepDeniedAtStored({
           update: ctx.callerData,
           stored: promoted,
-          applyRules: promotionRules(ctx, live),
+          // Read over the promoted document, as the publish leaves it.
+          applyRules: promotionRules(ctx, live, promoted),
           // A field's one instance the caller sends without its id is the one held, as the save
           // stores it, at any depth: never kept beside it, nor refused for its id.
           definitions: shapeDefinitionsIn(ctx.fields, slug =>
@@ -565,9 +567,13 @@ async function resolveForLocale(
   locale: string | null,
   ctx: PromoteGateContext
 ): Promise<Record<string, unknown>> {
+  // Both with their declared decimals in the one form a comparison sees for each number
+  // (`comparableDecimalsIn`), so a decimal held as text on one side and as a number, or spelled
+  // otherwise, on the other is no change.
+  const liveDecimals = comparableDecimalsIn(live, ctx.fields);
   return resolvePromotedDocument({
-    before: promoted,
-    live,
+    before: comparableDecimalsIn(promoted, ctx.fields),
+    live: liveDecimals,
     // No caller-provenance exemption here, deliberately, and it is the one
     // input this path withholds.
     //
@@ -580,7 +586,7 @@ async function resolveForLocale(
     // Refusing is what this path already did, and it is safe: with nothing
     // denied allowed to change, the snapshot's own copy of a denied field
     // already equals live, so writing it changes nothing.
-    applyRules: promotionRules(ctx, live),
+    applyRules: promotionRules(ctx, liveDecimals),
     // What this Single declares, its field groups' schemas included, so a field
     // named like one of the store's own columns is judged as the content it is
     // rather than skipped as metadata.
@@ -604,7 +610,12 @@ async function resolveForLocale(
  */
 function promotionRules(
   ctx: PromoteGateContext,
-  live: Record<string, unknown>
+  live: Record<string, unknown>,
+  /**
+   * The document the rules read a part of it over, where they judge less than the whole; the live
+   * one otherwise, which a value refused keeps.
+   */
+  entry: Record<string, unknown> = live
 ): (document: Record<string, unknown>) => Promise<void> {
   return async document => {
     await applyFieldWriteAccess({
@@ -617,6 +628,7 @@ function promotionRules(
       overrideAccess: ctx.overrideAccess,
       grants: ctx.grants,
       id: ctx.entryId,
+      entry,
     });
     await applyFieldGroupWriteAccessToDocument({
       document,

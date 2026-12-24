@@ -95,6 +95,20 @@ import {
 export type RunnableOperation = ListedOperation &
   Pick<OperationDefinition, "plan" | "run">;
 
+/** What of an operation its run's Activity log row is made from. */
+type RecordedOperation = Pick<
+  ListedOperation,
+  "id" | "command" | "level" | "permission"
+>;
+
+/**
+ * What of a plan its run's Activity log row is made from: its ID, its level, and the fingerprint
+ * a bound run is compared by.
+ *
+ * @experimental
+ */
+export type RecordedPlan = Pick<OperationPlan, "id" | "level" | "fingerprint">;
+
 /**
  * The outcome `status` ends with, its exit code read from the one table. A
  * refusal never carries a plan, whatever it was handed: what the plan read is
@@ -450,8 +464,11 @@ function readOnlyForPlan<C extends OperationContext>(context: C): C {
  * takes its level from the one the run went ahead on.
  */
 interface PlansMade {
-  /** The latest made: the run's own, or the fresh one a changed target's refusal made. */
-  latest: OperationPlan | null;
+  /**
+   * The latest made: the run's own, or the fresh one a changed target's refusal made; for a
+   * plan's operation a door settled from its dry run, the plan that dry run was asked about.
+   */
+  latest: RecordedPlan | null;
   /**
    * The plan the run went ahead on, once it did. A fresh plan made after it
    * stopped can read lower (a draft the run published now plans as a read),
@@ -1113,7 +1130,7 @@ const OUT_OF_DATE_CODES: ReadonlySet<string> = new Set([
 function activityOutcomeOf(
   outcome: OperationRunOutcome,
   request: OperationRunRequest,
-  latest: OperationPlan | null
+  latest: RecordedPlan | null
 ): OperationRunActivityOutcome | undefined {
   switch (outcome.status) {
     case "planned":
@@ -1162,7 +1179,7 @@ function activityOutcomeOf(
  * what the plan read goes into the row.
  */
 function rowOf(
-  op: RunnableOperation,
+  op: RecordedOperation,
   request: OperationRunRequest,
   outcome: OperationRunOutcome,
   made: PlansMade,
@@ -1185,6 +1202,10 @@ function rowOf(
     level,
     reason:
       ended === "done" || ended === "held" ? null : failureCode(outcome.error),
+    // A held run's row leads to the request it waits in.
+    ...(ended === "held" && outcome.approval !== undefined
+      ? { request: outcome.approval.id }
+      : {}),
   };
 }
 
@@ -1195,11 +1216,11 @@ function rowOf(
  * what it did, and is reported in the log instead.
  */
 async function recordRun(
-  op: RunnableOperation,
+  op: RecordedOperation,
   request: OperationRunRequest,
   outcome: OperationRunOutcome,
   made: PlansMade,
-  dependencies: OperationRunDependencies
+  dependencies: Pick<OperationRunDependencies, "activity">
 ): Promise<void> {
   const row = rowOf(
     op,
@@ -1219,4 +1240,62 @@ async function recordRun(
       code: failureCode(error),
     });
   }
+}
+
+/**
+ * How a door settled one operation of a plan from its dry run, outside this
+ * path: held for approval with the plan's other operations, in the request
+ * `held` names, on the plan the dry run made; or `stopped`, the dry run's own
+ * refusal or failure, which ends the whole plan before anything changes, with
+ * the plan the rules were asked about (`planned`) where it got that far. A
+ * refusal never carries its plan, so the door hands it over apart, for the
+ * row alone.
+ *
+ * @experimental
+ */
+export type SettledPlanItem =
+  | { readonly held: ApprovalRequestRef; readonly plan: OperationPlan }
+  | {
+      readonly stopped: OperationRunOutcome;
+      readonly planned?: RecordedPlan;
+    };
+
+/**
+ * Writes the Activity log row of one operation of a plan sent to a door as one
+ * call (`api/command-door/plan`), which the door settled from its dry run as
+ * `settled` says, as a run of `op` as `request` asks. The row is the one this
+ * path writes for a run that ends so (`rowOf`): held, naming the request and the
+ * plan; or refused or failed, naming the error's code. Never throws: a row that
+ * can't be written is reported in the log, as for every run.
+ *
+ * @experimental
+ */
+export async function recordPlanItem(
+  op: RecordedOperation,
+  request: OperationRunRequest,
+  settled: SettledPlanItem,
+  dependencies: Pick<OperationRunDependencies, "activity">
+): Promise<void> {
+  // The run the row describes is the real one, not the dry run that planned it.
+  const asked: OperationRunRequest = { ...request, dryRun: false };
+  if ("held" in settled) {
+    const { held, plan } = settled;
+    await recordRun(
+      op,
+      asked,
+      ended("held", { approval: held, plan }),
+      { latest: plan, ran: null },
+      dependencies
+    );
+    return;
+  }
+  // Refused or failed: the row names the plan the rules were asked about and
+  // takes its level, as a run refused here does; none where planning failed.
+  await recordRun(
+    op,
+    asked,
+    settled.stopped,
+    { latest: settled.planned ?? null, ran: null },
+    dependencies
+  );
 }

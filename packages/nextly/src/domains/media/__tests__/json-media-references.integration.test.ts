@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import { defineCollection, json, text } from "../../../config";
 import {
   createTestNextly,
@@ -23,6 +24,9 @@ import {
 } from "../../../plugins/test-nextly";
 import { MEDIA_USAGE_TABLE } from "../../../schemas/media-usage/table-name";
 import { listMediaUsagePage } from "../usage/media-usage-store";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 /** A choice list naming its pictures by media id, as a form's fields do. */
 type Choices = { options: { value: string; image?: string }[] }[];

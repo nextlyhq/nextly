@@ -2,6 +2,7 @@
 
 import { Button, Skeleton } from "@nextlyhq/ui";
 import { Eye, Layers, List, Pencil, Plus, Trash2 } from "lucide-react";
+import { COLLECTION_DELETE_LIMIT } from "nextly/config";
 import { useState, useEffect, useMemo, useCallback, type JSX } from "react";
 
 import { BulkActionBar } from "@admin/components/features/entries/EntryList/BulkActionBar";
@@ -38,6 +39,10 @@ import type {
   MigrationStatus,
 } from "@admin/types/entities";
 
+import {
+  COLLECTION_SELECTION_AT_LIMIT,
+  COLLECTION_SELECTION_LIMIT_NOTICE,
+} from "./collection-delete-limit-copy";
 import {
   CollectionDeleteImpact,
   useCollectionDeleteImpact,
@@ -177,6 +182,8 @@ export default function CollectionTable(): JSX.Element {
   const { mutate: deleteCollection, isPending: isDeleting } =
     useDeleteCollection();
 
+  // A selection stops at the most collections one delete takes, the number
+  // the server enforces, so the list never offers a delete it would refuse.
   const {
     selectedIds,
     selectedCount,
@@ -184,7 +191,10 @@ export default function CollectionTable(): JSX.Element {
     selectAllOnPage,
     deselectAllOnPage,
     clearSelection,
-  } = useRowSelection();
+  } = useRowSelection({
+    maxSelections: COLLECTION_DELETE_LIMIT,
+    limitNotice: COLLECTION_SELECTION_LIMIT_NOTICE,
+  });
 
   const { mutate: bulkDeleteCollections, isPending: isBulkDeleting } =
     useBulkDeleteCollections();
@@ -425,6 +435,11 @@ export default function CollectionTable(): JSX.Element {
           selectedCount > 0 ? (
             <BulkActionBar
               selectedCount={selectedCount}
+              selectionNote={
+                selectedCount >= COLLECTION_DELETE_LIMIT
+                  ? COLLECTION_SELECTION_AT_LIMIT
+                  : undefined
+              }
               collection={undefined}
               onDelete={handleBulkDelete}
               onClear={clearSelection}

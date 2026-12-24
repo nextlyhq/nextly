@@ -877,7 +877,7 @@ describeEachDialect("a shared value waits for its publish", dialect => {
         const answer = JSON.stringify(refused.json);
         expect(answer).toContain("SHARED_EDITS_PENDING");
         expect(answer).toContain(
-          "Publishing the shared part needs someone allowed to publish every language."
+          "Publishing the shared part needs someone allowed to publish every language; to publish French (fr) alone, discard the shared changes first."
         );
         expect(await liveFlag(path)).toBe("live");
       }
@@ -3541,7 +3541,9 @@ describeEachDialect("a shared value waits for its publish", dialect => {
     );
 
     // The control the French publish is matched with: the same change held in English and put
-    // live through the publish route, judged as a promotion is, on the document it writes.
+    // live through the publish route. English's rule is asked on English's own document with the
+    // change laid over it at each door: where it refuses `pinned`, the held save holds no change
+    // to it and the publish puts none live; where it allows it, the change is held and goes live.
     it.each(
       HOLDERS.flatMap(what => AUDIENCES.map(english => ({ what, english })))
     )(
@@ -3552,11 +3554,20 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           english
         );
         await everywhere.ok(everywhere.save(path, "en", { pinned: "held" }));
+        if (english === "private") {
+          // The held save left `pinned` out of English's held change.
+          expect((await by.read(path, "en", "&draft=1")).pinned).toBe("live");
+        }
         const answer = await everywhere.publish(path, {
           locales: ["en"],
           shared: true,
         });
-        await expectPinned(answer, english, pinned);
+        if (english === "public") {
+          await expectPinned(answer, english, pinned);
+          return;
+        }
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        expect(await pinned()).toBe("live");
       }
     );
 

@@ -1564,7 +1564,8 @@ function clearsTheOne(place: ReplacedPlace, several: boolean): boolean {
  * How each field-group instance `document` holds stands against `stored`, the document as it is
  * stored, at every depth the definitions name a field holding field groups, told by the one walk
  * that tells a replaced instance (`eachReplacedInstance`):
- * - `same`: the instance `stored` holds at its place, which a write updates;
+ * - `same`: the instance `stored` holds at its place, which a write updates, with that stored
+ *   instance, in the shape `document` holds it in;
  * - `replaced`: one put in place of another instance of a field of several field groups, with
  *   every instance it holds, which a write creates in place of the stored one;
  * any other is one `stored` holds nothing at the place of (a row or an instance the write adds),
@@ -1580,11 +1581,11 @@ export function instancesAgainstStored(
   stored: Record<string, unknown>,
   definitions: ShapeDefinitions
 ): {
-  same: WeakSet<object>;
+  same: WeakMap<object, Record<string, unknown>>;
   replaced: WeakSet<object>;
   known: WeakSet<object>;
 } {
-  const same = new WeakSet<object>();
+  const same = new WeakMap<object, Record<string, unknown>>();
   const replaced = new WeakSet<object>();
   const known = new WeakSet<object>();
   placedInstances(document, { definitions, path: [] }, known);
@@ -1594,9 +1595,8 @@ export function instancesAgainstStored(
     visit: place => everyRecordIn(instanceHeld(place.value), replaced),
     same: place => {
       const value = instanceHeld(place.value);
-      if (isRecord(value) && isRecord(instanceHeld(place.other))) {
-        same.add(value);
-      }
+      const other = instanceHeld(place.other);
+      if (isRecord(value) && isRecord(other)) same.set(value, other);
     },
   });
   return { same, replaced, known };

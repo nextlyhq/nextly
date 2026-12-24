@@ -31,7 +31,6 @@ import type {
   WhereCondition,
 } from "@nextlyhq/adapter-drizzle/types";
 
-import { getService } from "../../di/service-access";
 import { REVIEW_STATES_TABLE } from "../../schemas/review-states";
 import { recordContentEvent } from "../content-events/record";
 import type { WriteEventDeps } from "../content-events/write-event";
@@ -65,6 +64,7 @@ import {
 } from "./review-state-repository";
 import { recordStageChanged, type StageChangeCause } from "./stage-changed";
 import { pinEnteredReview } from "./stranded-stages";
+import { unjudgedBuilderWorkflow } from "./unjudged-builder-workflow";
 import { workflowPins } from "./workflow-pins";
 
 /** The key documents are grouped and ordered by, so every caller takes their locks in one order. */
@@ -479,7 +479,7 @@ export async function followWorkflowDefinitions(
  * The workflows are those of `judgement`, the one in force, and nothing is followed where it could
  * not read a Builder registry, as a start then holds its own follow back: the states stay as kept,
  * for the next start or `nextly migrate` to follow. So are those of a Builder collection or Single
- * the judgement has not judged under the slug it has now (`judgedUnderSlugNow`).
+ * the judgement has not judged under the slug it has now (`unjudgedBuilderWorkflow`).
  */
 export async function followWorkflowsForDocuments(
   tx: TransactionContext,
@@ -532,9 +532,17 @@ async function followDocument(
         candidate.scopeSlug === scope.scopeSlug
     )
   );
+  // Held back where the judgement has not judged the entity under the slug it has now
+  // (`unjudgedBuilderWorkflow`, the question the publish gate asks too): its attaching nothing is
+  // then no answer, and following would remove the entity's review states as a detached
+  // workflow's. Asked on `tx`, so the entity's row is read as the restore wrote it.
   if (
     attached.length === 0 &&
-    !(await judgedUnderSlugNow(tx, judgement, document))
+    (await unjudgedBuilderWorkflow(
+      judgement,
+      { kind: document.scopeKind, slug: document.scopeSlug },
+      tx.getDrizzle()
+    )) !== null
   ) {
     return;
   }
@@ -562,48 +570,4 @@ async function followDocument(
       document
     );
   }
-}
-
-/**
- * Whether `judgement`, attaching no workflow to the collection or Single `document` is in, has
- * judged it under the slug it has now. A Schema Builder entity's own registry row names its
- * workflow, and a judgement of that row either attaches it or names the entity as fallen back
- * from it. One that does neither was published before the entity came under this slug (it was
- * renamed since), so its attaching nothing is no answer, and following would remove the entity's
- * review states as a detached workflow's. An entity the code owns, and a Builder one that names
- * no workflow, are answered by the judgement as it stands. The row is read on `tx`.
- */
-async function judgedUnderSlugNow(
-  tx: TransactionContext,
-  judgement: Pick<WorkflowJudgement, "fallbacks">,
-  document: ReviewDocument
-): Promise<boolean> {
-  if (
-    judgement.fallbacks.some(
-      fallback =>
-        fallback.kind === document.scopeKind &&
-        fallback.slug === document.scopeSlug
-    )
-  ) {
-    return true;
-  }
-  const executor = tx.getDrizzle();
-  const row =
-    document.scopeKind === "single"
-      ? await getService("singleRegistryService").getSingleBySlug(
-          document.scopeSlug,
-          executor
-        )
-      : await getService("collectionRegistryService").getCollectionBySlug(
-          document.scopeSlug,
-          executor
-        );
-  // A row made in the Builder (or handed to it) is judged by the workflow it names, as a start
-  // judges it (`workflowSidesOf`); a code or plugin row is the configuration's to answer.
-  const namesOwnWorkflow =
-    row !== null &&
-    row.source === "ui" &&
-    typeof row.workflow === "string" &&
-    row.workflow !== "";
-  return !namesOwnWorkflow;
 }

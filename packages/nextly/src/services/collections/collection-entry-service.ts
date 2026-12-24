@@ -77,6 +77,7 @@ import {
   localizationNow,
 } from "../../domains/i18n/localization-source";
 import type { SuggestionAcceptance } from "../../domains/i18n/pipeline/acceptance";
+import { storedForWriteRules } from "../../domains/i18n/pipeline/document-access";
 import {
   readInFirstPublishedLanguage,
   readOfEveryLanguage,
@@ -299,7 +300,11 @@ export class CollectionEntryService extends BaseService {
       // The write's own judgement, asked when the read shows a pending change
       // to a caller who may publish and not update. Read when a read asks it,
       // after the mutation service below exists.
-      args => this.mutationService.workingDraftPromotionRefused(args)
+      args => this.mutationService.workingDraftPromotionRefused(args),
+      // The judgement a publish of one language alone is refused by when its
+      // change kept whole edits shared values, asked by the editor read of
+      // that language so both give one answer.
+      args => this.mutationService.wholeChangeEditsShared(args)
     );
     this.mutationService = new CollectionMutationService(
       adapter,
@@ -388,6 +393,7 @@ export class CollectionEntryService extends BaseService {
       | "hiddenFields"
       | "countUpTo"
       | "translationQueueFilter"
+      | "preHookRows"
     >
   ): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     return (
@@ -961,6 +967,24 @@ export class CollectionEntryService extends BaseService {
   }
 
   /**
+   * Discard the shared changes waiting in a language's pending work, so the language can be
+   * published alone. See the mutation service.
+   *
+   * @experimental
+   */
+  // Reached through the service container (`getService`), which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async discardSharedChanges(
+    params: Parameters<CollectionMutationService["discardSharedChanges"]>[0]
+  ): ReturnType<CollectionMutationService["discardSharedChanges"]> {
+    // A write to one language's pending work: its rules see that language, as a save of it does.
+    return withRuleLanguage(
+      writeLanguagesFor(this.localization, params.locale ?? undefined),
+      () => this.mutationService.discardSharedChanges(params)
+    );
+  }
+
+  /**
    * Bring a language's pending change up to date with the shared values
    * someone else published since it began. See the mutation service.
    *
@@ -1209,6 +1233,16 @@ export class CollectionEntryService extends BaseService {
     // save and its hooks must still be handed what was submitted.
     const writable = structuredClone({ ...written });
     if (params.overrideAccess !== true) {
+      // Over the entry as stored in that language, as the save reads its values over it, so a
+      // rule reading a field the save leaves out reads its stored value here as it will there.
+      const entry = await storedForWriteRules(
+        {
+          kind: "collection",
+          slug: params.collectionName,
+          id: params.entryId,
+        },
+        writeLocale
+      );
       // Asked in the language the save writes, as the save itself asks them, so a field rule
       // that answers by language answers here as it will there.
       await withRuleLanguage(
@@ -1223,6 +1257,7 @@ export class CollectionEntryService extends BaseService {
             authenticatedScope: params.authenticatedScope,
             overrideAccess: false,
             id: params.entryId,
+            ...(entry === null ? {} : { entry }),
           })
       );
     }

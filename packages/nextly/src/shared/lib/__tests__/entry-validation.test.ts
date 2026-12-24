@@ -767,7 +767,8 @@ describe("validateEntryData: icon fields", () => {
 describe("validateEntryData: a decimal's bounds", () => {
   const weigh = async (
     bounds: Record<string, unknown>,
-    weight: number | string
+    weight: number | string,
+    dialect?: "sqlite"
   ) =>
     (
       await validateEntryData(
@@ -780,7 +781,7 @@ describe("validateEntryData: a decimal's bounds", () => {
             ...bounds,
           } as ValidatableField,
         ],
-        { mode: "update", fieldGroupRow: true }
+        { mode: "update", fieldGroupRow: true, ...(dialect ? { dialect } : {}) }
       )
     ).map(({ code }) => code);
 
@@ -807,28 +808,55 @@ describe("validateEntryData: a decimal's bounds", () => {
       ).toEqual(["TOO_HIGH"]);
     }
     expect(await weigh({ max: bound }, Infinity)).toEqual(["TOO_HIGH"]);
-    // At the bound, and nearer to it than a JavaScript number can tell.
-    for (const at of [
-      "1000000000000000000",
-      "1000000000000000000.000001",
-      "999999999999999999.999999",
-    ]) {
-      expect(await weigh({ min: bound, max: bound }, at), at).toEqual([]);
+    // At the bound.
+    expect(
+      await weigh({ min: bound, max: bound }, "1000000000000000000")
+    ).toEqual([]);
+    expect(
+      await weigh({ min: negative, max: negative }, "-1000000000000000000")
+    ).toEqual([]);
+    // Nearer to it than a JavaScript number can tell: past it by its digits, and at it where SQLite
+    // keeps the value as that very number.
+    for (const [at, past, pastBelow] of [
+      ["1000000000000000000.000001", "TOO_HIGH", "TOO_LOW"],
+      ["999999999999999999.999999", "TOO_LOW", "TOO_HIGH"],
+    ] as const) {
+      expect(await weigh({ min: bound, max: bound }, at), at).toEqual([past]);
+      expect(await weigh({ min: bound, max: bound }, at, "sqlite"), at).toEqual(
+        []
+      );
       const below = `-${at}`;
       expect(
         await weigh({ min: negative, max: negative }, below),
+        below
+      ).toEqual([pastBelow]);
+      expect(
+        await weigh({ min: negative, max: negative }, below, "sqlite"),
         below
       ).toEqual([]);
     }
   });
 
   it("let the bound's own number pass, however SQLite spells it", async () => {
-    for (const [bound, read, beyond] of [
-      [98765432109876.7, "98765432109876.703", "98765432109876.8"],
-      [80198430807771.8, "80198430807771.797", "80198430807771.9"],
-      [0.000012, "1.2e-05", "1.3e-05"],
+    for (const [bound, read, beyond, byDigits] of [
+      [
+        98765432109876.7,
+        "98765432109876.703",
+        "98765432109876.8",
+        ["TOO_HIGH"],
+      ],
+      [80198430807771.8, "80198430807771.797", "80198430807771.9", ["TOO_LOW"]],
+      [0.000012, "1.2e-05", "1.3e-05", []],
     ] as const) {
-      expect(await weigh({ min: bound, max: bound }, read), read).toEqual([]);
+      // At the bound where SQLite keeps it, as the very number it reads back that way.
+      expect(
+        await weigh({ min: bound, max: bound }, read, "sqlite"),
+        read
+      ).toEqual([]);
+      // Where the column keeps the digits, past it by them, unless they are the bound's own.
+      expect(await weigh({ min: bound, max: bound }, read), read).toEqual(
+        byDigits
+      );
       expect(await weigh({ max: bound }, beyond), beyond).toEqual(["TOO_HIGH"]);
       expect(await weigh({ min: -bound }, `-${beyond}`), beyond).toEqual([
         "TOO_LOW",

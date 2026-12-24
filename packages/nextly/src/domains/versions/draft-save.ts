@@ -20,9 +20,9 @@
 import type { FieldConfig } from "../../collections/fields/types";
 import { getService } from "../../di";
 import type { SystemColumnEntity } from "../../lib/system-columns";
-import { sameDecimal } from "../../shared/lib/decimal-text";
+import { isDecimalField, sameDecimal } from "../../shared/lib/decimal-text";
 import type { ShapeDefinitions } from "../../shared/lib/denied-change";
-import { fieldsOfRow, isDecimalOfRow } from "../field-groups/decimals-by-value";
+import { fieldsOfRow } from "../field-groups/decimals-by-value";
 import { fieldGroupOfInstance } from "../field-groups/field-group-instances";
 import { holdsOneOfSeveral } from "../field-groups/one-instance";
 import { componentRowContentEntries } from "../field-groups/storage/component-row-content";
@@ -273,7 +273,7 @@ export async function holdsSameContent(
     const alike =
       spelling.kind === "decimal"
         ? // A text that happens to be digits has changed with any character of it.
-          isDecimalOfRow(field)
+          isDecimalField(field)
         : holdsOneOfSeveral(field);
     if (!alike) return false;
   }

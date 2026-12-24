@@ -76,6 +76,12 @@ export interface OperationRunRow {
   readonly level: RiskLevel;
   /** For a run that did not end `done` or `held`: the error's code, never its text. */
   readonly reason: string | null;
+  /**
+   * For a `held` run: the approval request it waits in, by its id, so the row
+   * leads to the request a person decides. Each operation of a plan held as one
+   * request names that one request.
+   */
+  readonly request?: string;
 }
 
 /**
@@ -156,6 +162,7 @@ async function recordOperationRun(
       outcome: row.outcome,
       level: row.level,
       ...(row.reason === null ? {} : { reason: row.reason }),
+      ...(row.request === undefined ? {} : { request: row.request }),
       ...(credential === undefined ? {} : { credential: credential.kind }),
     },
     actor: {
