@@ -7,7 +7,7 @@ description: "Once installed, a plugin's own definition says something its decla
 
 Once installed, a plugin's own definition says something its declaration in package.json does not, so `nextly plugins add` put every project file back and refused it.
 
-The plan is made from the plugin's declaration, read from the registry before anything is installed. Once the package is installed, `nextly plugins add` makes the plugin from its entry and compares the two: the Nextly versions, the plugins it requires or works with, what it may access, its tables, collections and Singles, the content types it extends, its install and uninstall steps, its commands and agent tools, and where it shows in the admin. They disagree, so the plan you approved does not describe the plugin, and it was refused. Every project file the run had changed was put back, and `node_modules` was installed again from the restored lockfile.
+The plan is made from the plugin's declaration, read from the registry before anything is installed. Once the package is installed, `nextly plugins add` makes the plugin from its entry and compares the two: the Nextly versions, the plugins it requires or works with, the capabilities it provides (when the declaration names `provides`), what it may access, its tables, collections and Singles, the content types it extends, its install and uninstall steps, its commands and agent tools, and where it shows in the admin. They disagree, so the plan you approved does not describe the plugin, and it was refused. Every project file the run had changed was put back, and `node_modules` was installed again from the restored lockfile.
 
 ## Fix
 

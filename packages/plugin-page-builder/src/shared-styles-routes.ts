@@ -83,6 +83,7 @@ import {
   REMOVAL_COUNT_MS,
   refuseStoredUses,
   type StoredUse,
+  stoppedByIfGiven,
 } from "./shared-style-rescan";
 import {
   readableHere,
@@ -781,8 +782,14 @@ export function removalRefusalOf(
  * open is named.
  */
 export interface StillUsedCheck {
-  /** Every stored document still referencing any of the ids, read past access. */
-  uses(ids: readonly string[]): Promise<readonly StoredUse[]>;
+  /**
+   * Every stored document still referencing any of the ids, read past access,
+   * stopping at its next read once `signal` is aborted (as `StillUsed.uses`).
+   */
+  uses(
+    ids: readonly string[],
+    signal?: AbortSignal
+  ): Promise<readonly StoredUse[]>;
   /** The title of the first of these the caller may open, if any. */
   firstReadable(uses: readonly StoredUse[]): Promise<string | undefined>;
   /**
@@ -1312,10 +1319,11 @@ export function sharedStyleRoutes(setup: SharedStyleRouteSetup): {
               (await readableUses(found, usage, readers)).readable.map(
                 use => use.title
               ),
-            uses: storedSharedStyleUses(
-              storedDocumentsOf(ctx, nextly),
-              setup.limits
-            ),
+            uses: (ids, signal) =>
+              storedSharedStyleUses(
+                stoppedByIfGiven(storedDocumentsOf(ctx, nextly), signal),
+                setup.limits
+              )(ids),
             firstReadable: uses =>
               firstReadableTitle(
                 uses,
