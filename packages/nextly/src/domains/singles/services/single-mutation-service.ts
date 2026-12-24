@@ -945,7 +945,12 @@ export class SingleMutationService extends BaseService {
       args.companion?.localizedFields,
       args.fieldConfigs
     );
-    const edited = mayChangeShared(args.fieldConfigs, touched, translated.whole)
+    const edited = mayChangeShared(
+      args.fieldConfigs,
+      touched,
+      translated.whole,
+      args.singleMeta
+    )
       ? await this.sharedValuesSaveChanges(tx, { ...args, values, touched })
       : [];
     const links = await this.linksChanged(tx, {
@@ -994,8 +999,8 @@ export class SingleMutationService extends BaseService {
     // Each structured container by its shared structure alone: its text is its language's.
     return [
       ...differingFields(
-        comparedSharedFields(shared, args.fieldConfigs).filter(name =>
-          judged.has(name)
+        comparedSharedFields(shared, args.fieldConfigs, args.singleMeta).filter(
+          name => judged.has(name)
         ),
         intended,
         live,
@@ -5359,7 +5364,8 @@ export class SingleMutationService extends BaseService {
                   (companionPhysicallyExists ? companion : null)
                     ?.localizedFields,
                   fieldConfigs
-                ).whole
+                ).whole,
+                singleMeta
               ) &&
               (await repo.findWorkingDraft(ref, SHARED_DRAFT_SLOT)) !==
                 undefined
