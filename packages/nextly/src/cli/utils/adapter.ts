@@ -391,9 +391,9 @@ async function createForTarget(
   } catch (error) {
     return failed(error);
   }
-  // Once connected, when the adapter knows the level its transactions open at.
-  warnOfTransactionIsolation(adapter, transactionIsolation, options.logger);
-  await installTables(adapter);
+  await finishOpening(adapter, () =>
+    warnOfTransactionIsolation(adapter, transactionIsolation, options.logger)
+  );
   // Past the tables' code, which every command that connects loads, and before the command's own
   // queries. Outside the handling above and below, which reports what it catches as a failed
   // connection.
@@ -440,25 +440,29 @@ function warnOfTransactionIsolation(
   }
 }
 
-/** The failures that came after a database had opened, while its tables were loaded. */
-const TABLES_FAILURES = new WeakSet<object>();
+/** The failures that came after a database had opened, while its open was finished. */
+const AFTER_CONNECTING = new WeakSet<object>();
 
 /**
- * Whether `error` came after its database had opened, while its tables were loaded, so it is no
- * failed connection whatever its kind.
+ * Whether `error` came after its database had opened, while its tables were loaded or its
+ * warnings printed, so it is no failed connection whatever its kind.
  */
 export function cameAfterConnecting(error: unknown): boolean {
   return (
-    typeof error === "object" && error !== null && TABLES_FAILURES.has(error)
+    typeof error === "object" && error !== null && AFTER_CONNECTING.has(error)
   );
 }
 
 /**
- * Gives an adapter that has connected the static system tables. Where their code fails, the
- * connection is given up, and the error is thrown as it is: the database answered, so this is not
- * a failed connection, and nothing about `DATABASE_URL` would mend it.
+ * Gives an adapter that has connected the static system tables, then prints what it has to warn
+ * of (`warn`), which it knows once connected. Where either fails, the connection is given up, and
+ * the error is thrown as it is: the database answered, so this is not a failed connection, and
+ * nothing about `DATABASE_URL` would mend it.
  */
-async function installTables(adapter: DrizzleAdapter): Promise<void> {
+async function finishOpening(
+  adapter: DrizzleAdapter,
+  warn: () => void
+): Promise<void> {
   try {
     // The static system tables, resolvable by name from the moment the adapter exists. The
     // adapter writes only to a table its resolver holds, and several commands install no resolver
@@ -468,10 +472,13 @@ async function installTables(adapter: DrizzleAdapter): Promise<void> {
     // Loaded here, as the factory is, so the CLI's light entry points do not import the tables.
     const { installRegistryResolver } = await import("./registry-resolver");
     installRegistryResolver(adapter);
+    warn();
   } catch (error) {
     // A disconnect that fails says less than what was already wrong.
     await adapter.disconnect().catch(() => {});
-    if (typeof error === "object" && error !== null) TABLES_FAILURES.add(error);
+    if (typeof error === "object" && error !== null) {
+      AFTER_CONNECTING.add(error);
+    }
     throw error;
   }
 }

@@ -14,10 +14,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { SqliteAdapter } from "@nextlyhq/adapter-sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { publishMysqlTransactionIsolation } from "../../../database/mysql-transaction-isolation";
-import { createCliAdapter, type CLIDatabaseAdapter } from "../adapter";
+import {
+  cameAfterConnecting,
+  createCliAdapter,
+  type CLIDatabaseAdapter,
+} from "../adapter";
 import { createLogger } from "../logger";
 
 /** A command's logger, its warnings recorded rather than printed. */
@@ -39,6 +44,7 @@ describe("the warnings a CLI command prints about its adapter's transaction leve
     await adapter?.disconnect();
     adapter = undefined;
     publishMysqlTransactionIsolation(undefined);
+    vi.restoreAllMocks();
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -68,5 +74,26 @@ describe("the warnings a CLI command prints about its adapter's transaction leve
     });
 
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("closes the connection where the warning cannot be printed, and ends on that error", async () => {
+    publishMysqlTransactionIsolation("repeatable read");
+    const { logger, warn } = recordingLogger();
+    const failure = new Error("the output is closed");
+    warn.mockImplementation(() => {
+      throw failure;
+    });
+    const disconnect = vi.spyOn(SqliteAdapter.prototype, "disconnect");
+
+    const error: unknown = await createCliAdapter({
+      dialect: "sqlite",
+      databaseUrl: `file:${join(dir, "site.db")}`,
+      logger,
+    }).catch((thrown: unknown) => thrown);
+
+    expect(disconnect).toHaveBeenCalledOnce();
+    expect(error).toBe(failure);
+    // The database had answered, so no command reports this as a failed connection.
+    expect(cameAfterConnecting(error)).toBe(true);
   });
 });
