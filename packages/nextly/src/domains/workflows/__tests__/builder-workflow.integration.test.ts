@@ -1027,6 +1027,7 @@ describe.skipIf(!getConfiguredTestDialects().includes("sqlite"))(
       expect(workflowAttachedTo("collection", NEWS)).toBeUndefined();
       expect(workflowFallbackOf("collection", NEWS)).toMatchObject({
         reason: "cannot-attach",
+        rule: "drafts",
         why: "it does not keep drafts: turn on Status and Version history for this collection in the Schema Builder.",
       });
     });

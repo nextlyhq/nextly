@@ -672,9 +672,11 @@ async function registryTableMissing(
 
 /**
  * A stored history setting as a registry read returns it: a JSON string on SQLite and from a raw
- * read, an object elsewhere; null when there is none or it cannot be read.
+ * read, an object elsewhere; null when there is none or it cannot be read. Exported for the
+ * question asked of one Builder row (`unjudgedBuilderWorkflow`) and the row writes that follow it
+ * (`workflowsFollowRowWrite`), so each reads the setting as a judgement does.
  */
-function storedVersions(
+export function storedVersions(
   value: unknown
 ): { drafts?: { enabled?: boolean } } | null {
   let parsed: unknown = value;

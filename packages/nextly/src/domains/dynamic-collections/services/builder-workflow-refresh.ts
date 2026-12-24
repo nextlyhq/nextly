@@ -6,13 +6,17 @@
  * every unpublished part at its first stage, a removed one has its review state removed and
  * recorded). A deploy reaches the same state through `nextly migrate` and the start after it.
  * A rename of a collection or Single takes effect the same way, once it commits
- * (`renameEntity`), so the workflow follows the entity to its new slug in that process too.
+ * (`renameEntity`), so the workflow follows the entity to its new slug in that process too, and so
+ * does a write of its registry row that changes the workflow it names, through the exported
+ * collections service or the Single registry (`workflowsFollowRowWrite`).
  *
  * @module domains/dynamic-collections/services/builder-workflow-refresh
  */
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 
+import type { Logger } from "../../../shared/types";
 import type { PermissionSeedService } from "../../auth/services/permission-seed-service";
+import { withSchemaChangeExcluded } from "../../schema/services/schema-change-exclusion";
 import {
   builderVersionsOnSave,
   storedBuilderVersions,
@@ -187,6 +191,118 @@ export async function refreshAfterBuilderSave(
       `The review workflow of \`${entity.slug}\` was saved, and takes effect at the next start: ${error instanceof Error ? error.message : String(error)}`
     );
   }
+}
+
+/**
+ * What a registry row write of a collection or Single holds that its workflow's judgement reads:
+ * the workflow it names, its Draft/Published switch and its history setting. As stored before the
+ * write, or as the write sends them, a key left `undefined` where it sends none.
+ */
+export interface WorkflowRowSettings {
+  workflow?: unknown;
+  status?: unknown;
+  versions?: unknown;
+}
+
+/**
+ * Write a collection's or Single's registry row with `write`, and where the write bears on its
+ * workflow (`rowWriteBearsOnWorkflow`) have it take effect in this process as a rename does
+ * (`renameEntity`): the write holds the schema lock, so its refresh serializes with saves and an
+ * older one never publishes over a newer save's, and once it commits the workflows are judged again
+ * with the rows as it left them (`refreshAfterBuilderSave`, which logs a refresh that fails rather
+ * than fail the write that landed). Held until an enclosing transaction commits where the write is
+ * nested in one, and dropped if that rolls back. The rows of the exported collections service
+ * (`updateCollectionMetadata`) and the Single registry (`updateSingle`) are written so.
+ *
+ * A write that does not bear on the workflow, one that sends none of these settings included, runs
+ * as it is and leaves the judgement in force as it stands. So does one made inside a Schema Builder change (`inSchemaBuilderChange`): every Builder
+ * save and schema route writes its row inside one and judges the workflows again once its whole
+ * save is made (`workflowsFollowSave`), so it is judged once. A rename is followed by
+ * `renameEntity` itself.
+ */
+export async function workflowsFollowRowWrite<T>(
+  adapter: DrizzleAdapter,
+  logger: Logger,
+  row: {
+    kind: "collection" | "single";
+    slug: string;
+    stored: WorkflowRowSettings;
+    sent: WorkflowRowSettings;
+  },
+  write: () => Promise<T>
+): Promise<T> {
+  if (!(await rowWriteBearsOnWorkflow(row))) return write();
+  // Loaded with the writer scope it asks, as the schema lock loads it.
+  const { inSchemaBuilderChange } = await import(
+    "../../schema/migrate-create/writer-hold"
+  );
+  if (inSchemaBuilderChange()) return write();
+  const entity = { kind: row.kind, slug: row.slug };
+  return withSchemaChangeExcluded(
+    {
+      adapter,
+      logger,
+      label: `change the workflow settings of ${row.kind} "${row.slug}"`,
+      // A row write and no DDL: the lock is taken where its table exists, never created.
+      issuesDdl: false,
+    },
+    async () => {
+      const written = await write();
+      // Judged from the committed rows: run now where the write's transaction was its own, held
+      // until the enclosing one commits where it was nested. The workflow sent is the save's body,
+      // so the refresh runs for a removal as for a workflow named, and for a write of the drafts
+      // settings alone, of an entity the judgement records a fallback for, as for any save of it.
+      await adapter.afterCommit(() =>
+        refreshAfterBuilderSave({ workflow: row.sent.workflow }, entity)
+      );
+      return written;
+    }
+  );
+}
+
+/**
+ * Whether a row write bears on the entity's workflow: it changes the workflow the row names, or it
+ * changes whether the entity keeps drafts (`keepsDrafts`, read as a judgement reads the row) while
+ * the judgement in force records a fallback for it, whose `drafts` rule the change may answer. A
+ * write that sends neither, or sends what the row holds, does not.
+ */
+async function rowWriteBearsOnWorkflow(row: {
+  kind: "collection" | "single";
+  slug: string;
+  stored: WorkflowRowSettings;
+  sent: WorkflowRowSettings;
+}): Promise<boolean> {
+  const { stored, sent } = row;
+  const named = (workflow: unknown) =>
+    namesWorkflow(workflow) ? workflow : null;
+  if (
+    sent.workflow !== undefined &&
+    named(sent.workflow) !== named(stored.workflow)
+  ) {
+    return true;
+  }
+  if (sent.status === undefined && sent.versions === undefined) return false;
+  const [registry, { storedVersions }] = await Promise.all([
+    import("../../workflows/registry"),
+    import("../../../di/load-dynamic-tables"),
+  ]);
+  if (registry.workflowFallbackOf(row.kind, row.slug) === null) return false;
+  const keeps = (settings: WorkflowRowSettings) =>
+    registry.keepsDrafts(
+      registry.builderWorkflowTarget({
+        slug: row.slug,
+        status: settings.status === true,
+        versions: storedVersions(settings.versions),
+        fields: [],
+      })
+    );
+  return (
+    keeps(stored) !==
+    keeps({
+      status: sent.status === undefined ? stored.status : sent.status,
+      versions: sent.versions === undefined ? stored.versions : sent.versions,
+    })
+  );
 }
 
 /** Seed `entity`'s permissions, its workflow's step permissions among them, where seeding runs. */

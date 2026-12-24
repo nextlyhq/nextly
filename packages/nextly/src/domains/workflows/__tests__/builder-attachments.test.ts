@@ -262,6 +262,7 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         slug: "news",
         workflow: "review",
         reason: "cannot-attach",
+        rule: "drafts",
         why: "it does not keep drafts: turn on Status and Version history for this collection in the Schema Builder.",
       },
       {
@@ -269,7 +270,37 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         slug: "home",
         workflow: "review",
         reason: "cannot-attach",
+        rule: "drafts",
         why: "it does not keep drafts: turn on Status and Version history for this Single in the Schema Builder.",
+      },
+    ]);
+  });
+
+  it("falls back by the `fields` rule where the Builder entity keeps drafts but a field it holds cannot keep one", async () => {
+    const { registered, fallbacks } = await judgeWorkflowAttachments(
+      {},
+      null,
+      NO_REGISTRY,
+      {
+        collections: [
+          builderTarget("news", "review", {
+            fields: [
+              TITLE,
+              { name: "secret", type: "password" } as FieldConfig,
+            ],
+          }),
+        ],
+      }
+    );
+    expect(registered.size).toBe(0);
+    expect(fallbacks).toEqual([
+      {
+        kind: "collection",
+        slug: "news",
+        workflow: "review",
+        reason: "cannot-attach",
+        rule: "fields",
+        why: "it has a password field, so it cannot keep a draft beside the live version.",
       },
     ]);
   });
@@ -290,6 +321,7 @@ describe("a Builder entity's workflow, judged by the registry", () => {
         slug: "posts",
         workflow: "review",
         reason: "cannot-attach",
+        rule: "attachment",
         why: "`publish-without-review-posts` would also be the `publish` permission of `without-review-posts`; rename the step's action or one of the two entities before attaching a workflow to `posts`.",
       },
     ]);
@@ -542,6 +574,7 @@ describe("the Builder's entities as its definition file records them", () => {
         slug: "notes",
         workflow: "review",
         reason: "cannot-attach",
+        rule: "drafts",
         why: "it does not keep drafts: turn on Status and Version history for this collection in the Schema Builder.",
       },
     ]);

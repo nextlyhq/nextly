@@ -479,15 +479,17 @@ export async function followWorkflowDefinitions(
  * The workflows are those of `judgement`, the one in force, and nothing is followed where it could
  * not read a Builder registry, as a start then holds its own follow back: the states stay as kept,
  * for the next start or `nextly migrate` to follow. So are those of a Builder collection or Single
- * the judgement has not judged under the slug it has now (`unjudgedBuilderWorkflow`).
+ * the judgement has not judged as its registry row stands (`unjudgedBuilderWorkflow`).
  */
 export async function followWorkflowsForDocuments(
   tx: TransactionContext,
   adapter: WriteEventDeps["adapter"],
   documents: readonly ReviewDocument[],
+  // With what a Builder entity may name, which the question asked of an entity the judgement
+  // records as fallen back reads (`unjudgedBuilderWorkflow`).
   judgement: Pick<
     WorkflowJudgement,
-    "registered" | "builderRowsUnread" | "fallbacks"
+    "registered" | "builderRowsUnread" | "fallbacks" | "candidates"
   > = currentWorkflowJudgement()
 ): Promise<void> {
   if (documents.length === 0) return;
@@ -511,12 +513,12 @@ export async function followWorkflowsForDocuments(
 /**
  * The sweep's steps for one document, on `tx`, under `judgement`: see
  * {@link followWorkflowsForDocuments}. Nothing where the judgement attaches no workflow to its
- * collection or Single and has not judged it under the slug it has now.
+ * collection or Single and has not judged it as its registry row stands.
  */
 async function followDocument(
   tx: TransactionContext,
   adapter: WriteEventDeps["adapter"],
-  judgement: Pick<WorkflowJudgement, "registered" | "fallbacks">,
+  judgement: Pick<WorkflowJudgement, "registered" | "fallbacks" | "candidates">,
   document: ReviewDocument
 ): Promise<void> {
   const registered = [...judgement.registered.values()];
@@ -532,7 +534,7 @@ async function followDocument(
         candidate.scopeSlug === scope.scopeSlug
     )
   );
-  // Held back where the judgement has not judged the entity under the slug it has now
+  // Held back where the judgement has not judged the entity as its registry row stands
   // (`unjudgedBuilderWorkflow`, the question the publish gate asks too): its attaching nothing is
   // then no answer, and following would remove the entity's review states as a detached
   // workflow's. Asked on `tx`, so the entity's row is read as the restore wrote it.

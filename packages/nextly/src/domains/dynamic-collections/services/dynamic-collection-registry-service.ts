@@ -380,6 +380,13 @@ export class DynamicCollectionRegistryService extends BaseService {
         // The stored recording decision, which a rename carries to the new
         // slug when this update does not set one.
         webhooks: this.dynamicCollections.webhooks,
+        // What the workflow's judgement reads of the row: the workflow it
+        // names, its Draft/Published switch and its history setting, which
+        // tell an update that sends them whether it changes them
+        // (`workflowsFollowRowWrite`).
+        workflow: this.dynamicCollections.workflow,
+        status: this.dynamicCollections.status,
+        versions: this.dynamicCollections.versions,
       })
       .from(this.dynamicCollections)
       .where(eq(this.dynamicCollections.slug, collectionSlug))
@@ -443,7 +450,31 @@ export class DynamicCollectionRegistryService extends BaseService {
       if (targetSlug === existing[0].slug) {
         // With the stored schema version's count (`writeRegistryRows`); a
         // rename moves it in its own transaction (`renameEntity`).
-        await writeRegistryRows(this.adapter, () => writeRow(this.db));
+        // Written so that a change to the workflow it names, or to the drafts
+        // an entity the judgement records a fallback for keeps, takes effect
+        // in this process, as a rename's does: the workflows are judged again
+        // once it commits, only where the update bears on them
+        // (`workflowsFollowRowWrite`). Loaded when an update is made, as a
+        // rename loads the refresh, so this module pulls no workflow machinery
+        // into the boot graph.
+        const { workflowsFollowRowWrite } = await import(
+          "./builder-workflow-refresh"
+        );
+        await workflowsFollowRowWrite(
+          this.adapter,
+          this.logger,
+          {
+            kind: "collection",
+            slug: collectionSlug,
+            stored: existing[0],
+            sent: {
+              workflow: updates.workflow,
+              status: updates.status,
+              versions: updates.versions,
+            },
+          },
+          () => writeRegistryRows(this.adapter, () => writeRow(this.db))
+        );
       } else {
         // A changed slug is a rename. Everything keyed by the old slug (history,
         // markers, events, release members, permissions, webhook filters) moves

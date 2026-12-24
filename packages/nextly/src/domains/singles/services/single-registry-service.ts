@@ -942,18 +942,15 @@ export class SingleRegistryService extends BaseRegistryService<
     try {
       // A slug different from the stored one is a rename, written with
       // everything keyed by the old slug in one transaction. Either moves the
-      // stored schema version's count with it (`writeRegistry`, and
+      // stored schema version's count with it (`writeSingleRow`, and
       // `renameEntity`'s own).
       const results =
         targetSlug === slug
-          ? await this.writeRegistry(() =>
-              this.adapter.update<DynamicSingleRecord>(
-                this.registryTableName,
-                updateData,
-                this.whereEq("slug", slug),
-                { returning: "*" }
-              )
-            )
+          ? await this.writeSingleRow({ ...existing, slug }, updateData, {
+              workflow: data.workflow,
+              status: data.status,
+              versions: data.versions,
+            })
           : await this.renameSingleRow(
               { id: existing.id, slug, tableName: existing.tableName },
               targetSlug,
@@ -1015,6 +1012,44 @@ export class SingleRegistryService extends BaseRegistryService<
       }
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
     }
+  }
+
+  /**
+   * Write `updateData` to the row of the Single `stored` describes, under the slug it keeps, with
+   * the stored schema version's count (`writeRegistry`), so that a change to the workflow it names,
+   * or to the drafts a Single the judgement records a fallback for keeps, takes effect in this
+   * process, as a rename's does: the workflows are judged again once it commits, only where the
+   * update (`sent`) bears on them (`workflowsFollowRowWrite`). Loaded when an update is made, as a
+   * rename loads the refresh, so this module pulls no workflow machinery into the boot graph.
+   */
+  private async writeSingleRow(
+    stored: {
+      slug: string;
+      workflow?: string | null;
+      status?: boolean;
+      versions?: unknown;
+    },
+    updateData: Record<string, unknown>,
+    sent: { workflow?: unknown; status?: unknown; versions?: unknown }
+  ): Promise<DynamicSingleRecord[]> {
+    const write = () =>
+      this.writeRegistry(() =>
+        this.adapter.update<DynamicSingleRecord>(
+          this.registryTableName,
+          updateData,
+          this.whereEq("slug", stored.slug),
+          { returning: "*" }
+        )
+      );
+    const { workflowsFollowRowWrite } = await import(
+      "../../dynamic-collections/services/builder-workflow-refresh"
+    );
+    return workflowsFollowRowWrite(
+      this.adapter,
+      this.logger,
+      { kind: "single", slug: stored.slug, stored, sent },
+      write
+    );
   }
 
   /**
