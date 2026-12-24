@@ -27,7 +27,12 @@ type GetEntry = CollectionQueryService["getEntry"];
 type CreateEntry = CollectionMutationService["createEntry"];
 
 /** The service over a recorded read and create, the read answering `source`. */
-function build(source: CollectionServiceResult) {
+function build(
+  source: CollectionServiceResult,
+  fields: Awaited<
+    ReturnType<CollectionMutationService["declaredFieldsOf"]>
+  > = []
+) {
   const getEntry = vi.fn<GetEntry>().mockResolvedValue(source);
   const createEntry = vi.fn<CreateEntry>().mockResolvedValue({
     success: true,
@@ -35,14 +40,26 @@ function build(source: CollectionServiceResult) {
     message: "Created",
     data: { id: "copy" },
   });
+  // No unique field unless a case declares one: the copy's values are then the source's.
+  const declaredFieldsOf = vi
+    .fn<CollectionMutationService["declaredFieldsOf"]>()
+    .mockResolvedValue(fields);
+  // Every value free, so a case reads only what the copy is given.
+  const fieldValueHeld = vi
+    .fn<CollectionMutationService["fieldValueHeld"]>()
+    .mockResolvedValue("free");
   const service = new CollectionBulkService(
     createMockAdapter(createMockDb({ rows: [] })) as never,
     silentLogger as never,
     {} as CollectionAccessService,
     { getEntry } as unknown as CollectionQueryService,
-    { createEntry } as unknown as CollectionMutationService
+    {
+      createEntry,
+      declaredFieldsOf,
+      fieldValueHeld,
+    } as unknown as CollectionMutationService
   );
-  return { service, getEntry, createEntry };
+  return { service, getEntry, createEntry, fieldValueHeld };
 }
 
 const DRAFT: CollectionServiceResult = {
@@ -205,6 +222,71 @@ describe("createFromSource", () => {
     });
 
     expect(result.statusCode).toBe(404);
+    expect(createEntry).not.toHaveBeenCalled();
+  });
+});
+
+describe("duplicateEntry unique values", () => {
+  it("clears a one-to-one relationship, unique by its kind, and frees a text required by its validation", async () => {
+    const { service, createEntry, fieldValueHeld } = build(
+      {
+        success: true,
+        statusCode: 200,
+        message: "Found",
+        data: { id: "src", title: "Ann", owner: "person-1", code: "A-1" },
+      },
+      [
+        { name: "title", type: "text" },
+        {
+          name: "owner",
+          type: "relationship",
+          options: { relationType: "oneToOne", target: "people" },
+        },
+        {
+          name: "code",
+          type: "text",
+          unique: true,
+          validation: { required: true },
+        },
+      ] as never
+    );
+
+    await service.duplicateEntry({ collectionName: "members", entryId: "src" });
+
+    expect(createEntry.mock.calls[0]?.[1]).toMatchObject({
+      title: "Ann (Copy)",
+      owner: null,
+      code: "A-1 (Copy)",
+    });
+    // Asked in the collection the copy is made in, for the value it gives.
+    expect(fieldValueHeld).toHaveBeenCalledWith(
+      "members",
+      "code",
+      "A-1 (Copy)",
+      null
+    );
+  });
+
+  it("refuses by the field's name, and no value, a copy whose unique text can't be compared", async () => {
+    const { service, createEntry, fieldValueHeld } = build(
+      {
+        success: true,
+        statusCode: 200,
+        message: "Found",
+        data: { id: "src", code: "secret-value-9" },
+      },
+      [{ name: "code", type: "text", unique: true, required: true }] as never
+    );
+    fieldValueHeld.mockResolvedValue("unstored");
+
+    const result = await service.duplicateEntry({
+      collectionName: "members",
+      entryId: "src",
+    });
+
+    expect(result).toMatchObject({ success: false, statusCode: 400 });
+    expect(result.errors?.map(issue => issue.path)).toEqual(["code"]);
+    expect(JSON.stringify(result)).not.toContain("secret-value-9");
     expect(createEntry).not.toHaveBeenCalled();
   });
 });

@@ -3002,6 +3002,9 @@ export class CollectionQueryService extends BaseService {
           "afterRead",
           params.storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // A read writes nothing: no language for a uniqueness check.
+            locale: null,
+            entryId: null,
             collection: collectionName,
             operation: "read",
             data: toPayload(afterCodeHooks),
