@@ -78,7 +78,7 @@ async function settle(): Promise<void> {
  */
 async function paste(
   element: HTMLElement,
-  fixture: ClipboardFixture
+  fixture: ClipboardFixture | Readonly<Record<string, string>>
 ): Promise<void> {
   const event = new Event("paste", { bubbles: true, cancelable: true });
   const types = Object.keys(fixture);
@@ -89,11 +89,30 @@ async function paste(
       files: [],
       items: [],
       getData: (type: string) =>
-        type in fixture ? fixture[type as keyof ClipboardFixture] : "",
+        type in fixture ? (fixture as Record<string, string>)[type] : "",
     },
   });
   element.dispatchEvent(event);
   await settle();
+}
+
+/**
+ * Copy the selected words as the browser hands a copy to the editor: a
+ * `copy` event on the editable element whose clipboard records what the
+ * editor writes, answered with it.
+ */
+function copy(element: HTMLElement): Record<string, string> {
+  const written: Record<string, string> = {};
+  const event = new ClipboardEvent("copy", { bubbles: true, cancelable: true });
+  Object.defineProperty(event, "clipboardData", {
+    value: {
+      setData: (type: string, data: string) => {
+        written[type] = data;
+      },
+    },
+  });
+  element.dispatchEvent(event);
+  return written;
 }
 
 type Json = Record<string, unknown>;
@@ -508,6 +527,103 @@ describe("a paste into a passage held to one paragraph", () => {
     expect(outline(session)).toEqual(["p: **Bold** and *italic*"]);
     expect(looks(session)).toEqual([]);
     expect(onDropped).not.toHaveBeenCalled();
+    session.detach();
+  });
+});
+
+/** The stored passage's runs of words, each with its own state. */
+function statesOf(session: InlineRichTextSession): [unknown, unknown][] {
+  const found: [unknown, unknown][] = [];
+  const stack: Json[] = [(session.read() as { root: Json }).root];
+  while (stack.length > 0) {
+    const node = stack.shift();
+    if (node === undefined) continue;
+    if (typeof node.text === "string") found.push([node.text, node.$]);
+    stack.unshift(...kidsOf(node));
+  }
+  return found;
+}
+
+describe("a paste of words wearing a word style", () => {
+  const MARKED = {
+    root: {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "text", text: "Grow ", format: 0 },
+            {
+              type: "text",
+              text: "your",
+              format: 0,
+              $: { wordStyle: "accent" },
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  it("keeps the style on a copy made in this editor", async () => {
+    const source = await attach(MARKED);
+    source.session.focus(0);
+    await settle();
+    const walker = document.createTreeWalker(source.element, 4);
+    const texts: Node[] = [];
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode())
+      texts.push(node);
+    const range = document.createRange();
+    range.setStart(texts[0] as Node, 0);
+    range.setEnd(texts[1] as Node, 4);
+    document.getSelection()?.removeAllRanges();
+    document.getSelection()?.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+    await settle();
+    const clipboard = copy(source.element);
+    expect(Object.keys(clipboard)).toContain("application/x-lexical-editor");
+    source.session.detach();
+    source.element.remove();
+
+    const { session, element } = await attach(EMPTY);
+    session.focus(0);
+    await settle();
+    await paste(element, clipboard);
+
+    expect(statesOf(session)).toEqual([
+      ["Grow ", undefined],
+      ["your", { wordStyle: "accent" }],
+    ]);
+    session.detach();
+  });
+
+  it("drops a style named by content from outside the editor", async () => {
+    const { session, element } = await attach(EMPTY);
+    session.focus(0);
+    await settle();
+    // Another Lexical editor's copy, and the published page's own markup:
+    // neither is this editor's, so the words come as words alone.
+    await paste(element, {
+      "application/x-lexical-editor": JSON.stringify({
+        namespace: "another-editor",
+        nodes: [
+          {
+            type: "text",
+            text: "your",
+            format: 0,
+            detail: 0,
+            mode: "normal",
+            style: "",
+            version: 1,
+            $: { wordStyle: "accent" },
+          },
+        ],
+      }),
+      "text/html": '<span class="nx-w-accent">your</span>',
+      "text/plain": "your",
+    });
+
+    expect(statesOf(session)).toEqual([["your", undefined]]);
     session.detach();
   });
 });

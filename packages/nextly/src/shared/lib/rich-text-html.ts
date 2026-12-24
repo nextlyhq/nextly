@@ -15,6 +15,8 @@ import {
   isVideoId,
   formatsDrawnByStyle,
   TEXT_FORMAT,
+  wordStyleClassName,
+  wordStyleOf,
 } from "@nextlyhq/blocks-engine";
 
 import type { RichTextValue } from "../../collections/fields/types/rich-text";
@@ -282,7 +284,10 @@ function formatWrapper(
 function applyTextFormat(
   content: string,
   format: number,
-  ctx: RenderContext
+  ctx: RenderContext,
+  // Bold's own look: 700, or `bolder` inside a word style, so bold draws
+  // bolder than the style's weight, as a `<strong>` does on the page.
+  boldLook = "font-weight:700"
 ): string {
   // Takes content that is ALREADY escaped, because the style span now sits
   // inside these wrappers and has to be built before they are applied.
@@ -333,7 +338,7 @@ function applyTextFormat(
     result = formatWrapper(ctx, "em", "italic", "font-style:italic", result);
   }
   if (format & TEXT_FORMAT.BOLD) {
-    result = formatWrapper(ctx, "strong", "bold", "font-weight:700", result);
+    result = formatWrapper(ctx, "strong", "bold", boldLook, result);
   }
   if (format & TEXT_FORMAT.HIGHLIGHT) {
     // Class, not an inline style, for the same reason as the code format
@@ -375,11 +380,21 @@ function serializeTextNode(
   // The same question the React renderer asks, from the same module: a wrapper
   // whose line the style already draws would add a second one, because a text
   // decoration propagates rather than being replaced.
-  return applyTextFormat(
+  // A word style, named by id in the node's own state, is a class OUTSIDE the
+  // format wrappers, as the React renderer draws it, so the site's sheet
+  // styles the words the same on both surfaces. Read through the engine's one
+  // reading, which lets only an id of its grammar through: nothing else the
+  // state holds reaches the HTML.
+  const wordStyle = wordStyleOf(node);
+  const wrapped = applyTextFormat(
     inner,
     format & ~formatsDrawnByStyle(node.style, format),
-    ctx
+    ctx,
+    wordStyle === undefined ? undefined : "font-weight:bolder"
   );
+  return wordStyle === undefined
+    ? wrapped
+    : `<span class="${wordStyleClassName(wordStyle)}">${wrapped}</span>`;
 }
 
 function serializeLineBreakNode(): string {
@@ -546,7 +561,8 @@ function serializeCodeNode(
  * node; emitting it as a class hands the site the same information, so it can
  * colour code with its own tokens instead of receiving colours it cannot
  * change. Text with no type is emitted bare rather than wrapped in an
- * element that would say nothing.
+ * element that would say nothing. A word style on the token is its class
+ * around that, as on any other words and as the React renderer draws it.
  */
 function serializeCodeHighlightNode(node: LexicalSerializedNode): string {
   const text = escapeHtml(node.text || "");
@@ -554,9 +570,14 @@ function serializeCodeHighlightNode(node: LexicalSerializedNode): string {
   // disagree about which class a token type gets — or about which types are
   // safe to write into a class attribute at all.
   const className = codeTokenClass(node.highlightType);
-  if (className === undefined) return text;
-
-  return `<span class="${className}">${text}</span>`;
+  const token =
+    className === undefined
+      ? text
+      : `<span class="${className}">${text}</span>`;
+  const wordStyle = wordStyleOf(node);
+  return wordStyle === undefined
+    ? token
+    : `<span class="${wordStyleClassName(wordStyle)}">${token}</span>`;
 }
 
 function serializeHorizontalRuleNode(ctx: RenderContext): string {

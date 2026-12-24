@@ -10,6 +10,10 @@ import type {
   InlineStyleProperty,
   InlineStyleValue,
 } from "../inline-styles";
+import type {
+  InlineWordStyleState,
+  InlineWordStyles,
+} from "../inline-word-style";
 
 /** One consumer's hold on the shared editor, for as long as it owns it. */
 export interface InlineRichTextSession {
@@ -80,6 +84,12 @@ export interface InlineRichTextSession {
    */
   clearFormatting(): void;
   /**
+   * Give the selected words the word style `id`, or take theirs off with
+   * `null` (`inline-word-style`). Only the selected characters change; a
+   * caret alone changes nothing.
+   */
+  wordStyle(id: string | null): void;
+  /**
    * Give the selected words a value for one property of their own style, as the
    * passage stores it ({@link InlineStyleForms}), or take it off with `null`.
    *
@@ -138,6 +148,8 @@ export interface InlineSelectionState {
   readonly collapsed: boolean;
   readonly bold: boolean;
   readonly italic: boolean;
+  /** The word styles the selected words wear, each once; `null` for none. */
+  readonly wordStyles: InlineWordStyleState;
   /** The link the selection is in, if any. */
   readonly link: { readonly url: string; readonly newTab: boolean } | null;
   /** What the selected words hold of each property a toolbar sets. */
@@ -200,6 +212,11 @@ export interface InlineAttachOptions {
    * `onSelection` instead.
    */
   readonly onSelection?: (state: InlineSelectionState) => void;
+  /**
+   * How the host draws its word styles while the words are edited; without
+   * it, marked words keep their mark and draw plain here.
+   */
+  readonly wordStyles?: InlineWordStyles;
 }
 
 /** Why the editor would not take a passage. */
