@@ -286,6 +286,7 @@ async function call(
     method,
     headers: {
       cookie: await cookie(userId),
+      origin: "http://localhost",
       ...(body === undefined ? {} : { "content-type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
