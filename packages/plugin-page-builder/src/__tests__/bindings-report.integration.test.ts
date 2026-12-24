@@ -402,7 +402,7 @@ describe.each(getConfiguredTestDialects())(
 );
 
 /**
- * The "Bindings to fix" alert, through core's own Inbox and dashboard routes
+ * The "Missing fields" alert, through core's own Inbox and dashboard routes
  * with a real session: each person who may edit pages has one open alert
  * telling them their own count, updated as bindings are fixed and fixed at
  * none; a person who may not edit pages has none; a person granted it between
@@ -608,7 +608,7 @@ describe.each(getConfiguredTestDialects())(
       await pass();
 
       expect((await alertsOf(ann)).map(row => row.title)).toEqual([
-        "2 bindings to fix in the Page Builder",
+        "2 missing fields in the Page Builder",
       ]);
       expect(await attentionOf(ann)).toBe(2);
       // Counted as her session reads, with her role: nothing, so no alert.
@@ -621,7 +621,7 @@ describe.each(getConfiguredTestDialects())(
       await grant(dan, "editors-2", editing);
       await pass();
       expect((await alertsOf(dan)).map(row => row.title)).toEqual([
-        "2 bindings to fix in the Page Builder",
+        "2 missing fields in the Page Builder",
       ]);
       // A repeat keeps one open alert per person.
       expect(await alertsOf(ann)).toHaveLength(1);
@@ -629,7 +629,7 @@ describe.each(getConfiguredTestDialects())(
       await fix(first);
       await pass();
       expect((await alertsOf(ann)).map(row => row.title)).toEqual([
-        "1 binding to fix in the Page Builder",
+        "1 missing field in the Page Builder",
       ]);
       expect(await attentionOf(ann)).toBe(1);
 
@@ -643,7 +643,7 @@ describe.each(getConfiguredTestDialects())(
       await brokenArticle("Encore");
       await pass();
       expect((await alertsOf(ann)).map(row => row.title)).toEqual([
-        "1 binding to fix in the Page Builder",
+        "1 missing field in the Page Builder",
       ]);
       expect(await attentionOf(ann)).toBe(1);
     });

@@ -1,5 +1,5 @@
 /**
- * The "Bindings to fix" alert: one open alert in the Inbox for each person
+ * The "Missing fields" alert: one open alert in the Inbox for each person
  * who may edit pages, while the report finds broken bindings they may see.
  *
  * The Inbox belongs to core and the kind to this plugin. Core decides who
@@ -76,12 +76,11 @@ const STORED: BindingsToFixData = { count: 0 };
 export function bindingsToFixWords(data: BindingsToFixData): {
   title: string;
 } {
-  if (data.count === 1)
-    return { title: "1 binding to fix in the Page Builder" };
+  if (data.count === 1) return { title: "1 missing field in the Page Builder" };
   if (data.count > 1) {
-    return { title: `${data.count} bindings to fix in the Page Builder` };
+    return { title: `${data.count} missing fields in the Page Builder` };
   }
-  return { title: "Bindings to fix in the Page Builder" };
+  return { title: "Missing fields in the Page Builder" };
 }
 
 /** How many broken bindings the person read as may see. */
@@ -114,7 +113,7 @@ function buildKind(
   return defineNoticeKind({
     key: BINDINGS_TO_FIX_KIND_KEY,
     intent: "operational",
-    label: "Bindings to fix in the Page Builder",
+    label: "Missing fields in the Page Builder",
     subjectType: "page-builder-report",
     data: bindingsToFixData,
     render: data => bindingsToFixWords(data),
@@ -151,7 +150,7 @@ function buildKind(
 const kinds = new WeakMap<BindingsVisibleTo, Map<string, BindingsToFixKind>>();
 
 /**
- * The "Bindings to fix" kind, counting with `visible`, for the pages
+ * The "Missing fields" kind, counting with `visible`, for the pages
  * collection named `pagesSlug`: the plugin's own, or the name a host's
  * `.rename()` gave it.
  */

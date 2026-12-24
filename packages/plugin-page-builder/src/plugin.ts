@@ -481,7 +481,7 @@ export const pageBuilder = (
       // screen, REST route or Direct API call reaches them.
       schema: pageBuilderSchema,
       archive: pageBuilderArchive(def), // Its data in archives (`archive`).
-      // The "Bindings to fix" alert in each page editor's Inbox, with their
+      // The "Missing fields" alert in each page editor's Inbox, with their
       // own count, while the report holds broken bindings they may see.
       notices: [bindingsToFixKind(bindingsVisibleTo)],
       // The audit rows this plugin writes: one per breakpoint removed, with

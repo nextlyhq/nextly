@@ -30,7 +30,7 @@
 ---
 
 Each person who may edit Page Builder pages has one alert in their Inbox while
-connected fields need fixing: "2 bindings to fix in the Page Builder", linking
+connected fields need fixing: "2 missing fields in the Page Builder", linking
 to the site-wide list. It counts only what that person may see, the same number
 as their Missing fields list and the dashboard's Needs attention line, follows
 the count as fields are fixed, leaves a person's Alerts as soon as nothing is

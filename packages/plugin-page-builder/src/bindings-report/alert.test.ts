@@ -1,5 +1,5 @@
 /**
- * The "Bindings to fix" alert's declaration and how the report's pass follows
+ * The "Missing fields" alert's declaration and how the report's pass follows
  * it: an alert for the people who may edit pages, never emailed by default,
  * telling each reader their own count; recorded while the report holds a
  * broken binding, fixed once it holds none.
@@ -67,13 +67,13 @@ describe("the bindings-to-fix kind", () => {
 
   it("says the reader's own count, and no number for none", () => {
     expect(bindingsToFixWords({ count: 2 }).title).toBe(
-      "2 bindings to fix in the Page Builder"
+      "2 missing fields in the Page Builder"
     );
     expect(bindingsToFixWords({ count: 1 }).title).toBe(
-      "1 binding to fix in the Page Builder"
+      "1 missing field in the Page Builder"
     );
     expect(bindingsToFixWords({ count: 0 }).title).toBe(
-      "Bindings to fix in the Page Builder"
+      "Missing fields in the Page Builder"
     );
   });
 
