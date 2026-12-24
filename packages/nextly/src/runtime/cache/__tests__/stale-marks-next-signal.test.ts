@@ -9,15 +9,17 @@
  *   would make the visitor wait for that render;
  * - a cached fetch with a revalidate time is stale; one with none
  *   (`unstable_cache` with `revalidate: false`) is a miss, rendered afresh;
- * - `"use cache: remote"`, which Next.js serves through the default handler
- *   when no remote one is configured, reaches nextly's handler, and is
- *   served stale like `"use cache"`.
+ * - `"use cache: remote"` reaches nextly's handler, and is served stale like
+ *   `"use cache"`, when `cacheHandlers.remote` names it; with only
+ *   `cacheHandlers.default` it does not, since `next start` keeps the remote
+ *   kind on Next.js's built-in handler.
  *
  * Real timers: Next.js judges ages on `performance`'s clock.
  */
 import {
   getCacheHandler,
   initializeCacheHandlers,
+  setCacheHandler,
 } from "next/dist/server/use-cache/handlers";
 import { IncrementalCache } from "next/dist/server/lib/incremental-cache";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -199,15 +201,20 @@ describe("Next.js's incremental cache reading a stale mark through nextly's hand
   });
 });
 
-describe('"use cache: remote" with only the default handler configured', () => {
-  it("is served by nextly's handler, and served stale under a mark", async () => {
-    // As `next.config`'s `cacheHandlers: { default: ... }` registers it.
-    (globalThis as Record<symbol, unknown>)[
-      Symbol.for("@next/cache-handlers")
-    ] = {
-      DefaultCache: useCacheHandler,
-    };
+describe('"use cache: remote" under next start', () => {
+  /**
+   * Registers `kinds` as `next start` registers `next.config`'s
+   * `cacheHandlers`: Next.js's built-in handlers first, sized by
+   * `cacheMaxMemorySize` (0, as nextly's guide sets it), then each configured
+   * kind in its place.
+   */
+  function registerAsNextStart(kinds: readonly ("default" | "remote")[]) {
     initializeCacheHandlers(0);
+    for (const kind of kinds) setCacheHandler(kind, useCacheHandler);
+  }
+
+  it("is served by nextly's handler, and served stale under a mark, when cacheHandlers.remote names it", async () => {
+    registerAsNextStart(["default", "remote"]);
     const remote = getCacheHandler("remote");
     expect(remote).toBe(useCacheHandler);
     if (remote === undefined) return;
@@ -222,5 +229,20 @@ describe('"use cache: remote" with only the default handler configured', () => {
     const entry = await remote.get("remote-key", []);
     expect(entry?.revalidate).toBe(-1);
     await entry?.value.cancel();
+  });
+
+  it("stays on Next.js's built-in handler, which keeps nothing, with only cacheHandlers.default", async () => {
+    // Why the multi-instance fixture names both kinds: with only `default`,
+    // a `"use cache: remote"` read is never cached under `next start`.
+    registerAsNextStart(["default"]);
+    const remote = getCacheHandler("remote");
+    expect(remote).not.toBe(useCacheHandler);
+    if (remote === undefined) return;
+
+    await remote.set(
+      "remote-key",
+      Promise.resolve(useCacheFill("old", ["posts"]))
+    );
+    expect(await remote.get("remote-key", [])).toBeUndefined();
   });
 });
