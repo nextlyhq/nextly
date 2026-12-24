@@ -954,7 +954,12 @@ export async function createTestNextly(
       const { migrateForTest } = await import("./test-plugin-migrations");
       const through =
         opts.pluginMigrations === true ? undefined : opts.pluginMigrations.through;
-      await migrateForTest(adapter, opts.plugins ?? [], new Map(Object.entries(through ?? {})));
+      await migrateForTest(
+        adapter,
+        opts.plugins ?? [],
+        new Map(Object.entries(through ?? {})),
+        { beforeStart: true }
+      );
     }
     const booted = await bootServices(
       adapter,

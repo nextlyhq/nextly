@@ -108,7 +108,13 @@ export async function stoppedSets(
 export async function migrateForTest(
   adapter: PluginMigrationTarget["adapter"],
   plugins: readonly PluginDefinition[],
-  through: ReadonlyMap<string, string>
+  through: ReadonlyMap<string, string>,
+  /**
+   * Before a start, the adapter resolves no table by name yet, so it is given
+   * the core tables' resolver the command installs (`installRegistryResolver`).
+   * A started instance already has its own, which covers more, and keeps it.
+   */
+  { beforeStart = false }: { beforeStart?: boolean } = {}
 ): Promise<AppliedPluginMigrations> {
   const sets = await stoppedSets(plugins, through);
   const [
@@ -119,6 +125,7 @@ export async function migrateForTest(
     { SchemaEventsRepository },
     { recordPluginLifecycle, pluginLifecycleKey },
     { qualifiedFilename },
+    { installRegistryResolver },
   ] = await Promise.all([
     import("../cli/commands/migrate"),
     import("../cli/utils/logger"),
@@ -127,12 +134,18 @@ export async function migrateForTest(
     import("../domains/schema/events/schema-events-repository"),
     import("../domains/schema/ownership/plugin-lifecycle-state"),
     import("../domains/schema/migrate/plugin/plugin-migration"),
+    import("../cli/utils/registry-resolver"),
   ]);
   type CoreDeps = Parameters<typeof migrateCore>[0];
   const runner = adapter as unknown as CoreDeps["adapter"] & {
     getCapabilities?: () => unknown;
     tableExists(table: string): Promise<boolean>;
   };
+  if (beforeStart) {
+    installRegistryResolver(
+      runner as unknown as Parameters<typeof installRegistryResolver>[0]
+    );
+  }
   const dialect = adapter.dialect as CoreDeps["dialect"];
   const db = adapter.getDrizzle();
   // The plugins' declared schema, compiled as the command compiles it, so the

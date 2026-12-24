@@ -633,6 +633,8 @@ exports[`plugin-sdk public export surface > \`./testing/admin\` surface is uncha
 
 exports[`plugin-sdk public export surface > \`./testing\` surface is unchanged 1`] = `
 [
+  "AppliedPluginMigrations (type)",
+  "ApplyPluginMigrationsOptions (type)",
   "ArchivePart (type)",
   "ArchiveTestExport (type)",
   "ArchiveTestImport (type)",
@@ -640,12 +642,14 @@ exports[`plugin-sdk public export surface > \`./testing\` surface is unchanged 1
   "CreateTestNextlyOptions (type)",
   "OutgoingProfile (type)",
   "OutputPart (type)",
+  "PluginMigrationTarget (type)",
   "RunWidgetLoadOptions (type)",
   "SecretSighting (type)",
   "SeededSecret (type)",
   "TestDialect (type)",
   "TestNextly (type)",
   "WidgetLoadResult (type)",
+  "applyPluginMigrations (value)",
   "archiveTestKit (value)",
   "createTestNextly (value)",
   "describeAbortedTransactions (value)",
