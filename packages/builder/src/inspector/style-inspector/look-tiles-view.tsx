@@ -25,9 +25,11 @@ import * as React from "react";
 import { PANEL_TOP_WORDS } from "../../glossary/editor-words";
 import { CHOICE_WORDS, styleChangedTo } from "../../glossary/words";
 import { siteBaseOf } from "../../panels/design/block-look-rows";
+import { BlockPopupSteps } from "../../popups/block-popover";
 import { radioGroupStep } from "../../shared/roving-radios";
 import { useNoticeSink } from "../../shell/builder-notices";
 import type { EditorState } from "../../store/editor-state";
+import type { StepsMark } from "../../store/joined-steps";
 import {
   ComponentFieldsContext,
   StyleExposeControl,
@@ -321,6 +323,70 @@ function endRun(keyRun: React.MutableRefObject<KeyRun | null>): void {
 }
 
 /**
+ * Where the history stood before the cards' first write of a group and after
+ * their last, while nothing else has written since.
+ */
+interface OwnSteps {
+  readonly start: StepsMark;
+  readonly after: StepsMark;
+}
+
+/** Whether two marks are one place in the history. */
+function sameSpot(a: StepsMark, b: StepsMark): boolean {
+  return (
+    a.newest === b.newest &&
+    a.depth === b.depth &&
+    a.forgotten === b.forgotten &&
+    a.epoch === b.epoch
+  );
+}
+
+/**
+ * The cards' own choices as one undo, joined as each is made. Only their
+ * own: a step anything else records meanwhile (a duplicate from its key, a
+ * command, an undo) ends the group, and `onForeign` hears of it, so no Undo
+ * ever takes back the cards' choice with another action. The popup itself
+ * joins nothing (`applied-style-row`), since it would join every step since
+ * it opened, whatever wrote it.
+ */
+function useOwnSteps(onForeign: () => void): {
+  /** The history as a write begins, to hand to `wrote` once it is made. */
+  readonly before: () => StepsMark | undefined;
+  /** The cards wrote: joined with their writes since the group began. */
+  readonly wrote: (before: StepsMark | undefined) => void;
+  /** A new group, as the cards open. */
+  readonly reset: () => void;
+} {
+  const steps = React.useContext(BlockPopupSteps);
+  const own = React.useRef<OwnSteps | null>(null);
+  // After each drawing: a history moved on since the cards' last write was
+  // moved by something else.
+  React.useEffect(() => {
+    const last = own.current;
+    if (last === null || steps === undefined) return;
+    if (sameSpot(last.after, steps.mark())) return;
+    own.current = null;
+    onForeign();
+  });
+  return {
+    before: () => steps?.mark(),
+    wrote: before => {
+      if (steps === undefined || before === undefined) return;
+      const last = own.current;
+      if (last !== null && sameSpot(last.after, before)) {
+        steps.joinSince(last.start);
+        own.current = { start: last.start, after: steps.mark() };
+        return;
+      }
+      own.current = { start: before, after: steps.mark() };
+    },
+    reset: () => {
+      own.current = null;
+    },
+  };
+}
+
+/**
  * Put back the style a block wore before a run of keyboard changes, while it
  * still wears the one the notice named; once anything else has changed its
  * style, that is the author's newer choice and is kept. Only the block style
@@ -406,10 +472,8 @@ export function LookTiles({
   // The style a block wore before a run of keyboard changes to it, which
   // Undo goes back to: holding an arrow steps through several styles.
   const keyRun = React.useRef<KeyRun | null>(null);
-  // The run ends when the tiles go (another tab, another block): the
-  // notice's Undo reads the block through them, so it goes with them rather
-  // than acting on what they last saw.
-  React.useEffect(() => () => endRun(keyRun), []);
+  // The cards' own writes, one undo; another's write ends the run too.
+  const own = useOwnSteps(() => endRun(keyRun));
   // The block "Change" opened the cards for, while they are open. Kept by
   // the block's id, so the cards close as another block is selected and
   // never act on it, nor open again by themselves on coming back: a click on
@@ -418,6 +482,10 @@ export function LookTiles({
   const selectedId = editor.selectedId ?? undefined;
   if (openFor !== undefined && openFor !== selectedId) setOpenFor(undefined);
   const open = openFor !== undefined && openFor === selectedId;
+  // The run ends when the tiles go (another tab) or another block is
+  // selected: the notice's Undo reads the block through them, so it goes
+  // with them rather than acting on what they last saw.
+  React.useEffect(() => () => endRun(keyRun), [selectedId]);
   const setOpen = (next: boolean): void =>
     setOpenFor(next ? selectedId : undefined);
   // The cards close when the filter hides their row ("Set here" on and the
@@ -431,7 +499,10 @@ export function LookTiles({
   // ends as they open again. Not as they close, so its notice's Undo stays
   // usable until then.
   const openCards = (next: boolean): void => {
-    if (next) endRun(keyRun);
+    if (next) {
+      endRun(keyRun);
+      own.reset();
+    }
     setOpen(next);
   };
   const offered = blockStyleTilesOf(editor, library);
@@ -461,12 +532,14 @@ export function LookTiles({
       );
       return;
     }
+    const before = own.before();
     if (editor.applyAll([lookOp(node.id, choice.classes)]) === null) {
       onRefused(
         `${tile.name} could not be applied to this block: the page could not take the change.`
       );
       return;
     }
+    own.wrote(before);
     // A click on a tile is meant. A key may not be: Space or an arrow on a
     // tile that had focus while the author typed elsewhere changes the
     // block's style, so the change is said, with the way back.

@@ -22,6 +22,7 @@ import {
 } from "@nextlyhq/blocks-engine";
 import { coreBlocks } from "@nextlyhq/blocks-react/blocks";
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -39,7 +40,8 @@ import {
   vi,
 } from "vitest";
 
-import type { EditorState } from "../../store/editor-state";
+import { selectionDuplication } from "../../canvas/selection-ops";
+import { useEditorState, type EditorState } from "../../store/editor-state";
 import { CHOICE_WORDS, ROLE_RIGHT_WORDS } from "../../glossary/words";
 import { EditorAllowedEditsContext } from "../../rights/editor-rights";
 import { findSettingField, setHereButton } from "../find-a-setting.fixture";
@@ -408,6 +410,77 @@ describe("the cards and the selection", () => {
     blockStyleCards();
     rerender(panel("second"));
     expect(cardsOpen()).toBe(false);
+  });
+});
+
+describe("one undo for the cards", () => {
+  // A real editor, its history included, as the shell holds it.
+  let live: EditorState | undefined;
+  const now = (): EditorState => {
+    if (live === undefined) throw new Error("the editor is not drawn");
+    return live;
+  };
+  function Live(): React.JSX.Element {
+    const state = useEditorState({
+      initialDocument: {
+        formatVersion: DOCUMENT_FORMAT_VERSION,
+        kind: "page",
+        nodes: [nodeOf("core/section")],
+      } as BlockDocument,
+    });
+    live = state;
+    return (
+      <NoticeSinkProvider raise={() => {}}>
+        <InspectorPanel editor={state} classLibrary={LIBRARY} />
+      </NoticeSinkProvider>
+    );
+  }
+  const original = (): BlockNode | undefined =>
+    now().document.nodes.find(node => node.id === "a");
+
+  it("takes back every style chosen while the cards were open with one Undo", () => {
+    render(<Live />);
+    act(() => now().select("a", "replace"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    // Hero, then Dark, from the keyboard, the cards open throughout.
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    expect(original()?.classes).toEqual([lookId("core/section", "dark")]);
+    fireEvent.click(changeAppliedStyle());
+
+    act(() => now().undo());
+    expect(original()?.classes).toBeUndefined();
+  });
+
+  it("keeps a duplicate made with the cards open an undo of its own", () => {
+    render(<Live />);
+    act(() => now().select("a", "replace"));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Style" }));
+    // With the cards open, Hero chosen from the keyboard.
+    fireEvent.keyDown(blockStyleTiles(), { key: "ArrowRight" });
+    expect(original()?.classes).toEqual([lookId("core/section", "hero")]);
+    // Then the block duplicated, as its key does it: the copy is selected.
+    act(() => {
+      const editor = now();
+      const plan = selectionDuplication(editor.document, editor.selection.ids);
+      if (plan === null) throw new Error("nothing to duplicate");
+      editor.applyAll(plan.ops);
+      const [copy] = plan.newIds;
+      if (copy !== undefined) editor.select(copy, "replace");
+    });
+    expect(now().document.nodes).toHaveLength(2);
+    // Then the cards closed, where they are still open.
+    if (screen.queryByRole("dialog", { name: "Applied style" }) !== null) {
+      fireEvent.click(changeAppliedStyle());
+    }
+
+    // The first Undo takes back the duplicate alone.
+    act(() => now().undo());
+    expect(now().document.nodes).toHaveLength(1);
+    expect(original()?.classes).toEqual([lookId("core/section", "hero")]);
+    // The second, the style.
+    act(() => now().undo());
+    expect(original()?.classes).toBeUndefined();
   });
 });
 

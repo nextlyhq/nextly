@@ -6,8 +6,11 @@
  * style cards beside it, so their previews are one click away rather than
  * always taking the top of the tab; what a card does when chosen is the
  * cards' own (`look-tiles-view`). The cards edit the block, so they keep the
- * rule every such popup keeps (`block-popover`): a choice applies as it is
- * made, and one undo takes back what was chosen while they were open.
+ * rules every such popup keeps (`block-popover`): a choice applies as it is
+ * made, and one undo takes back what was chosen while they were open. That
+ * one undo is the cards' own: they join their choices as they make them, and
+ * the popup is given no history to join, since it would join every step made
+ * while it was open, another command's included.
  *
  * @module applied-style-row
  */
@@ -16,7 +19,10 @@ import { Popover, PopoverTrigger } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { PANEL_TOP_WORDS } from "../../glossary/editor-words";
-import { BlockPopoverContent } from "../../popups/block-popover";
+import {
+  BlockPopoverContent,
+  BlockPopupSteps,
+} from "../../popups/block-popover";
 
 export function AppliedStyleRow({
   name,
@@ -53,13 +59,16 @@ export function AppliedStyleRow({
             <span id={`${labelId}-change`}>{PANEL_TOP_WORDS.change}</span>
           </button>
         </PopoverTrigger>
-        <BlockPopoverContent
-          align="end"
-          aria-labelledby={labelId}
-          className="nx-builder-tokens nx-applied-style__cards"
-        >
-          {children}
-        </BlockPopoverContent>
+        {/* The cards join their own choices; the popup joins nothing. */}
+        <BlockPopupSteps.Provider value={undefined}>
+          <BlockPopoverContent
+            align="end"
+            aria-labelledby={labelId}
+            className="nx-builder-tokens nx-applied-style__cards"
+          >
+            {children}
+          </BlockPopoverContent>
+        </BlockPopupSteps.Provider>
       </Popover>
     </div>
   );
