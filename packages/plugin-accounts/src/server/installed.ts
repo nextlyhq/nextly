@@ -109,6 +109,7 @@ const METHODS = Object.keys({
   endAccountSessions: true,
   deactivateAccount: true,
   reactivateAccount: true,
+  accountStatus: true,
   visitorFrom: true,
   checkOrigin: true,
   returnPath: true,

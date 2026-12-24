@@ -1487,6 +1487,11 @@ export class CollectionService extends BaseService {
       logContext: { collectionName, entryId },
     });
     this.collectTxDocument(tx, collectionName, entryId);
+    // And each entry a relation deleted with it: a release holding one is
+    // rechecked after the commit, as one holding the entry itself is.
+    for (const taken of result.takenAlong ?? []) {
+      this.collectTxDocument(tx, taken.collection, taken.entryId);
+    }
 
     this.logger.info("Entry deleted in transaction", {
       collectionName,

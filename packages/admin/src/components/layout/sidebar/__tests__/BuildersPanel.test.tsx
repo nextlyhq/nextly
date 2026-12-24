@@ -27,6 +27,8 @@ const { branding, status, reads, who, routes } = vi.hoisted(() => ({
         fieldGroups: ["consent"],
       },
     ],
+    // The reader may change the schema, unless a case says otherwise.
+    mayChangeSchema: true,
   } as unknown as AdminBranding,
   /** The workspace answer's state, as the branding provider reports it. */
   status: { isUnavailable: false, retry: () => undefined },
@@ -95,6 +97,7 @@ beforeEach(() => {
   reads.singles = 0;
   reads.fieldGroups = 0;
   who.isSuperAdmin = false;
+  branding.mayChangeSchema = true;
   for (const key of Object.keys(routes)) delete routes[key];
   // The user fields route as the table declares it: a Builder route, opened
   // with the settings read grant.
@@ -320,6 +323,21 @@ describe("the panel's Schema changes link", () => {
     who.isSuperAdmin = true;
     renderPanel();
     expect(screen.queryByRole("link", { name: "Schema changes" })).toBeNull();
+  });
+});
+
+describe("the panel for a reader who may not change the schema", () => {
+  // Someone who manages the user fields, whose screens ask settings
+  // permissions of their own: the panel lists what they may use, and no
+  // collection, Single or field group, whose screens are closed to them.
+  it("lists the user fields alone", () => {
+    branding.mayChangeSchema = false;
+    renderPanel();
+    expect(names("User fields")).toEqual(["User fields"]);
+    for (const heading of ["Collections", "Singles", "Field groups"]) {
+      expect(screen.queryByRole("region", { name: heading })).toBeNull();
+    }
+    expect(screen.queryByRole("link", { name: "Blog posts" })).toBeNull();
   });
 });
 

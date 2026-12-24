@@ -7,7 +7,7 @@ description: "`nextly plugins add` refused a plugin that may reach the database 
 
 `nextly plugins add` refused a plugin that may reach the database directly or decide who is signed in: `nextly.config.ts` does not list it, and only you add that line. Nothing was changed.
 
-Two kinds of access reach beyond a plugin's own data: direct database access (`capabilities.db.rawSql`, the live database handle, which reaches every table) and deciding who is signed in (`capabilities.auth.login`, or a `determineUser` auth hook). A site starts a plugin that asks for either only when `nextly.config.ts` lists it, under `db.rawSqlPlugins` or `auth.loginPlugins`. That line is your approval, made in your own code where it is reviewed with the rest of your change, so `nextly plugins add` never writes it, with or without `--yes`. The plan shows the line, and the run is refused before anything is installed, with exit code 2.
+Three kinds of access reach beyond a plugin's own data: direct database access (`capabilities.db.rawSql`, the live database handle, which reaches every table), deciding who is signed in (`capabilities.auth.login`, or a `determineUser` auth hook), and letting AI apps act for the people who connect them (`capabilities.auth.aiAppPasses`). A site starts a plugin that asks for any of them only when `nextly.config.ts` lists it, under `db.rawSqlPlugins`, `auth.loginPlugins` or `auth.aiAppPassPlugins`. That line is your approval, made in your own code where it is reviewed with the rest of your change, so `nextly plugins add` never writes it, with or without `--yes`. The plan shows the line, and the run is refused before anything is installed, with exit code 2.
 
 ## Fix
 

@@ -222,7 +222,17 @@
         "displayName": "AI",
         "core": ">=0.0.2-alpha.105.1",
         "databases": ["postgresql", "mysql", "sqlite"],
-        "plugin": { "export": "ai", "call": true },
+        "plugin": {
+          "export": "ai",
+          "call": true,
+          "options": {
+            "provider": {
+              "description": "The provider to set up, named by its kind: openai, anthropic, google, mistral or gateway. Its key is read from the kind's usual variable or saved in the AI settings. Left out, the plugin is added but not set up.",
+              "required": false
+            }
+          }
+        },
+        "provides": ["ai"],
         "access": {
           "outbound": [
             "api.openai.com",
@@ -231,7 +241,14 @@
             "api.mistral.ai",
             "ai-gateway.vercel.sh"
           ],
-          "timeoutSeconds": 75
+          "timeoutSeconds": 75,
+          "superAdminEmails": [
+            {
+              "event": "providers-changed",
+              "label": "AI providers changed in the config",
+              "why": "Content may now be sent to an AI provider or address it was not sent to before."
+            }
+          ]
         },
         "tables": [
           "settings",
@@ -242,6 +259,7 @@
           "keys",
           "spend"
         ],
+        "collections": ["ai-instructions"],
         "env": [
           {
             "name": "OPENAI_API_KEY",

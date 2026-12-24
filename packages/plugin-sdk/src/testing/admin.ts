@@ -93,8 +93,9 @@ function menuIcons(items: readonly DeclaredMenuItem[]): (string | undefined)[] {
  * The icon names `plugin` declares for the admin's sidebar and menus that the
  * admin does not carry, in the order declared: its own icon
  * (`admin.appearance.icon`), its menu items' and their children's, at any
- * depth (`contributes.admin.menu`), and its person's-menu item's
- * (`contributes.admin.header.item`). The admin draws
+ * depth (`contributes.admin.menu`), its person's-menu item's
+ * (`contributes.admin.header.item`), and its Settings pages'
+ * (`contributes.admin.settingsPages`). The admin draws
  * each such name as a generic fallback, so an empty list is the passing
  * answer.
  *
@@ -109,6 +110,8 @@ export function iconsTheAdminCannotDraw(plugin: PluginDefinition): string[] {
     plugin.admin?.appearance?.icon,
     ...menuIcons(admin?.menu ?? []),
     admin?.header?.item?.icon,
+    // The pages it hosts in Settings, each drawn with its icon in the menu.
+    ...(admin?.settingsPages ?? []).map(page => page.icon),
   ];
   return declared.filter(
     (name): name is string => name !== undefined && !adminDrawsIcon(name)

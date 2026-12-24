@@ -58,6 +58,7 @@ import {
   departedPluginEntities,
   withKeptPluginPermissions,
   withPluginProvenance,
+  withRecordedTables,
   type EntityProvenance,
 } from "./departed-plugin-entities";
 import type { EntitySettingsRecord, SettingsObject } from "./entity-settings";
@@ -279,12 +280,20 @@ export async function appMigrationInputs(
     definitions.merged,
     config.plugins ?? []
   );
+  // Each carried entity takes its table as that snapshot records it (`recordedTable`), so what the
+  // plugin's hooks and the app's added there, and its own field types' storage, are described as
+  // recorded. Looked up once its field groups are under the names the site keeps them under, as
+  // the snapshot names their tables; renaming them again below changes nothing.
+  const carried = withRecordedTables(
+    withFieldGroupTables(departed, fieldGroupNames, input.fieldGroupTables),
+    latest?.data.snapshot.tables
+  );
   const merged = withFieldGroupTables(
     {
       ...declared,
-      collections: [...declared.collections, ...departed.collections],
-      singles: [...declared.singles, ...departed.singles],
-      components: [...declared.components, ...departed.components],
+      collections: [...declared.collections, ...carried.collections],
+      singles: [...declared.singles, ...carried.singles],
+      components: [...declared.components, ...carried.components],
     },
     fieldGroupNames,
     input.fieldGroupTables

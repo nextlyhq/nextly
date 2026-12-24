@@ -9,7 +9,41 @@ A Nextly site has no AI until you add the `@nextlyhq/plugin-ai` package. The pac
 
 Every task's run goes through one pipeline in the package, which sends the model the task's instructions and the site's content as data, never what the site holds back: [How an AI run works](/docs/ai/runs). A run hands its answer back to the caller; streaming a task's text, and saving a result as a suggestion or a draft, come in a later version.
 
+AI needs your own key from a provider and nothing from Nextly: no account, no license, and nothing sent to Nextly. See [AI sends nothing to Nextly](/docs/ai/nothing-to-nextly).
+
+## This guide
+
+1. [AI sends nothing to Nextly](/docs/ai/nothing-to-nextly): what you need, and where your content goes.
+2. This page: adding the package, the providers, roles, keys, and who may use AI.
+3. Setting AI up, [from the command line](/docs/ai/setup) with `nextly ai setup`, or [in the admin](/docs/ai/settings#set-ai-up-in-the-admin).
+4. [Providers and what they do with your data](/docs/ai/providers): each provider's terms, as read on 23 December 2026.
+5. [Test my key](/docs/ai/test): checking every key and every role's model.
+6. [How an AI run works](/docs/ai/runs): what a model is sent, the never-send list, time limits and errors.
+7. [Brand voice, protected terms and instructions](/docs/ai/instructions): what every run is told about your site.
+8. [Reused AI answers](/docs/ai/cache).
+9. [AI usage, budgets and prices](/docs/ai/usage): the usage ledger and monthly budgets.
+
+For plugin authors, [AI tasks](/docs/plugins/ai-tasks) shows how to write an AI feature of your own.
+
 ## Add the package
+
+The quickest way is `nextly plugins add`, which installs the package, adds it to your Nextly config, creates its tables and checks that the site still starts:
+
+```bash
+nextly plugins add @nextlyhq/plugin-ai
+```
+
+It writes `ai()` into `plugins`, with no provider yet, so the package is added but not set up. Then name your providers in `ai(...)` as the next section shows, and set each one's key.
+
+To name one provider as you add it, give its kind as the install option:
+
+```bash
+nextly plugins add @nextlyhq/plugin-ai --option provider=openai
+```
+
+That writes `ai({ provider: "openai" })`, a short way to write `ai({ providers: [{ kind: "openai" }] })`. The option takes the kinds named by their kind alone: `openai`, `anthropic`, `google`, `mistral` and `gateway`. Azure, Bedrock and an OpenAI-compatible service also need an address or a name, so list them in `providers`. Give `provider` or `providers`, not both. [`nextly ai setup`](/docs/ai/setup) does the add, the key and a test in one command.
+
+To add it by hand instead:
 
 ```bash
 pnpm add @nextlyhq/plugin-ai
@@ -41,7 +75,18 @@ export default defineConfig({
 });
 ```
 
-Run `nextly migrate` to create the package's tables. Only one package may provide AI to a site: a second one stops the start, naming both.
+Run `nextly migrate` to create the package's tables, and `nextly migrate:create --name ai_instructions` then `nextly migrate` for the table of the collection your [instructions for AI](/docs/ai/instructions) are kept in, which comes with your app's own migration. Only one package may provide AI to a site: a second one stops the start, naming both.
+
+### Added but not set up
+
+`ai()` with no `providers` is the package added but not set up. The site starts as usual, and AI stays off until you name a provider:
+
+- No role can have a model, since a role names a configured provider. Every AI run and embedding is refused with a message saying no model is set for its role, before anything is sent anywhere.
+- The AI settings say a provider is needed, list no providers, and refuse a role's model.
+- The package declares no outbound host, so it can't call out at all.
+- Each start logs a warning saying the package isn't set up and what to add.
+
+Its tables and permissions are there all the same, so naming a provider later is the only change. An empty list, `providers: []`, is refused as a mistake: leave `providers` out until you have one.
 
 ## Providers
 
@@ -57,6 +102,8 @@ Run `nextly migrate` to create the package's tables. Only one package may provid
 | `openai-compatible` | Any service that speaks OpenAI's API: Ollama, LM Studio, OpenRouter and others | your `baseURL`, which it needs         |
 
 A provider's `id` defaults to its `kind`. Two providers of the same kind need different ids, so give at least one of them its own `id`.
+
+What each provider does with what you send it, such as whether it trains on it and how long it keeps it, is up to its own terms: [Providers and what they do with your data](/docs/ai/providers).
 
 Your site's requests go only to the providers you list. The package declares their hosts as its outbound hosts, and every request goes through Nextly's [plugin transport](/docs/plugins/security#outbound-requests), which reaches no other host, follows a redirect only to one of them, and refuses an address inside your network. A request it refuses fails with an error naming the provider and its address. Give each address by its host name, not an IP address, with no user name, password or query in it.
 
@@ -81,7 +128,7 @@ Each role needs a model that can do its work:
 | `embedding` | turn text into vectors            |
 | `image`     | make images                       |
 
-The package ships a dated list of each provider's models, read from the provider's own documentation, and proposes a model for each role when a provider is set up. You can change any proposal before saving. A model the list knows can't do a role's work (an image-making model for `vision`, a chat model for `embedding`) is refused with the reason, in the config at start and in the AI settings when saved. A model the list doesn't know is allowed and shown as untested: nothing has tested it yet.
+The package ships a dated list of each provider's models, read from the provider's own documentation, and proposes a model for each role when a provider is set up. You can change any proposal before saving. A model the list knows can't do a role's work (an image-making model for `vision`, a chat model for `embedding`) is refused with the reason, in the config at start and in the AI settings when saved. A model the list doesn't know is allowed and shown as untested until [Test my key](/docs/ai/test) passes it.
 
 | `kind`              | Proposed (list read 14 December 2026)                                                                                                                                                |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -148,15 +195,16 @@ A key is never shown again once saved, nor returned by any route, page, command 
 
 Each route asks for "Manage AI settings", and answers under `/admin/api/plugins/@nextlyhq/plugin-ai` in a scaffolded project:
 
-| Route                    | Does                                                                                                                                                               |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /settings`          | each provider's key (where it comes from, its last four characters), the proposed models, each role's model, and keys left by providers the config no longer lists |
-| `PUT /keys/:provider`    | saves a key, sent as `{ "key": "..." }`; answers the provider's key as `GET /settings` shows it                                                                    |
-| `DELETE /keys/:provider` | removes the saved key, also one left by a provider the config no longer lists                                                                                      |
-| `PUT /roles/:role`       | sets a role's model, sent as `{ "provider": "...", "model": "...", "fallback"?: { ... } }`                                                                         |
-| `DELETE /roles/:role`    | clears a role's model set in the AI settings                                                                                                                       |
-| `GET /never-send`        | the [never-send list](/docs/ai/runs#what-is-never-sent): fields of your collections never sent to a model                                                          |
-| `PUT /never-send`        | replaces the never-send list, sent as `{ "fields": [{ "collection": "...", "field": "..." }] }`                                                                    |
+| Route                    | Does                                                                                                                                                                                                                                           |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /settings`          | each provider's key (where it comes from, its last four characters), the proposed models, each role's model, keys left by providers the config no longer lists, and `providerNeeded`: what to add while no provider is named, otherwise `null` |
+| `PUT /keys/:provider`    | saves a key, sent as `{ "key": "..." }`; answers the provider's key as `GET /settings` shows it                                                                                                                                                |
+| `DELETE /keys/:provider` | removes the saved key, also one left by a provider the config no longer lists                                                                                                                                                                  |
+| `PUT /roles/:role`       | sets a role's model, sent as `{ "provider": "...", "model": "...", "fallback"?: { ... } }`                                                                                                                                                     |
+| `DELETE /roles/:role`    | clears a role's model set in the AI settings                                                                                                                                                                                                   |
+| `GET /never-send`        | the [never-send list](/docs/ai/runs#what-is-never-sent): fields of your collections never sent to a model                                                                                                                                      |
+| `PUT /never-send`        | replaces the never-send list, sent as `{ "fields": [{ "collection": "...", "field": "..." }] }`                                                                                                                                                |
+| `POST /test`             | [Test my key](/docs/ai/test): checks each provider's key and each role's model, and answers `{ message, report }`                                                                                                                              |
 
 The usage ledger, monthly budgets and model prices have routes of their own, under the same prefix: [AI usage, budgets and prices](/docs/ai/usage).
 

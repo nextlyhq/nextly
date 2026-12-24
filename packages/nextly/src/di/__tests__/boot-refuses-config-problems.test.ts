@@ -100,6 +100,45 @@ describe("a start given entities declared through define* with problems", () => 
   });
 });
 
+describe("what a refused start says in its log", () => {
+  it("names every problem, its place, code and words, in the line a failed start logs", async () => {
+    // A failed start logs "Nextly failed to start." with the error's log
+    // message, and only the generic "Validation failed." without one: the
+    // problems were in the error's data, which no log line printed, so a
+    // site that would not start said nothing about why.
+    const config = {
+      collections: [
+        defineCollection({
+          slug: "Blog Posts",
+          fields: [{ name: "title", type: "text" }],
+        }),
+      ],
+      singles: [
+        defineSingle({
+          slug: "home page",
+          fields: [{ name: "heading", type: "text" }],
+        }),
+      ],
+      db: DB,
+    } as unknown as Parameters<typeof registerServices>[0];
+
+    const refused = (await refusalOf(config)) as {
+      logMessage?: string;
+      publicData?: {
+        errors?: Array<{ path: string; code: string; message: string }>;
+      };
+    };
+
+    const problems = refused.publicData?.errors ?? [];
+    expect(problems.length).toBe(2);
+    for (const problem of problems) {
+      expect(refused.logMessage).toContain(problem.path);
+      expect(refused.logMessage).toContain(problem.code);
+      expect(refused.logMessage).toContain(problem.message);
+    }
+  });
+});
+
 describe("a start given an entity written as a plain object with a problem", () => {
   it("warns of the problem, with its place, and starts as it did", async () => {
     const warned: string[] = [];

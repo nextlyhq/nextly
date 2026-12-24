@@ -1299,3 +1299,39 @@ describe("values a declaration carries keep working once listed", () => {
     expect(input.bytes.length).toBe(2);
   });
 });
+
+describe("a secret input on an operation with a dry run", () => {
+  /** A key-saving operation whose key field is `key`, with a dry run. */
+  const saving = (key: z.ZodString) =>
+    writeOperation({
+      id: "widgets.keys-save",
+      command: ["widgets", "keys-save"],
+      input: z.object({ provider: z.string(), key }),
+      examples: [
+        {
+          summary: "Save a key",
+          input: {
+            provider: "openai",
+            key: "EXAMPLE-VALUE-NOT-A-KEY-0000000000",
+          },
+        },
+      ],
+      dryRun: true,
+      secretInputs: [{ field: "key", env: "WIDGETS_KEY" }],
+    });
+
+  it("is refused where its schema refuses what a dry run sends in its place, which would refuse every dry run", async () => {
+    // The example's own key parses; only the dry run's placeholder (23 characters) is too short.
+    const problems = await refusal({ core: [saving(z.string().min(32))] });
+    expect(problems).toEqual([
+      'Operation "widgets.keys-save" from core: its secret inputs ("key") refuse "(not read on a dry run)", what a dry run sends in their place (checked with example "Save a key"), so every dry run of it would be refused',
+    ]);
+  });
+
+  it("is listed where its schema takes the placeholder", async () => {
+    const list = await assembleOperationList({
+      core: [saving(z.string().min(1).max(1_000))],
+    });
+    expect(list.byId("widgets.keys-save")).toBeDefined();
+  });
+});

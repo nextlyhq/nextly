@@ -43,6 +43,7 @@ const shared = {
       "next",
       "@nextlyhq/blocks-react/form-state",
       "@nextlyhq/blocks-react/form-send",
+      "@nextlyhq/blocks-react/soft-link",
     ],
   },
   // Keep the file names the exports map already publishes.
@@ -92,6 +93,15 @@ export default defineConfig([
   {
     ...shared,
     entry: ["src/form-send.ts"],
+    clean: false,
+  },
+  /*
+   * `soft-link` (a client entry: a soft link prefetching on a visitor's
+   * intent, reading the router), built apart for the same reason.
+   */
+  {
+    ...shared,
+    entry: ["src/soft-link.tsx"],
     clean: false,
   },
 ]);

@@ -189,11 +189,6 @@
         "count": 1
       }
     },
-    "packages/admin/src/components/features/dashboard/MobileSidebarDrawer.tsx": {
-      "crap_moderate": {
-        "count": 1
-      }
-    },
     "packages/admin/src/components/features/dashboard/ResponsiveHeader.tsx": {
       "crap_high": {
         "count": 1
@@ -1024,6 +1019,19 @@
         "count": 1
       }
     },
+    "packages/admin/src/lib/rich-text/inline-editor/build.ts": {
+      "crap_high": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 3
+      }
+    },
+    "packages/admin/src/lib/rich-text/inline-editor/word-lists.ts": {
+      "crap_high": {
+        "count": 1
+      }
+    },
     "packages/admin/src/lib/sidebar-landing.ts": {
       "crap_moderate": {
         "count": 1
@@ -1741,6 +1749,11 @@
         "count": 1
       }
     },
+    "packages/nextly/src/cli/commands/add/read-package.ts": {
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "packages/nextly/src/cli/commands/build.ts": {
       "complexity_critical": {
         "count": 1
@@ -2207,9 +2220,6 @@
       "complexity_high": {
         "count": 2
       },
-      "complexity_moderate": {
-        "count": 2
-      },
       "crap_critical": {
         "count": 5
       },
@@ -2231,7 +2241,7 @@
         "count": 3
       },
       "crap_high": {
-        "count": 2
+        "count": 1
       },
       "crap_moderate": {
         "count": 1
@@ -2682,6 +2692,16 @@
       "complexity_moderate": {
         "count": 1
       },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/snapshot-proof/alter-clauses.ts": {
+      "crap_moderate": {
+        "count": 2
+      }
+    },
+    "packages/nextly/src/domains/schema/migrate/snapshot-proof/column-ends.ts": {
       "crap_moderate": {
         "count": 1
       }
@@ -3945,6 +3965,22 @@
         "count": 2
       }
     },
+    "packages/plugin-form-builder/src/plugin/notifications.ts": {
+      "complexity_moderate": {
+        "count": 2
+      }
+    },
+    "packages/plugin-form-builder/src/plugin/submission-write.ts": {
+      "complexity_high": {
+        "count": 1
+      },
+      "crap_high": {
+        "count": 3
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
     "packages/plugin-form-builder/src/utils/evaluate-conditions.ts": {
       "complexity_high": {
         "count": 1
@@ -4246,6 +4282,38 @@
     },
     "scripts/check-doc-samples/samples.mjs": {
       "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "scripts/check-docs-claims/key-prefix.mjs": {
+      "complexity_critical": {
+        "count": 2
+      },
+      "crap_critical": {
+        "count": 2
+      }
+    },
+    "scripts/check-docs-claims/links.mjs": {
+      "complexity_high": {
+        "count": 1
+      },
+      "complexity_moderate": {
+        "count": 1
+      }
+    },
+    "scripts/check-docs-claims/prose.mjs": {
+      "complexity_moderate": {
+        "count": 1
+      },
+      "crap_moderate": {
+        "count": 1
+      }
+    },
+    "scripts/check-docs-claims/run.mjs": {
+      "complexity_critical": {
+        "count": 1
+      },
+      "crap_critical": {
         "count": 1
       }
     }

@@ -28,14 +28,24 @@ import {
 afterEach(() => clearNoticeKindsForTests());
 
 describe("the Email isn't sending kind", () => {
-  it("is a critical alert for the people who may change the email settings", () => {
+  it("is a critical system alert, shown only to those who may open the email settings", () => {
     expect(EMAIL_NOT_SENDING_NOTICE.intent).toBe("operational");
     expect(EMAIL_NOT_SENDING_NOTICE.critical).toBe(true);
     expect(EMAIL_NOT_SENDING_NOTICE.audience).toEqual({
+      action: "receive",
+      resource: "system-alerts",
+    });
+    expect(EMAIL_NOT_SENDING_NOTICE.alsoHolding).toEqual({
+      action: "read",
+      resource: "email-providers",
+    });
+    // Who it reaches, with the screen check answered:
+    // `notices/__tests__/system-alerts.test.ts`. Needs attention still asks
+    // the email settings' change permission.
+    expect(EMAIL_SENDING_AUDIENCE).toEqual({
       action: "update",
       resource: "email-providers",
     });
-    expect(EMAIL_NOT_SENDING_NOTICE.audience).toBe(EMAIL_SENDING_AUDIENCE);
   });
 
   it("is never emailed and always in the app", () => {

@@ -29,15 +29,22 @@ import {
 import { AI_PLUGIN_NAME } from "../name";
 
 import { countingDb, type Reads } from "./__tests__/counting-db";
+import { pausedAtSecondAdd } from "./__tests__/paused-db";
 import {
   OWNER,
   ROW_COST,
   startLedgerSite,
   type LedgerTestSite,
 } from "./__tests__/site";
-import { updateRunResult } from "./record";
+import { updateRunResult, writeLedgerRow } from "./record";
 import { rollUpOldUsage } from "./rollup";
-import { ensureCounters, monthSpends, rebuildSpend, scopeKey } from "./spend";
+import {
+  counterKeysOf,
+  ensureCounters,
+  monthSpends,
+  rebuildSpend,
+  scopeKey,
+} from "./spend";
 import { spendTable, usageMonthlyTable, usageTable } from "./tables";
 import { wholeNumber } from "./totals";
 
@@ -279,6 +286,105 @@ describe.each(getConfiguredTestDialects())(
             }
           }
         }
+        expect(await counters(month)).toEqual(await fromLedger(month));
+      },
+      SLOW
+    );
+
+    /** Whether a statement on this suite's database is waiting for a row lock now. */
+    async function waitingForALock(): Promise<boolean> {
+      const [row] = await t.site.adapter.executeQuery<{ waiting: unknown }>(
+        dialect === "mysql"
+          ? "SELECT COUNT(*) AS waiting FROM performance_schema.data_lock_waits w JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID = w.REQUESTING_ENGINE_LOCK_ID WHERE l.OBJECT_SCHEMA = DATABASE()"
+          : "SELECT COUNT(*) AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+      );
+      return Number(row?.waiting) > 0;
+    }
+
+    // Row locks are what is under test, so not on SQLite, which runs one
+    // writer at a time.
+    it.runIf(dialect !== "sqlite")(
+      "rebuilds a month of many counters while a run holds its first one, taking them in the run's order",
+      async () => {
+        const month = thisMonth();
+        const db = t.ledger().db;
+        const run = {
+          personId: "person-00",
+          taskOwner: OWNER,
+          taskName: "describe",
+        };
+        // Made as a site makes them: the run's own first, in the order its
+        // first write makes them (the site's, its person's, its task's), then
+        // twenty other people's. Ids sort in the order rows are made, so by
+        // id the site's counter comes before the run's person's, the reverse
+        // of the order of their scopes. Enough counters that MySQL reads the
+        // month by its whole table, in the order of the ids.
+        await ensureCounters(db, month, counterKeysOf(run));
+        await ensureCounters(
+          db,
+          month,
+          Array.from(
+            { length: 20 },
+            (_, index) => `person:person-${String(index + 1).padStart(2, "0")}`
+          )
+        );
+        await t.seed({ personId: "person-01", costMicroUsd: 700 });
+        await db
+          .update(spendTable, { runs: 999, costMicroUsd: 1 })
+          .where(eq(db.table(spendTable).month, month));
+
+        // A run's write, stopped after its first add: it holds its person's
+        // counter and is about to take the site's.
+        const paused = pausedAtSecondAdd(db);
+        const written = writeLedgerRow(paused.db, {
+          at: new Date(),
+          month,
+          taskOwner: run.taskOwner,
+          taskName: run.taskName,
+          taskVersion: 1,
+          provider: "stub",
+          model: "small",
+          role: "fast",
+          tokensIn: 5,
+          tokensOut: 3,
+          costMicroUsd: 500,
+          personId: run.personId,
+          agentId: null,
+          startedBy: "api",
+          jobId: null,
+          result: "kept",
+        }).then(
+          () => null,
+          (error: unknown) => error
+        );
+        await paused.stopped;
+
+        let rebuildEnded = false;
+        const rebuilt = rebuildSpend(db, month).then(
+          () => null,
+          (error: unknown) => error
+        );
+        void rebuilt.then(() => {
+          rebuildEnded = true;
+        });
+        // The rebuild reaches the counter the run holds and waits for it.
+        let waited = false;
+        for (
+          let tries = 0;
+          tries < 500 && !waited && !rebuildEnded;
+          tries += 1
+        ) {
+          waited = await waitingForALock();
+          if (!waited) await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        // The run takes the site's counter, as its next add does.
+        paused.go();
+
+        const failed = [await written, await rebuilt].flatMap(each =>
+          each === null ? [] : [String(each)]
+        );
+        expect(failed).toEqual([]);
+        expect(waited, "the rebuild waited for the run's counter").toBe(true);
         expect(await counters(month)).toEqual(await fromLedger(month));
       },
       SLOW

@@ -824,7 +824,11 @@ describe("Replace", () => {
     await userEvent.upload(screen.getByTestId("media-replace-input"), file);
 
     await waitFor(() =>
-      expect(library.replaceMediaFile).toHaveBeenCalledWith("m1", file)
+      expect(library.replaceMediaFile).toHaveBeenCalledWith(
+        "m1",
+        file,
+        undefined
+      )
     );
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await waitFor(() =>
@@ -854,7 +858,11 @@ describe("Replace", () => {
 
     fireEvent.click(within(ask).getByRole("button", { name: "Replace" }));
     await waitFor(() =>
-      expect(library.replaceMediaFile).toHaveBeenCalledWith("m1", pdf)
+      expect(library.replaceMediaFile).toHaveBeenCalledWith(
+        "m1",
+        pdf,
+        undefined
+      )
     );
   });
 });
@@ -895,7 +903,11 @@ describe("Replace with pages naming the item by address", () => {
 
     fireEvent.click(within(ask).getByRole("button", { name: "Replace" }));
     await waitFor(() =>
-      expect(library.replaceMediaFile).toHaveBeenCalledWith("m1", file)
+      expect(library.replaceMediaFile).toHaveBeenCalledWith(
+        "m1",
+        file,
+        undefined
+      )
     );
   });
 });
@@ -931,7 +943,11 @@ describe("Replace with an avatar or a logo keeping the address", () => {
     expect(library.replaceMediaFile).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole("button", { name: "Replace" }));
     await waitFor(() =>
-      expect(library.replaceMediaFile).toHaveBeenCalledWith("m1", file)
+      expect(library.replaceMediaFile).toHaveBeenCalledWith(
+        "m1",
+        file,
+        undefined
+      )
     );
   });
 
@@ -998,7 +1014,11 @@ describe("Replace when the uses by address cannot be read", () => {
     expect(library.replaceMediaFile).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole("button", { name: "Replace" }));
     await waitFor(() =>
-      expect(library.replaceMediaFile).toHaveBeenCalledWith("m1", file)
+      expect(library.replaceMediaFile).toHaveBeenCalledWith(
+        "m1",
+        file,
+        undefined
+      )
     );
   });
 });

@@ -76,8 +76,12 @@ function pairedWithDoor(caller: RunCaller, door: Door): boolean {
   return caller.kind === "person";
 }
 
-/** The stored permission that lets a person follow every background run. */
-const MANAGE_BACKGROUND_JOBS = "manage-background-jobs";
+/**
+ * The stored permission that lets a person follow every background run.
+ *
+ * @experimental
+ */
+export const MANAGE_BACKGROUND_JOBS = "manage-background-jobs";
 
 /**
  * What the access step may read to judge a `background-run` operation: a run's kind, and the

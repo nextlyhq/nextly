@@ -34,7 +34,7 @@ import {
 } from "@nextlyhq/ui";
 import { fieldProducesColumn } from "nextly/config";
 import type { JSX, MutableRefObject } from "react";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 
 import {
   FieldSettingsPanel,
@@ -45,6 +45,7 @@ import { ArrowLeft, Trash2 } from "@admin/components/icons";
 import { useInTopBar } from "@admin/components/layout/header/TopBarPlaces";
 import { toSnakeName } from "@admin/lib/builder";
 import { changeTypeOffered } from "@admin/lib/builder/change-type";
+import { choosesBuiltInUnique } from "@admin/lib/builder/constants";
 import {
   builderNameProblem,
   nameSurfaceOf,
@@ -79,6 +80,15 @@ import { FieldErrorNotice } from "./FieldErrorNotice";
 import { focusFieldRow, focusTreeTabStop } from "./outline/focus-field-row";
 import type { BuilderField } from "./types";
 
+/**
+ * Whether the edited field's Unique stays changeable while the field is otherwise read-only: a
+ * collection's built-in title (`builtInUniqueChangeable`). The shared panel hands a surface's own
+ * settings only `readOnly`, and the surfaces below are made once per kind so they keep their
+ * identity, so the panel's host, which knows why the field is read-only, says it here around the
+ * panel rather than widening the shared panel's props for one Builder setting.
+ */
+const UniqueChangeableContext = createContext(false);
+
 /** The Builder's Advanced settings for one kind, which its help text names. */
 function builderAdvancedSettings(kind: BuilderKind) {
   return function BuilderAdvancedSettings({
@@ -87,11 +97,13 @@ function builderAdvancedSettings(kind: BuilderKind) {
     onChange,
     ancestors,
   }: FieldSettingsSurfaceControlProps): JSX.Element {
+    const uniqueChangeable = useContext(UniqueChangeableContext);
     return (
       <AdvancedTab
         field={field}
         kind={kind}
         readOnly={readOnly}
+        uniqueChangeable={uniqueChangeable}
         isInsideRepeatingAncestor={ancestors.some(isRepeatingContainer)}
         onChange={onChange}
       />
@@ -228,6 +240,11 @@ function nameCheckFor(
  * A field owned by code or a plugin, one inside an owned container, one of a
  * field group's fields, or any field of a code-first entity is shown with
  * every setting and none changeable.
+ *
+ * The entity's built-in fields (its top-level system rows, opened from their
+ * chips above the outline, which does not draw them) are read-only as built
+ * in where nothing else makes them so: their name, type and settings are the
+ * entity's own.
  */
 function readOnlyReasonOf(
   placement: FieldPlacement,
@@ -235,10 +252,34 @@ function readOnlyReasonOf(
   entityReadOnly: boolean
 ): ReadOnlyReason | null {
   if (given !== undefined) return given;
-  return placementReadOnlyReason(
+  const reason = placementReadOnlyReason(
     placement.field,
     placement.ancestors,
     entityReadOnly
+  );
+  if (
+    reason === null &&
+    placement.field.isSystem === true &&
+    placement.ancestors.length === 0
+  ) {
+    return { kind: "built-in" };
+  }
+  return reason;
+}
+
+/**
+ * Whether a field read-only for `reason` still offers its Unique: a built-in field whose Unique the
+ * person chooses (`choosesBuiltInUnique`, the save's own test: a collection's title), and only
+ * where nothing but being built in holds it, so a code-first entity's title stays read-only.
+ */
+function builtInUniqueChangeable(
+  kind: BuilderKind,
+  field: BuilderField,
+  reason: ReadOnlyReason | null
+): boolean {
+  return (
+    reason?.kind === "built-in" &&
+    choosesBuiltInUnique(nameSurfaceOf(kind), field)
   );
 }
 
@@ -461,6 +502,7 @@ export function BuilderFieldSettings({
     rename?.namedByHooks
   );
   const { reason, fieldReadOnly, canDelete, fieldTitle } = state;
+  const uniqueChangeable = builtInUniqueChangeable(kind, field, reason);
   const checkName = nameCheckFor(
     kind,
     placement,
@@ -478,49 +520,52 @@ export function BuilderFieldSettings({
     </>
   );
 
+  // The Advanced tab's Unique reads whether it stays changeable from here (`UniqueChangeableContext`).
   const panel = (
-    <FieldSettingsPanel
-      surface={{
-        ...BUILDER_SURFACES[kind],
-        checkName,
-        // A saved field's name changes only through Rename…, where it can change at all.
-        fixed: [
-          { setting: "name", when: "saved", reason: state.nameFixedReason },
-        ],
-      }}
-      field={field}
-      ancestors={ancestors}
-      siblings={siblings}
-      saved={saved}
-      readOnly={fieldReadOnly}
-      onChange={onFieldChange}
-      // A phone's sheet closes by its back control instead of a second ✕.
-      onClose={
-        opensAs === "sheet"
-          ? undefined
-          : opensAs === "docked"
-            ? closeToRow
-            : onClose
-      }
-      actions={
-        <FieldActions
-          field={field}
-          typeChangeable={state.typeChangeable}
-          canDelete={canDelete}
-          onDelete={() => setConfirmDeleteOpen(true)}
-        />
-      }
-      nameAction={
-        state.renamable ? (
-          <RenameAskedOnce
-            ask={renameAsk}
+    <UniqueChangeableContext.Provider value={uniqueChangeable}>
+      <FieldSettingsPanel
+        surface={{
+          ...BUILDER_SURFACES[kind],
+          checkName,
+          // A saved field's name changes only through Rename…, where it can change at all.
+          fixed: [
+            { setting: "name", when: "saved", reason: state.nameFixedReason },
+          ],
+        }}
+        field={field}
+        ancestors={ancestors}
+        siblings={siblings}
+        saved={saved}
+        readOnly={fieldReadOnly}
+        onChange={onFieldChange}
+        // A phone's sheet closes by its back control instead of a second ✕.
+        onClose={
+          opensAs === "sheet"
+            ? undefined
+            : opensAs === "docked"
+              ? closeToRow
+              : onClose
+        }
+        actions={
+          <FieldActions
             field={field}
-            checkName={checkName}
-            onRename={name => onFieldChange({ ...field, name })}
+            typeChangeable={state.typeChangeable}
+            canDelete={canDelete}
+            onDelete={() => setConfirmDeleteOpen(true)}
           />
-        ) : undefined
-      }
-    />
+        }
+        nameAction={
+          state.renamable ? (
+            <RenameAskedOnce
+              ask={renameAsk}
+              field={field}
+              checkName={checkName}
+              onRename={name => onFieldChange({ ...field, name })}
+            />
+          ) : undefined
+        }
+      />
+    </UniqueChangeableContext.Provider>
   );
 
   return (

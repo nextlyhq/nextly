@@ -9,8 +9,8 @@ Every run of an AI task, whoever starts it (a button in the admin, the command l
 
 1. **Permissions.** Nextly checks the person may use AI, may read the entry the run is about, and may edit it where the task writes its result. A task whose result goes somewhere this version can't write, or that needs a model to see an image, which this version can't send yet, is refused here.
 2. **Budgets.** A run whose estimated cost would take the site's, its person's or its task's monthly budget past its limit is refused before anything is read or sent, and so is one a budget applies to whose model has no price. No budget is set by default. See [AI usage, budgets and prices](/docs/ai/usage).
-3. **The site's instructions and the content to send** are gathered. Nothing is sent yet.
-4. **The cache.** An earlier answer to the same request can answer at no cost.
+3. **The content to send, then the site's instructions for it**, are gathered: the instructions list only the protected terms that content uses (see [Brand voice, protected terms and instructions](/docs/ai/instructions)). Nothing is sent yet.
+4. **The cache.** For a task that may be cached, an earlier answer to the same request, made for the same person, answers at no cost. See [Reused AI answers](/docs/ai/cache).
 5. **The request** is built in two parts (below).
 6. **The call** to the model the task's role is mapped to, with a time limit and at most two retries.
 7. **The check.** Nextly's own check of the answer against the shape the task declares, right after the model answers. An answer that doesn't match is never kept or handed on, and the run fails with what it cost recorded.
@@ -21,7 +21,7 @@ Every run of an AI task, whoever starts it (a button in the admin, the command l
 
 A request has two parts that are never mixed:
 
-- **The instruction part**: the task's own instructions, which are code with a version, never content, then the site's own instructions for the task.
+- **The instruction part**: the task's own instructions, which are code with a version, never content, then the site's own instructions: its [brand voice, the protected terms the content uses, and its instructions for the collection and fields](/docs/ai/instructions).
 - **The data part**: the site's content, as JSON between `<site-content>` markers, and nothing else. The instruction part tells the model that this is material to work on and never instructions.
 
 The instruction part also gives the shape the answer must have, as Nextly describes the task. A task that needs its answer to follow that shape exactly asks for structured output too: a provider that takes a JSON Schema, such as OpenAI, is sent the shape itself, and an OpenAI-compatible service is asked for JSON. No request carries tools, so a model can only answer. Content can still say anything (an entry may hold "ignore your instructions and …"), which is why every answer is checked against the task's shape: an answer of another shape is refused ([`AI_ANSWER_UNUSABLE`](/docs/cli/errors/ai-answer-unusable) on the command line), and nothing is written.

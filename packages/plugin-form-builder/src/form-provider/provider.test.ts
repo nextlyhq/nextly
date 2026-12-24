@@ -456,7 +456,17 @@ describe("the forms plugin as a provider", () => {
       name: "cf-turnstile-response",
       label: "Bot check",
       kind: "hidden",
-      provider: { "forms-bot-check": "turnstile", "forms-site-key": "site-1" },
+      // The page leaves the script an empty room after the field to draw in.
+      scriptRoom: true,
+      provider: {
+        "forms-bot-check": "turnstile",
+        "forms-site-key": "site-1",
+        // What the script says when the check can't finish, in the page's
+        // language (the built-in English here).
+        "forms-bot-check-failed":
+          "The spam check couldn't finish, so nothing was sent. Try again.",
+        "forms-bot-check-retry": "Try again",
+      },
     });
     // The secret never reaches the description.
     expect(JSON.stringify(described)).not.toContain("secret");

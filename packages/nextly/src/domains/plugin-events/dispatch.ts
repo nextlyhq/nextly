@@ -52,6 +52,12 @@ import type { DurableSubscribers } from "./subscribers";
 const DEFAULT_MAX_ATTEMPTS = 10;
 /** How long a dispatcher holds a delivery it is running. */
 const DEFAULT_LEASE_MS = 60_000;
+/**
+ * The first retry's delay for a delivery: one second. Plugin event
+ * deliveries keep the base they were built on; the background jobs' slower
+ * default is a decision about jobs, and this queue's budget was sized for it.
+ */
+const PLUGIN_EVENT_BACKOFF_BASE_MS = 1_000;
 /** Events fanned out, and deliveries run, per pass at most. */
 const DEFAULT_BATCH = 100;
 /** The longest failure kept on a delivery. */
@@ -431,6 +437,7 @@ async function runDelivery(
       maxAttempts: run.maxAttempts,
       now: run.now(),
       random: run.random,
+      baseMs: PLUGIN_EVENT_BACKOFF_BASE_MS,
     });
     const recorded = {
       ...released,

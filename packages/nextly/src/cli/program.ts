@@ -21,6 +21,9 @@ import type { OperationDefinition } from "../operations/definition";
 import { getCoreVersion } from "../plugins/core-version";
 
 import { registerAddCommand } from "./commands/add.command";
+import { registerAISetupCommand } from "./commands/ai-setup.command";
+import { registerAIStatusCommand } from "./commands/ai-status.command";
+import { registerAICommand } from "./commands/ai-test.command";
 import { registerBuildCommand } from "./commands/build.command";
 import { registerClearPlaintextPasswordsCommand } from "./commands/clear-plaintext-passwords.command";
 import { registerCodemodsCommand } from "./commands/codemods.command";
@@ -35,6 +38,7 @@ import { registerI18nConvertZonedDatesCommand } from "./commands/i18n-convert-zo
 import { registerI18nRestoreCommand } from "./commands/i18n-restore.command";
 import { registerInitCommand } from "./commands/init.command";
 import { registerLoginCommands } from "./commands/login.command";
+import { registerMcpCommand } from "./commands/mcp.command";
 import { createMediaCommand } from "./commands/media.command";
 import { registerMigrateBaselineCommand } from "./commands/migrate-baseline.command";
 import { registerMigrateCheckCommand } from "./commands/migrate-check.command";
@@ -300,6 +304,10 @@ function registerCommands(program: Command): void {
   registerWebhooksPruneCommand(program); // manual webhook-queue retention pass
   registerEventsCommand(program); // report and abandon plugins' durable event deliveries
   registerTrashCommand(program); // list, restore and empty deleted entries (experimental)
+  // Tests the site's AI keys as the local owner (experimental).
+  registerAICommand(program);
+  registerAISetupCommand(program);
+  registerAIStatusCommand(program);
   // Lists and moves documents in a workflow stage that no longer exists.
   registerWorkflowStrandedCommands(program);
   registerSetupTokenCommand(program, createContext); // replace or generate the production setup token
@@ -324,7 +332,8 @@ function registerCommands(program: Command): void {
   // administrator from the terminal, as `users:create-admin` makes it (experimental).
   attachCommand(program, createUsersCommand(createContext));
 
-  // Plugin introspection (D48) — `nextly plugins list` / `info`.
+  // `nextly plugins add`, `update`, `install` and `uninstall`; `list`, `info` and `search` are
+  // built from the operation list under the same group.
   registerPluginsCommand(program);
 
   // Who the command line acts as on this project's database, and choosing them (experimental).
@@ -332,6 +341,10 @@ function registerCommands(program: Command): void {
 
   // Signing this command line in to a live site, and out (experimental).
   registerLoginCommands(program);
+
+  // The local MCP server a coding tool starts: loads `@nextlyhq/plugin-mcp`'s `./stdio` export
+  // from the project (experimental).
+  registerMcpCommand(program);
 }
 
 /**
