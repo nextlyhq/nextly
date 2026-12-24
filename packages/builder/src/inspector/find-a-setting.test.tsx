@@ -384,6 +384,38 @@ describe("Set here", () => {
     expect(document.activeElement).toBe(toggle());
   });
 
+  // Escape on the empty field closes the row in name, but Set here keeps it
+  // in view; turning the filter off then must leave the focused control
+  // drawn, never hand focus to the page.
+  function closedWhileSetHere(): void {
+    fireEvent.click(toggle());
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect(showAll()).not.toBeNull();
+  }
+  const focusedToggle = (): boolean =>
+    document.activeElement?.matches(".nx-settings-search__toggle") === true &&
+    document.activeElement.isConnected;
+
+  it("keeps focus on a drawn control when Show all settings turns the last filter off", () => {
+    mount();
+    closedWhileSetHere();
+    fireEvent.click(showAll() as HTMLElement);
+    expect(focusedToggle()).toBe(true);
+  });
+
+  it("keeps focus on a drawn control when Set here itself turns the last filter off", () => {
+    mount();
+    closedWhileSetHere();
+    const on = document.querySelector<HTMLElement>(
+      ".nx-settings-search__toggle"
+    );
+    if (on === null) throw new Error("no Set here");
+    on.focus();
+    fireEvent.click(on);
+    expect(on.getAttribute("aria-pressed")).toBe("false");
+    expect(focusedToggle()).toBe(true);
+  });
+
   it("offers Show all settings on every tab, and leaves a typed search", () => {
     mount();
     fireEvent.click(toggle());

@@ -386,7 +386,13 @@ export function SettingsSearchRow({
           type="button"
           className="nx-settings-search__toggle"
           aria-pressed={onlyChanged}
-          onClick={() => setOnlyChanged(!onlyChanged)}
+          onClick={() => {
+            // Turned off, it may be the last filter keeping the row drawn
+            // (Escape closed it in name): the row stays open, so the
+            // focused toggle is not taken away under the author.
+            if (onlyChanged) setSearchOpen(true);
+            setOnlyChanged(!onlyChanged);
+          }}
         >
           {SET_HERE_WORDS.setHere}
         </button>
@@ -406,14 +412,15 @@ export function SettingsSearchRow({
  * row on every tab: the filter hides every setting the block does not set,
  * and an author who forgets it is on reads a panel with settings missing.
  * Turns the filter off, and focus goes to "Set here", since the line goes
- * with it; a typed search stays, since it has its own clear.
+ * with it; the row stays open for it, though the filter was all that kept
+ * it drawn. A typed search stays, since it has its own clear.
  */
 function ShowAllSettings({
   toggle,
 }: {
   toggle: React.RefObject<HTMLButtonElement | null>;
 }): React.JSX.Element | null {
-  const { onlyChanged, setOnlyChanged } = useFilterState();
+  const { onlyChanged, setOnlyChanged, setSearchOpen } = useFilterState();
   if (!onlyChanged) return null;
   return (
     <p className="nx-settings-note" data-show-all="">
@@ -421,6 +428,7 @@ function ShowAllSettings({
         type="button"
         className="nx-settings-note__link"
         onClick={() => {
+          setSearchOpen(true);
           setOnlyChanged(false);
           toggle.current?.focus();
         }}
