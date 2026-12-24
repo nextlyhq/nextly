@@ -29,7 +29,7 @@ export type DocumentedRoute = Pick<
 >;
 
 /** A route's auth mode, as the operations name theirs. */
-export function pluginRouteAuth(route: PluginRoute): RestAuth {
+function pluginRouteAuth(route: PluginRoute): RestAuth {
   if (route.public === true) return { kind: "public" };
   if (route.principal !== undefined) {
     return {

@@ -431,7 +431,7 @@ describe("the plugin routes in the document", () => {
     }),
     acme("/plugins/acme/items/:id", {
       method: "GET",
-      requiredPermission: () => Promise.resolve("read-acme-items"),
+      requiredPermission: () => "read-acme-items",
     }),
     acme("/plugins/acme/items/:id", { method: "PATCH", checksAccess: true }),
     acme("/plugins/acme/items/:id", { method: "DELETE", siteWide: false }),
