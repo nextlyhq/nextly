@@ -184,6 +184,29 @@ function conditionFilesListed(field) {
 function conditionHolder(field) {
   return ":has(> [id=" + JSON.stringify(field.slotId) + "])";
 }
+// The fields left to the server: the field shows and asks for nothing, as
+// without a script. One whose condition reads an answer the page never has
+// (a hidden field's stored value), and one whose condition reads such a
+// field, directly or through others: the page can't know whether that one
+// shows, so whether its answer counts.
+function conditionServerOnly(fields) {
+  const left = new Set(
+    fields.filter(field => Object.values(field.types).some(type => type && type.kind === "stored")).map(field => field.name)
+  );
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const field of fields) {
+      if (left.has(field.name)) continue;
+      const reads = (Array.isArray(field.logic.conditions) ? field.logic.conditions : [])
+        .map(condition => String(condition && condition.field).split(".")[0]);
+      if (reads.some(name => left.has(name))) {
+        left.add(field.name);
+        grew = true;
+      }
+    }
+  }
+  return left;
+}
 function judgeConditions(form) {
   if (!form.isConnected) {
     conditionForms.delete(form);
@@ -191,9 +214,8 @@ function judgeConditions(form) {
     return;
   }
   const fields = [...form.querySelectorAll("[data-forms-condition]")].map(conditionField).filter(Boolean);
-  // A condition reading an answer the page never has (a hidden field's
-  // stored value) is left to the server: the field shows, as without a script.
-  const judged = fields.filter(field => !Object.values(field.types).some(type => type && type.kind === "stored"));
+  const left = conditionServerOnly(fields);
+  const judged = fields.filter(field => !left.has(field.name));
   const posted = new FormData(form);
   const answers = {};
   const types = Object.assign({}, ...judged.map(field => field.types));

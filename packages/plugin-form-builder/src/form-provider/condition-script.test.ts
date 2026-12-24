@@ -143,6 +143,10 @@ function drawField(field: FormFieldDescription, id: string): string {
       field.min === undefined ? "" : ` min="${field.min}"`,
       field.max === undefined ? "" : ` max="${field.max}"`,
       field.kind === "number" ? ' step="any"' : "",
+      // A text-like field's default, as the block draws it (`textDefault`).
+      typeof field.defaultValue === "string" && field.kind !== "file"
+        ? ` value="${attr(field.defaultValue)}"`
+        : "",
     ].join("");
     control = `<input ${shared} type="${field.kind}"${limits}>`;
   }
@@ -942,6 +946,48 @@ describe("a condition the page can't judge alone", () => {
         'input[name="source"]'
       )?.value
     ).toBe("");
+  });
+});
+
+describe("a condition reading a field the page leaves to the server", () => {
+  it("is left to the server too, so the page never hides a field the server asks for", async () => {
+    // `source` is the stored form's, which the page never has, so
+    // `address` is the server's to judge. `reason` reads `address`:
+    // judged on the page, it would read the default the page shows.
+    const row = formOf([
+      {
+        type: "hidden",
+        name: "source",
+        label: "Source",
+        defaultValue: "pickup",
+      },
+      {
+        type: "text",
+        name: "address",
+        label: "Address",
+        defaultValue: "yes",
+        conditionalLogic: when([
+          { field: "source", comparison: "equals", value: "delivery" },
+        ]),
+      },
+      {
+        type: "text",
+        name: "reason",
+        label: "Why no address?",
+        required: true,
+        conditionalLogic: when([{ field: "address", comparison: "isEmpty" }]),
+      },
+    ]);
+    const on = await page(row);
+    const server = await serverJudges(row, on.form);
+    // Must-be-found: the server hides the address and asks for a reason.
+    expect(server.hidden).toEqual(new Set(["address"]));
+    expect(server.refused).toEqual(["reason"]);
+    // The page shows both, as with no script, and holds the send for
+    // neither: the server says what it needs.
+    expect(on.hidden()).toEqual(new Set());
+    expect(on.starred("reason")).toBe(false);
+    expect(on.form.checkValidity()).toBe(true);
   });
 });
 
