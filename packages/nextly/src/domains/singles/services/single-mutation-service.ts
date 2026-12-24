@@ -2012,8 +2012,8 @@ export class SingleMutationService extends BaseService {
       rulesIn: language => data =>
         withRuleLanguage(
           writeLanguagesFor(this.localization, language ?? undefined),
-          () =>
-            applyFieldWriteAccess({
+          async () => {
+            await applyFieldWriteAccess({
               kind: "single",
               slug: params.slug,
               data,
@@ -2023,7 +2023,23 @@ export class SingleMutationService extends BaseService {
               overrideAccess: params.overrideAccess,
               id: entryId,
               grants,
-            })
+            });
+            // The field groups' own rules too, at any depth, an instance held inline in a group
+            // or repeater included: the entity's rules don't reach them, and a save asks them
+            // through this same walk (`fieldGroupsAsSaved`).
+            await applyInlineFieldGroupWriteAccess({
+              data,
+              fields: singleMeta.fields as unknown as FieldConfig[],
+              source: this.fieldGroupDataService,
+              operation: "update",
+              access: {
+                ...fieldGroupWriteAccessOf(params, this.fieldRuleVisitor),
+                grants,
+              },
+              executor: tx.getDrizzle(),
+              inlineOnly: false,
+            });
+          }
         ),
       ...(byPart && stored
         ? {

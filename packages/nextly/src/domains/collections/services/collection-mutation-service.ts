@@ -6590,8 +6590,8 @@ export class CollectionMutationService extends BaseService {
       rulesIn: locale => data =>
         withRuleLanguage(
           writeLanguagesFor(this.localization, locale ?? undefined),
-          () =>
-            applyFieldWriteAccess({
+          async () => {
+            await applyFieldWriteAccess({
               kind: "collection",
               slug: params.collectionName,
               data,
@@ -6601,7 +6601,20 @@ export class CollectionMutationService extends BaseService {
               overrideAccess: params.overrideAccess,
               id: String(read.row.id),
               grants,
-            })
+            });
+            // The field groups' own rules too, at any depth, an instance held inline in a group
+            // or repeater included: the entity's rules don't reach them, and a save asks them
+            // through this same walk (`fieldGroupsAsSaved`).
+            await applyInlineFieldGroupWriteAccess({
+              data,
+              fields: fields as unknown as FieldConfig[],
+              source: this.fieldGroupDataService,
+              operation: "update",
+              access: { ...this.fieldGroupAccess(params), grants },
+              executor: tx.getDrizzle(),
+              inlineOnly: false,
+            });
+          }
         ),
       ...(byPart && read.stored
         ? {

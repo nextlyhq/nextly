@@ -5,8 +5,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  sharedStructureShape,
+  type StructuredField,
+} from "../../i18n/shared-structure";
+import {
   discardSharedEdits,
   holdsNothingUncompared,
+  keepingLeftOverOf,
 } from "../discard-shared-edits";
 
 describe("holdsNothingUncompared", () => {
@@ -130,5 +135,83 @@ describe("discardSharedEdits", () => {
         },
       })
     ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+});
+
+describe("keepingLeftOverOf", () => {
+  // A field offering two field groups, held in a group. An earlier release left its instance's
+  // text (`heading`) in the shared part; the shared edit the discard puts back is its `size`.
+  const lead = {
+    name: "lead",
+    type: "component",
+    components: ["hero", "quote"],
+  };
+  const at = { name: "at", type: "group", fields: [lead] } as StructuredField;
+  const shape = sharedStructureShape(at, slug =>
+    slug === "hero"
+      ? [
+          { name: "heading", type: "text" },
+          { name: "size", type: "number" },
+        ]
+      : [{ name: "words", type: "text" }]
+  )!;
+  const refs = [{ name: "at", sharedStructure: shape }];
+  const hero = { id: "i1", _componentType: "hero" };
+  const sharedPart = { at: { lead: [{ ...hero, heading: "left", size: 3 }] } };
+  // English waits without a text of its own there; French discards.
+  const input = {
+    locale: "fr",
+    refs,
+    byPart: {
+      sharedRow: { locale: null, snapshot: sharedPart } as never,
+      keys: {} as never,
+      languages: [
+        {
+          locale: "en",
+          live: {},
+          own: { locale: "en", snapshot: { title: "New" } } as never,
+        },
+        {
+          locale: "fr",
+          live: {},
+          own: { locale: "fr", snapshot: { title: "Nouveau" } } as never,
+        },
+      ],
+      removeSharedDraft: () => Promise.resolve(),
+    },
+  };
+
+  // Broken by writing the live structure alone: the text English still has to settle would go,
+  // and with it the shared part's draft.
+  it("keeps the text another language waits on, on the instance that stays", () => {
+    const reset = { at: { lead: [{ ...hero, size: 2 }] } };
+    const kept = keepingLeftOverOf(reset, input);
+    // The one instance, whether it comes back alone or in a list of one: the same in either shape.
+    const lead = (kept.at as { lead?: unknown }).lead;
+    expect(Array.isArray(lead) ? lead[0] : lead).toEqual({
+      ...hero,
+      size: 2,
+      heading: "left",
+    });
+    expect(
+      holdsNothingUncompared(kept, {
+        fields: [at],
+        refs,
+        entity: {},
+        comparison: { shared: ["at"], live: reset },
+      })
+    ).toBe(false);
+  });
+
+  it("lets the text go with an instance the discard takes out", () => {
+    const reset = { at: { lead: [{ id: "i2", _componentType: "quote" }] } };
+    expect(keepingLeftOverOf(reset, input)).toEqual(reset);
+  });
+
+  it("leaves a change kept whole as it is", () => {
+    const reset = { at: { lead: [{ ...hero, size: 2 }] } };
+    expect(keepingLeftOverOf(reset, { ...input, byPart: undefined })).toBe(
+      reset
+    );
   });
 });

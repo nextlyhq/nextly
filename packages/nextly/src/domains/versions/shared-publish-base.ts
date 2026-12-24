@@ -805,6 +805,14 @@ export async function resetSharedValuesInto(
     structured: ReadonlyMap<string, SharedStructureShape>;
     byHand: ReadonlySet<string>;
     keepText: boolean;
+    /**
+     * The change as the discard leaves it, with what it must go on holding that is no shared edit:
+     * kept by part, text an earlier release left in the shared part for a language still waiting
+     * without its own. Asked before whether anything is left, so that text is never removed.
+     */
+    keepLeftOver?: (
+      snapshot: Record<string, unknown>
+    ) => Record<string, unknown>;
     /** Where the change, once saved, would hold nothing of its own: it is removed instead. */
     removeWhenEmpty?: {
       holdsNothing: (snapshot: Record<string, unknown>) => boolean;
@@ -832,11 +840,12 @@ export async function resetSharedValuesInto(
         ? ("copy-by-hand" as const)
         : ("may-not-write" as const),
     }));
-  const snapshot = { ...args.pending };
-  for (const name of discarded) snapshot[name] = proposed[name];
+  const reset = { ...args.pending };
+  for (const name of discarded) reset[name] = proposed[name];
   if (discarded.length === 0) {
     return { discarded, kept, versionNo: null, removed: false };
   }
+  const snapshot = args.keepLeftOver ? args.keepLeftOver(reset) : reset;
   // Removed only where nothing is left in it: no shared edit, and no value outside the ones a
   // publish compares (a password, text left in a structure) that differs from live.
   if (args.removeWhenEmpty?.holdsNothing(snapshot)) {

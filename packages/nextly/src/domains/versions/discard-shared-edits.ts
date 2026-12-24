@@ -16,6 +16,7 @@ import {
 } from "../i18n/shared-structure";
 
 import { comparedSharedFields, wholeChangeSharedEdits } from "./draft-hold";
+import { keepingLeftOver } from "./left-over-text";
 import { combinedDraft, type PartKeys, SHARED_DRAFT_SLOT } from "./part-drafts";
 import {
   byHandEditsIn,
@@ -159,9 +160,12 @@ export async function discardSharedEdits(
     byHand,
     keepText: !byPart,
     // The shared part's draft goes, as a discard of it does and its shared base with it, only
-    // once nothing is left in it.
+    // once nothing is left in it: text an earlier release left there for another language is
+    // kept first (`keepingLeftOverOf`).
     ...(byPart
       ? {
+          keepLeftOver: (snapshot: Record<string, unknown>) =>
+            keepingLeftOverOf(snapshot, input),
           removeWhenEmpty: {
             holdsNothing: (snapshot: Record<string, unknown>) =>
               editsIn(snapshot).length === 0 &&
@@ -172,6 +176,33 @@ export async function discardSharedEdits(
       : {}),
   });
   return { ...did, kept: [...did.kept, ...ownByHand], live };
+}
+
+/**
+ * Kept by part: `snapshot`, the shared part as the discard leaves it, with the text an earlier
+ * release left in it for a language still waiting without its own, on the instance it belongs to
+ * where that instance stays (`keepingLeftOver`), as a save in the discarding language keeps it.
+ * The discard settles its own language's, not another's. Kept whole, `snapshot` as it is.
+ */
+export function keepingLeftOverOf(
+  snapshot: Record<string, unknown>,
+  input: Pick<SharedDiscardInput, "locale" | "refs" | "byPart">
+): Record<string, unknown> {
+  const byPart = input.byPart;
+  if (byPart === undefined || input.locale === null) return snapshot;
+  return keepingLeftOver(
+    snapshot,
+    {
+      locale: input.locale,
+      parts: [
+        byPart.sharedRow,
+        ...byPart.languages.flatMap(language =>
+          language.own ? [language.own] : []
+        ),
+      ],
+    },
+    structuredShapes(input.refs)
+  );
 }
 
 /** `values`' entries of the keys in `keys`. */

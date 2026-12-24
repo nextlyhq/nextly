@@ -27,6 +27,7 @@ import {
   defineFieldGroup,
   defineSingle,
   fieldGroup,
+  group,
   repeater,
   text,
 } from "../../../config";
@@ -43,7 +44,7 @@ import {
   type TestNextly,
 } from "../../../plugins/test-nextly";
 
-import { documentRequests, type Doc } from "./helpers/document-requests";
+import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
 const MAKER = "discard-maker";
 /** Holds update and publish, under a rule passing a publish of French alone. */
@@ -175,6 +176,18 @@ describeEachDialect("discarding the shared changes", dialect => {
         }),
       ],
     };
+    // A group holding a field group inline, whose shared seal the French publisher may not change.
+    const badgedShape = {
+      ...shape,
+      fields: [
+        text({ name: "title" }),
+        text({ name: "sharedFlag", localized: false }),
+        group({
+          name: "frame",
+          fields: [fieldGroup({ name: "badge", component: "discard_badge" })],
+        }),
+      ],
+    };
     // A shared field the French publisher may not read.
     const hiddenShape = {
       ...shape,
@@ -233,6 +246,20 @@ describeEachDialect("discarding the shared changes", dialect => {
               text({ name: "stamp", localized: false }),
             ],
           }),
+          defineFieldGroup({
+            slug: "discard_badge",
+            fields: [
+              text({
+                name: "seal",
+                localized: false,
+                access: {
+                  update: ({ user }: { user?: unknown }) =>
+                    (user as { id?: unknown } | undefined)?.id !==
+                    FRENCH_PUBLISHER,
+                },
+              }),
+            ],
+          }),
         ],
         collections: [
           defineCollection({
@@ -259,6 +286,11 @@ describeEachDialect("discarding the shared changes", dialect => {
           defineCollection({
             slug: "discard_hidden",
             ...hiddenShape,
+            access: { create: () => true, ...access },
+          }),
+          defineCollection({
+            slug: "discard_badged",
+            ...badgedShape,
             access: { create: () => true, ...access },
           }),
           defineCollection({
@@ -307,6 +339,11 @@ describeEachDialect("discarding the shared changes", dialect => {
             ...hiddenShape,
             access,
           }),
+          defineSingle({
+            slug: "discard_badged_home",
+            ...badgedShape,
+            access,
+          }),
           // Its update rule answers a filter, which a Single's rule may not.
           defineSingle({
             slug: "discard_filtered_home",
@@ -341,6 +378,8 @@ describeEachDialect("discarding the shared changes", dialect => {
         "discard_unlocalized_home",
         "discard_french_editing_home",
         "discard_hidden_home",
+        "discard_badged",
+        "discard_badged_home",
         "discard_filtered_home",
         ...Array.from({ length: SINGLES }, (_, n) => `discard_home_${n + 1}`),
         ...Array.from(
@@ -582,6 +621,62 @@ describeEachDialect("discarding the shared changes", dialect => {
           sharedFlag: "live",
           guarded: "held",
         });
+      }
+    );
+
+    /** The seal of the badge held inline in `frame`, whether the read gives it alone or in a list. */
+    const sealOf = (document: Doc) =>
+      one((document.frame as Doc | undefined)?.badge)?.seal;
+
+    /** `frame` with its inline badge's seal set to `seal`, the badge in the shape it was read in. */
+    const frameWithSeal = (frame: Doc, seal: string): Doc => {
+      const badge = frame.badge;
+      return {
+        ...frame,
+        badge: Array.isArray(badge)
+          ? [{ ...(badge[0] as Doc), seal }]
+          : { ...(badge as Doc), seal },
+      };
+    };
+
+    // Broken by judging the entity's own field rules alone: a field group's own rule on a child
+    // of an instance held inline in a group is never asked, and the discard puts back a value the
+    // person may not change.
+    it.each(HOLDERS)(
+      "keeps on %s a field group's shared child held inline that the discarding person may not change",
+      async what => {
+        const path = await publishedIn(
+          what,
+          { collection: "discard_badged", single: "discard_badged_home" },
+          {
+            title: "one",
+            sharedFlag: "live",
+            frame: { badge: { seal: "live" } },
+          },
+          () => ({ title: "un" })
+        );
+        const frame = (await by.read(path, "fr")).frame as Doc;
+        expect(sealOf({ frame })).toBe("live");
+        await by.ok(
+          by.save(path, "fr", {
+            sharedFlag: "held",
+            frame: frameWithSeal(frame, "held"),
+          })
+        );
+
+        const kept = await discard(french, path);
+        expect(kept.status, JSON.stringify(kept.json)).toBe(200);
+        expect(kept.doc).toMatchObject({
+          discarded: ["sharedFlag"],
+          kept: [{ field: "frame", reason: "may-not-write" }],
+        });
+        expect(sealOf(await frenchDraft(path))).toBe("held");
+
+        // One the field group's rule lets change the seal has it put back.
+        const put = await discard(english, path);
+        expect(put.status, JSON.stringify(put.json)).toBe(200);
+        expect(put.doc).toMatchObject({ discarded: ["frame"], kept: [] });
+        expect(sealOf(await frenchDraft(path))).toBe("live");
       }
     );
 
