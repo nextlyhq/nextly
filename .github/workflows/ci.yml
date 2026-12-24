@@ -889,6 +889,15 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.build.outcome == 'success' }}
         run: pnpm check:doc-samples
 
+      # After Build too: the REST endpoint list on the REST API page is
+      # generated from the OpenAPI document, read from the built package
+      # through its exports map, and this fails when the committed list is not
+      # the one the document gives, or a route sits in both of the page's
+      # lists. `pnpm docs:rest-endpoints` regenerates it.
+      - name: REST endpoint list matches the OpenAPI document
+        if: ${{ !cancelled() && steps.install.outcome == 'success' && steps.build.outcome == 'success' }}
+        run: pnpm check:rest-endpoints
+
       # SOURCE_SIZE_BASE is the commit the source size check compares with,
       # so that no file crosses 1,500 lines and a file still over it is named
       # when it grows: the checkout's first parent, which on a pull request's

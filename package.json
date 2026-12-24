@@ -40,6 +40,8 @@
     "check:docs-claims": "node scripts/check-docs-claims.mjs",
     "check:docs-compile": "node scripts/check-docs-compile.mjs",
     "check:doc-samples": "node scripts/check-doc-samples.mjs",
+    "check:rest-endpoints": "node scripts/check-rest-endpoint-list.mjs",
+    "docs:rest-endpoints": "node scripts/rest-endpoint-list.mjs",
     "check:telemetry-docs": "node scripts/check-telemetry-docs.mjs",
     "check:archive-schemas": "node scripts/check-archive-schemas.mjs",
     "docs:fix": "node scripts/check-docs-claims.mjs --fix",
