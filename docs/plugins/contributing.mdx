@@ -39,6 +39,106 @@ with `ctx.notices.record`. A kind says what it is for, who may receive it and ho
 by default; it is never an advert and never critical. See
 [A plugin's own kinds](/docs/notices#a-plugins-own-kinds) for the rules and a worked example.
 
+### Email the site's owners
+
+For something the site's owners (its super admins) must hear about by email, such as a change
+that sends content somewhere new, declare the email with `defineSuperAdminEmail` from
+`@nextlyhq/plugin-sdk`, list it in `contributes.superAdminEmails`, and send it with
+`ctx.notify.superAdmins`. `ctx.notify` exists only for a plugin that declares one. This API is
+experimental.
+
+```ts
+import {
+  defineSuperAdminEmail,
+  definePlugin,
+  type PluginContext,
+} from "@nextlyhq/plugin-sdk";
+
+const PROVIDERS_CHANGED = defineSuperAdminEmail({
+  event: "providers-changed",
+  label: "AI providers changed in the config",
+  why: "Content may now be sent to a new AI provider.",
+  perDay: 1,
+});
+
+export const myPlugin = definePlugin({
+  name: "@acme/ai",
+  version: "1.0.0",
+  nextly: "*",
+  contributes: { superAdminEmails: [PROVIDERS_CHANGED] },
+});
+
+// Called by your own code when it sees the change happen, with a key that
+// names that one change, so the same change is never emailed twice.
+async function providersChanged(
+  ctx: PluginContext,
+  change: { generation: number; added: string[] }
+) {
+  const result = await ctx.notify?.superAdmins({
+    event: PROVIDERS_CHANGED,
+    subject: "AI providers changed",
+    body: `Added: ${change.added.join(", ")}`,
+    dedupeKey: `provider-set:${change.generation}`,
+    adminPath: "/admin/settings/activity-log",
+  });
+  if (result?.status === "invalid") ctx.logger.warn(result.problem);
+}
+```
+
+Core sends it, and enforces each of these rules itself:
+
+- **Declared events only.** `event` is the declaration, so a bare event name doesn't compile. A
+  declaration you left out of `contributes.superAdminEmails` compiles, and is refused when sent
+  (`invalid` with `undeclared-event`). The site's start refuses more than 5 events, an event declared twice, a missing or
+  multi-line `label` or `why`, and a `perDay` outside 1 to 3.
+- **Production only.** Nothing is sent, counted or written while the site isn't production, or
+  is held (for example, running on a copied database).
+- **Owners only.** Every active super admin with an address gets one copy. Your plugin never sees
+  an address; the result says only how many.
+- **Limited.** At most `perDay` (1 to 3) of an event, and 5 across all your events, in any 24
+  hours, counted in the site's database whatever limit store the site uses, so a restart or
+  another instance finds every count. A `dedupeKey` already sent for the event is skipped and costs nothing, even when two
+  calls with it arrive at once; a key is held for at least 30 days.
+- **Recorded.** Each email writes one row to the Activity log that only owners can read. It names
+  your plugin, the event and how many owners, never the subject or the body.
+- **Plain text, prefixed.** The subject reads `[Your plugin's label] Your subject`, one line of at
+  most 100 characters, and a footer names your package. Only a package Nextly verifies as its own
+  (an installed `@nextlyhq/` plugin) may say "Nextly", however it is spelled, look-alike letters
+  and spaced letters included: such a label is replaced by your package name, or by a neutral
+  "Plugin" name, and such a subject is refused. A label holding a link is replaced the same way. A
+  body with HTML in it is refused, and so is any invisible or reordering character in the subject,
+  body or label.
+- **No links but core's own.** A URL, `www.`, an email address, an IP address or a host name other
+  than the site's own is refused. Well-known file names such as `nextly.config.ts`, `package.json`
+  and `tsconfig.json` are fine; any other name with a dot in it reads as a host, and so does every
+  `.md` name, `README.md` included, as `.md` is a real domain. Pass `adminPath`, a path under
+  `/admin/`, and core adds the one link, on the site's own address. Where core knows no public
+  address for the site, as in a background job with neither `NEXT_PUBLIC_APP_URL` nor a Vercel
+  production address, the email goes without the link; set `NEXT_PUBLIC_APP_URL` and it always
+  has one.
+- **Named honestly in the footer.** The footer names your package where its name passes the same
+  rules as the label, and "a plugin" where it doesn't. A plugin name holding an invisible or
+  reordering character is refused.
+
+It never throws: the result is `queued`, `skipped` (with why), `refused` (rate-limited, with when
+to try again), `invalid` (your mistake, by code) or `unavailable`. Call it outside any
+transaction. Your plugin learns how many owners an email went to, and why one was skipped, by
+design: never who they are. Owners can turn each of your emails off in **Settings › Plugin
+emails** (`/admin/settings/plugin-emails`), which lists every plugin's emails with the `label`
+and `why` you declared; `GET /api/plugin-super-admin-emails` lists them and `PATCH` turns one
+off or on.
+
+Two limits to know:
+
+- **An opt-out is per event and site-wide.** One owner turning an event off turns it off for every
+  owner of the site; the Activity log records who did it.
+- **Renaming an event escapes its opt-out and its daily limit.** Both belong to the event's name,
+  so a renamed event starts afresh. The 5 a day across your plugin still holds.
+
+List the same emails in your package's declaration under
+`access.superAdminEmails` (`event`, `label`, `why`), so `nextly plugins add` shows them before
+your plugin is installed.
+
 ## Get your plugin listed
 
 The [plugins index](/docs/plugins) carries a curated list of community plugins. To add

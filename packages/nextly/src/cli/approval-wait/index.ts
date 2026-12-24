@@ -11,6 +11,7 @@
  *
  * @module cli/approval-wait
  */
+import type { OperationDefinition } from "../../operations/definition";
 import type { SiteApproval } from "../door-client/approval-on-site";
 import type { ApprovalState } from "../render/json-document";
 
@@ -151,15 +152,58 @@ function outOfDateLines(approval: SiteApproval): string[] {
 }
 
 /**
- * What a followed request's end prints: how it ended, and, for a run that
- * failed, how each operation ended.
+ * The lines a person reads for one operation's run that is done, from its result, as the
+ * operation's own `text` writes them; null where the command line has no words of its own for it.
  *
  * @experimental
  */
-export function decidedLines(approval: SiteApproval): string[] {
+export type ItemText = (
+  operation: string,
+  result: unknown
+) => readonly string[] | null;
+
+/**
+ * The words a followed request's done run of `operation` reads in: its own `text`, once the result
+ * the site sent parses as the operation's output (which keeps only the fields it declares), and
+ * only where the output's schema answers at once. Null for another operation, a result that does
+ * not parse, or an operation with no words of its own.
+ *
+ * @experimental
+ */
+export function operationItemText(
+  operation: Pick<OperationDefinition, "id" | "output" | "text">
+): ItemText {
+  return (id, result) => {
+    if (id !== operation.id || operation.text === undefined) return null;
+    const parsed = operation.output["~standard"].validate(result);
+    if (parsed instanceof Promise || parsed.issues !== undefined) return null;
+    return operation.text(parsed.value, { color: false, again: [] });
+  };
+}
+
+/** Each done operation of a request that ran, in its own words, where `itemText` has them. */
+function ranLines(approval: SiteApproval, itemText: ItemText | undefined) {
+  if (itemText === undefined) return [];
+  return (approval.result ?? []).flatMap(item =>
+    item.status === "done" && item.result !== undefined
+      ? (itemText(item.operation, item.result) ?? [])
+      : []
+  );
+}
+
+/**
+ * What a followed request's end prints: how it ended, with what each operation that ran says it
+ * did (`itemText`), and, for a run that failed, how each operation ended.
+ *
+ * @experimental
+ */
+export function decidedLines(
+  approval: SiteApproval,
+  itemText?: ItemText
+): string[] {
   switch (approval.state) {
     case "ran":
-      return ["Approved, and it ran."];
+      return ["Approved, and it ran.", ...ranLines(approval, itemText)];
     case "failed":
       return [
         `Approved, but its run failed${approval.errorCode === null ? "." : ` (${approval.errorCode}).`}`,

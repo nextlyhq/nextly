@@ -194,6 +194,11 @@ export type {
 // `nextly` reader, as a per-tenant setup must, this resolves the GLOBAL
 // singleton and not that reader. Pass the reader for those.
 export { requireNextly } from "./direct-api/nextly";
+// The same instance once any start in flight has finished: for a helper that
+// draws around a page written in code (the site frame), which reads no entry
+// through a content route that would have waited for the start first.
+// `@experimental` with the site frame.
+export { requireNextlyOnceStarted } from "./direct-api/nextly";
 
 // The reader a published page's lists read through: published entries and
 // public fields only, whatever the list asks. `@experimental` until the page

@@ -52,6 +52,19 @@ export function pluginPageAddress(slug: string, path: string): string {
 }
 
 /**
+ * Where a page a plugin hosts in the admin's Settings is:
+ * `/admin/settings/<group>/<path>`, for a `contributes.admin.settingsPages`
+ * entry's `group` and `path`. The admin registers the page at this address
+ * and start-up checks no two pages share one, so the two must be one
+ * function.
+ *
+ * @experimental
+ */
+export function pluginSettingsPageAddress(group: string, path: string): string {
+  return `/admin/settings/${group}/${path}`;
+}
+
+/**
  * A slug a plugin declares, of a view under `contributes.admin.views` or of a
  * collection it contributes, after the plugin's rename map, read from the map's OWN keys: `constructor` is a legal
  * slug, and an inherited lookup answers it with a function the admin would

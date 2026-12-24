@@ -25,6 +25,7 @@ import {
   qrLines,
   type Followed,
   type HeldApproval,
+  type ItemText,
 } from "./index";
 
 /** What following a held run needs, each part replaceable in a test. */
@@ -42,6 +43,8 @@ export interface FollowOnSiteDeps {
   /** Aborted when the person stops waiting. Defaults to Ctrl-C. */
   readonly signal?: AbortSignal;
   readonly pause?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** What each operation that ran says it did, in its own words, once the request ran. */
+  readonly itemText?: ItemText;
 }
 
 /** How a followed held run ends: its exit code, where its request stands, and any error. */
@@ -93,10 +96,11 @@ async function announceHeld(
 function endingOf(
   followed: Followed,
   approval: HeldApproval,
-  write: (line: string) => void
+  write: (line: string) => void,
+  itemText: ItemText | undefined
 ): FollowedRun {
   if (followed.kind === "decided") {
-    for (const line of decidedLines(followed.approval)) write(line);
+    for (const line of decidedLines(followed.approval, itemText)) write(line);
     return {
       exitCode: decidedExitCode(followed.approval.state),
       state: followed.approval.state,
@@ -206,7 +210,7 @@ export async function followHeldRun(
         if (now.state === "approved") deps.write("Approved. Running it now.");
       },
     });
-    const ending = endingOf(followed, approval, deps.write);
+    const ending = endingOf(followed, approval, deps.write, deps.itemText);
     // Said at once; the command ends once a renewal under way has kept the new sign-in.
     await token.settled();
     return ending;

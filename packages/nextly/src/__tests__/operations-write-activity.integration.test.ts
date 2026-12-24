@@ -809,6 +809,12 @@ const LEDGER: Record<string, Entry> = {
     "A change of the AI access level writes its `ai-access` activity row through `recordAIAccessChange`.",
     "src/api/__tests__/ai-access.integration.test.ts"
   ),
+  // An owner turning a plugin's email to the owners off or on.
+  "pluginSuperAdminEmails.*": exempt(
+    "own-suite",
+    "An owner's choice to turn a plugin's email off or on writes one activity row naming the plugin, the event and the choice; reading the list changes nothing.",
+    "src/domains/email/__tests__/plugin-super-admin-email.integration.test.ts"
+  ),
   // The command line's browser sign-in, finished or refused.
   "cliSignIn.*": exempt(
     "own-suite",
@@ -826,6 +832,12 @@ const LEDGER: Record<string, Entry> = {
     "own-suite",
     "Withdraws the caller's own waiting request: the change is the request's own record, kept on it, and its Inbox item is taken away.",
     "src/api/__tests__/approvals-operations.integration.test.ts"
+  ),
+  // An agent's request for an API key, made by its person on the approval page.
+  "api-keys.request": exempt(
+    "own-suite",
+    "The key it makes writes its `api-key-created` security row, naming the person, the agent that asked and the request; the run itself writes its `operation-runs` row naming the approval.",
+    "src/api/__tests__/api-key-requests.integration.test.ts"
   ),
   // The sites a project knows, kept in its own file.
   "sites.add": exempt(

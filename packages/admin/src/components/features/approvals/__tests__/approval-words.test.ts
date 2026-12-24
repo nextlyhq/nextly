@@ -529,3 +529,72 @@ describe("a tap that didn't count", () => {
     ).toBeNull();
   });
 });
+
+/**
+ * A key's hand-over the site lost: the run stopped after the key may have been made. What
+ * separates these words from plausible broken ones: they are said only for a request whose
+ * operation hands a key over (the same stop of any other request keeps its own words), and they
+ * point at the key to revoke rather than saying nothing was changed.
+ */
+describe("a lost hand-over", () => {
+  const interrupted = {
+    state: "failed",
+    decidedAt: "2026-12-21T10:51:00.000Z",
+    decidedVia: "browser",
+    result: [],
+    errorCode: "APPROVAL_RUN_INTERRUPTED",
+  } as const;
+
+  it("says the key may have been made and to check API keys and revoke it", () => {
+    const view = request({
+      ...interrupted,
+      operations: [
+        {
+          operation: "api-keys.request",
+          command: ["api-keys", "request"],
+          level: "critical",
+          steps: null,
+          summary: null,
+          handsOver: true,
+        },
+      ],
+    });
+    expect(resultOf(view, TIMES)).toEqual({
+      tone: "warning",
+      title: "The key may have been made",
+      lines: [
+        "The site stopped before it could show you the key. The key may have been made: check API keys and revoke it.",
+        "Approved by you in browser at 10:51. If you still want a key, ask Build agent again.",
+      ],
+    });
+  });
+
+  it("says the same where the key was made and a failure after it ended the run with another code", () => {
+    // The item's run is saved as done, so the key was made; the request then
+    // failed (its save after the run, say) under a code of its own.
+    const view = request({
+      ...interrupted,
+      errorCode: "DATABASE_BUSY",
+      result: [{ operation: "api-keys.request", status: "done", exitCode: 0 }],
+      operations: [
+        {
+          operation: "api-keys.request",
+          command: ["api-keys", "request"],
+          level: "critical",
+          steps: null,
+          summary: null,
+          handsOver: true,
+        },
+      ],
+    });
+    const words = resultOf(view, TIMES);
+    expect(words?.title).toBe("The key may have been made");
+    expect(words?.lines[0]).toContain("check API keys and revoke it");
+  });
+
+  it("keeps a request that hands nothing over to its own words (control)", () => {
+    const words = resultOf(request(interrupted), TIMES);
+    expect(words?.title).toBe("The site stopped before it finished");
+    expect(words?.lines.join(" ")).not.toContain("API keys");
+  });
+});

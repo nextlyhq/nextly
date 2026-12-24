@@ -458,6 +458,146 @@ starts in this file: the `nextly` and config imports and the last line,
 without `cachedRead` and its registration. Its reads are then cached with
 `unstable_cache`.
 
+## Revalidate profiles
+
+Next.js 16 asks your own code to call `revalidateTag` with a profile, and
+recommends `"max"`:
+
+```ts
+import { revalidateTag } from "next/cache";
+
+revalidateTag("products", "max");
+```
+
+On Next.js's own cache, `"max"` marks the tag's entries stale rather than
+deleting them: the next read is served the old copy while a fresh one renders
+in the background.
+
+**With Nextly's cache handlers installed, every profile expires the tag
+immediately for now.** `revalidateTag(tag, "max")`, a custom profile and
+`revalidateTag(tag, { expire: 0 })` all do the same thing: the next read of
+each entry carrying the tag waits for a fresh render, on every instance. The
+handlers share expiries between instances through one expiry time per tag in
+your database, and that can't yet hold a window in which stale entries may be
+served. The first time a handler is asked for such a window, Nextly logs one
+`cache-tag-profile-immediate` line per process and goes on to expire the tags.
+Nothing else changes.
+
+Support for a stale-while-revalidate window across instances is planned: once
+it ships, a profile like `"max"` will serve the old copy while it refreshes on
+every instance, as it does on Next.js's own cache. Nextly's own writes will
+still expire at once, so an unpublished entry is never served stale.
+
+Nextly's own content writes don't need any of this: they already expire their
+tags the moment content changes ([How it works](#how-it-works)). Profiles
+matter for data from somewhere else, such as an inventory system, a pricing
+service or another API.
+
+### Data from another system
+
+For data Nextly doesn't write, combine two things:
+
+1. **Expire at once when the data really changes.** Have the other system call
+   a Route Handler on each change (a webhook), and expire the tags it names
+   with `{ expire: 0 }`. The next read shows the change straight away.
+
+   ```ts
+   // src/app/api/inventory-sync/route.ts
+   import { revalidateTag } from "next/cache";
+
+   export async function POST(request: Request): Promise<Response> {
+     // Only the inventory system knows this secret.
+     const secret = request.headers.get("x-sync-secret");
+     if (!secret || secret !== process.env.INVENTORY_SYNC_SECRET) {
+       return new Response("Forbidden", { status: 403 });
+     }
+     const body: unknown = await request.json();
+     const ids =
+       typeof body === "object" && body !== null && "productIds" in body
+         ? body.productIds
+         : undefined;
+     if (!Array.isArray(ids)) {
+       return new Response("Expected productIds", { status: 400 });
+     }
+     for (const id of ids) {
+       revalidateTag(`product:${String(id)}`, { expire: 0 });
+     }
+     return Response.json({ expired: ids.length });
+   }
+   ```
+
+2. **Sweep with `"max"` as a safety net,** for a change notice that never
+   arrived. Call a route like this from a scheduler, such as an hourly cron
+   job.
+
+   ```ts
+   // src/app/api/cache-sweep/route.ts
+   import { revalidateTag } from "next/cache";
+
+   export async function GET(request: Request): Promise<Response> {
+     const expected = `Bearer ${process.env.CRON_SECRET ?? ""}`;
+     if (
+       !process.env.CRON_SECRET ||
+       request.headers.get("authorization") !== expected
+     ) {
+       return new Response("Unauthorized", { status: 401 });
+     }
+     // Serves stale while refreshing once Nextly supports the window; until
+     // then it expires every entry tagged "products" at once.
+     revalidateTag("products", "max");
+     return Response.json({ swept: "products" });
+   }
+   ```
+
+Until the window ships, each sweep makes the next read of every entry it
+covers render afresh, on every instance at about the same time. Keep the sweep
+to the tags that need it and run it no more often than you must, or rely on a
+time-based lifetime for the safety net instead (below), which already serves
+stale.
+
+### Time-based refresh with `cacheLife`
+
+A `"use cache"` function with a `revalidate` lifetime already serves stale and
+refreshes in the background with Nextly's handlers. Past `revalidate`, Next.js
+serves the stored entry and renders a fresh one behind it; past `expire`, the
+entry is gone and the next read waits for a fresh render. Each instance does
+this on its own, per entry, timed from when it stored that entry, so two
+instances may refresh at different moments.
+
+```ts
+// src/lib/products.ts
+import { cacheLife, cacheTag } from "next/cache";
+
+interface Product {
+  id: string;
+  stock: number;
+}
+
+export async function getProduct(id: string): Promise<Product> {
+  "use cache";
+  // The webhook above expires one product by its own tag.
+  cacheTag("products", `product:${id}`);
+  // Served fresh for an hour; a read after that gets this copy and refreshes
+  // it in the background. Gone a day after it was stored if nothing refreshed it.
+  cacheLife({ stale: 300, revalidate: 3600, expire: 86_400 });
+  const response = await fetch(`https://inventory.example.com/products/${id}`);
+  return (await response.json()) as Product;
+}
+```
+
+Used with the webhook, this gives fresh data straight after every change, and
+a missed notice reaches readers within about an hour, one read later, with no
+sweep and no burst of cold reads.
+
+### Seven days at most
+
+Nextly's cache handlers serve no entry stored more than 7 days ago, whatever
+its lifetime says: that is how long the database keeps each tag's expiry, and
+an older entry could miss one. Its next read renders it afresh, even for an
+entry cached with `revalidate: false` or a lifetime longer than a week. The
+planned stale-while-revalidate window keeps the same limit, so `"max"`, which
+asks Next.js for a year, will serve stale entries for 7 days at most.
+
 ## Notes
 
 - Works across the supported Next.js range (see

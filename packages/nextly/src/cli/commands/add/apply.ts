@@ -106,6 +106,33 @@ const askInTerminal: AskOption = async (name, option) =>
     })
   );
 
+/**
+ * The run's options with every required one the plan's declaration asks for
+ * and the run left out, asked for at the terminal now, after the plan is
+ * approved and before anything is installed, so leaving at the question
+ * changes nothing. Each answer is checked as it is typed, and the whole set as
+ * the install will settle it. With no one to ask, or under `--json`, the
+ * options are as given: the plan refused a required one left out already.
+ */
+export async function askOptionsFirst(
+  planned: Planned,
+  options: ResolvedAddOptions
+): Promise<ResolvedAddOptions> {
+  if (!canPrompt() || options.json === true) return options;
+  const declared = readDeclaration(planned.read.manifest);
+  if (declared.kind !== "declared") return options;
+  const values = await settleOptions(
+    planned.read.name,
+    declared.registration,
+    options.option ?? [],
+    askInTerminal
+  );
+  return {
+    ...options,
+    option: Object.entries(values).map(([name, value]) => `${name}=${value}`),
+  };
+}
+
 // ── Applying it: one step, and the way back ──────────────────────────────────
 
 /** What the run learned from the installed package: how it is registered, with what, and the plugin that makes. */
@@ -154,11 +181,13 @@ async function planRegistration(
     declared.kind === "declared"
       ? declared.registration
       : registrationFromExports(name, exports);
-  // Asked at a terminal only: under `--json` nothing is asked.
+  // Asked at a terminal only: under `--json` nothing is asked. A run that
+  // asked before the install (`askOptionsFirst`) has every required one by
+  // now; this asks only for one the installed package's declaration adds.
   const ask = canPrompt() && options.json !== true ? askInTerminal : undefined;
   const values = await settleOptions(
     name,
-    registration.options,
+    registration,
     options.option ?? [],
     ask
   );

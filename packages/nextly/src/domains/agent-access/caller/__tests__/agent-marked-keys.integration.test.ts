@@ -198,7 +198,8 @@ for (const dialect of getConfiguredTestDialects()) {
       const res = await rest({ session: "ada" }, "POST", ["api-keys"], {
         name,
         tokenType: "full-access",
-        expiresIn: "unlimited",
+        // An agent's key always ends; any other key here never does.
+        expiresIn: mark.forAgent === true ? "30d" : "unlimited",
         ...mark,
       });
       expect(res.status, await res.clone().text()).toBe(201);
@@ -418,8 +419,123 @@ for (const dialect of getConfiguredTestDialects()) {
       }
     });
 
+    it("refuses to make an agent's key that never ends, and makes no key", async () => {
+      const before = await rest({ session: "ada" }, "GET", ["api-keys"]);
+      const count = async (res: Response) =>
+        ((await res.json()) as { items: unknown[] }).items.length;
+      const listedBefore = await count(before);
+
+      const refused = await rest({ session: "ada" }, "POST", ["api-keys"], {
+        name: "never-ending agent key",
+        tokenType: "full-access",
+        expiresIn: "unlimited",
+        forAgent: true,
+      });
+
+      expect(refused.status, await refused.clone().text()).toBe(400);
+      expect(await refused.text()).toContain("must end");
+      expect(
+        await count(await rest({ session: "ada" }, "GET", ["api-keys"]))
+      ).toBe(listedBefore);
+    });
+
+    /** Ada's edit of the key `id`, answered whatever its status: status and body. */
+    async function tryEdit(
+      id: string,
+      body: Record<string, unknown>
+    ): Promise<{ status: number; text: string }> {
+      const res = await rest(
+        { session: "ada" },
+        "PATCH",
+        ["api-keys", id],
+        body
+      );
+      return { status: res.status, text: await res.text() };
+    }
+
+    /** The key `id` as stored: its mark and when it ends. */
+    async function storedKey(
+      id: string
+    ): Promise<{ forAgent: boolean; expiresAt: unknown; name: unknown }> {
+      const [row] = await t.adapter.select<Record<string, unknown>>(
+        "api_keys",
+        {
+          where: { and: [{ column: "id", op: "=", value: id }] },
+        }
+      );
+      return {
+        forAgent: Boolean(row?.for_agent ?? row?.forAgent),
+        expiresAt: row?.expires_at ?? row?.expiresAt ?? null,
+        name: row?.name,
+      };
+    }
+
+    it.each([
+      ["marks a key that never ends", "unlimited", false, { forAgent: true }],
+      [
+        "asks an agent's key never to end",
+        "30d",
+        true,
+        { expiresIn: "unlimited" },
+      ],
+      [
+        "marks a key that never ends and asks it never to end",
+        "unlimited",
+        false,
+        { forAgent: true, expiresIn: "unlimited" },
+      ],
+    ] as const)(
+      "refuses an edit that %s, and changes nothing",
+      async (_case, expiresIn, forAgent, body) => {
+        const made = await makeKey(`edit refused ${Math.random()}`, {
+          expiresIn,
+          forAgent,
+        });
+        const before = await storedKey(made.doc.id);
+
+        const refused = await tryEdit(made.doc.id, body);
+
+        expect(refused.status, refused.text).toBe(400);
+        expect(refused.text).toContain("A key for an agent must end");
+        expect(await storedKey(made.doc.id)).toEqual(before);
+      }
+    );
+
+    it("still renames an agent's key that already never ends, from before the rule", async () => {
+      // Made past the route's rule, as such a key was made before it.
+      const service = t.getService("apiKeyService") as unknown as {
+        createApiKey: (
+          userId: string,
+          input: Record<string, unknown>
+        ) => Promise<{ meta: { id: string } }>;
+      };
+      const old = await service.createApiKey("ada", {
+        name: "old agent key",
+        tokenType: "full-access",
+        expiresIn: "unlimited",
+        forAgent: true,
+      });
+
+      const renamed = await tryEdit(old.meta.id, {
+        name: "renamed old agent key",
+      });
+      expect(renamed.status, renamed.text).toBe(200);
+      // The mark sent unchanged with a rename goes through too.
+      const resent = await tryEdit(old.meta.id, {
+        name: "renamed again",
+        forAgent: true,
+      });
+      expect(resent.status, resent.text).toBe(200);
+      expect(await storedKey(old.meta.id)).toMatchObject({
+        forAgent: true,
+        expiresAt: null,
+        name: "renamed again",
+      });
+    });
+
     it("marks a key when it is edited, keeps the mark through a rename, and takes it off, each change in the activity log", async () => {
-      const made = await makeKey("later agent key");
+      // A key that ends: one that never ends can't be marked.
+      const made = await makeKey("later agent key", { expiresIn: "30d" });
       expect(made.doc.forAgent).toBe(false);
 
       expect((await editKey(made.doc.id, { forAgent: true })).forAgent).toBe(

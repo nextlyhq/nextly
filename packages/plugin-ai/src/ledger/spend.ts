@@ -133,6 +133,18 @@ export async function ensureCounters(
 }
 
 /**
+ * The order every transaction that locks more than one of a month's counters
+ * takes them in: a run's add and a rebuild alike, so two transactions never
+ * each hold a counter the other waits for. Their scopes sorted here, in the
+ * code, never by the database: a locking read's ORDER BY sorts the rows it
+ * has already locked, in whatever order it read them, and a collation can
+ * order two scopes otherwise.
+ */
+function inLockOrder(scopes: Iterable<string>): string[] {
+  return [...scopes].sort();
+}
+
+/**
  * Adds one run costing `costMicroUsd` to each of `keys`' counters for
  * `month`, inside the transaction that writes the run's ledger row, each in
  * one statement so runs at once each count. Every counter is there
@@ -140,11 +152,10 @@ export async function ensureCounters(
  * none is refused, rolling the row back with it, rather than a run counted
  * nowhere.
  *
- * The counters are taken in the order of their scopes, the order the
- * rebuild locks them in too, so two transactions never each hold a counter
- * the other waits for. Answers each counter's cost after this run's add,
- * read under the lock the add took: runs at once see one another's adds in
- * turn, so exactly one of them sees a mark crossed.
+ * The counters are taken {@link inLockOrder}, the order the rebuild locks
+ * them in too. Answers each counter's cost after this run's add, read under
+ * the lock the add took: runs at once see one another's adds in turn, so
+ * exactly one of them sees a mark crossed.
  */
 export async function addToCounters(
   tx: PluginTransaction,
@@ -154,7 +165,7 @@ export async function addToCounters(
 ): Promise<Map<string, number>> {
   const table = tx.table(spendTable);
   const after = new Map<string, number>();
-  for (const scope of [...keys].sort()) {
+  for (const scope of inLockOrder(keys)) {
     const changed = await tx
       .update(spendTable, {
         runs: increment(1),
@@ -249,24 +260,51 @@ function sumsInto(sums: Map<string, CounterValue>): MonthVisitor {
 }
 
 /**
- * Sets every counter of `month` held, in one transaction, locked in the
- * order of their scopes (the order a run's add takes them in), to what
- * `sums` answers for it, read with the lock held; a counter no run of the
- * month counts towards any more is set to zero.
+ * Sets every counter of `month` held, in one transaction, to what `sums`
+ * answers for it, read with the locks held; a counter no run of the month
+ * counts towards any more is set to zero.
+ *
+ * Each counter is locked by a statement of its own, {@link inLockOrder}, as
+ * a run's add takes them. One locking read of the whole month takes its
+ * locks in the order the database reads the rows, which its ORDER BY does
+ * not decide: on MySQL, once a month holds about ten counters, or after rows
+ * were deleted, that read goes through the table by id, so by when each
+ * counter was made. A rebuild then held `site` and waited for `person:…`
+ * while a run held `person:…` and waited for `site`, and InnoDB ended the
+ * rebuild as a deadlock. A run's lock is one statement on one scope, so a
+ * rebuild's is too: then the code alone decides the order.
+ *
+ * The scopes are listed first, by a read of its own transaction: inside the
+ * locking one, on MySQL, a plain read fixes the snapshot every later plain
+ * read sees, so the ledger would be read from before the locks and a run
+ * committed while the rebuild waited for its counter would be overwritten
+ * uncounted. A scope listed whose counter is gone by its turn is passed
+ * over. A counter made after the list is left as it is: a run made it at zero
+ * and adds to it, and the rebuild's own {@link ensureCounters} has already
+ * made every counter the ledger's rows count towards.
  */
 async function setCounters(
   db: Db,
   month: string,
   sums: (tx: PluginTransaction) => Promise<Map<string, CounterValue>>
 ): Promise<void> {
+  const listed = await db.transaction(tx =>
+    tx
+      .select(spendTable)
+      .where(eq(tx.table(spendTable).month, month))
+      .all()
+  );
   await db.transaction(async tx => {
     const table = tx.table(spendTable);
-    const counters = await tx
-      .select(spendTable)
-      .where(eq(table.month, month))
-      .orderBy(asc(table.scope))
-      .lock("update")
-      .all();
+    const counters: (typeof listed)[number][] = [];
+    for (const scope of inLockOrder(listed.map(row => row.scope))) {
+      const counter = await tx
+        .select(spendTable)
+        .where(allOf(eq(table.month, month), eq(table.scope, scope)))
+        .lock("update")
+        .first();
+      if (counter !== null) counters.push(counter);
+    }
     const values = await sums(tx);
     for (const counter of counters) {
       const value = values.get(counter.scope) ?? { runs: 0, costMicroUsd: 0 };

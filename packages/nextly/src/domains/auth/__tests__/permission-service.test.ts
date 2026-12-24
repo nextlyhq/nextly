@@ -185,6 +185,50 @@ describe("PermissionService - Smoke Tests", () => {
       // Assert
       expect(result.id).toBe(permission.id);
     });
+
+    describe("a resource that is neither a system resource nor an entity", () => {
+      // A plugin's own permission names the plugin's resource, which its
+      // declaration is all there is to register; a permission asked for
+      // through the API names nobody's, and may be pre-seeded for an entity
+      // not created yet, which the warning is for.
+      const UNKNOWN = /"plugin-area" is not a recognized system resource/;
+      let warned: string[];
+      let watched: PermissionService;
+
+      beforeEach(() => {
+        warned = [];
+        watched = new PermissionService(testDb.adapter, {
+          ...testLogger,
+          warn: (message: string) => {
+            warned.push(message);
+          },
+        });
+      });
+
+      it("says nothing of one its owner declares, when it is made and on every start after", async () => {
+        for (let start = 0; start < 2; start++) {
+          await watched.ensurePermission(
+            "manage",
+            "plugin-area",
+            "Manage the area",
+            "manage-plugin-area",
+            undefined,
+            { owner: "@acme/area" }
+          );
+        }
+        expect(warned.filter(line => UNKNOWN.test(line))).toEqual([]);
+      });
+
+      it("still warns of one asked for with no owner", async () => {
+        await watched.ensurePermission(
+          "manage",
+          "plugin-area",
+          "Manage the area",
+          "manage-plugin-area"
+        );
+        expect(warned.filter(line => UNKNOWN.test(line))).toHaveLength(1);
+      });
+    });
   });
 
   describe("updatePermission()", () => {

@@ -2,8 +2,10 @@
  * Every control in the rich-text toolbar has a name a screen reader can
  * announce. Most of them show only an icon, and a tooltip's text names
  * nothing until the tooltip opens, so each carries its name itself. The
- * colour buttons hold the native colour input a pointer lands on, which is
- * hidden from assistive technology so the button is the one control there.
+ * font and size choices are named for what they choose, and each colour is
+ * a named native colour input drawn as a swatch, held inside no button: an
+ * input inside a button is one control nested in another, which a screen
+ * reader cannot reach as two.
  *
  * @module components/entries/fields/special/RichTextToolbar/RichTextToolbar.names.test
  */
@@ -75,8 +77,6 @@ describe("rich-text toolbar names", () => {
       "Bold",
       "Italic",
       "Underline",
-      "Text Color",
-      "Background Color",
       "Clear Formatting",
       "More Formatting",
     ]) {
@@ -87,17 +87,30 @@ describe("rich-text toolbar names", () => {
     ).toBeInTheDocument();
   });
 
-  it("leaves no unnamed colour input inside the colour buttons", async () => {
+  it("names the font and size choices for what they choose", async () => {
+    render(<Harness />);
+    const bar = await toolbar();
+    // A choice showing only its value, or its placeholder, said nothing of
+    // what it chooses.
+    expect(
+      bar.getByRole("combobox", { name: "Font family" })
+    ).toBeInTheDocument();
+    expect(
+      bar.getByRole("combobox", { name: "Font size" })
+    ).toBeInTheDocument();
+  });
+
+  it("offers each colour as a named colour input, inside no button", async () => {
     render(<Harness />);
     const bar = await toolbar();
     for (const name of ["Text Color", "Background Color"]) {
-      const input = bar
-        .getByRole("button", { name })
-        .querySelector('input[type="color"]');
-      // POSITIVE CONTROL: the input a pointer lands on is still there.
-      expect(input).not.toBeNull();
-      expect(input).toHaveAttribute("aria-hidden", "true");
-      expect(input).toHaveAttribute("tabindex", "-1");
+      const input = bar.getByLabelText(name);
+      // The native colour input itself, reachable by the keyboard and named:
+      // the control, rather than a button holding a hidden second one.
+      expect(input).toHaveAttribute("type", "color");
+      expect(input.closest("button")).toBeNull();
+      expect(input).not.toHaveAttribute("aria-hidden");
+      expect(input).not.toHaveAttribute("tabindex", "-1");
     }
   });
 });

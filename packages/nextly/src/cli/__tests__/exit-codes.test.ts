@@ -45,6 +45,14 @@ const OWN: Record<string, string[]> = {
     "2 a check failed: a key, a model or a budget, each named with what to do",
     "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
   ],
+  "ai setup": [
+    "2 Test my key found a failure, or refused until something named is fixed: a key given as an argument, an answer with no flag, an env file git keeps, a provider the config must name",
+    "5 with --site: a change waits for a person's approval on the site",
+    "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
+  ],
+  "ai status": [
+    "2 refused on a database on this machine: no administrator yet, or the person it acts as can no longer act or may not do this",
+  ],
   ...Object.fromEntries(
     [
       "events abandon",
@@ -90,13 +98,20 @@ const OWN: Record<string, string[]> = {
       "plugins uninstall",
       "plugins update",
       "repair-columns",
+      "setup token",
       "setup-token",
       "users create",
       "users create-admin",
       "users:create-admin",
+      "mcp",
     ].map(name => [
       name,
       [
+        ...(name === "mcp"
+          ? [
+              "2 refused before serving: AI turned off, a database not on this machine, or a saved site that can't be reached as an agent (AI access Off, or not signed in)",
+            ]
+          : []),
         ...(name === "users create"
           ? [
               "2 refused: a database not on this machine, or a role other than admin",
@@ -145,6 +160,9 @@ const OWN: Record<string, string[]> = {
  */
 const MAY_CONNECT = new Set([
   "add",
+  "mcp",
+  "ai setup",
+  "ai status",
   "ai test",
   "build",
   "db:sync",
@@ -171,6 +189,7 @@ const MAY_CONNECT = new Set([
   "plugins update",
   "prune",
   "repair-columns",
+  "setup token",
   "setup-token",
   "trash empty",
   "trash list",
@@ -271,6 +290,7 @@ describe("every command's help ends with its exit codes", () => {
           OWN[name]?.every(line => !line.includes("with an administrator"))
         )
         .concat([
+          "mcp",
           "migrate",
           "migrate:status",
           "repair-columns",
