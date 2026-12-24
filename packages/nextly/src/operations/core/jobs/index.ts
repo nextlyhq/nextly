@@ -328,8 +328,28 @@ async function jobById(
   return queuedJobOf(row, new Date(), queue.registry);
 }
 
+/**
+ * Every field `queuedJobLines` reads. Its parameter is typed by this list, so the formatter can
+ * read no field the list leaves out, and `hasQueuedJobLineFields` asks for each of them: a job
+ * projected by `--fields` to fewer prints as JSON rather than as lines with gaps.
+ */
+const QUEUED_JOB_LINE_FIELDS = [
+  "id",
+  "task",
+  "status",
+  "attempts",
+  "nextAttemptAt",
+  "cancelRequested",
+  "lastError",
+] as const satisfies readonly (keyof QueuedJob)[];
+
+type QueuedJobLineFields = Pick<
+  QueuedJob,
+  (typeof QUEUED_JOB_LINE_FIELDS)[number]
+>;
+
 /** The lines `jobs get`, `cancel` and `retry` print for one queued job. */
-function queuedJobLines(job: QueuedJob): string[] {
+function queuedJobLines(job: QueuedJobLineFields): string[] {
   const lines = [
     `Job ${job.id} · ${job.task} · ${job.status}`,
     `  Attempts: ${job.attempts}${job.nextAttemptAt === null ? "" : `, next at ${job.nextAttemptAt}`}`,
@@ -350,14 +370,18 @@ function queuedJobLines(job: QueuedJob): string[] {
   return lines;
 }
 
-/** Whether `job` is a whole queued job, as `jobs get` without `--fields` answers one. */
-function isQueuedJob(job: Partial<AnyJob>): job is QueuedJob {
-  return job.kind === "job" && "task" in job && "status" in job;
+/** Whether `job` is a queued job with every field its lines read, as `jobs get` answers one whole. */
+function hasQueuedJobLineFields(
+  job: Partial<AnyJob>
+): job is QueuedJobLineFields & { readonly kind: "job" } {
+  return (
+    job.kind === "job" && QUEUED_JOB_LINE_FIELDS.every(field => field in job)
+  );
 }
 
 /** The lines `jobs get`, `cancel` and `resume` print for one run or queued job. */
 function jobLines(job: Partial<AnyJob>): string[] {
-  if (isQueuedJob(job)) return queuedJobLines(job);
+  if (hasQueuedJobLineFields(job)) return queuedJobLines(job);
   if (job.kind === "job" || job.id === undefined || job.state === undefined) {
     return JSON.stringify(job, null, 2).split("\n");
   }
