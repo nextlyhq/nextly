@@ -66,7 +66,7 @@
     "@modelcontextprotocol/ext-tasks": "0.2.3",
     "@nextlyhq/plugin-sdk": "workspace:*",
     "@nextlyhq/tsconfig": "workspace:*",
-    "@types/node": "^22.20.5",
+    "@types/node": "^26.6.12",
     "nextly": "workspace:*",
     "tsdown": "^0.23.1",
     "typescript": "7.0.2",

@@ -345,7 +345,7 @@
     "@nextlyhq/telemetry": "workspace:*",
     "@nextlyhq/tsconfig": "workspace:*",
     "@types/better-sqlite3": "^7.6.13",
-    "@types/node": "^22.20.5",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
     "@types/react": "19.3.3",
     "@types/semver": "^7.8.0",
