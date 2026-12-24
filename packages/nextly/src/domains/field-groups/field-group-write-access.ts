@@ -672,7 +672,11 @@ export async function keepDeniedInCleanedPart(params: {
   fields: readonly FieldConfig[];
   fieldGroupFields: FieldGroupFieldsBySlug;
   access: FieldGroupWriteAccess;
-  ownRules: (document: Record<string, unknown>) => Promise<void>;
+  /** The entity's own rules, handed the part as stored as the entry they read a document over. */
+  ownRules: (
+    document: Record<string, unknown>,
+    entry: Record<string, unknown>
+  ) => Promise<void>;
 }): Promise<void> {
   const { cleaned, stored, names } = params;
   // The whole part, so a rule reading another of its fields reads it as a save would; only the
@@ -680,7 +684,7 @@ export async function keepDeniedInCleanedPart(params: {
   const { kept } = await keepDeniedAtStored({
     update: detachData(cleaned),
     stored: detachData(stored),
-    applyRules: params.ownRules,
+    applyRules: document => params.ownRules(document, stored),
   });
   // A field the rules deny whole stays as it is stored.
   for (const name of names) {
@@ -1362,6 +1366,8 @@ async function holdsProtectedValueHere(
     overrideAccess: false,
     id: typeof row.id === "string" ? row.id : undefined,
     grants: access.grants,
+    // The instance itself: a value refused here stays as it holds it.
+    entry: held,
   });
   if (inner) {
     await judgeFieldGroupInstances({

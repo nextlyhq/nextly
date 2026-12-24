@@ -601,8 +601,11 @@ async function resolveForLocale(
 function promotionRules(
   ctx: PromoteGateContext,
   live: Record<string, unknown>,
-  /** The document the rules read a part of it over, where they judge less than the whole. */
-  entry?: Record<string, unknown>
+  /**
+   * The document the rules read a part of it over, where they judge less than the whole; the live
+   * one otherwise, which a value refused keeps.
+   */
+  entry: Record<string, unknown> = live
 ): (document: Record<string, unknown>) => Promise<void> {
   return async document => {
     await applyFieldWriteAccess({
@@ -615,7 +618,7 @@ function promotionRules(
       overrideAccess: ctx.overrideAccess,
       grants: ctx.grants,
       id: ctx.entryId,
-      ...(entry === undefined ? {} : { entry }),
+      entry,
     });
     await applyFieldGroupWriteAccessToDocument({
       document,

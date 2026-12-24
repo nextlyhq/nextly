@@ -1722,6 +1722,8 @@ export class SingleMutationService extends BaseService {
               overrideAccess: params.overrideAccess,
               id: ref.entryId,
               grants,
+              // Over the pending change the values are taken into.
+              entry: change,
             })
         ),
     });
@@ -2038,7 +2040,7 @@ export class SingleMutationService extends BaseService {
                 ),
                 grants,
               },
-              ownRules: document =>
+              ownRules: (document, entry) =>
                 applyFieldWriteAccess({
                   kind: "single",
                   slug: params.slug,
@@ -2049,6 +2051,7 @@ export class SingleMutationService extends BaseService {
                   overrideAccess: trusted,
                   id: entryId,
                   grants,
+                  entry,
                 }),
             });
           },
@@ -10750,7 +10753,7 @@ export class SingleMutationService extends BaseService {
           grants: args.grants,
         },
         executor: tx.getDrizzle(),
-        ownRules: document =>
+        ownRules: (document, entry) =>
           applyFieldWriteAccess({
             kind: "single",
             slug,
@@ -10761,6 +10764,7 @@ export class SingleMutationService extends BaseService {
             overrideAccess: false,
             id: entryId,
             grants: args.grants,
+            entry,
           }),
       },
       logContext: { single: slug },

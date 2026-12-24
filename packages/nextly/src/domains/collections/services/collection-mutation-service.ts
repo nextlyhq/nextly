@@ -6135,7 +6135,7 @@ export class CollectionMutationService extends BaseService {
                 }),
                 grants,
               },
-              ownRules: document =>
+              ownRules: (document, entry) =>
                 applyFieldWriteAccess({
                   kind: "collection",
                   slug: params.collectionName,
@@ -6146,6 +6146,7 @@ export class CollectionMutationService extends BaseService {
                   overrideAccess: trusted,
                   id: params.entryId,
                   grants,
+                  entry,
                 }),
             });
           },
@@ -6566,6 +6567,8 @@ export class CollectionMutationService extends BaseService {
               overrideAccess: params.overrideAccess,
               id: String((row as { id: unknown }).id),
               grants,
+              // Over the pending change the values are taken into.
+              entry: change,
             })
         ),
     });
@@ -7561,7 +7564,7 @@ export class CollectionMutationService extends BaseService {
         source: this.fieldGroupDataService,
         access: { ...this.fieldGroupAccess(params), grants },
         executor: tx.getDrizzle(),
-        ownRules: document =>
+        ownRules: (document, entry) =>
           applyFieldWriteAccess({
             kind: "collection",
             slug: params.collectionName,
@@ -7572,6 +7575,7 @@ export class CollectionMutationService extends BaseService {
             overrideAccess: false,
             id: params.entryId,
             grants,
+            entry,
           }),
       },
       logContext: { collection: params.collectionName },
@@ -17400,6 +17404,8 @@ export class CollectionMutationService extends BaseService {
           overrideAccess: args.overrideAccess,
           grants: args.grants,
           id: args.storedId,
+          // A value refused here keeps its live one.
+          entry: args.live,
         });
         await applyFieldGroupWriteAccessToDocument({
           document,
