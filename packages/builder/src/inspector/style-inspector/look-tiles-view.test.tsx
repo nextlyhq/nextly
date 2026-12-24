@@ -221,11 +221,11 @@ describe("the Block style section", () => {
     expect(
       screen.queryByRole("radiogroup", { name: "Block style" })
     ).toBeNull();
-    // "Change" is named with the row's label, and opens the cards as a
-    // dialog named the same.
-    expect(screen.getByRole("button", { name: "Change Applied style" })).toBe(
-      changeAppliedStyle()
-    );
+    // "Change" is named with the row's label and the style worn, its word
+    // first, and opens the cards as a dialog named for the row.
+    expect(
+      screen.getByRole("button", { name: "Change applied style: Plain" })
+    ).toBe(changeAppliedStyle());
     expect(changeAppliedStyle().getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(changeAppliedStyle());
     expect(changeAppliedStyle().getAttribute("aria-expanded")).toBe("true");
@@ -301,6 +301,9 @@ describe("the Block style section", () => {
       nodeOf("core/section", [lookId("core/section", "hero")])
     );
     expect(appliedRow(tab)?.textContent).toBe("Applied styleHeroChange");
+    expect(changeAppliedStyle().getAttribute("aria-label")).toBe(
+      "Change applied style: Hero"
+    );
     const chosen = within(blockStyleTiles()).getByRole("radio", {
       checked: true,
     });

@@ -61,11 +61,12 @@ export function AppliedStyleRow({
             type="button"
             className="nx-applied-style__change"
             // "Change" alone says nothing of what it changes, so its name
-            // carries the row's label: "Change Applied style".
-            aria-labelledby={`${labelId}-change ${labelId}`}
+            // carries the row's label and the style worn, its own word first:
+            // "Change applied style: Hero".
+            aria-label={PANEL_TOP_WORDS.changeApplied(name)}
             aria-haspopup="dialog"
           >
-            <span id={`${labelId}-change`}>{PANEL_TOP_WORDS.change}</span>
+            {PANEL_TOP_WORDS.change}
           </button>
         </PopoverTrigger>
         {/* The cards join their own choices; the popup joins nothing. */}

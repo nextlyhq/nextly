@@ -53,7 +53,7 @@ export async function blockStyleTiles(page: Page): Promise<Locator> {
   const cards = blockStyleCards(page);
   if (!(await cards.isVisible())) {
     await inspector(page)
-      .getByRole("button", { name: "Change Applied style" })
+      .getByRole("button", { name: /^Change applied style: / })
       .click();
   }
   const tiles = cards.getByRole("radiogroup", {

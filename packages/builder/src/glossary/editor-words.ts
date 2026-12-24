@@ -239,6 +239,8 @@ export const PANEL_TOP_WORDS = {
   appliedStyle: "Applied style",
   /** Opens the block style cards. */
   change: "Change",
+  /** Change's name: its word first, then what it changes and the style worn. */
+  changeApplied: (style: string): string => `Change applied style: ${style}`,
 } as const;
 
 /**
