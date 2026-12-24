@@ -74,6 +74,7 @@ import {
   askOtherDesignChanges,
   askPageStyles,
   lendPageSource,
+  pageStyleItems,
   type OtherDesignChanges,
   type PageStyleChanges,
 } from "./page-style-question";
@@ -221,8 +222,13 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
         const choice = await ask(readiness, styles);
         // The site's other waiting design changes, asked after this question
         // and published with its answer once both are in: called off at
-        // either, nothing is published.
-        const others = await askOtherDesignChanges(latest.current.form);
+        // either, nothing is published. It leaves out exactly the changes
+        // this question named, so one this question could not read is
+        // asked about there rather than nowhere.
+        const others = await askOtherDesignChanges(
+          latest.current.form,
+          pageStyleItems(styles)
+        );
         // Nothing goes live for a store a failed write will refuse: the page
         // would stay as it was while its parts went live without it.
         if (!(await live.writesSettled())) return;

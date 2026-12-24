@@ -14,7 +14,9 @@
  * (`documentTokenUsage`, `classUsageOf`, `variablesAsked`, `variablesUsing`),
  * so the filter and the counts agree on what a use is. Both answers come
  * from one walk of the page (`readPage`), so the variables a page uses are
- * always the ones its shared styles name.
+ * always the ones its shared styles name; and the variables some styles
+ * name (`variablesStylesName`, which the page's Publish reads the new
+ * variables its styles need from) are read as that walk reads a style's.
  *
  * @module used-on-page
  */
@@ -134,15 +136,52 @@ export function usedOnPage(
   const reading = readPage(parts, limits, classes);
   const { ids, properties } = reading;
   // The variables the shared styles it draws with name.
-  for (const style of stylesDrawn(reading, classes)) {
-    styleEnvelopeTokens(style.styles, ids);
-    styleEnvelopeProperties(style.styles, properties);
-  }
+  addStyleReferences(stylesDrawn(reading, classes), ids, properties);
   // The site's text, which every page's body, headings, links, buttons and
   // captions take: a row's reference by identity, or its `var()` by property.
   for (const key of siteTextUses(tokens?.siteText).keys()) {
     (key.startsWith("--") ? properties : ids).add(key);
   }
+  return variablesReferenced(ids, properties, tokens);
+}
+
+/**
+ * The site's variables `styles` name, by identity: through `$token`, through
+ * `var()` of the property a variable is written under, and each variable
+ * those name in turn, as "Used on this page" reads the styles a page draws
+ * with. What the page's Publish reads the new variables its styles need from.
+ */
+export function variablesStylesName(
+  styles: readonly NamedClass[],
+  tokens: SiteTokenSet
+): ReadonlySet<string> {
+  const ids = new Set<string>();
+  const properties = new Set<string>();
+  addStyleReferences(styles, ids, properties);
+  return variablesReferenced(ids, properties, tokens);
+}
+
+/** Adds what each of `styles` references: its `$token` ids and `var()` properties. */
+function addStyleReferences(
+  styles: readonly NamedClass[],
+  ids: Set<string>,
+  properties: Set<string>
+): void {
+  for (const style of styles) {
+    styleEnvelopeTokens(style.styles, ids);
+    styleEnvelopeProperties(style.styles, properties);
+  }
+}
+
+/**
+ * The site's variables `ids` and `properties` reference, by identity, with
+ * each variable those name through `var()` where the site's are known.
+ */
+function variablesReferenced(
+  ids: ReadonlySet<string>,
+  properties: ReadonlySet<string>,
+  tokens: SiteTokenSet | undefined
+): Set<string> {
   const asked = variablesAsked(
     (tokens?.tokens ?? []).map(tokenIdentity),
     tokens?.prefix

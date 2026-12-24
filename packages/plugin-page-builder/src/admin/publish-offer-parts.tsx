@@ -12,7 +12,13 @@
  */
 import { writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { Checkbox, toast } from "@nextlyhq/ui";
-import { Component, Palette, PanelRight, TriangleAlert } from "lucide-react";
+import {
+  Component,
+  Palette,
+  PanelRight,
+  TriangleAlert,
+  Variable,
+} from "lucide-react";
 import { useId, type JSX } from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
@@ -30,7 +36,7 @@ import {
 
 import { namedList } from "./conflict-words";
 import type { DesignChangeItem } from "./editor/design/design-changes";
-import type { PageStyleChanges } from "./page-style-question";
+import { pageStyleItems, type PageStyleChanges } from "./page-style-question";
 
 /** What is being published, in the words the dialog uses for it. */
 export type PublishSubject = "page" | "component" | "header & footer";
@@ -355,6 +361,11 @@ export const STYLE_PART_WORDS = {
   consequence: (subject: PublishSubject): string =>
     `Until they're published, visitors see this ${subject}'s blocks with the styles as last published, and without any style made since.`,
   list: "Shared styles with design changes not published",
+  /** Beside a new variable the styles name, which goes live with them. */
+  needed: (styles: number): string =>
+    styles === 1
+      ? "New variable this style uses"
+      : "New variable these styles use",
   publishToo: "Publish design changes too",
   /** The leading choice's words while the design changes go with it. */
   withThem: (subject: PublishSubject): string =>
@@ -374,25 +385,30 @@ export const STYLE_PART_WORDS = {
 } as const;
 
 /**
- * The design changes that go live with the page: those named, where they are
+ * The design changes that go live with the page: every one named, the
+ * styles' and the new variables they need (`pageStyleItems`), where they are
  * offered to this author and left ticked, else none. The one place the
  * dialog and "Choose what to publish…" decide it, so the words and the
- * publish agree.
+ * publish agree, and a style never goes without a variable it needs.
  */
 export function stylesChosen(
   styles: PageStyleChanges | null,
   publishToo: boolean
 ): readonly DesignChangeItem[] {
-  return styles !== null && styles.mayPublish && publishToo ? styles.items : [];
+  return styles !== null && styles.mayPublish && publishToo
+    ? pageStyleItems(styles)
+    : [];
 }
 
 /**
  * The shared styles a page draws with whose design changes aren't published:
- * one row each by name, "Publish design changes too", ticked to begin with,
- * for an author who may publish them, and, while they stay behind, what that
- * leaves visitors seeing. An author who may not publish them is told why,
- * with no choice to make. Drawn by the publish question and by the part of
- * "Choose what to publish…" that asks it.
+ * one row each by name, then a row for each new variable they need, which
+ * goes with them, as the Design panel lists each change it publishes;
+ * "Publish design changes too", ticked to begin with, for an author who may
+ * publish them; and, while they stay behind, what that leaves visitors
+ * seeing. An author who may not publish them is told why, with no choice to
+ * make. Drawn by the publish question and by the part of "Choose what to
+ * publish…" that asks it.
  */
 export function StylePart({
   styles,
@@ -429,6 +445,20 @@ export function StylePart({
               {item.name}
             </span>
             <span className="sr-only">, shared style</span>
+          </li>
+        ))}
+        {styles.needs.map(item => (
+          <li key={item.key} className="flex items-center gap-3 px-3 py-2">
+            <Variable
+              aria-hidden
+              className="size-4 shrink-0 text-muted-foreground"
+            />
+            <span className="min-w-0 flex-1 text-sm break-words">
+              {item.name}
+            </span>
+            <span className="shrink-0 text-xs text-muted-foreground">
+              {STYLE_PART_WORDS.needed(count)}
+            </span>
           </li>
         ))}
       </ul>

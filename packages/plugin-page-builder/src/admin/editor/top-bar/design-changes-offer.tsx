@@ -18,15 +18,19 @@
  * is published, the page included, and the refusal says who. Cancel or Esc
  * calls the publish off.
  *
- * The changes to the shared styles the page itself draws with are not
- * offered here: the page's own publish question names them, leading with
- * publishing them, since without them the page's blocks go live unstyled
- * (`publish-offer`). This companion lends that question how to read and
- * publish them (`page-style-question`), and offers the rest.
+ * The changes to the shared styles the page itself draws with, and to the
+ * new variables they need, are not offered here: the page's own publish
+ * question names them, leading with publishing them, since without them the
+ * page's blocks go live unstyled (`publish-offer`). This companion lends
+ * that question how to read and publish them (`page-style-question`), and
+ * offers the rest.
  *
  * Where the page's question asks for the document, it asks this one too,
  * after its own, through what this lends, and publishes every design change
  * chosen in both once both are answered: cancelling either publishes none.
+ * It leaves out exactly the changes the page's question named, as that
+ * question tells it, rather than working them out again here: a change the
+ * page's question could not name, its read having failed, is offered here.
  * This asks on its own only where no page's question does.
  *
  * @module admin/editor/top-bar/design-changes-offer
@@ -117,19 +121,25 @@ export function DesignChangesOfferFor({
 
   // The question, answered with the changes chosen: asked only of someone
   // who may publish design changes, and only while some wait, read once
-  // every held Design save is written, so it names the edit just made.
-  const askOthers = React.useCallback(async (): Promise<OtherDesignChanges> => {
-    const { mayChange, settle, publish } = latest.current;
-    const none = { items: [], publish };
-    if (!mayChange) return none;
-    const items = await settle();
-    if (items.length === 0) return none;
-    const choice = await ask(items);
-    if (choice === "cancel") {
-      throw new DOMException("Publishing was cancelled.", "AbortError");
-    }
-    return { items: choice === "with" ? items : [], publish };
-  }, [ask]);
+  // every held Design save is written, so it names the edit just made. The
+  // changes the page's question named (`asked`) are left to it: offered
+  // here too, they would be asked about twice, each leading the other way.
+  const askOthers = React.useCallback(
+    async (asked: readonly DesignChangeItem[]): Promise<OtherDesignChanges> => {
+      const { mayChange, settle, publish } = latest.current;
+      const none = { items: [], publish };
+      if (!mayChange) return none;
+      const named = new Set(asked.map(item => item.key));
+      const items = (await settle()).filter(item => !named.has(item.key));
+      if (items.length === 0) return none;
+      const choice = await ask(items);
+      if (choice === "cancel") {
+        throw new DOMException("Publishing was cancelled.", "AbortError");
+      }
+      return { items: choice === "with" ? items : [], publish };
+    },
+    [ask]
+  );
   React.useEffect(
     () =>
       control === undefined
@@ -145,7 +155,8 @@ export function DesignChangesOfferFor({
     store.beforeGoingLive(async live => {
       // Nothing goes live for a store a failed write will refuse.
       if (!(await live.writesSettled())) return;
-      const chosen = await askOthers();
+      // Asked on its own: no page's question named any change.
+      const chosen = await askOthers([]);
       if (chosen.items.length === 0) return;
       // Published first, as listed: a refusal publishes nothing, the page
       // included, and says who changed what. The page's own writes are asked
@@ -238,39 +249,16 @@ export function DesignChangesOffer({
         const now = latest.current;
         const settled = await now.changes.settleWithClasses();
         return {
-          items: pageStyleChanges(settled, documents, components, now.limits),
+          ...pageStyleChanges(settled, documents, components, now.limits),
           mayPublish: now.changes.mayChange,
           publish: items => latest.current.changes.publish(items),
         };
       },
     });
   }, [control]);
-  const offered = React.useMemo<DesignChanges>(
-    () => ({
-      ...changes,
-      // Every waiting change but those to the styles the page draws with,
-      // which the page's question asks about: offered here too, they would
-      // be asked about twice, each leading the other way.
-      settle: async () => {
-        const settled = await changes.settleWithClasses();
-        const page = control === undefined ? undefined : pageSourceOf(control);
-        if (page === undefined) return settled.items;
-        const asked = new Set(
-          pageStyleChanges(
-            settled,
-            page.documents(),
-            page.components(),
-            limits
-          ).map(item => item.key)
-        );
-        return settled.items.filter(item => !asked.has(item.key));
-      },
-    }),
-    [changes, control, limits]
-  );
   return (
     <DesignChangesOfferFor
-      changes={offered}
+      changes={changes}
       {...(control === undefined ? {} : { control })}
     />
   );

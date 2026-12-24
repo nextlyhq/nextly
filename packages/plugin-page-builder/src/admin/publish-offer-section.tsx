@@ -24,7 +24,8 @@
  * says afterwards what went live without its parts.
  *
  * Where the chosen parts put blocks live, it also names the shared styles
- * those blocks draw with whose design changes aren't published, with
+ * those blocks draw with whose design changes aren't published, and the new
+ * variables they need, which go with them (`stylesChosen`), with
  * "Publish design changes too" ticked at first, as in the question asked
  * before the editor's own Publish (`publish-offer`): without them the blocks
  * go live unstyled. The blocks are the ones the readiness check reads for

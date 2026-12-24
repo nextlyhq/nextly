@@ -10,7 +10,12 @@
  *
  * @module admin/editor/design/design-changes
  */
-import type { NamedClass } from "@nextlyhq/blocks-engine";
+import {
+  resolveSiteTokens,
+  tokenIdentity,
+  type NamedClass,
+  type SiteTokenSet,
+} from "@nextlyhq/blocks-engine";
 import { apiErrorMessage, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { useCan } from "@nextlyhq/plugin-sdk/client";
 import {
@@ -33,6 +38,7 @@ import {
   designChangeMark,
   designValueName,
   NO_DESIGN_CHANGES,
+  publishedSections,
   type DesignChange,
   type DesignChangeLine,
   type DesignChangeMark,
@@ -95,14 +101,56 @@ export function designChangeItems(
 }
 
 /**
- * One fresh read of the waiting changes, with the site's shared styles as
- * the builder draws them in that read: the styles a page draws with are
- * judged against the same read that says which of them wait.
+ * One fresh read of the waiting changes, with the site's shared styles and
+ * variables as the builder draws them in that read: the styles a page draws
+ * with, and the variables they name, are judged against the same read that
+ * says which of them wait.
  */
 export interface SettledDesignChanges {
   readonly items: readonly DesignChangeItem[];
   /** The site's shared styles, its code's and its stored ones, as drawn. */
   readonly classes: readonly NamedClass[];
+  /** The site's variables, every tier, as drawn. */
+  readonly tokens: SiteTokenSet;
+  /**
+   * The variables the live site defines, by identity, every tier: the
+   * sections with every waiting change put back, as a visitor's CSS is
+   * compiled. A variable made since it last published is not among them.
+   */
+  readonly liveVariables: ReadonlySet<string>;
+}
+
+/**
+ * The waiting changes of one read, with the styles and variables it draws,
+ * and the variables live: what a fresh read (`settleWithClasses`) answers.
+ */
+export function settledOf(
+  read: EditorSiteStyle | undefined,
+  defaults: SiteStyleData | undefined
+): SettledDesignChanges {
+  // Over the code's tier, as the canvas draws the site: a style or a
+  // variable the code defines is drawn as one stored is.
+  const drawn = resolveSiteStyle(defaults, readSiteStyleRecord(read));
+  return {
+    items: designChangeItems(read, defaults),
+    classes: drawn.classes ?? [],
+    tokens: resolveSiteTokens(drawn.tokens),
+    liveVariables: liveVariablesOf(read, defaults),
+  };
+}
+
+/** The identities of the variables the live site defines, every tier. */
+function liveVariablesOf(
+  read: EditorSiteStyle | undefined,
+  defaults: SiteStyleData | undefined
+): Set<string> {
+  let live: unknown;
+  if (read !== undefined) {
+    const { designChanges, ...sections } = read;
+    live = publishedSections(sections, designChanges ?? NO_DESIGN_CHANGES);
+  }
+  const tokens = resolveSiteStyle(defaults, readSiteStyleRecord(live)).tokens;
+  return new Set(resolveSiteTokens(tokens).tokens.map(tokenIdentity));
 }
 
 /** What the editor can do with the waiting design changes. */
@@ -172,14 +220,7 @@ export function useDesignChanges(
   );
   const settleWithClasses = useCallback(async () => {
     await held.release();
-    const read = await readFresh();
-    return {
-      items: designChangeItems(read, defaults),
-      // Over the code's styles, as the canvas draws the site: a style the
-      // code defines is worn as one stored is.
-      classes:
-        resolveSiteStyle(defaults, readSiteStyleRecord(read)).classes ?? [],
-    };
+    return settledOf(await readFresh(), defaults);
   }, [held, readFresh, defaults]);
   const settle = useCallback(
     async () => (await settleWithClasses()).items,

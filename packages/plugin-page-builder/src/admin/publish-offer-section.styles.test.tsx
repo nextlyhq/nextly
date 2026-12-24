@@ -5,7 +5,8 @@
  * style with "Publish design changes too" ticked, and Confirm publishes them
  * before the parts go live, so the style's CSS goes live with them;
  * unticked, it says what that leaves visitors seeing, and Confirm publishes
- * no design change.
+ * no design change. A new variable such a style names is listed beside it
+ * and goes live with it, since the server refuses the style without it.
  *
  * Which blocks it judges are the ones going live: those the readiness check
  * reads for the fields and languages chosen, not those the open form holds.
@@ -32,16 +33,19 @@ import type {
 import type { DesignChangeMark, EditorSiteStyle } from "../site-style-drafts";
 
 import {
+  ACCENT_COLOUR,
   afterDesignPublish,
   BANNER,
+  CALLOUT,
   CARD,
   CARD_SIZE,
   liveCss,
   NOTE,
   pageWearing,
   siteWithNew,
+  siteWithNewCallout,
   siteWithNewCard,
-} from "./page-style.fixture";
+} from "./__tests__/page-style.fixture";
 
 type Chosen = { locales: readonly string[]; shared: boolean };
 
@@ -274,6 +278,26 @@ describe("the choice of what to publish, with a style the blocks wear waiting", 
     await act(() => confirm());
     expect(site.designPublishes).toEqual([]);
     expect(visitorCss()).not.toContain(CARD_SIZE);
+  });
+});
+
+describe("the choice of what to publish, with a style the blocks wear naming a new variable", () => {
+  it("lists the variable beside the style and publishes both on Confirm, so the server takes the style", async () => {
+    site.stored = siteWithNewCallout();
+    site.page = page({
+      en: pageWearing(CALLOUT.id),
+      footer: pageWearing(NOTE.id),
+    });
+    openSection();
+    const listed = await screen.findByRole("list", {
+      name: "Shared styles with design changes not published",
+    });
+
+    await act(() => confirm());
+    expect(site.designPublishes).toEqual([["style:s-callout", "token:accent"]]);
+    expect(visitorCss()).toContain(ACCENT_COLOUR);
+    expect(listed.textContent).toContain("Callout");
+    expect(listed.textContent).toContain("Accent");
   });
 });
 

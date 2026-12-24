@@ -13,7 +13,10 @@
  * The companion also lends its question about the site's other waiting
  * design changes, so the page's question asks it after its own and
  * publishes both answers once, when both are in: called off at either,
- * nothing is published.
+ * nothing is published. The page's question tells it which changes it
+ * named (`pageStyleItems` of its answer), and it asks about every other
+ * one: a change the page's question never named, its read having failed,
+ * is asked about there.
  *
  * Light on purpose: it imports no module, only types, so the question loads
  * nothing of the site's design until a page is published.
@@ -28,6 +31,13 @@ import type { DesignChangeItem } from "./editor/design/design-changes";
 export interface PageStyleChanges {
   /** The changes, each a shared style's, in the list's order. */
   readonly items: readonly DesignChangeItem[];
+  /**
+   * The changes making the variables those styles name that the live site
+   * does not define, in the list's order: named beside the styles and
+   * published with them, never apart, since the server refuses a style
+   * naming a variable the live site lacks.
+   */
+  readonly needs: readonly DesignChangeItem[];
   /** Whether this author may publish them (Design's update). */
   readonly mayPublish: boolean;
   /**
@@ -68,11 +78,14 @@ export interface OtherDesignChanges {
 /** The question about the site's other waiting design changes, lent to the page's. */
 export interface OtherDesignChangesQuestion {
   /**
-   * Asks about the waiting design changes the page's own question does not,
-   * and answers those chosen; rejects with an `AbortError` where the author
-   * calls the publish off, and with the read's words where it fails.
+   * Asks about the waiting design changes but those the page's own question
+   * named (`asked`), and answers those chosen; rejects with an `AbortError`
+   * where the author calls the publish off, and with the read's words where
+   * it fails.
    */
-  readonly ask: () => Promise<OtherDesignChanges>;
+  readonly ask: (
+    asked: readonly DesignChangeItem[]
+  ) => Promise<OtherDesignChanges>;
 }
 
 const readers = new WeakMap<object, PageStyleReader>();
@@ -118,14 +131,28 @@ export function lendOtherDesignChanges(
 
 /**
  * Asks the question about the site's other waiting design changes, where one
- * was lent for `form`'s document, and answers those chosen; null where none
- * was. Rejects as the question does.
+ * was lent for `form`'s document, leaving out those the page's question
+ * named (`asked`), and answers those chosen; null where none was lent.
+ * Rejects as the question does.
  */
 export async function askOtherDesignChanges(
-  form: object | undefined
+  form: object | undefined,
+  asked: readonly DesignChangeItem[]
 ): Promise<OtherDesignChanges | null> {
   const question = form === undefined ? undefined : others.get(form);
-  return question === undefined ? null : question.ask();
+  return question === undefined ? null : question.ask(asked);
+}
+
+/**
+ * Every design change the page's question names, and so publishes when its
+ * design changes go too: the styles', then the variables they need. None
+ * where it names none. The one list the publish and the site-wide question
+ * both read, so what goes and what is left to the other question agree.
+ */
+export function pageStyleItems(
+  changes: PageStyleChanges | null
+): readonly DesignChangeItem[] {
+  return changes === null ? [] : [...changes.items, ...changes.needs];
 }
 
 /** What the publish question of `form`'s document publishes, where it lent it. */

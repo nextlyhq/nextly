@@ -223,6 +223,17 @@ export function sharedStyleKey(id: string): string {
   return designValueKey(STYLE_KIND, id);
 }
 
+/** The kind a variable's design value is listed under. */
+const VARIABLE_KIND = "token";
+
+/**
+ * The key a variable's design value waits under, by its identity: what the
+ * page's Publish matches the new variables its styles name against.
+ */
+export function variableDesignKey(identity: string): string {
+  return designValueKey(VARIABLE_KIND, identity);
+}
+
 /**
  * Every design value the sections hold, by key: `token:<identity>`,
  * `text:<row>`, `tokens:<setting>`, `font:<face>` and `style:<id>`. The first
@@ -264,7 +275,7 @@ function addTokenValues(
   tokens: Record<string, unknown>,
   add: (key: string, value: unknown) => void
 ): void {
-  addListed(tokens.tokens, "token", variableKey, entry => entry, add);
+  addListed(tokens.tokens, VARIABLE_KIND, variableKey, entry => entry, add);
   if (isPlainRecord(tokens.siteText)) {
     for (const [row, value] of Object.entries(tokens.siteText)) {
       add(`text:${row}`, value);

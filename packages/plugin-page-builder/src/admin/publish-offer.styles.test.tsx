@@ -7,6 +7,10 @@
  * goes live alone; an author who may not publish design changes is told so,
  * with no choice; a page that draws with no changed style is asked nothing
  * new; and the style is asked about once, whichever question asks first.
+ * A new variable such a style names is listed beside it and goes live with
+ * it, since the server refuses the style without it; and where the page's
+ * own read of its styles fails, the site-wide offer, reading them again,
+ * offers them instead.
  *
  * Drawn as the document editor draws them: the page's publish question and
  * the companion that offers the site's waiting design changes, beside each
@@ -32,8 +36,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesignChangeMark, EditorSiteStyle } from "../site-style-drafts";
 
 import {
+  ACCENT_COLOUR,
   afterDesignPublish,
   BANNER,
+  CALLOUT,
   CARD,
   CARD_SIZE,
   liveCss,
@@ -41,8 +47,9 @@ import {
   pageWearing,
   siteWithChangedLead,
   siteWithNew,
+  siteWithNewCallout,
   siteWithNewCard,
-} from "./page-style.fixture";
+} from "./__tests__/page-style.fixture";
 
 /** The before-action handlers registered, in mount order, as the admin keeps them. */
 const handlers = vi.hoisted(
@@ -63,6 +70,8 @@ const site = vi.hoisted(() => ({
   partPublishes: [] as string[][],
   /** Why the design changes publish refuses, where it does. */
   designRefusal: null as string | null,
+  /** How many of the site style's next reads fail. */
+  failedReads: 0,
 }));
 
 vi.mock("@nextlyhq/plugin-sdk/admin", async importOriginal => {
@@ -124,7 +133,13 @@ vi.mock("./site-style-read", () => ({
     error: null,
     current: true,
     refetch: async () => ({ isError: false }),
-    readFresh: async () => site.stored,
+    readFresh: async () => {
+      if (site.failedReads > 0) {
+        site.failedReads -= 1;
+        throw new Error("The site style couldn't be read.");
+      }
+      return site.stored;
+    },
   }),
 }));
 
@@ -207,6 +222,7 @@ beforeEach(() => {
   site.dependencies = [];
   site.partPublishes = [];
   site.designRefusal = null;
+  site.failedReads = 0;
 });
 
 afterEach(() => {
@@ -386,6 +402,62 @@ describe("the page's Publish, with the site's other design changes waiting too",
     );
     await act(() => going);
     expect(site.designPublishes).toEqual([["style:s-card", "style:s-banner"]]);
+  });
+});
+
+describe("the page's Publish, with a style it wears naming a new variable", () => {
+  it("lists the variable beside the style and publishes both, so the server takes the style", async () => {
+    // Hero banner waits too, on no block of the page: the site-wide
+    // question asks after the page's.
+    site.stored = siteWithNewCallout([BANNER]);
+    drawEditor(pageWearing(CALLOUT.id));
+    const going = startPublish();
+
+    const pageQuestion = await screen.findByRole("list", {
+      name: "Shared styles with design changes not published",
+    });
+    const listed = pageQuestion.textContent;
+    fireEvent.click(
+      screen.getByRole("button", { name: "Publish page with design changes" })
+    );
+    // The site-wide question, answered with its leading choice.
+    const without = await screen.findByRole("button", {
+      name: DESIGN_CHANGES_OFFER_WORDS.without,
+    });
+    const others = screen.getByRole("alertdialog").textContent;
+    fireEvent.click(without);
+    await act(() => going);
+
+    expect(site.designPublishes).toEqual([["style:s-callout", "token:accent"]]);
+    expect(visitorCss()).toContain(ACCENT_COLOUR);
+    // Named where it goes, beside the style, and not asked about again.
+    expect(listed).toContain("Callout");
+    expect(listed).toContain("Accent");
+    expect(others).toContain(DESIGN_CHANGES_OFFER_WORDS.title(1));
+    expect(others).toContain("Hero banner");
+    expect(others).not.toContain("Accent");
+  });
+});
+
+describe("the page's Publish, where its own read of the styles fails", () => {
+  it("offers the style in the site-wide question, whose read is made again", async () => {
+    // The page's read fails; the site-wide offer's, made after it, does not.
+    site.failedReads = 1;
+    drawEditor(pageWearing(CARD.id));
+    const going = startPublish();
+
+    const offer = await screen.findByRole("alertdialog");
+    expect(offer.textContent).toContain(DESIGN_CHANGES_OFFER_WORDS.title(1));
+    expect(offer.textContent).toContain("Feature card");
+    expect(
+      screen.queryByRole("checkbox", { name: "Publish design changes too" })
+    ).toBeNull();
+    fireEvent.click(
+      screen.getByRole("button", { name: DESIGN_CHANGES_OFFER_WORDS.with })
+    );
+    await act(() => going);
+    expect(site.designPublishes).toEqual([["style:s-card"]]);
+    expect(visitorCss()).toContain(CARD_SIZE);
   });
 });
 
