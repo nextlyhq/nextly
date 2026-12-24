@@ -74,7 +74,11 @@ import { UserSearchResults } from "./UserSearchResults";
  * @keyboard-shortcuts
  * - Cmd+K / Ctrl+K: toggle the palette, unless a workspace that owns the keys
  *   is open (the Page Builder's editor has its own)
- * - G then D / U / R / S: go to the dashboard, users, roles, settings
+ * - G then D / U / R / S: go to the dashboard, users, roles, settings; not
+ *   on an editing surface (the Page Builder's canvas and panels, a
+ *   `role="application"` widget), where they would run inside a word being
+ *   typed, as `background` holds G then R. The shortcut manager holds them
+ *   back there (`EDITING_SHORTCUT_SCOPE`); nothing here asks.
  */
 
 /**

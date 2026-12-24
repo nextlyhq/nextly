@@ -12,7 +12,7 @@
  */
 
 const { execFileSync } = require("node:child_process");
-const { readFileSync } = require("node:fs");
+const { lstatSync, readFileSync } = require("node:fs");
 const path = require("node:path");
 
 const { rqbCallbackFilterLines } = require("./drizzle-v1-legacy-rules.cjs");
@@ -20,44 +20,127 @@ const { rqbCallbackFilterLines } = require("./drizzle-v1-legacy-rules.cjs");
 const ROOT = path.resolve(__dirname, "..");
 const SRC_GLOBS = ["packages", "apps", "templates"];
 
+/** The extensions a check reads unless it names its own. */
+const SOURCE_EXTENSIONS = [".ts", ".tsx", ".js", ".cjs", ".mjs"];
+
+/** Folders holding installed or built output, never source, wherever they sit. */
+const EXCLUDED_DIRS = new Set([
+  "node_modules",
+  "dist",
+  ".next",
+  ".turbo",
+  "build",
+]);
+
 let failures = 0;
+
+/**
+ * Every source file under the searched folders, listed ONCE and read at most
+ * once, for all of the checks below.
+ *
+ * The checks used to run a `grep -r` each, about a dozen walks of the same
+ * eighteen thousand files, which took 25 seconds of CPU and too long to run
+ * before a push. They now read one index.
+ *
+ * The list is git's: the tracked files plus the untracked ones that are not
+ * ignored. A fresh checkout, which is what CI checks, holds exactly the
+ * tracked ones, so CI reads the same files it always did. On a contributor's
+ * machine it skips ignored build output (a `.next-e2e` build, a coverage
+ * report) that a walk descended into, which was where most of its time went
+ * and which is never source. Symbolic links are skipped, as a recursive grep
+ * skips them, and so is a tracked file deleted from the working tree.
+ */
+function listSourceFiles() {
+  const listed = execFileSync(
+    "git",
+    [
+      "ls-files",
+      "-z",
+      "--cached",
+      "--others",
+      "--exclude-standard",
+      "--",
+      ...SRC_GLOBS,
+    ],
+    { cwd: ROOT, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }
+  );
+  const files = [];
+  for (const rel of new Set(listed.split("\0").filter(Boolean))) {
+    if (rel.split("/").some(segment => EXCLUDED_DIRS.has(segment))) continue;
+    let stat;
+    try {
+      stat = lstatSync(path.join(ROOT, rel));
+    } catch {
+      continue;
+    }
+    if (stat.isFile()) files.push(rel);
+  }
+  return files;
+}
+
+const SOURCE_FILES = listSourceFiles();
+const contents = new Map();
+
+/** A source file's text, read the first time a check asks for it. */
+function textOf(rel) {
+  let text = contents.get(rel);
+  if (text === undefined) {
+    text = readFileSync(path.join(ROOT, rel), "utf8");
+    contents.set(rel, text);
+  }
+  return text;
+}
+
+/** The source files under `paths` whose name ends in one of `extensions`. */
+function filesUnder(paths, extensions = SOURCE_EXTENSIONS) {
+  const prefixes = paths.map(p => `${p}/`);
+  return SOURCE_FILES.filter(
+    rel =>
+      prefixes.some(prefix => rel.startsWith(prefix)) &&
+      extensions.some(extension => rel.endsWith(extension))
+  );
+}
+
+/**
+ * The lines matching `pattern`, as `grep -n` printed them: `path:line:text`.
+ *
+ * A pattern is tried on a file's whole text first, which is quick and can only
+ * find MORE than the line-by-line pass (a `\s` there may cross a line break),
+ * so a file it rules out has no matching line. Each line of the rest is then
+ * tested as grep tested it.
+ */
+function matchingLines(pattern, files) {
+  const whole = new RegExp(pattern);
+  const line = new RegExp(pattern);
+  const out = [];
+  for (const rel of files) {
+    const text = textOf(rel);
+    if (!whole.test(text)) continue;
+    text.split("\n").forEach((content, index) => {
+      if (line.test(content)) out.push(`${rel}:${index + 1}:${content}`);
+    });
+  }
+  return out;
+}
+
+/** The files with at least one line matching `pattern`, as `grep -l` listed them. */
+function filesMatching(pattern, files) {
+  const lineRe = new RegExp(pattern);
+  return files.filter(rel => {
+    const text = textOf(rel);
+    return lineRe.test(text) && text.split("\n").some(l => lineRe.test(l));
+  });
+}
 
 function grep(label, pattern, opts = {}) {
   const {
-    include = ["*.ts", "*.tsx", "*.js", "*.cjs", "*.mjs"],
+    include = SOURCE_EXTENSIONS,
     paths = SRC_GLOBS,
     extraFilters = [],
     allowMatches = [],
     lineTest = null,
   } = opts;
-  const args = [
-    "-rEn",
-    pattern,
-    ...paths,
-    ...include.map(i => `--include=${i}`),
-    // Exclude at the grep level: scanning node_modules/.next can overflow
-    // execFileSync's buffer and crash the gate with ENOBUFS instead of a
-    // verdict (the JS-side filters below stay as a second line of defense).
-    "--exclude-dir=node_modules",
-    "--exclude-dir=dist",
-    "--exclude-dir=.next",
-    "--exclude-dir=.turbo",
-    "--exclude-dir=build",
-  ];
-  let out = "";
-  try {
-    out = execFileSync("grep", args, {
-      cwd: ROOT,
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-    });
-  } catch (e) {
-    // grep exits 1 on "no matches" — that's the pass case.
-    if (e.status !== 1) throw e;
-  }
-  const lines = out
-    .split("\n")
-    .filter(Boolean)
+  const lines = matchingLines(pattern, filesUnder(paths, include))
     .filter(l => !l.includes("node_modules"))
     .filter(l => !/\/(dist|\.next|\.turbo)\//.test(l))
     .filter(l => extraFilters.every(f => !f.test(l)))
@@ -75,7 +158,7 @@ function grep(label, pattern, opts = {}) {
 
 // 1. The removed single-module kit entrypoint — comments included, raw zero.
 grep("no drizzle-kit/api mentions", "drizzle-kit/api\\b", {
-  include: ["*.ts", "*.tsx", "*.js", "*.cjs", "*.mjs", "*.json"],
+  include: [...SOURCE_EXTENSIONS, ".json"],
 });
 
 // 2. Renamed/removed kit symbols.
@@ -213,35 +296,13 @@ grep(
 // url/dsn variable). Comments are stripped first so a commented example
 // doesn't trip the gate.
 {
-  let fileList = "";
-  try {
-    fileList = execFileSync(
-      "grep",
-      [
-        "-rlE",
-        "\\bdrizzle(Pg|Mysql|Sqlite)?\\s*\\(",
-        ...SRC_GLOBS,
-        "--include=*.ts",
-        "--include=*.tsx",
-        "--include=*.js",
-        "--include=*.cjs",
-        "--include=*.mjs",
-        "--exclude-dir=node_modules",
-        "--exclude-dir=dist",
-        "--exclude-dir=.next",
-        "--exclude-dir=.turbo",
-        "--exclude-dir=build",
-      ],
-      { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }
-    );
-  } catch (e) {
-    // grep exits 1 when no file matches — the pass case.
-    if (e.status !== 1) throw e;
-  }
-  const files = fileList.split("\n").filter(Boolean);
+  const files = filesMatching(
+    "\\bdrizzle(Pg|Mysql|Sqlite)?\\s*\\(",
+    filesUnder(SRC_GLOBS)
+  );
   const hits = [];
   for (const rel of files) {
-    const code = readFileSync(path.join(ROOT, rel), "utf8")
+    const code = textOf(rel)
       // Strip block then line comments so `// drizzle(client)` examples and
       // JSDoc snippets are ignored. Over-stripping only risks a false
       // NEGATIVE (a missed hit), never a false failure.
@@ -290,34 +351,9 @@ grep("no .default(new Date()) DDL defaults", "\\.default\\(new Date\\(\\)\\)", {
 // too; what the rule refuses and leaves alone lives, with its test, in
 // drizzle-v1-legacy-rules.cjs.
 {
-  let fileList = "";
-  try {
-    fileList = execFileSync(
-      "grep",
-      [
-        "-rlE",
-        "where\\s*:",
-        ...SRC_GLOBS,
-        "--include=*.ts",
-        "--include=*.tsx",
-        "--include=*.js",
-        "--include=*.cjs",
-        "--include=*.mjs",
-        "--exclude-dir=node_modules",
-        "--exclude-dir=dist",
-        "--exclude-dir=.next",
-        "--exclude-dir=.turbo",
-        "--exclude-dir=build",
-      ],
-      { cwd: ROOT, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }
-    );
-  } catch (e) {
-    // grep exits 1 when no file matches — the pass case.
-    if (e.status !== 1) throw e;
-  }
   const hits = [];
-  for (const rel of fileList.split("\n").filter(Boolean)) {
-    const text = readFileSync(path.join(ROOT, rel), "utf8");
+  for (const rel of filesMatching("where\\s*:", filesUnder(SRC_GLOBS))) {
+    const text = textOf(rel);
     for (const line of rqbCallbackFilterLines(text))
       hits.push(`${rel}:${line}`);
   }

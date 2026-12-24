@@ -8,6 +8,7 @@
 import type { AnyWidget } from "../domains/widgets/declaration/define-widget";
 import { NextlyError } from "../errors/nextly-error";
 
+import { callerFileOf, withDefinedIn } from "./defined-in";
 import type { PluginDefinition } from "./plugin-context";
 import { isWellFormed } from "./security/well-formed";
 
@@ -53,8 +54,11 @@ export function definePlugin<W extends AnyWidget = AnyWidget>(
       logContext: { reason: "plugin-name-ill-formed" },
     });
   }
+  // Where the plugin was defined: the file of the code that called this, read
+  // once, so a claim to be one of Nextly's own packages can be held to it.
+  const located = withDefinedIn(definition, callerFileOf(definePlugin));
   const withRename: PluginDefinition<W> = {
-    ...definition,
+    ...located,
     // Framework remap: returns a NEW definition with the rename map
     // merged. The original is left untouched (pure); chainable.
     rename(map: Record<string, string>): PluginDefinition<W> {
