@@ -15,7 +15,7 @@
  *
  * @module plugins/__tests__/plugin-transaction-reads.integration.test
  */
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { defineCollection, text } from "../../config";
 import { NextlyError } from "../../errors/nextly-error";
@@ -33,9 +33,30 @@ const HELD = "ptr_held";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
+  vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
 });
+
+/**
+ * Opens the next transaction the adapter begins as REPEATABLE READ on MySQL,
+ * by name: MySQL's default level, named so the case keeps proving what it
+ * proves under a snapshot whatever level Nextly's own MySQL transactions
+ * take. Elsewhere nothing changes.
+ */
+function nextTransactionRepeatableRead(
+  t: TestNextly,
+  dialect: TestDialect
+): void {
+  if (dialect !== "mysql") return;
+  const adapter = t.adapter as unknown as {
+    transaction(work: unknown, options?: object): Promise<unknown>;
+  };
+  const original = adapter.transaction.bind(adapter);
+  vi.spyOn(adapter, "transaction").mockImplementationOnce((work, options) =>
+    original(work, { ...options, isolationLevel: "repeatable read" })
+  );
+}
 
 /** A site, and the plugin context it started. */
 async function boot(
@@ -143,7 +164,10 @@ describe.each(getConfiguredTestDialects())(
     // A second connection, as below. The status a save is held or made live
     // by is read under its row lock as committed now: on MySQL a plain read
     // there would answer from the snapshot the transaction's first read took,
-    // from before another writer's publish.
+    // from before another writer's publish. The plugin's transaction is opened
+    // REPEATABLE READ on MySQL by name (`nextTransactionRepeatableRead`), so
+    // the case keeps proving the read under the lock whatever level Nextly's
+    // own MySQL transactions take.
     it.skipIf(dialect === "sqlite")(
       "holds a save as a draft when another writer published the entry after the transaction read it",
       async () => {
@@ -161,6 +185,7 @@ describe.each(getConfiguredTestDialects())(
 
         // The plugin reads the entry, still a draft, and saves it once
         // another writer has published it, naming no status.
+        nextTransactionRepeatableRead(t, dialect);
         const saving = ctx.db.transaction(async () => {
           await ctx.services.collections.findEntryById(HELD, id, {
             as: "system",

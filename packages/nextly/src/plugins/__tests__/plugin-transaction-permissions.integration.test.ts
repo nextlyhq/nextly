@@ -8,8 +8,8 @@
  * rolled-back grant leaves nothing behind. The epoch every instance compares
  * cached answers against is a shared counter, read on the pool and never from
  * a transaction: inside one an ordinary refresh answers from this process's
- * copy, a forced one waits for the commit and is dropped on a rollback, and a
- * bump is written on the transaction with the change it invalidates for.
+ * copy, and a forced one, or a bump, waits for the commit and is dropped on a
+ * rollback; meanwhile this process trusts no cached answer.
  *
  * PostgreSQL and MySQL are the evidence: a read through the pool there runs on
  * another connection, blind to the transaction's writes. SQLite has one
@@ -20,7 +20,7 @@
  */
 import { randomUUID } from "node:crypto";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, text } from "../../config";
@@ -45,9 +45,30 @@ const NOTES = "ptp_notes";
 
 let current: TestNextly | undefined;
 afterEach(async () => {
+  vi.restoreAllMocks();
   await current?.destroy();
   current = undefined;
 });
+
+/**
+ * Opens the next transaction the adapter begins as REPEATABLE READ on MySQL,
+ * by name: MySQL's default level, named so the case keeps proving what it
+ * proves under a snapshot whatever level Nextly's own MySQL transactions
+ * take. Elsewhere nothing changes.
+ */
+function nextTransactionRepeatableRead(
+  t: TestNextly,
+  dialect: TestDialect
+): void {
+  if (dialect !== "mysql") return;
+  const adapter = t.adapter as unknown as {
+    transaction(work: unknown, options?: object): Promise<unknown>;
+  };
+  const original = adapter.transaction.bind(adapter);
+  vi.spyOn(adapter, "transaction").mockImplementationOnce((work, options) =>
+    original(work, { ...options, isolationLevel: "repeatable read" })
+  );
+}
 
 interface PermissionsApi {
   permissions: {
@@ -316,6 +337,10 @@ describe.each(getConfiguredTestDialects())(
     // level's answer: PostgreSQL's READ COMMITTED reads the latest commit;
     // MySQL's REPEATABLE READ answers from the snapshot the transaction's
     // first read took, so a revocation committed after it is not seen there.
+    // The transaction is opened REPEATABLE READ on MySQL by name
+    // (`nextTransactionRepeatableRead`), so the case keeps proving that no
+    // snapshot answer is kept, whatever level Nextly's own MySQL transactions
+    // take.
     it.skipIf(dialect === "sqlite")(
       "sees a revocation another connection committed as far as its isolation level lets it",
       async () => {
@@ -327,6 +352,7 @@ describe.each(getConfiguredTestDialects())(
         let release!: () => void;
         const gate = new Promise<void>(resolve => (release = resolve));
 
+        nextTransactionRepeatableRead(t, dialect);
         const checks = ctx.db.transaction(async () => {
           const first = await mayUpdate(person, id);
           opened();
