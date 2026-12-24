@@ -138,7 +138,9 @@ function securityOf(auth: RestAuth): {
     case "permission": {
       const target = auth.target === "entity" ? "{entity}" : auth.target;
       const actions = [auth.action, ...(auth.anyOf ?? [])];
-      const permission = actions.map(action => `${action}-${target}`).join(" or ");
+      const permission = actions
+        .map(action => `${action}-${target}`)
+        .join(" or ");
       return {
         security: [
           ...(auth.visitor === true ? [{}] : []),

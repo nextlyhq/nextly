@@ -48,7 +48,10 @@ describe("the REST router and the operations table", () => {
           .filter(isValueSegment)
           .map(part => [part.slice(1), "w0rd"])
       );
-      expect(router(request, operation.verb), `${operation.verb} /${request.join("/")}`).toEqual({
+      expect(
+        router(request, operation.verb),
+        `${operation.verb} /${request.join("/")}`
+      ).toEqual({
         service: operation.service,
         operation: operation.operation,
         method: operation.method,
@@ -92,7 +95,9 @@ describe("the REST router and the operations table", () => {
           JSON.stringify(Object.entries(walked.answer.routeParams).sort())
       );
     });
-    expect(outside.map(walked => `${walked.method} /${walked.path.join("/")}`)).toEqual([]);
+    expect(
+      outside.map(walked => `${walked.method} /${walked.path.join("/")}`)
+    ).toEqual([]);
     // The walk reached the table's deepest routes and asked a great many requests: a walk that
     // answered little would agree with any router.
     const methods = new Set(answers.map(walked => walked.answer.method));

@@ -9,8 +9,6 @@ import type { ParsedRoute } from "./parsed-route";
 // Route Parsers by Resource
 // ============================================================================
 
-
-
 export function parseUserRoutes(
   id: string | undefined,
   subresource: string | undefined,
@@ -257,4 +255,3 @@ export function parseUserFieldRoutes(
 
   return null;
 }
-

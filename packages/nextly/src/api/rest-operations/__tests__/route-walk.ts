@@ -85,7 +85,9 @@ export type WalkedRouter = (
 ) => ParsedRoute | null | undefined;
 
 /** The answer as kept: its four parts, with the route params in key order. */
-function kept(route: ParsedRoute | null | undefined): WalkedAnswer["answer"] | null {
+function kept(
+  route: ParsedRoute | null | undefined
+): WalkedAnswer["answer"] | null {
   if (!route?.service || !route.method) return null;
   const params = route.routeParams ?? {};
   return {
@@ -128,7 +130,11 @@ function* instances(pattern: readonly string[]): Generator<readonly string[]> {
     return;
   }
   for (const standIn of STAND_INS) {
-    yield* instances([...pattern.slice(0, index), standIn, ...pattern.slice(index + 1)]);
+    yield* instances([
+      ...pattern.slice(0, index),
+      standIn,
+      ...pattern.slice(index + 1),
+    ]);
   }
 }
 
@@ -139,7 +145,9 @@ function* instances(pattern: readonly string[]): Generator<readonly string[]> {
  * the table sits next to one it declares (a sibling word, a trailing segment), which is where
  * this looks; anything nearer the root the first step reads whole.
  */
-function* neighbourhood(pattern: readonly string[]): Generator<readonly string[]> {
+function* neighbourhood(
+  pattern: readonly string[]
+): Generator<readonly string[]> {
   for (const path of instances(pattern)) {
     yield path;
     yield path.slice(0, -1);
@@ -184,6 +192,8 @@ export function walkAnswers(
     }
   }
   return [...answers.values()].sort((a, b) =>
-    `${a.method} /${a.path.join("/")}`.localeCompare(`${b.method} /${b.path.join("/")}`)
+    `${a.method} /${a.path.join("/")}`.localeCompare(
+      `${b.method} /${b.path.join("/")}`
+    )
   );
 }

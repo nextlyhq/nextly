@@ -40,7 +40,11 @@ function namedParts(
   params: readonly string[]
 ): Record<string, string> | null {
   const { path } = route;
-  if (route.trailing === true ? params.length < path.length : params.length !== path.length) {
+  if (
+    route.trailing === true
+      ? params.length < path.length
+      : params.length !== path.length
+  ) {
     return null;
   }
   const named: Record<string, string> = {};

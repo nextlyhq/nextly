@@ -3,7 +3,7 @@
  * itself and against the table it comes from.
  *
  * `fixtures/oas-3.1-schema-2022-10-07.json` is the OpenAPI Initiative's published schema for
- * OpenAPI 3.1 documents (https://spec.openapis.org/oas/3.1/schema/2022-10-07), copied unmodified;
+ * OpenAPI 3.1 documents (https://spec.openapis.org/oas/3.1/schema/2022-10-07), copied with its content unchanged (only Prettier formatted it);
  * it is © the OpenAPI Initiative, under the Apache License 2.0.
  *
  * What separates a correct document from a plausible broken one: a document the validator would
@@ -31,15 +31,24 @@ function withStaticMetaReference(node: unknown): unknown {
   if (Array.isArray(node)) return node.map(withStaticMetaReference);
   if (node === null || typeof node !== "object") return node;
   const entries = Object.entries(node);
-  if (entries.length === 1 && entries[0]?.[0] === "$dynamicRef" && entries[0][1] === "#meta") {
+  if (
+    entries.length === 1 &&
+    entries[0]?.[0] === "$dynamicRef" &&
+    entries[0][1] === "#meta"
+  ) {
     return { $ref: "#/$defs/schema" };
   }
-  return Object.fromEntries(entries.map(([key, value]) => [key, withStaticMetaReference(value)]));
+  return Object.fromEntries(
+    entries.map(([key, value]) => [key, withStaticMetaReference(value)])
+  );
 }
 
 const OAS_31_SCHEMA = withStaticMetaReference(
   JSON.parse(
-    readFileSync(join(__dirname, "fixtures", "oas-3.1-schema-2022-10-07.json"), "utf8")
+    readFileSync(
+      join(__dirname, "fixtures", "oas-3.1-schema-2022-10-07.json"),
+      "utf8"
+    )
   )
 ) as Record<string, unknown>;
 
@@ -68,7 +77,8 @@ describe("the REST operations' OpenAPI document", () => {
     // document, where a validator that checked only the top level would let it pass.
     const firstPath = Object.values(broken.paths as Operations)[0];
     const firstOperation = firstPath && Object.values(firstPath)[0];
-    if (firstOperation === undefined) throw new Error("the document lists no operation");
+    if (firstOperation === undefined)
+      throw new Error("the document lists no operation");
     firstOperation.responses = { "2XX": "carried out" };
     expect(validate(broken)).toBe(false);
   });
@@ -77,18 +87,24 @@ describe("the REST operations' OpenAPI document", () => {
     for (const operation of REST_OPERATIONS) {
       const entry = documented(operation.verb, operation.path);
       if (operation.internal === true) {
-        expect(entry, `${operation.verb} ${openApiPath(operation.path)}`).toBeUndefined();
+        expect(
+          entry,
+          `${operation.verb} ${openApiPath(operation.path)}`
+        ).toBeUndefined();
       } else {
-        expect(entry?.operationId, `${operation.verb} ${openApiPath(operation.path)}`).toBe(
-          operation.id
-        );
+        expect(
+          entry?.operationId,
+          `${operation.verb} ${openApiPath(operation.path)}`
+        ).toBe(operation.id);
       }
     }
     const listed = Object.values(paths).reduce(
       (count, item) => count + Object.keys(item).length,
       0
     );
-    expect(listed).toBe(REST_OPERATIONS.filter(operation => operation.internal !== true).length);
+    expect(listed).toBe(
+      REST_OPERATIONS.filter(operation => operation.internal !== true).length
+    );
   });
 
   it("describes each operation's path values, declared body, envelope and stability", () => {
@@ -96,15 +112,20 @@ describe("the REST operations' OpenAPI document", () => {
     for (const operation of REST_OPERATIONS) {
       if (operation.internal === true) continue;
       const entry = documented(operation.verb, operation.path);
-      const names = (entry?.parameters as { name: string; in: string }[] | undefined) ?? [];
+      const names =
+        (entry?.parameters as { name: string; in: string }[] | undefined) ?? [];
       const pathNames = operation.path
         .filter(part => part.startsWith(":"))
         .map(part => part.slice(1));
-      expect(names.filter(parameter => parameter.in === "path").map(p => p.name)).toEqual(
-        pathNames
+      expect(
+        names.filter(parameter => parameter.in === "path").map(p => p.name)
+      ).toEqual(pathNames);
+      expect(entry?.requestBody !== undefined).toBe(
+        operation.body !== undefined
       );
-      expect(entry?.requestBody !== undefined).toBe(operation.body !== undefined);
-      const success = (entry?.responses as Record<string, { content?: unknown }>)["2XX"];
+      const success = (
+        entry?.responses as Record<string, { content?: unknown }>
+      )["2XX"];
       expect(JSON.stringify(success)).toContain(
         `${operation.envelope.charAt(0).toUpperCase()}${operation.envelope.slice(1)}Envelope`
       );
@@ -114,7 +135,11 @@ describe("the REST operations' OpenAPI document", () => {
     // Every envelope the table uses is among the documented operations: the sample above covers
     // each kind, not only the commonest.
     expect([...envelopesSeen].sort()).toEqual(
-      [...new Set(REST_OPERATIONS.filter(o => o.internal !== true).map(o => o.envelope))].sort()
+      [
+        ...new Set(
+          REST_OPERATIONS.filter(o => o.internal !== true).map(o => o.envelope)
+        ),
+      ].sort()
     );
     expect(envelopesSeen.size).toBeGreaterThanOrEqual(5);
   });
