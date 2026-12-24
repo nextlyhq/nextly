@@ -392,6 +392,7 @@ export class CollectionEntryService extends BaseService {
       | "hiddenFields"
       | "countUpTo"
       | "translationQueueFilter"
+      | "preHookRows"
     >
   ): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     return (

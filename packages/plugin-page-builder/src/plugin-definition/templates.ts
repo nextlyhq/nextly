@@ -15,7 +15,9 @@ import {
 } from "@nextlyhq/plugin-sdk";
 
 import {
+  TEMPLATE_ALTERNATE_OF_FIELD,
   TEMPLATE_COLLECTION_FIELD,
+  TEMPLATE_ENTRY_COLLECTION_FIELD,
   TEMPLATE_PICKS_SLUG,
   TEMPLATES_SLUG,
 } from "../collections/templates";
@@ -31,12 +33,14 @@ import {
 } from "../templates/entry-design-cascade";
 import { judgeTemplateInTransaction } from "../templates/entry-design-write";
 import { entryDesignsRoute } from "../templates/entry-designs-route";
+import { recordOf } from "../templates/template-action-kit";
 import {
   templateActionsRoute,
   templateCollectionRetargetRoute,
   templateRoutingRoute,
 } from "../templates/template-actions-route";
 import { templateCollectionChoicesRoute } from "../templates/template-collection-choices-route";
+import { registerTemplateCopies } from "../templates/template-copy";
 import {
   addressHolderReader,
   collectionTemplatesReader,
@@ -147,6 +151,29 @@ export function installTemplates(ctx: InitContext, def: Definition): string {
     ),
   };
   registerTemplateGuard(ctx, state.templateGuard);
+  // A duplicated template is a further design beside its source: an
+  // alternate of the collection the source draws, named apart from that
+  // collection's other templates, never a second default or address.
+  registerTemplateCopies(ctx.hooks, {
+    templatesCollection: templates,
+    storedTemplate: async id => {
+      // As the system and hook-free, in any state, as the guard reads.
+      const found = await ctx.services.ownCollections.listEntries(templates, {
+        where: { id: { equals: id } },
+        pagination: { limit: 1 },
+        select: {
+          id: true,
+          title: true,
+          [TEMPLATE_COLLECTION_FIELD]: true,
+          [TEMPLATE_ALTERNATE_OF_FIELD]: true,
+          [TEMPLATE_ENTRY_COLLECTION_FIELD]: true,
+        },
+        depth: 0,
+      });
+      return recordOf(found.data[0]);
+    },
+    templatesOf: state.templateGuard.templatesOf,
+  });
   // An entry's pick goes with its entry, an alternate takes the picks naming
   // it, and a default is not deleted while its collection has an alternate,
   // each in the delete's transaction.

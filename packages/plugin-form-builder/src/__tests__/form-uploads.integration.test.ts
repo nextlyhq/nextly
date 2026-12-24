@@ -41,7 +41,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  * from the start: until it is set, every file reads as in use and nothing is
  * deleted on a guess.
  */
-const USAGE_RECORDED = "media.usage.recorded:3";
+const USAGE_RECORDED = "media.usage.recorded:4";
 
 const FIELDS = [
   { type: "text", name: "name", label: "Name" },
@@ -69,6 +69,23 @@ const POSTS = defineCollection({
     upload({ name: "cover", relationTo: "media" }),
   ],
 });
+
+/**
+ * A page laying its picture out in a group with no name, as the Schema Builder
+ * saves one: a plain object, since `defineCollection` asks every field for a
+ * name.
+ */
+const LAID_OUT = {
+  slug: "fu_laid_out",
+  fields: [
+    text({ name: "title" }),
+    {
+      type: "group",
+      label: "Layout",
+      fields: [upload({ name: "cover", relationTo: "media" })],
+    },
+  ],
+} as unknown as typeof POSTS;
 
 /** A small PDF, told apart by `marker`. */
 function pdf(marker: string): Buffer {
@@ -139,7 +156,7 @@ async function boot(
         },
       }),
     ],
-    collections: [POSTS],
+    collections: [POSTS, LAID_OUT],
     seedPublic: true,
     // The visitor's address is read from `x-forwarded-for`, as behind a proxy.
     security: { trustProxy: true },
@@ -611,6 +628,35 @@ describe.each(getConfiguredTestDialects())(
           releasedAt: expect.anything(),
         }),
       ]);
+    });
+
+    it("keeps a submission's media item a page shows from a group with no name", async () => {
+      const { t, applyId, legacyUpload, mediaExists } = await boot(dialect);
+      const cv = await legacyUpload(applyId, "cv", "laid-cv");
+      const paper = await legacyUpload(applyId, "papers", "laid-paper");
+      const id = String(
+        (
+          await t.nextly.create({
+            collection: "form-submissions",
+            data: {
+              form: applyId,
+              data: { name: "Ada", cv, papers: [paper] },
+              status: "new",
+              submittedAt: new Date(),
+            },
+          })
+        ).item.id
+      );
+      await t.nextly.create({
+        collection: "fu_laid_out",
+        data: { title: "Featured", cover: paper },
+      });
+
+      await t.nextly.delete({ collection: "form-submissions", id });
+
+      // POSITIVE CONTROL: the one no page shows goes.
+      expect(await mediaExists(cv)).toBe(false);
+      expect(await mediaExists(paper)).toBe(true);
     });
 
     it("keeps a file while another submission a trusted write stored still names it", async () => {

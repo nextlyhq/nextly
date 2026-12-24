@@ -3002,6 +3002,9 @@ export class CollectionQueryService extends BaseService {
           "afterRead",
           params.storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // A read writes nothing: no language for a uniqueness check.
+            locale: null,
+            entryId: null,
             collection: collectionName,
             operation: "read",
             data: toPayload(afterCodeHooks),
@@ -3657,6 +3660,7 @@ export class CollectionQueryService extends BaseService {
      * carry it, so a caller's `where` cannot ask it.
      */
     translationQueueFilter?: TranslationQueueWorkFilter;
+    preHookRows?: boolean;
   }): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     try {
       // An offset that names no row, or one beside a page, is refused before
@@ -4380,7 +4384,8 @@ export class CollectionQueryService extends BaseService {
       // rows the hooks hand back for the reads that page from where the last
       // row read stands, which are the translation queue's.
       const rowsRead: RowsRead | undefined =
-        params.translationQueueFilter === undefined
+        params.translationQueueFilter === undefined &&
+        params.preHookRows !== true
           ? undefined
           : rowsReadOf(expandedEntries);
 

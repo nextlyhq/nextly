@@ -31,8 +31,11 @@ import {
   and,
   getColumns,
   inArray,
+  isTable,
   sql,
+  type Column,
   type SQLWrapper,
+  type Table,
 } from "drizzle-orm";
 
 // `OperationType` was removed during the PR 4 migration — this module no longer
@@ -862,7 +865,7 @@ import {
   collectionTableName,
   generateSlug,
 } from "./collection-utils";
-import type { SourceReadCopy } from "./copied-from";
+import { hookCopiedFrom, type SourceReadCopy } from "./copied-from";
 import { declaresUniqueTitleIndex } from "./declared-collection-fields";
 import {
   addressSourceOnSave,
@@ -1069,6 +1072,41 @@ async function refusalAskedIn<R>(
 ): Promise<R | null> {
   if (languages.length === 0) return ask();
   return (await askEachLanguage(languages, ask))?.refusal ?? null;
+}
+
+/**
+ * Whether another entry holds a value, as `fieldValueHeld` answers: or that the field is stored
+ * nowhere a value could be compared. @experimental
+ */
+export type FieldValueHeld = "held" | "free" | "unstored";
+
+/** A companion's column for one field kept per language, and its language and owner columns. */
+interface CompanionUniqueColumns {
+  readonly table: Table;
+  readonly value: Column;
+  readonly locale: Column;
+  readonly parent: Column;
+}
+
+/**
+ * The companion columns a value of `field` is compared in, or null where the
+ * companion keeps no such field: found by their physical names, as the
+ * companion's own reads and writes name them.
+ */
+function companionUniqueColumns(
+  companion: CompanionSchema,
+  field: string
+): CompanionUniqueColumns | null {
+  const ref = companion.localizedFields.find(each => each.name === field);
+  if (ref === undefined || !isTable(companion.table)) return null;
+  const columns = Object.values(getColumns(companion.table));
+  const named = (name: string) => columns.find(column => column.name === name);
+  const value = named(ref.column);
+  const locale = named(COMPANION_LOCALE_COLUMN);
+  const parent = named(COMPANION_PARENT_COLUMN);
+  return value && locale && parent
+    ? { table: companion.table, value, locale, parent }
+    : null;
 }
 
 export class CollectionMutationService extends BaseService {
@@ -9496,9 +9534,13 @@ export class CollectionMutationService extends BaseService {
       params.collection,
       params.field,
       params.value,
-      params.caseInsensitive || false,
-      params.excludeId,
-      params.executor
+      // The language the write stores, from the context the hook was handed.
+      params.locale,
+      {
+        caseInsensitive: params.caseInsensitive || false,
+        excludeId: params.excludeId,
+        executor: params.executor,
+      }
     );
   };
 
@@ -9512,81 +9554,48 @@ export class CollectionMutationService extends BaseService {
    * Used by stored hooks for uniqueness validation. Can optionally exclude a specific document
    * (useful for update operations where we want to exclude the current document).
    *
+   * A field kept per language is judged in `locale`, as {@link fieldValueHeld} explains. A field
+   * stored in neither table answers false, as it always has, so a save a stored hook validates
+   * keeps passing, with a warning naming the collection and the field; a caller that must tell
+   * that apart from a free value asks `fieldValueHeld`.
+   *
    * @param collectionName - Name of the collection to query
    * @param field - Field name to check for uniqueness
    * @param value - Value to check for duplicates
-   * @param caseInsensitive - Whether to perform case-insensitive comparison
-   * @param excludeId - Optional document ID to exclude from the check (for updates)
+   * @param locale - The language the write stores, `null` where it names none (the default);
+   *   required, so no caller judges a value kept per language in another language by omission
+   * @param options.caseInsensitive - Whether to perform case-insensitive comparison
+   * @param options.excludeId - Optional document ID to exclude from the check (for updates)
+   * @param options.executor - The caller's transaction connection (a stored unique-validation
+   *   hook firing inside a caller-owned transaction); the pool otherwise
    * @returns Promise<boolean> - true if a duplicate exists, false otherwise
    */
   async checkFieldUniqueness(
     collectionName: string,
     field: string,
     value: unknown,
-    caseInsensitive: boolean = false,
-    excludeId?: string,
-    // Optional transaction-bound executor so the uniqueness read runs on the
-    // caller's transaction connection (a stored unique-validation hook firing
-    // inside a caller-owned transaction) instead of the pool; defaults to it.
-    executor?: unknown
+    locale: string | null,
+    options: {
+      caseInsensitive?: boolean;
+      excludeId?: string;
+      executor?: unknown;
+    } = {}
   ): Promise<boolean> {
     try {
-      // Load the schema for this collection
-      // Forward the executor so an uncached runtime-schema load (UI collection)
-      // stays on the caller's transaction connection rather than the pool.
-      const schema = await this.fileManager.loadDynamicSchema(
+      const held = await this.fieldValueHeld(
         collectionName,
-        executor
+        field,
+        value,
+        locale,
+        options
       );
-
-      // Check if the field exists in the schema
-      if (!schema[field]) {
+      if (held === "unstored") {
         this.logger.warn(
-          `Field ${field} does not exist in collection ${collectionName}`
+          `The uniqueness of "${field}" in "${collectionName}" can't be checked: the field is stored in neither the collection's table nor its per-language table, so it is treated as free.`,
+          { collectionName, field }
         );
-        return false;
       }
-
-      // Build the query. Runs on the caller's transaction connection when an
-      // executor is supplied so this read does not re-enter the pool from inside
-      // the transaction; falls back to the pooled connection otherwise.
-      const db = executor ?? this.db;
-      let query = db.select().from(schema);
-
-      // Build the WHERE condition
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Drizzle SQL condition accumulator
-      const conditions: any[] = [];
-
-      // Add field value condition (case-sensitive or case-insensitive)
-      if (caseInsensitive && typeof value === "string") {
-        // Lowercased on both sides, on every database, rather than through
-        // the column's collation: a MySQL slug compares exactly
-        // (`utf8mb4_bin`), and LIKE would read `_` and `%` in the value as
-        // wildcards.
-        conditions.push(sql`lower(${schema[field]}) = lower(${value})`);
-      } else {
-        // Case-sensitive comparison
-        conditions.push(eq(schema[field], value));
-      }
-
-      // Exclude the current document ID if provided (for update operations)
-      if (excludeId && schema.id) {
-        conditions.push(ne(schema.id, excludeId));
-      }
-
-      // Apply all conditions
-      if (conditions.length > 0) {
-        query = query.where(and(...conditions));
-      }
-
-      // Limit to 1 result since we only need to know if any match exists
-      query = query.limit(1);
-
-      // Execute the query
-      const results = await query;
-
-      // Return true if any matching document exists
-      return results.length > 0;
+      return held === "held";
     } catch (error: unknown) {
       this.logger.error(
         `Error checking field uniqueness for ${field} in ${collectionName}`,
@@ -9600,6 +9609,114 @@ export class CollectionMutationService extends BaseService {
       // The actual validation error will be caught elsewhere
       return false;
     }
+  }
+
+  /**
+   * Whether another entry holds `value` in `field`: `"held"`, `"free"`, or `"unstored"` where the
+   * field is stored in neither the collection's table nor its per-language table, so nothing can
+   * be compared. A field kept per language lives in the `_locales` companion, unique within each
+   * language, and is judged there in `locale` (the default where none is given); a shared field
+   * has one value for every language, on the main table. A failed read throws.
+   *
+   * @experimental
+   */
+  async fieldValueHeld(
+    collectionName: string,
+    field: string,
+    value: unknown,
+    /** The language the write stores, `null` where it names none (the default). */
+    locale: string | null,
+    options: {
+      caseInsensitive?: boolean;
+      excludeId?: string;
+      /** The caller's transaction connection, where it holds one. */
+      executor?: unknown;
+    } = {}
+  ): Promise<FieldValueHeld> {
+    const { caseInsensitive = false, excludeId, executor } = options;
+    // Forward the executor so an uncached runtime-schema load (UI collection)
+    // stays on the caller's transaction connection rather than the pool.
+    const schema = await this.fileManager.loadDynamicSchema(
+      collectionName,
+      executor
+    );
+    if (!schema[field]) {
+      const companion = await this.fileManager.loadCompanionSchema(
+        collectionName,
+        executor
+      );
+      const columns =
+        companion === null || companion === undefined
+          ? null
+          : companionUniqueColumns(companion, field);
+      if (columns === null) return "unstored";
+      const held = await this.valueHeldInLanguage(columns, {
+        value,
+        caseInsensitive,
+        excludeId,
+        executor,
+        locale: locale ?? this.localization?.defaultLocale,
+      });
+      return held ? "held" : "free";
+    }
+
+    // Runs on the caller's transaction connection when an executor is
+    // supplied so this read does not re-enter the pool from inside the
+    // transaction; falls back to the pooled connection otherwise.
+    const db = executor ?? this.db;
+    const conditions = [
+      caseInsensitive && typeof value === "string"
+        ? // Lowercased on both sides, on every database, rather than through
+          // the column's collation: a MySQL slug compares exactly
+          // (`utf8mb4_bin`), and LIKE would read `_` and `%` in the value as
+          // wildcards.
+          sql`lower(${schema[field]}) = lower(${value})`
+        : eq(schema[field], value),
+      // The current document, for an update.
+      ...(excludeId && schema.id ? [ne(schema.id, excludeId)] : []),
+    ];
+    // One row is enough to know a match exists.
+    const results = await db
+      .select()
+      .from(schema)
+      .where(and(...conditions))
+      .limit(1);
+    return results.length > 0 ? "held" : "free";
+  }
+
+  /**
+   * Whether a row other than `excludeId` holds `value` in the companion
+   * column `columns` names, in `locale` (every language where none is known),
+   * as the companion's unique index judges it: within one language.
+   */
+  private async valueHeldInLanguage(
+    columns: CompanionUniqueColumns,
+    args: {
+      value: unknown;
+      caseInsensitive: boolean;
+      excludeId?: string;
+      executor?: unknown;
+      locale?: string;
+    }
+  ): Promise<boolean> {
+    const conditions = [
+      args.caseInsensitive && typeof args.value === "string"
+        ? sql`lower(${columns.value}) = lower(${args.value})`
+        : eq(columns.value, args.value),
+      ...(args.locale === undefined ? [] : [eq(columns.locale, args.locale)]),
+      ...(args.excludeId === undefined
+        ? []
+        : [ne(columns.parent, args.excludeId)]),
+    ];
+    // On the caller's transaction connection where one is given, as the
+    // main-table read above.
+    const db = args.executor ?? this.db;
+    const found = await db
+      .select({ parent: columns.parent })
+      .from(columns.table)
+      .where(and(...conditions))
+      .limit(1);
+    return found.length > 0;
   }
 
   // ============================================================
@@ -10169,6 +10286,8 @@ export class CollectionMutationService extends BaseService {
       user: params.user,
       context: sharedContext,
       req: requestFacts,
+      // The entry this create copies, from the core's own read of it alone.
+      ...hookCopiedFrom(params.copiedFrom),
     });
 
     const modifiedData = await this.hookService.hookRegistry.execute(
@@ -10187,6 +10306,9 @@ export class CollectionMutationService extends BaseService {
         "beforeCreate",
         storedHooks,
         this.hookService.buildPrebuiltHookContext({
+          // The language the write stores, which a stored uniqueness hook judges in.
+          locale: args.params.locale ?? null,
+          entryId: null,
           collection: params.collectionName,
           operation: "create",
           data: dataAfterCodeHooks,
@@ -10418,8 +10540,14 @@ export class CollectionMutationService extends BaseService {
         });
       }
 
+      // In the language the write stores, where the slug is kept per language.
       const isSlugTaken = (slug: string) =>
-        this.checkFieldUniqueness(params.collectionName, "slug", slug);
+        this.checkFieldUniqueness(
+          params.collectionName,
+          "slug",
+          slug,
+          params.locale ?? null
+        );
       // Whether an untitled draft keeps its title empty, and whether it waits
       // for its address: read once for generation and each later re-sanitize.
       const keepsEmptyTitle = this.keepsEmptyTitle(
@@ -10506,6 +10634,9 @@ export class CollectionMutationService extends BaseService {
       finalData = asDefinedNow(
         await tries.kept("changed", async () => {
           await this.hookService.runBeforeChange({
+            // The language the write stores, which a stored uniqueness hook judges in.
+            locale: params.locale ?? null,
+            entryId: null,
             collection: params.collectionName,
             operation: "create",
             data: validated,
@@ -10514,6 +10645,7 @@ export class CollectionMutationService extends BaseService {
             user: params.user,
             sharedContext,
             req: requestFacts,
+            ...hookCopiedFrom(params.copiedFrom),
           });
 
           // Field-level beforeChange hooks transform the final stored value
@@ -11278,6 +11410,9 @@ export class CollectionMutationService extends BaseService {
           "afterCreate",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // The language the write stores, which a stored uniqueness hook judges in.
+            locale: params.locale ?? null,
+            entryId: null,
             collection: params.collectionName,
             operation: "create",
             data: committed,
@@ -12419,6 +12554,8 @@ export class CollectionMutationService extends BaseService {
     storedHooks: ReturnType<CollectionHookService["getStoredHooks"]>;
     sharedContext: Record<string, unknown>;
     requestFacts: ReturnType<typeof resolveRequestFacts>;
+    /** The language the update stores, `null` for every language or none named. */
+    locale: string | null;
   }): Promise<Record<string, unknown>> {
     // Can modify the operation's arguments (id, data) or throw to abort.
     const beforeOpArgs =
@@ -12452,6 +12589,9 @@ export class CollectionMutationService extends BaseService {
       "beforeUpdate",
       args.storedHooks,
       this.hookService.buildPrebuiltHookContext({
+        // The language the write stores, which a stored uniqueness hook judges in.
+        locale: args.locale,
+        entryId: args.entryId,
         collection: args.collectionName,
         operation: "update",
         data: afterCodeHooks,
@@ -12512,6 +12652,8 @@ export class CollectionMutationService extends BaseService {
     const body: Record<string, unknown> = { status: direction.nextStatus };
 
     const data = await this.beforeUpdateHooks({
+      // The language the write stores, which a stored uniqueness hook judges in.
+      locale: null,
       collectionName: params.collectionName,
       entryId: params.entryId,
       body,
@@ -12536,6 +12678,9 @@ export class CollectionMutationService extends BaseService {
       EVERY_LOCALE
     );
     await this.hookService.runBeforeChange({
+      // The language the write stores, which a stored uniqueness hook judges in.
+      locale: null,
+      entryId: params.entryId,
       collection: params.collectionName,
       operation: "update",
       data,
@@ -14337,6 +14482,9 @@ export class CollectionMutationService extends BaseService {
               "afterUpdate",
               storedHooks,
               this.hookService.buildPrebuiltHookContext({
+                // The language the write stores, which a stored uniqueness hook judges in.
+                locale: null,
+                entryId: params.entryId,
                 collection: params.collectionName,
                 operation: "update",
                 data: run.data,
@@ -15980,6 +16128,21 @@ export class CollectionMutationService extends BaseService {
     }
     return this.inWriteTries(tries =>
       this.setLifecycleAllLocales(WITHDRAW_ALL_LOCALES, params, tries)
+    );
+  }
+
+  /**
+   * The collection's declared fields, as its registry record holds them: what a duplicate reads
+   * to tell which of its values the collection keeps unique, a field made unique in the Schema
+   * Builder included.
+   *
+   * @experimental
+   */
+  async declaredFieldsOf(
+    collectionName: string
+  ): Promise<readonly FieldDefinition[]> {
+    return collectionFields(
+      await this.collectionService.getCollection(collectionName)
     );
   }
 
@@ -20651,6 +20814,8 @@ export class CollectionMutationService extends BaseService {
       const sentBody = body;
       let finalData = await tries.once("beforeUpdate", () =>
         this.beforeUpdateHooks({
+          // The language the write stores, which a stored uniqueness hook judges in.
+          locale: params.locale ?? null,
           collectionName: params.collectionName,
           entryId: params.entryId,
           body: sentBody,
@@ -20697,8 +20862,14 @@ export class CollectionMutationService extends BaseService {
       // from its first title. Made before the field rules judge the save, as
       // a create's address is, so they judge it like any value of the save. A
       // status-only write stays one: its publish is given the address below.
+      // In the language the write stores, where the slug is kept per language.
       const isSlugTaken = (slug: string) =>
-        this.checkFieldUniqueness(params.collectionName, "slug", slug);
+        this.checkFieldUniqueness(
+          params.collectionName,
+          "slug",
+          slug,
+          params.locale ?? null
+        );
       if (!statusOnly) {
         await this.addressFromTitleOnSave({
           data: sent,
@@ -20802,6 +20973,9 @@ export class CollectionMutationService extends BaseService {
       const validated = finalData;
       finalData = await tries.kept("beforeChange", async () => {
         await this.hookService.runBeforeChange({
+          // The language the write stores, which a stored uniqueness hook judges in.
+          locale: params.locale ?? null,
+          entryId: params.entryId,
           collection: params.collectionName,
           operation: "update",
           data: validated,
@@ -23949,6 +24123,9 @@ export class CollectionMutationService extends BaseService {
           "afterUpdate",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // The language the write stores, which a stored uniqueness hook judges in.
+            locale: params.locale ?? null,
+            entryId: params.entryId,
             collection: params.collectionName,
             operation: "update",
             data: afterData,
@@ -25836,6 +26013,9 @@ export class CollectionMutationService extends BaseService {
       "beforeDelete",
       storedHooks,
       this.hookService.buildPrebuiltHookContext({
+        // The language the write stores, which a stored uniqueness hook judges in.
+        locale: null,
+        entryId: null,
         collection: collectionName,
         operation: "delete",
         data: entry,
@@ -26341,6 +26521,9 @@ export class CollectionMutationService extends BaseService {
           "afterDelete",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // The language the write stores, which a stored uniqueness hook judges in.
+            locale: null,
+            entryId: null,
             collection: params.collectionName,
             operation: "delete",
             data: deleted,
@@ -26668,6 +26851,8 @@ export class CollectionMutationService extends BaseService {
           // do not re-enter the pool from inside the transaction.
           executor: tx.getDrizzle(),
           req: requestFacts,
+          // The entry this create copies, from the core's own read of it alone.
+          ...hookCopiedFrom(params.copiedFrom),
         });
 
         const modifiedData = await this.hookService.hookRegistry.execute(
@@ -26682,6 +26867,9 @@ export class CollectionMutationService extends BaseService {
             "beforeCreate",
             storedHooks,
             this.hookService.buildPrebuiltHookContext({
+              // This pipeline writes the default language, as its params name none.
+              locale: null,
+              entryId: null,
               collection: params.collectionName,
               operation: "create",
               data: currentData,
@@ -26816,6 +27004,9 @@ export class CollectionMutationService extends BaseService {
       // would be the gate half-applied.
       if (options.runHooks) {
         await this.hookService.runBeforeChange({
+          // This pipeline writes the default language, as its params name none.
+          locale: null,
+          entryId: null,
           collection: params.collectionName,
           operation: "create",
           data: finalData,
@@ -26825,6 +27016,7 @@ export class CollectionMutationService extends BaseService {
           sharedContext,
           executor: tx.getDrizzle(),
           req: requestFacts,
+          ...hookCopiedFrom(params.copiedFrom),
         });
         await runFieldHooks({
           kind: "collection",
@@ -27176,6 +27368,9 @@ export class CollectionMutationService extends BaseService {
           "afterCreate",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // This pipeline writes the default language, as its params name none.
+            locale: null,
+            entryId: null,
             collection: params.collectionName,
             operation: "create",
             data: entry,
@@ -29454,6 +29649,9 @@ export class CollectionMutationService extends BaseService {
             "beforeUpdate",
             storedHooks,
             this.hookService.buildPrebuiltHookContext({
+              // This pipeline writes the default language, as its params name none.
+              locale: null,
+              entryId: entryId,
               collection: params.collectionName,
               operation: "update",
               data: currentData,
@@ -29575,6 +29773,9 @@ export class CollectionMutationService extends BaseService {
       // gate: the flag means this write runs no user hooks at all.
       if (options.runHooks) {
         await this.hookService.runBeforeChange({
+          // This pipeline writes the default language, as its params name none.
+          locale: null,
+          entryId: entryId,
           collection: params.collectionName,
           operation: "update",
           data: finalData,
@@ -31216,6 +31417,9 @@ export class CollectionMutationService extends BaseService {
           "afterUpdate",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // This pipeline writes the default language, as its params name none.
+            locale: null,
+            entryId: entryId,
             collection: params.collectionName,
             operation: "update",
             data: written,
@@ -31827,6 +32031,9 @@ export class CollectionMutationService extends BaseService {
           "afterDelete",
           storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // The language the write stores, which a stored uniqueness hook judges in.
+            locale: null,
+            entryId: null,
             collection: params.collectionName,
             operation: "delete",
             data: entry,

@@ -2673,7 +2673,16 @@ jobs:
   # script and instrumentation, `nextly`'s Next config helpers and cache
   # handlers, or this workflow. Or when a person asks with the
   # `ci:production-e2e` label, read from the next push after it is added. A
-  # change elsewhere that breaks it is still caught on the push after the merge.
+  # change elsewhere that breaks it is caught after the merge.
+  #
+  # After a merge, a push run rarely reaches it: a newer push cancels a waiting
+  # run on `dev`, and an overtaken run skips its jobs as superseded. So it also
+  # runs on a dispatched run, which is how `main-catch-up` tests a branch's
+  # newest commit when nothing has, and which is never skipped as superseded.
+  # `main-catch-up` counts it among the jobs a tested commit needs, so a commit
+  # whose production tests reached no verdict gets that run. Measured on 24 Dec
+  # 2026, the catch-up dispatched 70 CI runs on `dev` and `main` in nine days,
+  # about 7 a day, so this adds roughly 30 runner-minutes a day.
   #
   # Kept to those paths because runners are shared and pull request runs
   # already queue: measured on 24 Dec 2026, the job took 3.7 minutes median and
@@ -2688,7 +2697,7 @@ jobs:
   e2e-production:
     name: Production browser tests
     needs: [ci]
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.draft != true)
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.draft != true)
     runs-on: ubuntu-latest
     # The remote cache's credentials, unlocked only for a push to `main` or
     # `dev` (see `env:` at the top of this file).

@@ -707,10 +707,12 @@ export async function listMediaUsage(
  * (`media.usage.recorded`) therefore reads as still being built until the
  * rebuild writes this key. The same holds for `media.usage.recorded:2`, whose
  * rows for a block document with its own list of items lack the addresses its
- * nodes name. Raise the format whenever the rows gain something a reader of
- * a complete record relies on.
+ * nodes name, and for `media.usage.recorded:3`: from this format on, the rows
+ * hold the uses in a repeater or a group beside its text, and those of a field
+ * inside a group with no name. Raise the format whenever the rows gain
+ * something a reader of a complete record relies on.
  */
-export const MEDIA_USAGE_RECORDED_KEY = "media.usage.recorded:3";
+export const MEDIA_USAGE_RECORDED_KEY = "media.usage.recorded:4";
 
 /**
  * Which build of the record stands, or `null` while none does: the mark's
