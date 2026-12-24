@@ -115,16 +115,40 @@ async function send(
   return response;
 }
 
-/** Save `fields` as the `articles` collection's, as the Schema Builder's Save does. */
+/**
+ * Save `fields` as the `articles` collection's, as the Schema Builder's Save
+ * does: its review first, then the apply confirming each field the review
+ * lists as removed, by name and by the count of values it showed, as the
+ * admin's change dialog confirms them. A removal the request left unconfirmed
+ * is refused before anything changes.
+ */
 async function saveArticleFields(
   fields: ReadonlyArray<Record<string, unknown>>
 ): Promise<void> {
   const schema = await send("GET", "collections/schema/articles");
   const { schemaVersion } = (await schema.json()) as { schemaVersion: number };
+  const review = await send("POST", "collections/schema/articles/preview", {
+    fields,
+  });
+  const { changes } = (await review.json()) as {
+    changes: { removed: Array<{ name: string; rowCount?: number }> };
+  };
   await send("POST", "collections/schema/articles/apply", {
     fields,
     confirmed: true,
     schemaVersion,
+    resolutions: Object.fromEntries(
+      changes.removed.map(field => [field.name, { action: "confirm_drop" }])
+    ),
+    // Left out where the save removes nothing, as the admin leaves it out.
+    ...(changes.removed.length === 0
+      ? {}
+      : {
+          confirmedDeletions: changes.removed.map(field => ({
+            field: field.name,
+            count: field.rowCount,
+          })),
+        }),
   });
 }
 
