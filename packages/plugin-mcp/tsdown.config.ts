@@ -1,10 +1,15 @@
 import { defineConfig } from "tsdown";
 
 export default defineConfig({
-  // Single Node-safe entry. The protocol surface is a request handler, so
-  // nothing here couples to `next` or `react`: a headless deployment exposes
-  // the same tools as one running the admin panel.
-  entry: ["src/index.ts"],
+  // Two Node-safe entries. The root is the AI-app door, a request handler, so
+  // nothing there couples to `next` or `react`: a headless deployment exposes
+  // the same tools as one running the admin panel. `stdio/index` is the local
+  // server `nextly mcp` loads, published as `./stdio`; it imports no
+  // `@nextlyhq/plugin-sdk`, so it loads in a project that has none.
+  entry: {
+    index: "src/index.ts",
+    "stdio/index": "src/stdio/index.ts",
+  },
   format: ["esm"],
   // `.js` and `.d.ts`, the names the exports map already publishes.
   fixedExtension: false,

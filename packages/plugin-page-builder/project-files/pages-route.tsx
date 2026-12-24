@@ -27,6 +27,7 @@ import {
   loadSiteStyle,
   pageBuilderContent,
   pageBuilderCustomCss,
+  pageBuilderFonts,
   pageBuilderImageCopies,
   pageBuilderLayouts,
   SITE_STYLE_SLUG,
@@ -89,6 +90,9 @@ const route = createPublicContentPage({
     customCss: pageBuilderCustomCss({ plugin: pageBuilderPlugin }),
     // Each image downloaded at about the size it is drawn.
     imageCopies: pageBuilderImageCopies(reader),
+    // The site's fonts from one stylesheet, cached by browsers for good,
+    // rather than repeated in every page.
+    ...pageBuilderFonts(),
     // Asked only on a preview link's request, which is never cached.
     draft: previewDraftGate(),
     // A link to another page of this site opens it without a full reload.

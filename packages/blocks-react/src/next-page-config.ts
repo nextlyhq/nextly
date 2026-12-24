@@ -473,6 +473,16 @@ export interface BlocksPageConfig
    */
   links?: "soft";
   /**
+   * Where the site's font faces are served as a stylesheet of their own, from
+   * the name of their bytes: the page links it and the inline site sheet
+   * carries no `@font-face`. The page builder's `pageBuilderFonts()` sets it
+   * to the stylesheet its route serves. Unset, the font faces stay inline,
+   * as before. A page that shows drafts keeps them inline either way.
+   *
+   * @experimental
+   */
+  fontsStylesheet?: (contentHash: string) => string;
+  /**
    * How a soft link prefetches the page it leads to: `"auto"` (the default,
    * Next.js's own), `"intent"` (once a visitor points at it or focuses it)
    * or `false`. A page that shows drafts never prefetches.

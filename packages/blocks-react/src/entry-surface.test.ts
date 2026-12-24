@@ -164,7 +164,10 @@ const SOURCE_MODULES: ReadonlyArray<{
     // The empty box's attribute is public, so the editor's canvas finds the
     // box by the name the block writes. The block itself is published from
     // the blocks entry; its render and its poster document are its own.
-    internal: ["embed", "posterDocument", "renderEmbed"],
+    // `playerFrame` is the block's player frame, shared with the video rich
+    // text draws so both carry one grant; it is this package's frame-trust
+    // rule, not offered outside it.
+    internal: ["embed", "playerFrame", "posterDocument", "renderEmbed"],
   },
   {
     name: "blocks/heading-anchors",
@@ -1191,6 +1194,9 @@ describe("the next entry", () => {
       // built-in screen sizes where the site states none, so the editor's
       // canvas can be checked against the published page's own answer.
       "routeSiteStyles",
+      // Added deliberately: the site's fonts as their own stylesheet, so the
+      // route serving it gives the same bytes and name a published page links.
+      "siteFontsSheet",
     ]);
   });
 });

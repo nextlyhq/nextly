@@ -91,7 +91,8 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("deletes the account and everything of it, voids its links, tells other plugins and emails the address", async () => {
-      const { db, deps, core, mail, emitted, id, session } = await boot();
+      const { db, deps, core, mail, emitted, recorded, id, session } =
+        await boot();
       await requestPasswordReset(deps, {
         address: "dana@example.com",
         client: null,
@@ -118,6 +119,8 @@ describe.each(getConfiguredTestDialects())(
           payload: { accountId: id },
         },
       ]);
+      // And recorded as the durable event, with the deletion.
+      expect(recorded).toEqual(emitted);
       expect(mail.ofKind("account-deleted").map(email => email.to)).toEqual([
         "dana@example.com",
       ]);

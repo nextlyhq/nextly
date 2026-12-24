@@ -27,6 +27,8 @@ export function flowDeps(
   pacing: { checks: number; waits: number };
   /** Every event the flows emitted, in order. */
   emitted: Array<{ name: string; payload: unknown }>;
+  /** Every durable event the flows recorded, in order. */
+  recorded: Array<{ name: string; payload: unknown }>;
 } {
   const settings = resolveAccountsSettings({ origin: TEST_ORIGIN, ...options });
   const core =
@@ -35,13 +37,20 @@ export function flowDeps(
   const warnings: string[] = [];
   const pacing = { checks: 0, waits: 0 };
   const emitted: Array<{ name: string; payload: unknown }> = [];
+  const recorded: Array<{ name: string; payload: unknown }> = [];
   const deps: FlowDeps = {
     db: core.watch(ctx.db),
     dialect: ctx.dialect,
     core,
     settings,
     mail,
-    events: { emit: (name, payload) => void emitted.push({ name, payload }) },
+    events: {
+      emit: (name, payload) => void emitted.push({ name, payload }),
+      emitDurable: (name, payload) => {
+        recorded.push({ name, payload });
+        return Promise.resolve({ id: `recorded-${recorded.length}` });
+      },
+    },
     // Core's own record of the plugin's people, as a site's flows report to.
     principals: accountPrincipals(ctx),
     // Core's own audit writer, as the started plugin records with.
@@ -60,5 +69,5 @@ export function flowDeps(
     now: () => new Date(core.clock.now()),
   };
 
-  return { deps, core, mail, warnings, pacing, emitted };
+  return { deps, core, mail, warnings, pacing, emitted, recorded };
 }

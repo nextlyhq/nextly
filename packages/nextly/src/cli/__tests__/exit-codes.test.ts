@@ -102,9 +102,15 @@ const OWN: Record<string, string[]> = {
       "users create",
       "users create-admin",
       "users:create-admin",
+      "mcp",
     ].map(name => [
       name,
       [
+        ...(name === "mcp"
+          ? [
+              "2 refused before serving: AI turned off, a database not on this machine, or a saved site that can't be reached as an agent (AI access Off, or not signed in)",
+            ]
+          : []),
         ...(name === "users create"
           ? [
               "2 refused: a database not on this machine, or a role other than admin",
@@ -153,6 +159,7 @@ const OWN: Record<string, string[]> = {
  */
 const MAY_CONNECT = new Set([
   "add",
+  "mcp",
   "ai setup",
   "ai status",
   "ai test",
@@ -281,6 +288,7 @@ describe("every command's help ends with its exit codes", () => {
           OWN[name]?.every(line => !line.includes("with an administrator"))
         )
         .concat([
+          "mcp",
           "migrate",
           "migrate:status",
           "repair-columns",

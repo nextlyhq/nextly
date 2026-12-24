@@ -1,8 +1,53 @@
 /**
- * Which changed singletons fail a file, apart from `shared-module-guards.ts`,
- * which registers hooks when it loads, so that the rule can be tested without
- * registering them a second time.
+ * Which globals are singletons and which changed singletons fail a file, apart
+ * from `shared-module-guards.ts`, which registers hooks when it loads, so that
+ * the rules can be tested without registering them a second time.
  */
+
+/** The names of nextly's string-named singletons: `__nextly<something>`. */
+const SINGLETON_NAME = /^__nextly/;
+
+/**
+ * The keys of nextly's symbol-named singletons, read from the global symbol
+ * registry: `Symbol.for("nextly/<something>")` or `Symbol.for("nextly.<something>")`.
+ */
+const SINGLETON_SYMBOL = /^nextly[./]/;
+
+/**
+ * The process-wide singletons nextly keeps on `target` (`globalThis`), so they
+ * survive a module being loaded twice under Next.js. Two kinds of name, and each
+ * prefix finds the ones added after this was written:
+ *
+ * - a string beginning `__nextly`: the hook, route and filter registries, the DI
+ *   container, the event bus, flags, factories and the rest;
+ * - a registered symbol whose key begins `nextly/` or `nextly.`, as
+ *   `Symbol.for("nextly/cache-components-off-warned")`: what is said once per
+ *   process, the lines waiting for an app's logger, and the rest of the state
+ *   kept that way. A line a file left waiting there would reach the next
+ *   file's logger.
+ *
+ * A symbol-named property that cannot be removed or replaced (defined
+ * non-configurable, as the request-scope stores are) is left out: it was made
+ * so to last the whole process, and could not be put back.
+ */
+export function singletonKeys(target: object): PropertyKey[] {
+  return Reflect.ownKeys(target).filter(key => {
+    if (typeof key === "string") return SINGLETON_NAME.test(key);
+    const registered = Symbol.keyFor(key);
+    return (
+      registered !== undefined &&
+      SINGLETON_SYMBOL.test(registered) &&
+      Reflect.getOwnPropertyDescriptor(target, key)?.configurable === true
+    );
+  });
+}
+
+/** A singleton's name in a report: a string as it is, a symbol as code names it. */
+export function singletonName(key: PropertyKey): string {
+  return typeof key === "symbol"
+    ? `Symbol.for(${JSON.stringify(Symbol.keyFor(key) ?? key.description ?? "")})`
+    : String(key);
+}
 
 /**
  * Singletons a file changes by using them, which a later file cannot depend on,
@@ -31,16 +76,18 @@ export const RESTORED_QUIETLY: ReadonlySet<string> = new Set([
   "__nextly_readUnchanged",
 ]);
 
-/** The report names of the changed singletons a file is failed for. */
+/**
+ * The report names of the changed singletons a file is failed for. Each change
+ * names its singleton (`singletonName`) and its report name: the singleton's, or
+ * `singleton.field` for one of its fields.
+ */
 export function failingSingletons(
-  changed: ReadonlyArray<{ key: string; label: string }>
+  changed: ReadonlyArray<{ singleton: string; label: string }>
 ): string[] {
   return [
     ...new Set(
       changed
-        // A field's slot is keyed by the field, so its singleton is read from
-        // the report name, `singleton.field`.
-        .filter(kept => !RESTORED_QUIETLY.has(kept.label.split(".", 1)[0]))
+        .filter(kept => !RESTORED_QUIETLY.has(kept.singleton))
         .map(kept => kept.label)
     ),
   ];

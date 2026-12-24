@@ -280,10 +280,20 @@ export interface VersionBeforeLoading {
  * what it reads, since the read is fresh.
  */
 export async function versionBeforeLoading(
-  adapter: DrizzleAdapter
+  adapter: DrizzleAdapter,
+  /**
+   * `newDatabase`: the start found the database empty and sets it up itself
+   * (`init/new-database-at-start`). Its version's table is not there yet, so
+   * nothing is read and the version is unknown, as a failed read leaves it,
+   * without the failure a read would report.
+   */
+  options: { newDatabase?: boolean } = {}
 ): Promise<VersionBeforeLoading> {
   const marks = served().marks;
-  const seq = await storedSchemaSeq(adapter, { fresh: true });
+  const seq =
+    options.newDatabase === true
+      ? undefined
+      : await storedSchemaSeq(adapter, { fresh: true });
   return { seq, marks };
 }
 

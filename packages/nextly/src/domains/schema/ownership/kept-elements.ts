@@ -501,31 +501,44 @@ function refuseKeptOverDroppedColumns(
 
 /**
  * Whether a kept element goes with `column`: an index or foreign key naming
- * it, or a check whose expression mentions it as a word. A check is read as
- * text, so a mention inside a string literal counts too: refusing then is the
- * safe side.
+ * it, an index whose expression or partial predicate mentions it, or a check
+ * whose expression mentions it. Expressions and predicates are read as text,
+ * so a mention inside a string literal counts too: going with the column is
+ * the safe side, since the database drops or refuses such an element with it.
+ * Also asked by the history roads (`plugin-owners.ts`), so a part kept for a
+ * departed plugin goes with the column as the push judges it.
  */
-function dependsOnColumn(
+export function dependsOnColumn(
   table: TableSpec | undefined,
-  element: KeptElement,
+  element: Pick<KeptElement, "kind" | "name">,
   column: string
 ): boolean {
   const named = <T extends { name: string }>(list: readonly T[] | undefined) =>
     list?.find(e => e.name === element.name);
   if (element.kind === "index") {
-    return named(table?.indexes)?.columns.includes(column) ?? false;
+    const index = named(table?.indexes);
+    return (
+      (index?.columns.includes(column) ?? false) ||
+      mentions(index?.expression, column) ||
+      mentions(index?.where, column)
+    );
   }
   if (element.kind === "fk") {
     return named(table?.foreignKeys)?.columns.includes(column) ?? false;
   }
   if (element.kind === "check") {
-    const sql = named(table?.checks)?.sql ?? "";
-    const escaped = column.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    return new RegExp(`(^|[^A-Za-z0-9_])${escaped}($|[^A-Za-z0-9_])`, "i").test(
-      sql
-    );
+    return mentions(named(table?.checks)?.sql, column);
   }
   return false;
+}
+
+/** Whether `sql` names `column` as a whole word. */
+function mentions(sql: string | undefined, column: string): boolean {
+  if (sql === undefined || sql === "") return false;
+  const escaped = column.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(^|[^A-Za-z0-9_])${escaped}($|[^A-Za-z0-9_])`, "i").test(
+    sql
+  );
 }
 
 /** The kept elements on one table, by kind. */

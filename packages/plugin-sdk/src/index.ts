@@ -498,6 +498,30 @@ export type {
 } from "nextly";
 
 /**
+ * The passes AI apps hold, for a plugin that opens a door for them.
+ * @experimental `AiAppPasses` (`ctx.auth.aiAppPasses`, present only for a
+ *   plugin declaring `capabilities.auth.aiAppPasses` that the app lists in
+ *   `auth.aiAppPassPlugins`: register its door's
+ *   audience, begin a pass on the signed-in person's consent, exchange its
+ *   one-use code by the app it is bound to, check an access token for that
+ *   audience, renew for that client, revoke by token, end a connection),
+ *   what its calls
+ *   answer (`AiAppPassResult`, `AiAppPassRefusal`, `AiAppConsent`,
+ *   `AiAppPassTokens`) and the pass a checked token belongs to
+ *   (`CheckedAiAppPass`). Core keeps every token and stores only hashes; the
+ *   plugin holds none. Held experimental until the AI apps' door is complete
+ *   (see STABILITY.md).
+ */
+export type {
+  AiAppConsent,
+  AiAppPasses,
+  AiAppPassRefusal,
+  AiAppPassResult,
+  AiAppPassTokens,
+  CheckedAiAppPass,
+} from "nextly";
+
+/**
  * @experimental One kind a plugin writes, as `contributes.audit.kinds` lists
  * it: `{ kind, metadataKeys?, type, label }`, where `type` is the Type the
  * kind's rows are filed under in the activity log and `label` says what the
@@ -1725,6 +1749,37 @@ export {
   type NoticeEmailTiming,
   type NoticeIntent,
   type PluginNoticeKindDeclaration as NoticeKind,
+} from "nextly";
+
+/**
+ * @experimental `defineSuperAdminEmail(declaration)` — declare one email the
+ * plugin may send the site's owners (its super admins), and list it in
+ * `contributes.superAdminEmails`: its `event`, what happened (`label`), why
+ * owners must know (`why`) and how many may go in 24 hours (`perDay`, 1 to 3).
+ * Declaring one is what creates `ctx.notify` (`PluginNotifyApi`), whose
+ * `superAdmins` takes the declaration as its `event` (a bare event name does
+ * not compile; a declaration left out of `contributes.superAdminEmails` is
+ * refused when sent, as `invalid: undeclared-event`), with a plain-text
+ * `subject` and `body`, an
+ * optional `dedupeKey` and an optional `adminPath` (`SuperAdminEmailInput`).
+ * Core sends it to the owners only, in production only, never while the site
+ * is held; at most `perDay` per event and 5 per plugin in 24 hours; prefixed
+ * with the plugin's label; with no link but core's own admin link; and with
+ * one Activity log row per email. It never throws: every outcome is a
+ * `SuperAdminEmailResult`, `SuperAdminEmailSkipReason` and
+ * `SuperAdminEmailProblem` naming why nothing went. Owners can turn each
+ * event off through `/api/plugin-super-admin-emails`; its Settings screen
+ * follows in a later release. Held experimental until a first-party plugin uses it
+ * in production (see STABILITY.md).
+ */
+export {
+  defineSuperAdminEmail,
+  type PluginNotifyApi,
+  type SuperAdminEmailDeclaration,
+  type SuperAdminEmailInput,
+  type SuperAdminEmailProblem,
+  type SuperAdminEmailResult,
+  type SuperAdminEmailSkipReason,
 } from "nextly";
 
 /**

@@ -24,6 +24,7 @@ import {
 } from "react";
 
 import type { PluginUserMenuEntry } from "@admin/components/layout/header/header-visibility";
+import { settingsNavAccess } from "@admin/components/layout/sidebar/lib/has-settings-section";
 import {
   PluginMenuActionDialog,
   usePluginMenuAction,
@@ -203,9 +204,11 @@ function PaletteDialog(): JSX.Element {
   // The go-to sequences lead only where the palette's own Settings rows
   // would: a reader who may not open Users, Roles or Settings is not sent to
   // a refusal by two keystrokes.
-  const { hasPermission } = useCurrentUserPermissions();
+  const { hasPermission, isSuperAdmin } = useCurrentUserPermissions();
   const mayGoTo = (href: string) =>
-    openableSettingsHrefs(hasPermission).has(href);
+    openableSettingsHrefs(settingsNavAccess(hasPermission, isSuperAdmin)).has(
+      href
+    );
 
   useShortcuts(
     [

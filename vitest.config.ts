@@ -3,6 +3,8 @@ import { defineConfig } from "vitest/config";
 // The supported ranges, as create-nextly-app's build inlines them, for the
 // scripts tests that load its source.
 import { frameworkRanges } from "./scripts/framework-ranges.mjs";
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "./scripts/vitest-module-cache.mjs";
 
 /*
  * The lane `pnpm test:scripts` runs, and the only vitest run rooted here.
@@ -30,6 +32,7 @@ export default defineConfig({
     __NEXTLY_FRAMEWORK_RANGES__: JSON.stringify(frameworkRanges()),
   },
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },

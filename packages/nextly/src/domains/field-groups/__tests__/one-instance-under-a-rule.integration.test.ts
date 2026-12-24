@@ -39,6 +39,28 @@ import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
 const VERSIONS = "nextly_versions";
 const PEOPLE = ["refused", "allowed"] as const;
+/**
+ * How a language's held text of a one-instance field group is stored: by field name at the
+ * instance's top level, as the release before the instance-id keys stored it, or keyed by the id
+ * of the instance it was written for (`heldOverlayOf`), as this one does.
+ */
+const HELD_SHAPES = ["by field name", "by instance id"] as const;
+type HeldShape = (typeof HELD_SHAPES)[number];
+/** A held text keyed by its instance's id: one key, an id, over a record of the texts. */
+const keyedByInstance = (value: unknown): [string, Doc] | undefined => {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const entries = Object.entries(value as Doc);
+  if (entries.length !== 1) return undefined;
+  const [[key, texts]] = entries;
+  return /^[0-9a-f-]{36}$/i.test(key) &&
+    texts !== null &&
+    typeof texts === "object" &&
+    !Array.isArray(texts)
+    ? [key, texts as Doc]
+    : undefined;
+};
 type Person = (typeof PEOPLE)[number];
 const published = { status: "published" };
 
@@ -216,9 +238,15 @@ describeEachDialect("one instance under an update rule", dialect => {
       );
     /**
      * The waiting change as an earlier release stored it for a person a rule refused: without the
-     * values of `names`, in whichever part holds them. Answers how many there were to leave out.
+     * values of `names`, in whichever part holds them, and a language's held text in `shape`: by
+     * field name at the instance's top level, as the release before instance-id keys wrote it, or
+     * keyed by its instance's id, as this release writes it. Answers how many there were to leave
+     * out.
      */
-    const leaveOut = async (names: readonly string[]) => {
+    const leaveOut = async (
+      names: readonly string[],
+      shape: HeldShape = "by instance id"
+    ) => {
       const held = (
         await t!.adapter.select<{
           id: string;
@@ -230,16 +258,18 @@ describeEachDialect("one instance under an update rule", dialect => {
       for (const { id, snapshot } of held) {
         const { lead, ...others } = parsed(snapshot);
         if (lead === undefined) continue;
+        // A language's held text is keyed by its instance's id; the shared part's values are not.
+        const keyed = keyedByInstance(lead);
+        const values = keyed ? keyed[1] : (one(lead) ?? {});
         const rest = Object.fromEntries(
-          Object.entries(one(lead) ?? {}).filter(
-            ([name]) => !names.includes(name)
-          )
+          Object.entries(values).filter(([name]) => !names.includes(name))
         );
-        dropped +=
-          Object.keys(one(lead) ?? {}).length - Object.keys(rest).length;
+        dropped += Object.keys(values).length - Object.keys(rest).length;
+        const written =
+          keyed && shape === "by instance id" ? { [keyed[0]]: rest } : rest;
         await t!.adapter.update(
           VERSIONS,
-          { snapshot: { ...others, lead: rest } },
+          { snapshot: { ...others, lead: written } },
           { and: [{ column: "id", op: "=", value: id }] }
         );
       }
@@ -773,9 +803,11 @@ describeEachDialect("one instance under an update rule", dialect => {
   describe.each(["entry", "Single"])(
     "in a change of a %s an earlier release held",
     kind => {
-      it.each(PEOPLE)(
-        "is shown and goes live as it is live, published by the %s person from the form",
-        async person => {
+      it.each(
+        HELD_SHAPES.flatMap(shape => PEOPLE.map(person => ({ shape, person })))
+      )(
+        "is shown and goes live as it is live, published by the $person person from the form (held text $shape)",
+        async ({ shape, person }) => {
           const { ok, save, shown, live, leaveOut } = await boot(
             kind,
             "a field inside",
@@ -786,7 +818,7 @@ describeEachDialect("one instance under an update rule", dialect => {
           await ok(save("allowed", { pin: 7 }));
           await ok(save("refused", { words: "new" }));
           // What makes this the earlier release's change: both values were there to leave out.
-          expect(await leaveOut(["shut", "pin"])).toBe(2);
+          expect(await leaveOut(["shut", "pin"], shape)).toBe(2);
 
           expect(await shown("en", true)).toEqual(live("en", { words: "new" }));
           expect(await shown("de", true)).toEqual(live("de"));

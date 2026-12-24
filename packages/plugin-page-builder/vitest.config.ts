@@ -1,9 +1,13 @@
 import { defineConfig } from "vitest/config";
 
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
 // React JSX in tests uses the automatic runtime; renderToStaticMarkup runs in node.
 export default defineConfig({
   esbuild: { jsx: "automatic", jsxImportSource: "react" },
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },
