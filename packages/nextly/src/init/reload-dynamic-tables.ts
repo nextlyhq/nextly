@@ -161,14 +161,11 @@ interface ReloadDeps {
  */
 async function runReload(label: string, creates: boolean): Promise<boolean> {
   // A reload follows a change to the registry made outside the registry
-  // services (a migration, a schema apply), so the cached rows go first. In
-  // production every remembered translation-table verdict goes with them: the
-  // change may have made or dropped one, which a production process otherwise
-  // remembers until it learns of a schema change. They are resolved again
-  // below, before the reload answers. A development process trusts a verdict
-  // for its time limit only, so it keeps them.
+  // services (a migration, a schema apply), so the cached rows go first, and
+  // in production the translation-table verdicts with them
+  // (`forgetReadinessForReload`), resolved again below before it answers.
   clearRegistryRowCache();
-  if (isProductionStart()) forgetEveryCompanionReadiness();
+  forgetReadinessForReload();
   try {
     const deps = await resolveDeps(label, creates);
     if (!deps) return false;
@@ -222,7 +219,7 @@ async function runReload(label: string, creates: boolean): Promise<boolean> {
     if (deps.createMissingCompanions) {
       await provisionFieldGroupCompanions(deps, failures);
     }
-    if (isProductionStart()) await resolveReadinessAgain(label);
+    await resolveReadinessAgain(label);
 
     if (failures.length > 0) {
       consoleLogger.warn(
@@ -248,14 +245,26 @@ async function runReload(label: string, creates: boolean): Promise<boolean> {
 }
 
 /**
+ * In production, every remembered translation-table verdict forgotten: the change the reload
+ * follows may have made or dropped one, which a production process otherwise remembers until it
+ * learns of a schema change. A development process trusts a verdict for its time limit only, so
+ * it keeps them.
+ */
+function forgetReadinessForReload(): void {
+  if (isProductionStart()) forgetEveryCompanionReadiness();
+}
+
+/**
  * Every translated entity's translation table resolved again, from one listing of the tables,
- * once a production reload has forgotten their verdicts: a write inside a caller's own
- * transaction reads only a remembered verdict (`cachedCompanionReadiness`), and with none it
- * refuses as it would for a missing table, so the reload answers only once they are back. The
- * registries it lists are read once each, into the cache their next lookups read anyway. Never
- * throws: a failure is logged, and the tables resolve on use.
+ * once a production reload has forgotten their verdicts (`forgetReadinessForReload`): a write
+ * inside a caller's own transaction reads only a remembered verdict (`cachedCompanionReadiness`),
+ * and with none it refuses as it would for a missing table, so the reload answers only once they
+ * are back. The registries it lists are read once each, into the cache their next lookups read
+ * anyway. Nothing in development, which forgot nothing. Never throws: a failure is logged, and
+ * the tables resolve on use.
  */
 async function resolveReadinessAgain(label: string): Promise<void> {
+  if (!isProductionStart()) return;
   const [{ getService }, { resolveEveryCompanionReadiness }] =
     await Promise.all([
       import("../di/service-access"),
