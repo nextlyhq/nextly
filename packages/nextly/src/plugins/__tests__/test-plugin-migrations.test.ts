@@ -16,9 +16,16 @@ const PLUGIN = "stops";
 const DIALECTS = ["postgresql", "mysql", "sqlite"] as const;
 
 /** The module that brings the plugin's tables to `tables`, as `migrate:create --plugin` writes it. */
-async function moduleFor(name: string, schemaVersion: number, tableNames: string[], existing: PluginMigration[]): Promise<PluginMigration> {
+async function moduleFor(
+  name: string,
+  schemaVersion: number,
+  tableNames: string[],
+  existing: PluginMigration[]
+): Promise<PluginMigration> {
   const tables = tableNames.map(table => defineTable(table, { id: col.id() }));
-  const tablesByDialect = {} as Parameters<typeof buildPluginMigration>[0]["tablesByDialect"];
+  const tablesByDialect = {} as Parameters<
+    typeof buildPluginMigration
+  >[0]["tablesByDialect"];
   for (const dialect of DIALECTS) {
     tablesByDialect[dialect] = (
       await buildExtensionSchema({
@@ -47,7 +54,9 @@ const untouchable = new Proxy(
   {},
   {
     get(_target, property) {
-      throw new Error(`the adapter was used (${String(property)}) before the refusal`);
+      throw new Error(
+        `the adapter was used (${String(property)}) before the refusal`
+      );
     },
   }
 ) as { dialect: string; getDrizzle(): unknown };
@@ -61,12 +70,16 @@ describe("applyPluginMigrations' stopping point", () => {
       version: "0.0.0",
       nextly: "*",
       schemaVersion: 2,
-      contributes: { schema: { prefix: PLUGIN, tables: [], migrations: [one, two] } },
+      contributes: {
+        schema: { prefix: PLUGIN, tables: [], migrations: [one, two] },
+      },
     });
 
-    const refused = await applyPluginMigrations({ adapter: untouchable }, plugin, { through: "0003_missing" }).catch(
-      (error: unknown) => error
-    );
+    const refused = await applyPluginMigrations(
+      { adapter: untouchable },
+      plugin,
+      { through: "0003_missing" }
+    ).catch((error: unknown) => error);
 
     expect(refused).toMatchObject({ code: "INVALID_INPUT" });
     expect((refused as Error).message).toBe(
@@ -75,11 +88,19 @@ describe("applyPluginMigrations' stopping point", () => {
   });
 
   it("refuses a stopping point for a plugin that ships no modules", async () => {
-    const plugin = definePlugin({ name: "bare", version: "0.0.0", nextly: "*" });
-    const refused = await applyPluginMigrations({ adapter: untouchable }, plugin, { through: "0001_any" }).catch(
-      (error: unknown) => error
-    );
+    const plugin = definePlugin({
+      name: "bare",
+      version: "0.0.0",
+      nextly: "*",
+    });
+    const refused = await applyPluginMigrations(
+      { adapter: untouchable },
+      plugin,
+      { through: "0001_any" }
+    ).catch((error: unknown) => error);
     expect(refused).toMatchObject({ code: "INVALID_INPUT" });
-    expect((refused as Error).message).toBe('The plugin "bare" ships no migration modules to stop at "0001_any".');
+    expect((refused as Error).message).toBe(
+      'The plugin "bare" ships no migration modules to stop at "0001_any".'
+    );
   });
 });

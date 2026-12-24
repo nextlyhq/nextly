@@ -83,6 +83,7 @@ Without it nothing is listed, and the refusal (`PLUGIN_RESOLUTION_ERROR`,
     expect(undeclaredPluginRoutes(myPlugin())).toEqual([]);
   });
   ```
+
 - **Icons:** every icon your plugin names for the admin's sidebar and menus (its own
   `appearance.icon`, its menu items' and their children's, its person's-menu item's) is
   one the admin draws. The admin carries a curated set of Lucide icons, and a name
@@ -99,6 +100,7 @@ Without it nothing is listed, and the refusal (`PLUGIN_RESOLUTION_ERROR`,
     expect(iconsTheAdminCannotDraw(myPlugin())).toEqual([]);
   });
   ```
+
 - **Uninstall:** removing the plugin orphans its tables and `nextly prune` would drop
   only `plugin:*` provenance (see [Schema & data lifecycle](/docs/plugins/schema)).
 
@@ -136,25 +138,32 @@ import {
 import { describe, expect, it } from "vitest";
 import { shopPlugin } from "../src";
 
-describe.each(getConfiguredTestDialects())("an install's upgrade (%s)", dialect => {
-  it("starts on the previous release's modules, then takes this release's", async () => {
-    // The previous release's modules, and a production start on them, with
-    // the plugin declaring the version that release declared.
-    const t = await createTestNextly({
-      ...(dialect === "sqlite" ? {} : { dialect }),
-      plugins: [{ ...shopPlugin, schemaVersion: 1 }],
-      pluginMigrations: { through: { [shopPlugin.name]: "20261014_081712_081_create_carts" } },
+describe.each(getConfiguredTestDialects())(
+  "an install's upgrade (%s)",
+  dialect => {
+    it("starts on the previous release's modules, then takes this release's", async () => {
+      // The previous release's modules, and a production start on them, with
+      // the plugin declaring the version that release declared.
+      const t = await createTestNextly({
+        ...(dialect === "sqlite" ? {} : { dialect }),
+        plugins: [{ ...shopPlugin, schemaVersion: 1 }],
+        pluginMigrations: {
+          through: { [shopPlugin.name]: "20261014_081712_081_create_carts" },
+        },
+      });
+      expect(await t.adapter.tableExists("shop__carts")).toBe(true);
+
+      // This release's modules, applied as the upgrade's `nextly migrate` would.
+      const { applied } = await applyPluginMigrations(t, shopPlugin);
+      expect(applied).toEqual([
+        `plugin:${shopPlugin.name}/20261014_095849_966_create_orders`,
+      ]);
+      expect(await t.adapter.tableExists("shop__orders")).toBe(true);
+
+      await t.destroy();
     });
-    expect(await t.adapter.tableExists("shop__carts")).toBe(true);
-
-    // This release's modules, applied as the upgrade's `nextly migrate` would.
-    const { applied } = await applyPluginMigrations(t, shopPlugin);
-    expect(applied).toEqual([`plugin:${shopPlugin.name}/20261014_095849_966_create_orders`]);
-    expect(await t.adapter.tableExists("shop__orders")).toBe(true);
-
-    await t.destroy();
-  });
-});
+  }
+);
 ```
 
 A collection your plugin contributes belongs to the app: the app's own migrations

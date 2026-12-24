@@ -165,7 +165,9 @@ export async function migrateForTest(
   });
   // An empty directory: the runner reads the app's migration files from one,
   // and a plugin's test has none to apply.
-  const migrationsDir = await mkdtemp(join(tmpdir(), "nextly-plugin-migrations-"));
+  const migrationsDir = await mkdtemp(
+    join(tmpdir(), "nextly-plugin-migrations-")
+  );
   const events = new SchemaEventsRepository(db as never, dialect);
   // The ledger's applied rows before the run, read only once it exists: what
   // the run adds to them is what it applied.
@@ -173,7 +175,9 @@ export async function migrateForTest(
     if (!(await runner.tableExists("nextly_schema_events"))) return [];
     return (await events.listFileApplies())
       .filter(row => row.status === "applied" && row.filename !== null)
-      .sort((x, y) => Number(new Date(x.startedAt)) - Number(new Date(y.startedAt)))
+      .sort(
+        (x, y) => Number(new Date(x.startedAt)) - Number(new Date(y.startedAt))
+      )
       .map(row => row.filename as string);
   };
   const before = new Set(await appliedRows());
@@ -199,13 +203,21 @@ export async function migrateForTest(
     );
     for (const set of sets) {
       if (recorded.has(pluginLifecycleKey(set.pluginName))) continue;
-      await recordPluginLifecycle(events, set.pluginName, { state: "installed" });
+      await recordPluginLifecycle(events, set.pluginName, {
+        state: "installed",
+      });
     }
     const ours = new Set(
-      sets.flatMap(set => set.migrations.map(module => qualifiedFilename(set.pluginName, module.name)))
+      sets.flatMap(set =>
+        set.migrations.map(module =>
+          qualifiedFilename(set.pluginName, module.name)
+        )
+      )
     );
     return {
-      applied: (await appliedRows()).filter(name => ours.has(name) && !before.has(name)),
+      applied: (await appliedRows()).filter(
+        name => ours.has(name) && !before.has(name)
+      ),
     };
   } finally {
     await rm(migrationsDir, { recursive: true, force: true });

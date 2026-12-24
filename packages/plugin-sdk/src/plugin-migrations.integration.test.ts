@@ -31,7 +31,11 @@ afterEach(async () => {
 const on = (dialect: TestDialect) => (dialect === "sqlite" ? {} : { dialect });
 
 /** A table's column names, as the database holds them. */
-async function columnsOf(t: TestNextly, dialect: TestDialect, table: string): Promise<string[]> {
+async function columnsOf(
+  t: TestNextly,
+  dialect: TestDialect,
+  table: string
+): Promise<string[]> {
   const sql =
     dialect === "sqlite"
       ? `SELECT name FROM pragma_table_info('${table}')`
@@ -44,11 +48,18 @@ async function columnsOf(t: TestNextly, dialect: TestDialect, table: string): Pr
 
 /** The ledger's applied rows for the fixture's modules, by ledger name. */
 async function appliedModules(t: TestNextly): Promise<string[]> {
-  const rows = await t.adapter.select<{ event_type?: string; eventType?: string; status: string; filename: string | null }>(
-    "nextly_schema_events"
-  );
+  const rows = await t.adapter.select<{
+    event_type?: string;
+    eventType?: string;
+    status: string;
+    filename: string | null;
+  }>("nextly_schema_events");
   return rows
-    .filter(row => (row.event_type ?? row.eventType) === "file_apply" && row.status === "applied")
+    .filter(
+      row =>
+        (row.event_type ?? row.eventType) === "file_apply" &&
+        row.status === "applied"
+    )
     .map(row => row.filename ?? "")
     .filter(name => name.startsWith(`plugin:${SHELF_PLUGIN}/`))
     .sort();
@@ -84,69 +95,96 @@ describe("the fixture's modules", () => {
   });
 });
 
-describe.each(getConfiguredTestDialects())("a plugin's migration modules in its own test (%s)", dialect => {
-  it("applies the modules through the runner up to a stopping point, then only the rest", async () => {
-    current = await createTestNextly(on(dialect));
+describe.each(getConfiguredTestDialects())(
+  "a plugin's migration modules in its own test (%s)",
+  dialect => {
+    it("applies the modules through the runner up to a stopping point, then only the rest", async () => {
+      current = await createTestNextly(on(dialect));
 
-    const upTo = await applyPluginMigrations(current, shelfPlugin, { through: first });
-    expect(upTo.applied).toEqual([`plugin:${SHELF_PLUGIN}/${first}`]);
-    expect(await current.adapter.tableExists("shelf__books")).toBe(true);
-    expect(await current.adapter.tableExists("shelf__labels")).toBe(false);
-    expect(await appliedModules(current)).toEqual([`plugin:${SHELF_PLUGIN}/${first}`]);
+      const upTo = await applyPluginMigrations(current, shelfPlugin, {
+        through: first,
+      });
+      expect(upTo.applied).toEqual([`plugin:${SHELF_PLUGIN}/${first}`]);
+      expect(await current.adapter.tableExists("shelf__books")).toBe(true);
+      expect(await current.adapter.tableExists("shelf__labels")).toBe(false);
+      expect(await appliedModules(current)).toEqual([
+        `plugin:${SHELF_PLUGIN}/${first}`,
+      ]);
 
-    const rest = await applyPluginMigrations(current, shelfPlugin);
-    expect(rest.applied).toEqual([`plugin:${SHELF_PLUGIN}/${second}`]);
-    expect(await current.adapter.tableExists("shelf__labels")).toBe(true);
-    expect(await appliedModules(current)).toEqual(
-      [`plugin:${SHELF_PLUGIN}/${first}`, `plugin:${SHELF_PLUGIN}/${second}`].sort()
-    );
-  });
-
-  it("starts on the tables the modules made, with the development push off", async () => {
-    current = await createTestNextly({ ...on(dialect), plugins: [withUnmigratedColumn], pluginMigrations: true });
-    expect(await columnsOf(current, dialect, "shelf__books")).not.toContain("subtitle");
-    expect(await columnsOf(current, dialect, "shelf__books")).toContain("title");
-  });
-
-  it("adds the column through the development push when no modules lay the database down", async () => {
-    // The control for the test above: the same plugin, started as the harness
-    // starts by default, gains the column its modules never create.
-    current = await createTestNextly({ ...on(dialect), plugins: [withUnmigratedColumn] });
-    expect(await columnsOf(current, dialect, "shelf__books")).toContain("subtitle");
-  });
-
-  it("refuses the start, as an install's does, when the plugin's schema is ahead of its applied modules", async () => {
-    const refused = await createTestNextly({
-      ...on(dialect),
-      plugins: [shelfPlugin],
-      pluginMigrations: { through: { [SHELF_PLUGIN]: first } },
-    }).then(
-      instance => {
-        current = instance;
-        return undefined;
-      },
-      (error: unknown) => error
-    );
-    expect(refused).toMatchObject({ code: "PLUGIN_SCHEMA_BEHIND" });
-  });
-
-  it("starts on an earlier release's modules, then takes the rest as the upgrade's run does", async () => {
-    // The plugin as the first release declared it: the version its first module ends at.
-    current = await createTestNextly({
-      ...on(dialect),
-      plugins: [{ ...shelfPlugin, schemaVersion: 1 }],
-      pluginMigrations: { through: { [SHELF_PLUGIN]: first } },
+      const rest = await applyPluginMigrations(current, shelfPlugin);
+      expect(rest.applied).toEqual([`plugin:${SHELF_PLUGIN}/${second}`]);
+      expect(await current.adapter.tableExists("shelf__labels")).toBe(true);
+      expect(await appliedModules(current)).toEqual(
+        [
+          `plugin:${SHELF_PLUGIN}/${first}`,
+          `plugin:${SHELF_PLUGIN}/${second}`,
+        ].sort()
+      );
     });
-    expect(await current.adapter.tableExists("shelf__books")).toBe(true);
-    expect(await current.adapter.tableExists("shelf__labels")).toBe(false);
 
-    const rest = await applyPluginMigrations(current, shelfPlugin);
-    expect(rest.applied).toEqual([`plugin:${SHELF_PLUGIN}/${second}`]);
-    expect(await current.adapter.tableExists("shelf__labels")).toBe(true);
-  });
+    it("starts on the tables the modules made, with the development push off", async () => {
+      current = await createTestNextly({
+        ...on(dialect),
+        plugins: [withUnmigratedColumn],
+        pluginMigrations: true,
+      });
+      expect(await columnsOf(current, dialect, "shelf__books")).not.toContain(
+        "subtitle"
+      );
+      expect(await columnsOf(current, dialect, "shelf__books")).toContain(
+        "title"
+      );
+    });
 
-  it("starts once every module is applied", async () => {
-    current = await createTestNextly({ ...on(dialect), plugins: [shelfPlugin], pluginMigrations: true });
-    expect(await current.adapter.tableExists("shelf__labels")).toBe(true);
-  });
-});
+    it("adds the column through the development push when no modules lay the database down", async () => {
+      // The control for the test above: the same plugin, started as the harness
+      // starts by default, gains the column its modules never create.
+      current = await createTestNextly({
+        ...on(dialect),
+        plugins: [withUnmigratedColumn],
+      });
+      expect(await columnsOf(current, dialect, "shelf__books")).toContain(
+        "subtitle"
+      );
+    });
+
+    it("refuses the start, as an install's does, when the plugin's schema is ahead of its applied modules", async () => {
+      const refused = await createTestNextly({
+        ...on(dialect),
+        plugins: [shelfPlugin],
+        pluginMigrations: { through: { [SHELF_PLUGIN]: first } },
+      }).then(
+        instance => {
+          current = instance;
+          return undefined;
+        },
+        (error: unknown) => error
+      );
+      expect(refused).toMatchObject({ code: "PLUGIN_SCHEMA_BEHIND" });
+    });
+
+    it("starts on an earlier release's modules, then takes the rest as the upgrade's run does", async () => {
+      // The plugin as the first release declared it: the version its first module ends at.
+      current = await createTestNextly({
+        ...on(dialect),
+        plugins: [{ ...shelfPlugin, schemaVersion: 1 }],
+        pluginMigrations: { through: { [SHELF_PLUGIN]: first } },
+      });
+      expect(await current.adapter.tableExists("shelf__books")).toBe(true);
+      expect(await current.adapter.tableExists("shelf__labels")).toBe(false);
+
+      const rest = await applyPluginMigrations(current, shelfPlugin);
+      expect(rest.applied).toEqual([`plugin:${SHELF_PLUGIN}/${second}`]);
+      expect(await current.adapter.tableExists("shelf__labels")).toBe(true);
+    });
+
+    it("starts once every module is applied", async () => {
+      current = await createTestNextly({
+        ...on(dialect),
+        plugins: [shelfPlugin],
+        pluginMigrations: true,
+      });
+      expect(await current.adapter.tableExists("shelf__labels")).toBe(true);
+    });
+  }
+);

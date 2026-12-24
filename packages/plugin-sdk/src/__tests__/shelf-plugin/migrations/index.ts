@@ -8,7 +8,4 @@ import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 import migration0 from "./20261224_061727_273_create_books";
 import migration1 from "./20261224_061731_132_create_labels";
 
-export const migrations: PluginMigration[] = [
-  migration0,
-  migration1,
-];
+export const migrations: PluginMigration[] = [migration0, migration1];

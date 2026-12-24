@@ -5,362 +5,356 @@
 import type { PluginMigration } from "@nextlyhq/plugin-sdk/schema";
 
 export default {
-  "name": "20261224_061731_132_create_labels",
-  "schemaVersion": 2,
-  "checksum": "9ee050aa231b307a2a2ac4651aabd1c715387f82c56f492eed89aacd236f12d5",
-  "dialects": {
-    "postgresql": {
-      "up": [
-        "CREATE TABLE \"shelf__labels\" (\n  \"id\" text PRIMARY KEY NOT NULL,\n  \"name\" varchar(255) NOT NULL,\n  \"created_at\" timestamp NOT NULL DEFAULT now(),\n  \"updated_at\" timestamp NOT NULL DEFAULT now()\n)"
+  name: "20261224_061731_132_create_labels",
+  schemaVersion: 2,
+  checksum: "9ee050aa231b307a2a2ac4651aabd1c715387f82c56f492eed89aacd236f12d5",
+  dialects: {
+    postgresql: {
+      up: [
+        'CREATE TABLE "shelf__labels" (\n  "id" text PRIMARY KEY NOT NULL,\n  "name" varchar(255) NOT NULL,\n  "created_at" timestamp NOT NULL DEFAULT now(),\n  "updated_at" timestamp NOT NULL DEFAULT now()\n)',
       ],
-      "down": [
-        "DROP TABLE \"shelf__labels\" CASCADE"
-      ]
+      down: ['DROP TABLE "shelf__labels" CASCADE'],
     },
-    "mysql": {
-      "up": [
-        "CREATE TABLE `shelf__labels` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `name` varchar(255) NOT NULL,\n  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP\n)"
+    mysql: {
+      up: [
+        "CREATE TABLE `shelf__labels` (\n  `id` varchar(36) PRIMARY KEY NOT NULL,\n  `name` varchar(255) NOT NULL,\n  `created_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP,\n  `updated_at` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP\n)",
       ],
-      "down": [
-        "DROP TABLE `shelf__labels`"
-      ]
+      down: ["DROP TABLE `shelf__labels`"],
     },
-    "sqlite": {
-      "up": [
-        "CREATE TABLE \"shelf__labels\" (\n  \"id\" text PRIMARY KEY NOT NULL,\n  \"name\" text NOT NULL,\n  \"created_at\" integer NOT NULL DEFAULT (strftime('%s', 'now')),\n  \"updated_at\" integer NOT NULL DEFAULT (strftime('%s', 'now'))\n)"
+    sqlite: {
+      up: [
+        'CREATE TABLE "shelf__labels" (\n  "id" text PRIMARY KEY NOT NULL,\n  "name" text NOT NULL,\n  "created_at" integer NOT NULL DEFAULT (strftime(\'%s\', \'now\')),\n  "updated_at" integer NOT NULL DEFAULT (strftime(\'%s\', \'now\'))\n)',
       ],
-      "down": [
-        "DROP TABLE \"shelf__labels\""
-      ]
-    }
+      down: ['DROP TABLE "shelf__labels"'],
+    },
   },
-  "snapshot": {
-    "postgresql": {
-      "tables": [
+  snapshot: {
+    postgresql: {
+      tables: [
         {
-          "name": "shelf__books",
-          "columns": [
+          name: "shelf__books",
+          columns: [
             {
-              "name": "id",
-              "type": "text",
-              "nullable": false,
-              "primaryKey": true
+              name: "id",
+              type: "text",
+              nullable: false,
+              primaryKey: true,
             },
             {
-              "name": "title",
-              "type": "varchar(255)",
-              "nullable": false
+              name: "title",
+              type: "varchar(255)",
+              nullable: false,
             },
             {
-              "name": "created_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "now()"
+              name: "created_at",
+              type: "timestamp",
+              nullable: false,
+              default: "now()",
             },
             {
-              "name": "updated_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "now()"
-            }
+              name: "updated_at",
+              type: "timestamp",
+              nullable: false,
+              default: "now()",
+            },
           ],
-          "indexes": [],
-          "foreignKeys": [],
-          "checks": []
+          indexes: [],
+          foreignKeys: [],
+          checks: [],
         },
         {
-          "name": "shelf__labels",
-          "columns": [
+          name: "shelf__labels",
+          columns: [
             {
-              "name": "id",
-              "type": "text",
-              "nullable": false,
-              "primaryKey": true
+              name: "id",
+              type: "text",
+              nullable: false,
+              primaryKey: true,
             },
             {
-              "name": "name",
-              "type": "varchar(255)",
-              "nullable": false
+              name: "name",
+              type: "varchar(255)",
+              nullable: false,
             },
             {
-              "name": "created_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "now()"
+              name: "created_at",
+              type: "timestamp",
+              nullable: false,
+              default: "now()",
             },
             {
-              "name": "updated_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "now()"
-            }
+              name: "updated_at",
+              type: "timestamp",
+              nullable: false,
+              default: "now()",
+            },
           ],
-          "indexes": [],
-          "foreignKeys": [],
-          "checks": []
-        }
-      ]
+          indexes: [],
+          foreignKeys: [],
+          checks: [],
+        },
+      ],
     },
-    "mysql": {
-      "tables": [
+    mysql: {
+      tables: [
         {
-          "name": "shelf__books",
-          "columns": [
+          name: "shelf__books",
+          columns: [
             {
-              "name": "id",
-              "type": "varchar(36)",
-              "nullable": false,
-              "primaryKey": true
+              name: "id",
+              type: "varchar(36)",
+              nullable: false,
+              primaryKey: true,
             },
             {
-              "name": "title",
-              "type": "varchar(255)",
-              "nullable": false
+              name: "title",
+              type: "varchar(255)",
+              nullable: false,
             },
             {
-              "name": "created_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "CURRENT_TIMESTAMP"
+              name: "created_at",
+              type: "timestamp",
+              nullable: false,
+              default: "CURRENT_TIMESTAMP",
             },
             {
-              "name": "updated_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "CURRENT_TIMESTAMP"
-            }
+              name: "updated_at",
+              type: "timestamp",
+              nullable: false,
+              default: "CURRENT_TIMESTAMP",
+            },
           ],
-          "indexes": [],
-          "foreignKeys": [],
-          "checks": []
+          indexes: [],
+          foreignKeys: [],
+          checks: [],
         },
         {
-          "name": "shelf__labels",
-          "columns": [
+          name: "shelf__labels",
+          columns: [
             {
-              "name": "id",
-              "type": "varchar(36)",
-              "nullable": false,
-              "primaryKey": true
+              name: "id",
+              type: "varchar(36)",
+              nullable: false,
+              primaryKey: true,
             },
             {
-              "name": "name",
-              "type": "varchar(255)",
-              "nullable": false
+              name: "name",
+              type: "varchar(255)",
+              nullable: false,
             },
             {
-              "name": "created_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "CURRENT_TIMESTAMP"
+              name: "created_at",
+              type: "timestamp",
+              nullable: false,
+              default: "CURRENT_TIMESTAMP",
             },
             {
-              "name": "updated_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "CURRENT_TIMESTAMP"
-            }
+              name: "updated_at",
+              type: "timestamp",
+              nullable: false,
+              default: "CURRENT_TIMESTAMP",
+            },
           ],
-          "indexes": [],
-          "foreignKeys": [],
-          "checks": []
-        }
-      ]
+          indexes: [],
+          foreignKeys: [],
+          checks: [],
+        },
+      ],
     },
-    "sqlite": {
-      "tables": [
+    sqlite: {
+      tables: [
         {
-          "name": "shelf__books",
-          "columns": [
+          name: "shelf__books",
+          columns: [
             {
-              "name": "id",
-              "type": "text",
-              "nullable": false,
-              "primaryKey": true
+              name: "id",
+              type: "text",
+              nullable: false,
+              primaryKey: true,
             },
             {
-              "name": "title",
-              "type": "text",
-              "nullable": false
+              name: "title",
+              type: "text",
+              nullable: false,
             },
             {
-              "name": "created_at",
-              "type": "integer",
-              "nullable": false,
-              "default": "(strftime('%s', 'now'))"
+              name: "created_at",
+              type: "integer",
+              nullable: false,
+              default: "(strftime('%s', 'now'))",
             },
             {
-              "name": "updated_at",
-              "type": "integer",
-              "nullable": false,
-              "default": "(strftime('%s', 'now'))"
-            }
+              name: "updated_at",
+              type: "integer",
+              nullable: false,
+              default: "(strftime('%s', 'now'))",
+            },
           ],
-          "indexes": [],
-          "foreignKeys": [],
-          "checks": []
+          indexes: [],
+          foreignKeys: [],
+          checks: [],
         },
         {
-          "name": "shelf__labels",
-          "columns": [
+          name: "shelf__labels",
+          columns: [
             {
-              "name": "id",
-              "type": "text",
-              "nullable": false,
-              "primaryKey": true
+              name: "id",
+              type: "text",
+              nullable: false,
+              primaryKey: true,
             },
             {
-              "name": "name",
-              "type": "text",
-              "nullable": false
+              name: "name",
+              type: "text",
+              nullable: false,
             },
             {
-              "name": "created_at",
-              "type": "integer",
-              "nullable": false,
-              "default": "(strftime('%s', 'now'))"
+              name: "created_at",
+              type: "integer",
+              nullable: false,
+              default: "(strftime('%s', 'now'))",
             },
             {
-              "name": "updated_at",
-              "type": "integer",
-              "nullable": false,
-              "default": "(strftime('%s', 'now'))"
-            }
+              name: "updated_at",
+              type: "integer",
+              nullable: false,
+              default: "(strftime('%s', 'now'))",
+            },
           ],
-          "indexes": [],
-          "foreignKeys": [],
-          "checks": []
-        }
-      ]
-    }
+          indexes: [],
+          foreignKeys: [],
+          checks: [],
+        },
+      ],
+    },
   },
-  "before": {
-    "postgresql": {
-      "tables": [
+  before: {
+    postgresql: {
+      tables: [
         {
-          "name": "shelf__books",
-          "columns": [
+          name: "shelf__books",
+          columns: [
             {
-              "name": "id",
-              "type": "text",
-              "nullable": false,
-              "primaryKey": true
+              name: "id",
+              type: "text",
+              nullable: false,
+              primaryKey: true,
             },
             {
-              "name": "title",
-              "type": "varchar(255)",
-              "nullable": false
+              name: "title",
+              type: "varchar(255)",
+              nullable: false,
             },
             {
-              "name": "created_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "now()"
+              name: "created_at",
+              type: "timestamp",
+              nullable: false,
+              default: "now()",
             },
             {
-              "name": "updated_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "now()"
-            }
+              name: "updated_at",
+              type: "timestamp",
+              nullable: false,
+              default: "now()",
+            },
           ],
-          "indexes": [],
-          "foreignKeys": [],
-          "checks": []
-        }
-      ]
+          indexes: [],
+          foreignKeys: [],
+          checks: [],
+        },
+      ],
     },
-    "mysql": {
-      "tables": [
+    mysql: {
+      tables: [
         {
-          "name": "shelf__books",
-          "columns": [
+          name: "shelf__books",
+          columns: [
             {
-              "name": "id",
-              "type": "varchar(36)",
-              "nullable": false,
-              "primaryKey": true
+              name: "id",
+              type: "varchar(36)",
+              nullable: false,
+              primaryKey: true,
             },
             {
-              "name": "title",
-              "type": "varchar(255)",
-              "nullable": false
+              name: "title",
+              type: "varchar(255)",
+              nullable: false,
             },
             {
-              "name": "created_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "CURRENT_TIMESTAMP"
+              name: "created_at",
+              type: "timestamp",
+              nullable: false,
+              default: "CURRENT_TIMESTAMP",
             },
             {
-              "name": "updated_at",
-              "type": "timestamp",
-              "nullable": false,
-              "default": "CURRENT_TIMESTAMP"
-            }
+              name: "updated_at",
+              type: "timestamp",
+              nullable: false,
+              default: "CURRENT_TIMESTAMP",
+            },
           ],
-          "indexes": [],
-          "foreignKeys": [],
-          "checks": []
-        }
-      ]
+          indexes: [],
+          foreignKeys: [],
+          checks: [],
+        },
+      ],
     },
-    "sqlite": {
-      "tables": [
+    sqlite: {
+      tables: [
         {
-          "name": "shelf__books",
-          "columns": [
+          name: "shelf__books",
+          columns: [
             {
-              "name": "id",
-              "type": "text",
-              "nullable": false,
-              "primaryKey": true
+              name: "id",
+              type: "text",
+              nullable: false,
+              primaryKey: true,
             },
             {
-              "name": "title",
-              "type": "text",
-              "nullable": false
+              name: "title",
+              type: "text",
+              nullable: false,
             },
             {
-              "name": "created_at",
-              "type": "integer",
-              "nullable": false,
-              "default": "(strftime('%s', 'now'))"
+              name: "created_at",
+              type: "integer",
+              nullable: false,
+              default: "(strftime('%s', 'now'))",
             },
             {
-              "name": "updated_at",
-              "type": "integer",
-              "nullable": false,
-              "default": "(strftime('%s', 'now'))"
-            }
+              name: "updated_at",
+              type: "integer",
+              nullable: false,
+              default: "(strftime('%s', 'now'))",
+            },
           ],
-          "indexes": [],
-          "foreignKeys": [],
-          "checks": []
-        }
-      ]
-    }
+          indexes: [],
+          foreignKeys: [],
+          checks: [],
+        },
+      ],
+    },
   },
-  "contributed": {
-    "postgresql": {
-      "tables": []
+  contributed: {
+    postgresql: {
+      tables: [],
     },
-    "mysql": {
-      "tables": []
+    mysql: {
+      tables: [],
     },
-    "sqlite": {
-      "tables": []
-    }
+    sqlite: {
+      tables: [],
+    },
   },
-  "contributedBefore": {
-    "postgresql": {
-      "tables": []
+  contributedBefore: {
+    postgresql: {
+      tables: [],
     },
-    "mysql": {
-      "tables": []
+    mysql: {
+      tables: [],
     },
-    "sqlite": {
-      "tables": []
-    }
-  }
+    sqlite: {
+      tables: [],
+    },
+  },
 } satisfies PluginMigration as PluginMigration;
