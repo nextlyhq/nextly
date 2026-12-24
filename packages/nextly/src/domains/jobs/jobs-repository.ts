@@ -566,9 +566,10 @@ export class JobsRepository {
     return this.db.select<JobSummaryRow>(JOBS, {
       columns: [...SUMMARY_COLUMNS],
       ...(() => {
-        const conditions: Array<Record<string, unknown>> = [];
+        // Typed as the adapter's where clause, so the shared Stuck condition fits beside these.
+        const conditions: NonNullable<WhereClause["and"]> = [];
         if (input.states !== undefined && input.states.length > 0) {
-          const inStates = {
+          const inStates: NonNullable<WhereClause["and"]>[number] = {
             column: "state",
             op: "IN",
             value: [...input.states],
