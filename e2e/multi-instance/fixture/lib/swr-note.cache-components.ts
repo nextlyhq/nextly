@@ -8,7 +8,12 @@
 import { cacheLife, cacheTag } from "next/cache";
 
 import { fillSwrNote } from "./swr-fill";
-import { SWR_NOTE_TAG, SWR_REMOTE_TAG } from "./swr-names";
+import {
+  SWR_ALONE_READS,
+  SWR_NOTE_TAG,
+  SWR_REMOTE_TAG,
+  type SwrAloneRead,
+} from "./swr-names";
 
 /** The note, cached for an hour under {@link SWR_NOTE_TAG}. */
 export async function readSwrNote(): Promise<string | null> {
@@ -27,4 +32,14 @@ export async function readSwrRemoteNote(): Promise<string | null> {
   cacheTag(SWR_REMOTE_TAG);
   cacheLife({ stale: 300, revalidate: 3600, expire: 86_400 });
   return fillSwrNote("swr-remote");
+}
+
+/** The note under `read`'s own key (its argument) and tag, cached for an hour. */
+export async function readSwrAloneNote(
+  read: SwrAloneRead
+): Promise<string | null> {
+  "use cache";
+  cacheTag(SWR_ALONE_READS[read]);
+  cacheLife({ stale: 300, revalidate: 3600, expire: 86_400 });
+  return fillSwrNote(read);
 }

@@ -8,7 +8,12 @@
 import { unstable_cache } from "next/cache";
 
 import { fillSwrNote } from "./swr-fill";
-import { SWR_NOTE_TAG, SWR_REMOTE_TAG } from "./swr-names";
+import {
+  SWR_ALONE_READS,
+  SWR_NOTE_TAG,
+  SWR_REMOTE_TAG,
+  type SwrAloneRead,
+} from "./swr-names";
 
 const swrNote = unstable_cache(() => fillSwrNote("swr"), ["fixture-swr-note"], {
   tags: [SWR_NOTE_TAG],
@@ -32,4 +37,19 @@ export function readSwrNote(): Promise<string | null> {
  */
 export function readSwrRemoteNote(): Promise<string | null> {
   return swrRemoteNote();
+}
+
+const swrAloneNotes = Object.fromEntries(
+  Object.entries(SWR_ALONE_READS).map(([read, tag]) => [
+    read,
+    unstable_cache(() => fillSwrNote(read), [`fixture-swr-${read}-note`], {
+      tags: [tag],
+      revalidate: 3600,
+    }),
+  ])
+) as Record<SwrAloneRead, () => Promise<string | null>>;
+
+/** The note under `read`'s own key and tag, cached for an hour. */
+export function readSwrAloneNote(read: SwrAloneRead): Promise<string | null> {
+  return swrAloneNotes[read]();
 }

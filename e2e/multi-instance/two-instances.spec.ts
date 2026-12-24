@@ -30,6 +30,7 @@ import {
   useLeg,
 } from "./checks";
 import {
+  SWR_ALONE_READS,
   SWR_FILL_MS,
   SWR_NOTE_TAG,
   SWR_REMOTE_TAG,
@@ -55,6 +56,16 @@ const FILL_AFTER_WRITE_MS = 11_000;
 const SWR_ROUTE = "/api/swr-note";
 /** The same through `"use cache: remote"`, with Cache Components on. */
 const SWR_REMOTE_ROUTE = "/api/swr-note-remote";
+/**
+ * The immediate expiry and short window checks' own reads, each under its own
+ * key and tag. On the read the `"max"` check marked, an entry may still be
+ * stale when the next check starts: with Cache Components off, a refresh
+ * stored after another one with no read between is dated a fill window back,
+ * before the mark, so it is refreshed again on its next read, and a control
+ * read would set off a refresh that picks up the change made in the database.
+ */
+const SWR_IMMEDIATE_ROUTE = "/api/swr-note-alone?read=immediate";
+const SWR_WINDOW_ROUTE = "/api/swr-note-alone?read=window";
 
 /**
  * The longest an answer served from the cache may take: well under the fill,
@@ -312,16 +323,16 @@ for (const leg of LEGS) {
       request,
     }) => {
       const { a, b } = running();
-      const before = await noteOn(request, b, SWR_ROUTE);
+      const before = await noteOn(request, b, SWR_IMMEDIATE_ROUTE);
       running().writeOutsideRequest("swr-immediate", true);
       await pause(6_000);
-      expect(await noteOn(request, b, SWR_ROUTE)).toBe(before);
+      expect(await noteOn(request, b, SWR_IMMEDIATE_ROUTE)).toBe(before);
 
-      await markTags(request, a, [SWR_NOTE_TAG], { expire: 0 });
+      await markTags(request, a, [SWR_ALONE_READS.immediate], { expire: 0 });
       const answers = await answersUntil(
         request,
         b,
-        SWR_ROUTE,
+        SWR_IMMEDIATE_ROUTE,
         "swr-immediate"
       );
 
@@ -334,23 +345,25 @@ for (const leg of LEGS) {
         answers[first]?.ms,
         `answers on ${b.name}: ${JSON.stringify(answers)}`
       ).toBeGreaterThanOrEqual(SWR_FILL_MS);
-      expect(await noteOn(request, b, SWR_ROUTE)).toBe("swr-immediate");
+      expect(await noteOn(request, b, SWR_IMMEDIATE_ROUTE)).toBe(
+        "swr-immediate"
+      );
     });
 
     test("a short window no read fell inside leaves a cold read on both instances", async ({
       request,
     }) => {
       const { a, b } = running();
-      const before = await noteOn(request, a, SWR_ROUTE);
-      expect(await noteOn(request, b, SWR_ROUTE)).toBe(before);
+      const before = await noteOn(request, a, SWR_WINDOW_ROUTE);
+      expect(await noteOn(request, b, SWR_WINDOW_ROUTE)).toBe(before);
       running().writeOutsideRequest("swr-window", true);
 
-      await markTags(request, a, [SWR_NOTE_TAG], { expire: 5 });
+      await markTags(request, a, [SWR_ALONE_READS.window], { expire: 5 });
       // Past the window and a lookup interval, with no read of the note.
       await pause(5_000 + 6_000);
 
       for (const instance of [a, b]) {
-        const answer = await timedNote(request, instance, SWR_ROUTE);
+        const answer = await timedNote(request, instance, SWR_WINDOW_ROUTE);
         expect(answer.value, `instance ${instance.name}`).toBe("swr-window");
         expect(answer.ms, `instance ${instance.name}`).toBeGreaterThanOrEqual(
           SWR_FILL_MS
