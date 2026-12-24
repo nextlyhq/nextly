@@ -133,7 +133,10 @@ export function RailColumn({
         <nav
           ref={listRef}
           onScroll={measure}
-          className="flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto px-3 py-1 [scrollbar-width:none]"
+          // `scroll-py-1`: an entry scrolled into view by the keyboard stops a
+          // ring's width inside the edge, so its focus ring (and the offset
+          // inside it) is never cut off by the scrolling list.
+          className="flex min-h-0 w-full flex-1 flex-col gap-4 overflow-y-auto px-3 py-1 scroll-py-1 [scrollbar-width:none]"
         >
           {children}
         </nav>
@@ -218,10 +221,11 @@ function useRailOverflow(entries: ReactNode): {
     // that fit the list with that height given back are all in view once the
     // slot goes, as a fresh load at this size shows them: measured as if the
     // slot were not there, or a window resized taller keeps More for nothing.
+    // However far the list is scrolled: a list scrolled before the window
+    // grew keeps a clamped offset until the slot goes, and the entries fit
+    // all the same.
     const slot = slotRef.current?.offsetHeight ?? 0;
-    const fits =
-      list.scrollTop <= EDGE_SLACK &&
-      list.scrollHeight <= list.clientHeight + slot + EDGE_SLACK;
+    const fits = list.scrollHeight <= list.clientHeight + slot + EDGE_SLACK;
     const above = !fits && list.scrollTop > EDGE_SLACK;
     const below =
       !fits &&
