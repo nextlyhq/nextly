@@ -21,7 +21,10 @@ process.env.NEXTLY_SECRET =
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { buildClaims } from "../../auth/jwt/claims";
+import { signAccessToken } from "../../auth/jwt/sign";
 import { defineCollection, text } from "../../config";
+import { Nextly } from "../../direct-api/nextly";
 import {
   createTestNextly,
   getConfiguredTestDialects,
@@ -34,8 +37,13 @@ const NOTES = "roenotes";
 
 type Verb = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-/** A request to the route handlers, as a client sends it. */
-function send(verb: Verb, path: string[], body?: string): Promise<Response> {
+/** A request to the route handlers, as a client sends it, signed in where `cookie` is given. */
+function send(
+  verb: Verb,
+  path: string[],
+  body?: string,
+  cookie?: string
+): Promise<Response> {
   const handlers = createDynamicHandlers() as unknown as Record<
     string,
     (request: Request, context: unknown) => Promise<Response>
@@ -43,9 +51,11 @@ function send(verb: Verb, path: string[], body?: string): Promise<Response> {
   return handlers[verb]!(
     new Request(`http://localhost/api/${path.join("/")}`, {
       method: verb,
-      ...(body === undefined
-        ? {}
-        : { body, headers: { "content-type": "application/json" } }),
+      ...(body === undefined ? {} : { body }),
+      headers: {
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+        ...(cookie === undefined ? {} : { cookie }),
+      },
     }),
     { params: Promise.resolve({ params: path }) }
   );
@@ -84,6 +94,8 @@ describe.each(getConfiguredTestDialects())(
   "a REST refusal the request handler answers itself (%s)",
   (dialect: TestDialect) => {
     let t: TestNextly;
+    /** A session allowed to create notes, so a write's body is read at all. */
+    let writer = "";
 
     beforeAll(async () => {
       t = await createTestNextly({
@@ -91,12 +103,49 @@ describe.each(getConfiguredTestDialects())(
         collections: [
           defineCollection({
             slug: NOTES,
-            access: { create: () => true },
             fields: [text({ name: "title" })],
           }),
         ],
       });
-    }, 120_000);
+      const trusted = new Nextly({ overrideAccess: true });
+      const seeder = t.getService("permissionSeedService") as unknown as {
+        seedSystemPermissions: () => Promise<unknown>;
+        seedAllCollectionPermissions: () => Promise<unknown>;
+      };
+      await seeder.seedSystemPermissions();
+      await seeder.seedAllCollectionPermissions();
+      const perms = await trusted.permissions.find({ limit: 1000 });
+      const createNotes = perms.items.find(p => p.slug === `create-${NOTES}`);
+      expect(createNotes, `create-${NOTES} must be seeded`).toBeDefined();
+      const roleId = (
+        await trusted.roles.create({
+          data: {
+            name: "note writers",
+            slug: "note-writers",
+            permissionIds: [createNotes!.id],
+          },
+        })
+      ).item.id;
+      const user = (
+        await trusted.users.create({
+          email: "writer@example.com",
+          password: "Password123!",
+          data: { name: "Writer", isActive: true, roles: [roleId] },
+        })
+      ).item as { id: string };
+      const token = await signAccessToken(
+        buildClaims({
+          userId: String(user.id),
+          email: "writer@example.com",
+          name: "Writer",
+          image: null,
+          roleIds: [roleId],
+          sessionEpoch: 0,
+        }),
+        process.env.NEXTLY_SECRET!
+      );
+      writer = `nextly_session=${token}`;
+    }, 180_000);
 
     afterAll(async () => {
       await t?.destroy();
@@ -110,7 +159,12 @@ describe.each(getConfiguredTestDialects())(
 
     it("refuses a body that is not JSON as invalid input", async () => {
       const answer = await envelopeOf(
-        await send("POST", ["collections", NOTES, "entries"], "{not json")
+        await send(
+          "POST",
+          ["collections", NOTES, "entries"],
+          "{not json",
+          writer
+        )
       );
       expect(answer).toMatchObject({ status: 400, code: "INVALID_INPUT" });
       expect(answer.message).toMatch(/JSON/);
