@@ -340,7 +340,7 @@ async function draftRows(
   }));
   const [headings, saves] = await Promise.all([
     readableHeadings(refs, caller, bootedHeadingRegistries()),
-    getService("activityLogService").latestSavesOf(saved),
+    getService("activityLogService").latestSavesOf(saved, caller),
   ]);
   return page.flatMap((draft, index) => {
     const heading = headings.get(headingKey(refs[index]));

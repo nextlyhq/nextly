@@ -1585,10 +1585,12 @@ export class ActivityLogService extends BaseService {
    * keyed by {@link savedDocumentKeyOf}: who saved it last and when, for a list
    * that already read the documents as its reader and names who changed each.
    *
-   * No caller and no authorization: the documents are ones the reader was
-   * just allowed to read, and this reads only their own rows. One read of at
-   * most {@link LATEST_SAVES_READ} rows, newest first; a document whose last
-   * save lies past them, behind that many newer saves of the others, is
+   * Each save counts only where the reader may be told of it, admitted by
+   * {@link authorizedRows} as the feed and Recently edited admit theirs: being
+   * allowed to read a document in one language does not tell them of a save
+   * in a language they may not read. One read of at most
+   * {@link LATEST_SAVES_READ} rows, newest first; a document whose last save
+   * the reader may see lies past them, behind that many newer saves, is
    * answered without one, as a document saved before the trail was kept is.
    *
    * @experimental
@@ -1597,7 +1599,8 @@ export class ActivityLogService extends BaseService {
   // gate cannot trace.
   // fallow-ignore-next-line unused-class-member
   async latestSavesOf(
-    documents: readonly SavedDocument[]
+    documents: readonly SavedDocument[],
+    caller: ReadCaller
   ): Promise<Map<string, RecentEdit>> {
     const answered = new Map<string, RecentEdit>();
     if (documents.length === 0) return answered;
@@ -1643,7 +1646,12 @@ export class ActivityLogService extends BaseService {
       ],
       limit: LATEST_SAVES_READ,
     });
-    for (const row of latestSaves(rows)) {
+    const admitted = await this.authorizedRows(
+      rows,
+      await this.readableScope(),
+      caller
+    );
+    for (const row of latestSaves(admitted)) {
       const key = savedDocumentKeyOf({
         kind: row.subjectKind === "single" ? "single" : "collection",
         slug: String(row.collection),

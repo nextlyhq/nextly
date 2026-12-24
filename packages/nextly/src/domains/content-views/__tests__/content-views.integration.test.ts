@@ -990,6 +990,32 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
     }
   }
 
+  it("names who edited a draft last by the saves the reader may see, never one in a language they cannot read", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const draft = await create(
+      t,
+      ANA,
+      PAGES,
+      { title: "Draft", status: "draft" },
+      at(30)
+    );
+    // A newer save by Ben in a language the site does not configure.
+    await trailSaves(t, {
+      collection: PAGES,
+      entryId: draft,
+      locale: "xx",
+      when: at(10),
+      count: 1,
+    });
+
+    const rows = await walk("drafts", admin);
+    const row = rows.find(each => each.entryId === draft);
+    // 🔴 Ana's save, the last the reader may be told of; not Ben's.
+    expect(row?.by?.userName).toBe(ANA.name);
+  });
+
   it("continues Recently edited past a read that showed the reader nothing, to the older saves they may see", async () => {
     const t = await boot();
     await owner(t);
