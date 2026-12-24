@@ -50,6 +50,7 @@
   "users",
   "users:clear-plaintext-passwords",
   "users:create-admin",
+  "webhook",
   "webhooks",
   "webhooks:prune",
   "whoami",
