@@ -895,6 +895,25 @@ describe("a hidden field's answer", () => {
   });
 });
 
+describe("a form taken off the page", () => {
+  it("takes its hiding with it, so a form drawn in its place shows every field", async () => {
+    const order = await page(ORDER);
+    // Must-be-found: pickup hides the shipping fields.
+    expect(order.hidden()).toEqual(new Set(SHIPPING));
+    const document = windowOf().document;
+    // A client-side move to another page: the form goes, and one with the
+    // same field ids and no conditions is drawn.
+    order.form.remove();
+    await settled();
+    const plain = await described(
+      formOf(SHIPPING.map(name => ({ type: "text", name, label: name })))
+    );
+    document.body.innerHTML = drawForm(plain.fields);
+    await settled();
+    expect(adopted).toEqual([]);
+  });
+});
+
 describe("a page drawn before the page judged conditions", () => {
   it("judges none: every field shows and asks for nothing, as with no script", async () => {
     // Drawn from an older description, cached: its fields carry their

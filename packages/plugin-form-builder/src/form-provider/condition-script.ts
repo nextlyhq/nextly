@@ -303,6 +303,9 @@ function judgeConditionsOnce(form) {
     conditionForms.delete(form);
     conditionRules.delete(form);
     conditionHiddenNames.delete(form);
+    // Its rules go with it: a form drawn in its place may give its fields
+    // the same ids, which those rules would hide.
+    conditionStyle();
     return false;
   }
   const fields = [...form.querySelectorAll("[data-forms-condition]")].map(conditionField).filter(Boolean);
