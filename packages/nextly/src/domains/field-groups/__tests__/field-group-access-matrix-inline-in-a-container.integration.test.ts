@@ -17,9 +17,17 @@
  * - removed: a value the update rule keeps stays, with its instance.
  *
  * The containers are every language's, or each language's own; one kept per language is written in
- * the writer's language alone, so another language's copy is unchanged. SQLite judges every row;
- * another dialect a pairwise subset (`pairwise`). Set NEXTLY_FULL_ACCESS_MATRIX=1 to judge every
- * row on every dialect.
+ * the writer's language alone, so another language's copy is unchanged.
+ *
+ * Each instance holds a descendant, an instance of a field of several field groups inside it, with
+ * the same rule-guarded value, judged by the same invariant. How the instance is sent: as declared,
+ * or, for a field of one field group, with its own type, another type or an unknown one (the
+ * field's declared group decides); and with the field of
+ * several field groups' one instance, its own and its descendant's, by itself or in a list of one,
+ * as a read gives it. SQLite judges every row sent as declared and by itself, every way of sending
+ * an instance for an entry's direct save into a container every language shares, and a pairwise
+ * subset of the rest (`judgedWhole`); another dialect a pairwise subset of all (`pairwise`). Set
+ * NEXTLY_FULL_ACCESS_MATRIX=1 to judge every row on every dialect.
  */
 process.env.NEXTLY_SECRET =
   process.env.NEXTLY_SECRET ??
@@ -75,6 +83,13 @@ const LANGUAGES = [
   "every language's container",
   "each language's container",
 ] as const;
+const TAGS = [
+  "as declared",
+  "with its own type",
+  "with another type",
+  "with an unknown type",
+] as const;
+const FORMS = ["by itself", "in a list of one"] as const;
 
 type Rule = (typeof RULES)[number];
 
@@ -87,6 +102,8 @@ interface Row {
   arrival: (typeof ARRIVALS)[number];
   path: (typeof PATHS)[number];
   language: (typeof LANGUAGES)[number];
+  tag: (typeof TAGS)[number];
+  form: (typeof FORMS)[number];
 }
 
 /** The person the field rules refuse, the one they allow, and who makes each row's documents. */
@@ -115,6 +132,8 @@ const AXIS_VALUES: AxisValues<Row> = {
   arrival: ARRIVALS,
   path: PATHS,
   language: LANGUAGES,
+  tag: TAGS,
+  form: FORMS,
 };
 const AXES = Object.keys(AXIS_VALUES) as (keyof Row)[];
 
@@ -122,8 +141,36 @@ const AXES = Object.keys(AXIS_VALUES) as (keyof Row)[];
 function exists(row: Row): boolean {
   // Left out: a field of one field group holds no other kind.
   if (row.field === "one kind" && row.arrival === "another kind") return false;
+  // Left out: a removal sends no instance to name a field group or to give in a shape.
+  if (
+    row.arrival === "removal" &&
+    (row.tag !== "as declared" || row.form !== "by itself")
+  ) {
+    return false;
+  }
+  // Left out: in a field of several field groups, the type an instance names is the kind it is
+  // (another kind is its own arrival).
+  if (row.field === "several kinds" && row.tag !== "as declared") return false;
   // Left out: an instance added where none is stored has no stored value.
   return !(row.arrival === "added" && row.live === "set");
+}
+
+/** The rows sent as declared and by itself: the matrix before the ways an instance is sent. */
+function plain(row: Row): boolean {
+  return row.tag === "as declared" && row.form === "by itself";
+}
+
+/**
+ * The rows SQLite judges whole: every plain row, and every way of sending an instance for an
+ * entry's direct save into a container every language shares. A pairwise subset judges the rest.
+ */
+function judgedWhole(row: Row): boolean {
+  return (
+    plain(row) ||
+    (row.entity === "entry" &&
+      row.path === "direct save" &&
+      row.language === "every language's container")
+  );
 }
 
 /** Whether the arrival creates an instance: a new one in place of the stored one, or one added. */
@@ -208,6 +255,21 @@ describeEachDialect(
                 ...RULES.map(rule =>
                   text({ name: ruleField(rule), access: accessOf(rule) })
                 ),
+                // The descendant: one instance of several field groups, inside the instance.
+                fieldGroup({
+                  name: "nested",
+                  components: ["inm_leaf", "inm_stone"],
+                }),
+              ],
+            }),
+            defineFieldGroup({
+              slug: "inm_leaf",
+              localized: true,
+              fields: [
+                text({ name: "words" }),
+                ...RULES.map(rule =>
+                  text({ name: ruleField(rule), access: accessOf(rule) })
+                ),
               ],
             }),
             defineFieldGroup({
@@ -245,6 +307,24 @@ describeEachDialect(
         row.field === "several kinds" ? "lead" : "lone";
       const kindOf = (row: Row, slug: string) =>
         row.field === "several kinds" ? { _componentType: slug } : {};
+      /** The type a sent instance names, as the row sends it (`TAGS`). */
+      const sentKind = (row: Row): Doc => {
+        switch (row.tag) {
+          case "as declared":
+            return kindOf(row, "inm_gem");
+          case "with its own type":
+            return { _componentType: "inm_gem" };
+          case "with another type":
+            return { _componentType: "inm_stone" };
+          case "with an unknown type":
+            return { _componentType: "inm_none" };
+        }
+      };
+      /** A field of several field groups' one instance in the row's shape (`FORMS`). */
+      const shaped = (row: Row, several: boolean, instance: unknown) =>
+        several && row.form === "in a list of one" && instance !== null
+          ? [instance]
+          : instance;
       /** The container's value holding `instance` (or none) in the row's field. */
       const holding = (
         row: Row,
@@ -273,8 +353,17 @@ describeEachDialect(
             ? null
             : {
                 ...kindOf(row, "inm_gem"),
+                // Of several field groups, stored under an id of its own, as a read gives it.
+                ...(row.field === "several kinds" ? { id: randomUUID() } : {}),
                 words: "first",
                 [ruleField(row.rule)]: row.live === "set" ? "live" : null,
+                nested: [
+                  {
+                    _componentType: "inm_leaf",
+                    words: "first",
+                    [ruleField(row.rule)]: row.live === "set" ? "live" : null,
+                  },
+                ],
               };
         const content = {
           title: "one",
@@ -331,23 +420,44 @@ describeEachDialect(
             : undefined;
         const stored = instanceIn(row, read) ?? {};
         const field = ruleField(row.rule);
+        // The descendant: the stored one with the value, or a new one in a new instance.
+        const storedInner = one(stored.nested) ?? {};
+        const nestedOf = (fresh: boolean) =>
+          shaped(
+            row,
+            true,
+            fresh
+              ? { _componentType: "inm_leaf", words: "new", [field]: value }
+              : { ...storedInner, [field]: value }
+          );
         let instance: unknown;
         switch (row.arrival) {
           case "same id":
-            instance = { ...stored, [field]: value };
+            instance = {
+              ...stored,
+              ...sentKind(row),
+              [field]: value,
+              nested: nestedOf(false),
+            };
             break;
           case "no id": {
             const { id: _id, ...rest } = stored;
-            instance = { ...rest, [field]: value };
+            instance = {
+              ...rest,
+              ...sentKind(row),
+              [field]: value,
+              nested: nestedOf(false),
+            };
             break;
           }
           case "new id":
           case "added":
             instance = {
               id: randomUUID(),
-              ...kindOf(row, "inm_gem"),
+              ...sentKind(row),
               words: "new",
               [field]: value,
+              nested: nestedOf(true),
             };
             break;
           case "another kind":
@@ -365,7 +475,11 @@ describeEachDialect(
         await who.ok(
           who.save(path, "en", {
             title,
-            [containerOf(row)]: holding(row, instance, rowId),
+            [containerOf(row)]: holding(
+              row,
+              shaped(row, row.field === "several kinds", instance),
+              rowId
+            ),
             ...going,
           })
         );
@@ -382,19 +496,35 @@ describeEachDialect(
           title: read.title,
           present: instance !== undefined,
           value: (instance?.[ruleField(row.rule)] ?? null) as unknown,
+          // The descendant's value, judged by the same invariant.
+          inner: (one(instance?.nested)?.[ruleField(row.rule)] ??
+            null) as unknown,
           type: instance?._componentType,
           words: instance?.words,
         };
       }
 
       const every = combinations(AXIS_VALUES).filter(exists);
-      const full =
-        dialect === "sqlite" || process.env.NEXTLY_FULL_ACCESS_MATRIX === "1";
-      const rows = full ? every : pairwise(every, AXES);
+      const everyRow =
+        process.env.NEXTLY_FULL_ACCESS_MATRIX === "1" ? every : undefined;
+      // SQLite: the rows judged whole, and a pairwise subset of every row besides.
+      const sqliteRows = (): Row[] => {
+        const whole = every.filter(judgedWhole);
+        const kept = new Set(whole.map(row => JSON.stringify(row)));
+        return [
+          ...whole,
+          ...pairwise(every, AXES).filter(
+            row => !kept.has(JSON.stringify(row))
+          ),
+        ];
+      };
+      const rows =
+        everyRow ??
+        (dialect === "sqlite" ? sqliteRows() : pairwise(every, AXES));
       const numbered = rows.map((row, n) => ({ ...row, n }));
 
       it(`judges ${String(rows.length)} of ${String(every.length)} rows`, () => {
-        expect(every.length).toBe(1280);
+        expect(every.filter(plain).length).toBe(1280);
         const judged = new Set(rows.flatMap(row => pairsOf(row, AXES)));
         expect(
           every.flatMap(row => pairsOf(row, AXES)).filter(p => !judged.has(p))
@@ -402,7 +532,7 @@ describeEachDialect(
       });
 
       const named = (row: Row) =>
-        `${row.entity}, ${row.field}, in ${row.container}: ${row.rule} rule, ${row.live} live value, ${row.arrival}, ${row.path}, ${row.language}`;
+        `${row.entity}, ${row.field}, in ${row.container}: ${row.rule} rule, ${row.live} live value, ${row.arrival}, ${row.path}, ${row.language}, ${row.tag}, ${row.form}`;
 
       const leg = async (
         { n, ...row }: Row & { n: number },
@@ -417,16 +547,38 @@ describeEachDialect(
         const who = writer === "refused" ? refused : allowed;
         const value = writer === "refused" ? "Fake" : "Allowed";
         await arrive(who, row, path, value, `${writer} ${String(n)}`);
-        const now = await liveIn(row, path, "en");
+        const live = await liveIn(row, path, "en");
         // Their save went live, as the title shows.
-        expect(now.title).toBe(`${writer} ${String(n)}`);
-        // A container kept per language keeps its text per language: what English writes in it is not
-        // German's, whose own value stays.
-        if (row.language === "each language's container") {
-          expect((await liveIn(row, path, "de")).value).toEqual(
-            before.de.value
+        expect(live.title).toBe(`${writer} ${String(n)}`);
+        const german = await liveIn(row, path, "de");
+        // The instance's own value, and its descendant's, each judged by the one invariant.
+        for (const at of ["value", "inner"] as const) {
+          // A container kept per language keeps its text per language: what English writes in it
+          // is not German's, whose own value stays.
+          if (row.language === "each language's container") {
+            expect(german[at], at).toEqual(before.de[at]);
+          }
+          holds(
+            row,
+            writer,
+            value,
+            { ...live, value: live[at] },
+            {
+              ...before.en,
+              value: before.en[at],
+            }
           );
         }
+      };
+
+      /** The invariant, for a value `now` holds where `before` held one, written by `writer`. */
+      const holds = (
+        row: Row,
+        writer: Writer,
+        value: string,
+        now: Awaited<ReturnType<typeof liveIn>>,
+        before: Awaited<ReturnType<typeof liveIn>>
+      ) => {
         if (writer === "allowed" || row.rule === "neither") {
           if (row.arrival === "removal") {
             expect(now.present).toBe(false);
@@ -443,8 +595,13 @@ describeEachDialect(
         if (keepsStored(row)) {
           expect(now).toMatchObject({
             present: true,
-            value: before.en.value,
-            words: before.en.words,
+            value: before.value,
+            // Put back whole where the arrival takes it away; updated in place otherwise, with the
+            // change the rule allows.
+            words:
+              !takesAway(row) && row.arrival === "new id"
+                ? "new"
+                : before.words,
           });
           return;
         }

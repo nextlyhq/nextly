@@ -6,8 +6,10 @@
  * the instance away.
  *
  * The card's `guard` may not be changed by the writer, in any language; the maker may change it.
- * Asked through a save that goes live at once, and through a held change then published: the held
- * change and each language's live document read after it. Three languages; the containers are
+ * Asked through a save that goes live at once, through a held change then published, and through a
+ * held change of the card's words followed by one that takes the card away, then published: the
+ * card kept is the one the held change holds, its words as that change edited them. The held
+ * change and each language's live document are read after it. Three languages; the containers are
  * every language's, so each shows the same card. Entries and Singles, in both storage layouts.
  */
 process.env.NEXTLY_SECRET =
@@ -86,7 +88,11 @@ const TAKES = [
   "replaced by another kind in a group",
 ] as const;
 type Take = (typeof TAKES)[number];
-const ROUTES = ["a save that goes live", "a held change, published"] as const;
+const ROUTES = [
+  "a save that goes live",
+  "a held change, published",
+  "a held edit of the card, then a held change, published",
+] as const;
 const WRITERS = ["the writer", "the maker"] as const;
 const HOLDERS = ["an entry", "a Single"] as const;
 
@@ -130,6 +136,22 @@ describeEachDialectAndStorage(
       const row = (live.lines as Doc[])[0];
       return { lines: [{ id: row.id, words: "r", lead: value }] };
     };
+
+    /** The write that edits the card's words where it stands, as `live` holds it. */
+    const editWords = (take: Take, live: Doc): Doc => {
+      const edited = (lead: unknown) => [{ ...one(lead), words: "held" }];
+      if (!inRow(take))
+        return { box: { lead: edited((live.box as Doc).lead) } };
+      const row = (live.lines as Doc[])[0];
+      return { lines: [{ id: row.id, words: "r", lead: edited(row.lead) }] };
+    };
+
+    /** The words of the instance where the card stood, as a document reads it. */
+    const wordsAt = (take: Take, read: Doc) =>
+      (inRow(take)
+        ? one(((read.lines as Doc[] | null) ?? [])[0]?.lead)
+        : one((read.box as Doc | null)?.lead)
+      )?.words;
 
     /** The instance where the card stood, as a document reads it. */
     const where = (take: Take, read: Doc) => {
@@ -195,12 +217,22 @@ describeEachDialectAndStorage(
             writer.save(path, "en", { ...write, status: "published" })
           );
         } else {
+          const edits = route !== "a held change, published";
+          if (edits) {
+            await writer.ok(writer.save(path, "en", editWords(take, live)));
+          }
           await writer.ok(writer.save(path, "en", write));
-          // The held change holds what the publish will write.
-          expect(where(take, await maker.read(path, "en", "&draft=1"))).toEqual(
-            expected
-          );
+          // The held change holds what the publish will write: where the card stays, as the held
+          // change edited it.
+          const held = await maker.read(path, "en", "&draft=1");
+          expect(where(take, held)).toEqual(expected);
+          if (edits && who === "the writer") {
+            expect(wordsAt(take, held)).toBe("held");
+          }
           await writer.ok(writer.save(path, "en", { status: "published" }));
+          if (edits && who === "the writer") {
+            expect(wordsAt(take, await maker.read(path, "en"))).toBe("held");
+          }
         }
 
         for (const locale of LOCALES) {

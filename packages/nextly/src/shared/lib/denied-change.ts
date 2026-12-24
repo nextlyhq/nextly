@@ -36,10 +36,7 @@ import {
   instanceHeld,
   isAnother,
 } from "../../domains/field-groups/one-instance";
-import {
-  fieldGroupTypeKeys,
-  readFieldGroupType,
-} from "../../domains/field-groups/storage/field-group-type-key";
+import { fieldGroupTypeKeys } from "../../domains/field-groups/storage/field-group-type-key";
 import { NextlyError } from "../../errors";
 
 import { detachData } from "./detach";
@@ -143,10 +140,11 @@ export interface PromotionAccessInput {
   authoredFieldNames?: ReadonlySet<string>;
   /**
    * What the definitions say of a field: whether it offers several field groups, where alone the
-   * one instance in a list and by itself are the same value, and whether it holds field groups at
-   * all. Omitted, no shapes are lined up.
+   * one instance in a list and by itself are the same value, whether it holds field groups at all,
+   * and which field group an instance of it is (`groupOf`). Required, so every walk here tells an
+   * instance as a write judges it.
    */
-  definitions?: ShapeDefinitions;
+  definitions: ShapeDefinitions;
   slug: string;
   /** The language being published, for the log context; `null` when there is none. */
   locale?: string | null;
@@ -167,12 +165,10 @@ export async function resolvePromotedDocument(
   // a list of one is not the object, and changing one into the other is a change.
   const { definitions } = asked;
   const alike = (document: Record<string, unknown>) =>
-    definitions === undefined
-      ? document
-      : (inShapeOf(document, asked.before, {
-          definitions,
-          path: [],
-        }) as Record<string, unknown>);
+    inShapeOf(document, asked.before, {
+      definitions,
+      path: [],
+    }) as Record<string, unknown>;
   const live = alike(asked.live);
   // A field offering several field groups holds one instance, which a read gives as a list of one
   // and a client may send back without its id: it is the live instance, as the save takes it. Named
@@ -180,12 +176,10 @@ export async function resolvePromotedDocument(
   // with the live one: written from an unnamed copy, the live instance kept for a value its
   // publisher may not change would sit beside a new one, two instances in a field holding one.
   const named = (document: Record<string, unknown>) =>
-    definitions === undefined
-      ? document
-      : (instancesNamedAsLive(document, live, definitions) as Record<
-          string,
-          unknown
-        >);
+    instancesNamedAsLive(document, live, definitions) as Record<
+      string,
+      unknown
+    >;
   const input: PromotionAccessInput = {
     ...asked,
     before: named(asked.before),
@@ -350,9 +344,10 @@ export async function keepDeniedAtStored(input: {
    * What the definitions say of each field (`shapeDefinitionsIn`): a field's one instance of
    * several field groups, sent back in a list of one without its id, is the stored one, as the
    * save stores it, at any depth they place such a field, so it is paired with it here too rather
-   * than kept beside it or refused.
+   * than kept beside it or refused. Required, as every walk here tells an instance by its field
+   * (`groupOf`): without the schema, the type an instance names would decide what it is.
    */
-  definitions?: ShapeDefinitions;
+  definitions: ShapeDefinitions;
   /**
    * Where given, the definitions that tell which fields hold one of several field groups: an
    * instance the update puts in place of a field's stored one (`newInstancesIn`) is then kept as
@@ -382,17 +377,14 @@ export async function keepDeniedAtStored(input: {
    */
   restoredRows: ReadonlySet<string>;
 }> {
-  const stored = linedUp(input.stored, input.update);
+  const stored = linedUp(input.stored, input.update, input.definitions);
   // A field's one instance sent without its id is the stored one: named so before the rules run,
   // so the rules, the restoration and the refusals below all take it for the instance it is.
-  const update =
-    input.definitions === undefined
-      ? input.update
-      : (instancesNamedAsLive(
-          input.update,
-          stored,
-          input.definitions
-        ) as Record<string, unknown>);
+  const update = instancesNamedAsLive(
+    input.update,
+    stored,
+    input.definitions
+  ) as Record<string, unknown>;
   // Where asked, each instance put in place of a field's stored one, and the stored document as
   // the field-group save pairs the update with it: live's instance where the update holds it.
   const asWritten =
@@ -402,7 +394,9 @@ export async function keepDeniedAtStored(input: {
           update,
           stored,
           input.replacedAsNew,
-          input.live === undefined ? stored : linedUp(input.live, update)
+          input.live === undefined
+            ? stored
+            : linedUp(input.live, update, input.definitions)
         );
   const pairedWith = asWritten?.pairedWith ?? stored;
   const permitted = detachData(update);
@@ -444,7 +438,9 @@ export async function keepDeniedAtStored(input: {
     if (blanked !== undefined) refuseIdlessBesideKept(blanked, "blanked");
   }
   return {
-    kept: input.unread ? await withUnread(out, input.unread) : out,
+    kept: input.unread
+      ? await withUnread(out, input.unread, input.definitions)
+      : out,
     permitted,
     restoredRows,
   };
@@ -456,11 +452,17 @@ export async function keepDeniedAtStored(input: {
  */
 function linedUp(
   document: Record<string, unknown>,
-  update: Record<string, unknown>
+  update: Record<string, unknown>,
+  definitions: ShapeDefinitions
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(update)) {
-    if (hasOwn(document, key)) out[key] = inShapeOf(document[key], update[key]);
+    if (hasOwn(document, key)) {
+      out[key] = inShapeOf(document[key], update[key], {
+        definitions,
+        path: [key],
+      });
+    }
   }
   return out;
 }
@@ -683,8 +685,11 @@ export interface UnreadValues {
  */
 async function withUnread(
   update: Record<string, unknown>,
-  unread: UnreadValues
+  unread: UnreadValues,
+  definitions: ShapeDefinitions
 ): Promise<Record<string, unknown>> {
+  // Where each value sits, so an instance is told by its field (`groupAt`), not by its type alone.
+  const fieldAt = (key: string): ShapePlace => ({ definitions, path: [key] });
   // The document as a read serves it, so a rule judges each stored value the
   // way a read serves it: the schema decides what opens, at every level. The
   // rules read it in its own shape, a sibling instance in its list included.
@@ -696,7 +701,7 @@ async function withUnread(
   const leaves: Record<string, unknown> = {};
   for (const key of Object.keys(kept)) {
     leaves[key] = hasOwn(stored, key)
-      ? inShapeOf(kept[key], stored[key])
+      ? inShapeOf(kept[key], stored[key], fieldAt(key))
       : kept[key];
   }
   const views = [stored, overlayRecord(stored, leaves)].map(detachData);
@@ -708,8 +713,9 @@ async function withUnread(
       if (hasOwn(stored, key)) {
         keepUnread(
           kept[key],
-          inShapeOf(stored[key], kept[key]),
-          inShapeOf(valueIn(readable, key), kept[key])
+          inShapeOf(stored[key], kept[key], fieldAt(key)),
+          inShapeOf(valueIn(readable, key), kept[key], fieldAt(key)),
+          fieldAt(key)
         );
       }
     }
@@ -722,33 +728,41 @@ function valueIn(record: unknown, key: string): unknown {
   return isRecord(record) && hasOwn(record, key) ? record[key] : undefined;
 }
 
-/** {@link withUnread} for one value the update holds, in place. */
-function keepUnread(kept: unknown, stored: unknown, readable: unknown): void {
+/** {@link withUnread} for one value the update holds, at `where`, in place. */
+function keepUnread(
+  kept: unknown,
+  stored: unknown,
+  readable: unknown,
+  where: ShapePlace
+): void {
   if (Array.isArray(kept)) {
-    if (Array.isArray(stored)) keepUnreadInRows(kept, stored, readable);
+    if (Array.isArray(stored)) keepUnreadInRows(kept, stored, readable, where);
     return;
   }
   if (
     isRecord(kept) &&
     isRecord(stored) &&
-    sameFieldGroupType(kept, stored) &&
-    !anotherInstance(kept, stored)
+    sameFieldGroupType(kept, stored, where) &&
+    !anotherInstance(kept, stored, where)
   ) {
-    keepUnreadInRecord(kept, stored, readable);
+    keepUnreadInRecord(kept, stored, readable, where);
   }
 }
 
 /**
  * Whether the update sends another instance than the stored one, in whichever shape either came:
- * both name the field group they are of and the id they are stored under, and the ids differ. Such
- * an instance is a new one, which inherits nothing the stored one's writer was not shown. One
- * that names no field group is a field's one instance, replaced in place under any id.
+ * both are of a field group (`groupAt`) and name the id they are stored under, and the ids differ.
+ * Such an instance is a new one, which inherits nothing the stored one's writer was not shown. A
+ * field's one instance of one field group is replaced in place under any id, as its save writes
+ * it.
  */
 function anotherInstance(
   kept: Record<string, unknown>,
-  stored: Record<string, unknown>
+  stored: Record<string, unknown>,
+  where: ShapePlace
 ): boolean {
-  if (!readFieldGroupType(kept) || !readFieldGroupType(stored)) return false;
+  if (!groupAt(where, kept) || !groupAt(where, stored)) return false;
+  if (!where.definitions.oneOfSeveral(where.owner, where.path)) return false;
   const id = rowId(kept);
   const storedId = rowId(stored);
   return id !== undefined && storedId !== undefined && id !== storedId;
@@ -757,23 +771,43 @@ function anotherInstance(
 /** Whether two records are of one field group, or either is of none: another's fields are not its. */
 function sameFieldGroupType(
   kept: Record<string, unknown>,
-  stored: Record<string, unknown>
+  stored: Record<string, unknown>,
+  where: ShapePlace
 ): boolean {
-  const type = readFieldGroupType(kept);
-  const storedType = readFieldGroupType(stored);
+  const type = groupAt(where, kept);
+  const storedType = groupAt(where, stored);
   return !type || !storedType || type === storedType;
+}
+
+/** The place of `key` inside `record` at `where`: in its field group where it is an instance. */
+function placeIn(
+  where: ShapePlace,
+  record: Record<string, unknown>,
+  key: string,
+  other?: unknown
+): ShapePlace {
+  const group = groupAt(where, record, other);
+  return group === undefined
+    ? { ...where, path: [...where.path, key] }
+    : { ...where, owner: group, path: [key] };
 }
 
 /** {@link withUnread} for a group: each of its stored fields the update leaves out, or reaches into. */
 function keepUnreadInRecord(
   kept: Record<string, unknown>,
   stored: Record<string, unknown>,
-  readable: unknown
+  readable: unknown,
+  where: ShapePlace
 ): void {
   for (const key of Object.keys(stored)) {
     const judged = valueIn(readable, key);
     if (hasOwn(kept, key)) {
-      keepUnread(kept[key], stored[key], judged);
+      keepUnread(
+        kept[key],
+        stored[key],
+        judged,
+        placeIn(where, kept, key, stored)
+      );
       continue;
     }
     const hidden = hiddenPart(stored[key], judged);
@@ -789,14 +823,15 @@ function keepUnreadInRecord(
 function keepUnreadInRows(
   kept: readonly unknown[],
   stored: readonly unknown[],
-  readable: unknown
+  readable: unknown,
+  where: ShapePlace
 ): void {
   const pairing = rowPairing(kept, stored);
   const known = isStoredRow(stored);
   for (const [index, row] of kept.entries()) {
     const at = pairing(index);
     if (at === undefined || !known(row, stored[at])) continue;
-    keepUnread(row, stored[at], itemAt(readable, at));
+    keepUnread(row, stored[at], itemAt(readable, at), where);
   }
 }
 
@@ -1243,7 +1278,11 @@ function newInstancesIn(
       if (typeof value === "object" && value !== null && asLive.has(value)) {
         // Live's own instance, in the shape the document holds it in, and walked into from there:
         // an instance inside it that live does not hold at its place is new too.
-        const placed = inShapeOf(detachData(asLive.get(value)), value);
+        const placed = inShapeOf(
+          detachData(asLive.get(value)),
+          value,
+          place.at
+        );
         if (isRecord(place.holder)) assign(place.holder, place.key, placed);
         eachReplacedInstance(value, placed, walk, place.at, place.path);
       } else if (isRecord(value)) {
@@ -1353,7 +1392,7 @@ function eachReplacedInstance(
   promoted: unknown,
   live: unknown,
   walk: ReplacedWalk,
-  where: ShapePlace = { path: [] },
+  where: ShapePlace = { definitions: walk.definitions, path: [] },
   prefix = "",
   /** Whether a list here is a field's list of field-group instances. */
   instancesHere = false
@@ -1423,16 +1462,13 @@ function replacedInFields(
   where: ShapePlace,
   prefix: string
 ): void {
-  // An instance of a field holding one field group names none: its field's declared one says what
-  // its fields are, so the instances inside it are told at their own places too.
-  const kind =
-    readFieldGroupType(promoted) ??
-    readFieldGroupType(live) ??
-    walk.definitions.singleGroupOf?.(where.owner, where.path);
-  const group =
-    kind !== undefined && walk.definitions.holdsGroups(where.owner, where.path)
-      ? kind
-      : undefined;
+  // What its fields are: the field group the definitions name for the instance (`groupAt`), or
+  // none.
+  const group = groupAt(
+    { ...where, definitions: walk.definitions },
+    promoted,
+    live
+  );
   for (const key of Object.keys(promoted)) {
     if (!hasOwn(live, key)) continue;
     const name = unescapedKey(key);
@@ -1463,38 +1499,70 @@ function replacedInFields(
 }
 
 /**
- * Tell `walk` of one field of {@link replacedInFields}: true where it holds another instance than
- * the other document there (`visit`), which is not walked into; otherwise, where it holds the same
- * instance, `same` is told before it is walked into: of several field groups, not another; of a
- * single one, the one its field holds, under any id, as its save updates it in place. A list's
- * rows are paired as it is walked.
+ * Tell `walk` of one field of {@link replacedInFields} how it stands (`standingAtField`): true
+ * where it holds another instance than the other document there (`visit`), or none where that one
+ * holds one (`cleared`), neither of which is walked into; otherwise, where it holds the same
+ * instance, `same` is told before it is walked into. A list's rows are paired as it is walked.
  */
 function toldAtField(walk: ReplacedWalk, place: ReplacedPlace): boolean {
+  const standing = standingAtField(walk.definitions, place);
+  if (standing === "another") walk.visit(place);
+  else if (standing === "cleared") walk.cleared?.(place);
+  else if (standing === "same") walk.same?.(place);
+  return standing === "another" || standing === "cleared";
+}
+
+/**
+ * How one field stands against the other document's: `another` instance of a field of several
+ * field groups than the other holds; `cleared`, holding none where the other holds its one
+ * instance; the `same` instance, of several field groups not another, of a single one the one its
+ * field holds, under any id, as its save updates it in place; or `none` of these, a field holding
+ * no field groups, or a list of one field group's instances, whose rows are paired as it is walked.
+ */
+function standingAtField(
+  definitions: ShapeDefinitions,
+  place: ReplacedPlace
+): "another" | "cleared" | "same" | "none" {
   const { owner, path } = place.at;
-  const several = walk.definitions.oneOfSeveral(owner, path);
-  if (several && isAnother(place.value, place.other)) {
-    walk.visit(place);
-    return true;
+  const several = definitions.oneOfSeveral(owner, path);
+  if (several && anotherAt({ ...place.at, definitions }, place)) {
+    return "another";
   }
-  // A field holding one instance that the document holds none in: the instance stored there is
-  // taken away with it.
-  const holdsOne =
-    several ||
-    (walk.definitions.holdsGroups(owner, path) && !Array.isArray(place.other));
-  if (
+  const groups = several || definitions.holdsGroups(owner, path);
+  if (!groups) return "none";
+  if (clearsTheOne(place, several)) return "cleared";
+  return several || isRecord(place.value) ? "same" : "none";
+}
+
+/**
+ * Whether a field of several field groups holds another instance than the other document there
+ * (`isAnother`): of another kind, or under another id where the other's instance has one. One
+ * stored without an id, as a value saved before instances were given ids is, is the instance of
+ * its kind sent under any id, as rows stored without ids are paired by their place.
+ */
+function anotherAt(where: ShapePlace, place: ReplacedPlace): boolean {
+  if (!isAnother(place.value, place.other)) return false;
+  const sent = instanceHeld(place.value);
+  const stored = instanceHeld(place.other);
+  return !(
+    isRecord(sent) &&
+    isRecord(stored) &&
+    rowId(stored) === undefined &&
+    groupAt(where, sent) === groupAt(where, stored)
+  );
+}
+
+/**
+ * Whether a field holding one instance (of several field groups, or of one, held by itself) holds
+ * none where the other document holds its instance: the instance stored there is taken away.
+ */
+function clearsTheOne(place: ReplacedPlace, several: boolean): boolean {
+  const holdsOne = several || !Array.isArray(place.other);
+  return (
     holdsOne &&
     instanceHeld(place.value) === null &&
     isRecord(instanceHeld(place.other))
-  ) {
-    walk.cleared?.(place);
-    return true;
-  }
-  const single =
-    !several &&
-    walk.definitions.holdsGroups(owner, path) &&
-    isRecord(place.value);
-  if (several || single) walk.same?.(place);
-  return false;
+  );
 }
 
 /**
@@ -1756,7 +1824,7 @@ function instancesNamedAsLive(
   value: unknown,
   live: unknown,
   definitions: ShapeDefinitions,
-  where: ShapePlace = { path: [] }
+  where: ShapePlace = { definitions, path: [] }
 ): unknown {
   if (Array.isArray(value)) {
     if (!Array.isArray(live)) return value;
@@ -1773,11 +1841,7 @@ function instancesNamedAsLive(
     return out;
   }
   if (!isRecord(value) || !isRecord(live)) return value;
-  const kind = readFieldGroupType(value) ?? readFieldGroupType(live);
-  const group =
-    kind !== undefined && definitions.holdsGroups(where.owner, where.path)
-      ? kind
-      : undefined;
+  const group = groupAt({ ...where, definitions }, value, live);
   let out = value;
   for (const key of Object.keys(value)) {
     const at: ShapePlace =
@@ -1808,18 +1872,22 @@ function oneNamedAsLive(
   at: ShapePlace
 ): unknown {
   if (!definitions.oneOfSeveral(at.owner, at.path)) return sent;
-  const one = unnamedOne(sent);
-  const id = one && storedIdOfKind(held, readFieldGroupType(one));
+  const place = { ...at, definitions };
+  const one = unnamedOne(sent, place);
+  const id = one && storedIdOfKind(held, groupAt(place, one), place);
   return one === undefined || id === undefined ? sent : [{ ...one, id }];
 }
 
-/** The instance of a list of one sent without an id, naming a field group; none otherwise. */
-function unnamedOne(sent: unknown): Record<string, unknown> | undefined {
+/** The instance of a list of one sent without an id, of a field group its field offers; none otherwise. */
+function unnamedOne(
+  sent: unknown,
+  at: ShapePlace
+): Record<string, unknown> | undefined {
   if (!Array.isArray(sent) || sent.length !== 1) return undefined;
   const [one] = sent as unknown[];
   return isRecord(one) &&
     rowId(one) === undefined &&
-    readFieldGroupType(one) !== undefined
+    groupAt(at, one) !== undefined
     ? one
     : undefined;
 }
@@ -1827,10 +1895,11 @@ function unnamedOne(sent: unknown): Record<string, unknown> | undefined {
 /** The id of the stored instance, the first of `held`, where it is of the field group `kind`. */
 function storedIdOfKind(
   held: unknown,
-  kind: string | undefined
+  kind: string | undefined,
+  at: ShapePlace
 ): string | undefined {
   const [stored] = Array.isArray(held) ? (held as unknown[]) : [];
-  return isRecord(stored) && readFieldGroupType(stored) === kind
+  return isRecord(stored) && groupAt(at, stored) === kind
     ? rowId(stored)
     : undefined;
 }
@@ -2044,7 +2113,7 @@ async function allowedAsProduced(
   }
   // A component's field rules are chosen by its type, so a value whose component the publish
   // replaces with another type would be judged by the other type's rules, or by none.
-  if (!sameComponentsAlong(input.pending, persisted, path)) return false;
+  if (!sameComponentsAlong(input, persisted, path)) return false;
   const produced = detachData(persisted);
   if (!putOwnPath(produced, path, detachData(value))) return false;
   const judged = detachData(produced);
@@ -2056,22 +2125,21 @@ async function allowedAsProduced(
 
 /**
  * Whether every container on the way to `path` is the same component (or none) in the pending
- * change and in the document the publish writes.
+ * change and in the document the publish writes, each told by its field (`groupAt`).
  */
 function sameComponentsAlong(
-  pending: Record<string, unknown> | undefined,
+  input: Pick<PromotionAccessInput, "pending" | "definitions">,
   persisted: Record<string, unknown>,
   path: string
 ): boolean {
   const steps = path.split(".");
+  let where: ShapePlace = { definitions: input.definitions, path: [] };
   for (let depth = 1; depth < steps.length; depth++) {
     const prefix = steps.slice(0, depth).join(".");
-    if (
-      readFieldGroupType(valueAt(pending, prefix)) !==
-      readFieldGroupType(valueAt(persisted, prefix))
-    ) {
-      return false;
-    }
+    where = { ...where, path: [...where.path, unescapedKey(steps[depth - 1])] };
+    const group = groupAt(where, valueAt(input.pending, prefix));
+    if (group !== groupAt(where, valueAt(persisted, prefix))) return false;
+    if (group !== undefined) where = { ...where, owner: group, path: [] };
   }
   return true;
 }
@@ -2259,11 +2327,7 @@ export function rowPairing(
  * here goes by key and by row, so in two shapes the same instance would read as one taken out and
  * another added. Only a value that names its field group is one; every other is left as it is.
  */
-function inShapeOf(
-  value: unknown,
-  like: unknown,
-  where: ShapePlace = { path: [] }
-): unknown {
+function inShapeOf(value: unknown, like: unknown, where: ShapePlace): unknown {
   const given = Array.isArray(value) === Array.isArray(like);
   const shaped = given ? value : inOtherShape(value, like, where);
   const lined =
@@ -2293,13 +2357,13 @@ function asStored(value: unknown): unknown {
 }
 
 /**
- * Where a value sits, for the definitions to say whether its field offers several field groups:
- * the field group whose instance holds it (none for the document's own fields) and the field's
- * name through the plain groups and repeaters around it, rows left out. Without the definitions, a
- * value that names a field group is taken for one by its shape alone.
+ * Where a value sits, for the definitions to say whether its field offers several field groups and
+ * which field group an instance of it is: the field group whose instance holds it (none for the
+ * document's own fields) and the field's name through the plain groups and repeaters around it,
+ * rows left out. The definitions are required, so no walk tells an instance by its shape alone.
  */
 interface ShapePlace {
-  readonly definitions?: ShapeDefinitions;
+  readonly definitions: ShapeDefinitions;
   readonly owner?: string;
   readonly path: readonly string[];
 }
@@ -2323,13 +2387,28 @@ export interface ShapeDefinitions {
     path: readonly string[]
   ) => boolean;
   /**
-   * The one field group a field of a single field group holds, whose instances name none: what
-   * their fields are, at any depth. Absent, or `undefined`, where the field holds several or none.
+   * The field group of the instance `value` the field holds, as a live write judges it
+   * (`fieldGroupOfInstance`): the group the field declares, or for a field that offers several,
+   * the one of those the instance is; none where the field holds no field groups. Every walk here tells an instance, and what
+   * its fields are, by this answer alone ({@link groupAt}).
    */
-  readonly singleGroupOf?: (
+  readonly groupOf: (
     owner: string | undefined,
-    path: readonly string[]
+    path: readonly string[],
+    value: unknown
   ) => string | undefined;
+}
+
+/**
+ * The field group of the instance at `where`: the first of `values` the definitions name one for
+ * (`groupOf`), the one answer to what an instance is.
+ */
+function groupAt(where: ShapePlace, ...values: unknown[]): string | undefined {
+  for (const value of values) {
+    const group = where.definitions.groupOf(where.owner, where.path, value);
+    if (group !== undefined) return group;
+  }
+  return undefined;
 }
 
 /** One instance out of its list, or in one, where `like` holds it so; anything else as it is. */
@@ -2338,19 +2417,14 @@ function inOtherShape(
   like: unknown,
   where: ShapePlace
 ): unknown {
-  if (
-    where.definitions &&
-    !where.definitions.oneOfSeveral(where.owner, where.path)
-  ) {
-    return value;
-  }
+  if (!where.definitions.oneOfSeveral(where.owner, where.path)) return value;
   if (Array.isArray(value)) {
     const [one] = value as unknown[];
-    return value.length === 1 && isRecord(like) && isInstance(one)
+    return value.length === 1 && isRecord(like) && isInstance(one, where)
       ? one
       : value;
   }
-  return Array.isArray(like) && like.length === 1 && isInstance(value)
+  return Array.isArray(like) && like.length === 1 && isInstance(value, where)
     ? [value]
     : value;
 }
@@ -2376,14 +2450,9 @@ function fieldsInShapeOf(
   like: Record<string, unknown>,
   where: ShapePlace
 ): Record<string, unknown> {
-  // Inside an instance, its fields are its field group's: where the definitions say the field
-  // holding it holds field groups. A JSON value's object that names one is the JSON's own.
-  const named = readFieldGroupType(value) ?? readFieldGroupType(like);
-  const group =
-    named !== undefined &&
-    (where.definitions?.holdsGroups(where.owner, where.path) ?? true)
-      ? named
-      : undefined;
+  // Inside an instance, its fields are its field group's, as the definitions name it (`groupAt`):
+  // the field's declared one decides, and a JSON value's object that names one is the JSON's own.
+  const group = groupAt(where, value, like);
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
     const held = value[key];
@@ -2396,8 +2465,9 @@ function fieldsInShapeOf(
   return out;
 }
 
-const isInstance = (value: unknown): boolean =>
-  isRecord(value) && readFieldGroupType(value) !== undefined;
+/** Whether `value` is an instance of a field group its field at `where` holds (`groupAt`). */
+const isInstance = (value: unknown, where: ShapePlace): boolean =>
+  isRecord(value) && groupAt(where, value) !== undefined;
 
 /**
  * The row as an update leaves it: its stored values, with every change the
@@ -2545,10 +2615,10 @@ function removedAValue(value: unknown, judged: unknown): boolean {
   return !sameStoredValue(withoutEmpty(value), withoutEmpty(judged));
 }
 
-/** `value` with its empty fields left out, at any depth. */
-function withoutEmpty(value: unknown): unknown {
+/** `value` with its empty fields left out, at any depth; an instant is a value, kept as it is. */
+export function withoutEmpty(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withoutEmpty);
-  if (!isRecord(value)) return value;
+  if (!isRecord(value) || value instanceof Date) return value;
   const out: Record<string, unknown> = {};
   for (const key of Object.keys(value)) {
     const held = withoutEmpty(value[key]);
