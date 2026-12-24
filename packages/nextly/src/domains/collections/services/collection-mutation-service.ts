@@ -3914,6 +3914,12 @@ export class CollectionMutationService extends BaseService {
       fields: FieldDefinition[];
       main: Record<string, unknown>;
       locale: string | null;
+      /**
+       * The handle the shared relations and components are read on, where it is not `tx`: a
+       * current-read view (`lockingReads`) for a caller that judges a held change against them.
+       * The schemas this reads stay on `tx`.
+       */
+      sharedOn?: TransactionContext;
     }
   ): Promise<SharedComparison & { live: Record<string, unknown> }> {
     const { collectionName, entryId, tableName, main } = args;
@@ -3925,7 +3931,7 @@ export class CollectionMutationService extends BaseService {
       f => f.type === "relationship" && f.options?.relationType === "manyToMany"
     );
     const relations = await this.buildFullSnapshotRelations(
-      tx,
+      args.sharedOn ?? tx,
       entryId,
       collectionName,
       tableName,
@@ -21195,7 +21201,7 @@ export class CollectionMutationService extends BaseService {
           // expectation, the shared change going live, the relations it
           // requires) or that it records (the revision, the version) read
           // through it too, except those of a translation row the write may
-          // insert, which stay on `tx` (see the promoted live document below).
+          // insert, which stay on `tx` (see the prior status below).
           const current = lockingReads(tx, this.dialect);
           // The main row's version, read under the lock as it is now: a save
           // committed since the caller read leaves it out of date. Kept for an
@@ -22035,10 +22041,12 @@ export class CollectionMutationService extends BaseService {
               // (`sharedFieldsJudged`): every one, or kept by part, the
               // language's copy of a translated component's shared parts.
               if (documentLocalized) {
-                // On `tx`, not the current-read view: it reads the written language's
-                // translation row before the promoted upsert inserts it, and on MySQL a locking
-                // read of a row not there yet takes a gap lock two first translations can
-                // deadlock on. The claim's compare-and-set catches a row written since.
+                // The shared links and components the change is judged against are read as
+                // committed now (`sharedOn: current`): nothing else guards them, and a plain read
+                // on MySQL answers from the transaction's first snapshot, where a shared change
+                // another language published since is not yet made. Such a read can take a gap
+                // lock, so two publishes of different entries can rarely deadlock, which fails
+                // loudly. The schemas it reads stay on `tx`.
                 const { live, shared, views, byHand } =
                   await this.liveSharedDocument(tx, {
                     collectionName: params.collectionName,
@@ -22052,13 +22060,15 @@ export class CollectionMutationService extends BaseService {
                       fields
                     ),
                     locale: draftLocaleKey,
+                    sharedOn: current,
                   });
                 const leftOver = promoteKeys
                   ? await leftOverText(promoteParts?.shared, {
                       keys: promoteKeys,
                       parts: () => promoteRepo.findAllWorkingDrafts(promoteRef),
                       liveIn: async locale =>
-                        // On `tx`, for the reason the live document above is.
+                        // On `tx`: it reads the language's translation row, which the
+                        // promoted upsert may insert (see the prior status below).
                         (
                           await this.languageDocumentsOnTx(tx, {
                             row: preUpdateRow as Record<string, unknown>,
@@ -22317,8 +22327,9 @@ export class CollectionMutationService extends BaseService {
             localizedUpdate &&
             typeof localizedUpdate.companionData._status === "string"
           ) {
-            // On `tx`: a locking read of the language's row before the write inserts it would
-            // take a gap lock (see the promoted live document above).
+            // On `tx`, not the current-read view: a locking read of the language's row before
+            // the write inserts it takes a gap lock on MySQL, which two first translations can
+            // deadlock on. The claim's compare-and-set catches a row written since.
             localizedPreviousStatus = await this.readLocaleStatus(
               tx,
               localizedUpdate,
