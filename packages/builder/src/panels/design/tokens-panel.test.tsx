@@ -1362,7 +1362,8 @@ describe("the type specimen's font", () => {
         }}
       />
     );
-    const specimen = row(/^Body/).querySelector(
+    // The type size's row; the font itself reads "Body font".
+    const specimen = row(/^Body(?! font)/).querySelector(
       ".nx-vars__specimen"
     ) as HTMLElement;
     expect(specimen.style.fontFamily).toBe("Georgia");

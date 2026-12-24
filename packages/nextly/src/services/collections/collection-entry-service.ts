@@ -83,6 +83,7 @@ import {
 } from "../../domains/i18n/read-in-language";
 import { resolveLocaleChain } from "../../domains/i18n/resolve-locale";
 import { releaseVisibilityFor } from "../../domains/releases/release-visibility";
+import { ReleasesRepository } from "../../domains/releases/releases-repository";
 import type { RetentionRunner } from "../../domains/retention/runner";
 import type { FieldSources } from "../../domains/versions/restored-from";
 import type { WebhookFastDrainScheduler } from "../../domains/webhooks/after-drain";
@@ -92,6 +93,7 @@ import type {
   CacheRevalidator,
   RevalidationIntent,
 } from "../../revalidation/types";
+import { withRevealedEntries } from "../../revalidation/unpublished-entries";
 import type { ValidationIssue } from "../../shared/lib/entry-validation";
 import { applyFieldWriteAccess } from "../../shared/lib/field-level-registry";
 import type { HiddenFieldPaths } from "../../shared/lib/filterable-fields";
@@ -209,6 +211,8 @@ export class CollectionEntryService extends BaseService {
   private readonly hookService: CollectionHookService;
   private readonly queryService: CollectionQueryService;
   private readonly mutationService: CollectionMutationService;
+  /** What a due release shows, for the expiry of a write that changed no public status. */
+  private readonly dueReleases: ReleasesRepository;
   private readonly bulkService: CollectionBulkService;
 
   /** The site's languages as they are now: the source may be the language registry. */
@@ -279,6 +283,7 @@ export class CollectionEntryService extends BaseService {
     // would reload the earliest scheduled instant on every request and lose the
     // entire point of having one.
     const releaseVisibility = releaseVisibilityFor(adapter);
+    this.dueReleases = new ReleasesRepository(adapter);
 
     this.queryService = new CollectionQueryService(
       adapter,
@@ -294,7 +299,11 @@ export class CollectionEntryService extends BaseService {
       // The write's own judgement, asked when the read shows a pending change
       // to a caller who may publish and not update. Read when a read asks it,
       // after the mutation service below exists.
-      args => this.mutationService.workingDraftPromotionRefused(args)
+      args => this.mutationService.workingDraftPromotionRefused(args),
+      // The judgement a publish of one language alone is refused by when its
+      // change kept whole edits shared values, asked by the editor read of
+      // that language so both give one answer.
+      args => this.mutationService.wholeChangeEditsShared(args)
     );
     this.mutationService = new CollectionMutationService(
       adapter,
@@ -780,7 +789,19 @@ export class CollectionEntryService extends BaseService {
     try {
       // Await so a Promise-returning revalidator finishes here; `revalidateTag`
       // is synchronous, so this adds no latency for the common case.
-      await revalidator.flush(intents);
+      await revalidator.flush(
+        // Asked now, as the expiry is sent, so a release that fell due since
+        // the write is counted; and outside its transaction, as the lookup
+        // takes a connection of its own.
+        await withRevealedEntries(intents, (collection, entryIds) =>
+          this.dueReleases.heldByDueRelease({
+            scopeKind: "collection",
+            scopeSlug: collection,
+            entryIds,
+            now: new Date(),
+          })
+        )
+      );
     } catch (error) {
       this.logger.error("Cache revalidation failed after a write", { error });
     }
@@ -940,6 +961,24 @@ export class CollectionEntryService extends BaseService {
   ): ReturnType<CollectionMutationService["entriesWithinWriteFilter"]> {
     return withRuleLanguage(everyLanguageOf(this.localization), () =>
       this.mutationService.entriesWithinWriteFilter(params)
+    );
+  }
+
+  /**
+   * Discard the shared changes waiting in a language's pending work, so the language can be
+   * published alone. See the mutation service.
+   *
+   * @experimental
+   */
+  // Reached through the service container (`getService`), which the dead-code gate cannot trace.
+  // fallow-ignore-next-line unused-class-member
+  async discardSharedChanges(
+    params: Parameters<CollectionMutationService["discardSharedChanges"]>[0]
+  ): ReturnType<CollectionMutationService["discardSharedChanges"]> {
+    // A write to one language's pending work: its rules see that language, as a save of it does.
+    return withRuleLanguage(
+      writeLanguagesFor(this.localization, params.locale ?? undefined),
+      () => this.mutationService.discardSharedChanges(params)
     );
   }
 

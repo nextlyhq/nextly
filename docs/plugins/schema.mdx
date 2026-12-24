@@ -379,11 +379,19 @@ refused at start until `nextly plugins install <name>` reinstates it, which a de
 each configured plugin, and it then finds its data where it left it.
 
 Removing the data is a choice of its own: add the plugin back to your config, then run
-`nextly plugins uninstall <name>`, which drops its tables once you accept the data loss.
-`nextly db:sync` and `nextly prune` name that command for each plugin they find, and neither
-drops a departed plugin's collections, `--accept-data-loss` given or not. Tables a development push made,
-with no applied plugin module to undo them, are refused
+`nextly plugins uninstall <name>`, which drops the tables its own modules made once you accept
+the data loss. `nextly db:sync` and `nextly prune` name that command for each plugin they find,
+and neither drops a departed plugin's collections, `--accept-data-loss` given or not. Tables a
+development push made, with no applied plugin module to undo them, are refused
 ([`PLUGIN_UNINSTALL_IRREVERSIBLE`](/docs/cli/errors/plugin-uninstall-irreversible)).
+
+A full plugin uninstall leaves the plugin's collections in place where the app's migrations made
+them, as it leaves a column they added for it to another owner's table (see
+[Extending the schema](/docs/database/extending-the-schema)). On a site that keeps migration
+files, the migration history still carries them once the plugin is out of your config, so
+`nextly prune` keeps them too, naming each with its plugin: dropping a table here would leave that
+one database apart from its history. Removing a departed plugin's data is a step of its own, which
+`nextly plugins remove --data` will take once it ships; until then they stay.
 
 Releases up to 0.0.2-alpha.81 recorded a plugin's Singles and field groups, and collections
 under its legacy top-level `collections` key, as the app's own. A development start, a
@@ -429,7 +437,12 @@ refusal names each one and its owner. Remove them in their owner's code and migr
 uninstall with `--keep-data`, which drops nothing. A full uninstall also deletes the
 plugin's settings (secrets included), its owner records and its migration history, so a
 later install starts from nothing. It forgets them only once its DOWNs have removed
-everything it added to other owners' tables; if one is left, it keeps them and refuses
+everything they carry of what it added to other owners' tables (a column or index it added to
+a collection's, Single's, field group's or core table rides the app's migrations, so no DOWN
+drops it: the uninstall leaves it in place and keeps the record that it is the plugin's, so
+a development push, the core upgrade and `nextly migrate:create` keep it after that,
+data-loss consent or not); if one is left,
+it keeps them and refuses
 (`PLUGIN_UNINSTALL_IRREVERSIBLE`), and before anything runs when no applied module is left to remove it: drop what it names and run the uninstall again. Every other refusal comes before anything runs. After an
 uninstall, with or without `--keep-data`, the boot refuses the plugin while it is
 still listed (`PLUGIN_SCHEMA_UNINSTALLED`): remove it from the config, or install it

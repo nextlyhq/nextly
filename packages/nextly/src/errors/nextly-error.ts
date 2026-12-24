@@ -1,6 +1,8 @@
 import {
   isDatabaseBusy,
   isDbError,
+  isTransactionEndedByDatabase,
+  toDbError,
   type DbErrorKind,
 } from "../database/errors";
 
@@ -10,6 +12,7 @@ import {
   type NextlyErrorCode,
 } from "./error-codes";
 import type {
+  ApprovalBlockedPublicData,
   JobActionRefusalPublicData,
   NotMigratedPublicData,
   ProtocolVersionPublicData,
@@ -72,6 +75,14 @@ const DB_ERROR_MAPPING = {
     statusCode: NEXTLY_ERROR_STATUS.DATABASE_BUSY,
     publicMessage: genericPublicMessage("DATABASE_BUSY"),
     publicData: { retryAfterSeconds: DATABASE_BUSY_RETRY_AFTER_SECONDS },
+  },
+  // Ended by the database's idle bound, so the work rolled back whole; the
+  // detail (which bound, how long) stays in the log.
+  "transaction-ended": {
+    code: "SERVICE_UNAVAILABLE",
+    statusCode: NEXTLY_ERROR_STATUS.SERVICE_UNAVAILABLE,
+    publicMessage:
+      "This save took too long and was cancelled. Nothing was saved. Try again.",
   },
   timeout: {
     code: "DATABASE_ERROR",
@@ -147,6 +158,20 @@ function hasBrand(value: unknown): boolean {
 }
 
 /**
+ * What a refusal of a group's delete, restore or emptying says
+ * (`trashGroupNotGranted`): why, in the act's own words, and never which
+ * collections, one of which the caller may not be allowed to read.
+ */
+const TRASH_GROUP_REFUSALS = {
+  delete:
+    "Deleting this entry would also delete entries in other collections, and deleting them needs permission to delete those collections too, so nothing was deleted.",
+  restore:
+    "This entry was deleted together with entries in other collections, which a restore brings back with it, and restoring them needs permission to restore those collections too.",
+  empty:
+    "An entry this would remove for good was deleted together with entries in other collections, which go for good with it, and removing them needs permission to empty those collections too, so nothing was removed.",
+} as const;
+
+/**
  * Unified error class for Nextly. Used at every throw site across services,
  * direct API, auth, and plugins. Carries two distinct payloads:
  *
@@ -185,7 +210,10 @@ export class NextlyError extends Error {
     // useDefineForClassFields (ES2022 default) resets values set by super(),
     // so we cast to bypass the readonly modifier and assign after super().
     (this as { cause?: Error }).cause = opts.cause;
-    this.timestamp = new Date();
+    // The time from the monotonic clock: Next.js reads `new Date()` during a prerender as the
+    // page using the current time, and fails the render naming that rather than this error.
+    // `performance` is the clock it leaves for such bookkeeping.
+    this.timestamp = new Date(performance.timeOrigin + performance.now());
     this.statusCode = NextlyError.resolveStatusCode(opts);
 
     // Maintain proper stack trace in V8 environments.
@@ -470,6 +498,26 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A delete, restore or emptying of an entry that goes together with
+   * entries of other collections (those a relation deletes with it), by a
+   * caller who may not do the same to one of those collections. The group
+   * is deleted, restored or removed for good whole or not at all, so each
+   * needs the caller's permission on every collection in it. Forbidden, and
+   * the message says why without naming the collections, one of which the
+   * caller may not be allowed to read; they go to the log.
+   */
+  static trashGroupNotGranted(opts: {
+    action: "delete" | "restore" | "empty";
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage: TRASH_GROUP_REFUSALS[opts.action],
+      logContext: opts.logContext,
+    });
+  }
+
+  /**
    * A restore or an emptying of a collection whose trash permission's name
    * (`restore-<collection>` or `empty-<collection>`) another permission holds:
    * one the trash's own seeding did not make, such as one made by hand
@@ -638,11 +686,39 @@ export class NextlyError extends Error {
       | "UNKNOWN_CALLER"
       | "SAFETY_COPY_NOT_AVAILABLE";
     message: string;
+    /**
+     * Why the approval page can't take an approval now, for a refusal the
+     * page answers: the page says what changed from it, not from the words.
+     */
+    publicData?: ApprovalBlockedPublicData;
   }): NextlyError {
     return new NextlyError({
       code: opts.code,
       publicMessage: opts.message,
+      publicData: opts.publicData,
       logContext: { reason: "approval-policy-refusal" },
+    });
+  }
+
+  /**
+   * An approval refused on the approval page because the person no longer
+   * holds a permission the request needs. Forbidden, with its own sentence:
+   * the person is told why they can't approve and that a refusal still goes
+   * through, since the request still waits. The sentence names no permission
+   * (the person reads the request's own words beside it); which one is held
+   * no longer goes to the log through `logContext`.
+   *
+   * @experimental
+   */
+  static approvalPermissionNotHeld(opts?: {
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage:
+        "You no longer have permission for what this request asks, so it can't be approved. You can still refuse it.",
+      publicData: { approvalBlocked: "permission" },
+      logContext: opts?.logContext,
     });
   }
 
@@ -690,6 +766,76 @@ export class NextlyError extends Error {
         : `AI is turned off on this site by \`${opts.lockedBy}\`, so no agent pass is issued. Nothing in the admin turns it back on: it is set where the site is deployed or in its configuration.`;
     return new NextlyError({
       code: "AGENT_PASS_AI_ACCESS_OFF",
+      publicMessage,
+      logContext: { lockedBy: opts.lockedBy, ...opts.logContext },
+    });
+  }
+
+  /**
+   * A key an agent asked for, on a database `nextly migrate` has not yet
+   * given the agent mark the key would carry: nothing is made, and the
+   * message names the command that adds it.
+   *
+   * @experimental
+   */
+  static apiKeyAgentMarkNotMigrated(opts?: {
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "API_KEY_AGENT_MARK_NOT_MIGRATED",
+      publicMessage:
+        "This site's database has not been migrated for agents' API keys, so no key was made. Run `nextly migrate`, then ask again.",
+      logMessage: "api_keys.for_agent is missing; nextly migrate adds it",
+      logContext: {
+        reason: "api-key-agent-mark-not-migrated",
+        ...opts?.logContext,
+      },
+    });
+  }
+
+  /**
+   * An API key whose row was written but could not be read back, and which
+   * could not then be revoked: it may be live, and its secret can never be
+   * shown again. The message says to find it in API keys and revoke it; the
+   * key's id and prefix go to the log alone.
+   *
+   * @experimental
+   */
+  static apiKeyUnconfirmed(opts?: {
+    logContext?: Record<string, unknown>;
+    cause?: Error;
+  }): NextlyError {
+    return new NextlyError({
+      code: "API_KEY_UNCONFIRMED",
+      publicMessage:
+        "An API key may have been made, but it couldn't be confirmed or revoked. Check API keys and revoke any key you don't recognise.",
+      logMessage:
+        "api key written, but neither read back nor revoked: it may be live",
+      logContext: { reason: "api-key-unconfirmed", ...opts?.logContext },
+      ...(opts?.cause === undefined ? {} : { cause: opts.cause }),
+    });
+  }
+
+  /**
+   * An API key an admin marked as an agent's, used while AI access is Off.
+   * The message names the switch that holds it there, as an agent pass's
+   * refusal does: the setting an owner turns on in Settings, or the
+   * deploy-time lock (`NEXTLY_AI=off`, or the config's `ai: "off"`), which
+   * nothing in the admin lifts.
+   *
+   * @experimental
+   */
+  static agentKeyAIAccessOff(opts: {
+    /** The lock holding the level at Off, as it is set; null for the setting. */
+    lockedBy: string | null;
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    const publicMessage =
+      opts.lockedBy === null
+        ? "This site's AI access is Off, so an API key marked as an agent's is refused. Someone who manages AI access can turn it on in Settings › AI › Access."
+        : `AI is turned off on this site by \`${opts.lockedBy}\`, so an API key marked as an agent's is refused. Nothing in the admin turns it back on: it is set where the site is deployed or in its configuration.`;
+    return new NextlyError({
+      code: "AGENT_KEY_AI_ACCESS_OFF",
       publicMessage,
       logContext: { lockedBy: opts.lockedBy, ...opts.logContext },
     });
@@ -752,6 +898,22 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A body sent to a route that reads JSON, in another type: 415, and the
+   * message names the one type the route takes. The type the caller sent is
+   * its own, so naming the remedy tells them nothing they did not send.
+   */
+  static bodyNotJson(opts?: {
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "UNSUPPORTED_MEDIA_TYPE",
+      publicMessage:
+        "Send the request body as JSON, with Content-Type: application/json.",
+      logContext: opts?.logContext,
+    });
+  }
+
+  /**
    * A call the caller got wrong, where naming the mistake IS the value of the
    * error.
    *
@@ -778,6 +940,12 @@ export class NextlyError extends Error {
     /** See {@link ValidationPublicData.described}. */
     described?: ValidationPublicData["described"];
     cause?: Error;
+    /**
+     * What the log says, where the generic public message would leave a
+     * reader of the log with nothing: a refusal no request receives, as a
+     * start refused over its configuration is.
+     */
+    logMessage?: string;
     logContext?: Record<string, unknown>;
   }): NextlyError {
     return new NextlyError({
@@ -788,6 +956,7 @@ export class NextlyError extends Error {
         ...(opts.described === undefined ? {} : { described: opts.described }),
       },
       cause: opts.cause,
+      ...(opts.logMessage === undefined ? {} : { logMessage: opts.logMessage }),
       logContext: opts.logContext,
     });
   }
@@ -974,8 +1143,9 @@ export class NextlyError extends Error {
   /**
    * What a request boundary answers with for a thrown value that is not a
    * NextlyError: "database busy" when the request waited out its bound for a
-   * connection, which is retryable and no fault of the server's code, and an
-   * internal error for anything else.
+   * connection or a lock, which is retryable and no fault of the server's
+   * code, a cancelled save when the database ended its transaction left idle
+   * (`databaseAnswerFor`), and an internal error for anything else.
    *
    * The busy case has to be read here because it usually arrives raw:
    * `withDbErrors` converts only DbErrors, so a driver's error passes through
@@ -1000,10 +1170,31 @@ export class NextlyError extends Error {
    * internal error as its fallback.
    */
   static busyOr(error: unknown, otherwise: () => NextlyError): NextlyError {
-    if (!isDatabaseBusy(error)) return otherwise();
-    return NextlyError.databaseBusy({
-      cause: error instanceof Error ? error : undefined,
-    });
+    return NextlyError.databaseAnswerFor(error) ?? otherwise();
+  }
+
+  /**
+   * The answer a raw database failure is known to deserve, wherever a
+   * boundary meets it, or undefined for one that is simply unexpected:
+   * - "database busy" (DATABASE_BUSY, retryable) when a connection or a lock
+   *   waited out its bound;
+   * - a cancelled save (SERVICE_UNAVAILABLE, "nothing was saved") when the
+   *   database ended a transaction left idle past its bound. Only PostgreSQL
+   *   has that bound, so its classification reads the error.
+   *
+   * The one rule `busyOr`, `fromUnexpected` and the service envelope share,
+   * so a request answers a bound the same way on every path.
+   */
+  static databaseAnswerFor(error: unknown): NextlyError | undefined {
+    if (isTransactionEndedByDatabase(error)) {
+      return NextlyError.fromDatabaseError(toDbError("postgresql", error));
+    }
+    if (isDatabaseBusy(error)) {
+      return NextlyError.databaseBusy({
+        cause: error instanceof Error ? error : undefined,
+      });
+    }
+    return undefined;
   }
 
   static internal(opts?: {

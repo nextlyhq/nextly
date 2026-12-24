@@ -39,16 +39,22 @@ import {
 } from "./cache-components";
 import type { SanitizedNextlyConfig } from "./collections/config/define-config";
 import { checkConsumerDrizzleVersion } from "./database/drizzle-version";
+import { outsideTransactionBounds } from "./database/transaction-bounds";
 import { recordRegisteredLocalization } from "./di/registered-localization";
 import {
   getService,
   isServicesRegistered,
   registrationInFlight,
 } from "./di/service-access";
+import {
+  isStartWaitRefusal,
+  refuseStartWaitInsideTransaction,
+} from "./di/start-wait-guard";
 import { installLegacyFieldGroupsNamespaceGuard } from "./direct-api/legacy-field-groups-namespace";
 import { requireNextly as getDirectAPI } from "./direct-api/nextly";
 import type { RegistryReadAdapter } from "./domains/field-groups/services/field-group-stored-tables";
 import { recordBuildSchemaVersion } from "./domains/schema/build-schema-version";
+import { schemaChangeCatchUpsSettled } from "./domains/schema/journal/catch-up-in-flight";
 import { NextlyError } from "./errors/nextly-error";
 import {
   bootApplyEnabled,
@@ -179,6 +185,9 @@ function afterThisStart(task: () => Promise<void>): Promise<void> {
  */
 export async function startSettled(): Promise<void> {
   await globalForInit.__nextly_postInitTasks;
+  // A read during the start may have begun the super admins' schema-change
+  // catch-up without waiting for it (`withCurrentSchema`).
+  await schemaChangeCatchUpsSettled();
 }
 
 // ============================================================
@@ -440,7 +449,17 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
 
   // Begin first-time initialisation and store the Promise so concurrent calls
   // above return it rather than spawning duplicate DB connections.
-  const initPromise = (async (): Promise<Nextly> => {
+  //
+  // Begun outside the transaction bounds of whoever's call began it: a
+  // request (whose transactions are held to the request bounds), a handler
+  // under `withErrorHandler`, or a script inside `withTransactionBounds`. The
+  // start belongs to no one caller, so every transaction it opens, and every
+  // one the work it leaves running opens, takes the start's own bounds
+  // (none, or those a plugin's pass names) however it was begun. Entered
+  // synchronously, so nothing awaits between the check above and publishing
+  // the start below. The caller's own flow keeps its bounds: only the start's
+  // flow leaves them.
+  const initPromise = outsideTransactionBounds(async (): Promise<Nextly> => {
     // Released once this boot has seeded, or by the `finally` on any other way
     // out, so a boot waiting on the gate is never left waiting.
     let releaseSeeding: (() => void) | undefined;
@@ -689,7 +708,7 @@ export async function getNextly(options: GetNextlyOptions): Promise<Nextly> {
         clearStart();
       }
     }
-  })();
+  });
 
   // Publish the Promise before we await it so any concurrent getNextly()
   // calls that arrive while we are still in registerServices() will join
@@ -808,7 +827,10 @@ export async function getCachedNextly(): Promise<Nextly> {
     // Recorded, so a reader can tell later that Nextly could not be started
     // (`errors/unavailable`), whatever the error's own shape says. A value
     // that is not an object cannot be recorded, so it is made an error
-    // carrying it first.
+    // carrying it first. The start-wait guard's refusal is a caller's
+    // mistake, not a start that failed, and is thrown as it is: recorded, it
+    // would read as Nextly unavailable while the start itself succeeds.
+    if (isStartWaitRefusal(error)) throw error;
     if (typeof error === "object" && error !== null) {
       markStartFailure(error);
       throw error;
@@ -847,8 +869,14 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
     return globalForInit.__nextly_cachedInstance;
   }
   // Concurrent first-call: another caller is mid-init; share their Promise.
+  // Each branch from here that waits for a start not finished first refuses
+  // to from inside an open transaction, which would sit idle holding its
+  // locks meanwhile (`refuseStartWaitInsideTransaction`). The branches that
+  // read a finished start (cached, or built from registered services) wait
+  // for nothing and are not refused.
   const inFlight = startInFlight();
   if (inFlight) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     return inFlight;
   }
 
@@ -859,6 +887,7 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
   // done. A registration that fails rejects, with its own error.
   const registering = registrationInFlight();
   if (registering !== undefined && !isServicesRegistered()) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     await registering;
     if (globalForInit.__nextly_cachedInstance) {
       return globalForInit.__nextly_cachedInstance;
@@ -888,6 +917,7 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
   // own error, which says what is wrong.
   const failedStart = globalForInit.__nextly_failedStartOptions;
   if (failedStart !== undefined) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     return getNextly(failedStart);
   }
 
@@ -900,6 +930,7 @@ async function startedOrStarting(): Promise<Nextly | undefined> {
   // Not after a shutdown, until the app starts Nextly again itself.
   const start = globalForInit.__nextly_start;
   if (start !== undefined && globalForInit.__nextly_stopped !== true) {
+    refuseStartWaitInsideTransaction("getCachedNextly()");
     return start();
   }
 
@@ -968,12 +999,17 @@ export interface RegisterHost {
 /** What `register()` does: record the host's settings, then begin the start. */
 function beginStart(config: SanitizedNextlyConfig, host: RegisterHost): void {
   // Kept for the cached reads: under Cache Components they go through the
-  // app's `"use cache"` function, and one that was never registered is said.
+  // app's `"use cache"` function, one that was never registered is said, and
+  // their lifetime takes no release bound (`release-cache-window`).
   // Nextly cannot read this itself: Next.js inlines the setting only into
   // code it bundles, and Nextly is a server-external package.
   // `__NEXT_CACHE_COMPONENTS` is an undocumented Next.js internal;
   // `cache-components.test.ts` pins it, so a rename fails loudly there.
-  recordCacheComponents(cacheComponentsEnabled(host.cacheComponents));
+  recordCacheComponents(
+    host.cacheComponents === undefined
+      ? undefined
+      : cacheComponentsEnabled(host.cacheComponents)
+  );
   // Before Nextly starts, so the line comes first in the server's output.
   warnIfRegisteredWithCacheComponentsOff(host.cacheComponents);
   // Kept for the production start's schema version comparison, which reads

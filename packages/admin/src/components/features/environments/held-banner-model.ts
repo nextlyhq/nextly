@@ -4,7 +4,7 @@
  *
  * Loaded with the banner's view (`HeldBannerView.tsx`) only once the site is
  * held, not with the shell every page shares: the words are for a state most
- * sites never enter, and `useHeldSite` asks the server with nothing but a
+ * sites never enter, and `useHeldRoute` asks the server with nothing but a
  * check that the answer says held.
  *
  * @module components/features/environments/held-banner-model

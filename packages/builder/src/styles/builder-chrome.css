@@ -18,6 +18,8 @@
  *   its looks and states.
  * - inspector-fields: the inspector's field rows, Advanced, exposed fields and
  *   a component's fields.
+ * - inspector-settings: finding a setting, what a tab says when none is left,
+ *   "Inside its parent", Custom CSS and a size field's saved values.
  * - inspector-arrange: a container's Arrange and its 3×3 Align.
  * - style-inspector: the style sections, their measurements, the breakpoints
  *   a block is visible on, and variable choices.
@@ -80,6 +82,8 @@
 @import "./inspector.css";
 
 @import "./inspector-fields.css";
+/* Finding a setting, Custom CSS, and a size's saved values. */
+@import "./inspector-settings.css";
 /* A container's Arrange and its 3×3 Align. */
 @import "./inspector-arrange.css";
 

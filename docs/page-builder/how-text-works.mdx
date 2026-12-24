@@ -157,7 +157,12 @@ change them later. Its parts are:
 - **Letter spacing**;
 - **Case**: **As typed**, **UPPERCASE**, **lowercase** or **Capitalised**.
 
-A part left **Not set** keeps whatever the block would have without the style. A row's
+A part left **Not set** keeps whatever the block would have without the style, with one
+exception: a heading wearing a text style doesn't take its level's **Default text** row.
+The text style replaces that row, so a part it leaves **Not set** comes from the text
+around the heading, as it would on any other block, and the heading is still bold unless
+the text style sets a weight. So when Heading 3 follows a text style in capitals, a
+Heading 3 wearing another text style isn't in capitals too. A row's
 **⋯** menu holds **Rename**, **Duplicate**, **Lock** (or **Unlock**) and **Remove**. A
 text style a block or a Default text row uses can't be removed, and the editor says where
 it is used.

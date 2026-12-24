@@ -1,6 +1,6 @@
 import { deleteStaleUnverified } from "../storage/accounts";
 
-import { accountDeleted, reportAccountDeleted } from "./account-deleted";
+import { accountDeleted, accountDeletedInTransaction } from "./account-deleted";
 import { DAY, type FlowDeps } from "./deps";
 
 /** How many accounts one run of the sweep deletes at most. */
@@ -25,7 +25,7 @@ export async function sweepUnverifiedAccounts(
   const deleted = await deps.db.transaction(async tx => {
     const ids = await deleteStaleUnverified(tx, madeBy, options.batch ?? BATCH);
     for (const accountId of ids)
-      await reportAccountDeleted(deps, tx, accountId);
+      await accountDeletedInTransaction(deps, tx, accountId);
     return ids;
   });
   for (const accountId of deleted) accountDeleted(deps, accountId);

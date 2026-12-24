@@ -18,11 +18,16 @@ import {
   componentFieldsChangingTranslation,
   componentStructureShape,
   fieldsTurningTranslatedInside,
+  heldOverlayOf,
+  heldOverlayOn,
   holdsUnkeyedText,
   keepsTranslationsInside,
+  overlayOver,
   pruneOverlay,
   sharedStructureShape,
   splitSharedStructure,
+  withHeldElsewhere,
+  type SharedStructureShape,
   type StructuredField,
 } from "./shared-structure";
 
@@ -467,6 +472,46 @@ describe("componentStructureShape", () => {
     });
   });
 
+  // Which one-instance field keeps a language's held text by its instance's id: one whose write
+  // keeps the id it is sent under. A field offering one field group whose instance is a row of its
+  // own (a field of the document, or one placed in a field group) is written in place, whatever id
+  // it is sent under, so its text stays kept by field name.
+  it("keys held text by instance only where the instance keeps the id it is sent under", () => {
+    const placing = (slug: string) =>
+      slug === "shell"
+        ? [
+            { name: "inside", type: "component", component: "hero" },
+            {
+              name: "box",
+              type: "group",
+              fields: [{ name: "boxed", type: "component", component: "hero" }],
+            },
+          ]
+        : fieldsOf(slug);
+    const one = { name: "panel", type: "component", component: "hero" };
+    const zone = {
+      name: "lead",
+      type: "component",
+      components: ["hero", "cta"],
+    };
+    expect(componentStructureShape(one, fieldsOf)?.fieldGroup).toBeUndefined();
+    expect(componentStructureShape(zone, fieldsOf)?.fieldGroup).toBe(true);
+    // As its config declares it, the field group it places among its keys.
+    const shellField = { name: "shell", type: "component", component: "shell" };
+    const shell = componentStructureShape(shellField, placing)!;
+    // Placed directly in a field group: a row of its own, written in place.
+    expect(shell.inner.inside?.fieldGroup).toBeUndefined();
+    // Inside a group: part of the group's value, which keeps the id it is sent.
+    expect(shell.inner.box?.inner.boxed?.fieldGroup).toBe(true);
+    // Inside a group of the document, the same.
+    expect(
+      sharedStructureShape(
+        { name: "frame", type: "group", fields: [one] },
+        fieldsOf
+      )?.inner.panel?.fieldGroup
+    ).toBe(true);
+  });
+
   it("reads a repeatable one as a list of instances", () => {
     const layout = {
       name: "layout",
@@ -476,6 +521,71 @@ describe("componentStructureShape", () => {
     };
     const shape = componentStructureShape(layout, fieldsOf);
     expect(shape?.kind).toBe("repeater");
+  });
+
+  // A read, and so every version and restore, gives the one instance in a list; the form and a
+  // save give the instance itself. Both are the same value: taken for something else, a list
+  // keeps the language's text on the structure, where it is every language's.
+  describe("one instance, given in a list as a read gives it", () => {
+    const lead = {
+      name: "lead",
+      type: "component",
+      components: ["hero", "cta"],
+    };
+    const hero = (title: string) => ({
+      id: "i1",
+      _componentType: "hero",
+      title,
+    });
+    const shape = () => componentStructureShape(lead, fieldsOf)!;
+
+    it("is split as the instance itself is", () => {
+      const asObject = splitSharedStructure(hero("Hello"), shape());
+      expect(asObject).toEqual({
+        structure: { id: "i1", _componentType: "hero" },
+        overlay: { title: "Hello" },
+      });
+      expect(splitSharedStructure([hero("Hello")], shape())).toEqual(asObject);
+    });
+
+    it("takes a language's text, over any text the list itself holds", () => {
+      expect(
+        assembleSharedStructure([hero("Hello")], [{ title: "Hola" }], shape())
+      ).toEqual(hero("Hola"));
+    });
+
+    it("is split inside another component too", () => {
+      const inside = (slug: string) =>
+        slug === "card"
+          ? [{ name: "note", type: "text" }, lead]
+          : fieldsOf(slug);
+      const panel = { name: "panel", type: "component", component: "card" };
+      expect(
+        splitSharedStructure(
+          { id: "c1", note: "Note", lead: [hero("Hello")] },
+          componentStructureShape(panel, inside)!
+        )
+      ).toEqual({
+        structure: { id: "c1", lead: { id: "i1", _componentType: "hero" } },
+        overlay: { note: "Note", lead: { title: "Hello" } },
+      });
+    });
+
+    // The controls: no instance is no text of any language's, and a repeatable field's list is
+    // kept as a list, its text by row id.
+    it("is nothing where the list is empty, and stays a list where the field is repeatable", () => {
+      expect(splitSharedStructure([], shape()).overlay ?? {}).toEqual({});
+      const list = { ...lead, repeatable: true };
+      expect(
+        splitSharedStructure(
+          [hero("Hello")],
+          componentStructureShape(list, fieldsOf)!
+        )
+      ).toEqual({
+        structure: [{ id: "i1", _componentType: "hero" }],
+        overlay: { i1: { title: "Hello" } },
+      });
+    });
   });
 });
 
@@ -690,6 +800,159 @@ describe("an overlay held as the container's whole value", () => {
   });
 });
 
+// A field a developer takes out of a group leaves its stored text behind, under a name the group no
+// longer has. Broken by taking the stored text for the container's whole value over that name: its
+// list is then no list of rows, and the text of every row goes unread.
+describe("stored text beside a name its container no longer has", () => {
+  const LINKS = {
+    name: "links",
+    type: "repeater",
+    fields: [
+      { name: "label", type: "text" },
+      { name: "rank", type: "number" },
+    ],
+  };
+  const credits = (...fields: StructuredField[]) =>
+    ({
+      name: "credits",
+      type: "group",
+      fields: [{ name: "author", type: "text" }, ...fields],
+    }) as StructuredField;
+  const shapeOf = (field: StructuredField) => {
+    const shape = sharedStructureShape(field, slug =>
+      slug === "credits" ? credits(LINKS).fields : undefined
+    );
+    if (!shape) throw new Error("the container translates values inside");
+    return shape;
+  };
+  const rows = [{ id: "l1", rank: 1 }];
+  const stored = {
+    author: "Ana",
+    retired: "old",
+    links: { l1: { label: "site" } },
+  };
+  const whole = {
+    author: "Ana",
+    links: [{ id: "l1", rank: 1, label: "site" }],
+  };
+
+  const PLACES: [string, StructuredField, unknown, unknown, unknown][] = [
+    ["a group", credits(LINKS), { links: rows }, stored, whole],
+    [
+      "a group in a group",
+      { name: "outer", type: "group", fields: [credits(LINKS)] },
+      { credits: { links: rows } },
+      { credits: stored },
+      { credits: whole },
+    ],
+    [
+      "a group around the group holding the list",
+      {
+        name: "outer",
+        type: "group",
+        fields: [{ name: "inner", type: "group", fields: [LINKS] }],
+      },
+      { inner: { links: rows } },
+      { retired: "old", inner: { links: { l1: { label: "site" } } } },
+      { inner: { links: whole.links } },
+    ],
+    [
+      "a group in a repeater's row",
+      { name: "outer", type: "repeater", fields: [credits(LINKS)] },
+      [{ id: "r1", credits: { links: rows } }],
+      { r1: { credits: stored } },
+      [{ id: "r1", credits: whole }],
+    ],
+    [
+      "a field group in a group",
+      {
+        name: "outer",
+        type: "group",
+        fields: [
+          {
+            name: "credits",
+            type: "component",
+            component: "credits",
+          } as StructuredField,
+        ],
+      },
+      { credits: { links: rows } },
+      { credits: stored },
+      { credits: whole },
+    ],
+  ];
+
+  // Equal to the whole value: the name the container no longer has is handed to no reader.
+  it.each(PLACES)(
+    "reads whole, without that name, in %s",
+    (_place, field, structure, text, value) => {
+      const shape = shapeOf(field);
+      expect(assembleSharedStructure(structure, [text], shape)).toEqual(value);
+      expect(
+        assembleSharedStructure(
+          JSON.stringify(structure),
+          [JSON.stringify(text)],
+          shape
+        )
+      ).toEqual(value);
+    }
+  );
+
+  it("falls back on it one field at a time, as on any other", () => {
+    expect(
+      assembleSharedStructure(
+        { links: rows },
+        [{ author: "Eva" }, stored],
+        shapeOf(credits(LINKS))
+      )
+    ).toEqual({ ...whole, author: "Eva" });
+  });
+
+  // A waiting change holds only the text it changed: the live text of the list is read beneath it.
+  it.each<[string, unknown, unknown]>([
+    ["the live text", { author: "Eva" }, stored],
+    [
+      "the waiting change",
+      { author: "Eva", retired: "old" },
+      { author: "Ana", links: stored.links },
+    ],
+  ])("is laid under a waiting change, the name in %s", (_in, held, live) => {
+    const shape = shapeOf(credits(LINKS));
+    expect(
+      assembleSharedStructure(
+        { links: rows },
+        [overlayOver(held, live, shape)],
+        shape
+      )
+    ).toEqual({ ...whole, author: "Eva" });
+  });
+
+  // The value an earlier release held whole for one language, with the name in it or without.
+  it.each<[string, Record<string, unknown>]>([
+    ["", {}],
+    [" and that name", { retired: "old" }],
+  ])(
+    "reads a group held whole, with its shared values%s, as its text alone",
+    (_what, more) => {
+      const field = credits(LINKS, { name: "weight", type: "number" });
+      expect(
+        assembleSharedStructure(
+          { weight: 5, links: rows },
+          [
+            {
+              author: "Ana",
+              weight: 9,
+              links: [{ id: "l1", label: "site", rank: 7 }],
+              ...more,
+            },
+          ],
+          shapeOf(field)
+        )
+      ).toEqual({ ...whole, weight: 5 });
+    }
+  );
+});
+
 describe("holdsUnkeyedText", () => {
   it("finds text on a row with no id, and on one whose id an earlier row holds", () => {
     expect(
@@ -837,5 +1100,125 @@ describe("fieldsTurningTranslatedInside", () => {
     expect(
       fieldsTurningTranslatedInside(slidesWith(details), slidesWith(details))
     ).toEqual([]);
+  });
+});
+
+describe("a language's held text of one field group instance, kept by its instance", () => {
+  // A group's text, and a list of groups inside it whose rows hold one instance each.
+  const GROUP: SharedStructureShape = {
+    kind: "group",
+    texts: ["words"],
+    inner: {
+      lead: { kind: "group", texts: ["heading"], inner: {}, fieldGroup: true },
+    },
+    fieldGroup: true,
+  };
+  const X = "1f0c2b5e-0000-4000-8000-0000000000aa";
+  const Y = "1f0c2b5e-0000-4000-8000-0000000000bb";
+  const L1 = "1f0c2b5e-0000-4000-8000-0000000000e1";
+  const L2 = "1f0c2b5e-0000-4000-8000-0000000000e2";
+  const held = {
+    id: X,
+    words: "X de",
+    lead: { id: L1, heading: "lead de" },
+  };
+
+  it("keys the text by the instance it was written for, at every depth", () => {
+    const { structure, overlay } = splitSharedStructure(held, GROUP);
+    expect(heldOverlayOf(overlay, structure, GROUP)).toEqual({
+      [X]: { words: "X de", lead: { [L1]: { heading: "lead de" } } },
+    });
+  });
+
+  it("lays it on that instance alone", () => {
+    const { structure, overlay } = splitSharedStructure(held, GROUP);
+    const keyed = heldOverlayOf(overlay, structure, GROUP);
+    expect(heldOverlayOn(keyed, { id: X, lead: { id: L1 } }, GROUP)).toEqual({
+      words: "X de",
+      lead: { heading: "lead de" },
+    });
+    // Another instance in its place takes none of it.
+    expect(heldOverlayOn(keyed, { id: Y }, GROUP)).toEqual({});
+    // Nor does another instance inside it.
+    expect(heldOverlayOn(keyed, { id: X, lead: { id: L2 } }, GROUP)).toEqual({
+      words: "X de",
+      lead: {},
+    });
+  });
+
+  it("reads a text held before the keying, by field name, as it was: on the instance there", () => {
+    expect(heldOverlayOn({ words: "old de" }, { id: Y }, GROUP)).toEqual({
+      words: "old de",
+    });
+  });
+
+  it("keeps the text held for an instance put in another's place beside the new one's", () => {
+    const before = { [X]: { words: "X de" } };
+    const next = { [Y]: { words: "Y de" } };
+    expect(withHeldElsewhere(next, before, { id: Y }, GROUP)).toEqual({
+      [Y]: { words: "Y de" },
+      [X]: { words: "X de" },
+    });
+    // The instance's own text is the save's, never the earlier one's.
+    expect(
+      withHeldElsewhere({ [X]: { words: "new" } }, before, { id: X }, GROUP)
+    ).toEqual({ [X]: { words: "new" } });
+    // A text held before the keying is the save's to replace.
+    expect(
+      withHeldElsewhere(next, { words: "old de" }, { id: Y }, GROUP)
+    ).toEqual(next);
+  });
+
+  it("keeps, through a group with no id, the text held for an instance put in another's place inside it", () => {
+    const before = { lead: { [L1]: { heading: "lead-1 de" } } };
+    const next = { lead: { [L2]: { heading: "lead-2 de" } } };
+    expect(
+      withHeldElsewhere(next, before, { lead: { id: L2 } }, GROUP)
+    ).toEqual({
+      lead: {
+        [L2]: { heading: "lead-2 de" },
+        [L1]: { heading: "lead-1 de" },
+      },
+    });
+  });
+
+  // Broken by keying an ordinary group by a field it declares named `id`: changed in another
+  // language, the pending text would be laid on nothing.
+  it("keeps an ordinary group's text by field name, whatever its own `id` field holds", () => {
+    const box: SharedStructureShape = {
+      kind: "group",
+      texts: ["label"],
+      inner: {},
+    };
+    const { structure, overlay } = splitSharedStructure(
+      { id: "1f0c2b5e-0000-4000-8000-0000000000cc", label: "Unsaved" },
+      box
+    );
+    const kept = heldOverlayOf(overlay, structure, box);
+    expect(kept).toEqual({ label: "Unsaved" });
+    expect(
+      heldOverlayOn(kept, { id: "1f0c2b5e-0000-4000-8000-0000000000dd" }, box)
+    ).toEqual({ label: "Unsaved" });
+  });
+
+  // A held id is any non-empty text a client gave. Keyed by one spelled as a field's name, the
+  // text would read back as kept by field name, and the entry laid as that field's text.
+  it("keeps by field name the text of an instance whose id is spelled as a field's name", () => {
+    const named = { id: "words", words: "W de" };
+    const { structure, overlay } = splitSharedStructure(named, GROUP);
+    const kept = heldOverlayOf(overlay, structure, GROUP);
+    expect(kept).toEqual({ words: "W de" });
+    expect(heldOverlayOn(kept, { id: "words" }, GROUP)).toEqual({
+      words: "W de",
+    });
+    // Nothing held for an instance it replaced is kept beside it: the level is by field name.
+    expect(
+      withHeldElsewhere(
+        kept,
+        { [X]: { words: "X de" } },
+        { id: "words" },
+        GROUP
+      )
+    ).toEqual({ words: "W de" });
   });
 });

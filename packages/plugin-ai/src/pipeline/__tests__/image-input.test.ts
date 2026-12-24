@@ -20,6 +20,7 @@ import {
   siteWith,
   transport,
 } from "./fixtures";
+import { NOTHING_RECORDED } from "../steps/usage";
 
 /** A run of `task` over a provider that would answer, noting its record. */
 async function runOf(imageInput: boolean) {
@@ -37,7 +38,7 @@ async function runOf(imageInput: boolean) {
     steps: {
       usage: record => {
         records.push(record);
-        return Promise.resolve();
+        return Promise.resolve(NOTHING_RECORDED);
       },
     },
   }).run(requestFor(task));

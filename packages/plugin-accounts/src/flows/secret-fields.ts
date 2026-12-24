@@ -37,15 +37,62 @@ const SECRET_PLACES: {
   invitation: { link: "acceptInvitation" },
 };
 
-/** A secret as core minted it: the token or code, and the ref it is derived again by. */
-export type MintedSecret =
-  | { readonly token: string; readonly ref: string }
-  | { readonly code: string; readonly ref: string };
+/** The kind of an email that still goes once some of its secrets expired. */
+export type KindSentWithout = Extract<
+  SecretKind,
+  "verify-address" | "confirm-new-address"
+>;
 
-/** The fields of an email of `K` its secrets fill, and their refs. */
+/**
+ * The secrets an email still goes without once they have expired, since the
+ * link it is sent for works without them: the code that stands beside that
+ * link and runs out long before it. Never another link: each lasts as long as
+ * the one it stands beside, so when one has expired, so has the other.
+ * Expired alone: an email any of whose secrets was spent or replaced is not
+ * sent, as a newer email, or none, is what its reader should act on. A kind
+ * with none here is sent whole or not at all.
+ *
+ * Core answers `expired` for a day past a secret's expiry, then removes it
+ * and answers as for a replaced one. No link that stands beside a code may
+ * last longer than that day (`verification.linkHours` is at most 24), or a
+ * late email would be dropped while its link still works.
+ */
+const SENT_WITHOUT_ONCE_EXPIRED: {
+  readonly [K in KindSentWithout]: ReadonlyArray<SecretField<K>>;
+} = {
+  "verify-address": ["code"],
+  "confirm-new-address": ["code"],
+};
+
+/** Whether an email of this kind still goes without this secret, once it expired. */
+export function sentWithoutOnceExpired(
+  kind: SecretKind,
+  field: string
+): boolean {
+  return (
+    Object.hasOwn(SENT_WITHOUT_ONCE_EXPIRED, kind) &&
+    (
+      SENT_WITHOUT_ONCE_EXPIRED[kind as KindSentWithout] as readonly string[]
+    ).includes(field)
+  );
+}
+
+/**
+ * A secret as core minted it: the token or code, the ref it is derived
+ * again by, and when it stops working.
+ */
+export type MintedSecret = {
+  readonly ref: string;
+  readonly expiresAt: Date;
+} & ({ readonly token: string } | { readonly code: string });
+
+/** The fields of an email of `K` its secrets fill, their refs, and when each expires. */
 export type SecretFieldsOf<K extends SecretKind> = {
   [F in SecretField<K>]: string;
-} & { refs: SecretRefs<SecretField<K>> };
+} & {
+  refs: SecretRefs<SecretField<K>>;
+  refsExpireAt: Readonly<Record<SecretField<K>, string>>;
+};
 
 /** An email as its job's input holds it: plain values, and its refs by field. */
 export type QueuedEmailInput = Readonly<
@@ -59,8 +106,8 @@ export function carriesSecrets(kind: string): kind is SecretKind {
 
 /**
  * An email's secret fields from what a flow minted for it: each link on
- * its page with its token, each code as typed, and the refs the queued
- * email is sent by.
+ * its page with its token, each code as typed, the refs the queued email
+ * is sent by, and when each secret expires.
  */
 export function secretFields<K extends SecretKind>(
   settings: Pick<AccountsSettings, "origin" | "pages">,
@@ -69,33 +116,38 @@ export function secretFields<K extends SecretKind>(
 ): SecretFieldsOf<K> {
   const secrets: Record<string, string> = {};
   const refs: Record<string, string> = {};
+  const refsExpireAt: Record<string, string> = {};
   for (const [field, secret] of Object.entries<MintedSecret>(minted)) {
     secrets[field] = "token" in secret ? secret.token : secret.code;
     refs[field] = secret.ref;
+    refsExpireAt[field] = secret.expiresAt.toISOString();
   }
 
   return {
     ...fieldsFromSecrets(settings, kind, secrets),
     refs,
+    refsExpireAt,
   } as SecretFieldsOf<K>;
 }
 
 /**
  * The fields an email's secrets fill, from the secrets by field: what a
  * flow puts in the email it builds, and what a send puts back in the email
- * it was queued as.
+ * it was queued as. A field in `leftOut` is not filled.
  *
- * @throws TypeError when a secret the kind carries is not given
+ * @throws TypeError when a secret the kind carries is neither given nor left out
  */
 export function fieldsFromSecrets(
   settings: Pick<AccountsSettings, "origin" | "pages">,
   kind: SecretKind,
-  secrets: Readonly<Record<string, string>>
+  secrets: Readonly<Record<string, string>>,
+  leftOut: readonly string[] = []
 ): Record<string, string> {
   const fields: Record<string, string> = {};
   for (const [field, place] of Object.entries<Page | "code">(
     SECRET_PLACES[kind]
   )) {
+    if (leftOut.includes(field)) continue;
     const secret = secrets[field];
     if (secret === undefined)
       throw new TypeError(`The ${kind} email's ${field} is missing.`);

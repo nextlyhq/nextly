@@ -328,7 +328,10 @@ async function call(
     : "";
   const headers: Record<string, string> =
     "session" in caller
-      ? { cookie: await sessionCookie(caller.session) }
+      ? {
+          cookie: await sessionCookie(caller.session),
+          origin: "http://localhost",
+        }
       : { authorization: `Bearer ${caller.key}` };
   if (options.host !== undefined) headers.host = options.host;
   if (options.body !== undefined) headers["content-type"] = "application/json";

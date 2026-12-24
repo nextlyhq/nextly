@@ -83,6 +83,14 @@ export function BuilderShellHarness({
              * escaped the scroll box.
              */}
             <div style={{ height: "150vh" }} aria-hidden />
+            {/*
+             * Words for a screen reader alone, as the panels' rows hold:
+             * positioned, so whether they stay in the panel that scrolls
+             * them, or stretch the editor's frame, is the shell's doing.
+             */}
+            <span className="nx-sr-only" data-testid="hidden-words">
+              Pick a size
+            </span>
             <Select>
               <SelectTrigger data-testid="overlay-trigger">
                 <SelectValue placeholder="Pick one" />

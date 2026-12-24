@@ -36,6 +36,15 @@
  * shape as a window manager's keyboard grab, and as the dismissable-layer stack this kit's
  * dialogs already sit on.
  *
+ * ## Editing surfaces
+ *
+ * Fields are found without anyone declaring them, and a binding says whether it fires while one
+ * has the keystroke (`whenTyping`). An editor's canvas and panels are not fields, yet an author
+ * types there as though they were, so an element declares itself an editing surface by spreading
+ * `EDITING_SHORTCUT_SCOPE` (or by carrying `role="application"`), and inside one a shortcut that
+ * opens on a plain character, a single key or a sequence, is held to the typing rule. Any surface
+ * declares itself the same way.
+ *
  * ## What it deliberately does not do
  *
  * It listens in the BUBBLE phase, so a focused component that handles its own keys and calls
@@ -86,6 +95,10 @@ export interface ShortcutBinding {
    * `mod+k c` is a command from its opening chord, so its bare `c` completes it in an input. A
    * sequence that OPENS on a plain character cannot fire while typing whatever it ends with:
    * allowing `g Escape` would mean swallowing the `g` of every word containing one.
+   *
+   * A binding that opens on a plain character is held to the same answer on an editing surface
+   * (`EDITING_SHORTCUT_SCOPE`), where a keystroke lands with no field to catch it while the author
+   * still believes they are typing.
    */
   whenTyping?: boolean;
   /** Whether to call `preventDefault()` when it fires. Defaults to true. */
@@ -196,7 +209,10 @@ export interface ShortcutManager {
    * event plumbing can drive the manager itself.
    */
   handle: (event: KeyboardEvent) => boolean;
-  /** Install the single listener on a target, returning a function that removes it. */
+  /**
+   * Install the single keystroke listener on a target, and a pointer-press listener that ends
+   * typing into a field that has left the page, returning a function that removes both.
+   */
   attach: (
     target: Pick<EventTarget, "addEventListener" | "removeEventListener">
   ) => () => void;
@@ -267,8 +283,13 @@ function eventTarget(event: KeyboardEvent): EventTarget | null {
   return path && path.length > 0 ? (path[0] ?? null) : event.target;
 }
 
-/** The event target as an element, whichever document it came from. */
-function asElement(target: EventTarget | null): ElementLike | null {
+/**
+ * The event target as an element, whichever document it came from.
+ *
+ * Takes any value rather than only an event target, so the walk up from a keystroke's target
+ * (`inEditingScope`) can ask the same question of each node it passes.
+ */
+function asElement(target: unknown): ElementLike | null {
   if (target === null || typeof target !== "object") return null;
   const node = target as { nodeType?: unknown; tagName?: unknown };
   if (node.nodeType !== 1 || typeof node.tagName !== "string") return null;
@@ -370,6 +391,176 @@ const NON_TEXT_INPUT_TYPES = new Set([
   "submit",
 ]);
 
+/**
+ * Spread onto the element of an editing surface to declare it one: a canvas, an editor's panel,
+ * any region an author works in where a keystroke lands without a field to catch it.
+ *
+ * Inside an editing surface, a shortcut that opens on a plain character (a letter, a digit,
+ * punctuation or Space, with or without Shift) is judged as though the keystroke went into a
+ * field: it does not fire unless it says it fires while typing. That holds for a single key
+ * (`a`, `/`) and for a sequence (`g d`) alike. Typing on such a surface is ordinary, since the
+ * author believes they are writing, and every letter of a word would otherwise be a command:
+ * `background` holds `g` then `r`, and `raised` holds the `a` and `d` that open an editor's panels.
+ * Named keys (Delete, Backspace, Enter, Escape, the arrows, the function keys, Tab) still answer,
+ * and so do chords with Ctrl, Command or Alt, which is why the command palette's `mod+k` still
+ * opens there. A character-key shortcut still answers wherever focus is on no editing surface.
+ *
+ * An element with `role="application"` is one too, without saying so: that role is how a widget
+ * declares it handles the keys pressed inside it itself.
+ *
+ * Read from the keystroke's target and its ancestors at press time, across a shadow root to its
+ * host and out of a frame to the frame element, so a canvas drawn in an iframe is covered by
+ * declaring the region the frame sits in.
+ *
+ * @experimental
+ */
+export const EDITING_SHORTCUT_SCOPE: Readonly<{
+  "data-nx-shortcut-scope": "editing";
+}> = Object.freeze({ "data-nx-shortcut-scope": "editing" });
+
+/**
+ * The attribute {@link EDITING_SHORTCUT_SCOPE} sets, as the walk up from a keystroke reads it.
+ *
+ * Typed as the declaration's own key, so the spelling here and the one a surface spreads cannot
+ * drift apart: renaming the key there fails to compile here. The declaration states its type in
+ * full rather than through this constant because every export of this package does, for the
+ * declaration files written one source file at a time (`isolatedDeclarations`).
+ */
+const SHORTCUT_SCOPE_ATTRIBUTE: keyof typeof EDITING_SHORTCUT_SCOPE =
+  "data-nx-shortcut-scope";
+
+/**
+ * The parts of a node the walk up from a keystroke's target reads, structurally for the same
+ * reason as {@link ElementLike}: a frame's nodes belong to another realm.
+ */
+interface NodeLike {
+  nodeType?: unknown;
+  parentNode?: NodeLike | null;
+  /** Set on a shadow root: the element it is attached to. */
+  host?: NodeLike | null;
+  /** Set on a document: its window, whose `frameElement` is the frame it is drawn in, if any. */
+  defaultView?: { frameElement?: NodeLike | null } | null;
+}
+
+/** `Node.DOCUMENT_NODE` and `Node.DOCUMENT_FRAGMENT_NODE`, by value for the same reason. */
+const DOCUMENT_NODE = 9;
+const DOCUMENT_FRAGMENT_NODE = 11;
+
+/**
+ * The next node up from `node`, crossing the two boundaries a keystroke's target can sit behind.
+ *
+ * A shadow root has no parent node, only a host. A document has neither, and when it is a frame's
+ * the frame element in the document around it is next, which is how a key typed into a canvas
+ * drawn in an iframe reaches the region the iframe was placed in.
+ */
+function parentAcross(node: NodeLike): NodeLike | null {
+  if (node.parentNode) return node.parentNode;
+  if (node.nodeType === DOCUMENT_FRAGMENT_NODE) return node.host ?? null;
+  if (node.nodeType !== DOCUMENT_NODE) return null;
+  try {
+    return node.defaultView?.frameElement ?? null;
+  } catch {
+    // A browser answers `null` for a frame of another origin rather than throwing; this stays
+    // safe should one throw, the frame then counting as declaring nothing.
+    return null;
+  }
+}
+
+/** Whether an element declares itself an editing surface: see {@link EDITING_SHORTCUT_SCOPE}. */
+function declaresEditingScope(element: ElementLike): boolean {
+  return (
+    element.getAttribute(SHORTCUT_SCOPE_ATTRIBUTE) ===
+      EDITING_SHORTCUT_SCOPE[SHORTCUT_SCOPE_ATTRIBUTE] ||
+    element.getAttribute("role") === "application"
+  );
+}
+
+/** Whether a keystroke's target is inside an editing surface, itself included. */
+function inEditingScope(target: EventTarget | null): boolean {
+  let node: NodeLike | null =
+    target !== null && typeof target === "object" ? (target as NodeLike) : null;
+  while (node !== null) {
+    const element = asElement(node);
+    if (element !== null && declaresEditingScope(element)) return true;
+    node = parentAcross(node);
+  }
+  return false;
+}
+
+/**
+ * Where a keystroke landed, as far as which bindings may answer it.
+ *
+ * Two facts rather than one flag, because they reach different bindings: `typing` (a field has
+ * the keystroke) holds back every binding that does not fire while typing, and `editing` (an
+ * editing surface has it) holds back only those among them that open on a plain character, so
+ * Delete, the arrows and Escape keep working on a canvas where they would not in a field.
+ */
+interface KeyPlace {
+  typing: boolean;
+  editing: boolean;
+}
+
+/**
+ * Whether a binding may answer a keystroke that landed at `place`.
+ *
+ * The one rule both facts go through, so an editing surface is the typing rule applied to
+ * character keys rather than a second rule beside it: such a binding on a surface is judged by
+ * `firesWhileTyping` exactly as it would be in a field.
+ */
+function answersAt(prepared: PreparedBinding, place: KeyPlace): boolean {
+  const typing = place.typing || (place.editing && opensOnCharacter(prepared));
+  return !typing || firesWhileTyping(prepared);
+}
+
+/**
+ * Whether a binding opens on a plain character: a key that types one (a letter, a digit,
+ * punctuation, Space), with nothing held but Shift, which only picks which character it types.
+ *
+ * One code point rather than one code unit, as `insertsText` counts, so a binding on a character
+ * written as two UTF-16 units is a character key too. A named key (`Delete`, `ArrowUp`, `F2`) is
+ * several characters long and is not.
+ */
+function opensOnCharacter(prepared: PreparedBinding): boolean {
+  const first = prepared.keys[0];
+  if (first === undefined) return false;
+  if (first.mod || first.ctrl || first.meta || first.alt) return false;
+  return [...first.key].length === 1;
+}
+
+/**
+ * How long after a key went into a field that has since left the page the keys still count as
+ * typing. Long enough to cover the gap between two keystrokes of someone typing, short enough
+ * that a pause hands the keyboard back to the shortcuts.
+ */
+const VANISHED_FIELD_TYPING_MS = 1000;
+
+/** The field a key was last typed into, and when, as the manager remembers it. */
+interface TypedInto {
+  element: {
+    isConnected?: boolean;
+    ownerDocument?: { defaultView?: unknown } | null;
+  };
+  at: number;
+}
+
+/**
+ * The keys a person presses to leave a field on purpose: to close what it is in, to submit it,
+ * or to move on. Every other key (a character, Backspace, Delete, an arrow) is part of editing
+ * it, and a run of those is what goes on after the field is taken away.
+ */
+const FIELD_LEAVING_KEYS = new Set(["Escape", "Enter", "Tab"]);
+
+/**
+ * Whether a field remembered by `typingInto` has left the page: removed from its document, or
+ * in a document whose frame was removed (an iframe's document keeps its elements connected).
+ */
+function hasLeftPage(element: TypedInto["element"]): boolean {
+  if (element.isConnected === false) return true;
+  const owner = element.ownerDocument;
+  if (owner === null || owner === undefined) return false;
+  return owner.defaultView === null || owner.defaultView === undefined;
+}
+
 /** The default answer to "does this fire while typing?", explained on `ShortcutBinding`. */
 function firesWhileTyping(prepared: PreparedBinding): boolean {
   const explicit = prepared.binding.whenTyping;
@@ -404,6 +595,48 @@ export function createShortcutManager(
   // because the keystrokes are: once `g` has been pressed, the next key belongs to whichever
   // layer completes it, and a per-layer prefix would let two layers each hold half a sequence.
   let pendingAt: number | null = null;
+
+  /**
+   * The field the last character was typed into, while the keys after it may still be meant for
+   * it (see `typingInto`).
+   */
+  let typedInto: TypedInto | null = null;
+
+  /**
+   * Whether this keystroke is going into something the user is typing into: a focused field, or
+   * one that left the page while they were typing in it.
+   *
+   * A field can be taken away under the person typing: a popover closed by something else, a
+   * screen drawn again. Focus then falls to the page, and every key still being typed reached
+   * the single-key shortcuts, each letter of a word running a command and a Backspace meant for
+   * a typo deleting the selected block. So keys that follow a key typed into a field now gone
+   * still count as typing until the person pauses (`VANISHED_FIELD_TYPING_MS`, timed from the
+   * last key) or acts elsewhere: a key that leaves a field on purpose (`FIELD_LEAVING_KEYS`) or
+   * a press of the pointer forgets the field. A field still on the page that lost focus is the
+   * person's own move, and is not remembered.
+   */
+  function typingInto(event: KeyboardEvent): boolean {
+    const target = eventTarget(event);
+    const leaving = FIELD_LEAVING_KEYS.has(event.key);
+    if (isTypingTarget(target)) {
+      typedInto = leaving
+        ? null
+        : { element: target as TypedInto["element"], at: now() };
+      return true;
+    }
+    const last = typedInto;
+    if (
+      last !== null &&
+      !leaving &&
+      hasLeftPage(last.element) &&
+      now() - last.at <= VANISHED_FIELD_TYPING_MS
+    ) {
+      last.at = now();
+      return true;
+    }
+    typedInto = null;
+    return false;
+  }
 
   /**
    * The layer that claimed the sequence in progress.
@@ -603,7 +836,7 @@ export function createShortcutManager(
   function offer(
     pressed: readonly KeyboardEvent[],
     event: KeyboardEvent,
-    typing: boolean,
+    place: KeyPlace,
     invoke: boolean
   ): "fired" | "pending" | "blocked" | "none" {
     for (const layer of ordered()) {
@@ -622,7 +855,7 @@ export function createShortcutManager(
         // which binding exists.
         let prefixed = false;
         for (const prepared of layer.bindings) {
-          if (typing && !firesWhileTyping(prepared)) continue;
+          if (!answersAt(prepared, place)) continue;
           if (prepared.binding.when && !prepared.binding.when()) continue;
           const depth = matchDepth(prepared, pressed);
           if (depth === "exact") {
@@ -762,10 +995,10 @@ export function createShortcutManager(
   function runOffer(
     pressed: readonly KeyboardEvent[],
     event: KeyboardEvent,
-    typing: boolean
+    place: KeyPlace
   ): "fired" | "pending" | "blocked" | "none" {
     try {
-      return offer(pressed, event, typing, true);
+      return offer(pressed, event, place, true);
     } catch (error) {
       abandonSequence();
       // Only THIS key's consumption is dropped. Clearing the map forgot every other key still
@@ -830,7 +1063,14 @@ export function createShortcutManager(
       return true;
     }
 
-    const typing = isTypingTarget(eventTarget(event));
+    const typing = typingInto(event);
+    // Read once per keystroke, from where it landed, and handed to every offer below: a sequence
+    // begun elsewhere is judged here too, so its second key typed on an editing surface cannot
+    // complete it.
+    const place: KeyPlace = {
+      typing,
+      editing: inEditingScope(eventTarget(event)),
+    };
 
     // A held key repeats. The binding must not run again, but the key must stay CONSUMED: a
     // shortcut that suppressed the browser on the first keydown and then let every repeat
@@ -879,7 +1119,7 @@ export function createShortcutManager(
         if (held.prevented) {
           event.preventDefault();
         } else {
-          const still = offer([event], event, typing, false);
+          const still = offer([event], event, place, false);
           // "fired" means a binding matched and its own `preventDefault` policy has already been
           // applied, so nothing more is decided here. Every other outcome leaves a press this
           // manager still owns with no one applying a policy to it, and the browser must not act
@@ -894,7 +1134,7 @@ export function createShortcutManager(
         }
         return true;
       }
-      const repeated = offer([event], event, typing, false);
+      const repeated = offer([event], event, place, false);
       if (repeated === "blocked" && !insertsText(event, typing)) {
         // A key can begin repeating BEFORE the layer that grabs the keyboard appears, so this is
         // the first time the manager sees it and there is no earlier press to inherit from.
@@ -909,7 +1149,7 @@ export function createShortcutManager(
     }
 
     pressedEvents.push(event);
-    let outcome = runOffer(pressedEvents, event, typing);
+    let outcome = runOffer(pressedEvents, event, place);
 
     // A sequence that led nowhere must not eat the key that broke it: `g` then `mod+k` should
     // open the palette rather than being discarded with the abandoned prefix.
@@ -923,7 +1163,7 @@ export function createShortcutManager(
     ) {
       abandonSequence();
       pressedEvents.push(event);
-      outcome = runOffer(pressedEvents, event, typing);
+      outcome = runOffer(pressedEvents, event, place);
     }
 
     if (outcome === "pending") {
@@ -1008,9 +1248,19 @@ export function createShortcutManager(
           throw error;
         }
       };
+      // A press of the pointer is the person acting somewhere new: keys after it are not the
+      // rest of a word typed into a field that has gone (`typingInto`). Heard as it goes down,
+      // before a drag handle or the canvas can stop it on its way back up.
+      const pointer = (): void => {
+        typedInto = null;
+      };
       target.addEventListener("keydown", listener);
+      target.addEventListener("pointerdown", pointer, true);
       return () => {
         target.removeEventListener("keydown", listener);
+        // The field remembered is left as it is: another target (the canvas frame's document)
+        // going away says nothing about a field the person was typing in elsewhere.
+        target.removeEventListener("pointerdown", pointer, true);
         // A sequence belongs to the event stream that began it. A provider swapping targets
         // would otherwise let a `g` from the old document be completed by a `d` on the new one,
         // and a repeat inherit consumption state from keystrokes this target never saw.

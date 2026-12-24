@@ -190,6 +190,10 @@ Nextly does not ship a connection pooler. When the budget does not fit, because 
 
 A transaction-mode pooler hands each transaction whichever server connection is free, so session state does not carry from one transaction to the next. If you set the adapter's `schema`, Nextly sends `search_path` as a connection startup option; check that your pooler passes it through. See [PostgreSQL connection pool](/docs/database/postgres#connection-pool) and [MySQL connection pool](/docs/database/mysql#connection-pool).
 
+#### Keep functions in the database's region
+
+Run your functions in the region your database is in (on Vercel, the project's **Functions Region** setting, or `regions` in `vercel.json`). Every query is a round trip, and a request makes many: a function in the US reading a database in Europe waits about 90 ms or more for each one. Pages slow down, and so does each counted sign-in, which is a short transaction of several statements. Sign-in is refused while the [limit store](/docs/configuration/limit-store#when-a-store-does-not-answer) does not answer within `rateLimit.storeTimeoutMs`: 5 seconds by default, enough for a database in another region with round trips up to about 150 ms.
+
 ### 6. Client addresses
 
 Set `security.trustProxy: true` in `nextly.config.ts`, so sign-in is rate limited per client and audit records carry real addresses. Vercel's edge makes this safe: see [On Vercel](#on-vercel).
@@ -314,10 +318,10 @@ A production install with no administrator does not hand setup to whoever reache
 
 **With the setup token**, in the browser:
 
-1. Find the token. Either set your own before deploying, `NEXTLY_SETUP_TOKEN` (generate one with `pnpm nextly setup-token --generate`), or let Nextly generate one: at the first production start it prints a line starting with `[nextly] SETUP TOKEN` to the server's output. On Vercel, search the deployment's runtime logs for that prefix.
+1. Find the token. Either set your own before deploying, `NEXTLY_SETUP_TOKEN` (generate one with `pnpm nextly setup token --generate --reveal`), or let Nextly generate one: at the first production start it prints a line starting with `[nextly] SETUP TOKEN` to the server's output. On Vercel, search the deployment's runtime logs for that prefix.
 2. Open `/admin/setup` on the site, enter the token, and create the account.
 
-A generated token lasts 24 hours and one setup. If you lost it, `pnpm nextly setup-token`, run with the production environment, replaces it and prints the new one. The token is spent by the setup it opens, so nothing opens setup again afterwards.
+A generated token lasts 24 hours and one setup. If you lost it, `pnpm nextly setup token --reveal`, run with the production environment, replaces it and prints the new one. The token is spent by the setup it opens, so nothing opens setup again afterwards.
 
 **From the command line**, with no browser and no token:
 

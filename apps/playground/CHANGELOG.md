@@ -1,5 +1,321 @@
 # playground
 
+## 0.1.2-alpha.51
+
+### Patch Changes
+
+- Updated dependencies [[`3cd7698`](https://github.com/nextlyhq/nextly/commit/3cd76985e1216d1605145de2e30861d6546dd382), [`15faae5`](https://github.com/nextlyhq/nextly/commit/15faae5b60e6c06172412cfb2918224291731ba4), [`8b283e4`](https://github.com/nextlyhq/nextly/commit/8b283e4b7ff2b3d7d03e157fa11bd76b7000a638), [`5fb8364`](https://github.com/nextlyhq/nextly/commit/5fb836421c65f087555c00cdfb10839bcbecd23b), [`1bfe2a8`](https://github.com/nextlyhq/nextly/commit/1bfe2a8285194949ca34751e312ef1c205f67509), [`4a22b52`](https://github.com/nextlyhq/nextly/commit/4a22b52e95e053f9c21275d29d7b520472f6e612), [`a1842e2`](https://github.com/nextlyhq/nextly/commit/a1842e26b0750190eede8699b48aa90a6a6ea8bd), [`4ff9d60`](https://github.com/nextlyhq/nextly/commit/4ff9d6038d692e85ed60ddc5150c835e4b0fddf5), [`0a6f355`](https://github.com/nextlyhq/nextly/commit/0a6f3558d2814fa90e84b280ab496811cdc7fb5d), [`98cd0de`](https://github.com/nextlyhq/nextly/commit/98cd0debef7c2e845e84245383db9978841168e0), [`2c40d09`](https://github.com/nextlyhq/nextly/commit/2c40d091e0fc051aea90964e5fcfe1cf979bb416), [`8045c6d`](https://github.com/nextlyhq/nextly/commit/8045c6d088eb8a67be32bb238f4037bad25cc5cc), [`0add3a7`](https://github.com/nextlyhq/nextly/commit/0add3a70cf550f0b61876f2333cbb0cf696fafc4), [`4cbbfe3`](https://github.com/nextlyhq/nextly/commit/4cbbfe3faed20581cfabdf60c5d04bf3670776d0), [`a265670`](https://github.com/nextlyhq/nextly/commit/a26567041f5f8ebe8e12df85b0a2a2895a7e15a2), [`d6b10f0`](https://github.com/nextlyhq/nextly/commit/d6b10f02a8e5d33606d1b5248840e1251d4d409c), [`e37fbf2`](https://github.com/nextlyhq/nextly/commit/e37fbf2c0b3efd8a46d32345686a5e135ad5c374), [`a6f246e`](https://github.com/nextlyhq/nextly/commit/a6f246eac4d4725827270905b307d335199544b3), [`8d3a877`](https://github.com/nextlyhq/nextly/commit/8d3a87762bd1abc6c7d332358b17c1bb7bd48539), [`4224823`](https://github.com/nextlyhq/nextly/commit/4224823a187ad7835e6dcce48982564db86a9e64), [`d03653c`](https://github.com/nextlyhq/nextly/commit/d03653cbd5d8a8940bab9c942f9b2b24306f89e9), [`19ffd8a`](https://github.com/nextlyhq/nextly/commit/19ffd8ab5e26c717714e04f6612aa7730149a39b), [`73c603d`](https://github.com/nextlyhq/nextly/commit/73c603d9e54f8823b0906315262b824822003d67), [`cbf0b63`](https://github.com/nextlyhq/nextly/commit/cbf0b6316e73137560b45012f8645949bf25c332), [`e507943`](https://github.com/nextlyhq/nextly/commit/e5079430bee78c7fb18944b2d4d01c81431e5f9a), [`b750664`](https://github.com/nextlyhq/nextly/commit/b7506649d0cd31640f30dfb5d671fb0d32335423), [`74c2c51`](https://github.com/nextlyhq/nextly/commit/74c2c512257d8a8534c2d69326f6769949a4ec0c), [`682b341`](https://github.com/nextlyhq/nextly/commit/682b3418fcdf8de4d2a50f4fffc5c18d27df4225), [`e2cc477`](https://github.com/nextlyhq/nextly/commit/e2cc477db615a055279d86a341cbd844d91d308b), [`3d65bc2`](https://github.com/nextlyhq/nextly/commit/3d65bc2485a8f6dbbac30d5225a5efe987e62e24), [`1cbed7f`](https://github.com/nextlyhq/nextly/commit/1cbed7f1a670cc5096dcbb8676299699b5c15a04), [`20501bf`](https://github.com/nextlyhq/nextly/commit/20501bfbb2850831d968d6cd1f275af13416d1fe), [`e0732af`](https://github.com/nextlyhq/nextly/commit/e0732af367a35fdcee172f06e64b4434a7a50090), [`5bd084a`](https://github.com/nextlyhq/nextly/commit/5bd084ad2dd6970354ddcd8e39d85e0e0199e749), [`73677db`](https://github.com/nextlyhq/nextly/commit/73677dbb420aea9c992333e9415e4b659ea701f3), [`ca36011`](https://github.com/nextlyhq/nextly/commit/ca36011a59910190dbcd4c05a034a6925636942c), [`dc1436f`](https://github.com/nextlyhq/nextly/commit/dc1436ffe98c2780235635e9f9545ec70ccbfe28), [`aad427b`](https://github.com/nextlyhq/nextly/commit/aad427b1bcb3fb22a6592e30dd24058f6a2f8788), [`73a39fd`](https://github.com/nextlyhq/nextly/commit/73a39fdcb2258322aad9307ffc3fd2f7aacea013), [`ac8f69e`](https://github.com/nextlyhq/nextly/commit/ac8f69e7e9471869951616593efb83cae4b9e677), [`57f63f1`](https://github.com/nextlyhq/nextly/commit/57f63f137995f739bd72e800be5152ff5ac442b5), [`7524881`](https://github.com/nextlyhq/nextly/commit/7524881433824e0c5757935f75c41342fd075953), [`8a38fe3`](https://github.com/nextlyhq/nextly/commit/8a38fe3590dbf9d54f87445af34644b14d38d1c9), [`db07c38`](https://github.com/nextlyhq/nextly/commit/db07c3813eb03ed0a1c5e380b6bb415bcda341f6), [`02ca1a9`](https://github.com/nextlyhq/nextly/commit/02ca1a9c7f05e5abd7e6aec1575f4ea6332f1808), [`a950d5e`](https://github.com/nextlyhq/nextly/commit/a950d5e48311e3953cc961389966d752249aeeba), [`7c74027`](https://github.com/nextlyhq/nextly/commit/7c7402787d0c8c7f461906822c39efcd0b9f3700), [`8b57d38`](https://github.com/nextlyhq/nextly/commit/8b57d38ded207cd1f32e19b23a7eab22ec62c18a), [`335e81d`](https://github.com/nextlyhq/nextly/commit/335e81d6094dae705760e45e092fe1eaf773b125), [`07987c3`](https://github.com/nextlyhq/nextly/commit/07987c393ee332ec6f219c48664c029ddf08861b), [`7879a46`](https://github.com/nextlyhq/nextly/commit/7879a46376c7b832424564eb42ffbfb08b595a2d), [`ad7ba78`](https://github.com/nextlyhq/nextly/commit/ad7ba78d0884886642ec412a798f5c743bf999d8), [`b0fc99d`](https://github.com/nextlyhq/nextly/commit/b0fc99d29a5680758749aee8a79e355baf480670), [`a5a7f50`](https://github.com/nextlyhq/nextly/commit/a5a7f50c7c1c77ec92098578d08b4bd5fc741811), [`54465a2`](https://github.com/nextlyhq/nextly/commit/54465a2815423c74b71367b9b174b993faa6aed7), [`987a687`](https://github.com/nextlyhq/nextly/commit/987a6872b21e881db1b60705b92c809a0ad5add2), [`1d528cd`](https://github.com/nextlyhq/nextly/commit/1d528cd6b2626e610507f348f135383133c8be18), [`93b8a62`](https://github.com/nextlyhq/nextly/commit/93b8a62598ed7517b618afa3ac31f12cc1d09c33), [`0cd6176`](https://github.com/nextlyhq/nextly/commit/0cd6176f6a81178f0035ecea4534f1aeb2665734), [`3889f51`](https://github.com/nextlyhq/nextly/commit/3889f514fa6e790f0ed5ba32e8bf720c693c2dac), [`0a491ef`](https://github.com/nextlyhq/nextly/commit/0a491ef6f23f4fae26de79043dc87c88539c2b76), [`a2f1265`](https://github.com/nextlyhq/nextly/commit/a2f12652defd186ad8420812ea9cef6180762f73), [`144444c`](https://github.com/nextlyhq/nextly/commit/144444c700de7b8e8e7870aeec73dd3b7ffc1a2d), [`907762c`](https://github.com/nextlyhq/nextly/commit/907762c588aac86b63a6722667d74916d06d81df), [`e69d22e`](https://github.com/nextlyhq/nextly/commit/e69d22e0a26f7f43f2d3aac41a6a193e589af377), [`688329a`](https://github.com/nextlyhq/nextly/commit/688329ae469df07ba703a25cb7bd4e9a61a21c30), [`a0a14a5`](https://github.com/nextlyhq/nextly/commit/a0a14a5e2145065e9dc432b99940cb580b72b1d7), [`836ac11`](https://github.com/nextlyhq/nextly/commit/836ac1153bfd2d4387e8cd4e4a541e12ecd6ae37), [`121f8d5`](https://github.com/nextlyhq/nextly/commit/121f8d529402ec2a44c046de4f2648854c837ad6), [`5cc75a6`](https://github.com/nextlyhq/nextly/commit/5cc75a6015f191df82bd5eff904f6edc4496b9aa), [`b171b8e`](https://github.com/nextlyhq/nextly/commit/b171b8ec9f4e9c86bc4f00a76aef0477bf343174), [`9ca05a7`](https://github.com/nextlyhq/nextly/commit/9ca05a77a43f81c1f704758c9edeb94eda566973), [`0ed22f6`](https://github.com/nextlyhq/nextly/commit/0ed22f6da229e20b12ec7179d8075b7190a4528d), [`a3e9bc8`](https://github.com/nextlyhq/nextly/commit/a3e9bc8d900504830af97880f807ba4b89aa2f87), [`d2afd86`](https://github.com/nextlyhq/nextly/commit/d2afd86ab2b6a8c2ba63792bfd06943e008f4b26), [`ca63110`](https://github.com/nextlyhq/nextly/commit/ca63110c5541b7f12a04830155b29678141eb8d1), [`211fb64`](https://github.com/nextlyhq/nextly/commit/211fb643c3990b363b1227cd549de6919bc6e9f3), [`d9bcb69`](https://github.com/nextlyhq/nextly/commit/d9bcb693b0731866e0ccee316d2c6456c2753c23), [`28f678e`](https://github.com/nextlyhq/nextly/commit/28f678e12b37bab48c1c5de4c4706c4a2fb8e203), [`b88351a`](https://github.com/nextlyhq/nextly/commit/b88351a738889ab088c35c0817018bc06e097985), [`eaa82b1`](https://github.com/nextlyhq/nextly/commit/eaa82b1f936b29f8c238bb52eb04135018518e40), [`0c01f05`](https://github.com/nextlyhq/nextly/commit/0c01f05d7a9ef9c99e9271aabf56898bfcb24920), [`aa03701`](https://github.com/nextlyhq/nextly/commit/aa03701526a5190d2b358264d30180d5cb5cf821), [`97a931b`](https://github.com/nextlyhq/nextly/commit/97a931bec77bb6d6206981b28634ebd13fabfbf4), [`7472e23`](https://github.com/nextlyhq/nextly/commit/7472e2395dc1845917c28be0e7fa9dc24a8bd9db), [`1028969`](https://github.com/nextlyhq/nextly/commit/1028969b4d5cc02c059a937c8083433dbeaffe91), [`e89da3d`](https://github.com/nextlyhq/nextly/commit/e89da3d305d8dd7908b2823ad5653085e3c7f63c), [`faadf09`](https://github.com/nextlyhq/nextly/commit/faadf0992764aa23535d07942574a3fae06a7a35), [`3bc27ac`](https://github.com/nextlyhq/nextly/commit/3bc27acd77847d5a385797ca31b80c12ea735a6f), [`31ad65e`](https://github.com/nextlyhq/nextly/commit/31ad65e9ae556c52ec79d4c0c5746447e5bdbb64), [`62063ec`](https://github.com/nextlyhq/nextly/commit/62063ec82d3f457256711a84ef0bf83bb9e25d7e), [`990ae8e`](https://github.com/nextlyhq/nextly/commit/990ae8e4988bfc2111d63f717aee4f380414ec12), [`94b28cf`](https://github.com/nextlyhq/nextly/commit/94b28cf6c8126f4dd50ad93d1eaf3b570311487f), [`8f6b045`](https://github.com/nextlyhq/nextly/commit/8f6b0455e72068057069f870800d3703e07a3020), [`a7e6876`](https://github.com/nextlyhq/nextly/commit/a7e6876017ae1363372cfb2343f33ab8243e86ab), [`1f8675e`](https://github.com/nextlyhq/nextly/commit/1f8675e1dfc03ccdca6b103afd344b76676299af), [`bba45a4`](https://github.com/nextlyhq/nextly/commit/bba45a47e82157da3a8579d14271386e2fa772d4), [`20cef5e`](https://github.com/nextlyhq/nextly/commit/20cef5e4c843d634c5b52864dcf8dd5908125206), [`e0588aa`](https://github.com/nextlyhq/nextly/commit/e0588aab31184253516aeb50b792c57d1073ffe3), [`63e1944`](https://github.com/nextlyhq/nextly/commit/63e194482a236b2c76ee90cc5f1ef9cab6fb47ba), [`d64ab1a`](https://github.com/nextlyhq/nextly/commit/d64ab1a69e06aa0a8a5500750cd186ae0b39489f), [`8fc3bb7`](https://github.com/nextlyhq/nextly/commit/8fc3bb776f41020aa32d5b03a094cb15f81ffa28), [`381cda5`](https://github.com/nextlyhq/nextly/commit/381cda5b9ecebf60595f47cb28b1df9d35efff17), [`aebd46c`](https://github.com/nextlyhq/nextly/commit/aebd46c6a08b650b9472f6f527f35d7a4e8a6696), [`2b48a1c`](https://github.com/nextlyhq/nextly/commit/2b48a1c28199ee98425389f128fdd7e2c4188c8c), [`3c2460f`](https://github.com/nextlyhq/nextly/commit/3c2460f57acb1b14f19e89b75c6f948dc0639cea), [`08cf6d7`](https://github.com/nextlyhq/nextly/commit/08cf6d74efbcb7765cbdad87469a035e128ecd14), [`aed565d`](https://github.com/nextlyhq/nextly/commit/aed565db1a51d8f7b8b71b53bf4de7186542c944), [`66218d9`](https://github.com/nextlyhq/nextly/commit/66218d90c72c268683bd047c5355b5b2d1ff3fd8), [`3ff5985`](https://github.com/nextlyhq/nextly/commit/3ff598500cd26ee648facf6533658ab24835aac9), [`51df0de`](https://github.com/nextlyhq/nextly/commit/51df0ded7ea4b23ea22f5e282b052ed0dc42fad1), [`bf163c3`](https://github.com/nextlyhq/nextly/commit/bf163c39e0202a6464b920449d8716f53b2642f5), [`93ea43e`](https://github.com/nextlyhq/nextly/commit/93ea43e4e1b2b30f96a4487eec45b05ab9fc2287), [`52594cb`](https://github.com/nextlyhq/nextly/commit/52594cb3c3d14ef23449347607e35e5bda7e8fd7), [`f3237f8`](https://github.com/nextlyhq/nextly/commit/f3237f8b2dac5a33d86cb7e5ed4be62a11471576), [`c715d5f`](https://github.com/nextlyhq/nextly/commit/c715d5f68dd99c839020a4cf9f50d3bfe3f67893), [`a9bbec9`](https://github.com/nextlyhq/nextly/commit/a9bbec9029bf3aabecd124745bbd8fab279bc5fd), [`2e32939`](https://github.com/nextlyhq/nextly/commit/2e329393c09627ce3d07acca9df32514951715ea), [`4e95819`](https://github.com/nextlyhq/nextly/commit/4e95819674fe9020eecb8e4446d6a5bb71323c6f), [`e2dea42`](https://github.com/nextlyhq/nextly/commit/e2dea4281e1fc5f858ac5f29624a210d1619ee49)]:
+  - nextly@0.0.2-alpha.106
+  - @nextlyhq/admin@0.0.2-alpha.106
+  - @nextlyhq/blocks-engine@0.0.2-alpha.106
+  - @nextlyhq/blocks-react@0.0.2-alpha.106
+  - @nextlyhq/ui@0.0.2-alpha.106
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.106
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.106
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.106
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.106
+  - @nextlyhq/plugin-ai@0.0.2-alpha.106
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.106
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.106
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.106
+  - @nextlyhq/plugin-seo@0.0.2-alpha.106
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.106
+  - @nextlyhq/builder@0.0.2-alpha.106
+
+## 0.1.2-alpha.50
+
+### Patch Changes
+
+- Updated dependencies [[`e896c54`](https://github.com/nextlyhq/nextly/commit/e896c5492e1e73db761375656b83340e39675684)]:
+  - nextly@0.0.2-alpha.105.1
+  - @nextlyhq/admin@0.0.2-alpha.105.1
+  - @nextlyhq/blocks-engine@0.0.2-alpha.105.1
+  - @nextlyhq/blocks-react@0.0.2-alpha.105.1
+  - @nextlyhq/ui@0.0.2-alpha.105.1
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.105.1
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.105.1
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.105.1
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.105.1
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.105.1
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.105.1
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.105.1
+  - @nextlyhq/plugin-seo@0.0.2-alpha.105.1
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.105.1
+  - @nextlyhq/builder@0.0.2-alpha.105.1
+
+## 0.1.2-alpha.49
+
+### Patch Changes
+
+- Updated dependencies [[`56b62ad`](https://github.com/nextlyhq/nextly/commit/56b62ad439f538711096cf77cf1063c3e6e94bbc), [`c2c06d8`](https://github.com/nextlyhq/nextly/commit/c2c06d839ca5d74468243b5f9689b044fec41d3e), [`1c792c0`](https://github.com/nextlyhq/nextly/commit/1c792c014d6e0f536398146cf6380cacedb6dd1e), [`d40edfe`](https://github.com/nextlyhq/nextly/commit/d40edfed2c9bcaeb7e27f166ff6e5b6713a44177), [`6df0ff6`](https://github.com/nextlyhq/nextly/commit/6df0ff65bcd37685b483b7a2f4e459fc90120586), [`e4678ac`](https://github.com/nextlyhq/nextly/commit/e4678ac9fe00f52639a38ef465cb81eadb6e2130), [`e11d1c1`](https://github.com/nextlyhq/nextly/commit/e11d1c1a5b76cc46d9cf4800ff5d81807284ccbb), [`2bf6b46`](https://github.com/nextlyhq/nextly/commit/2bf6b4637ddf5b972ece5718eb39863a1485df26), [`51235e2`](https://github.com/nextlyhq/nextly/commit/51235e20303d21688f917c5935153587df4655f4), [`c106203`](https://github.com/nextlyhq/nextly/commit/c1062031a5130610aff7b112a28cf100e605d297), [`c97f8b2`](https://github.com/nextlyhq/nextly/commit/c97f8b26103ac38a6b09bd15030d9817a108d32f), [`aa18bd5`](https://github.com/nextlyhq/nextly/commit/aa18bd58006263b1d615e1676b9fd239fef4ccb1), [`60a1013`](https://github.com/nextlyhq/nextly/commit/60a10132bea2f9c797c4b3ab6caf0672c1363bbd), [`2e2a652`](https://github.com/nextlyhq/nextly/commit/2e2a65296e9136ffe19fcbfbef6821e2d8c072a3)]:
+  - nextly@0.0.2-alpha.105
+  - @nextlyhq/admin@0.0.2-alpha.105
+  - @nextlyhq/blocks-engine@0.0.2-alpha.105
+  - @nextlyhq/blocks-react@0.0.2-alpha.105
+  - @nextlyhq/ui@0.0.2-alpha.105
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.105
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.105
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.105
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.105
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.105
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.105
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.105
+  - @nextlyhq/plugin-seo@0.0.2-alpha.105
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.105
+  - @nextlyhq/builder@0.0.2-alpha.105
+
+## 0.1.2-alpha.48
+
+### Patch Changes
+
+- Updated dependencies [[`4b53dba`](https://github.com/nextlyhq/nextly/commit/4b53dba0967fffef4a3896e226b40fed840af7d3), [`a284719`](https://github.com/nextlyhq/nextly/commit/a284719239c57d94250d49421d6777857b739ae9), [`811638b`](https://github.com/nextlyhq/nextly/commit/811638bf3d61a2f16ff1350c484d7ab6d8609bda), [`61f996b`](https://github.com/nextlyhq/nextly/commit/61f996b3b77b6e46cfdf45d9de92d2669bee3c22), [`b9e5ba9`](https://github.com/nextlyhq/nextly/commit/b9e5ba90b01daf561aeaef417b16fa382c1fd730), [`9cc99cf`](https://github.com/nextlyhq/nextly/commit/9cc99cf0909cea082e8bbbf179e588cc6eb07b21), [`d1bd766`](https://github.com/nextlyhq/nextly/commit/d1bd76628d4ad077cc61843e44882baa39f3ca26)]:
+  - nextly@0.0.2-alpha.104
+  - @nextlyhq/admin@0.0.2-alpha.104
+  - @nextlyhq/blocks-engine@0.0.2-alpha.104
+  - @nextlyhq/blocks-react@0.0.2-alpha.104
+  - @nextlyhq/ui@0.0.2-alpha.104
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.104
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.104
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.104
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.104
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.104
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.104
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.104
+  - @nextlyhq/plugin-seo@0.0.2-alpha.104
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.104
+  - @nextlyhq/builder@0.0.2-alpha.104
+
+## 0.1.2-alpha.47
+
+### Patch Changes
+
+- Updated dependencies [[`aa807a3`](https://github.com/nextlyhq/nextly/commit/aa807a3f0a54aacf3620790e1abd7eae0369cbcb), [`1e25468`](https://github.com/nextlyhq/nextly/commit/1e254682310b15cc317299a2a7bc5c9806063fb8), [`c0c4cb2`](https://github.com/nextlyhq/nextly/commit/c0c4cb2c2860203e9e4c13e4bbe1a2cc61e64153), [`deee942`](https://github.com/nextlyhq/nextly/commit/deee9422e6a3136b0e1be3bad8003a1cca45a89e), [`6c83dfb`](https://github.com/nextlyhq/nextly/commit/6c83dfb9dcdad2bc724e75e5f6f47cc54aaf1db2), [`39ea100`](https://github.com/nextlyhq/nextly/commit/39ea1005b10457f2b8816a57985c4cd984510939), [`e65feee`](https://github.com/nextlyhq/nextly/commit/e65feeeaf623c9b616da8d160f7e408088cc7975)]:
+  - nextly@0.0.2-alpha.103
+  - @nextlyhq/admin@0.0.2-alpha.103
+  - @nextlyhq/blocks-engine@0.0.2-alpha.103
+  - @nextlyhq/blocks-react@0.0.2-alpha.103
+  - @nextlyhq/ui@0.0.2-alpha.103
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.103
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.103
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.103
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.103
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.103
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.103
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.103
+  - @nextlyhq/plugin-seo@0.0.2-alpha.103
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.103
+  - @nextlyhq/builder@0.0.2-alpha.103
+
+## 0.1.2-alpha.46
+
+### Patch Changes
+
+- Updated dependencies [[`ef13bc9`](https://github.com/nextlyhq/nextly/commit/ef13bc94233c98033748430049850c508644e913), [`c340854`](https://github.com/nextlyhq/nextly/commit/c34085451abf78b6992d1bd9de7f9b34343562d3), [`9687268`](https://github.com/nextlyhq/nextly/commit/96872683f788bc4b3e5327e47de388aa0f107ff7), [`28342ed`](https://github.com/nextlyhq/nextly/commit/28342edf51937ec0b568c38b46ae4385fafef5fa), [`7f4d0b6`](https://github.com/nextlyhq/nextly/commit/7f4d0b6bccad4e7ef46030edd74438d92a05f2e5), [`6548d94`](https://github.com/nextlyhq/nextly/commit/6548d9483e416281e34ce2a53194c6a1585ceaf1)]:
+  - nextly@0.0.2-alpha.102
+  - @nextlyhq/admin@0.0.2-alpha.102
+  - @nextlyhq/blocks-engine@0.0.2-alpha.102
+  - @nextlyhq/blocks-react@0.0.2-alpha.102
+  - @nextlyhq/ui@0.0.2-alpha.102
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.102
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.102
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.102
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.102
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.102
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.102
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.102
+  - @nextlyhq/plugin-seo@0.0.2-alpha.102
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.102
+  - @nextlyhq/builder@0.0.2-alpha.102
+
+## 0.1.2-alpha.45
+
+### Patch Changes
+
+- Updated dependencies [[`86bd428`](https://github.com/nextlyhq/nextly/commit/86bd428178eb3a3f4d27e51db7579e69e3bbdbba), [`4e1a37c`](https://github.com/nextlyhq/nextly/commit/4e1a37c4b81b01e7db6a60f1de713324c976bb27), [`f540056`](https://github.com/nextlyhq/nextly/commit/f54005660a76064bb4a42a5aa6e55c48ab2c5870), [`0f57632`](https://github.com/nextlyhq/nextly/commit/0f5763297867a1bd0b11522f33dd9d5f88b72ff1)]:
+  - nextly@0.0.2-alpha.101
+  - @nextlyhq/admin@0.0.2-alpha.101
+  - @nextlyhq/blocks-engine@0.0.2-alpha.101
+  - @nextlyhq/blocks-react@0.0.2-alpha.101
+  - @nextlyhq/ui@0.0.2-alpha.101
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.101
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.101
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.101
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.101
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.101
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.101
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.101
+  - @nextlyhq/plugin-seo@0.0.2-alpha.101
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.101
+  - @nextlyhq/builder@0.0.2-alpha.101
+
+## 0.1.2-alpha.44
+
+### Patch Changes
+
+- Updated dependencies [[`aeb5cf7`](https://github.com/nextlyhq/nextly/commit/aeb5cf771303dd63f95118f5f2c19f52197a1d8e), [`f450fea`](https://github.com/nextlyhq/nextly/commit/f450fea9337098737f3c75d1d3d3faaff5042fd3), [`23c1f2e`](https://github.com/nextlyhq/nextly/commit/23c1f2ed913e3ecb73c4d340e17b70f5d2216bd6), [`928a914`](https://github.com/nextlyhq/nextly/commit/928a914b1129717151a83b6da24be2cf32792d4b), [`02556dc`](https://github.com/nextlyhq/nextly/commit/02556dc777fee1e1a479823d12c5c200e303885f), [`9d4ce7c`](https://github.com/nextlyhq/nextly/commit/9d4ce7c22ec0f8ad35afe475fc19cf2f502b6679), [`82eec85`](https://github.com/nextlyhq/nextly/commit/82eec85d21f63206659f4b832728ef08341db150), [`19775c4`](https://github.com/nextlyhq/nextly/commit/19775c4316ba276361b1e32ea66156d2f572e6fa)]:
+  - nextly@0.0.2-alpha.100
+  - @nextlyhq/admin@0.0.2-alpha.100
+  - @nextlyhq/blocks-engine@0.0.2-alpha.100
+  - @nextlyhq/blocks-react@0.0.2-alpha.100
+  - @nextlyhq/ui@0.0.2-alpha.100
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.100
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.100
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.100
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.100
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.100
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.100
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.100
+  - @nextlyhq/plugin-seo@0.0.2-alpha.100
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.100
+  - @nextlyhq/builder@0.0.2-alpha.100
+
+## 0.1.2-alpha.43
+
+### Patch Changes
+
+- Updated dependencies [[`a0d42a3`](https://github.com/nextlyhq/nextly/commit/a0d42a32e8d16427cf1141a95232010331fd62ba), [`a868667`](https://github.com/nextlyhq/nextly/commit/a868667ba587992ff90e8361bd1701525be1c263), [`137e158`](https://github.com/nextlyhq/nextly/commit/137e158adefe65efd7f2490223ac2971fbacc212), [`a80347c`](https://github.com/nextlyhq/nextly/commit/a80347cbd07d319d27470a8c07aded50061b5a40), [`3bf6cad`](https://github.com/nextlyhq/nextly/commit/3bf6cadfbefdaa1132bf68deef70201471b33613), [`11bc8ca`](https://github.com/nextlyhq/nextly/commit/11bc8ca134042155ee65036d0de5e911f0186acb), [`ac154bc`](https://github.com/nextlyhq/nextly/commit/ac154bcfd8e6eb843565bc2553a7edf27f35c13d), [`a666a83`](https://github.com/nextlyhq/nextly/commit/a666a83e1d64a8865f41d3c43070b34cf941d06e), [`1c6adf8`](https://github.com/nextlyhq/nextly/commit/1c6adf89a0f7363e142f7ebf4a18f08822de5b29), [`cf554a0`](https://github.com/nextlyhq/nextly/commit/cf554a0a627cbb351c944c29cca74e7b3c3ed3cf), [`753f6f5`](https://github.com/nextlyhq/nextly/commit/753f6f5ea7aa10d2acbcd0af3b762c2aa5bc7ce3), [`4b663fa`](https://github.com/nextlyhq/nextly/commit/4b663fabfed188474dc23213b298bb60c2e28816), [`0746e0d`](https://github.com/nextlyhq/nextly/commit/0746e0d4c6b6563e38cfce80eaac67e7c87be544), [`d2b3f26`](https://github.com/nextlyhq/nextly/commit/d2b3f2682d9abc9a928dce7bd38123d2a9cf3e96), [`1d3191e`](https://github.com/nextlyhq/nextly/commit/1d3191e2e2358f724a332bc208fdcf0a1dbaf581), [`bf7c560`](https://github.com/nextlyhq/nextly/commit/bf7c560988d795b0b8a61659946795cc5a616108), [`0b10165`](https://github.com/nextlyhq/nextly/commit/0b101657fe435e5d003e75677faab88202fb23d7), [`9311a22`](https://github.com/nextlyhq/nextly/commit/9311a229338c19fcbb78506636c18eb8462d55e8), [`0b21bc6`](https://github.com/nextlyhq/nextly/commit/0b21bc6e78ca22ab18c9da8fe40c6c502af3df31), [`8b33b3e`](https://github.com/nextlyhq/nextly/commit/8b33b3eb4b49922c1522c06dcdbb5e0e33cb838e)]:
+  - nextly@0.0.2-alpha.99
+  - @nextlyhq/admin@0.0.2-alpha.99
+  - @nextlyhq/blocks-engine@0.0.2-alpha.99
+  - @nextlyhq/blocks-react@0.0.2-alpha.99
+  - @nextlyhq/ui@0.0.2-alpha.99
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.99
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.99
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.99
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.99
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.99
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.99
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.99
+  - @nextlyhq/plugin-seo@0.0.2-alpha.99
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.99
+  - @nextlyhq/builder@0.0.2-alpha.99
+
+## 0.1.2-alpha.42
+
+### Patch Changes
+
+- Updated dependencies [[`98a45b9`](https://github.com/nextlyhq/nextly/commit/98a45b9f42b138d0ae99a53b4decada115962a99), [`a4bbae7`](https://github.com/nextlyhq/nextly/commit/a4bbae7ccb88b6570fe0c05aac46104bcff16eda), [`ffd4961`](https://github.com/nextlyhq/nextly/commit/ffd4961e83e22ed3e43a547e48e241d25e18352d), [`ff43135`](https://github.com/nextlyhq/nextly/commit/ff43135acfadafea7ea4cc50a7bd447ecbb94f19), [`90754dd`](https://github.com/nextlyhq/nextly/commit/90754dd9a10822b05f453bdc8d0f698e6436e55d), [`a77164c`](https://github.com/nextlyhq/nextly/commit/a77164ca6f621bc351d897b84bf1665e8fdb3a58), [`8bdb550`](https://github.com/nextlyhq/nextly/commit/8bdb550e0734c84c69fbd6762453c003f8f8a418), [`57e7a6b`](https://github.com/nextlyhq/nextly/commit/57e7a6b8408c3a35b0e6685750309979596fdc59), [`1c5a82c`](https://github.com/nextlyhq/nextly/commit/1c5a82c90f3ee9e4a9d45bef46af571799daebeb), [`ec23909`](https://github.com/nextlyhq/nextly/commit/ec239096d8709de89c00e55e6753c037585562c2), [`45c1dbc`](https://github.com/nextlyhq/nextly/commit/45c1dbc7272621938b6ecac2b98bc34f0876fc67), [`c21e8a5`](https://github.com/nextlyhq/nextly/commit/c21e8a592fad43ee5d1035b32d7f05e26b332820), [`4f92a15`](https://github.com/nextlyhq/nextly/commit/4f92a158da83be30241a70ff3a5c3bcb84f4ed9f), [`04363d5`](https://github.com/nextlyhq/nextly/commit/04363d5ea536fc8085a4588b3d2e1df485918253), [`a7ab59f`](https://github.com/nextlyhq/nextly/commit/a7ab59f8349161188d4351eaa7cc2ec38ac833cc)]:
+  - nextly@0.0.2-alpha.98
+  - @nextlyhq/admin@0.0.2-alpha.98
+  - @nextlyhq/blocks-engine@0.0.2-alpha.98
+  - @nextlyhq/blocks-react@0.0.2-alpha.98
+  - @nextlyhq/ui@0.0.2-alpha.98
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.98
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.98
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.98
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.98
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.98
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.98
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.98
+  - @nextlyhq/plugin-seo@0.0.2-alpha.98
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.98
+  - @nextlyhq/builder@0.0.2-alpha.98
+
+## 0.1.2-alpha.41
+
+### Patch Changes
+
+- Updated dependencies [[`5713a06`](https://github.com/nextlyhq/nextly/commit/5713a0654fa0d0784861ba3202bcdbbab8af909b), [`e75f5d3`](https://github.com/nextlyhq/nextly/commit/e75f5d307e8434c528bff96ef22be57916f3296c), [`9d63e42`](https://github.com/nextlyhq/nextly/commit/9d63e4273559957356b6ff36c13bc3c3f5d7872e), [`40dc9ba`](https://github.com/nextlyhq/nextly/commit/40dc9ba7ba927942eef7880476184167624a8941), [`ed741b7`](https://github.com/nextlyhq/nextly/commit/ed741b7018bb5f936ee173d2fe293cf013e17237), [`bead5fc`](https://github.com/nextlyhq/nextly/commit/bead5fc227197d7935f12d5455e5a33547ade258), [`16029bf`](https://github.com/nextlyhq/nextly/commit/16029bfa85d1956df726f054bfbb79b3512908b0), [`77a5f70`](https://github.com/nextlyhq/nextly/commit/77a5f7023cc29039cddd124eea42aa13f6bc1bca), [`d9c66a1`](https://github.com/nextlyhq/nextly/commit/d9c66a181a3c372e8433f8ad60cef40f88d2852a), [`8e04e06`](https://github.com/nextlyhq/nextly/commit/8e04e06792c9c0ef024bc68e4530d39c62a26a6e), [`0af361d`](https://github.com/nextlyhq/nextly/commit/0af361dcb2382f9a6cbda555bae1ada06f892847), [`56f00f6`](https://github.com/nextlyhq/nextly/commit/56f00f6b680b289d565b916e7e6036bf22c5580d), [`2594a60`](https://github.com/nextlyhq/nextly/commit/2594a6054b43a93bd0a7e66299d45d7a0ca925bf)]:
+  - nextly@0.0.2-alpha.97
+  - @nextlyhq/admin@0.0.2-alpha.97
+  - @nextlyhq/blocks-engine@0.0.2-alpha.97
+  - @nextlyhq/blocks-react@0.0.2-alpha.97
+  - @nextlyhq/ui@0.0.2-alpha.97
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.97
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.97
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.97
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.97
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.97
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.97
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.97
+  - @nextlyhq/plugin-seo@0.0.2-alpha.97
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.97
+  - @nextlyhq/builder@0.0.2-alpha.97
+
+## 0.1.2-alpha.40
+
+### Patch Changes
+
+- Updated dependencies [[`97f2f3b`](https://github.com/nextlyhq/nextly/commit/97f2f3bb8b0b9a87b426d340d335318ba956ddcc)]:
+  - nextly@0.0.2-alpha.96
+  - @nextlyhq/admin@0.0.2-alpha.96
+  - @nextlyhq/blocks-engine@0.0.2-alpha.96
+  - @nextlyhq/blocks-react@0.0.2-alpha.96
+  - @nextlyhq/ui@0.0.2-alpha.96
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.96
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.96
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.96
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.96
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.96
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.96
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.96
+  - @nextlyhq/plugin-seo@0.0.2-alpha.96
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.96
+  - @nextlyhq/builder@0.0.2-alpha.96
+
+## 0.1.2-alpha.39
+
+### Patch Changes
+
+- Updated dependencies [[`f200396`](https://github.com/nextlyhq/nextly/commit/f200396153a78824644a2cd4cdfa584f13d244f9)]:
+  - nextly@0.0.2-alpha.95
+  - @nextlyhq/admin@0.0.2-alpha.95
+  - @nextlyhq/blocks-engine@0.0.2-alpha.95
+  - @nextlyhq/blocks-react@0.0.2-alpha.95
+  - @nextlyhq/ui@0.0.2-alpha.95
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.95
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.95
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.95
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.95
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.95
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.95
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.95
+  - @nextlyhq/plugin-seo@0.0.2-alpha.95
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.95
+  - @nextlyhq/builder@0.0.2-alpha.95
+
+## 0.1.2-alpha.38
+
+### Patch Changes
+
+- Updated dependencies [[`36139d1`](https://github.com/nextlyhq/nextly/commit/36139d1a3143321ff12d7a5146351f59edc8c0a1), [`160bca9`](https://github.com/nextlyhq/nextly/commit/160bca97e17f5b5c57c3a5642f806b1081c9fb48), [`f5eadf5`](https://github.com/nextlyhq/nextly/commit/f5eadf542c63d59d64635ff1f338f54a67e3f0cb)]:
+  - nextly@0.0.2-alpha.94
+  - @nextlyhq/admin@0.0.2-alpha.94
+  - @nextlyhq/blocks-engine@0.0.2-alpha.94
+  - @nextlyhq/blocks-react@0.0.2-alpha.94
+  - @nextlyhq/ui@0.0.2-alpha.94
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.94
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.94
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.94
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.94
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.94
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.94
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.94
+  - @nextlyhq/plugin-seo@0.0.2-alpha.94
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.94
+  - @nextlyhq/builder@0.0.2-alpha.94
+
+## 0.1.2-alpha.37
+
+### Patch Changes
+
+- Updated dependencies [[`27a4738`](https://github.com/nextlyhq/nextly/commit/27a473884aec39da81f6ea924b94e7733275195d), [`113148a`](https://github.com/nextlyhq/nextly/commit/113148a0ce4d34c9ffd3d3be2be3f5ae9a390234), [`a880ad1`](https://github.com/nextlyhq/nextly/commit/a880ad12fce980d42e0df49545ebac55a6c9e823), [`97b70af`](https://github.com/nextlyhq/nextly/commit/97b70af8451818454b1f9458510b9721423a47b8), [`54e6409`](https://github.com/nextlyhq/nextly/commit/54e6409361578bece993bc2f17058bf669caae11), [`83f54e1`](https://github.com/nextlyhq/nextly/commit/83f54e138d9066fab7d66e965f0cc480529fe31f), [`ad86a1a`](https://github.com/nextlyhq/nextly/commit/ad86a1a209e7e96d30411dd51ca0f3a87e0f2605), [`21bb107`](https://github.com/nextlyhq/nextly/commit/21bb107447121d2c033aae7dedbb776599b8703f), [`ff7e6d7`](https://github.com/nextlyhq/nextly/commit/ff7e6d7218eacfb084968aef34c774634459833e), [`d906f01`](https://github.com/nextlyhq/nextly/commit/d906f018093ee86f87568f8e98401cd52982df82), [`3b46cbf`](https://github.com/nextlyhq/nextly/commit/3b46cbf19199dbf31226facccee1b9b3d9e5e147), [`cdd9524`](https://github.com/nextlyhq/nextly/commit/cdd95243f34d6b420ca13563227ba8332e20cc3c), [`a16c55d`](https://github.com/nextlyhq/nextly/commit/a16c55da1bef0ea10563035bfcd86b5b1ee45833), [`e8255ab`](https://github.com/nextlyhq/nextly/commit/e8255abfb212e8d214cf896dc899aded42a2f77b), [`f6afbd7`](https://github.com/nextlyhq/nextly/commit/f6afbd7ab1cfa157f6e4386d0c040ab8aeea705c), [`bf05872`](https://github.com/nextlyhq/nextly/commit/bf05872f308b6f3841bc38caaf1682d64a0afb22), [`91d9c65`](https://github.com/nextlyhq/nextly/commit/91d9c658c4b28f3be3d3514ac5e1a694b04f9fc6), [`7b464dd`](https://github.com/nextlyhq/nextly/commit/7b464dddde29622c71e58369985cb4cbd202bf59), [`d0ca31b`](https://github.com/nextlyhq/nextly/commit/d0ca31b02426b9e5840315dfc06f44caf0bdfba7), [`9d107f0`](https://github.com/nextlyhq/nextly/commit/9d107f0a958674484ecee68182ff9384e04b6361), [`44e8c89`](https://github.com/nextlyhq/nextly/commit/44e8c891dee181d04903d552520a9c9fa5eebc12), [`02e4c85`](https://github.com/nextlyhq/nextly/commit/02e4c8585f53aeaa06a8fac70681ea99c5ee853c), [`1b1aeb1`](https://github.com/nextlyhq/nextly/commit/1b1aeb13b5482ed9ef43f649c95644c93ad50597), [`2bda85a`](https://github.com/nextlyhq/nextly/commit/2bda85abaf2c38043bd2b16c306c99567e5d95ae), [`970f4f4`](https://github.com/nextlyhq/nextly/commit/970f4f45de0222ec3936fb7e91cc54cc5217c505), [`5813cc0`](https://github.com/nextlyhq/nextly/commit/5813cc07d238e4c53c9dd6a09856bf2da7e3aca7), [`768f7b9`](https://github.com/nextlyhq/nextly/commit/768f7b9b3ffc06ad4a6e869cc4982401a8d8fbf9), [`711148c`](https://github.com/nextlyhq/nextly/commit/711148cac495a885c3446d840fb2a93f5e2d6680), [`869c939`](https://github.com/nextlyhq/nextly/commit/869c939fc0d771a7816fa099e9c66bc968b1b272), [`b2765b2`](https://github.com/nextlyhq/nextly/commit/b2765b25680b0bd8ee5bf214a0b303e49c022b25), [`ba285a3`](https://github.com/nextlyhq/nextly/commit/ba285a300d8b88ec52f07dd16f8257340b65355c), [`5a119aa`](https://github.com/nextlyhq/nextly/commit/5a119aabf9c550a65d58cff9195c0659c204753c), [`de52fa7`](https://github.com/nextlyhq/nextly/commit/de52fa796b19e2e112f74fc0c17de19b3debb448), [`a82a91a`](https://github.com/nextlyhq/nextly/commit/a82a91a13922cdf4382a07ac752b1c83737a05e1), [`ec6e444`](https://github.com/nextlyhq/nextly/commit/ec6e4448d19bd29ec410ac1892b084faf509994d), [`2ca8437`](https://github.com/nextlyhq/nextly/commit/2ca84370a4e452d9d83615fdb98efd23949c8a7f), [`9b7ee51`](https://github.com/nextlyhq/nextly/commit/9b7ee51e4da8a9eb16d2933b1fed6f2895a9d71f), [`39f34f2`](https://github.com/nextlyhq/nextly/commit/39f34f2e5bbfde88554a5f08311c52484ad32286), [`74d3fda`](https://github.com/nextlyhq/nextly/commit/74d3fdae0f3cd4d65a8fd98e332faaaa6a7a3224), [`584b1ce`](https://github.com/nextlyhq/nextly/commit/584b1ce2ada1d8c60a828e34b7a296c17cfcc4ec), [`ffa3b9b`](https://github.com/nextlyhq/nextly/commit/ffa3b9b4b0c4fb9a6d557aa5ad26f2613c2dfc60), [`153305c`](https://github.com/nextlyhq/nextly/commit/153305c0a1291de26477b2b9ee8e5d2bf4ee2c04), [`3dc24b7`](https://github.com/nextlyhq/nextly/commit/3dc24b778ab935ce644cb02748d50a32e2751b1a), [`2119cb8`](https://github.com/nextlyhq/nextly/commit/2119cb88005de23dc8c60b05864562c8269a9285), [`cddaff6`](https://github.com/nextlyhq/nextly/commit/cddaff6987c56967ff6bd1f9ee12576a7e23fb6d), [`551cf2c`](https://github.com/nextlyhq/nextly/commit/551cf2cffc60920ec3fd57b3b6e90e820af4db2b), [`18bcabc`](https://github.com/nextlyhq/nextly/commit/18bcabcf0b74b6eac39d6df66e9b65d8610d6d46), [`410ec99`](https://github.com/nextlyhq/nextly/commit/410ec992c0a4d4ee94e11833cd32f4cada3985d9), [`bf44631`](https://github.com/nextlyhq/nextly/commit/bf4463104d3e0e742e908630923809bde4947950), [`5ab8932`](https://github.com/nextlyhq/nextly/commit/5ab893277f5a451d311ba11c87c05961f1232046), [`3890291`](https://github.com/nextlyhq/nextly/commit/389029110aae8817031e183e5076defa1944d07b), [`102fcb7`](https://github.com/nextlyhq/nextly/commit/102fcb78fdc719b4cf4931bbafae085633e0c46e), [`b8b01e9`](https://github.com/nextlyhq/nextly/commit/b8b01e912f9e72819a96ea773673a8a3399bdbef), [`45a0d2a`](https://github.com/nextlyhq/nextly/commit/45a0d2a8a2b00b7fa8b254f9f4e1de2795588fa8), [`09822b3`](https://github.com/nextlyhq/nextly/commit/09822b34d666acf0555c51d49d84e4d931d510de), [`67a0c1e`](https://github.com/nextlyhq/nextly/commit/67a0c1e207b23f583cac8bea1813b33efffbc048), [`999e150`](https://github.com/nextlyhq/nextly/commit/999e150e75812c1041c5588c5d29a4c20ca22eb8), [`beb7a32`](https://github.com/nextlyhq/nextly/commit/beb7a320b1548ff2f80d8d1badf526a3f6727483), [`1514d10`](https://github.com/nextlyhq/nextly/commit/1514d103d2500c17355028e6ffd121f951648848), [`20bdbc3`](https://github.com/nextlyhq/nextly/commit/20bdbc37ce6dd3d47e93eb8ce44b1dd70232af4e), [`419bcb9`](https://github.com/nextlyhq/nextly/commit/419bcb949c8b91b52af12f20aaab5117f9b92b1a), [`4071095`](https://github.com/nextlyhq/nextly/commit/40710954735a1fabc53f4229f25300c0136db0fe), [`7f63ca5`](https://github.com/nextlyhq/nextly/commit/7f63ca5ea8e1428e86b572f3ef970dd7e18aa7c9), [`c993289`](https://github.com/nextlyhq/nextly/commit/c993289471090a97c51f2151c9cdd666a5b9f055), [`58686ae`](https://github.com/nextlyhq/nextly/commit/58686ae7bac98289fa4612a0f8327003210c1e75), [`caadbb7`](https://github.com/nextlyhq/nextly/commit/caadbb769a45e1b1b88e2d86179c78782cd77400), [`d0ac467`](https://github.com/nextlyhq/nextly/commit/d0ac4673c4b2ba13f12f530626ad6639033fd8a6), [`7ed78b3`](https://github.com/nextlyhq/nextly/commit/7ed78b390360bcb1559bd02e1b7cf4ca764e11a0), [`3cd39d3`](https://github.com/nextlyhq/nextly/commit/3cd39d340871aa4cd0002991907d08d3d7080401), [`28a0134`](https://github.com/nextlyhq/nextly/commit/28a0134e7da3d2193422f476820bac55403eaef1), [`366c797`](https://github.com/nextlyhq/nextly/commit/366c79727e5df0840de797ba9260c882c6bf2377), [`af7271f`](https://github.com/nextlyhq/nextly/commit/af7271f9d3e5badafb4b2709a4db5cdcbcf419fc), [`c2dbce2`](https://github.com/nextlyhq/nextly/commit/c2dbce2e373c67ac4eaa4463e1cdbdc41e0e77e0), [`8195422`](https://github.com/nextlyhq/nextly/commit/8195422c74928e2b46322ac87d651f25d0edde88), [`b59098f`](https://github.com/nextlyhq/nextly/commit/b59098fa1dd8f904c2d33957fb6e54e3b8f1704d), [`165c6bf`](https://github.com/nextlyhq/nextly/commit/165c6bfb6efaae7bb9504fe3fcae6aadbd5c4306), [`bf5ee28`](https://github.com/nextlyhq/nextly/commit/bf5ee28aa62672c92b5e1d31cb5577469b5f33ae), [`e03d863`](https://github.com/nextlyhq/nextly/commit/e03d863a76f7ca3a0f5ba76415d6d493cc713a36), [`99c21bd`](https://github.com/nextlyhq/nextly/commit/99c21bd6130f604d673aa6bfb6120dcf96cfa50b), [`1d9b6f0`](https://github.com/nextlyhq/nextly/commit/1d9b6f0077a346dd748a2a290fa22e4b723d34e2), [`d01115d`](https://github.com/nextlyhq/nextly/commit/d01115d73b554a10e51465481bbaacfd88d52d68), [`28e4593`](https://github.com/nextlyhq/nextly/commit/28e4593fece4f8c5169f5024b63d6f0c3cab61c9)]:
+  - nextly@0.0.2-alpha.93
+  - @nextlyhq/admin@0.0.2-alpha.93
+  - @nextlyhq/blocks-engine@0.0.2-alpha.93
+  - @nextlyhq/blocks-react@0.0.2-alpha.93
+  - @nextlyhq/ui@0.0.2-alpha.93
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.93
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.93
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.93
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.93
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.93
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.93
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.93
+  - @nextlyhq/plugin-seo@0.0.2-alpha.93
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.93
+  - @nextlyhq/builder@0.0.2-alpha.93
+
 ## 0.1.2-alpha.36
 
 ### Patch Changes

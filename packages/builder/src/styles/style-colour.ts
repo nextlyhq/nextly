@@ -96,6 +96,7 @@ import {
   variableGroupOf,
 } from "../panels/design/tokens-studio";
 import { listedOrder } from "../panels/design/tokens-studio-order";
+import { isWidth } from "../panels/design/widths";
 
 import { CSS_NUMBER } from "./style-numeric";
 
@@ -432,23 +433,8 @@ function fieldOfferOf(leaf: StyleLeaf): FieldOffer | undefined {
  * thing.
  */
 function variableOfferOf(token: SiteVariable): FieldOffer | undefined {
-  if (isContentWidth(token)) return "content";
+  if (isWidth(token)) return "content";
   return lengthFamilyOf(token);
-}
-
-/**
- * Whether a variable is a content width: the built-in one Design lists under
- * Content width, and a site's own named for it ("content.wide"), which
- * Design lists under its other values.
- */
-export function isContentWidth(token: {
-  name: string;
-  kind: TokenKind;
-}): boolean {
-  return (
-    variableGroupOf(token) === "content" ||
-    (token.kind === "dimension" && token.name.startsWith("content."))
-  );
 }
 
 /** Whether a variable is made for what this leaf's field is for. */

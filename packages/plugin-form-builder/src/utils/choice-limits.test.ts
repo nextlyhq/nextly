@@ -5,14 +5,14 @@
  */
 import { describe, expect, it } from "vitest";
 
-import type { FormFieldConfig } from "../types";
+import type { AnyFormField } from "../types";
 
 import { getValidationErrors, validateFormData } from "./generate-schema";
 
 function toppings(
   limits: { min?: number; max?: number },
   required = true
-): FormFieldConfig {
+): AnyFormField {
   return {
     name: "toppings",
     label: "Toppings",
@@ -27,7 +27,7 @@ function toppings(
   };
 }
 
-function refusal(field: FormFieldConfig, picked: string[]): string | undefined {
+function refusal(field: AnyFormField, picked: string[]): string | undefined {
   return getValidationErrors(validateFormData({ toppings: picked }, [field]))
     .toppings;
 }
@@ -66,7 +66,7 @@ describe("the number of picks a set of checkboxes asks for", () => {
     const field = {
       ...toppings({ min: 2 }),
       otherChoice: {},
-    } as FormFieldConfig;
+    } as AnyFormField;
     // One box offers Other, so two typed answers are still one pick.
     expect(refusal(field, ["unlisted-a", "unlisted-b"])).toBe(
       "Please choose at least 2."

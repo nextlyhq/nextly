@@ -25,6 +25,7 @@ import { pluginOfSource } from "../../dynamic-collections/services/removed-from-
 import { resolveSingleTableName } from "../../singles/services/resolve-single-table-name";
 import { readRegistryEntityRows } from "../migrate/entity-coverage";
 import { pluginEntitySources } from "../migrate/plugin/plugin-collection-sources";
+import type { TableSpec } from "../pipeline/diff/types";
 import {
   resolveCollectionTableName,
   resolveComponentTableName,
@@ -41,6 +42,7 @@ import type {
   SettingsEntityKind,
 } from "./entity-settings";
 import type { MinimalConfigEntity } from "./generate";
+import { loadLatestSnapshot } from "./snapshot-io";
 
 /** The entities a migration is generated from, by kind, as `appMigrationInputs` holds them. */
 export interface EntitiesByKind {
@@ -48,6 +50,11 @@ export interface EntitiesByKind {
   singles: MinimalConfigEntity[];
   components: MinimalConfigEntity[];
 }
+
+/** The entities the configuration declares, by kind, as far as `departedPluginEntities` reads them: their slugs. */
+export type DeclaredSlugs = {
+  [K in keyof EntitiesByKind]: readonly Pick<MinimalConfigEntity, "slug">[];
+};
 
 /** Which plugin each entity the database records belongs to, keyed `kind:slug`. */
 export type EntityProvenance = ReadonlyMap<string, string>;
@@ -126,11 +133,13 @@ export function withPluginProvenance<T extends EntitiesByKind>(
  * lists, to generate and compare beside the configuration's own. An entity `declared` holds under
  * its kind and slug is the configuration's, and is never carried. `fromDatabase` is asked only
  * where a recorded entity the configuration no longer declares carries no provenance of its own.
+ * Each carried entity's table is attached as recorded afterwards (`withRecordedTables`), once its
+ * field groups are under the names the site keeps them under.
  */
 export async function departedPluginEntities(args: {
   recorded: EntitySettingsRecord | undefined;
   permissions: PermissionRecord | undefined;
-  declared: EntitiesByKind;
+  declared: DeclaredSlugs;
   configured: ReadonlySet<string>;
   fromDatabase?: () => Promise<EntityProvenance | undefined>;
 }): Promise<DepartedPluginEntities> {
@@ -166,6 +175,38 @@ export async function departedPluginEntities(args: {
 }
 
 /**
+ * The collections the app's migration history carries for plugins `configured` no longer lists, by
+ * slug, each with its plugin: those `departedPluginEntities` carries from the newest snapshot in
+ * `metaDir`, the question `migrate:create` and `migrate:check` ask. Every later migration describes
+ * them whatever the plugin's lifecycle state, so their tables are part of the history. `undefined`
+ * where the folder holds no snapshot, as on a site that keeps no migration files.
+ */
+export async function collectionsCarriedForPlugins(args: {
+  metaDir: string;
+  declared: DeclaredSlugs;
+  configured: ReadonlySet<string>;
+  fromDatabase?: () => Promise<EntityProvenance | undefined>;
+}): Promise<Map<string, string> | undefined> {
+  const latest = await loadLatestSnapshot(args.metaDir);
+  if (latest === null) return undefined;
+  const departed = await departedPluginEntities({
+    recorded: latest.data.entities,
+    permissions: undefined,
+    declared: args.declared,
+    configured: args.configured,
+    ...(args.fromDatabase === undefined
+      ? {}
+      : { fromDatabase: args.fromDatabase }),
+  });
+  const carried = new Map<string, string>();
+  for (const collection of departed.collections) {
+    const plugin = collection.settings?.plugin;
+    if (plugin !== undefined) carried.set(collection.slug, plugin);
+  }
+  return carried;
+}
+
+/**
  * The entity as its record declares it, reduced as the configuration's own are
  * (`toMinimalEntities`), with its record kept whole and naming its plugin.
  */
@@ -176,6 +217,35 @@ function carried(
 ): MinimalConfigEntity {
   const [entity] = toMinimalEntities([entry.settings], table);
   return { ...entity, settings: { ...entry, plugin } };
+}
+
+/**
+ * `entities` with each one's table as `tables` records it (`MinimalConfigEntity.recordedTable`),
+ * where they record one of its name. The whole table is the departed plugin's: what its hooks and
+ * the app's added there, and its own field types' storage, are described as recorded. Asked once
+ * each field group is under the name the site keeps it under (`withFieldGroupTables`), since the
+ * snapshot records the table by that name: a group on the current names is `fg_<slug>` there,
+ * not the `comp_<slug>` its slug derives.
+ */
+export function withRecordedTables<T extends EntitiesByKind>(
+  entities: T,
+  tables: readonly TableSpec[] | undefined
+): T {
+  if (tables === undefined || tables.length === 0) return entities;
+  const byName = new Map(tables.map(spec => [spec.name, spec]));
+  const attach = (list: readonly MinimalConfigEntity[]) =>
+    list.map(entity => {
+      const recordedTable = byName.get(entity.tableName);
+      return recordedTable === undefined
+        ? entity
+        : { ...entity, recordedTable };
+    });
+  return {
+    ...entities,
+    collections: attach(entities.collections),
+    singles: attach(entities.singles),
+    components: attach(entities.components),
+  };
 }
 
 /** `record` with each departed plugin's permissions kept as the newest snapshot records them. */

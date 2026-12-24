@@ -2,7 +2,9 @@
  * An approval request as its caller reads it, wherever they read it: the
  * command door's routes (`api/approvals/requester-routes`) and the
  * `approvals` operations (`operations/core/approvals`) both answer this one
- * view, so the two can't come to show a request differently.
+ * view, so the two can't come to show a request differently. The approval
+ * page's view (`approvalPageView`) is this view with what only its person
+ * reads added, so the page can't show a request differently either.
  *
  * The view holds what the request asks for and where it stands, the approval
  * page's link, and its result once it ran. Never the inputs: the caller sent
@@ -122,6 +124,13 @@ export const APPROVAL_REQUEST_VIEW = z.object({
             detail: z.string().optional(),
           })
           .nullable(),
+        /**
+         * Present, as true, where the operation's run hands a secret over (a
+         * new API key), which the approval page answers to its person once:
+         * so the page can say a lost hand-over's key may have been made. The
+         * secret itself is never part of the view.
+         */
+        handsOver: z.literal(true).optional(),
       })
     )
     .readonly(),
@@ -182,6 +191,7 @@ export function approvalRequestView(
       level: item.level,
       steps: item.steps,
       summary: item.summary,
+      ...(item.handsOver === true ? { handsOver: true as const } : {}),
     })),
     createdAt: new Date(row.createdAt).toISOString(),
     expiresAt: new Date(row.endsAt).toISOString(),
@@ -190,5 +200,57 @@ export function approvalRequestView(
     result: row.result,
     errorCode: row.errorCode,
     ranAt: isoOrNull(row.ranAt),
+  };
+}
+
+/**
+ * An approval request as its person reads it on the approval page: the
+ * caller's view, and what the page shows beside it.
+ *
+ * @experimental
+ */
+export type ApprovalPageView = ApprovalRequestView & {
+  readonly view: "own";
+  /** Approved and still running, so the page reads it again until it ends. */
+  readonly running: boolean;
+  /** The person it is for, by name: "For <person>". */
+  readonly for: string;
+  /** The site's environment it would run on. */
+  readonly environment: string;
+  /** The machine it was asked from, where the caller named one. */
+  readonly machine: string | null;
+  /** The device it was decided on, as its browser named itself. */
+  readonly decidedDevice: string | null;
+  /**
+   * When its caller took it back, for a withdrawn request: the page says
+   * when. A withdrawal records no decision, so its last write is that time.
+   */
+  readonly withdrawnAt: string | null;
+};
+
+/**
+ * `row` as its person reads it on the approval page at `now`: the caller's
+ * view of it (`approvalRequestView`), with the running mark, the person's
+ * name `person`, and the request's environment, machine and decision device,
+ * and when it was withdrawn.
+ *
+ * @experimental
+ */
+export function approvalPageView(
+  row: ApprovalRequestRow,
+  origin: string,
+  now: number,
+  person: string
+): ApprovalPageView {
+  return {
+    ...approvalRequestView(row, origin, now),
+    view: "own",
+    running: stateAt(row, now) === "running",
+    for: person,
+    environment: row.environment,
+    machine: row.machine,
+    decidedDevice: row.decidedDevice,
+    withdrawnAt:
+      row.state === "withdrawn" ? new Date(row.updatedAt).toISOString() : null,
   };
 }

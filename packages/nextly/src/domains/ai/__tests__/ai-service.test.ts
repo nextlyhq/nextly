@@ -88,16 +88,17 @@ const DECLARED = {
 
 /** A provider that records what it was asked, with every role mapped. */
 function stubProvider(roles: Partial<Record<string, boolean>> = {}) {
-  const settings = {
+  // Its own state, named apart from the contract's optional `settings()`.
+  const mapped = {
     roles: { vision: true, writer: true, embedding: true, ...roles },
   };
   const asked: AIProviderRunRequest[] = [];
   const provider = {
-    settings,
+    mapped,
     asked,
     permissions: { ...DECLARED },
     // Typed as the contract's answer, so a case may hand back fewer roles.
-    status: vi.fn((): AIProviderStatus => ({ roles: { ...settings.roles } })),
+    status: vi.fn((): AIProviderStatus => ({ roles: { ...mapped.roles } })),
     run: vi.fn(async (request: AIProviderRunRequest) => {
       asked.push(request);
       return { output: { alt: "A red bicycle" }, usage: USAGE };
@@ -355,7 +356,7 @@ describe("the environment switch", () => {
 
   it("keeps the provider's settings, so turning it back on restores AI as it was", async () => {
     const provider = stubProvider({ writer: false });
-    const before = structuredClone(provider.settings);
+    const before = structuredClone(provider.mapped);
     const { service, env } = setup({ provider });
     const on = await service.status(person());
 
@@ -363,7 +364,7 @@ describe("the environment switch", () => {
     await service.status(person());
     env.off = false;
 
-    expect(provider.settings).toEqual(before);
+    expect(provider.mapped).toEqual(before);
     await expect(service.status(person())).resolves.toEqual(on);
   });
 
@@ -3024,6 +3025,24 @@ describe("a run's caller, asked again before each read and model call", () => {
       expect(told).not.toContain(detail);
     }
   }
+
+  it("refuses the second read once AI access is Off for the agent's key between the two, and reads nothing for it", async () => {
+    let off = false;
+    const { standing } = callerStanding({
+      key: async keyId =>
+        off ? { verdict: "ai-access-off" as const } : keyNow({})(keyId),
+    });
+    const content = contentSources();
+    const { provider, outcomes } = twoReads(() => {
+      off = true;
+    });
+    const { service } = setup({ provider, content, standing });
+    await service.run(keyCaller(), summaryRun);
+    expect(outcomes[0]?.ok).toBe(true);
+    expect(outcomes[1]?.ok).toBe(false);
+    expectRefused(outcomes[1]?.error, "ai-access-off");
+    expect(content.reads).toHaveLength(1);
+  });
 
   it("refuses the second read once the key is revoked between the two, and reads nothing for it", async () => {
     let verdict: "active" | "revoked" = "active";

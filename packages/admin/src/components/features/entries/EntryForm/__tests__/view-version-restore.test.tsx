@@ -196,6 +196,7 @@ describe("restoring a version as the draft from a document view", () => {
       restoredFrom: 3,
       _rev: "rev-restored",
     });
+    const takenIn = vi.fn();
     const hook = renderHook(
       ({ readVersion }: { readVersion: string }) => {
         const form = useForm<Record<string, unknown>>({
@@ -206,7 +207,8 @@ describe("restoring a version as the draft from a document view", () => {
           saveDraft: undefined,
           versionFor: () => Promise.resolve("rev-saved"),
           // A save's own read lands first: the form starts again from it.
-          takeOwnChange: () => {
+          takeOwnChange: made => {
+            takenIn(made);
             form.reset({ title: "Saved" });
             return Promise.resolve();
           },
@@ -224,6 +226,9 @@ describe("restoring a version as the draft from a document view", () => {
       choice: null,
     });
 
+    // Read back as the version the restore made, so the form can tell it from
+    // anyone else's.
+    expect(takenIn).toHaveBeenCalledWith("rev-restored");
     // Still away: the read that reached the form is not the restore's.
     expect(hook.result.current.restore.withdrawn).toBe(true);
     expect(hook.result.current.restore.generation).toBe(before);

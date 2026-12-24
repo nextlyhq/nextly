@@ -63,18 +63,6 @@
     "count": 1,
     "digests": ["845ab2f96f9874fe"]
   },
-  "packages/admin/src/lib/builder/to-manifest-entity.test.ts": {
-    "count": 1,
-    "digests": ["84404c4f29f8bc78"]
-  },
-  "packages/admin/src/lib/builder/to-manifest-entity.ts": {
-    "count": 1,
-    "digests": ["15e5ef0115f09e35"]
-  },
-  "packages/admin/src/lib/builder/ui-schema-mode.ts": {
-    "count": 1,
-    "digests": ["ef94d21f7c9d8bbb"]
-  },
   "packages/admin/src/services/schemaApi.ts": {
     "count": 4,
     "digests": [
@@ -83,10 +71,6 @@
       "7ccd6d6fbb622ae9",
       "9d78fd9200a9a8b9"
     ]
-  },
-  "packages/admin/src/services/schemaFileApi.ts": {
-    "count": 1,
-    "digests": ["409164596183ac6b"]
   },
   "packages/admin/src/types/entities.ts": {
     "count": 1,
@@ -297,7 +281,7 @@
     "digests": ["d5997ab8d4023315"]
   },
   "packages/nextly/src/domains/collections/services/collection-mutation-service.ts": {
-    "count": 16,
+    "count": 15,
     "digests": [
       "03f5b83d5dd2242f",
       "09e9b38cef55f0e2",
@@ -307,7 +291,6 @@
       "6b8890b87c096b79",
       "6e6b410ca569dace",
       "782632344c273aa0",
-      "7a25779e8c95e2a4",
       "ae0e8c63b61d167c",
       "b67d14159302a0e8",
       "b82bd8ca2524f55c",
@@ -316,6 +299,10 @@
       "d6e13c0d15edf168",
       "e08787490dbf8ff1"
     ]
+  },
+  "packages/nextly/src/domains/collections/services/collection-mutation/write-params.ts": {
+    "count": 1,
+    "digests": ["7a25779e8c95e2a4"]
   },
   "packages/nextly/src/domains/collections/services/collection-registry-service.ts": {
     "count": 1,
@@ -441,13 +428,8 @@
     "digests": ["e8838f11906c806e"]
   },
   "packages/nextly/src/domains/schema/migrate-create/generate.ts": {
-    "count": 4,
-    "digests": [
-      "17f0655986bf0777",
-      "22bdeef8b108fa89",
-      "40a73a66250cbdba",
-      "90205d6af96dc8ee"
-    ]
+    "count": 3,
+    "digests": ["17f0655986bf0777", "22bdeef8b108fa89", "40a73a66250cbdba"]
   },
   "packages/nextly/src/domains/schema/migrate-create/prompt-renames.ts": {
     "count": 1,
@@ -709,10 +691,6 @@
     "count": 1,
     "digests": ["29f0e17c9ffe8940"]
   },
-  "packages/nextly/src/domains/schema/ui-schema/mutate.ts": {
-    "count": 1,
-    "digests": ["c3ad016d6780f2be"]
-  },
   "packages/nextly/src/domains/schema/ui-schema/to-snapshot.test.ts": {
     "count": 1,
     "digests": ["58a9c63621a5428e"]
@@ -833,14 +811,6 @@
   "packages/nextly/src/plugins/codegen/typed-slugs.test-d.ts": {
     "count": 1,
     "digests": ["cc8b8d9dc919ac1d"]
-  },
-  "packages/nextly/src/route-handler/dev-schema-handler.test.ts": {
-    "count": 1,
-    "digests": ["ad704353796fe3d6"]
-  },
-  "packages/nextly/src/route-handler/dev-schema-handler.ts": {
-    "count": 1,
-    "digests": ["75133300085c5b1d"]
   },
   "packages/nextly/src/route-handler/request/direct-dispatch.ts": {
     "count": 1,

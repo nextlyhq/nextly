@@ -52,7 +52,7 @@ export type TerminalAnswer = string | null | typeof INTERRUPTED;
 export interface AskFacts {
   /** `canPrompt`: standard input and output are terminals, outside CI, without `--non-interactive`. */
   readonly canPrompt: boolean;
-  /** The agent the site names the run's credential for (an agent pass), or null. */
+  /** The agent the site names the run's credential for (an agent pass or a marked key), or null. */
   readonly siteAgent: string | null;
   /** The coding agent detected running the command line, or null. */
   readonly localAgent: string | null;
@@ -175,8 +175,9 @@ function shownText(value: string): string {
 /**
  * One input value as a summary shows it. A field the logs hide by its name (`isCredentialField`:
  * `password`, `token`, `apiKey`, …) and a text with a credential's shape (`looksLikeSecret`) are
- * hidden: an operation's input schema marks no field as secret, so the one rule the logs follow is
- * the one followed here. A list or an object is counted, never opened, so nothing under it can be
+ * hidden: beyond the fields an operation declares secret (`secretInputs`, hidden by
+ * `summaryLines`), its input schema marks none, so the one rule the logs follow is the one
+ * followed here. A list or an object is counted, never opened, so nothing under it can be
  * printed.
  */
 function shownValue(key: string, value: unknown): string {
@@ -192,14 +193,16 @@ function shownValue(key: string, value: unknown): string {
 /**
  * What a run shows before its question where it has no plan from the site: the command, the host
  * it would run on, and each top-level field of its input with its value (`shownValue`). Every line
- * is made safe to print, since a field's name or value may carry a control character.
+ * is made safe to print, since a field's name or value may carry a control character. A field
+ * in `secretFields` (the operation's declared secret inputs) is hidden whatever its name or value.
  *
  * @experimental
  */
 export function summaryLines(
   command: readonly string[],
   host: string,
-  input: unknown
+  input: unknown,
+  secretFields: readonly string[] = []
 ): string[] {
   const head = `Run \`nextly ${command.join(" ")}\` on ${host}`;
   // An input that is not an object (a list, a value given with `--data`) is shown as one value.
@@ -217,7 +220,9 @@ export function summaryLines(
   return [
     `${withoutControls(head)} with:`,
     ...fields.map(([key, value]) =>
-      withoutControls(`  ${key}: ${shownValue(key, value)}`)
+      withoutControls(
+        `  ${key}: ${secretFields.includes(key) ? HIDDEN : shownValue(key, value)}`
+      )
     ),
   ];
 }

@@ -615,6 +615,7 @@ export {
   SITE_TEXT_ROOT,
   SITE_TEXT_UNDERLINES,
   siteTextElementBases,
+  siteTextElementTiers,
   siteTextIssues,
   siteTextRoleOf,
   siteTextStyles,

@@ -163,6 +163,11 @@ function instance() {
   const find = vi.fn(async (args: Record<string, unknown>) => {
     if (args.collection === "posts") {
       refusedReads(args);
+      // The clock read as the read is refused, where a Direct API's own
+      // refusal takes the time: the control below needs a read it can see
+      // happen inside the cache, and a NextlyError no longer makes one (its
+      // timestamp comes from the monotonic clock, which a prerender allows).
+      Date.now();
       throw NextlyError.forbidden();
     }
     return { items: [], meta: { total: 0, hasNext: false } };
@@ -247,8 +252,9 @@ describe("a public route over a read the public is refused", () => {
     expect(first).toMatchObject(NOT_FOUND);
     expect(site.refusedReads).toHaveBeenCalledTimes(1);
     // The controls: the refusal was kept as one, so the request after this
-    // is answered from it; and the watch sees a refusal's own clock read,
-    // made here inside the cache where the Direct API refused.
+    // is answered from it; and the watch sees the clock read the refusing
+    // fake makes, inside the cache where the Direct API refused, so an empty
+    // `outside` is the watch seeing none there rather than seeing nothing.
     expect(
       [...cache.kept.values()].filter(entry =>
         entry.includes('"kept":"refusal"')

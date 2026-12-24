@@ -5,7 +5,11 @@
 import type { SupportedDialect } from "@nextlyhq/adapter-drizzle/types";
 
 import type { PluginAuthApi } from "../../auth/plugin-auth-api";
-import type { RegistrationMode } from "../../di/registration-mode";
+import type {
+  RegistrationMode,
+  StartPurpose,
+} from "../../di/registration-mode";
+import type { PluginNotifyApi } from "../../domains/email/plugin-super-admin-email";
 import type { PluginLimiter } from "../../domains/limits/plugin-limiter";
 import type { PluginWebhooksApi } from "../../domains/webhooks/plugin-record";
 import type { Logger } from "../../services/shared";
@@ -204,6 +208,15 @@ export interface PluginContext {
   readonly startMode?: RegistrationMode;
 
   /**
+   * @experimental What this start began for (`StartPurpose`): `serve` to answer requests,
+   * `build` inside `next build`, `plugin-hooks` inside a command that boots the site only to run
+   * plugin hooks and tears it down once they return. A plugin leaves out background work only a
+   * serving start can finish. Read only. Taken as the context is made: one made outside a
+   * start reads the purpose the last start published, `serve` before any has.
+   */
+  readonly startPurpose?: StartPurpose;
+
+  /**
    * @experimental Resolved names for this plugin's own entities. Read
    * `ctx.self.collections[...]` instead of hardcoding slugs so the P2 remap can
    * rename them transparently. Identity-resolved.
@@ -317,6 +330,17 @@ export interface PluginContext {
    * Present only when the plugin declares `contributes.notices`.
    */
   notices?: PluginNoticesApi;
+
+  /**
+   * @experimental Emailing the site's owners (its super admins) about an
+   * event this plugin declares in `contributes.superAdminEmails`, through
+   * core: production only, owners only, limited per event and per plugin,
+   * plain text prefixed with the plugin's label, and one Activity log row per
+   * email. Never throws: every outcome is a result.
+   *
+   * Present only when the plugin declares `contributes.superAdminEmails`.
+   */
+  notify?: PluginNotifyApi;
 
   /**
    * @experimental Storing, reading and deleting files in this plugin's own

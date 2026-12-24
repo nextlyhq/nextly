@@ -77,6 +77,7 @@ afterEach(async () => {
   between.failSessionEnd = undefined;
   await current?.destroy();
   current = undefined;
+  vi.unstubAllEnvs();
 });
 
 const SHORT_PLAIN = "hunter2-as-typed";
@@ -326,6 +327,9 @@ describe.each(getConfiguredTestDialects())(
     });
 
     it("writes no stored value to any output while finding and clearing", async () => {
+      // With the debug switch on, so the fallback logger's debug lines are
+      // written and judged too.
+      vi.stubEnv("DEBUG", "1");
       const t = await boot(dialect);
       await seed(t);
       const sinks = [

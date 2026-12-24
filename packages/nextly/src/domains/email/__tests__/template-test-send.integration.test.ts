@@ -57,6 +57,21 @@ const mailer = definePlugin({
   version: "1.0.0",
   nextly: ">=0.0.0",
   contributes: {
+    emailTemplates: [
+      {
+        slug: "shop-receipt",
+        name: "Receipt",
+        subject: "Your receipt",
+        htmlContent: "<p>Paid in full.</p>",
+      },
+      {
+        slug: "shop-receipt-short",
+        name: "Receipt, short",
+        subject: "Paid",
+        htmlContent: "<p>Paid.</p>",
+        sentInPlaceOf: "shop-receipt",
+      },
+    ],
     emailProviders: [
       defineEmailProvider<Record<string, never>>({
         type: "capturing-test-send",
@@ -321,6 +336,41 @@ for (const dialect of getConfiguredTestDialects()) {
         {}
       );
       expect(asWritten.from).toBe("Shop <{{ address }}>");
+    });
+
+    it("agrees with a real send of a template that is off because the one it is sent in place of is", async () => {
+      const { staffId } = await boot(dialect);
+      const service = current!.getService(
+        "emailTemplateService"
+      ) as unknown as EmailTemplateService;
+      await service.ensureBuiltInTemplates();
+      const full = await service.getTemplateBySlug("shop-receipt");
+      const short = await service.getTemplateBySlug("shop-receipt-short");
+      const templateId = String(short?.id);
+      const real = () =>
+        current!.nextly.email.sendWithTemplate({
+          template: "shop-receipt-short",
+          to: "customer@example.com",
+          variables: {},
+        });
+      const test = (body: unknown) =>
+        asStaff(staffId, "sendTestTemplate", { templateId }, body);
+
+      // On with the other: both go.
+      await real();
+      await test({ variables: {} });
+      expect(sent).toHaveLength(2);
+
+      await service.updateTemplate(String(full?.id), { isActive: false });
+      await expect(real()).rejects.toThrow();
+      await expect(test({ variables: {} })).rejects.toThrow();
+      expect(sent).toHaveLength(2);
+      // The editor still tests what is on screen, as for any template that
+      // is switched off, and to the person who asked alone.
+      await test({ variables: {}, draft: { subject: "On screen" } });
+      expect(sent).toHaveLength(3);
+      expect(sent[2].subject).toBe("On screen");
+      expect(everyone(sent[2])).toEqual([STAFF]);
     });
 
     it("still copies the template's Cc and Bcc on a real send", async () => {

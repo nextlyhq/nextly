@@ -39,6 +39,7 @@ import {
 import type { Entry } from "@admin/types/collection";
 
 import { refreshRemovedFromCodeSchema } from "./removed-from-code-refusal";
+import { refreshRecentItems } from "./useRecentItems";
 
 /**
  * Callback payload for bulk operation lifecycle hooks. Carries the
@@ -216,6 +217,9 @@ export function useBulkDeleteEntries({
           queryKey: entryKeys.detail(collectionSlug, id),
         });
       });
+      // The person's recent items too, so the Content panel's Recent drops
+      // the deleted entries without waiting for the next page.
+      refreshRecentItems(queryClient);
 
       const payload = toCallbackPayload(response);
 

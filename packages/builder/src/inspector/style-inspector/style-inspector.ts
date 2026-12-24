@@ -1073,6 +1073,7 @@ const SHORT_LABELS: Readonly<Record<string, string>> = {
   menuCurrentWeight: "Weight",
   menuAreaColor: "Color",
   menuAreaBackground: "Background",
+  menuAreaWeight: "Weight",
   menuDropdownBackground: "Background",
   menuDropdownCorners: "Corners",
   menuDropdownShadow: "Shadow",

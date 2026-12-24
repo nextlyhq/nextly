@@ -1,5 +1,4 @@
 import {
-  compileSiteSheet,
   compileSiteTokenSheet,
   DOCUMENT_FORMAT_VERSION,
   isDefaultLook,
@@ -14,7 +13,6 @@ import {
   type NamedClass,
   type DefinitionsById,
   type DocumentLimits,
-  type SiteSheetArtifact,
   type SiteSheetInput,
   type SiteTextMap,
   type StyleCompileContext,
@@ -36,6 +34,8 @@ import {
   type PageContext,
   type PageIssue,
 } from "./context";
+// The site sheets compiled, kept by what each was compiled from, in a module of their own.
+import { keptPageSiteSheet, keptSiteSheet } from "./kept-site-sheets";
 import {
   contextWith,
   pageOutline,
@@ -53,6 +53,7 @@ import {
   type PreparedDocument,
 } from "./prepare-document";
 import { registeredBlocks, type BlockResolver } from "./resolver";
+import { withScrollingMarked } from "./scrolling-blocks";
 import {
   blockPartsFor,
   drawlessTestFor,
@@ -65,7 +66,6 @@ import {
   readableGatedRules,
   resolvePageStyles,
   styleTextForInjection,
-  UNIDENTIFIED_FETCH_POLICY,
   type PageStyles,
 } from "./styles";
 import { pruneNodes, type EntryJudgement } from "./visibility";
@@ -157,6 +157,17 @@ export interface PageRendererProps {
    * production path.
    */
   siteStyles?: SiteSheetInput | false;
+  /**
+   * Where the site's font faces are served as a stylesheet of their own,
+   * from the name of their bytes (`SiteSheetArtifact.fonts.contentHash`).
+   * Given, the page links that stylesheet (`<link rel="stylesheet">`,
+   * hoisted into the head once per page) and the site sheet drawn inline
+   * carries no `@font-face`. Absent, the font faces stay in the inline
+   * sheet, as before.
+   *
+   * @experimental
+   */
+  fontsStylesheet?: (contentHash: string) => string;
   /**
    * Shown in place of an asynchronous block until its output arrives.
    *
@@ -351,6 +362,8 @@ export function pruneRenderedPlaceholders(
  *   site's predicate, or the reconciliation is over a value it never saw.
  * - `fonts` and `tokens` are the sheet's alone: it emits `@font-face` and the
  *   token blocks, and the page compile emits neither and reads neither.
+ *   `fontsLinked` too: it decides only whether the sheet carries its font
+ *   faces or leaves them to the linked stylesheet (`fontsStylesheet`).
  */
 interface SiteInputRoles {
   breakpoints: "reconciled-here";
@@ -361,6 +374,7 @@ interface SiteInputRoles {
   previewStates: "reconciled-here";
   mayFetchUrl: "reconciled-elsewhere";
   fonts: "sheet-only";
+  fontsLinked: "sheet-only";
   tokens: "sheet-only";
 }
 
@@ -730,6 +744,7 @@ export function PageRenderer({
   styleContext,
   customCss,
   siteStyles,
+  fontsStylesheet,
   nodeAttribute,
   keepAsyncOutputs,
   blockFallback,
@@ -1104,6 +1119,8 @@ export function PageRenderer({
   // fetch predicate while each stayed self-consistent.
   const siteSheetInput = {
     ...siteInput,
+    // Left to the linked stylesheet where the page links one.
+    ...(fontsStylesheet === undefined ? {} : { fontsLinked: true }),
     // The RESOLVED values, the same objects the page context above was
     // given. Spreading `siteInput` alone would leave each consumer
     // computing its own answer, which is the defect this closes.
@@ -1174,11 +1191,22 @@ export function PageRenderer({
         ? css === ""
           ? undefined
           : keptSiteSheet(
-              { siteInput, styleContext, fetchPolicyId, parts: undefined },
+              {
+                siteInput,
+                styleContext,
+                fetchPolicyId,
+                parts: undefined,
+                fontsLinked: fontsStylesheet !== undefined,
+              },
               () => compileSiteTokenSheet(siteSheetInput)
             )
         : keptPageSiteSheet(
-            { siteInput, styleContext, fetchPolicyId },
+            {
+              siteInput,
+              styleContext,
+              fetchPolicyId,
+              fontsLinked: fontsStylesheet !== undefined,
+            },
             { ...siteSheetInput, breakpoints: siteBreakpoints },
             // The parts of the types this page draws, over the composed tree
             // the page sheet reads, so the classes in the shared sheet route a
@@ -1186,8 +1214,19 @@ export function PageRenderer({
             blockPartsFor(doc, resolver, pageStyleContext?.blockParts)
           );
 
+  const fontsHref =
+    fontsStylesheet !== undefined && siteSheet?.fonts?.contentHash
+      ? fontsStylesheet(siteSheet.fonts.contentHash)
+      : undefined;
+
   return (
     <div className={rootClassName}>
+      {fontsHref !== undefined ? (
+        // The font faces' own stylesheet, named by its bytes, before the site
+        // sheet whose families it declares. Hoisted into the head and kept to
+        // one per page by React, whichever part draws it.
+        <link rel="stylesheet" href={fontsHref} precedence="default" />
+      ) : null}
       {siteSheet?.css ? (
         // FIRST, because order is the cascade: the site sheet carries font
         // faces, tokens and block-type defaults, and the page's own sheet is
@@ -1214,7 +1253,7 @@ export function PageRenderer({
         nodes={bound.nodes}
         context={drawnContext}
         blocks={resolver}
-        classes={classes}
+        classes={withScrollingMarked(classes, bound, shared, resolver)}
         fallback={blockFallback}
         {...(blockPolicy === undefined ? {} : { hostPolicy: blockPolicy })}
         {...(nodeAttribute === undefined ? {} : { nodeAttribute })}
@@ -1388,110 +1427,4 @@ function breakpointsOf(
   return context?.breakpoints === undefined
     ? {}
     : { breakpoints: context.breakpoints };
-}
-
-/** What a site sheet was compiled from, beyond what every draw shares. */
-interface SiteSheetKey {
-  /** The site's own input, as the host handed it. */
-  readonly siteInput: SiteSheetInput | undefined;
-  /** The route's compile context, as the host handed it. */
-  readonly styleContext: StyleCompileContext | undefined;
-  /**
-   * The fetch policy the sheet is judged by. A predicate derived from the
-   * host's patterns is a new function per draw, so it is kept by the label
-   * that names those patterns; a caller's own predicate rides on one of the
-   * two inputs above, kept by their identity.
-   */
-  readonly fetchPolicyId: string | undefined;
-  /** The parts of the types drawn, as text, or none for the token tier. */
-  readonly parts: string | undefined;
-}
-
-interface KeptSiteSheet extends SiteSheetKey {
-  readonly sheet: SiteSheetArtifact;
-}
-
-/**
- * The site sheets compiled, kept by what each was compiled from, so a page
- * drawn again from the same inputs is not compiled again. The editor draws its
- * page, and the header and footer around it, again for a selection, a hover or
- * an insert, and none of those changes the site's styles; compiling the sheet
- * on each of them was the costliest part of a header's draw.
- *
- * Kept under the site's input (or the route's compile context, where the host
- * gives no site input) and weakly, so a sheet goes when what it was compiled
- * from does. The compile context is compared field by field: a surface
- * drawing a page and its regions rebuilds each part's scoped context with
- * the same values whenever its other inputs are handed again. The inputs are read as values: a host hands a new object for a
- * new style, as the page builder does, rather than changing one in place. A
- * sheet is CSS text, the same for every request with the same inputs, so
- * keeping it shares nothing between visitors.
- */
-const KEPT_SITE_SHEETS = new WeakMap<object, KeptSiteSheet[]>();
-
-/** How many sheets one input keeps: a page and its regions, each scoped. */
-const KEPT_PER_INPUT = 4;
-
-/** The sheet compiled from `key`, compiling it only the first time. */
-function keptSiteSheet(
-  key: SiteSheetKey,
-  compile: () => SiteSheetArtifact
-): SiteSheetArtifact {
-  const owner = key.siteInput ?? key.styleContext;
-  // A caller's own predicate with no stated id may answer differently next
-  // time, and nothing here can tell: such a sheet is never reused, as a
-  // stored one under that label is never trusted (`effectiveCompile`).
-  if (owner === undefined || key.fetchPolicyId === UNIDENTIFIED_FETCH_POLICY)
-    return compile();
-  const kept = KEPT_SITE_SHEETS.get(owner) ?? [];
-  const found = kept.find(
-    entry =>
-      entry.siteInput === key.siteInput &&
-      sameFields(entry.styleContext, key.styleContext) &&
-      entry.fetchPolicyId === key.fetchPolicyId &&
-      entry.parts === key.parts
-  );
-  if (found !== undefined) return found.sheet;
-  const sheet = compile();
-  // Newest first, the oldest dropped past the bound.
-  KEPT_SITE_SHEETS.set(
-    owner,
-    [{ ...key, sheet }, ...kept].slice(0, KEPT_PER_INPUT)
-  );
-  return sheet;
-}
-
-/** Whether two compile contexts hold the same values under the same keys. */
-function sameFields(
-  before: StyleCompileContext | undefined,
-  after: StyleCompileContext | undefined
-): boolean {
-  if (before === after) return true;
-  if (before === undefined || after === undefined) return false;
-  const keys = Object.keys(before) as (keyof StyleCompileContext)[];
-  return (
-    keys.length === Object.keys(after).length &&
-    keys.every(key => Object.hasOwn(after, key) && before[key] === after[key])
-  );
-}
-
-/**
- * The full site sheet for `input` and the parts of the types drawn, kept by
- * the parts' text. Parts that cannot be written as text (a cycle, a bigint)
- * are compiled afresh rather than kept.
- */
-function keptPageSiteSheet(
-  key: Omit<SiteSheetKey, "parts">,
-  input: SiteSheetInput,
-  parts: Parameters<typeof compileSiteSheet>[1]
-): SiteSheetArtifact {
-  let text: string;
-  try {
-    text = JSON.stringify(parts);
-  } catch {
-    return compileSiteSheet(input, parts);
-  }
-  return keptSiteSheet({ ...key, parts: text }, () =>
-    compileSiteSheet(input, parts)
-  );
 }

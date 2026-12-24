@@ -1,0 +1,99 @@
+---
+title: Set up AI from the command line
+description: Add AI to a project in one command with nextly ai setup, and check it anytime with nextly ai status, which sends nothing and spends nothing.
+---
+
+> **Alpha (`0.x`) — `@experimental`.** The commands, their flags and their `--json` documents may change between alpha releases.
+
+`nextly ai setup` adds AI to the project on your machine in one command. Run it from the project's folder:
+
+```bash
+nextly ai setup
+```
+
+In order, each step skipped where it is already done:
+
+1. **The plugin.** Where no installed package's manifest says it provides AI (no site is started for this, so a new project with no database yet gets this far), it shows `nextly plugins add ai`'s own plan (the catalogue's AI plugin, `@nextlyhq/plugin-ai`), and once you approve it, adds it as `nextly plugins add` does, putting every file back if any step fails. `--provider` is given to the add as its install option where the plugin takes one.
+2. **The provider.** Where the config names no provider yet, it asks which kind (or takes `--provider`), prints the lines the AI plugin gives for naming it in `nextly.config.ts` (such as `ai({ providers: [{ kind: "openai" }] })`, in place of `ai()` in `plugins`), and stops with `2`: add them, then run setup again.
+3. **The key.** Where the provider's variable (such as `OPENAI_API_KEY`) is set in your environment, it is used and nothing is written. Otherwise you paste the key at a hidden prompt, and it is written into the project's local environment file.
+4. **A model for each role**, from the package's dated proposals for the provider. A role your config sets, or one already saved in the AI settings, is left as it is.
+5. **A monthly site budget**, in US dollars of estimated cost. None is set unless you give one.
+6. **Test my key**, as [`nextly ai test`](/docs/ai/test) runs it.
+
+Running it again asks only what is still open.
+
+It needs "Manage AI settings": at first, only Admin holds it. To set AI up in the admin instead, see [Set AI up in the admin](/docs/ai/settings#set-ai-up-in-the-admin). Before you choose a provider, read [what it does with your data](/docs/ai/providers). No Nextly account or license is needed: see [AI sends nothing to Nextly](/docs/ai/nothing-to-nextly).
+
+## The key and the environment file
+
+The key is written into the file Next.js reads for local secrets: **`.env.local` where the project has one, else `.env`**. Two cases change which file that is, so the key lands where it is read:
+
+- where a file Next.js reads ahead of that one (such as `.env.development.local`) already has a line for the variable, that file is the one filled, since its line is the one read;
+- in test mode (`--mode test`, or `NODE_ENV=test`), where Next.js reads no `.env.local`, the key goes into `.env.test.local`; with no such file, setup writes nothing and gives the line to add by hand.
+
+A file with a quoted value running over several lines can't be edited with certainty either: setup writes nothing and gives the line to add. Setup:
+
+- adds one `NAME=key` line where the variable has none;
+- fills an empty `NAME=` line in place (as `nextly plugins add` writes one);
+- never overwrites a line that holds another value: it stops and names the file and the variable;
+- leaves every other line as it is;
+- refuses a file git tracks or doesn't ignore, one whose ignore status can't be told because git can't be run, and a link that leads out of the project. A tracked file needs more than an ignore line: `git rm --cached <file>` stops git keeping it.
+
+A key is never a command-line argument, which your shell's history and the process list would keep: `--key` and `--api-key` are refused. No mode prints a key, nor any part of one.
+
+For a deploy, set the key in your host's environment settings, never in a committed file.
+
+## Agents and CI
+
+With no terminal, with `--non-interactive`, with `--json` or under a coding agent, setup asks nothing. Each answer needs its flag, and a missing one stops it before anything is changed, naming the flag:
+
+```bash
+# The key already in the environment (set by your shell's profile or a secret manager):
+nextly ai setup --provider openai --yes --budget 20 --json
+# Or the key on standard input, straight from a secret manager:
+op read "op://Private/OpenAI/key" | nextly ai setup --provider openai --yes --key-stdin
+```
+
+| Flag                  | Answers                                                                               |
+| --------------------- | ------------------------------------------------------------------------------------- |
+| `--provider <kind>`   | the provider: `openai`, `anthropic`, `google`, `mistral` or `gateway`                 |
+| `--yes`               | applies the add's plan and takes the proposed models; never a key or a budget         |
+| `--role <role=model>` | a role's model, instead of the proposal; repeat for each                              |
+| `--budget <usd>`      | a monthly site budget                                                                 |
+| `--no-budget`         | no site budget, and no question                                                       |
+| `--key-stdin`         | reads the key from standard input                                                     |
+| `--no-test`           | skips Test my key                                                                     |
+| `--dry-run`           | says what it would do: writes no file, installs nothing, saves nothing, tests nothing |
+| `--json`              | one document, `ai.setup`, with what was done                                          |
+
+Never type a key on a command line (`OPENAI_API_KEY=sk-… nextly …` puts it in your shell's history), and never keep it in a file inside the project to pipe it in: a file there can be committed. Pipe it from a secret manager, or let the hidden prompt take it.
+
+Azure, Bedrock and OpenAI-compatible services need their address or account in the config: setup prints the lines the AI plugin gives for them, with the parts to fill in.
+
+It ends `0` when done, `2` when Test my key found a failure or it was refused until something named is fixed, and `1` when it couldn't run.
+
+## On a live site
+
+```bash
+nextly ai setup --site staging
+nextly ai status --site staging
+```
+
+With `--site <name>` (or `NEXTLY_SITE`), setup works on a [saved site](/docs/cli/sites) through its command door, as the person you are signed in to it as. It changes only the site's stored AI settings: the roles' models, the site budget, and a key saved in its AI settings, sealed, where the site's config allows saved keys and the site has its secret. Each change runs through the AI package's own operation, recorded in the site's Activity log.
+
+Adding `@nextlyhq/plugin-ai`, and setting a provider's key in the environment, are done in code and in your host: run `nextly ai setup` on your machine, deploy, and set the key in the host's environment settings. Setup says so on a live site, and runs no Test my key there: use Test my key in the site's AI settings.
+
+A key saved on a live site comes only from standard input (`--key-stdin`), `NEXTLY_AI_KEY`, or the hidden prompt, which first asks whether the key belongs on the server (recommended) or in the site's settings. A dry run sends no key. A change that waits for a person's approval ends with `5` and the approval page's link.
+
+## Check AI anytime
+
+```bash
+nextly ai status
+nextly ai status --json
+```
+
+`nextly ai status` shows whether AI is configured, each provider and where its key comes from, each role's model and where it was set, the budgets and this month's estimated spend, and the AI tasks you may run. It calls no provider and spends nothing: to try the keys, run [`nextly ai test`](/docs/ai/test).
+
+The providers, keys, roles and budgets need "Manage AI settings"; without it, you see that AI is configured and the tasks you may run. With `--site <name>`, it reads a live site's settings through its command door; the tasks you may run there are in the site's AI settings.
+
+It ends `0` whenever it could read the state, AI not set up or turned off included: the state is in what it says (`configured` in `--json`), never in the exit code.

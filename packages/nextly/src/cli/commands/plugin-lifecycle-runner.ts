@@ -1053,9 +1053,10 @@ async function connect(
         },
       });
     },
-    // A fully uninstalled plugin leaves its lifecycle record and nothing
-    // else: its settings, ledger module rows and owner rows go, so a later
-    // install starts from nothing. Each delete is a no-op when run again.
+    // A fully uninstalled plugin leaves its lifecycle record, and the rows of
+    // what the app's migrations carry for it: its settings, ledger module rows
+    // and the owner rows of what its modules made go, so a later install
+    // starts from nothing. Each delete is a no-op when run again.
     forgetPlugin: async (plugin: LifecyclePlugin) => {
       // Loaded here: the settings tables module carries every dialect's.
       const [{ pluginSettingsTables }, { eq }] = await Promise.all([
@@ -1071,11 +1072,13 @@ async function connect(
         drizzleAdapter.getDrizzle(),
         dialect
       ).deletePluginModuleRows(plugin.name);
-      // Its rows only: another owner may share its name.
+      // Its rows only: another owner may share its name. What it added to an entity's or a core
+      // table stays in place, so the row that says it is the plugin's stays with it: without it,
+      // the next change would read the element as the app's and could drop it.
       await new SchemaOwnersRepository(
         drizzleAdapter.getDrizzle(),
         dialect
-      ).deletePluginOwner(plugin.name);
+      ).deletePluginOwnStream(plugin.name);
     },
     // Every element the schema pipeline's own introspection reads, so an
     // element is judged present exactly as a push would see it.

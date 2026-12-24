@@ -10,6 +10,7 @@
  *  2. Configuration — Token Duration + Token Type selects
  *     - Token type descriptor block (changes per type)
  *     - Role selector (visible only for "role-based" type)
+ *     - Agent's key switch (marks a key an AI agent will use)
  *  3. Summary — what the key will be able to do, answered by the server for
  *     the chosen type and role
  *  4. Submit
@@ -45,6 +46,7 @@ import { useRoles } from "@admin/hooks/queries/useRoles";
 import { z } from "@admin/lib/forms/form-zod";
 import { assignableRoles } from "@admin/lib/roles/assignable";
 
+import { AGENT_KEY_MUST_END, AgentKeyField } from "./AgentKeyField";
 import { KeySummary } from "./KeySummary";
 
 // ============================================================
@@ -70,6 +72,7 @@ const createApiKeySchema: z.ZodMiniObject<{
     "90d": "90d";
     unlimited: "unlimited";
   }>;
+  forAgent: z.ZodMiniBoolean<boolean>;
 }> = z
   .object({
     name: z
@@ -84,6 +87,7 @@ const createApiKeySchema: z.ZodMiniObject<{
       z.string().check(z.minLength(1, "A role must be selected"))
     ),
     expiresIn: z.enum(["7d", "30d", "90d", "unlimited"]),
+    forAgent: z.boolean(),
   })
   .check(
     z.superRefine((data, ctx) => {
@@ -92,6 +96,15 @@ const createApiKeySchema: z.ZodMiniObject<{
           code: "custom",
           message: "A role must be selected for role-based token type",
           path: ["roleId"],
+        });
+      }
+      // The server's own rule, said before submitting: an agent's key always
+      // ends, so it is never unlimited.
+      if (data.forAgent && data.expiresIn === "unlimited") {
+        ctx.addIssue({
+          code: "custom",
+          message: AGENT_KEY_MUST_END,
+          path: ["expiresIn"],
         });
       }
     })
@@ -147,6 +160,7 @@ export function CreateApiKeyForm({
       description: "",
       tokenType: "read-only",
       expiresIn: "30d",
+      forAgent: false,
     },
   });
 
@@ -339,6 +353,18 @@ export function CreateApiKeyForm({
               )}
             />
           )}
+
+          <FormField
+            control={form.control}
+            name="forAgent"
+            render={({ field }) => (
+              <AgentKeyField
+                checked={field.value}
+                onCheckedChange={field.onChange}
+                disabled={isPending}
+              />
+            )}
+          />
         </SettingsSection>
 
         {/* Token type descriptor */}

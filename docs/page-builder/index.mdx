@@ -56,7 +56,11 @@ It ships as a plugin, `@nextlyhq/plugin-page-builder`.
   tablets and phones, on phones only, or never. A Section's **Min height** (Style tab,
   Size) has a **Full screen** button. A Box or a Card can link as a whole to a page on this site or
   to an address, opening in a new tab if you choose; its link relationship is under
-  Advanced, HTML.
+  Advanced, HTML. A click anywhere on it opens the link, on a picture or a block with a
+  position of its own too; a button, a link or a form field inside keeps its own click, and
+  so does a block that scrolls, which the link's settings point out. Pointing at the
+  card is pointing at its link, so give the Hover look to the card, not to a picture or
+  words inside it.
 - **Your own blocks**, defined in code, which the page renderer takes beside the
   built-in ones.
 - **Per-breakpoint styling.** Style a block separately for each breakpoint: the Style tab
@@ -153,6 +157,16 @@ Clicking the item opens the **Page Builder** overview
   Add one to a collection or Single in the Schema Builder (choose **Blocks**) or in code,
   and it is listed here.
 
+While any connected field needs fixing, each person who can edit pages also has one alert in
+their Inbox, under **Alerts**: "2 missing fields in the Page Builder", linking to the site-wide
+list. It counts only the ones that person may see, the same number as their **Missing fields**
+and the dashboard's **Needs attention** line, so someone whose field rules hide a page's blocks is
+not told about that page. The alert reads as the account as stored, as every notice does: a field
+rule that reads a claim only a live session's sign-in adds can let the list and the dashboard count
+a field the alert leaves out. The number follows the list as fields are fixed, the alert leaves a
+person's **Alerts** as soon as nothing is left for them, and it is marked fixed once none is left
+at all. It isn't emailed unless the person turns that on in their notification settings.
+
 The overview is for people who can edit pages. Anyone else opening the item lands on the
 first library they can read. To list the Page Builder's items inside **Collections** instead
 of as its own item, set its placement in `admin.pluginOverrides`:
@@ -175,8 +189,16 @@ The places are the main menu (`"standalone"`), `"collections"`, `"singles"`, `"u
 
 ## Render the pages
 
-A plugin cannot add routes to your Next.js app, so you declare one catch-all route and
-let `createPublicBlocksPage` fill it. It resolves the incoming path against your
+`nextly plugins add @nextlyhq/plugin-page-builder` adds one route that serves every page
+and the homepage, `src/app/(frontend)/[[...slug]]/page.tsx`, made with
+`createPublicContentPage` (see [Serve the homepage from your route](/docs/page-builder/home-page#serve-the-homepage-from-your-route)),
+and installs `@nextlyhq/blocks-react`, which the route imports, beside the plugin. It never
+writes over a file of yours, and it names a route of yours that serves `/` too
+(`src/app/page.tsx` or `src/app/(frontend)/page.tsx`): two routes for one address stop the
+build, so move what that file shows into a page, or remove it. The file is yours to change.
+
+To write the route yourself, declare one catch-all route and let `createPublicBlocksPage`
+fill it. It resolves the incoming path against your
 collections, 404s on a miss, and renders the stored document. Each published page is
 built ahead of time and served from the cache, and publishing or unpublishing it, or
 anything it is drawn from, refreshes it.
@@ -397,6 +419,75 @@ Either one previews drafts with `draft: previewDraftGate()`. On `createPublicBlo
 the gate is asked only on a preview link's request, which Next.js renders on demand and
 never caches, so the cached page is never a draft.
 
+### Links that move without a reload
+
+By default every link on a page is a plain link: following one loads the next page
+whole, header and footer included. Give the route `links: "soft"` and a link to another
+page of your site (a menu item, the logo, a button, a heading, an image, a list of
+pages) moves through Next.js's `<Link>` instead: only the page changes, the header and
+footer stay as they are, and Next.js prefetches what the next page needs. The route file
+`nextly plugins add @nextlyhq/plugin-page-builder` writes turns it on.
+
+```tsx
+const route = createPublicBlocksPage({
+  collections: ["pages"],
+  field: "content",
+  nextly: reader,
+  links: "soft",
+});
+```
+
+Only links to your own pages move this way. These stay plain links:
+
+- a link to another site, `mailto:` and `tel:`;
+- a full address, even one on your own site (`https://example.com/about`): write a path
+  (`/about`) for a link that should move without a reload;
+- a link that opens in a new tab, or downloads;
+- a file (an address whose last part has an extension, such as `/feed.xml` or a PDF);
+- an address under `/api`, `/admin`, `/uploads`, `/media` or `/_next`;
+- a link inside rich text (a paragraph's or a heading's inline links).
+
+If your app has a `basePath`, a path that already starts with it is handed to Next.js
+without it, since Next.js adds it to every link itself. An app that lists
+`@nextlyhq/blocks-react` in its own `serverExternalPackages` doesn't pass its `basePath` to
+the package, so there, write links without the `basePath`.
+
+`linkPrefetch` chooses how a soft link prefetches: `"auto"` (the default, Next.js's own),
+`"intent"` (only once a visitor points at the link or moves focus to it) or `false`. A page
+that shows drafts never prefetches: a page's unpublished changes, a page not yet published,
+a page drawing the drafts of what it embeds, and any page opened in draft mode.
+
+#### Count page views on every move
+
+An analytics tag that counts a view when a page loads counts only the first page of a
+visit once links move without a reload. Many count soft moves themselves, by watching
+the browser's history (Google Analytics 4 with enhanced measurement does, and so does
+Plausible); check yours. If yours doesn't, record a view on each move from your root
+layout, with a small client component:
+
+```tsx
+// src/app/(frontend)/page-views.tsx
+"use client";
+
+import { usePathname } from "next/navigation";
+import { useEffect } from "react";
+
+import { trackPageView } from "./analytics"; // your analytics call
+
+export function PageViews() {
+  const pathname = usePathname();
+  useEffect(() => {
+    trackPageView(pathname);
+  }, [pathname]);
+  return null;
+}
+```
+
+Draw `<PageViews />` once in the layout, inside `<body>`. Where your analytics library
+has its own hook for Next.js route changes, use that instead. Code from
+[Settings > Code](/docs/page-builder/site-code) runs once per full load too, so a script
+there that should run on every page needs the same care.
+
 ## Draw the canvas in your site's layout
 
 The editor's canvas can draw the page inside your own site's layout, so your global
@@ -586,7 +677,9 @@ loads:
 - **Your own blocks decide for themselves.** A block whose component is, or renders, a
   client component sends that component's JavaScript with every page that uses it.
 - **Styles arrive as CSS.** They are compiled on the server into `<style>` elements in the
-  page: the site's shared sheet and the page's own rules.
+  page: the site's shared sheet and the page's own rules. With `pageBuilderFonts()` on the
+  route (see [Fonts from one stylesheet](#fonts-from-one-stylesheet)), the site's fonts come
+  from a linked stylesheet instead.
 - **Editor markers stay out.** The `data-nx-*` attributes the canvas uses to select blocks
   are written only when the editor asks for them.
 - **Hidden is not always absent.** A block hidden at a breakpoint is in the HTML and hidden
@@ -600,6 +693,37 @@ stylesheet reaches it only through [the canvas route](#draw-the-canvas-in-your-s
 The page is drawn in a frame of its own at the device's width, so viewport units and your
 own `@media` rules answer as they do when published, and neither the admin's styles nor the
 page's reach the other.
+
+### Fonts from one stylesheet
+
+The fonts you add in Design → Fonts are declared in every published page's shared sheet by
+default. Give the route `pageBuilderFonts()` and they come from one stylesheet instead, at
+`/_site/fonts.<name>.css`, linked from each page:
+
+```tsx
+import { pageBuilderFonts } from "@nextlyhq/plugin-page-builder";
+
+const route = createPublicBlocksPage({
+  collections: ["pages"],
+  field: "content",
+  nextly: reader,
+  ...pageBuilderFonts(),
+});
+```
+
+- The address names the stylesheet's own bytes, so browsers and CDNs keep it for good
+  (`Cache-Control: public, max-age=31536000, immutable`). Changing a font makes a new
+  address, and your pages are drawn again with it.
+- A page cached from before a font change, and still asking for the old address, is sent
+  on to the current stylesheet, so its fonts never drop.
+- A page showing drafts (a preview, a page not yet published, draft mode) keeps its fonts
+  in its own CSS, since the stylesheet serves the published fonts.
+- It needs `withNextly` in `next.config`, which forwards `/_site/` to Nextly's API
+  handler. A `public/_site` file, or a rewrite of `/_site/` of your own, comes first.
+- The route file `nextly plugins add @nextlyhq/plugin-page-builder` writes turns it on.
+  An existing site opts in by adding it to its route; without it, nothing changes.
+- The site frame (`createSiteFrame`) follows its route: a route with `pageBuilderFonts()`
+  frames coded pages with the same stylesheet.
 
 ## Use it as a field instead
 

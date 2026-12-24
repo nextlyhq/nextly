@@ -54,8 +54,8 @@ export interface NextlyExtension {
    */
   group?: string;
   /**
-   * What a spacing value is for, when its author has said: the editor's
-   * padding, margin and gap lists offer it by this. Display only too.
+   * What a spacing value is for, when its author has said, or that the value
+   * is a width: the editor's lists offer it by this. Display only too.
    */
   purpose?: TokenPurpose;
   /**

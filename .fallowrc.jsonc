@@ -33,12 +33,21 @@
   //     base holds the tsconfig that defines `@/*`, so a specifier like
   //     `@/components/PostGrid` resolves only once the CLI has merged the
   //     two. Read in place, every one of them is unresolvable.
+  //   packages/*/project-files/ = files a plugin's declaration copies into a
+  //     site when it is added (`nextly.files` in its package.json). They
+  //     import the site's own `nextly.config`, two folders above the app, so
+  //     read in place they are unresolvable and nothing imports them.
   //   docs/ = MDX for nextlyhq.com/docs, rendered by the site, not imported.
   //   worktrees/ = AGENTS.md mandates a worktree per branch. Placed inside the
   //     repository rather than beside it, each is a full second copy that
   //     fallow walks as ordinary source, so every file, export and cycle is
   //     counted twice and the report is dominated by another branch's tree.
-  "ignorePatterns": ["templates/**", "docs/**", "**/worktrees/**"],
+  "ignorePatterns": [
+    "templates/**",
+    "packages/*/project-files/**",
+    "docs/**",
+    "**/worktrees/**"
+  ],
 
   // Reachable only through a string, so the graph has no edge leading to
   // them. Left out, each reports as unused, and an unused file takes whatever
@@ -74,6 +83,11 @@
     // Loaded by its path by `nextly migrate:create --plugin`, which reads its
     // default export to write the AI plugin's migrations; nothing imports it.
     "packages/plugin-ai/src/schema/definition.ts",
+    // Named only as paths by the playground's first-start test: the start
+    // script is run by `tsx` in a process of its own, and the configuration is
+    // copied into a scratch project as its `nextly.config.ts`.
+    "apps/playground/src/first-start/start-once.ts",
+    "apps/playground/src/first-start/website.config.ts",
   ],
 
   // A lazy import, an `import()` inside a function, loads nothing when the

@@ -404,6 +404,7 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
     "each row is a command-line sign-in waiting to be approved, for ten minutes"
   ),
   nextly_cache_tag_expiries: RUNTIME("cache invalidation marks"),
+  nextly_cache_tag_stale_marks: RUNTIME("cache stale-while-revalidate marks"),
   nextly_spent_challenges: RUNTIME("sign-in challenges already used"),
   nextly_schema_owners: RUNTIME(
     "which plugin owns which table or column on this database"
@@ -839,6 +840,17 @@ export const CORE_LABELS: Readonly<Record<string, TableLabels>> = {
       "target_slug",
       "entry_id",
       "pinned_at",
+    ]),
+  },
+  nextly_recent_items: {
+    why: "what each person opened last",
+    columns: each("personal", [
+      "id",
+      "user_id",
+      "target_type",
+      "target_slug",
+      "entry_id",
+      "opened_at",
     ]),
   },
   nextly_dashboard_preferences: {

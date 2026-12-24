@@ -6,7 +6,7 @@
  * - Off, and the AI lock with Full stored: 404 for every verb and path under
  *   the door, before anything is started or read.
  * - Open: a browser request from another site is 403; a call with no bearer,
- *   or a cookie alone, is 401 with a bare bearer challenge; a chat-app pass
+ *   or a cookie alone, is 401 with a bare bearer challenge; an AI-app pass
  *   is 401 with `invalid_token`; an expired one asks to be renewed.
  * - Only an authenticated call learns the door's shape: another path is 404,
  *   another verb 405, and `POST /command` runs the operation its body names.
@@ -28,8 +28,11 @@ import {
   memoryCliCredentialStore,
   signedIn,
 } from "../../../auth/cli-credentials/__tests__/memory-store";
+import {
+  CLIENT as AI_APP_CLIENT,
+  EXCHANGE as AI_APP_EXCHANGE,
+} from "../../../auth/cli-credentials/__tests__/ai-app-client";
 import { createCliCredentialService } from "../../../auth/cli-credentials/service";
-import { signAccessToken } from "../../../auth/jwt/sign";
 import { createErrorResponse } from "../../../auth/middleware/error-response";
 import { forgetAILock, recordAILock } from "../../../domains/ai/ai-switch";
 import type { AIAccessLevel } from "../../../domains/ai/ai-contract";
@@ -42,7 +45,11 @@ import {
   type LimitStore,
 } from "../../../domains/limits/limit-store";
 import { createMemoryLimitStore } from "../../../domains/limits/memory-limit-store";
-import { readOperation } from "../../../operations/__tests__/fixtures";
+import type { ApprovalRequests } from "../../../domains/agent-access/approvals/approval-requests";
+import {
+  readOperation,
+  writeOperation,
+} from "../../../operations/__tests__/fixtures";
 import {
   queuedStubRun,
   STUB_EXPORT,
@@ -67,7 +74,6 @@ import type { SiteEnvironment } from "../../../domains/environments/environments
 // A fixture signing key: long enough for HS256, plainly not a real one.
 const SECRET = "fixture-".repeat(6);
 const SITE = "https://site.example";
-const CHAT_APP_PASS_ID = "ncc_00000000000000000000000000000c4a";
 /** An API key the stand-in key authentication accepts, and one it refuses. */
 const GOOD_KEY = "nx_live_fixture_good";
 const BAD_KEY = "nx_live_fixture_bad";
@@ -118,7 +124,7 @@ interface Door {
   siteReadWarnings: string[];
   signIn: string;
   pass: string;
-  chatAppPass: string;
+  aiAppPass: string;
 }
 
 async function doorAt(
@@ -140,6 +146,8 @@ async function doorAt(
     core?: readonly OperationDefinition[];
     /** The site's run record; one holding a single queued run unless said. */
     runs?: OperationRunRecord;
+    /** The site's approval requests, where the test holds runs for approval. */
+    approvals?: () => ApprovalRequests;
   } = {}
 ): Promise<Door> {
   const credentialStore = memoryCliCredentialStore();
@@ -154,29 +162,23 @@ async function doorAt(
     machine: null,
   });
   if (!pass.ok) throw new Error("pass refused");
-  // Nothing issues chat-app passes yet: a standing row of that purpose, and a
-  // token signed for it, stand in for one the chat-app door will make, so
+  // A real AI-app pass, begun on consent and exchanged for its tokens, so
   // only the door it is for can refuse it.
-  const now = Date.now();
-  await credentialStore.insert({
-    id: CHAT_APP_PASS_ID,
-    purpose: "chat-app-pass",
+  const consent = await credentials.beginAiAppConsent({
     userId: "u1",
-    familyId: CHAT_APP_PASS_ID,
-    parentId: null,
-    agentName: "a chat app",
-    door: "chat-app",
-    machine: null,
-    refreshTokenHash: null,
-    refreshGeneration: 0,
+    connectionId: "connection-1",
+    appName: "An AI app",
+    audience: "https://site.example/admin/api/mcp",
+    ...AI_APP_CLIENT,
     sessionEpoch: 0,
-    createdAt: now,
-    lastUsedAt: null,
-    idleEndsAt: null,
-    endsAt: now + 60 * 60 * 1000,
-    revokedAt: null,
-    revokedReason: null,
   });
+  if (!consent.ok) throw new Error("consent refused");
+  const aiApp = await credentials.issueAiAppPass(
+    consent.grantCode,
+    AI_APP_EXCHANGE,
+    ["https://site.example/admin/api/mcp"]
+  );
+  if (!aiApp.ok) throw new Error("AI-app pass refused");
   const limits = createCommandDoorLimits({
     store: options.store ?? createMemoryLimitStore(),
     secret: SECRET,
@@ -216,6 +218,7 @@ async function doorAt(
     roles: [],
     keyHoldsSuperAdmin: false,
     apiKeyId: "k1",
+    forAgent: false,
   };
   let started = 0;
   let siteStateReads = 0;
@@ -262,6 +265,9 @@ async function doorAt(
       phoneSignInAllowed: () => options.phoneSignIn !== false,
       operations: () => Promise.resolve(operations),
       runs: () => options.runs ?? runRecord(),
+      ...(options.approvals === undefined
+        ? {}
+        : { approvals: options.approvals }),
       // Who holds every permission: this suite is about the door, and the
       // run path's own check is held on a database elsewhere.
       actorFor: caller =>
@@ -325,12 +331,7 @@ async function doorAt(
     siteReadWarnings,
     signIn: signIn.accessToken,
     pass: pass.accessToken,
-    chatAppPass: await signAccessToken(
-      { sub: "u1", cid: CHAT_APP_PASS_ID },
-      SECRET,
-      900,
-      "chatAppPass"
-    ),
+    aiAppPass: aiApp.accessToken,
   };
 }
 
@@ -448,9 +449,9 @@ describe("the command door while it is open", () => {
     }
   });
 
-  it("refuses a chat-app pass and a token it never issued, 401 with invalid_token", async () => {
+  it("refuses an AI-app pass and a token it never issued, 401 with invalid_token", async () => {
     const door = await doorAt("full");
-    for (const token of [door.chatAppPass, "not-a-token"]) {
+    for (const token of [door.aiAppPass, "not-a-token"]) {
       const response = await door.call("POST", bearer(token));
       expect(response.status).toBe(401);
       expect(response.headers.get("www-authenticate")).toBe(
@@ -538,16 +539,14 @@ describe("the command door's limits", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const door = await doorAt("full");
     for (let i = 0; i < 9; i++) {
-      expect((await door.call("POST", bearer(door.chatAppPass))).status).toBe(
+      expect((await door.call("POST", bearer(door.aiAppPass))).status).toBe(
         401
       );
     }
     // A call with no bearer is no authentication attempt, and counts nothing.
     expect((await door.call("POST")).status).toBe(401);
     expect((await door.call("POST", bearer(door.signIn))).status).toBe(404);
-    expect((await door.call("POST", bearer(door.chatAppPass))).status).toBe(
-      401
-    );
+    expect((await door.call("POST", bearer(door.aiAppPass))).status).toBe(401);
     const waiting = await door.call("POST", bearer(door.signIn));
     expect(waiting.status).toBe(429);
     expect(waiting.headers.get("retry-after")).toBe("1");
@@ -816,6 +815,71 @@ describe("the command door's runs", () => {
     }
     // Ten refused keys in a row: the address now waits, valid key or not.
     expect((await door.call("POST", bearer(GOOD_KEY))).status).toBe(429);
+  });
+});
+
+/** An obviously fake key: never a real provider's. */
+const FAKE_KEY = "FAKE-door-key-0000000000000000";
+
+/** An operation that takes a secret input, at `level`, answering only that it ran. */
+function secretSave(level: "change" | "critical") {
+  return writeOperation({
+    id: "fixture.keys-save",
+    command: ["fixture", "keys-save"],
+    input: z.object({ provider: z.string(), key: z.string().min(8) }),
+    output: z.object({ saved: z.boolean() }),
+    examples: [
+      {
+        summary: "Save a key",
+        input: { provider: "openai", key: "YOUR-KEY-HERE" },
+      },
+    ],
+    level,
+    secretInputs: [{ field: "key", env: "FIXTURE_KEY" }],
+    run: () => Promise.resolve({ saved: true }),
+  });
+}
+
+describe("the command door and a secret input", () => {
+  it("runs it and answers without echoing it, keeping it out of the Activity row", async () => {
+    const door = await doorAt("full", { core: [secretSave("change")] });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "fixture.keys-save",
+      input: { provider: "openai", key: FAKE_KEY },
+    });
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(JSON.parse(text)).toMatchObject({ result: { saved: true } });
+    expect(text).not.toContain(FAKE_KEY);
+    expect(JSON.stringify(door.rows)).not.toContain(FAKE_KEY);
+  });
+
+  it("refuses bad input naming the field, never what was sent", async () => {
+    const door = await doorAt("full", { core: [secretSave("change")] });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "fixture.keys-save",
+      input: { provider: "openai", key: "FAKE" },
+    });
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain('"FAKE"');
+  });
+
+  it("never holds such a run for approval, so no request keeps the secret", async () => {
+    const hold = vi.fn(() => Promise.reject(new Error("must not be held")));
+    // Only `hold` is reached by a run; the rest of the requests' service is never asked here.
+    const approvals = { hold } as unknown as ApprovalRequests;
+    const door = await doorAt("full", {
+      core: [secretSave("critical")],
+      siteState: { ...STAGING_SITE, environment: "production" },
+      approvals: () => approvals,
+    });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      operation: "fixture.keys-save",
+      input: { provider: "openai", key: FAKE_KEY },
+    });
+    expect(response.status).toBe(403);
+    expect(hold).not.toHaveBeenCalled();
+    expect(await response.text()).not.toContain(FAKE_KEY);
   });
 });
 

@@ -93,7 +93,7 @@ describe("RestartContext after an apply", () => {
     const queryClient = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
+    const refetch = vi.spyOn(queryClient, "refetchQueries");
     const { result } = renderHook(() => useRestart(), {
       wrapper: ({ children }: { children: React.ReactNode }) => (
         <QueryClientProvider client={queryClient}>
@@ -107,11 +107,12 @@ describe("RestartContext after an apply", () => {
       result.current.stopRestart(true, "done");
     });
 
-    // Once any request under way has been cancelled.
+    // Asked afresh, in place of any request under way.
     await waitFor(() =>
-      expect(invalidate).toHaveBeenCalledWith({
-        queryKey: CURRENT_USER_CAPABILITIES_KEY,
-      })
+      expect(refetch).toHaveBeenCalledWith(
+        { queryKey: CURRENT_USER_CAPABILITIES_KEY, type: "active" },
+        { cancelRefetch: true }
+      )
     );
   });
 });

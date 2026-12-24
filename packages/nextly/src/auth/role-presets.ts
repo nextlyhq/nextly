@@ -70,9 +70,12 @@ const ESCALATION_RESOURCES = new Set(["roles", "permissions", "users"]);
  * (`plugins/roles/collect-roles`), so a role reaches one only when an owner
  * gives it in the admin. The AI access setting decides how far AI agents
  * reach into the site, which is an owner's decision rather than an
- * administrator's, a configuration file's or a plugin's.
+ * administrator's, a configuration file's or a plugin's. System alerts (a
+ * failed background job, scheduled work or email that has stopped) are the
+ * site's own failures: the people who run the site receive them, not every
+ * administrator of its content, so an owner chooses who else does.
  */
-const OWNER_ONLY_RESOURCES = new Set(["ai-access"]);
+const OWNER_ONLY_RESOURCES = new Set(["ai-access", "system-alerts"]);
 
 /**
  * Whether the permission `slug` (`manage-ai-access`) is on a resource only
@@ -203,6 +206,26 @@ export const ROLE_PRESETS: RolePreset[] = [
       !OWNER_ONLY_RESOURCES.has(resource),
   },
 ];
+
+/**
+ * Whether the preset `slug` grants `action` on an ordinary content
+ * collection: one that is not the framework's own, whose permission no plugin
+ * or workflow declared. Read from `ROLE_PRESETS`, so a test that checks what a
+ * preset holds asks the rule itself rather than keeping a copy of it, which
+ * would fall behind when a preset changes. An unknown slug grants nothing.
+ */
+export function presetGrantsContentAction(
+  slug: string,
+  action: string
+): boolean {
+  const preset = ROLE_PRESETS.find(candidate => candidate.slug === slug);
+  return (
+    preset?.grants(
+      { action, resource: "content", owner: null },
+      { isSystem: false, isPlugin: false, isWorkflow: false }
+    ) ?? false
+  );
+}
 
 /**
  * Which permissions a preset resolves to, against the live permission list: those `reach` lets the

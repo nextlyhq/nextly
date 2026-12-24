@@ -2,10 +2,12 @@
  * When the catch-up starts a run on main's newest commit, against a stand-in
  * for the GitHub API that answers only the routes a case gives it.
  */
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { load } from "js-yaml";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { BRANCHES, MAX_VERDICT_AGE_MS, WORKFLOWS, main } from "./main-catch-up.mjs";
 
@@ -167,6 +169,31 @@ describe("the catch-up on main's newest commit", () => {
     expect(dispatched()).toEqual([dispatchOf("ci.yml")]);
   });
 
+  it("counts a CI run whose production browser tests reached no verdict as not tested, and starts one", async () => {
+    // Every other job judged the commit. The production tests are the only
+    // check of a production build after a merge, and a push run rarely reaches
+    // them, so a commit is not tested until they have a verdict too.
+    for (const conclusion of ["skipped", "cancelled"]) {
+      const productionMissing = workflow => ({
+        jobs: WORKFLOWS[workflow].map(name => job(name, name === "Production browser tests" ? conclusion : "success")),
+      });
+      const { fetchImpl, dispatched } = api(routesWith((_, id) => ({ id, event: "push", status: "completed" }), productionMissing));
+      expect(await main(env, { fetchImpl, now: NOW }), conclusion).toBe(0);
+      expect(dispatched(), conclusion).toEqual([dispatchOf("ci.yml")]);
+    }
+  });
+
+  it("starts nothing once the production browser tests reached a verdict, a failure included", async () => {
+    for (const conclusion of ["success", "failure"]) {
+      const productionJudged = workflow => ({
+        jobs: WORKFLOWS[workflow].map(name => job(name, name === "Production browser tests" ? conclusion : "success")),
+      });
+      const { fetchImpl, dispatched } = api(routesWith((_, id) => ({ id, event: "push", status: "completed" }), productionJudged));
+      expect(await main(env, { fetchImpl, now: NOW }), conclusion).toBe(0);
+      expect(dispatched(), conclusion).toEqual([]);
+    }
+  });
+
   it("starts a run of each workflow on main when the newest commit's runs were superseded", async () => {
     const { fetchImpl, calls, dispatched } = api(routesWith((_, id) => ({ id, event: "push", status: "completed" }), skippedJobs));
     expect(await main(env, { fetchImpl })).toBe(0);
@@ -254,12 +281,17 @@ describe("the jobs it reads as testing a commit", () => {
   const workflowFile = name => load(readFileSync(new URL(`../.github/workflows/${name}`, import.meta.url), "utf8"));
   const listedName = job => String(job.name).replace(/\$\{\{[^}]*\}\}\)$/, "");
 
-  it("ci.yml: every job CI gate needs, a matrix job by its name before the matrix value, and Browser tests", () => {
-    // Browser tests are not in the gate (they do not block a merge), but a
-    // commit whose browser suite never reached a verdict is not tested: a red
-    // browser run on main is how a broken admin first shows.
+  it("ci.yml: every job CI gate needs, a matrix job by its name before the matrix value, Browser tests and Production browser tests", () => {
+    // Neither browser suite is in the gate (they do not block a merge), but a
+    // commit whose browser suites never reached a verdict is not tested: a red
+    // browser run on main is how a broken admin first shows, and the production
+    // suite is the only check of a production build after a merge.
     const ci = workflowFile("ci.yml");
-    expect(WORKFLOWS["ci.yml"]).toEqual([...ci.jobs.gate.needs.map(id => listedName(ci.jobs[id])), listedName(ci.jobs.e2e)]);
+    expect(WORKFLOWS["ci.yml"]).toEqual([
+      ...ci.jobs.gate.needs.map(id => listedName(ci.jobs[id])),
+      listedName(ci.jobs.e2e),
+      listedName(ci.jobs["e2e-production"]),
+    ]);
   });
 
   it("integration.yml: every job that runs a suite, the same jobs its superseded check reads", () => {
@@ -280,4 +312,66 @@ describe("the jobs it reads as testing a commit", () => {
       expect(Object.keys(parsed.on ?? parsed[true])).toContain("workflow_dispatch");
     });
   }
+});
+
+describe("how long the branch has gone without its real-database tests", () => {
+  /**
+   * Main's head committed at `headHours` ago, every workflow's newest commit already tested (so nothing
+   * is dispatched), and Integration's last tested run on a commit made `testedHours` ago.
+   */
+  function gapRoutes({ headHours, testedHours }) {
+    const routes = routesWith((_, id) => ({ id, event: "push", status: "completed" }), testedJobs);
+    routes[`GET repos/${REPO}/commits/main`] = { sha: SHA, commit: { committer: { date: hoursAgo(headHours) } } };
+    const recent = routes[recentOf("integration.yml")].workflow_runs;
+    // The head's own run tested nothing, so the newest verdict is the earlier commit's.
+    routes[jobsOf(recent[0].id)] = skippedJobs("integration.yml");
+    for (const run of recent.slice(1)) Object.assign(run, { head_sha: "a".repeat(40), head_commit: { timestamp: hoursAgo(testedHours) } });
+    return routes;
+  }
+
+  /** Runs the catch-up, returning what it printed and wrote to its job summary. */
+  async function look(routes) {
+    const dir = mkdtempSync(join(tmpdir(), "catch-up-"));
+    const summary = join(dir, "summary.md");
+    writeFileSync(summary, "");
+    const lines = [];
+    const log = vi.spyOn(console, "log").mockImplementation(line => lines.push(line));
+    try {
+      const code = await main({ ...env, GITHUB_STEP_SUMMARY: summary }, { fetchImpl: api(routes).fetchImpl, now: NOW });
+      return { code, lines, summary: readFileSync(summary, "utf8") };
+    } finally {
+      log.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("warns, naming both commits and the gap, when the newest tested commit trails the head by more than six hours", async () => {
+    const { code, lines, summary } = await look(gapRoutes({ headHours: 1, testedHours: 8 }));
+    expect(code).toBe(0);
+    const warning = lines.find(line => line.startsWith("::warning title=Untested on main::"));
+    expect(warning).toContain("aaaaaaaaa");
+    expect(warning).toContain(SHA.slice(0, 9));
+    expect(warning).toContain("7.0 h");
+    expect(summary).toContain("Untested on main");
+  });
+
+  it("says nothing within six hours", async () => {
+    const { lines, summary } = await look(gapRoutes({ headHours: 1, testedHours: 6.5 }));
+    expect(lines.some(line => line.startsWith("::warning"))).toBe(false);
+    expect(summary).toBe("");
+  });
+
+  it("warns when no recent run tested any commit at all", async () => {
+    const routes = gapRoutes({ headHours: 1, testedHours: 2 });
+    for (const run of routes[recentOf("integration.yml")].workflow_runs) routes[jobsOf(run.id)] = skippedJobs("integration.yml");
+    const { lines } = await look(routes);
+    expect(lines.find(line => line.startsWith("::warning title=Untested on main::"))).toContain("is untested");
+  });
+
+  it("claims nothing when the head's commit time cannot be read", async () => {
+    const routes = gapRoutes({ headHours: 1, testedHours: 8 });
+    routes[`GET repos/${REPO}/commits/main`] = { sha: SHA };
+    const { lines } = await look(routes);
+    expect(lines.some(line => line.startsWith("::warning"))).toBe(false);
+  });
 });

@@ -1,7 +1,7 @@
 import { NextlyError } from "@nextlyhq/plugin-sdk";
 import { describe, expect, it } from "vitest";
 
-import { resolveOptions } from "./options";
+import { isSetUp, resolveOptions } from "./options";
 
 /** The reason a refusal names, so each case checks it refused for its own reason. */
 function reasonOf(run: () => unknown): unknown {
@@ -30,7 +30,7 @@ describe("ai(...)'s options", () => {
   });
 
   it.each([
-    ["no providers", { providers: [] }],
+    ["an empty providers list", { providers: [] }],
     ["an unknown kind", { providers: [{ kind: "telepathy" }] }],
     // A key written into the config itself would sit in the repository: only
     // the name of the variable holding it is accepted.
@@ -196,6 +196,33 @@ describe("ai(...)'s options", () => {
     ]);
   });
 
+  // How `nextly plugins add` writes the plugin, with no options, and the
+  // same with an empty object: added, not set up, and nothing refused.
+  it.each([
+    ["no options at all", undefined],
+    ["options with no providers", {}],
+    ["options with keys saving turned off", { storedKeys: false }],
+  ])("takes %s as the plugin added but not set up", (_label, options) => {
+    const resolved = resolveOptions(options);
+    expect(resolved.providers).toEqual([]);
+    expect(resolved.roles).toEqual({});
+    expect(isSetUp(resolved)).toBe(false);
+    // The control: one provider named is set up.
+    expect(isSetUp(resolveOptions({ providers: [{ kind: "openai" }] }))).toBe(
+      true
+    );
+  });
+
+  it("refuses a role while no provider is named, since it names one that isn't configured", () => {
+    expect(
+      reasonOf(() =>
+        resolveOptions({
+          roles: { fast: { provider: "openai", model: "gpt-5-mini" } },
+        })
+      )
+    ).toBe("ai-role-provider-unknown");
+  });
+
   it("refuses two providers with one id", () => {
     expect(
       reasonOf(() =>
@@ -225,5 +252,65 @@ describe("ai(...)'s options", () => {
       message = error instanceof Error ? error.message : "";
     }
     expect(message).toContain("resourceName or its baseURL");
+  });
+});
+
+// `ai({ provider: "openai" })` is what `nextly plugins add @nextlyhq/plugin-ai
+// --option provider=openai` writes: an install option is one plain value, so
+// the shorthand is the one spelling of a provider an install can write.
+describe("ai({ provider })", () => {
+  it.each(["openai", "anthropic", "google", "mistral", "gateway"])(
+    "reads %s as one provider of that kind, the same as providers: [{ kind }]",
+    kind => {
+      const short = resolveOptions({ provider: kind });
+      expect(short).toEqual(resolveOptions({ providers: [{ kind }] }));
+      expect(isSetUp(short)).toBe(true);
+    }
+  );
+
+  it("names the provider a role in the config can use", () => {
+    const resolved = resolveOptions({
+      provider: "openai",
+      roles: { fast: { provider: "openai", model: "gpt-5-mini" } },
+    });
+    expect(resolved.roles.fast).toEqual({
+      provider: "openai",
+      model: "gpt-5-mini",
+    });
+  });
+
+  // Azure, Bedrock and an OpenAI-compatible service each need an address or
+  // a name besides the kind, which one plain value cannot carry.
+  it.each([
+    ["Azure", "azure"],
+    ["Bedrock", "bedrock"],
+    ["an OpenAI-compatible service", "openai-compatible"],
+    ["an unknown kind", "telepathy"],
+    ["an empty value", ""],
+  ])("refuses %s, which the shorthand cannot say in full", (_label, kind) => {
+    expect(reasonOf(() => resolveOptions({ provider: kind }))).toBe(
+      "ai-options-invalid"
+    );
+  });
+
+  it("points a kind that needs more than its name at providers", () => {
+    let message = "";
+    try {
+      resolveOptions({ provider: "azure" });
+    } catch (error) {
+      message = error instanceof Error ? error.message : "";
+    }
+    expect(message).toContain('providers: [{ kind: "azure"');
+  });
+
+  it("refuses provider and providers together, since the two would say which providers twice", () => {
+    expect(
+      reasonOf(() =>
+        resolveOptions({
+          provider: "openai",
+          providers: [{ kind: "anthropic" }],
+        })
+      )
+    ).toBe("ai-provider-and-providers");
   });
 });

@@ -166,13 +166,31 @@ export function specificityOf(selector: string): string {
   return `${ids}-${classes}-${types}`;
 }
 
+/** Of two unlayered rules on one element, the one the cascade applies. */
+function winnerOf<T extends { selector: string; order: number }>(
+  one: T,
+  other: T
+): T {
+  const weigh = (rule: T): number[] =>
+    specificityOf(rule.selector).split("-").map(Number);
+  const [a, b] = [weigh(one), weigh(other)];
+  for (let at = 0; at < 3; at++) {
+    if ((a[at] ?? 0) !== (b[at] ?? 0)) {
+      return (a[at] ?? 0) > (b[at] ?? 0) ? one : other;
+    }
+  }
+  return one.order > other.order ? one : other;
+}
+
 /** The selector and documented weight of each table row, in document order. */
 function documentedRows(): { selector: string; specificity: string }[] {
   const markdown = readContract();
   const rows: { selector: string; specificity: string }[] = [];
   for (const line of markdown.split("\n")) {
     const match =
-      /^\|[^|]+\|\s*`(\.nx-pb-page[^`]*)`\s*\|\s*([\d-]+)\s*\|/.exec(line);
+      /^\|[^|]+\|\s*`((?::where\()?\.nx-pb-page[^`]*)`\s*\|\s*([\d-]+)\s*\|/.exec(
+        line
+      );
     if (match?.[1] !== undefined && match[2] !== undefined) {
       rows.push({ selector: match[1], specificity: match[2] });
     }
@@ -214,7 +232,7 @@ function exampleSelectors(): string[] {
     for (const line of (block[1] ?? "").split("\n")) {
       // A rule's opening line: a selector beginning at the page root and ending
       // in `{`. Declarations and closing braces have no such shape.
-      const match = /^(\.nx-pb-page[^{]*)\{\s*$/.exec(line.trim());
+      const match = /^((?::where\()?\.nx-pb-page[^{]*)\{\s*$/.exec(line.trim());
       if (match?.[1] !== undefined) selectors.push(match[1].trim());
     }
   }
@@ -228,7 +246,9 @@ function documentedSelectors(): string[] {
   for (const line of markdown.split("\n")) {
     // A table row whose second cell is a backticked selector beginning at the
     // page-root class. The separator row and prose lines have no such cell.
-    const match = /^\|[^|]+\|\s*`(\.nx-pb-page[^`]*)`\s*\|/.exec(line);
+    const match = /^\|[^|]+\|\s*`((?::where\()?\.nx-pb-page[^`]*)`\s*\|/.exec(
+      line
+    );
     if (match?.[1] !== undefined) rows.push(match[1]);
   }
   return rows;
@@ -344,6 +364,52 @@ describe("the published override contract", () => {
     // so one of them going stale cannot leave the pair looking complete.
     expect(examples.some(one => one.includes(":where("))).toBe(true);
     expect(examples.some(one => !one.includes(":where("))).toBe(true);
+  });
+
+  it("lets a block's own class beat an element default, and a bare reset before the sheet lose to it", () => {
+    /*
+     * A block that ships its own stylesheet (a quote drawn its own way, a
+     * card's heading) writes single-class rules, and React hoists that sheet
+     * into the head, so it comes BEFORE the page's sheet in the body. At equal
+     * weight the page's sheet wins on order, and an element default the block
+     * never asked for would restyle its quotes and headings. So the defaults
+     * weigh one element: any class beats them wherever it is written.
+     *
+     * The other end of the same contract: a host's bare reset
+     * (`blockquote { margin: 0 }`, Tailwind's preflight shape) ties the
+     * default, and it is written in the head, so the default wins on order and
+     * a quote keeps its line under a reset.
+     */
+    const compiled = compilePageCss(
+      {
+        formatVersion: 1,
+        kind: "page",
+        nodes: [{ id: "q1", type: "core/quote", version: 1, props: {} }],
+      } as unknown as BlockDocument,
+      {
+        breakpoints: FIXTURE_BREAKPOINTS,
+        elementBases: {
+          blockquote: { base: { base: { padding: { inlineStart: "1.5em" } } } },
+        },
+      }
+    );
+    const sheet = compiled.css
+      .split("\n")
+      .filter(line => line.includes(" { "))
+      .map(line => line.slice(0, line.indexOf(" {")).trim());
+    const elementDefault = sheet.find(one => /\bblockquote\)?$/.test(one));
+    expect(elementDefault).toBeDefined();
+    const defaultRule = { selector: elementDefault ?? "", order: 2 };
+
+    // The block's sheet in the head (order 1), the page's sheet after it.
+    const blockRule = { selector: ".my-quote", order: 1 };
+    expect(winnerOf(blockRule, defaultRule)).toBe(blockRule);
+    // A host's bare reset, also in the head.
+    const reset = { selector: "blockquote", order: 0 };
+    expect(winnerOf(reset, defaultRule)).toBe(defaultRule);
+    // And a host's own scoped rule still wins, as the table promises.
+    const hostScoped = { selector: ".content blockquote", order: 0 };
+    expect(winnerOf(hostScoped, defaultRule)).toBe(hostScoped);
   });
 
   it("keeps every default tier below the doubled root, and every authored tier on it", () => {
