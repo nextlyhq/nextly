@@ -16015,11 +16015,16 @@ export class CollectionMutationService extends BaseService {
     }
   ): Promise<void> {
     const keys = await partKeysOf(args.fields, { executor: tx.getDrizzle() });
-    // In the shape a snapshot is read in, as the gate reads the change: JSON as values.
+    // In the shape a snapshot is read in, as the gate reads the change: JSON as values, those laid
+    // out in a group with no name included (`addressableFields`), the change's own as well, so a
+    // field group inside a container stored as JSON text is read and asked its own rules.
+    const stored = addressableFields(
+      args.fields
+    ) as unknown as FieldDefinition[];
     const asRead = (document: Record<string, unknown>) =>
-      this.deserializeJsonFieldsForSnapshot(document, args.fields);
+      this.deserializeJsonFieldsForSnapshot(document, stored);
     const issues = await sharedChangeRefusalsWhereShown({
-      change: args.change,
+      change: asRead(args.change),
       locales: args.locales,
       keys,
       liveIn: locale =>
