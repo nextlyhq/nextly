@@ -85,6 +85,14 @@ Switching the first template off switches its second one off too.
   and reactivating it, each recorded in the audit log. `accountStatus` tells an active account,
   a deactivated one and a deleted one apart, so a site clears what it keeps for an account only
   once it is deleted.
+- **Events** for the site's own code and other plugins: `nextlyhq-plugin-accounts.account.deleted`,
+  `.account.deactivated`, `.account.reactivated` and `.invitation.accepted`, each with the
+  `accountId`. An account deleted is a [durable event](/docs/plugins/api-reference#durable-events-experimental):
+  subscribe with `ctx.events.onDurable` and the handler is given it at least once, retried after it
+  fails or the server stops. Make what it does safe to run twice for the same account: the same
+  event can come again, and an uninstall stopped part-way and run again announces its accounts
+  again under new event ids, so de-duplicating on `event.id` alone is not enough. A plain
+  `ctx.events.on` listener hears it once, best-effort.
 
 The accounts live in the plugin's own tables rather than a collection, so no built-in role is
 opened to them as one: staff reach them through the plugin's `read-accounts` and
