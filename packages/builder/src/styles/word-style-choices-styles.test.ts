@@ -37,4 +37,19 @@ describe("the word-style choices", () => {
     expect(body).toMatch(/max-height:\s*min\([^;]*vh[^;]*\)/);
     expect(body).toMatch(/overflow-y:\s*auto/);
   });
+
+  it("are held lower in the full editor, so its page and buttons still fit a short screen", () => {
+    // In the dialog the list sits above a page at least half the screen
+    // tall: at 768px, 50vh of page, the dialog's own rows and a list of at
+    // most a fifth of the screen still leave Done and Cancel on screen.
+    const body = ruleBody(
+      ".nx-rich-text-editor__choices.nx-word-style-choices"
+    );
+    const cap = /max-height:\s*min\(\s*[\d.]+rem\s*,\s*([\d.]+)vh\s*\)/.exec(
+      body
+    );
+    expect(cap, "a max-height of min(rem, vh)").not.toBeNull();
+    expect(Number(cap?.[1])).toBeLessThanOrEqual(20);
+    expect(body).not.toMatch(/overflow-y:\s*visible/);
+  });
 });

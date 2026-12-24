@@ -409,6 +409,16 @@
   background: var(--nx-builder-surface-raised);
 }
 
+/*
+ * In the full editor the list sits in the dialog's flow, above a page at
+ * least half the screen tall, so it is held lower than on the canvas: at
+ * 768px, the page, the dialog's rows and a fifth of the screen of styles
+ * still leave Done and Cancel on screen. The rest scrolls, as there.
+ */
+.nx-rich-text-editor__choices.nx-word-style-choices {
+  max-height: min(12rem, 20vh);
+}
+
 .nx-rich-text-editor__choice {
   display: flex;
   flex-direction: column;
