@@ -10,6 +10,7 @@
  *
  * @module admin/editor/design/design-changes
  */
+import type { NamedClass } from "@nextlyhq/blocks-engine";
 import { apiErrorMessage, writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { useCan } from "@nextlyhq/plugin-sdk/client";
 import {
@@ -22,7 +23,7 @@ import {
 } from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
-import type { SiteStyleData } from "../../../site-style";
+import { resolveSiteStyle, type SiteStyleData } from "../../../site-style";
 import {
   codeDesignValues,
   DESIGN_CHANGES_DISCARD_ROUTE_PATH,
@@ -39,6 +40,7 @@ import {
   type DesignChangesPublishRequest,
   type EditorSiteStyle,
 } from "../../../site-style-drafts";
+import { readSiteStyleRecord } from "../../../site-style-record";
 import {
   SiteStyleHistoryContext,
   useHeldSiteStyle,
@@ -92,6 +94,17 @@ export function designChangeItems(
   });
 }
 
+/**
+ * One fresh read of the waiting changes, with the site's shared styles as
+ * the builder draws them in that read: the styles a page draws with are
+ * judged against the same read that says which of them wait.
+ */
+export interface SettledDesignChanges {
+  readonly items: readonly DesignChangeItem[];
+  /** The site's shared styles, its code's and its stored ones, as drawn. */
+  readonly classes: readonly NamedClass[];
+}
+
 /** What the editor can do with the waiting design changes. */
 export interface DesignChanges {
   /** The changes waiting, oldest first; empty until the read has answered. */
@@ -104,6 +117,8 @@ export interface DesignChanges {
    * about to be shown, or a publish about to be offered, is made from.
    */
   readonly settle: () => Promise<readonly DesignChangeItem[]>;
+  /** The same read as `settle`, with the shared styles it holds. */
+  readonly settleWithClasses: () => Promise<SettledDesignChanges>;
   /** Publishes `items`, as listed; rejects with the server's words. */
   readonly publish: (items: readonly DesignChangeItem[]) => Promise<void>;
   /** Discards `items`, as listed; rejects with the server's words. */
@@ -155,10 +170,21 @@ export function useDesignChanges(
     () => designChangeItems(data, defaults),
     [data, defaults]
   );
-  const settle = useCallback(async () => {
+  const settleWithClasses = useCallback(async () => {
     await held.release();
-    return designChangeItems(await readFresh(), defaults);
+    const read = await readFresh();
+    return {
+      items: designChangeItems(read, defaults),
+      // Over the code's styles, as the canvas draws the site: a style the
+      // code defines is worn as one stored is.
+      classes:
+        resolveSiteStyle(defaults, readSiteStyleRecord(read)).classes ?? [],
+    };
   }, [held, readFresh, defaults]);
+  const settle = useCallback(
+    async () => (await settleWithClasses()).items,
+    [settleWithClasses]
+  );
   const publish = useCallback(
     async (chosen: readonly DesignChangeItem[]) => {
       const body: DesignChangesPublishRequest = { changes: marksOf(chosen) };
@@ -211,7 +237,7 @@ export function useDesignChanges(
     },
     [refetch, history, rewrittenHere, reloadWhereNoEditor]
   );
-  return { items, mayChange, settle, publish, discard };
+  return { items, mayChange, settle, settleWithClasses, publish, discard };
 }
 
 /**

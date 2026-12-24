@@ -10,7 +10,7 @@
  *
  * @module @nextlyhq/plugin-page-builder/admin/editor/mount/use-host-commit
  */
-import type { BlockDocument } from "@nextlyhq/blocks-engine";
+import type { BlockDocument, ComponentLookup } from "@nextlyhq/blocks-engine";
 import {
   documentAfter,
   endTypingRuns,
@@ -396,12 +396,18 @@ function useHostPublishQuestions<TFieldValues extends FieldValues>(input: {
   name: string;
   storing: () => BlockDocument;
   subject: "component" | "page";
+  components?: () => ComponentLookup;
 }): JSX.Element {
   const others = useBlocksDocuments();
   return usePublishOffer({
     documents: () => [input.storing(), ...(others?.(input.name) ?? [])],
     ...usePageLayoutAsk(input.control),
     subject: input.subject,
+    // The form, by which the design changes on the shared styles these
+    // documents draw with are found, and the components the editor read,
+    // which they draw inside the ones they place.
+    form: input.control,
+    ...(input.components === undefined ? {} : { components: input.components }),
   });
 }
 
@@ -427,6 +433,7 @@ export function useHostCommit<TFieldValues extends FieldValues>({
   removalReach,
   flushHeld,
   otherUnsavedWork = false,
+  components,
 }: {
   name: Path<TFieldValues>;
   /**
@@ -460,6 +467,11 @@ export function useHostCommit<TFieldValues extends FieldValues>({
    * edited in place), reported with the field's so the leave guard asks.
    */
   otherUnsavedWork?: boolean;
+  /**
+   * The component definitions the editor read, for the publish question's
+   * reading of the shared styles the page draws with.
+   */
+  components?: () => ComponentLookup;
 }): {
   done: () => void;
   /**
@@ -534,6 +546,7 @@ export function useHostCommit<TFieldValues extends FieldValues>({
     name,
     storing,
     subject: editor.document.kind === "component" ? "component" : "page",
+    ...(components === undefined ? {} : { components }),
   });
   /*
    * A publish removing a component's fields, held at the count the designer

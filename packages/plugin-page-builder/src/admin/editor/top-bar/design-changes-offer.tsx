@@ -18,11 +18,18 @@
  * is published, the page included, and the refusal says who. Cancel or Esc
  * calls the publish off.
  *
+ * The changes to the shared styles the page itself draws with are not
+ * offered here: the page's own publish question names them, leading with
+ * publishing them, since without them the page's blocks go live unstyled
+ * (`publish-offer`). This companion lends that question how to read and
+ * publish them (`page-style-question`), and offers the rest.
+ *
  * @module admin/editor/top-bar/design-changes-offer
  */
 import {
   useBeforeDocumentAction,
   usePluginClientConfig,
+  type FieldTypeCompanionProps,
 } from "@nextlyhq/plugin-sdk/admin";
 import {
   AlertDialog,
@@ -38,12 +45,15 @@ import * as React from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import { readSiteStyleRecord } from "../../../site-style-record";
+import { readDocumentLimits } from "../../page-render-inputs";
+import { lendPageStyleReader, pageSourceOf } from "../../page-style-question";
 import { PUBLISHING_ACTIONS } from "../../publishing-actions";
 import {
   useDesignChanges,
   type DesignChangeItem,
   type DesignChanges,
 } from "../design/design-changes";
+import { pageStyleChanges } from "../design/page-style-changes";
 import { DesignChangeText } from "../design/publish-design-changes";
 
 /** The words the offer says, in one place for its tests. */
@@ -165,18 +175,68 @@ export function DesignChangesOfferFor({
   );
 }
 
-/** The offer, over the editor's read of the site style and the code's tier. */
-export function DesignChangesOffer(): React.JSX.Element {
+/**
+ * The offer, over the editor's read of the site style and the code's tier,
+ * for the document whose form is `control`. Outside a form, nothing is lent
+ * and every waiting change is offered.
+ */
+export function DesignChangesOffer({
+  control,
+}: Partial<FieldTypeCompanionProps>): React.JSX.Element {
   const clientConfig = usePluginClientConfig(PAGE_BUILDER_PLUGIN_NAME);
   const defaults = React.useMemo(
     () => readSiteStyleRecord(clientConfig?.siteStyle),
     [clientConfig]
   );
+  const limits = React.useMemo(
+    () => readDocumentLimits(clientConfig),
+    [clientConfig]
+  );
   // Read only as a page is published (`settle`): opening an entry reads
   // nothing of the site's design.
-  return (
-    <DesignChangesOfferFor
-      changes={useDesignChanges(defaults, { readOnMount: false })}
-    />
+  const changes = useDesignChanges(defaults, { readOnMount: false });
+  const latest = React.useRef({ changes, limits });
+  React.useEffect(() => {
+    latest.current = { changes, limits };
+  });
+  // The page's publish question reads the changes to the styles its
+  // documents draw with through this, as they are when it asks.
+  React.useEffect(() => {
+    if (control === undefined) return undefined;
+    return lendPageStyleReader(control, {
+      read: async (documents, components) => {
+        const now = latest.current;
+        const settled = await now.changes.settleWithClasses();
+        return {
+          items: pageStyleChanges(settled, documents, components, now.limits),
+          mayPublish: now.changes.mayChange,
+          publish: items => latest.current.changes.publish(items),
+        };
+      },
+    });
+  }, [control]);
+  const offered = React.useMemo<DesignChanges>(
+    () => ({
+      ...changes,
+      // Every waiting change but those to the styles the page draws with,
+      // which the page's question asks about: offered here too, they would
+      // be asked about twice, each leading the other way.
+      settle: async () => {
+        const settled = await changes.settleWithClasses();
+        const page = control === undefined ? undefined : pageSourceOf(control);
+        if (page === undefined) return settled.items;
+        const asked = new Set(
+          pageStyleChanges(
+            settled,
+            page.documents(),
+            page.components(),
+            limits
+          ).map(item => item.key)
+        );
+        return settled.items.filter(item => !asked.has(item.key));
+      },
+    }),
+    [changes, control, limits]
   );
+  return <DesignChangesOfferFor changes={offered} />;
 }

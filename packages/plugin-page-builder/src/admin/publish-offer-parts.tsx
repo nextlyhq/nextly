@@ -5,13 +5,14 @@
  * a page goes live (`publish-offer`) and the part of "Choose what to
  * publish…" that asks it for chosen languages (`publish-offer-section`): the
  * readiness request, the publish of the parts chosen, the report of those
- * left unpublished, and the list of parts the author chooses from.
+ * left unpublished, the list of parts the author chooses from, and the
+ * shared styles with design changes waiting, with their own choice.
  *
  * @module admin/publish-offer-parts
  */
 import { writePluginRoute } from "@nextlyhq/plugin-sdk/admin";
 import { Checkbox, toast } from "@nextlyhq/ui";
-import { Component, PanelRight } from "lucide-react";
+import { Component, Palette, PanelRight, TriangleAlert } from "lucide-react";
 import { useId, type JSX } from "react";
 
 import { PAGE_BUILDER_PLUGIN_NAME } from "../library-contract";
@@ -26,6 +27,10 @@ import {
   type PublishReadinessStoredRequest,
   type UnpublishedDependency,
 } from "../publish-readiness-contract";
+
+import { namedList } from "./conflict-words";
+import type { DesignChangeItem } from "./editor/design/design-changes";
+import type { PageStyleChanges } from "./page-style-question";
 
 /** What is being published, in the words the dialog uses for it. */
 export type PublishSubject = "page" | "component" | "header & footer";
@@ -215,6 +220,10 @@ export function listedOrder(
   ];
 }
 
+/** How a list of parts is drawn: a bordered list that scrolls past a height. */
+const PART_LIST_CLASS =
+  "max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border";
+
 /**
  * The unpublished parts, one row each: a checkbox for each the author may
  * publish, checked unless in `unchecked`, and the reason beside each they
@@ -239,11 +248,7 @@ export function DependencyRows({
   const listId = useId();
   if (entries.length === 0) return null;
   return (
-    <ul
-      id={listId}
-      aria-label="Not published"
-      className="max-h-64 divide-y divide-border overflow-y-auto rounded-md border border-border"
-    >
+    <ul id={listId} aria-label="Not published" className={PART_LIST_CLASS}>
       {entries.map(entry => {
         const key = keyOf(entry);
         const withheld = withheldBecause(entry);
@@ -291,5 +296,118 @@ export function DependencyRows({
         );
       })}
     </ul>
+  );
+}
+
+/** What the shared styles' part says, in one place for its tests. */
+export const STYLE_PART_WORDS = {
+  heading: (count: number, subject: PublishSubject): string =>
+    count === 1
+      ? `This ${subject} uses a shared style with design changes that aren't published`
+      : `This ${subject} uses ${String(count)} shared styles with design changes that aren't published`,
+  consequence: (subject: PublishSubject): string =>
+    `Until they're published, visitors see this ${subject}'s blocks with the styles as last published, and without any style made since.`,
+  list: "Shared styles with design changes not published",
+  publishToo: "Publish design changes too",
+  /** The leading choice's words while the design changes go with it. */
+  withThem: (subject: PublishSubject): string =>
+    `Publish ${subject} with design changes`,
+  /** Said once the author unticks them, before the page goes live alone. */
+  alone: (names: string, count: number, subject: PublishSubject): string =>
+    `Only the ${subject} goes live. ${names} ${
+      count === 1 ? "stays" : "stay"
+    } as last published, so visitors see its blocks without these design changes.`,
+  /** Said to an author who may not publish them, with the reason. */
+  mayNot: (names: string, count: number, subject: PublishSubject): string =>
+    `You can't publish design changes, so only the ${subject} goes live. ${names} ${
+      count === 1 ? "stays" : "stay"
+    } as last published until someone who can change the site's design publishes ${
+      count === 1 ? "it" : "them"
+    }.`,
+} as const;
+
+/**
+ * The design changes that go live with the page: those named, where they are
+ * offered to this author and left ticked, else none. The one place the
+ * dialog and "Choose what to publish…" decide it, so the words and the
+ * publish agree.
+ */
+export function stylesChosen(
+  styles: PageStyleChanges | null,
+  publishToo: boolean
+): readonly DesignChangeItem[] {
+  return styles !== null && styles.mayPublish && publishToo ? styles.items : [];
+}
+
+/**
+ * The shared styles a page draws with whose design changes aren't published:
+ * one row each by name, "Publish design changes too", ticked to begin with,
+ * for an author who may publish them, and, while they stay behind, what that
+ * leaves visitors seeing. An author who may not publish them is told why,
+ * with no choice to make. Drawn by the publish question and by the part of
+ * "Choose what to publish…" that asks it.
+ */
+export function StylePart({
+  styles,
+  subject,
+  publishToo,
+  onPublishTooChange,
+  disabled = false,
+}: {
+  styles: PageStyleChanges;
+  subject: PublishSubject;
+  publishToo: boolean;
+  onPublishTooChange: (publishToo: boolean) => void;
+  /** Whether the choice is held, as while a confirm runs. */
+  disabled?: boolean;
+}): JSX.Element {
+  const checkboxId = useId();
+  const count = styles.items.length;
+  const names = namedList(styles.items.map(item => item.name));
+  const warning = !styles.mayPublish
+    ? STYLE_PART_WORDS.mayNot(names, count, subject)
+    : publishToo
+      ? null
+      : STYLE_PART_WORDS.alone(names, count, subject);
+  return (
+    <div className="space-y-2">
+      <ul aria-label={STYLE_PART_WORDS.list} className={PART_LIST_CLASS}>
+        {styles.items.map(item => (
+          <li key={item.key} className="flex items-center gap-3 px-3 py-2">
+            <Palette
+              aria-hidden
+              className="size-4 shrink-0 text-muted-foreground"
+            />
+            <span className="min-w-0 flex-1 text-sm break-words">
+              {item.name}
+            </span>
+            <span className="sr-only">, shared style</span>
+          </li>
+        ))}
+      </ul>
+      {styles.mayPublish ? (
+        <div className="flex items-center gap-2">
+          <Checkbox
+            id={checkboxId}
+            checked={publishToo}
+            disabled={disabled}
+            onCheckedChange={checked => onPublishTooChange(checked === true)}
+          />
+          <label htmlFor={checkboxId} className="text-sm">
+            {STYLE_PART_WORDS.publishToo}
+          </label>
+        </div>
+      ) : null}
+      {warning === null ? null : (
+        // A live region: unticking says what it leaves visitors seeing.
+        <p role="status" className="flex items-start gap-2 text-sm">
+          <TriangleAlert
+            aria-hidden
+            className="mt-0.5 size-4 shrink-0 text-warning"
+          />
+          <span>{warning}</span>
+        </p>
+      )}
+    </div>
   );
 }

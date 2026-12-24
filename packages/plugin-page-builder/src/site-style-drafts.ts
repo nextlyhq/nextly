@@ -207,6 +207,22 @@ function styleValue(entry: Record<string, unknown>): Record<string, unknown> {
   return value;
 }
 
+/** A design value's key: its kind and its identity, `<kind>:<identity>`. */
+function designValueKey(kind: string, id: string): string {
+  return `${kind}:${id}`;
+}
+
+/** The kind a shared style's design value is listed under. */
+const STYLE_KIND = "style";
+
+/**
+ * The key a shared style's design value waits under, by the style's id: what
+ * the page's Publish matches the styles a page draws with against.
+ */
+export function sharedStyleKey(id: string): string {
+  return designValueKey(STYLE_KIND, id);
+}
+
 /**
  * Every design value the sections hold, by key: `token:<identity>`,
  * `text:<row>`, `tokens:<setting>`, `font:<face>` and `style:<id>`. The first
@@ -235,7 +251,7 @@ export function designValues(sections: DesignSections): Map<string, unknown> {
   );
   addListed(
     sectionValue(sections.classes),
-    "style",
+    STYLE_KIND,
     styleKey,
     entry => (isPlainRecord(entry) ? styleValue(entry) : undefined),
     first
@@ -270,7 +286,7 @@ function addListed(
   if (!Array.isArray(list)) return;
   for (const entry of list) {
     const id = keyOf(entry);
-    if (id !== undefined) add(`${kind}:${id}`, valueOf(entry));
+    if (id !== undefined) add(designValueKey(kind, id), valueOf(entry));
   }
 }
 

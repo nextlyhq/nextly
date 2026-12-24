@@ -227,6 +227,9 @@ function BlocksFieldCard<TFieldValues extends FieldValues = FieldValues>({
     value: () => field.value,
     ...usePageLayoutAsk(control),
     subject: restingDocument.kind === "component" ? "component" : "page",
+    // The components the card read, for the publish question's reading of
+    // the shared styles the page draws with.
+    components: () => resting.render.definitions,
   });
   // A component published as the first header or footer: said once.
   useFilledDefaultNotice(restingDocument.kind);
