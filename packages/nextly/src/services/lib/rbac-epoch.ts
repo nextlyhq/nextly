@@ -45,6 +45,11 @@ import { container } from "../../di/container";
 import { getAuthLogger } from "../../lib/logger";
 import { RBAC_EPOCH_ROW_ID, rbacEpochTables } from "../../schemas/rbac-epoch";
 import { coalesce } from "../../shared/lib/coalesce";
+import {
+  adapterForReads,
+  readExecutorOfView,
+} from "../../shared/lib/read-transaction-scope";
+import { afterCommit } from "../../shared/lib/run-adapter-transaction";
 
 /**
  * How long a read of the shared counter is reused.
@@ -243,6 +248,19 @@ function adapter(): DrizzleAdapter {
   return container.get<DrizzleAdapter>("adapter");
 }
 
+/**
+ * Whether the calling flow is inside a transaction on the adapter. An adapter
+ * that can't say (a stand-in with only the query surface) is taken as not.
+ */
+function inTransaction(): boolean {
+  const held = adapter() as Partial<
+    Pick<DrizzleAdapter, "transactionOpenInFlow">
+  >;
+  return typeof held.transactionOpenInFlow === "function"
+    ? held.transactionOpenInFlow()
+    : false;
+}
+
 function executor(): EpochExecutor {
   return adapter().getDrizzle();
 }
@@ -383,6 +401,17 @@ export async function refreshEpoch(options?: {
 }): Promise<string> {
   const force = options?.force === true;
   if (!force && Date.now() - state.readAt < EPOCH_TTL_MS) return currentEpoch();
+  // Inside a transaction the calling flow holds, the shared row is never read:
+  // it is a counter every instance reads, so it is read on the pool, never
+  // from one transaction's view, and a pool of one connection would make the
+  // read wait for the connection the transaction holds. An ordinary refresh
+  // answers from this process's copy (no older than the interval plus the
+  // transaction's length); a forced one is made once the transaction commits,
+  // and not at all if it rolls back.
+  if (inTransaction()) {
+    if (force) void afterCommit(adapter(), () => refreshEpoch({ force: true }));
+    return currentEpoch();
+  }
 
   // Joining a read already running is honest for an ordinary caller: it asked
   // for a value no older than the interval, and that read will supply one.
@@ -561,9 +590,12 @@ async function selectSharedRow(): Promise<EpochRow[]> {
  * statement rather than a second one — so seeding an empty store cannot drift
  * from bumping a live one.
  */
-async function raiseSharedRevision(by: number): Promise<void> {
+async function raiseSharedRevision(
+  by: number,
+  on: EpochExecutor = executor()
+): Promise<void> {
   const table = epochTable();
-  const insert = executor().insert(table).values({
+  const insert = on.insert(table).values({
     id: RBAC_EPOCH_ROW_ID,
     revision: by,
     // Only ever written when the row is CREATED; the conflict branch below
@@ -622,6 +654,20 @@ async function persistPendingBumps(): Promise<void> {
  * cache until the shared row accepts it.
  */
 export async function bumpEpoch(): Promise<string> {
+  // Inside a transaction whose reads run on its own connection (a plugin's
+  // `ctx.db.transaction`), the bump is written there, with the change it
+  // invalidates for: committed with it, and gone with it on a rollback. The
+  // re-read waits for the commit (`refreshEpoch`).
+  const onTransaction = inTransaction()
+    ? (readExecutorOfView(adapterForReads(adapter())) as
+        | EpochExecutor
+        | undefined)
+    : undefined;
+  if (onTransaction !== undefined) {
+    await raiseSharedRevision(1, onTransaction);
+    state.observed = false;
+    return refreshEpoch({ force: true });
+  }
   state.pendingBumps += 1;
   return refreshEpoch({ force: true });
 }
