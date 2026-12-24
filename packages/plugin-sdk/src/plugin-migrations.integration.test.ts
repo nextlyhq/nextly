@@ -5,6 +5,7 @@
  * entry. The fixture is `__tests__/shelf-plugin`: `shelf__books` in its first
  * module, `shelf__labels` in its second.
  */
+import { definePlugin } from "@nextlyhq/plugin-sdk";
 import { col, defineTable } from "@nextlyhq/plugin-sdk/schema";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -107,6 +108,22 @@ const firstRelease = {
   },
 };
 
+/** A plugin that ships no migration modules, and no schema to need them. */
+const companion = definePlugin({
+  name: "shelf-companion-fixture",
+  version: "0.0.0",
+  nextly: "*",
+});
+
+/** The fixture declaring that it requires the companion. */
+const requiresCompanion = {
+  ...shelfPlugin,
+  dependsOn: { [companion.name]: "*" },
+};
+
+/** The fixture as a release that has removed its schema, and with it every module. */
+const withoutSchema = { ...shelfPlugin, contributes: {} };
+
 describe("the fixture's modules", () => {
   it("are two, one table each, so a stopping point between them means something", () => {
     expect(migrations).toHaveLength(2);
@@ -203,6 +220,63 @@ describe.each(getConfiguredTestDialects())(
         pluginMigrations: true,
       });
       expect(await current.adapter.tableExists("shelf__labels")).toBe(true);
+    });
+
+    it("applies a plugin's modules where a dependency it requires is one the instance started with", async () => {
+      current = await createTestNextly({
+        ...on(dialect),
+        plugins: [companion],
+      });
+
+      const all = await applyPluginMigrations(current, requiresCompanion);
+      expect(all.applied).toEqual([
+        `plugin:${SHELF_PLUGIN}/${first}`,
+        `plugin:${SHELF_PLUGIN}/${second}`,
+      ]);
+      expect(await current.adapter.tableExists("shelf__labels")).toBe(true);
+    });
+
+    it("starts with a plugin that ships no modules beside one that does, both recorded as installed", async () => {
+      current = await createTestNextly({
+        ...on(dialect),
+        plugins: [companion, shelfPlugin],
+        pluginMigrations: true,
+      });
+      expect(await current.adapter.tableExists("shelf__labels")).toBe(true);
+    });
+
+    it("starts on an earlier release beside the dependency it requires, then takes the rest", async () => {
+      current = await createTestNextly({
+        ...on(dialect),
+        plugins: [
+          companion,
+          { ...firstRelease, dependsOn: { [companion.name]: "*" } },
+        ],
+        pluginMigrations: true,
+      });
+
+      const rest = await applyPluginMigrations(current, requiresCompanion);
+      expect(rest.applied).toEqual([`plugin:${SHELF_PLUGIN}/${second}`]);
+      expect(await current.adapter.tableExists("shelf__labels")).toBe(true);
+    });
+
+    it("refuses a release that has removed every module the database applied, as nextly migrate refuses it", async () => {
+      current = await createTestNextly(on(dialect));
+      await applyPluginMigrations(current, shelfPlugin);
+
+      const refused = await applyPluginMigrations(current, withoutSchema).then(
+        () => undefined,
+        (error: unknown) => error
+      );
+      expect(refused).toMatchObject({
+        code: "PLUGIN_MIGRATION_HISTORY_CHANGED",
+      });
+      expect(await appliedModules(current)).toEqual(
+        [
+          `plugin:${SHELF_PLUGIN}/${first}`,
+          `plugin:${SHELF_PLUGIN}/${second}`,
+        ].sort()
+      );
     });
   }
 );

@@ -120,10 +120,13 @@ helpers test the path an install takes:
   `through` names. Call it again without `through` and it applies only the modules not
   yet applied, as the next release's `nextly migrate` would. A `through` that names
   none of your modules is refused before anything is applied, and the refusal lists
-  the modules the plugin has.
+  the modules the plugin has. A plugin that requires another (`dependsOn`) is sorted
+  among the plugins the instance started with, as `nextly migrate` sorts it among
+  your configuration's, and only its own modules are applied.
 - `createTestNextly`'s `pluginMigrations` option lays the database down first:
-  core's tables, then each plugin's modules through the same runner, with the plugin
-  recorded as installed. Then it starts the instance as a production start does. The
+  core's tables, then each plugin's modules through the same runner, with every
+  enabled plugin in `plugins` recorded as installed, one that ships no modules
+  included. Then it starts the instance as a production start does. The
   development push is off, so the instance runs on the tables your modules made and
   nothing else. A plugin whose `schemaVersion` is ahead of its applied modules is
   refused with `PLUGIN_SCHEMA_BEHIND`, just as an install's start would refuse it:
