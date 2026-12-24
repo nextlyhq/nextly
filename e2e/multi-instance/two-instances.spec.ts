@@ -78,15 +78,23 @@ async function markTags(
   expect(res.status(), `revalidateTag through ${instance.name}`).toBe(200);
 }
 
-/** One answer of `route` on `instance`, and how long it took. */
+/** An answer of a route, how long it took, and when it was asked for. */
+interface TimedAnswer {
+  value: string | null;
+  ms: number;
+  /** When it was asked for, to set beside the instance's log lines. */
+  at: number;
+}
+
+/** One answer of `route` on `instance`, how long it took, and when it was asked for. */
 async function timedNote(
   request: APIRequestContext,
   instance: Instance,
   route: string
-): Promise<{ value: string | null; ms: number }> {
+): Promise<TimedAnswer> {
   const began = Date.now();
   const value = await noteOn(request, instance, route);
-  return { value, ms: Date.now() - began };
+  return { value, ms: Date.now() - began, at: began };
 }
 
 /**
@@ -98,8 +106,8 @@ async function answersUntil(
   instance: Instance,
   route: string,
   value: string
-): Promise<{ value: string | null; ms: number }[]> {
-  const answers: { value: string | null; ms: number }[] = [];
+): Promise<TimedAnswer[]> {
+  const answers: TimedAnswer[] = [];
   await expect
     .poll(
       async () => {
@@ -286,12 +294,14 @@ for (const leg of LEGS) {
         // which took longer than any of them, and it ran behind them. (A
         // read that began as the mark landed dates its refresh before the
         // mark, which is refreshed once more, also in the background.)
+        // Every answer the poll saw, in order, so a failure says what each was.
+        const seen = `answers on ${b.name}: ${JSON.stringify(answers)}`;
         expect(
           answers.filter(answer => answer.ms >= CACHED_ANSWER_MS),
-          "answers that waited for a fill"
+          `answers that waited for a fill; ${seen}`
         ).toEqual([]);
-        expect(answers.length).toBeGreaterThan(1);
-        expect(answers[0]?.value).toBe(before);
+        expect(answers.length, seen).toBeGreaterThan(1);
+        expect(answers[0]?.value, seen).toBe(before);
         expect(
           loggedKind(b, SWR_RENDER_KIND) - rendersBefore
         ).toBeGreaterThanOrEqual(1);
@@ -320,7 +330,10 @@ for (const leg of LEGS) {
       const first = answers.findIndex(
         answer => answer.value === "swr-immediate"
       );
-      expect(answers[first]?.ms).toBeGreaterThanOrEqual(SWR_FILL_MS);
+      expect(
+        answers[first]?.ms,
+        `answers on ${b.name}: ${JSON.stringify(answers)}`
+      ).toBeGreaterThanOrEqual(SWR_FILL_MS);
       expect(await noteOn(request, b, SWR_ROUTE)).toBe("swr-immediate");
     });
 
