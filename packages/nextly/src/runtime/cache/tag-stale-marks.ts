@@ -266,7 +266,10 @@ export function createTagStaleMarks(
       // assignments in order, each seeing the ones before it, so `gone_before`
       // and `stale_expires_at` are set before `stale_at` and read only columns
       // not yet changed: both ask whether the window had ended by the old
-      // `stale_expires_at`, which each reads before it is replaced.
+      // `stale_expires_at`, which each reads before it is replaced. Drizzle
+      // writes the assignments in the table's column order, not this
+      // object's, so that order is the MySQL table's (`schemas/
+      // cache-tag-stale-marks/mysql.ts` declares the columns so).
       if (dialect === "mysql") {
         const ended = sql`${table.staleExpiresAt} <= values(${table.staleAt})`;
         await insert.onDuplicateKeyUpdate({

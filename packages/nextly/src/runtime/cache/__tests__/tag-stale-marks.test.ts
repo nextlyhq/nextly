@@ -3,9 +3,12 @@
  * (the rule the SQL upsert applies on every dialect, held to it by the
  * integration tests), and what a row makes of an entry.
  */
-import { describe, expect, it } from "vitest";
+import { drizzle } from "drizzle-orm/mysql-proxy";
+import { beforeAll, describe, expect, it } from "vitest";
 
+import { loadDialectTables } from "../../../database/dialect-tables";
 import {
+  createTagStaleMarks,
   mergeStaleMark,
   STALE_WINDOW_CAP_MS,
   staleVerdict,
@@ -89,5 +92,38 @@ describe("a profile's window", () => {
     expect(staleWindowMs(31_536_000)).toBe(STALE_WINDOW_CAP_MS);
     expect(staleWindowMs(Infinity)).toBe(STALE_WINDOW_CAP_MS);
     expect(STALE_WINDOW_CAP_MS).toBe(7 * 24 * 60 * 60 * 1000);
+  });
+});
+
+describe("the MySQL upsert of a stale mark", () => {
+  // MySQL applies an upsert's assignments in turn, each seeing the ones
+  // before it, and Drizzle writes them in the table's column order. The fold
+  // of an ended window reads the old `stale_at` and `stale_expires_at`, so
+  // both must still hold the old mark when `gone_before` is set. The
+  // statement is captured through Drizzle's proxy driver: no server needed,
+  // the MySQL integration test holds what the database makes of it.
+  beforeAll(() => loadDialectTables("mysql"));
+
+  it("sets gone_before, then stale_expires_at, then stale_at", async () => {
+    const statements: string[] = [];
+    const db = drizzle(async (query: string) => {
+      statements.push(query);
+      // The clock read: the database's time, and how many rows exist.
+      return { rows: query.startsWith("select") ? [[1_000, 1]] : [] };
+    });
+    const marks = createTagStaleMarks({
+      getCapabilities: () => ({ dialect: "mysql" }),
+      getDrizzle: <T>() => db as T,
+      tableExists: async () => true,
+    });
+
+    await expect(marks.record(["posts"], 60_000)).resolves.toBe(true);
+
+    const upsert = statements.find(query => query.startsWith("insert")) ?? "";
+    const set = upsert.slice(upsert.indexOf("on duplicate key update"));
+    const at = (column: string) => set.indexOf(`\`${column}\` =`);
+    expect(at("gone_before")).toBeGreaterThan(-1);
+    expect(at("gone_before")).toBeLessThan(at("stale_expires_at"));
+    expect(at("stale_expires_at")).toBeLessThan(at("stale_at"));
   });
 });

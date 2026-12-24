@@ -24,9 +24,15 @@ export const nextlyCacheTagStaleMarks = mysqlTable(
   {
     id: varchar("id", { length: 64 }).primaryKey(),
     tag: text("tag").notNull(),
-    staleAt: bigint("stale_at", { mode: "number" }).notNull(),
-    staleExpiresAt: bigint("stale_expires_at", { mode: "number" }).notNull(),
+    // In this order on MySQL, unlike the other dialects: Drizzle writes an
+    // upsert's assignments in the table's column order, and MySQL applies
+    // them in turn, each seeing the ones before it. The stale mark upsert
+    // (`runtime/cache/tag-stale-marks.ts`) needs `gone_before` and
+    // `stale_expires_at` set while `stale_at` and `stale_expires_at` still
+    // hold the old mark, so `stale_at` comes last.
     goneBefore: bigint("gone_before", { mode: "number" }).notNull().default(0),
+    staleExpiresAt: bigint("stale_expires_at", { mode: "number" }).notNull(),
+    staleAt: bigint("stale_at", { mode: "number" }).notNull(),
   },
   t => [index("nctsm_stale_at_idx").on(t.staleAt)]
 );
