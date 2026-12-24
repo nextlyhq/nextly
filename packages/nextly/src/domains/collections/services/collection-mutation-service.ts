@@ -364,6 +364,7 @@ import {
   keepsOneStatusForEveryLanguageIn,
   keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
+  resolvedGroupsFirst,
 } from "../../i18n/per-language-fields";
 import { storesPerLanguage } from "../../i18n/per-language-storage";
 import {
@@ -5514,18 +5515,11 @@ export class CollectionMutationService extends BaseService {
         localized: (collection as { localized?: unknown }).localized,
         fields: collectionFields(collection),
       },
-      slug => {
-        const known = schemas?.get(slug);
-        if (known?.resolved === true) {
-          return Promise.resolve({
-            localized: known.localized,
-            fields: known.fields,
-          });
-        }
-        return service
+      resolvedGroupsFirst(schemas, slug =>
+        service
           ? service.getComponentDefinition(slug, executor)
-          : Promise.resolve(null);
-      }
+          : Promise.resolve(null)
+      )
     );
   }
 

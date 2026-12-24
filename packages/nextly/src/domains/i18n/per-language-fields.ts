@@ -209,6 +209,34 @@ export function keepsContentPerLanguage(
 }
 
 /**
+ * `readGroup`, answered first from the field groups' schemas a caller already resolved (`known`):
+ * a save resolves them before its transaction opens, so a field group they hold needs no read of
+ * the registry, outside that transaction, to be told again. One they hold unresolved, or don't
+ * hold, is read.
+ */
+export function resolvedGroupsFirst(
+  known:
+    | ReadonlyMap<
+        string,
+        {
+          readonly resolved: boolean;
+          readonly localized: boolean;
+          readonly fields: readonly FieldShape[];
+        }
+      >
+    | null
+    | undefined,
+  readGroup: (slug: string) => Promise<FieldGroupDefinition | null>
+): (slug: string) => Promise<FieldGroupDefinition | null> {
+  return slug => {
+    const schema = known?.get(slug);
+    return schema?.resolved === true
+      ? Promise.resolve({ localized: schema.localized, fields: schema.fields })
+      : readGroup(slug);
+  };
+}
+
+/**
  * Whether a collection or Single is given a translations table where it runs: its translatable
  * values kept per language (`storesPerLanguage`), and one of the fields at the top of its
  * definition with a column on that table (`translationColumnOf`), the list and the question the

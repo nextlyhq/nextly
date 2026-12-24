@@ -268,6 +268,7 @@ import {
   keepsContentPerLanguage,
   keepsStatusPerLanguageIn,
   reachesLocalizedFieldGroup,
+  resolvedGroupsFirst,
 } from "../../i18n/per-language-fields";
 import {
   publishesPerLanguage,
@@ -4211,8 +4212,13 @@ export class SingleMutationService extends BaseService {
         permissionDenied: SingleResult | null;
       } | null = null;
       // Whether the Single keeps any of its content per language, the answer its rules' language
-      // reads: read once here, before the transaction, for every shared check of this save.
-      const keepsPerLanguage = await this.keepsContentPerLanguageOf(singleMeta);
+      // reads: read once here, before the transaction, for every shared check of this save, from
+      // the field groups' schemas this save already resolved where they hold them.
+      const keepsPerLanguage = await this.keepsContentPerLanguageOf(
+        singleMeta,
+        undefined,
+        singleComponentSchemas
+      );
       // One status for every language on content that differs by language: a status this write
       // moves is every language's, so its rule is asked once in each language, told that one and
       // all of them, and any refusal refuses the write, whether or not the save's own gate
@@ -9068,13 +9074,18 @@ export class SingleMutationService extends BaseService {
    */
   private keepsContentPerLanguageOf(
     singleMeta: DynamicSingleRecord,
-    executor?: unknown
+    executor?: unknown,
+    /** Field groups' schemas the caller already resolved, read before the registry is asked. */
+    schemas?: ComponentSchemas | null
   ): Promise<boolean> {
     const service = this.fieldGroupDataService;
-    return keepsContentPerLanguage(singleMeta, slug =>
-      service
-        ? service.getComponentDefinition(slug, executor)
-        : Promise.resolve(null)
+    return keepsContentPerLanguage(
+      singleMeta,
+      resolvedGroupsFirst(schemas, slug =>
+        service
+          ? service.getComponentDefinition(slug, executor)
+          : Promise.resolve(null)
+      )
     );
   }
 
