@@ -3,7 +3,8 @@
  * expiry ledger:
  *
  * - on the person's machine, `--tag` records that tag in the ledger, which every instance's cache
- *   handlers read, and a whole purge records every collection's and Single's tag and the site
+ *   handlers read, so a page cached before it with that tag is rebuilt and one without it is
+ *   not; a whole purge records every collection's and Single's tag and the site
  *   settings', an opted-out collection's included; a dry run records nothing;
  * - on the person's machine, `--path` is refused before anything is recorded, naming the site's
  *   door;
@@ -45,6 +46,12 @@ import {
 } from "../../../../runtime/cache/next-cache-revalidator";
 import { nextlySiteSettingsTags } from "../../../../runtime/cache/nextly-tags";
 import { ledgerFor } from "../../../../runtime/cache/tag-expiry-ledger";
+import {
+  TAG_LOOKUP_TTL_MS,
+  isEntryExpired,
+  localNow,
+  refreshTagExpiries,
+} from "../../../../runtime/cache/tag-expiry-view";
 import { cacheTagExpiriesTables } from "../../../../schemas/cache-tag-expiries";
 import { NO_ROWS } from "../../../__tests__/run-fixtures";
 import { assembleOperationList, type OperationList } from "../../../list";
@@ -176,8 +183,15 @@ const EVERY_TAG = [
 ];
 
 describe.each(getConfiguredTestDialects())("cache purge (%s)", dialect => {
-  it("records a named tag in the ledger on this machine; a dry run records nothing", async () => {
+  it("records a named tag in the ledger on this machine, so a page cached with it is rebuilt; a dry run records nothing", async () => {
     const site = await install(dialect);
+    // A page cached now with the posts tag, and one with only the header's, as the cache handler
+    // judges them: both fresh before the purge.
+    const cachedAt = localNow();
+    const headerTag = singleTag(HEADER.slug);
+    await refreshTagExpiries([POSTS_TAG, headerTag]);
+    expect(isEntryExpired([POSTS_TAG], cachedAt)).toBe(false);
+    expect(isEntryExpired([headerTag], cachedAt)).toBe(false);
 
     const planned = await run(
       site.list,
@@ -202,6 +216,11 @@ describe.each(getConfiguredTestDialects())("cache purge (%s)", dialect => {
       result: { scope: "part", tags: [POSTS_TAG], paths: [] },
     });
     expect(await recorded(site.n, EVERY_TAG)).toEqual([POSTS_TAG]);
+    // The cache handler, asking the ledger again, rebuilds the posts page and keeps the other.
+    await new Promise(resolve => setTimeout(resolve, TAG_LOOKUP_TTL_MS + 50));
+    await refreshTagExpiries([POSTS_TAG, headerTag]);
+    expect(isEntryExpired([POSTS_TAG], cachedAt)).toBe(true);
+    expect(isEntryExpired([headerTag], cachedAt)).toBe(false);
   });
 
   it("purges every Nextly tag with no tag named, an opted-out collection's included", async () => {
