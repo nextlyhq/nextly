@@ -94,6 +94,7 @@ describe('"use cache: remote" with only cacheHandlers.default naming nextly\'s h
     // The control: before nextly's handler is constructed, the remote kind
     // is Next.js's built-in handler, which keeps nothing.
     const builtIn = getCacheHandler("remote");
+    expect(builtIn).toBeDefined();
     expect(builtIn).not.toBe(useCacheHandler);
     await builtIn?.set("remote-key", Promise.resolve(fill("old")));
     expect(await builtIn?.get("remote-key", [])).toBeUndefined();
@@ -112,6 +113,17 @@ describe('"use cache: remote" with only cacheHandlers.default naming nextly\'s h
     // No cacheHandlers registered yet: nothing to read, and nothing thrown.
     expect(() => constructIncrementalHandler()).not.toThrow();
     registerAsNextStart([["default", useCacheHandler]]);
+    constructIncrementalHandler();
+    expect(getCacheHandler("remote")).toBe(useCacheHandler);
+  });
+
+  it("is taken when nextly's handler was first constructed before cacheHandlers.default was registered", () => {
+    // Next.js's built-in handlers exist, but no configured kind is set yet.
+    initializeCacheHandlers(0);
+    constructIncrementalHandler();
+    expect(getCacheHandler("remote")).not.toBe(useCacheHandler);
+    // Once default is registered, the next construction decides.
+    setCacheHandler("default", useCacheHandler);
     constructIncrementalHandler();
     expect(getCacheHandler("remote")).toBe(useCacheHandler);
   });

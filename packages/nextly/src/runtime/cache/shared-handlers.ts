@@ -98,23 +98,32 @@ function useCacheHandlerServesDefault(): boolean {
  * Called as Next.js constructs nextly's incremental handler, which it does
  * only once it has registered every `cacheHandlers` entry (see the module
  * comment), so the registry is settled and no render has begun. Decided once
- * per process, the first time the registry exists.
+ * per process, and only once `default` is no longer one of Next.js's own
+ * handlers: a construction before the app's handlers are registered decides
+ * nothing, so it cannot lose the claim for the constructions after it.
+ *
+ * The remote entry is written into Next.js's map rather than through its
+ * `setCacheHandler`: the handler is already in the Set Next.js tells of every
+ * tag expiry and refresh, as the default kind's, and what `setCacheHandler`
+ * adds besides is a front cache for the kind under `next dev` only. So no
+ * module of Next.js's is loaded by path for it.
  */
 export function takeUnservedRemoteKind(): void {
   if (globalForShared.__nextly_remote_kind_decided === true) return;
   const handlers = nextCacheHandlers();
   // No registry yet (no `cacheHandlers` registered): asked again next time.
   if (handlers === undefined) return;
-  globalForShared.__nextly_remote_kind_decided = true;
   const builtIn = (globalThis as Record<symbol, unknown>)[
     NEXT_BUILT_IN_HANDLERS
   ];
-  if (!(builtIn instanceof Set)) return;
   const own = handlers.get("default");
+  // `default` still Next.js's own: the app's handlers are not registered yet.
+  if (builtIn instanceof Set && builtIn.has(own)) return;
+  globalForShared.__nextly_remote_kind_decided = true;
+  if (!(builtIn instanceof Set)) return;
   if (!isNextlysUseCacheHandler(own)) return;
   if (!builtIn.has(handlers.get("remote"))) return;
-  // The handler is already among those Next.js tells of every tag expiry and
-  // refresh, as the default kind's; the remote kind now reads it as well.
+  // The remote kind now reads the same handler as the default kind.
   handlers.set("remote", own);
 }
 
