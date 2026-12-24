@@ -3,8 +3,16 @@
  *
  * @module domains/i18n/per-language-fields
  */
+import { addressableFieldsOf } from "../../shared/addressable-fields";
 import { directComponentFields } from "../field-groups/direct-component-fields";
 import { fieldGroupSlugList } from "../field-groups/storage/field-group-field-type";
+
+import {
+  contentDiffersByLanguage,
+  publishesPerLanguage,
+  storesPerLanguage,
+} from "./per-language-storage";
+import { translationColumnOf } from "./shared-structure";
 
 /**
  * What these read of a field: its type, its name, and, for a field group, the
@@ -124,16 +132,152 @@ export function reachesLocalizedFieldGroupIn(
  * {@link reachesLocalizedFieldGroupIn}, reading each group it reaches through
  * `readGroup` once, as the walk first needs it.
  */
-export async function reachesLocalizedFieldGroup(
+export function reachesLocalizedFieldGroup(
   fieldConfigs: readonly FieldShape[],
+  readGroup: (slug: string) => Promise<FieldGroupDefinition | null>
+): Promise<boolean> {
+  return answeredReadingEachGroup(
+    groupOf => reachesLocalizedFieldGroupIn(fieldConfigs, groupOf),
+    readGroup
+  );
+}
+
+/**
+ * The answer of `ask`, reading each field group it names as unread through `readGroup` once, as it
+ * first needs it, and asking again until it answers.
+ */
+async function answeredReadingEachGroup(
+  ask: (
+    groupOf: (slug: string) => FieldGroupDefinition | null | undefined
+  ) => boolean | { unread: string },
   readGroup: (slug: string) => Promise<FieldGroupDefinition | null>
 ): Promise<boolean> {
   const read = new Map<string, FieldGroupDefinition | null>();
   for (;;) {
-    const answer = reachesLocalizedFieldGroupIn(fieldConfigs, slug =>
-      read.get(slug)
-    );
+    const answer = ask(slug => read.get(slug));
     if (typeof answer === "boolean") return answer;
     read.set(answer.unread, await readGroup(answer.unread));
   }
+}
+
+/**
+ * Whether a collection or Single keeps any of its content per language, so a rule judging it is
+ * told the language a write names: marked translated; under per-language storage, holding a
+ * translatable value or a field group anywhere its own fields are stored, inside a group with no
+ * name included (`contentDiffersByLanguage` of its addressable fields); or reaching a localized
+ * field group at any depth (`reachesLocalizedFieldGroupIn`). Such a document's other values are
+ * every language's, so each is judged told every language.
+ *
+ * The one answer the rules' language (`languagesOfContent`) and every shared-value check of an
+ * entry and a Single read, so no rule is told one language where no shared check stands in for
+ * the others. `{ unread }` names a field group `groupOf` has not read yet.
+ */
+export function keepsContentPerLanguageIn(
+  entity:
+    | { localized?: unknown; fields?: readonly FieldShape[] }
+    | null
+    | undefined,
+  groupOf: (slug: string) => FieldGroupDefinition | null | undefined
+): boolean | { unread: string } {
+  const fields = entity?.fields ?? [];
+  if (
+    contentDiffersByLanguage({
+      localized: entity?.localized,
+      fields: addressableFieldsOf(fields),
+    })
+  ) {
+    return true;
+  }
+  return reachesLocalizedFieldGroupIn(fields, groupOf);
+}
+
+/**
+ * {@link keepsContentPerLanguageIn}, reading each field group it reaches through `readGroup` once,
+ * as the walk first needs it.
+ */
+export function keepsContentPerLanguage(
+  entity:
+    | { localized?: unknown; fields?: readonly FieldShape[] }
+    | null
+    | undefined,
+  readGroup: (slug: string) => Promise<FieldGroupDefinition | null>
+): Promise<boolean> {
+  return answeredReadingEachGroup(
+    groupOf => keepsContentPerLanguageIn(entity, groupOf),
+    readGroup
+  );
+}
+
+/**
+ * Whether a collection or Single is given a translations table where it runs: its translatable
+ * values kept per language (`storesPerLanguage`), and one of the fields at the top of its
+ * definition with a column on that table (`translationColumnOf`), the list and the question the
+ * runtime's companion is built from (`localizedFieldRefs`). A translatable field inside a group
+ * with no name is stored on the shared row, as `translatedAsStored` reads it, so it gives none.
+ * This is where a language's own status is kept, so it is what decides who may move it; the
+ * migration side's `hasTranslationsTable` answers for the tables a migration writes.
+ */
+function buildsTranslationsTable(
+  entity:
+    | { localized?: unknown; fields?: readonly unknown[] | null }
+    | null
+    | undefined
+): boolean {
+  if (entity === null || entity === undefined) return false;
+  if (!storesPerLanguage(entity)) return false;
+  return (entity.fields ?? []).some(
+    field => translationColumnOf(field) !== null
+  );
+}
+
+/**
+ * Whether a collection or Single keeps a status of its own in each language, as its storage does:
+ * Draft/Published on a document marked translated (`publishesPerLanguage`), with a translations
+ * table to hold each language's status as the runtime builds one (`buildsTranslationsTable`). One
+ * without that table, its values shared, kept in field groups or laid out in groups with no name,
+ * keeps its one status on its own row, every language's.
+ *
+ * The one answer every decision about a language's own status reads, the rules' language
+ * included (`languagesOfContent`); `publishesPerLanguage` alone says what a translations table
+ * carries where there is one, for building it.
+ */
+export function keepsStatusPerLanguageIn(
+  entity:
+    | {
+        localized?: unknown;
+        status?: unknown;
+        fields?: readonly unknown[] | null;
+      }
+    | null
+    | undefined
+): boolean {
+  return (
+    entity !== null &&
+    entity !== undefined &&
+    publishesPerLanguage(entity) &&
+    buildsTranslationsTable(entity)
+  );
+}
+
+/**
+ * Whether a collection or Single is marked translated, with Draft/Published, yet keeps one status
+ * for every language (`keepsStatusPerLanguageIn` false): its languages go live, and come down,
+ * together, with its shared part.
+ */
+export function keepsOneStatusForEveryLanguageIn(
+  entity:
+    | {
+        localized?: unknown;
+        status?: unknown;
+        fields?: readonly unknown[] | null;
+      }
+    | null
+    | undefined
+): boolean {
+  return (
+    entity !== null &&
+    entity !== undefined &&
+    publishesPerLanguage(entity) &&
+    !keepsStatusPerLanguageIn(entity)
+  );
 }

@@ -352,9 +352,11 @@ export interface PromoteGateContext {
   /**
    * The status the promoted document is written with. A snapshot keeps the
    * status it was saved under, which for a pending draft is a draft's, while
-   * the write publishes it; a rule that depends on the lifecycle reads this one.
+   * the write publishes it; a rule that depends on the lifecycle reads this one. Undefined for a
+   * document with no lifecycle, whose `status` field, where it has one, is its own and is judged
+   * as the document holds it.
    */
-  status: "published";
+  status: "published" | undefined;
   localizedFieldNames: Set<string>;
   /**
    * The fields each language holds a value of its own for, judged per
@@ -364,6 +366,12 @@ export interface PromoteGateContext {
    */
   perLanguageFieldNames?: Set<string>;
   enforceLocalizedRequired: boolean;
+  /**
+   * Whether the field rules alone are asked, and not the schema: a shared change asked in each
+   * language that shows it (`sharedChangeRefusalsWhereShown`), whose values the publishing side
+   * validates once, and whose languages' own values are each one's own publish's to validate.
+   */
+  fieldRulesOnly?: boolean;
 }
 
 /**
@@ -441,6 +449,7 @@ export async function promotionIssues(
       locale,
       ctx
     );
+    if (ctx.fieldRulesOnly === true) continue;
     const issues = await schemaIssues(resolved, ctx, locale);
     if (issues.length > 0) return issues;
   }
@@ -516,8 +525,10 @@ async function promotedDocument(
   }
   // Written with the status it publishes, whatever its snapshot was saved
   // under. Set before the field rules run as well as before validation, so a
-  // rule reading the document's status judges the one that goes live.
-  promoted.status = ctx.status;
+  // rule reading the document's status judges the one that goes live. None
+  // where the document has no lifecycle: a field of its own named `status`
+  // stays as the document holds it.
+  if (ctx.status !== undefined) promoted.status = ctx.status;
   return promoted;
 }
 

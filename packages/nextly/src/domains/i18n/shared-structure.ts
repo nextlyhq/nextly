@@ -163,6 +163,23 @@ export function shapeBeforeComponents(
 }
 
 /**
+ * The column a declared field has on its entity's translations table, or null for none: the
+ * field's name, and whether it keeps one structure in every language with its text inside
+ * (`keepsTranslationsInside`). The one answer the translations table is built from
+ * (`localizedFieldRefs`) and every judgement of a translated value reads (`translatedAsStored`),
+ * of a field at the entity's own level: one laid out in a group with no name has none.
+ */
+export function translationColumnOf(
+  field: unknown
+): { name: string; keepsInside: boolean } | null {
+  const { name } = field as { name?: unknown };
+  if (typeof name !== "string" || name === "") return null;
+  const structured = field as StructuredField & { name: string };
+  if (!hasTranslationColumn(structured, true)) return null;
+  return { name, keepsInside: keepsTranslationsInside(structured, true) };
+}
+
+/**
  * Whether `field` has a column on its entity's translation table: a field translated as a whole
  * (`isFieldLocalized`), whose column there replaces the main table's, or a container keeping
  * translations inside (`keepsTranslationsInside`), whose overlay column there sits beside its
@@ -182,6 +199,12 @@ export function hasTranslationColumn(
 interface ComponentReach {
   fieldsOf: ComponentFieldsOf;
   open: ReadonlySet<string>;
+  /**
+   * Whether a component keeps its values per language, by slug, as its storage keeps them. Given,
+   * a component placed in rows of its own is read by its own storage (`componentStructureShape`);
+   * left out, every component's text is read as each language's.
+   */
+  keptPerLanguage?: (slug: string) => boolean;
 }
 
 /**
@@ -193,7 +216,9 @@ function shapeOfLevel(
   kind: "repeater" | "group",
   fields: readonly StructuredField[],
   open: WeakSet<object>,
-  components?: ComponentReach
+  components?: ComponentReach,
+  /** Whether the level is a component's stored whole, every language's (`keptPerLanguage`). */
+  storedWhole = false
 ): SharedStructureShape | null {
   const texts: string[] = [];
   const inner: Record<string, SharedStructureShape> = {};
@@ -217,7 +242,13 @@ function shapeOfLevel(
       // A row's `id`, declared by its repeater whatever its type, is the key its text is filed
       // by (`rowKeys`), never text: it stays on the structure, where every language finds it.
       if (kind === "repeater" && child.name === "id") continue;
-      const added = childShape(child, child.name, open, components);
+      const added = childShape(
+        child,
+        child.name,
+        open,
+        components,
+        storedWhole
+      );
       if (added === "text") texts.push(child.name);
       else if (added !== null) inner[child.name] = added;
     }
@@ -236,24 +267,34 @@ function childShape(
   child: StructuredField,
   name: string,
   open: WeakSet<object>,
-  components: ComponentReach | undefined
+  components: ComponentReach | undefined,
+  storedWhole = false
 ): SharedStructureShape | "text" | null {
   // A field inside saying it is not translated, a container or a component among them, holds no
   // text of any language's: shared whole with the rest of the structure.
   if (child.localized === false) return null;
   if (components && componentSlugsOf(child).length > 0) {
-    return componentStructureShape(child, components.fieldsOf, components.open);
+    return componentStructureShape(
+      child,
+      components.fieldsOf,
+      components.open,
+      components.keptPerLanguage
+    );
   }
+  // A component stored whole keeps its text and its containers on its one row, every language's:
+  // only a component placed in it, in rows of its own, keeps text per language.
+  if (storedWhole) return null;
   if (isStructureContainer(child)) {
     // A container inside keeps the one structure too, whatever its own flag says: no level of a
     // shared structure has rows of its own per language.
     if (open.has(child) || neverTranslatable(child)) return null;
     open.add(child);
+    // A component placed inside it is held in the container's value, stored as what holds it is.
     const nested = shapeOfLevel(
       child.type,
       child.fields ?? [],
       open,
-      components
+      components && { fieldsOf: components.fieldsOf, open: components.open }
     );
     open.delete(child);
     return nested;
@@ -390,11 +431,17 @@ function componentSlugsOf(field: StructuredField): string[] {
  * keep one structure across languages, as a group's or a repeater's rows do, and the text inside
  * is each language's. Read through each component's own fields (`fieldsOf`), every component it
  * places in turn; a component that reaches itself stops there.
+ *
+ * With `keptPerLanguage`, each component is read as its storage keeps it: one that keeps no value
+ * per language holds its text on its one row, every language's, and translates only what a
+ * component placed in it keeps per language in rows of its own. Without, every component's text
+ * is read as each language's.
  */
 export function componentStructureShape(
   field: StructuredField,
   fieldsOf: ComponentFieldsOf,
-  open: ReadonlySet<string> = new Set()
+  open: ReadonlySet<string> = new Set(),
+  keptPerLanguage?: (slug: string) => boolean
 ): SharedStructureShape | null {
   const slugs = componentSlugsOf(field);
   if (slugs.length === 0) return null;
@@ -408,10 +455,13 @@ export function componentStructureShape(
   for (const slug of slugs) {
     const fields = open.has(slug) ? undefined : fieldsOf(slug);
     if (!fields) continue;
-    const shape = shapeOfLevel(kind, fields, new WeakSet(), {
-      fieldsOf,
-      open: new Set([...open, slug]),
-    });
+    const shape = shapeOfLevel(
+      kind,
+      fields,
+      new WeakSet(),
+      { fieldsOf, open: new Set([...open, slug]), keptPerLanguage },
+      keptPerLanguage !== undefined && !keptPerLanguage(slug)
+    );
     // A type whose fields translate nothing keeps an empty shape: it still says what an instance
     // of it holds, so one changed to it reads none of another type's text.
     byType[slug] = shape ?? { kind, texts: [], inner: {} };
