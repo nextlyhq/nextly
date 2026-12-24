@@ -147,7 +147,9 @@ export function ProviderRow({
             : "Not used by any role yet"}
         </p>
         {(view?.warnings ?? []).map(warning => (
-          <WarningLine key={warning}>{warningWords(warning, name)}</WarningLine>
+          <WarningLine key={warning}>
+            {warningWords(warning, provider.kind, name)}
+          </WarningLine>
         ))}
       </div>
       <KeyActions
