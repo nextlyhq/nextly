@@ -1,6 +1,6 @@
 # @nextlyhq/admin-css
 
-## 0.0.2-alpha.106
+## 0.0.2-alpha.105.1
 
 ### Patch Changes
 

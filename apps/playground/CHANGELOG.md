@@ -5,21 +5,21 @@
 ### Patch Changes
 
 - Updated dependencies [[`e896c54`](https://github.com/nextlyhq/nextly/commit/e896c5492e1e73db761375656b83340e39675684)]:
-  - nextly@0.0.2-alpha.106
-  - @nextlyhq/admin@0.0.2-alpha.106
-  - @nextlyhq/blocks-engine@0.0.2-alpha.106
-  - @nextlyhq/blocks-react@0.0.2-alpha.106
-  - @nextlyhq/ui@0.0.2-alpha.106
-  - @nextlyhq/adapter-drizzle@0.0.2-alpha.106
-  - @nextlyhq/adapter-postgres@0.0.2-alpha.106
-  - @nextlyhq/adapter-mysql@0.0.2-alpha.106
-  - @nextlyhq/adapter-sqlite@0.0.2-alpha.106
-  - @nextlyhq/plugin-form-builder@0.0.2-alpha.106
-  - @nextlyhq/plugin-mcp@0.0.2-alpha.106
-  - @nextlyhq/plugin-page-builder@0.0.2-alpha.106
-  - @nextlyhq/plugin-seo@0.0.2-alpha.106
-  - @nextlyhq/plugin-sdk@0.0.2-alpha.106
-  - @nextlyhq/builder@0.0.2-alpha.106
+  - nextly@0.0.2-alpha.105.1
+  - @nextlyhq/admin@0.0.2-alpha.105.1
+  - @nextlyhq/blocks-engine@0.0.2-alpha.105.1
+  - @nextlyhq/blocks-react@0.0.2-alpha.105.1
+  - @nextlyhq/ui@0.0.2-alpha.105.1
+  - @nextlyhq/adapter-drizzle@0.0.2-alpha.105.1
+  - @nextlyhq/adapter-postgres@0.0.2-alpha.105.1
+  - @nextlyhq/adapter-mysql@0.0.2-alpha.105.1
+  - @nextlyhq/adapter-sqlite@0.0.2-alpha.105.1
+  - @nextlyhq/plugin-form-builder@0.0.2-alpha.105.1
+  - @nextlyhq/plugin-mcp@0.0.2-alpha.105.1
+  - @nextlyhq/plugin-page-builder@0.0.2-alpha.105.1
+  - @nextlyhq/plugin-seo@0.0.2-alpha.105.1
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.105.1
+  - @nextlyhq/builder@0.0.2-alpha.105.1
 
 ## 0.1.2-alpha.49
 
