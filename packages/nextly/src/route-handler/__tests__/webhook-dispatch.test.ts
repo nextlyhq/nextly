@@ -92,9 +92,11 @@ describe("handleWebhookRequest", () => {
     async method => {
       const res = await handleWebhookRequest(req, method, params);
 
-      expect(res.status).toBe(400);
-      expect(await res.json()).toEqual({
-        error: "Unknown webhook operation",
+      // A name no handler serves reaching here is the route parser and the
+      // handlers disagreeing: a server fault, in the one envelope.
+      expect(res.status).toBe(500);
+      expect(await res.json()).toMatchObject({
+        error: { code: "INTERNAL_ERROR" },
       });
       for (const fn of Object.values(handlers)) {
         expect(fn).not.toHaveBeenCalled();

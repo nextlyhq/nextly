@@ -54,7 +54,9 @@ function send(
       ...(body === undefined ? {} : { body }),
       headers: {
         ...(body === undefined ? {} : { "content-type": "application/json" }),
-        ...(cookie === undefined ? {} : { cookie }),
+        // A signed-in write names the site it came from, as a browser's does:
+        // the cross-site check refuses a session's write that names none.
+        ...(cookie === undefined ? {} : { cookie, origin: "http://localhost" }),
       },
     }),
     { params: Promise.resolve({ params: path }) }
