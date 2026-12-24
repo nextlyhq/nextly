@@ -223,14 +223,52 @@ describe.each(getConfiguredTestDialects())(
 
     it("records a permission change's epoch bump on a pool of one connection", async () => {
       const { ctx } = await boot(dialect);
+      const before = await within(refreshEpoch({ force: true }), 20_000);
 
-      // The bump written on the transaction, its re-read left for the commit.
+      // The bump made once the transaction commits.
       await within(
         ctx.db.transaction(() => bumpEpoch()),
         20_000
       );
 
-      expect(await within(refreshEpoch(), 20_000)).toEqual(expect.any(String));
+      expect(await within(refreshEpoch({ force: true }), 20_000)).not.toBe(
+        before
+      );
+    }, 60_000);
+
+    it("completes a role made inside a plugin's transaction on a pool of one connection", async () => {
+      const { t, ctx } = await boot(dialect);
+      const api = t.nextly as unknown as {
+        permissions: {
+          find(a: { limit: number }): Promise<{ items: { id: string }[] }>;
+        };
+        roles: {
+          create(a: { data: Record<string, unknown> }): Promise<{
+            item: { id: string };
+          }>;
+        };
+      };
+      // One permission the install seeded, read before the transaction.
+      const seeded = await api.permissions.find({ limit: 1 });
+      const granted = seeded.items[0]?.id;
+      if (granted === undefined) throw new Error("no permission seeded");
+
+      // A role's creation invalidates every cached permission answer: on the
+      // pool once the transaction commits, never inside it.
+      const made = await within(
+        ctx.db.transaction(() =>
+          api.roles.create({
+            data: {
+              name: "Made inside",
+              slug: "ptx-made-inside",
+              permissionIds: [granted],
+            },
+          })
+        ),
+        20_000
+      );
+
+      expect(made.item.id).toEqual(expect.any(String));
     }, 60_000);
 
     it("completes a save held as a published entry's draft on a pool of one connection", async () => {

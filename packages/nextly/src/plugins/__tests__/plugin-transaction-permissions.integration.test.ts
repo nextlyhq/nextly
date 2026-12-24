@@ -25,6 +25,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { userWhoMay } from "../../__tests__/fixtures/permission-holders";
 import { defineCollection, text } from "../../config";
 import { ServiceContainer } from "../../services/index";
+import { hasAnyPermission } from "../../services/lib/permissions";
 import {
   bumpEpoch,
   currentEpoch,
@@ -196,31 +197,91 @@ describe.each(getConfiguredTestDialects())(
       expect(await mayUpdate(person, id)).toBe(true);
     }, 60_000);
 
-    it("waits for the commit to read the epoch a bump forced, and drops it on a rollback", async () => {
+    it("bumps the epoch once the transaction commits, and not at all if it rolls back", async () => {
       const { ctx } = await boot(dialect);
       const before = await refreshEpoch({ force: true });
 
-      let during: string | undefined;
       await ctx.db.transaction(async () => {
         await bumpEpoch();
-        during = currentEpoch();
+        // Nothing moved yet, and nothing cached is trusted meanwhile.
+        expect(currentEpoch()).toBe(before);
+        expect(epochIsTrustworthy()).toBe(false);
       });
-      // Read once the commit lets it.
-      const after = await refreshEpoch();
-      expect(during).toBe(before);
-      expect(after).not.toBe(before);
+      // Moved by the commit itself, not by a refresh asked for later.
+      expect(currentEpoch()).not.toBe(before);
       expect(epochIsTrustworthy()).toBe(true);
 
       // A bump in a transaction that rolls back moves nothing.
-      const settled = await refreshEpoch({ force: true });
+      const settled = currentEpoch();
       await ctx.db
         .transaction(async () => {
           await bumpEpoch();
           throw new Error("the plugin gives up");
         })
         .catch(() => undefined);
+      expect(currentEpoch()).toBe(settled);
       expect(await refreshEpoch({ force: true })).toBe(settled);
     }, 60_000);
+
+    it.each([
+      ["with an answer cached before", true],
+      ["with nothing cached before", false],
+    ])(
+      "keeps no cached answer of a rolled-back grant, for any-of checks or an API key, %s",
+      async (_case, warm) => {
+        const { t, ctx, updater, roles } = await boot(dialect);
+        const { person } = await noteAndReader(t);
+        const keys = t.getService("apiKeyService") as unknown as {
+          createApiKey(
+            user: string,
+            input: Record<string, unknown>
+          ): Promise<{ key: string }>;
+        };
+        // A key that holds what its creator's roles hold.
+        const { key } = await keys.createApiKey(person, {
+          name: "the reader's key",
+          tokenType: "full-access",
+          expiresIn: "unlimited",
+        });
+        const access = (
+          t.nextly as unknown as {
+            access: {
+              checkApiKey(a: { rawKey: string }): Promise<{
+                permissions?: string[];
+              }>;
+            };
+          }
+        ).access;
+        const update = { action: "update", resource: NOTES };
+        const keyMayUpdate = async () =>
+          (
+            (await access.checkApiKey({ rawKey: key })).permissions ?? []
+          ).includes(`update-${NOTES}`);
+        // Asked first on the pool, so a cached answer exists to be replaced,
+        // unless the case asks with nothing cached.
+        if (warm) {
+          expect(await hasAnyPermission(person, [update])).toBe(false);
+          expect(await keyMayUpdate()).toBe(false);
+        }
+
+        let inside: { anyOf: boolean; key: boolean } | undefined;
+        await ctx.db
+          .transaction(async () => {
+            await roles.assignRoleToUser(person, updater);
+            inside = {
+              anyOf: await hasAnyPermission(person, [update]),
+              key: await keyMayUpdate(),
+            };
+            throw new Error("the plugin gives up");
+          })
+          .catch(() => undefined);
+
+        expect(inside).toEqual({ anyOf: true, key: true });
+        expect(await hasAnyPermission(person, [update])).toBe(false);
+        expect(await keyMayUpdate()).toBe(false);
+      },
+      60_000
+    );
 
     // A second connection: SQLite's one is held by the plugin's transaction.
     it.skipIf(dialect === "sqlite")(
@@ -279,6 +340,9 @@ describe.each(getConfiguredTestDialects())(
 
         expect(seen.first).toBe(true);
         expect(seen.second).toBe(dialect === "mysql");
+        // Whatever the transaction saw, none of it was kept: once it ends the
+        // revocation stands for every caller, MySQL's old snapshot included.
+        expect(await mayUpdate(person, id)).toBe(false);
       },
       60_000
     );
