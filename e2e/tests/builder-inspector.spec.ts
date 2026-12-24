@@ -1,7 +1,7 @@
 /**
  * The inspector's anatomy, in the real editor.
  *
- * - Selecting a heading shows its card (icon, type, description, menu), three
+ * - Selecting a heading shows its card (icon, type, ⓘ with its description, menu), three
  *   tabs, and on Style a bar naming the target, the device and the state; the
  *   bar follows a change of device and of state.
  * - The Style tab orders its sections Layout to Effects and places each
@@ -358,7 +358,13 @@ test.describe("the inspector", () => {
 
     const card = page.locator("[data-block-card]");
     await expect(card.getByRole("heading", { level: 2 })).toHaveText("Heading");
-    await expect(card).toContainText("A title for a page or section.");
+    // The description sits behind the card's ⓘ, not on a line of its own.
+    await expect(card).not.toContainText("A title for a page or section.");
+    await card.getByRole("button", { name: "About this block" }).click();
+    const about = page.getByRole("dialog", { name: "About this block" });
+    await expect(about).toHaveText("A title for a page or section.");
+    await page.keyboard.press("Escape");
+    await expect(about).toHaveCount(0);
     await expect(card.locator(".nx-block-icon")).toBeVisible();
     await expect(
       card.getByRole("button", { name: "Actions for Heading" })

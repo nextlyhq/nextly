@@ -8,8 +8,8 @@
  * - "Save as shared style…" runs from the target chip's menu, the dialog
  *   keeps focus, and the new style is listed there with Detach and Remove;
  *   choosing it turns the chip green and adds its line.
- * - The tab row and the bar stay on screen while a long Style tab scrolls,
- *   and keep their place in the keyboard order.
+ * - The block's line, the tab row and the bar stay on screen while a long
+ *   Style tab scrolls, and keep their place in the keyboard order.
  * - Editing Hover tints the sections and says so, in light and dark; axe
  *   finds nothing on the bar or the tinted sections in either theme, its
  *   contrast rule included.
@@ -338,9 +338,17 @@ test.describe("the editing bar", () => {
       }),
       "the target chip is on top, not covered"
     ).toBe(true);
-    // The block card scrolled away.
+    // The block's line stays in the sticky top with the tabs, above them,
+    // so the block being edited is named however far the tab scrolls.
     const card = await box(inspector(page).locator("[data-block-card]"));
-    expect(card.y + card.h).toBeLessThan(frame.y);
+    expect(
+      card.y,
+      "the block's line below the panel's top"
+    ).toBeGreaterThanOrEqual(frame.y - 1);
+    expect(
+      card.y + card.h,
+      "the block's line above the tab row"
+    ).toBeLessThanOrEqual(tabsBox.y + 1);
 
     // The keyboard order is the document's: tabs, then the bar's chips.
     const order = await inspector(page).evaluate(root => {
