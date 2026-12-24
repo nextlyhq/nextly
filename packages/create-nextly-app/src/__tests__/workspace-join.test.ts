@@ -563,10 +563,21 @@ describe("a scaffold inside a workspace", () => {
       expect(installs).toEqual([
         expect.objectContaining({ manager, cwd: repo }),
       ]);
-      // No repository of its own: it would hide the workspace from the folder.
-      expect(existsSync(join(repo, "apps/site/.git"))).toBe(false);
     }
   );
+
+  it("makes no repository in a project that joins a workspace outside any repository", async () => {
+    // Outside a repository, a scaffold would otherwise make one in the new
+    // folder, and every later lookup in it would stop at its `.git`.
+    await rm(join(repo, ".git"), { recursive: true, force: true });
+    await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
+    const { code } = await run(["--join-workspace"], USER_AGENTS.pnpm);
+    expect(code).toBe(0);
+    expect(existsSync(join(repo, "apps/site/.git"))).toBe(false);
+    expect(
+      (await findEnclosingWorkspace(join(repo, "apps/site")))?.listed
+    ).toBe(true);
+  });
 
   it("with --yes and no --join-workspace, changes no root file and installs nothing", async () => {
     await file("pnpm-workspace.yaml", "packages:\n  - packages/*\n");

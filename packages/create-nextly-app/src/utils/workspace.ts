@@ -114,20 +114,15 @@ async function workspaceManifest(
     ? await fs.readFile(yamlFile, "utf-8")
     : undefined;
   const pkgFile = path.join(dir, "package.json");
-  const pkgText = (await fs.pathExists(pkgFile))
-    ? await fs.readFile(pkgFile, "utf-8")
+  // A package.json that cannot be read declares nothing this can rely on.
+  const pkg: unknown = (await fs.pathExists(pkgFile))
+    ? await fs.readJson(pkgFile).catch(() => undefined)
     : undefined;
-  let pkg: unknown;
-  try {
-    pkg = pkgText === undefined ? undefined : JSON.parse(pkgText);
-  } catch {
-    pkg = undefined;
-  }
   // Any `workspaces` value declares one; whether it lists a folder is read below.
   const declaresWorkspaces = isObject(pkg) && pkg.workspaces !== undefined;
   const fromPackageJson = () => ({
     file: "package.json" as const,
-    globs: globsIn(pkgText ?? "", "package.json"),
+    globs: workspacesGlobs(pkg),
   });
   const fromYaml = () => ({
     file: "pnpm-workspace.yaml" as const,
@@ -368,6 +363,11 @@ function globsIn(
   } catch {
     return undefined;
   }
+  return workspacesGlobs(pkg);
+}
+
+/** A parsed package.json's `workspaces` globs: the array, or Yarn 1's `{ packages: [...] }`. */
+function workspacesGlobs(pkg: unknown): string[] | undefined {
   const workspaces = isObject(pkg) ? pkg.workspaces : undefined;
   return Array.isArray(workspaces)
     ? strings(workspaces)
