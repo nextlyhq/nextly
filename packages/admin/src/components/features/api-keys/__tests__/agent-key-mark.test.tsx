@@ -114,8 +114,13 @@ describe("EditApiKeyForm's agent mark", () => {
   it("starts from an unmarked key's mark, and submits it put on", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn();
+    // A key that ends: one that never ends can't be marked as an agent's.
     render(
-      <EditApiKeyForm apiKey={KEY} isPending={false} onSubmit={onSubmit} />
+      <EditApiKeyForm
+        apiKey={{ ...KEY, expiresAt: "2027-01-21T10:00:00.000Z" }}
+        isPending={false}
+        onSubmit={onSubmit}
+      />
     );
 
     expect(agentSwitch()).toHaveAttribute("aria-checked", "false");

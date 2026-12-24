@@ -70,6 +70,7 @@ import {
   isSampleContentPath,
   sampleContentNotShipped,
 } from "./database/seeders/sample-content";
+import { withTransactionBoundsDefault } from "./database/transaction-bounds";
 import { container } from "./di/container";
 import { handleEmailDeliveryRequest } from "./dispatcher/handlers/email-dispatcher";
 import {
@@ -138,6 +139,7 @@ import {
   handleGeneralSettingsRequest,
   handleUsageDataRequest,
   handleAIAccessRequest,
+  handlePluginSuperAdminEmailsRequest,
   handleEnvironmentRequest,
   handleDashboardRequest,
   handleDocumentLockRequest,
@@ -230,6 +232,8 @@ export const DIRECT_DISPATCH_SERVICES: ReadonlySet<string> = new Set<string>([
   "usageData",
   // The AI access setting (`/api/ai-access`).
   "aiAccess",
+  // The emails plugins may send the owners (`/api/plugin-super-admin-emails`).
+  "pluginSuperAdminEmails",
   // Whether the site is held (`/api/environment/held`).
   "environment",
   "languages",
@@ -501,6 +505,16 @@ async function serveServiceRequest(
       const { jobActionRoute } = await import("./api/jobs-action-route");
       return jobActionRoute(method, routeParams?.jobId ?? "")(req);
     }
+    // The "Email system alerts" setting. Imported when asked for, as the
+    // person actions are.
+    if (method === "readAlertEmails" || method === "changeAlertEmails") {
+      const { getSystemAlertEmails, updateSystemAlertEmails } = await import(
+        "./api/system-alert-emails"
+      );
+      return method === "readAlertEmails"
+        ? getSystemAlertEmails(req)
+        : updateSystemAlertEmails(req);
+    }
     throw NextlyError.notFound({
       message: `Unknown jobs operation: ${method}`,
       logContext: { service: "jobs", method },
@@ -579,6 +593,12 @@ async function serveServiceRequest(
   // Owns its auth and its body, and takes its two verbs only.
   if (service === "aiAccess") {
     return handleAIAccessRequest(req, httpMethod);
+  }
+
+  // ============ PLUGIN EMAILS TO OWNERS DIRECT DISPATCH ============
+  // Owns its auth and its body, and takes its two verbs only.
+  if (service === "pluginSuperAdminEmails") {
+    return handlePluginSuperAdminEmailsRequest(req, httpMethod);
   }
 
   // ==================== ENVIRONMENT DIRECT DISPATCH ====================
@@ -1223,8 +1243,12 @@ export function createDynamicHandlers(options?: {
         // One memo of access lookups per request, so every gate, rule and
         // field rule the request reaches asks the database about its caller
         // once rather than each time.
+        // And every transaction it opens held to the request bounds, so a
+        // save whose process stops part way never keeps its locks for good.
         return await runWithAccessMemo(() =>
-          runWithRestLimitGate(gate, handler)
+          withTransactionBoundsDefault(() =>
+            runWithRestLimitGate(gate, handler)
+          )
         );
       } finally {
         flattenedInRequest = currentFlattenedErrors();

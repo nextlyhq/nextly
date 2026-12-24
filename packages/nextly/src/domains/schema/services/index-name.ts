@@ -13,6 +13,7 @@
 // genuinely reachable; with letters outside ASCII it is reached sooner.
 
 import { NextlyError } from "../../../errors/nextly-error";
+import { fnv1a36 } from "../../../shared/lib/fnv1a";
 import { listMarkedUnique, uniqueNotOnListMessage } from "../field-rules";
 import { isMysqlTextOrBlobType } from "../pipeline/sql-templates/create-index";
 
@@ -163,22 +164,6 @@ export function movedForeignKeyName(
  */
 export function checkConstraintName(tableName: string, name: string): string {
   return boundedIdentifier(`ck_${tableName}_${name}`);
-}
-
-/**
- * A short, stable digest of a string.
- *
- * FNV-1a. Not for secrecy — only to tell apart two names a plain truncation
- * would merge, and to disambiguate a compound index whose joined column list
- * is not a unique description of it.
- */
-function fnv1a36(text: string): string {
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(36).padStart(7, "0");
 }
 
 /**

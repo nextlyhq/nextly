@@ -261,6 +261,44 @@ describe.each(getConfiguredTestDialects())(
       await pass();
       expect(codesOf(await rowOf(id))).toEqual([]);
     });
+    it("finishes its pass once a page it marked is deleted, and reports nothing for it", async () => {
+      // A page is judged with the header and footer its Layout draws, read by
+      // the page's id. Deleted, the page's mark still names it; reading it
+      // answered "Not found." and failed every jobs pass after, so the report
+      // never settled and the job's failure was mailed again each pass.
+      const page = await t.nextly.create({
+        collection: "pages",
+        data: {
+          title: "Spring sale",
+          slug: `spring-sale-${dialect}`,
+          // Its blocks field is what makes it judged, its Layout read with it.
+          content: pageWith([]),
+        },
+        overrideAccess: true,
+      });
+      await pass();
+      const key = documentKeyOf({
+        kind: "collection",
+        slug: "pages",
+        id: String(page.item.id),
+      });
+      const rowsOfPage = async () =>
+        (await t.adapter.select<Record<string, unknown>>(TABLE)).filter(
+          row => row.documentKey === key
+        );
+      await t.nextly.delete({
+        collection: "pages",
+        id: String(page.item.id),
+        overrideAccess: true,
+      });
+      // The pass finishes rather than throwing, and settles the page's mark
+      // with nothing to report, as a deleted entry's is.
+      await pass();
+      const rows = await rowsOfPage();
+      expect(rows.map(row => row.dirty ?? null)).toEqual(rows.map(() => null));
+      expect(rows.flatMap(row => codesOf(row))).toEqual([]);
+    });
+
     /**
      * The codes reported for a page planted past every check, as a save before
      * a schema change left it, then saved again with an edit beside it: the

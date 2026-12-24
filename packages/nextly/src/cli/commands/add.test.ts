@@ -36,6 +36,8 @@ const install = vi.hoisted(() => ({
   // Whether someone is at the terminal, and what each prompt asked.
   terminal: false,
   asked: [] as string[],
+  // How many package-manager runs had started when each prompt asked.
+  runsWhenAsked: [] as number[],
   // The folder the run's environment files were read from, if any.
   environment: undefined as string | undefined,
   // The plugins the site's config registers when it is loaded, by name.
@@ -136,6 +138,7 @@ vi.mock("@clack/prompts", async () => ({
   ...(await vi.importActual<typeof import("@clack/prompts")>("@clack/prompts")),
   text: async ({ message }: { message: string }) => {
     install.asked.push(message);
+    install.runsWhenAsked.push(install.runs.length);
     return "https://asked.example";
   },
   confirm: async (asked: { message: string; initialValue?: boolean }) => {
@@ -293,6 +296,26 @@ const ASKING = {
 `,
 };
 
+/**
+ * A plugin package that declares a function asking for the site's address,
+ * and for a colour scheme it can do without.
+ */
+const OPTIONAL = {
+  manifest: {
+    ...ASKING.manifest,
+    nextly: {
+      plugin: {
+        ...ASKING.manifest.nextly.plugin,
+        options: {
+          ...ASKING.manifest.nextly.plugin.options,
+          theme: { description: "The colour scheme", required: false },
+        },
+      },
+    },
+  },
+  entry: ASKING.entry,
+};
+
 describe("nextly plugins add", () => {
   let project: string;
   let output: string[];
@@ -312,6 +335,7 @@ describe("nextly plugins add", () => {
     install.notMigrated = false;
     install.terminal = false;
     install.asked = [];
+    install.runsWhenAsked = [];
     install.environment = undefined;
     install.configured = [];
     install.refuses = false;
@@ -562,12 +586,119 @@ describe("nextly plugins add", () => {
       );
     });
 
+    it("is asked for at the terminal before anything is installed", async () => {
+      await installed(ASKING);
+      registry = fixtureRegistry({
+        packages: {
+          "@acme/p": {
+            name: "@acme/p",
+            "dist-tags": { latest: "1.0.0" },
+            versions: { "1.0.0": ASKING.manifest },
+          },
+        },
+      });
+      install.terminal = true;
+      expect(await add()).toBeUndefined();
+      expect(install.asked).toEqual([
+        "The site's production address (siteUrl)",
+      ]);
+      // Asked once, with no install started yet.
+      expect(install.runsWhenAsked).toEqual([0]);
+      expect(install.runs).toEqual([
+        ["pnpm", "add", "--save-exact", "@acme/p@1.0.0"],
+      ]);
+      expect(await config()).toContain(
+        `plugins: [acme({ siteUrl: "https://asked.example" })],`
+      );
+    });
+
+    it("refuses without it naming the command that gives it and the line it writes", async () => {
+      await installed(ASKING);
+      const refused = await run("@acme/p", { skipInstall: true }).catch(
+        (error: unknown) => error
+      );
+      expect(refused).toMatchObject({
+        code: "PLUGIN_OPTION_MISSING",
+        what: '"@acme/p" needs siteUrl to be installed.',
+      });
+      expect((refused as { next: string }).next).toContain(
+        '`nextly plugins add @acme/p --option siteUrl=<value>`, which writes `acme({ siteUrl: "<value>" })` into nextly.config.ts'
+      );
+      expect(install.steps).toEqual([]);
+      expect(await config()).toBe(CONFIG);
+    });
+
     it("refuses an address that is not one, and changes nothing", async () => {
       await installed(ASKING);
       expect(
         await add({ skipInstall: true, option: ["siteUrl=example.com"] })
       ).toBe(1);
       expect(output.join("\n")).toContain("(PLUGIN_OPTION_INVALID)");
+      expect(await config()).toBe(CONFIG);
+    });
+  });
+
+  describe("a plugin with an option it can do without", () => {
+    it("writes nothing for it when it is left out, and does not ask for it", async () => {
+      await installed(OPTIONAL);
+      install.terminal = true;
+      expect(
+        await add({
+          skipInstall: true,
+          option: ["siteUrl=https://example.com"],
+        })
+      ).toBeUndefined();
+      expect(install.asked).toEqual([]);
+      expect(await config()).toContain(
+        `plugins: [acme({ siteUrl: "https://example.com" })],`
+      );
+    });
+
+    it("writes it as a required one is written when it is given", async () => {
+      await installed(OPTIONAL);
+      expect(
+        await add({
+          skipInstall: true,
+          option: ["siteUrl=https://example.com", "theme=dark"],
+        })
+      ).toBeUndefined();
+      expect(await config()).toContain(
+        `plugins: [acme({ siteUrl: "https://example.com", theme: "dark" })],`
+      );
+    });
+
+    it("still refuses the required one left out, and asks for it alone", async () => {
+      await installed(OPTIONAL);
+      await expect(run("@acme/p", { skipInstall: true })).rejects.toMatchObject(
+        {
+          code: "PLUGIN_OPTION_MISSING",
+          what: '"@acme/p" needs siteUrl to be installed.',
+        }
+      );
+      expect(await config()).toBe(CONFIG);
+
+      install.terminal = true;
+      expect(await add({ skipInstall: true })).toBeUndefined();
+      expect(install.asked).toEqual([
+        "The site's production address (siteUrl)",
+      ]);
+    });
+
+    it("is left out of the plan's entry, and named with its flag", async () => {
+      await installed(OPTIONAL);
+      expect(
+        await add({
+          skipInstall: true,
+          dryRun: true,
+          option: ["siteUrl=https://example.com"],
+        })
+      ).toBeUndefined();
+      const plan = printed.join("");
+      expect(plan).toContain('acme({ siteUrl: "https://example.com" })');
+      expect(plan).not.toContain("<theme>");
+      expect(plan).toContain(
+        "Not written unless given, as the plugin can do without them: theme (`--option theme=<value>`)."
+      );
       expect(await config()).toBe(CONFIG);
     });
   });
@@ -896,11 +1027,13 @@ export default defineConfig({ plugins });
 
     it("with --cwd given as a relative path, puts package.json and the lockfile back", async () => {
       // A project a short relative path names, below the folder the run
-      // starts in, as `--cwd app` names one.
+      // starts in, as `--cwd app` names one. Its parent is made first: a
+      // fresh install has no `node_modules/.cache`, and mkdtemp makes only
+      // the last part of the path.
       const { relative: relativeTo } = await import("node:path");
-      const below = await mkdtemp(
-        join(process.cwd(), "node_modules", ".cache", "nextly-add-relative-")
-      );
+      const cache = join(process.cwd(), "node_modules", ".cache");
+      await mkdir(cache, { recursive: true });
+      const below = await mkdtemp(join(cache, "nextly-add-relative-"));
       try {
         await writeFile(join(below, "pnpm-lock.yaml"), "");
         await writeFile(join(below, "package.json"), MANIFEST);
@@ -1471,6 +1604,10 @@ export default defineConfig({ plugins });
       expect(install.asked).toEqual([]);
       expect(printed.join("")).toMatch(
         /A real run would refuse: "@acme\/p" needs siteUrl/
+      );
+      // With the way to give it, as the real run's refusal says.
+      expect(printed.join("")).toContain(
+        "Run `nextly plugins add @acme/p --option siteUrl=<value>`"
       );
       expect(await config()).toBe(CONFIG);
     });

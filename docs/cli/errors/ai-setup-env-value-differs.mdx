@@ -1,0 +1,24 @@
+---
+title: AI_SETUP_ENV_VALUE_DIFFERS
+description: "`nextly ai setup` found the provider's key variable already holding another value in the project's environment file, which it never overwrites, so nothing was written."
+---
+
+## Cause
+
+`nextly ai setup` found the provider's key variable already holding another value in the project's environment file, which it never overwrites, so nothing was written.
+
+The provider's key variable already holds a different value in the project's environment file. `nextly ai setup` fills an empty `NAME=` line (as `nextly plugins add` writes one) and adds a missing one, but never overwrites a value: it may be a key in use, or one kept on purpose.
+
+## Fix
+
+- Edit the variable in the file yourself, or remove its line.
+- Run `nextly ai setup` again.
+
+## Example
+
+```text
+✗ OPENAI_API_KEY already holds a different value in .env.local, and `nextly ai setup` never overwrites one. Nothing was written.
+  Why:  The line may be a key in use, or one kept on purpose; replacing it could break whatever reads it.
+  Next: Edit OPENAI_API_KEY in .env.local yourself, or remove the line and run `nextly ai setup` again.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-env-value-differs  (AI_SETUP_ENV_VALUE_DIFFERS)
+```

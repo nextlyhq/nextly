@@ -27,11 +27,18 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
   {
     add: ["@nextlyhq/plugin-seo"],
     build: [],
+    ai: [],
+    "ai setup": ["--provider", "openai", "--yes", "--dry-run"],
+    "ai status": [],
+    "ai test": [],
     approvals: [],
     // A request ID as a site makes one; without `--site` the run is refused before anything is read.
     "approvals get": ["6f1d2c3b-4a5e-4f60-8b7a-9c0d1e2f3a4b"],
     "approvals list": [],
     "approvals reject": ["6f1d2c3b-4a5e-4f60-8b7a-9c0d1e2f3a4b"],
+    "api-keys": [],
+    // Without `--site` the run is refused before anything is read.
+    "api-keys request": ["--name", "Deploy bot", "--token-type", "read-only"],
     codemods: [],
     // A report over the test's own folder: it changes nothing.
     "codemods run": ["checked-server-calls"],
@@ -58,6 +65,8 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     "jobs resume": ["0b6f1c2e-6d0a-4c3e-9a51-2f1e8d7c4b39"],
     login: ["https://first-line.invalid"],
     logout: ["https://first-line.invalid"],
+    // Stopped at its first line, before the server would read standard input.
+    mcp: [],
     media: [],
     "media make-thumbnails": [],
     "media move-uploads": [],
@@ -85,6 +94,8 @@ export const FIRST_LINE_ARGUMENTS: Readonly<Record<string, readonly string[]>> =
     prune: [],
     "repair-columns": [],
     "setup-token": [],
+    setup: [],
+    "setup token": [],
     sites: [],
     // A site nothing answers at: the run stops at its first line before calling it.
     "sites add": ["first-line", "https://first-line.invalid"],

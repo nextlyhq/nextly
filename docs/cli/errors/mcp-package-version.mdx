@@ -1,0 +1,26 @@
+---
+title: MCP_PACKAGE_VERSION
+description: "`nextly mcp` found `@nextlyhq/plugin-mcp` in the project at another version than `nextly`, so no MCP server was started."
+---
+
+## Cause
+
+`nextly mcp` found `@nextlyhq/plugin-mcp` in the project at another version than `nextly`, so no MCP server was started.
+
+Every Nextly package versions in lockstep, and the server's tools are built from core's operation list, so `nextly mcp` loads the package only at exactly the version of `nextly`. It never fetches another version.
+
+## Fix
+
+- Run the install command the message names, which moves `@nextlyhq/plugin-mcp` to the version of `nextly`.
+- Or upgrade every Nextly package together with `nextly upgrade`, then restart your coding tool.
+
+## Example
+
+`nextly mcp` writes this on one line of standard error, with nothing on standard output: `✗ nextly mcp · <what happened> <what to do next> (<CODE>)`. The full shape is below.
+
+```text
+✗ @nextlyhq/plugin-mcp 0.0.2-alpha.94 is installed in this project, which is not the version of `nextly` it runs with, so no MCP server was started.
+  Why:  Every Nextly package versions in lockstep, and the server's tools are built from core's operation list, so `nextly mcp` loads only the package at exactly core's version, from the project, and never fetches one.
+  Next: Install the matching version with `pnpm add -D --save-exact @nextlyhq/plugin-mcp@0.0.2-alpha.95`, then restart your coding tool.
+  Docs: https://nextlyhq.com/docs/cli/errors/mcp-package-version  (MCP_PACKAGE_VERSION)
+```

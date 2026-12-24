@@ -37,9 +37,11 @@ export interface PinnedConnection {
   rollback(): Promise<unknown>;
   /**
    * Gives the connection back: to the pool, or, when `dirty`, closed and
-   * removed from it, because it may still be inside the transaction.
+   * removed from it, because it may still be inside the transaction. A
+   * connection that first puts its session back (MySQL's lock wait) settles
+   * once it is back, and nothing held runs before that.
    */
-  release(dirty: boolean): void;
+  release(dirty: boolean): void | Promise<void>;
   /**
    * Runs once the connection is back, whichever way the transaction ended,
    * before the caller hears of it: what was held until the transaction
@@ -48,6 +50,13 @@ export interface PinnedConnection {
    * rejects.
    */
   afterRelease?(dirty: boolean): Promise<void>;
+  /**
+   * The error a failed transaction reports, given the one it failed with:
+   * the server's own where it ended the connection's session part way (an
+   * idle bound), which names why where every later statement only says the
+   * connection is gone. Absent, the error it failed with.
+   */
+  failureOf?(error: unknown): unknown;
 }
 
 /**
@@ -98,10 +107,14 @@ export function pinTransactions<D extends DrizzleTransactor>(
       });
       outcome = { error: workFailure ? workFailure.error : error };
     } finally {
-      connection.release(dirty);
+      // Back before anything held runs or the caller hears, so an effect
+      // that opens a transaction takes one connection, not two.
+      await connection.release(dirty);
     }
     await connection.afterRelease?.(dirty);
-    if ("error" in outcome) throw outcome.error;
+    if ("error" in outcome) {
+      throw connection.failureOf?.(outcome.error) ?? outcome.error;
+    }
     return outcome.value;
   };
   // An own property over the prototype's method, on this handle alone.

@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
 
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
 /*
  * This package's own config. Vitest 5 no longer looks in parent folders for
  * one, so without it the package ran with no config at all, where Vitest 4
@@ -10,6 +13,7 @@ import { defineConfig } from "vitest/config";
  */
 export default defineConfig({
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },

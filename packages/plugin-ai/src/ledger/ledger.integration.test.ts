@@ -441,6 +441,21 @@ describe.each(getConfiguredTestDialects())(
           tokensOut: 18,
           estimatedCostMicroUsd: 1_157,
         });
+
+        // One grouping at a time: its lines alone, paged and counted alone,
+        // so a grouping after a long one is never left past the first page.
+        const byPerson = await t.route(
+          "GET",
+          "usage?month=2025-10&by=person&limit=1",
+          t.ownerKey
+        );
+        expect(byPerson.status).toBe(200);
+        const people = (await byPerson.json()) as {
+          items: { by: string }[];
+          meta: { total: number; hasNext: boolean };
+        };
+        expect(people.items.map(item => item.by)).toEqual(["person"]);
+        expect(people.meta).toMatchObject({ total: 2, hasNext: true });
       },
       SLOW
     );

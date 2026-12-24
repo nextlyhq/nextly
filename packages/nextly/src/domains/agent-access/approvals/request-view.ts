@@ -124,6 +124,13 @@ export const APPROVAL_REQUEST_VIEW = z.object({
             detail: z.string().optional(),
           })
           .nullable(),
+        /**
+         * Present, as true, where the operation's run hands a secret over (a
+         * new API key), which the approval page answers to its person once:
+         * so the page can say a lost hand-over's key may have been made. The
+         * secret itself is never part of the view.
+         */
+        handsOver: z.literal(true).optional(),
       })
     )
     .readonly(),
@@ -184,6 +191,7 @@ export function approvalRequestView(
       level: item.level,
       steps: item.steps,
       summary: item.summary,
+      ...(item.handsOver === true ? { handsOver: true as const } : {}),
     })),
     createdAt: new Date(row.createdAt).toISOString(),
     expiresAt: new Date(row.endsAt).toISOString(),
@@ -213,12 +221,18 @@ export type ApprovalPageView = ApprovalRequestView & {
   readonly machine: string | null;
   /** The device it was decided on, as its browser named itself. */
   readonly decidedDevice: string | null;
+  /**
+   * When its caller took it back, for a withdrawn request: the page says
+   * when. A withdrawal records no decision, so its last write is that time.
+   */
+  readonly withdrawnAt: string | null;
 };
 
 /**
  * `row` as its person reads it on the approval page at `now`: the caller's
  * view of it (`approvalRequestView`), with the running mark, the person's
- * name `person`, and the request's environment, machine and decision device.
+ * name `person`, and the request's environment, machine and decision device,
+ * and when it was withdrawn.
  *
  * @experimental
  */
@@ -236,5 +250,7 @@ export function approvalPageView(
     environment: row.environment,
     machine: row.machine,
     decidedDevice: row.decidedDevice,
+    withdrawnAt:
+      row.state === "withdrawn" ? new Date(row.updatedAt).toISOString() : null,
   };
 }

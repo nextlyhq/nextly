@@ -26,6 +26,7 @@ import { PageErrorFallback } from "@admin/components/shared/error-fallbacks";
 import { QueryErrorBoundary } from "@admin/components/shared/query-error-boundary";
 import { Link } from "@admin/components/ui/link";
 import { ROUTES } from "@admin/constants/routes";
+import { useContentTrail } from "@admin/lib/navigation/content-trail";
 
 import SinglesTable from "./components/SinglesTable";
 
@@ -35,14 +36,16 @@ import SinglesTable from "./components/SinglesTable";
  * Main page for viewing and managing Singles.
  */
 const SinglesPage: React.FC = () => {
+  // Where the list of Singles sits, by the one trail model: under Content.
+  const trail = useContentTrail({ kind: "view", name: "Singles" });
   return (
     <QueryErrorBoundary fallback={<PageErrorFallback />}>
       <PageContainer>
         {/* Breadcrumbs */}
         <Breadcrumbs
           items={[
-            { label: "Dashboard", href: ROUTES.DASHBOARD, isDashboard: true },
-            { label: "Singles" },
+            ...trail.steps.map(step => ({ ...step })),
+            { label: trail.current },
           ]}
           className="mb-6"
         />

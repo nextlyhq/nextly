@@ -88,16 +88,17 @@ const DECLARED = {
 
 /** A provider that records what it was asked, with every role mapped. */
 function stubProvider(roles: Partial<Record<string, boolean>> = {}) {
-  const settings = {
+  // Its own state, named apart from the contract's optional `settings()`.
+  const mapped = {
     roles: { vision: true, writer: true, embedding: true, ...roles },
   };
   const asked: AIProviderRunRequest[] = [];
   const provider = {
-    settings,
+    mapped,
     asked,
     permissions: { ...DECLARED },
     // Typed as the contract's answer, so a case may hand back fewer roles.
-    status: vi.fn((): AIProviderStatus => ({ roles: { ...settings.roles } })),
+    status: vi.fn((): AIProviderStatus => ({ roles: { ...mapped.roles } })),
     run: vi.fn(async (request: AIProviderRunRequest) => {
       asked.push(request);
       return { output: { alt: "A red bicycle" }, usage: USAGE };
@@ -355,7 +356,7 @@ describe("the environment switch", () => {
 
   it("keeps the provider's settings, so turning it back on restores AI as it was", async () => {
     const provider = stubProvider({ writer: false });
-    const before = structuredClone(provider.settings);
+    const before = structuredClone(provider.mapped);
     const { service, env } = setup({ provider });
     const on = await service.status(person());
 
@@ -363,7 +364,7 @@ describe("the environment switch", () => {
     await service.status(person());
     env.off = false;
 
-    expect(provider.settings).toEqual(before);
+    expect(provider.mapped).toEqual(before);
     await expect(service.status(person())).resolves.toEqual(on);
   });
 

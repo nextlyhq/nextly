@@ -1,4 +1,13 @@
 {
   "title": "AI",
-  "pages": ["index", "runs", "cache", "usage"]
+  "pages": [
+    "index",
+    "setup",
+    "settings",
+    "test",
+    "runs",
+    "instructions",
+    "cache",
+    "usage"
+  ]
 }

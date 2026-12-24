@@ -31,7 +31,10 @@ import type { HookRegistry } from "../../hooks/hook-registry";
 import { getHookRegistry } from "../../hooks/hook-registry";
 import { holdPluginsReady } from "../../init/start-in-flight";
 import { subscribeArchiveRebuilds } from "../../plugins/archive/rebuild-on-import";
-import { setPluginAuthDepsResolver } from "../../plugins/plugin-auth-provider";
+import {
+  closeAiAppAudiences,
+  setPluginAuthDepsResolver,
+} from "../../plugins/plugin-auth-provider";
 import type { PluginGrants } from "../../plugins/plugin-consent";
 import type {
   AdapterTransactions,
@@ -502,6 +505,10 @@ export async function initializePlugins(
       version: plugin.version,
     });
   }
+
+  // Every `init` has run: the AI-app audiences each door registered there are
+  // the ones this boot serves, and a later `registerAudience` throws.
+  closeAiAppAudiences();
 
   // The started plugins' archive `rebuild`s, subscribed to the event a data
   // run's end announces, recorded with the plugins' subscriptions, which the

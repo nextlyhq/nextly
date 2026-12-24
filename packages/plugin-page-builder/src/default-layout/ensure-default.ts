@@ -403,7 +403,9 @@ async function starterPlan(
   if (claim === null) return { kind: "make", starter };
   if (claim.record === "made") return { kind: "none" };
   const { set } = claim.record;
-  if (!(await layoutExists(deps.nextly, deps.slugs, set))) {
+  // A starter made as the site's default header and footer, in no set
+  // (`fresh-start`), has no set to wait for or adopt.
+  if (set === null || !(await layoutExists(deps.nextly, deps.slugs, set))) {
     return { kind: "none" };
   }
   const now = (deps.now ?? (() => new Date()))().getTime();
@@ -476,7 +478,7 @@ async function claimStarter(
   try {
     return await starter.record.claim(made);
   } catch (error) {
-    await removeSeed(deps, made.set);
+    if (made.set !== null) await removeSeed(deps, made.set);
     await removeStarterComponents({ ...deps, starter }, [
       made.header.id,
       made.footer.id,

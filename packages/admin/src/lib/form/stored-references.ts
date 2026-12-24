@@ -28,6 +28,7 @@ import {
 } from "nextly/field-group-type";
 
 import { storedValueOf } from "./default-values";
+import { instanceFields, nestedFields } from "./nested-fields";
 
 /** The key that marks a reference value as a placeholder. */
 export const RESTRICTED_REFERENCE = "__restrictedReference";
@@ -127,33 +128,6 @@ function mergeReference(populated: unknown, stored: unknown): unknown {
   const link = storedLinkOf(stored);
   if (!link) return populated;
   return populatedRowKey(populated) === link.key ? populated : link.placeholder;
-}
-
-/** The fields nested inside a group or a repeater. */
-export function nestedFields(field: FieldConfig): FieldConfig[] {
-  const fields = (field as { fields?: unknown }).fields;
-  return Array.isArray(fields) ? (fields as FieldConfig[]) : [];
-}
-
-/**
- * The fields of one field group instance, as the schema API enriches the
- * field: its component's under `componentFields`, or, in a dynamic zone, those
- * of the type the instance names, under `componentSchemas`.
- */
-export function instanceFields(
-  field: FieldConfig,
-  instance: Doc
-): FieldConfig[] {
-  const enriched = field as {
-    componentFields?: unknown;
-    componentSchemas?: Record<string, { fields?: unknown } | undefined>;
-  };
-  const type = readFieldGroupType(instance);
-  const fields =
-    (type === undefined
-      ? undefined
-      : enriched.componentSchemas?.[type]?.fields) ?? enriched.componentFields;
-  return Array.isArray(fields) ? (fields as FieldConfig[]) : [];
 }
 
 /**

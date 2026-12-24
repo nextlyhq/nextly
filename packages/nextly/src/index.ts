@@ -117,6 +117,20 @@ export {
   type PluginNoticeKindDeclaration,
 } from "./domains/notices/notice-kinds";
 
+// A plugin's emails to the site's owners: declared once with
+// `defineSuperAdminEmail`, listed in `contributes.superAdminEmails`, and sent
+// through `ctx.notify.superAdmins`. Re-exported by the plugin SDK.
+// @experimental
+export {
+  defineSuperAdminEmail,
+  type PluginNotifyApi,
+  type SuperAdminEmailDeclaration,
+  type SuperAdminEmailInput,
+  type SuperAdminEmailProblem,
+  type SuperAdminEmailResult,
+  type SuperAdminEmailSkipReason,
+} from "./domains/email/plugin-super-admin-email";
+
 // ============================================================
 // INITIALIZATION API
 // ============================================================
@@ -770,6 +784,8 @@ export {
   type PluginNavSection,
   type PluginAdminPanel,
   type PluginPanelGroup,
+  type PluginSettingsGroup,
+  type PluginSettingsPage,
   type PluginItemCount,
   type PluginHeaderContributions,
   type PluginHeaderSlotContributions,
@@ -783,6 +799,22 @@ export {
   type AdminPlaces,
   type CoreAdminPlaceId,
 } from "./plugins";
+// `ctx.auth.aiAppPasses`, the passes AI apps hold, for a plugin that opens a
+// door for them, and what its calls answer. @experimental with that door.
+export type {
+  AiAppPasses,
+  AiAppPassRefusal,
+  AiAppPassResult,
+  CheckedAiAppPass,
+} from "./auth/cli-credentials/ai-app-passes";
+export type {
+  AiAppConsent,
+  AiAppPassTokens,
+} from "./auth/cli-credentials/service";
+// The AI settings summary's schema, the one shape core reads a provider's
+// summary with and the AI plugin's settings operation publishes as its
+// output. @experimental while the AI contract settles.
+export { AI_SETTINGS_SUMMARY_SCHEMA } from "./domains/ai/ai-settings-summary";
 // The site's own origin while a request is handled, for a plugin judging
 // what the request writes. @experimental while the address rule settles.
 export { currentSiteOrigin } from "./shared/lib/get-base-url";

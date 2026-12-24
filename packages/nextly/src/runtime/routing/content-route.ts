@@ -474,6 +474,17 @@ export type DraftGrant =
        * visitor is entitled to.
        */
       readAs?: UserContext;
+      /**
+       * The site-relative path the granted document's working draft is served
+       * at, when the grant knows it: where its preview link sends its holder.
+       *
+       * A route that serves more than one kind of document at a path (a page,
+       * or a collection's entry drawn by a template) compares the path it was
+       * asked for with this before it treats the path as the granted
+       * document's, so a preview of one document never takes over the paths
+       * other documents hold.
+       */
+      at?: string;
     };
 
 /**
