@@ -76,15 +76,17 @@ import {
 import {
   describeKept,
   keptElements,
+  keptThroughRenames,
   pushElementOwners,
   refuseChangesToKeptElements,
   refuseRebuildsLosingKeptElements,
+  withGoingIndexDrops,
   withKeptElements,
 } from "../ownership/kept-elements";
 import {
   deletionsOfOperations,
-  removedElementsSourcesOn,
   refuseRemovingOthersElements,
+  removedElementsSourcesOn,
 } from "../ownership/removed-elements";
 import { generateRuntimeSchema } from "../services/runtime-schema-generator";
 
@@ -143,6 +145,7 @@ import {
   stripKitDropsOfKeptColumns,
   stripKitDropsOfLiveUniqueConstraints,
 } from "./filter-unsafe-statements";
+import { namedGoingWith, nameIndexesGoingWith } from "./going-index-questions";
 import { indexRestoreStatements } from "./index-restore";
 import {
   companionsHoldingBack,
@@ -839,6 +842,26 @@ function toNotificationScope(scope: MigrationJournalScope): MigrationScope {
   return { kind: scope.kind, slug: scope.slug };
 }
 
+/**
+ * The plugins the running configuration lists, as one push reads them (`getActiveConfiguredPlugins`):
+ * as published, for the check of what the push removes, which reads no plugin as gone where no
+ * configuration is published yet; as a list, empty in that case, for what the push keeps of each
+ * plugin's elements (`kept-elements.ts`), which keeps a plugin's elements when it is not listed;
+ * and as the cache key's part.
+ */
+function pushConfiguredPlugins(): {
+  configured: ReadonlySet<string> | undefined;
+  listed: ReadonlySet<string>;
+  cacheKey: string[] | null;
+} {
+  const configured = getActiveConfiguredPlugins();
+  return {
+    configured,
+    listed: configured ?? new Set<string>(),
+    cacheKey: configured === undefined ? null : [...configured].sort(),
+  };
+}
+
 export class PushSchemaPipeline {
   constructor(
     private deps: PushSchemaPipelineDeps,
@@ -900,7 +923,8 @@ export class PushSchemaPipeline {
     const extensions = getActiveExtensionSchema(dialect);
     // Every plugin the configuration lists, published with the schema: which owners still have
     // their parts, read once for the whole push (`kept-elements.ts`, `removed-elements.ts`).
-    const configuredPlugins = getActiveConfiguredPlugins();
+    const plugins = pushConfiguredPlugins();
+    const configuredPlugins = plugins.configured;
     const scope = computeJournalScope(
       source,
       args.uiTargetSlug,
@@ -948,7 +972,7 @@ export class PushSchemaPipeline {
       desired: args.desired,
       extensions: extensions?.fingerprint ?? null,
       withheld: currentWithheldScopeFields(),
-      configuredPlugins: [...configuredPlugins].sort(),
+      configuredPlugins: plugins.cacheKey,
     };
     const cachedSnapshot = getCachedSnapshot();
     if (cachedSnapshot !== undefined && dequal(cacheKey, cachedSnapshot)) {
@@ -1209,7 +1233,7 @@ export class PushSchemaPipeline {
           db,
           dialect,
           schema: extensions,
-          configuredPlugins,
+          configuredPlugins: plugins.listed,
           managedTables: managedTableNames,
           live: liveSnapshot,
           record: true,
@@ -1253,7 +1277,14 @@ export class PushSchemaPipeline {
           desiredSnapshot: snapshotBeforeRenames,
           planned: diffed,
         });
-        const allOperations = [...diffed, ...switches.ops];
+        // With the drop of each removed plugin's index that goes with a column the push drops, which
+        // the diff plans only for a name of Nextly's form (`withGoingIndexDrops`): it is dropped
+        // before its column, and the push's question names it.
+        const allOperations = withGoingIndexDrops({
+          operations: [...diffed, ...switches.ops],
+          owners: elementOwners,
+          live: liveSnapshot,
+        });
 
         // A UI save owns only the entity being edited. An operation targeting a code-first or
         // plugin-owned table is dropped here, BEFORE anything reads the operation set, because those
@@ -1327,15 +1358,23 @@ export class PushSchemaPipeline {
 
         // The questions this change asks: its rename candidates, and the classifier's events less
         // each drop a candidate covers (`pushQuestionSet`).
-        const { events: dispatchEvents } = pushQuestionSet({
-          candidates,
-          events: classificationResult.events,
-        });
+        // Each column drop, and each rename candidate whose "drop and add" drops a column, names
+        // the removed plugin's index that goes with it (`namedGoingWith`).
+        const { events: dispatchEvents, candidates: dispatchCandidates } =
+          namedGoingWith(
+            pushQuestionSet({
+              candidates,
+              events: classificationResult.events,
+            }),
+            judged,
+            elementOwners,
+            liveSnapshot
+          );
 
         const needsPrompt = candidates.length > 0 || dispatchEvents.length > 0;
         const dispatchResult = needsPrompt
           ? await promptDispatcher.dispatch({
-              candidates,
+              candidates: dispatchCandidates,
               events: dispatchEvents,
               classification: classificationResult.level,
               channel: promptChannel,
@@ -1403,17 +1442,24 @@ export class PushSchemaPipeline {
         // A Schema Builder relationship this save renames keeps what its old column had: the keys
         // were planned before the renames were answered, so one its old column never had is taken
         // back from both the operations and the snapshot the rest of the apply builds from.
+        const withoutKeylessKeys = withoutKeysOnKeylessRenames(
+          allResolvedOps,
+          snapshotBeforeRenames,
+          liveSnapshot,
+          new Set(
+            Object.values(desired.collections)
+              .filter(c => c.builderOwned === true)
+              .map(c => c.tableName.toLowerCase())
+          )
+        );
+        // A removed plugin's index planned to go with a column the answers renamed instead is
+        // kept, on the column's new name (`keptThroughRenames`).
         const { operations: resolvedOps, desired: desiredSnapshot } =
-          withoutKeysOnKeylessRenames(
-            allResolvedOps,
-            snapshotBeforeRenames,
-            liveSnapshot,
-            new Set(
-              Object.values(desired.collections)
-                .filter(c => c.builderOwned === true)
-                .map(c => c.tableName.toLowerCase())
-            )
-          );
+          keptThroughRenames({
+            ...withoutKeylessKeys,
+            owners: elementOwners,
+            live: liveSnapshot,
+          });
         plannedThisTry = { resolvedOps, moved: moves.moved };
 
         // A column or table the push drops takes with it no element another owner built there (an
@@ -1421,21 +1467,25 @@ export class PushSchemaPipeline {
         // Judged on the answered plan, so a table or column the answers renamed keeps what it
         // carries rather than reading as dropped; refused here, before anything runs
         // (`removed-elements.ts`).
-        await refuseRemovingOthersElements({
-          deletions: deletionsOfOperations(resolvedOps),
-          exactNames: true,
-          dialect,
-          entity: "The schema change",
-          sources: removedElementsSourcesOn({
-            db,
+        // An index of a plugin no longer in the configuration that stands only on a removed column
+        // goes with it, and is named (`nameIndexesGoingWith`).
+        nameIndexesGoingWith(
+          await refuseRemovingOthersElements({
+            deletions: deletionsOfOperations(resolvedOps),
+            exactNames: true,
             dialect,
-            extensions,
-            configuredPlugins,
-            rows: elementOwners?.rows,
-          }),
-          // A push has the fields' columns, not their definitions: each column names its field.
-          fieldOf: (_table, column) => column,
-        });
+            entity: "The schema change",
+            sources: removedElementsSourcesOn({
+              db,
+              dialect,
+              extensions,
+              configuredPlugins,
+              rows: elementOwners?.rows,
+            }),
+            // A push has the fields' columns, not their definitions: each column names its field.
+            fieldOf: (_table, column) => column,
+          })
+        );
 
         // A column made NOT NULL over rows no answer fills is refused here, before anything runs:
         // every column the answered plan makes NOT NULL, not only those the classifier raised.

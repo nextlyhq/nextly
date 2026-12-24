@@ -7764,6 +7764,8 @@ export class SingleMutationService extends BaseService {
               draft: pending,
               replaces,
               names: [...suppliedFieldNames],
+              // Each instance told by its field, as the publish's save judges it.
+              definitions: shapeDefinitionsIn(fieldConfigs, componentResolver),
               putBack: existingDraft && {
                 live: storedForAccess,
                 paths: storedPaths,

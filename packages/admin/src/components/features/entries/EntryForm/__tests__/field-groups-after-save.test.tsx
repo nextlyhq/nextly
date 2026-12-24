@@ -95,13 +95,26 @@ let stored: Stored;
 let writes: Record<string, unknown>[];
 let made: number;
 
-/** An instance as stored from what a save sent: its own id kept, a new one given one. */
+/** A UUID: the server keeps a new instance's id only where it is one. */
+const UUID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** What the save itself writes in a new instance's empty `more`, as a field's hook can. */
+const FILLED = "filled by the save";
+
+/**
+ * An instance as stored from what a save sent: its own id kept, a new one given one. A new
+ * instance's empty `more` is filled, so what a save answers is told apart from what it was sent.
+ */
 function storedInstance(sent: unknown): Instance {
   const value = (sent ?? {}) as Partial<Instance>;
+  const known = [stored.card, ...stored.cards].some(
+    each => each.id === value.id
+  );
   return {
     id: value.id ?? `new-${++made}`,
     words: value.words ?? "",
-    more: value.more ?? "",
+    more: value.more || (known ? "" : FILLED),
   };
 }
 
@@ -221,7 +234,7 @@ afterEach(() => {
 describe.each(["entry", "Single"] as const)(
   "a %s's field groups across two saves, before the page reads it again",
   (kind: Kind) => {
-    it("shows every field group from a save's answer, a new instance with the id it was given, and a list changed again keeps them", async () => {
+    it("shows every field group from a save's answer, a new instance with the id the form gave it, and a list changed again keeps them", async () => {
       const user = userEvent.setup();
       render(
         kind === "entry" ? (
@@ -232,7 +245,7 @@ describe.each(["entry", "Single"] as const)(
       );
       await waitFor(() => expect(inputsNamed("words")).toHaveLength(3));
 
-      // A new instance added to the list, which only the save's answer gives an id.
+      // A new instance added to the list, which the form gives a UUID of its own.
       const teaser = inputsNamed("teaser")[0]!;
       await user.clear(teaser);
       await user.type(teaser, "t1");
@@ -243,7 +256,8 @@ describe.each(["entry", "Single"] as const)(
       await user.type(inputsNamed("words").at(-1)!, "three words");
       await save(user);
       expect(writes[0]!.cards).toHaveLength(3);
-      expect((writes[0]!.cards as { id?: string }[])[2]!.id).toBeUndefined();
+      const added = (writes[0]!.cards as { id?: string }[])[2]!.id;
+      expect(added).toMatch(UUID);
 
       // Every field group as the answer stored it, none emptied.
       expect(valuesOf("words")).toEqual([
@@ -256,7 +270,7 @@ describe.each(["entry", "Single"] as const)(
         "card more",
         "one more",
         "two more",
-        "",
+        FILLED,
       ]);
 
       const second = inputsNamed("words")[2]!;
@@ -264,14 +278,14 @@ describe.each(["entry", "Single"] as const)(
       await user.type(second, "changed");
       await save(user);
 
-      // The second save sent every instance with its id, the new one's taken from the answer,
-      // so nothing is stored anew.
+      // The second save sent every instance with its id, the new one's the one it was added with,
+      // and the value the save filled in, so nothing is stored anew.
       expect(writes[1]).toMatchObject({
         card: { id: "c1", words: "card words", more: "card more" },
         cards: [
           { id: "i1", words: "one words", more: "one more" },
           { id: "i2", words: "changed", more: "two more" },
-          { id: "new-1", words: "three words", more: "" },
+          { id: added, words: "three words", more: FILLED },
         ],
       });
       expect(stored.card).toEqual({
@@ -282,7 +296,7 @@ describe.each(["entry", "Single"] as const)(
       expect(stored.cards).toEqual([
         { id: "i1", words: "one words", more: "one more" },
         { id: "i2", words: "changed", more: "two more" },
-        { id: "new-1", words: "three words", more: "" },
+        { id: added, words: "three words", more: FILLED },
       ]);
     });
   }
