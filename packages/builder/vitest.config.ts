@@ -1,5 +1,8 @@
 import { defineConfig } from "vitest/config";
 
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
 import { TEST_GLOBS } from "./src/source-modules";
 
 /**
@@ -38,6 +41,7 @@ import { TEST_GLOBS } from "./src/source-modules";
 
 export default defineConfig({
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },

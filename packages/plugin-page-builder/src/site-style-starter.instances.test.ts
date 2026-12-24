@@ -43,14 +43,22 @@ describe("the new-site finding, judged by one copy of the module and read by ano
     await judge(one, key, true);
     // CONTROL: one copy judges and reads.
     expect(one.firstTokensOf(key, undefined)()).toEqual({
-      tokens: [...one.STARTER_DESIGN_VALUES, ...one.STARTER_HEADING_SIZES],
+      tokens: [
+        ...one.STARTER_DESIGN_VALUES,
+        ...one.STARTER_HEADING_SIZES,
+        ...one.STARTER_WIDTHS,
+      ],
       fluidRange: DEFAULT_FLUID_RANGE,
     });
 
     const other = await freshCopy();
     expect(other).not.toBe(one);
     expect(other.firstTokensOf(key, undefined)()).toEqual({
-      tokens: [...other.STARTER_DESIGN_VALUES, ...other.STARTER_HEADING_SIZES],
+      tokens: [
+        ...other.STARTER_DESIGN_VALUES,
+        ...other.STARTER_HEADING_SIZES,
+        ...other.STARTER_WIDTHS,
+      ],
       fluidRange: DEFAULT_FLUID_RANGE,
     });
   });

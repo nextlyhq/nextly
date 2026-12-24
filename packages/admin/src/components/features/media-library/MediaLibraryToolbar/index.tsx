@@ -103,10 +103,17 @@ export interface MediaLibraryToolbarProps {
   /** `<field>-<order>`, as the sort menu's values are written. */
   sort: { value: string; onChange: (value: string) => void };
   view: {
-    mode: ViewMode;
+    /** The view on screen; none while Media waits to know the person's. */
+    mode: ViewMode | undefined;
     onChange: (mode: ViewMode) => void;
     hiddenColumns: Set<string>;
     onToggleColumn: (key: string) => void;
+    /**
+     * While the view is not known, whether the list is the likely one (the
+     * loading outline's guess): Columns' place is then kept, so the row does
+     * not move as the list arrives under a pointer already on it.
+     */
+    listLikely?: boolean;
   };
   folderTree: { visible: boolean; onToggle: () => void };
   /**
@@ -256,7 +263,8 @@ function ViewModeToggle({
   value,
   onChange,
 }: {
-  value: ViewMode;
+  /** None pressed while the person's view is not known yet. */
+  value: ViewMode | undefined;
   onChange: (mode: ViewMode) => void;
 }): React.JSX.Element {
   const modes = [
@@ -479,6 +487,15 @@ export function MediaLibraryToolbar({
             <ColumnsMenu
               hiddenColumns={view.hiddenColumns}
               onToggleColumn={view.onToggleColumn}
+            />
+          )}
+          {view.mode === undefined && view.listLikely === true && (
+            // Columns' place, the size of its button and shown at the same
+            // widths, holding nothing a person or a reader can reach.
+            <span
+              aria-hidden="true"
+              data-columns-place=""
+              className="invisible hidden h-[var(--nx-control-height)] w-[var(--nx-control-height)] shrink-0 @5xl/media-toolbar:block"
             />
           )}
         </div>

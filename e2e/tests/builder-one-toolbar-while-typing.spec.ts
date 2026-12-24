@@ -327,7 +327,7 @@ test.afterAll(async ({ browser }) => {
 });
 
 test.describe("one toolbar while typing", () => {
-  test("a Text: its toolbar holds B, I, Link and Turn into, never over the words, with the block's actions under ⋯", async ({
+  test("a Text: its toolbar holds B, I, Link, the two colors and Turn into, never over the words, with the block's actions under ⋯", async ({
     page,
   }) => {
     test.slow();
@@ -344,10 +344,12 @@ test.describe("one toolbar while typing", () => {
     await selectFirstWords(page, "Your editors".length);
     const bar = await expectOneToolbarClearOf(page, text);
     const names = await buttonNames(bar);
-    expect(names.slice(0, 5)).toEqual([
+    expect(names.slice(0, 7)).toEqual([
       "Bold",
       "Italic",
       "Link",
+      "Text color",
+      "Highlight",
       "Clear formatting",
       "Turn into",
     ]);
@@ -403,10 +405,12 @@ test.describe("one toolbar while typing", () => {
     await selectFirstWords(page, "Your editors".length);
     const bar = await expectOneToolbarClearOf(page, text);
     const names = await buttonNames(bar);
-    expect(names.slice(0, 9)).toEqual([
+    expect(names.slice(0, 11)).toEqual([
       "Bold",
       "Italic",
       "Link",
+      "Text color",
+      "Highlight",
       "Clear formatting",
       "Heading 2",
       "Heading 3",

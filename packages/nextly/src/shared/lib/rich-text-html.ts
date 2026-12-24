@@ -12,6 +12,7 @@ import {
   codeTokenClass,
   isFollowedLink,
   isRichTextValue,
+  isVideoId,
   formatsDrawnByStyle,
   TEXT_FORMAT,
 } from "@nextlyhq/blocks-engine";
@@ -164,11 +165,27 @@ export type RichTextStyles = "default" | "none";
 export interface RichTextHtmlOptions {
   /** @default "default" */
   styles?: RichTextStyles;
+  /**
+   * The prefix the site writes its own CSS variables under, for text in a
+   * color the site defines: such text is stored as a reference to the color
+   * and written as `var(<prefix><name>)`, which the page's CSS gives a value.
+   *
+   * Nothing here knows the site's own prefix, so a site that changed it must
+   * pass it: under the default, its CSS would define no such variable, and the
+   * text would be drawn in the color of what is around it.
+   *
+   * @default "--site-"
+   */
+  tokenPrefix?: string;
 }
 
-/** What every serializer is handed: whether Nextly's look is left out. */
+/**
+ * What every serializer is handed: whether Nextly's look is left out, and the
+ * prefix the site's own CSS variables are written under, when one was given.
+ */
 interface RenderContext {
   readonly classOnly: boolean;
+  readonly tokenPrefix?: string | undefined;
 }
 
 /** The class naming an element, in the namespace every class here shares. */
@@ -347,7 +364,9 @@ function serializeTextNode(
   // way; the point of sharing the reader is that they cannot differ.
   let inner = escapeHtml(text);
   if (node.style && typeof node.style === "string" && node.style.trim()) {
-    const safeStyle = sanitizeInlineStyle(node.style, format);
+    const safeStyle = sanitizeInlineStyle(node.style, format, {
+      tokenPrefix: ctx.tokenPrefix,
+    });
     if (safeStyle) {
       inner = `<span style="${escapeHtml(safeStyle)}">${inner}</span>`;
     }
@@ -586,17 +605,18 @@ function serializeVideoNode(
   node: LexicalSerializedNode,
   ctx: RenderContext
 ): string {
-  const provider = node.provider || "unknown";
-  const videoId = node.videoId || "";
+  const { provider, videoId } = node;
 
-  let embedUrl = "";
-  if (provider === "youtube") {
-    embedUrl = `https://www.youtube-nocookie.com/embed/${escapeHtml(videoId)}`;
-  } else if (provider === "vimeo") {
-    embedUrl = `https://player.vimeo.com/video/${escapeHtml(videoId)}`;
-  }
-
-  if (!embedUrl) return "";
+  // The id must be one its provider plays, by the engine's rule the page
+  // renderer asks too, before it is placed in the player address: escaping it
+  // keeps it inside the attribute but not inside the path, so a crafted id
+  // could otherwise carry a `../`, a query or a redirect to the provider. A
+  // video whose id is not one draws nothing, as it does on the page.
+  if (!isVideoId(provider, videoId)) return "";
+  const embedUrl =
+    provider === "youtube"
+      ? `https://www.youtube-nocookie.com/embed/${escapeHtml(videoId)}`
+      : `https://player.vimeo.com/video/${escapeHtml(videoId)}`;
 
   // Nextly's look holds the frame at 16:9; in class-only output the site's
   // stylesheet sizes `.nextly-rich-text-video` itself.
@@ -986,7 +1006,8 @@ function serializeNode(
  *
  * @param value - the stored Lexical document
  * @param options - `styles: "none"` for HTML a site styles with its own CSS:
- *   classes only, and no style Nextly adds (`RichTextStyles`)
+ *   classes only, and no style Nextly adds (`RichTextStyles`);
+ *   `tokenPrefix` for a site whose CSS variables have a prefix of their own
  * @returns the HTML, or `null` for a value with no document to read
  */
 export function convertRichTextToHtml(
@@ -998,7 +1019,10 @@ export function convertRichTextToHtml(
   }
 
   try {
-    return serializeNode(value.root, { classOnly: options.styles === "none" });
+    return serializeNode(value.root, {
+      classOnly: options.styles === "none",
+      tokenPrefix: options.tokenPrefix,
+    });
   } catch (error) {
     consoleLogger.error(
       "[RichTextHtmlConverter] Failed to convert rich text to HTML",

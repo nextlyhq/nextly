@@ -1,6 +1,8 @@
+import type { AccountStatus } from "../flows/account-status";
 import type { InvitationData } from "../flows/invitations";
 import type { SignedInAccount } from "../flows/sessions";
 import type { CookieKind, CookieWrite } from "../http/cookies";
+import type { LinkPage } from "../http/link-arrival";
 
 /**
  * A visitor as the server functions see them: the limiter's key for their
@@ -262,6 +264,21 @@ export interface AccountsServer {
    *   `data.reason` `"already-active"`
    */
   reactivateAccount(input: ForAccount): Promise<AccountOutcome>;
+  /**
+   * For the site's own code: where the account stands, as a union on
+   * `status`: `active` (with whether its address is verified),
+   * `deactivated` (with when), or `deleted`, which is also the answer for an
+   * id that never named an account, since deleting one keeps nothing of it.
+   * Reads only, and records nothing.
+   *
+   * Core's lookup by id (`principals.byId`) still answers `null` for a
+   * deactivated account and a deleted one alike, because its answer acts as
+   * the person; this is where a site tells the two apart, so it clears what
+   * it holds for an account only once it is deleted.
+   *
+   * @experimental
+   */
+  accountStatus(input: ForAccount): Promise<AccountStatus>;
 
   /**
    * The visitor a request carries: its network key and the plugin's
@@ -285,4 +302,21 @@ export interface AccountsServer {
   signInPath(returnTo?: string): string;
   /** How to write a cookie change: its name, value and attributes. */
   cookieWrite(change: AccountCookieChange): CookieWrite;
+  /**
+   * The cookie that keeps a link page's token, which the site's Proxy set
+   * when the visitor arrived from the link: its name, which the page's
+   * action reads the token by when the form sends none, and the write that
+   * removes it once the confirmation went through, marked `Secure` as the
+   * arrival marked it, by the request's `headers`. Undefined on a site that
+   * keeps link tokens in the address, as by default: there is no cookie.
+   */
+  linkCookie(
+    page: LinkPage,
+    headers: Headers
+  ):
+    | {
+        readonly name: string;
+        readonly clear: CookieWrite;
+      }
+    | undefined;
 }

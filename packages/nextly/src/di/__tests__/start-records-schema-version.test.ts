@@ -21,11 +21,11 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const registerText = readFileSync(
-  fileURLToPath(new URL("../register.ts", import.meta.url)),
+  fileURLToPath(new URL("../boot/register-services-once.ts", import.meta.url)),
   "utf8"
 );
 
-/** `text`'s offset in `register.ts`, required to be there. */
+/** `text`'s offset in `registerServicesOnce`'s module, required to be there. */
 function at(text: string): number {
   const offset = registerText.indexOf(text);
   expect(offset, text).toBeGreaterThan(-1);
@@ -34,7 +34,7 @@ function at(text: string): number {
 
 describe("the start's record of the schema version it loaded at", () => {
   it("reads the version before the start's shared registry reads begin", () => {
-    expect(at("await versionBeforeLoading(adapter)")).toBeLessThan(
+    expect(at("await versionBeforeLoading(adapter, {")).toBeLessThan(
       at("if (structure.productionStart) beginStartReads(adapter)")
     );
   });

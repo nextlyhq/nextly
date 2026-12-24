@@ -11,6 +11,10 @@
  * - Apply field selection to filter response data
  */
 
+// The service's helpers and the types of its reads live in `./collection-query/`, one module
+// per area; this file keeps the service and re-exports what it always exported, so every
+// import of it keeps working.
+
 import { AsyncLocalStorage } from "node:async_hooks";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
@@ -51,16 +55,14 @@ import {
   asNotMigrated,
   collectionNotMigrated,
 } from "../../../database/with-db-errors";
-import { container } from "../../../di/container";
 import { errorEnvelopeFields } from "../../../errors/from-service-envelope";
 import { NextlyError } from "../../../errors/nextly-error";
-import type { ValidationPublicData } from "../../../errors/public-data";
 import { getFilterRegistry, FilterSeams } from "../../../filters";
 import {
   resolveRequestFacts,
   type ResolvedRequestFacts,
 } from "../../../hooks/request-facts";
-import { toCamelCase, toSnakeCase } from "../../../lib/case-conversion";
+import { toSnakeCase } from "../../../lib/case-conversion";
 import { statusCondition } from "../../../lib/status-condition";
 import {
   expansionStatusScope,
@@ -105,7 +107,6 @@ import {
 } from "../../../services/collections/trust-grant";
 import type { FieldGroupDataService } from "../../../services/field-groups/field-group-data-service";
 import type { Logger } from "../../../services/shared";
-import { addressableFields } from "../../../shared/addressable-fields";
 import { BaseService } from "../../../shared/base-service";
 import {
   convertTimestampsToCamelCase,
@@ -135,7 +136,6 @@ import {
 import {
   type FieldGroupReach,
   hiddenColumnMatcher,
-  isPasswordFieldName,
   queriesPassword,
   reachesPasswordField,
   stripPasswordFieldValues,
@@ -210,6 +210,7 @@ import {
 } from "../../i18n/runtime/companion-readiness";
 import { withComponentShapes } from "../../i18n/runtime/component-shapes";
 import type { TranslationQueueWorkFilter } from "../../i18n/translation-queue-states";
+import { callerMayReadReleases } from "../../releases/caller-may-read-releases";
 import { inReleaseCondition } from "../../releases/in-release-condition";
 import {
   NO_DECISIONS,
@@ -219,9 +220,7 @@ import {
   NO_RELEASE_VISIBILITY,
   type ReleaseVisibility,
 } from "../../releases/release-visibility";
-import type { ReleasesService } from "../../releases/services/releases-service";
 import {
-  DEFAULT_DECIMAL_SCALE,
   getColumnDescriptor,
   getSystemColumnDescriptors,
   type ColumnDescriptor,
@@ -278,20 +277,11 @@ import {
   refuseFilterProblems,
   unknownFieldProblem,
 } from "../query/filter-shape";
-import {
-  declaredAsStored,
-  groupKeyDeclarationProblem,
-} from "../query/group-key-declaration";
 import { orderBySortKeys } from "../query/sort-order";
-import {
-  timeseriesBoundOperand,
-  timeseriesBucketExpression,
-  timeseriesWindowIsStorable,
-} from "../query/timeseries-bucket";
+import { timeseriesBucketExpression } from "../query/timeseries-bucket";
 import {
   bucketStartToDbText,
   intervalWindow,
-  isTimeseriesInterval,
   type TimeseriesInterval,
   windowRowsEnd,
 } from "../query/timeseries-interval";
@@ -309,6 +299,51 @@ import {
 
 import type { CollectionAccessService } from "./collection-access-service";
 import type { CollectionHookService } from "./collection-hook-service";
+import { assertGroupKeyUsable, toBuckets } from "./collection-query/grouping";
+import type { DynamicSchema } from "./collection-query/read-fields";
+import {
+  collectionFieldsFor,
+  fieldTrustOf,
+  namesHiddenColumn,
+  translationConditionColumns,
+  readCallerOf,
+  addressedFieldsFor,
+} from "./collection-query/read-fields";
+import type { FilteredReadParams } from "./collection-query/read-params";
+import { cappedListTotal } from "./collection-query/read-params";
+import type {
+  DraftPromotionRefused,
+  QueryRefusalProblem,
+  WholeChangeEditsShared,
+} from "./collection-query/refusals";
+import { queryRefusalProblems } from "./collection-query/refusals";
+import type {
+  SettledRead,
+  SettledAccessToken,
+} from "./collection-query/settled-access";
+import {
+  idsCondition,
+  keyScopeOf,
+  WAITING_FILTER_CAP,
+  settledAccess,
+  settledReadIn,
+} from "./collection-query/settled-access";
+import type {
+  TimeseriesPoints,
+  GroupedRows,
+} from "./collection-query/timeseries";
+import {
+  assertDateColumn,
+  assertTimelinePreconditions,
+  MAX_GROUP_BUCKETS,
+  boundedIntervalCount,
+  assertUsableRowsEnd,
+  timelineReadPlanRequest,
+  assertBucketableInterval,
+  windowScope,
+  foldedIntoLast,
+  countedByBucket,
+} from "./collection-query/timeseries";
 import { effectiveRelationshipDepth } from "./collection-relationship-service";
 import type { CollectionServiceResult, UserContext } from "./collection-types";
 import {
@@ -319,942 +354,17 @@ import {
 } from "./collection-utils";
 import { entryDetails } from "./entry-details";
 
-/**
- * A collection's declared top-level fields.
- *
- * The stored record carries them under `schemaDefinition.fields` for a
- * Builder collection and `fields` for a code-first one. Read through one
- * function because the draft-overlay decision and the read assembly both need
- * them, and a second copy of this fallback would be a second place for the two
- * to disagree about what the collection declares.
- */
-/**
- * A collection's fields as they are ADDRESSED on this table, with unnamed
- * presentational containers flattened into the level they sit in.
- *
- * Deliberately not `collectionFieldsFor`, which answers a different question:
- * the top-level declarations, which is what the draft overlay and the filter
- * assembly need. A field nested in an unnamed group gets a column at THIS
- * level, so the runtime schema has it and the widget source advertises it,
- * while the top-level array never mentions it. Judging a group key from the
- * top-level array therefore found no declaration for a column that exists --
- * leaving a date field refused as storing no date, and a decimal grouped
- * without the scale its author declared.
- *
- * Uses the shared walk rather than a second traversal, at its default setting,
- * which treats every unnamed container as transparent. That is what core's own
- * callers use and is a superset of the narrower view the source builder takes,
- * so a column that exists always has a declaration here.
- *
- * NOT COVERED BY A TEST IN THIS SUITE, stated rather than left to look
- * covered. An unnamed container is a REGISTRY shape: the code-first config
- * refuses a field without a name (FIELD_NAME_REQUIRED), so `defineCollection`
- * cannot build the case and the harness these tests use builds collections
- * that way. Reverting this call to `collectionFieldsFor` fails nothing here.
- * What IS pinned is the other half of the mismatch --
- * `collection-sources.test.ts` proves the source publishes such a field as a
- * top-level date, so a guard reading the top-level array refuses something the
- * source advertised.
- */
-function addressedFieldsFor(collection: unknown): FieldDefinition[] {
-  return addressableFields(
-    collectionFieldsFor(collection)
-  ) as unknown as FieldDefinition[];
-}
+export { fieldTrustOf } from "./collection-query/read-fields";
 
-function collectionFieldsFor(collection: unknown): FieldDefinition[] {
-  const record = collection as Record<string, unknown>;
-  const schemaDefinition = record.schemaDefinition as
-    | Record<string, unknown>
-    | undefined;
-  return (schemaDefinition?.fields || record.fields || []) as FieldDefinition[];
-}
+export { MAX_GROUP_BUCKETS } from "./collection-query/timeseries";
 
-/**
- * Whether a component path names a hidden contributed column of `tableName`:
- * the whole path, which is the column the component predicate emits, or its
- * first segment, the column a deeper path is read out of.
- */
-function namesHiddenColumn(tableName: string, path: string): boolean {
-  const isHidden = hiddenColumnMatcher(tableName);
-  return isHidden(path) || isHidden(path.split(".")[0]);
-}
+export { queryRefusalProblems } from "./collection-query/refusals";
 
-/**
- * The companion table a translation condition reads: its name, the main table's id
- * column it joins on, every localized column, and the ones among them that are not text.
- */
-function translationConditionColumns(
-  companion: CompanionSchema,
-  mainIdColumn: unknown
-) {
-  return {
-    companionTableName: companion.companionTableName,
-    mainIdColumn,
-    localizedColumns: companion.localizedFields.map(f => f.column),
-    // A number, date or JSON column is non-blank when not null: compared
-    // with an empty string, PostgreSQL refuses the filter.
-    nonTextColumns: companion.localizedFields
-      .filter(f => f.nonText)
-      .map(f => f.column),
-  };
-}
-
-/**
- * Whether this read is trusted for FIELD contents, which is not the same as
- * being trusted for rows.
- *
- * `overrideAccess` grants both, and a caller may deliberately hand the field
- * half back with `enforceFieldAccess` — a preview link reads a never-published
- * row as trusted while still hiding fields its recipient may not see. The
- * filter, sort and search guards all protect field CONTENTS, so every one of
- * them must follow the field decision rather than the row one. Asked in a
- * single place because three callers agreeing today is not three callers that
- * stay agreed.
- */
-export function fieldTrustOf(params: {
-  overrideAccess?: boolean;
-  enforceFieldAccess?: boolean;
-}): boolean {
-  return params.overrideAccess === true && params.enforceFieldAccess !== true;
-}
-
-/**
- * How many buckets one grouped read may return.
- *
- * A group key with unbounded cardinality -- an id, a title, a timestamp --
- * produces one bucket per row, so an uncapped GROUP BY is a full table read
- * wearing an aggregate's name. The cap bounds the ANSWER, never the scan: the
- * database groups every matching row and this decides how many of the finished
- * buckets travel back.
- */
-export const MAX_GROUP_BUCKETS = 50;
-
-/**
- * How many intervals one timeseries may cover, and how many it covers by default.
- *
- * A timeseries is bounded by its WINDOW rather than by a cap on the answer, so
- * this bounds the read itself: the window's start becomes a lower bound on the
- * date column, which an index can serve. 366 covers a year of days without
- * letting an hourly request walk an unbounded history.
- */
-export const MAX_TIMESERIES_INTERVALS = 366;
-export const DEFAULT_TIMESERIES_INTERVALS = 30;
-
-/**
- * Refuse a window anchor that is not a real instant.
- *
- * `new Date("nonsense")` is a `Date` the type accepts and whose `getTime()` is
- * `NaN`, so it survives to build bucket starts that render as `Invalid Date`.
- * What happens next differs per dialect -- MySQL refuses it while building the
- * bound, PostgreSQL and SQLite carry it into the statement or into
- * `toISOString`, which throws -- so the same bad input answers a named 400 on
- * one database and a generic 500 on the others.
- *
- * Checked inside the plan, so it lands after authorization and BEFORE the read
- * hooks: `beforeOperation` and `beforeRead` are ordinary user code that writes
- * audit rows and spends rate-limit budget, and a request that was never going
- * to be answered must not charge the caller for it.
- */
-function assertUsableWindowAnchor(now: Date | undefined): void {
-  if (now === undefined) return;
-  if (now instanceof Date && Number.isFinite(now.getTime())) return;
-  throw NextlyError.validation({
-    errors: [
-      {
-        path: "now",
-        code: "TIMESERIES_WINDOW_INVALID",
-        message: "The instant a timeseries window ends at must be a real date.",
-      },
-    ],
-  });
-}
-
-/**
- * How many rows the database grouped into each bucket, keyed by its label.
- *
- * A row whose bucket is not text is dropped rather than coerced: every dialect
- * renders the bucket as a fixed-width string, so anything else means the
- * expression did not run as written and a coerced key would silently match no
- * generated interval.
- */
-function countedByBucket(
-  rows: Array<{ bucket: unknown; total: number | string | null }>
-): Map<string, number> {
-  const counted = new Map<string, number>();
-  for (const row of rows) {
-    if (typeof row.bucket === "string") {
-      counted.set(row.bucket, Number(row.total ?? 0));
-    }
-  }
-  return counted;
-}
-
-/**
- * `counted` with the rows grouped into the interval starting at `foldedStart`
- * added to the last interval's (`windowRowsEnd`): rows a database stored
- * rounded across the window's end, which the window's last interval counts.
- * The same counts when nothing is folded.
- */
-function foldedIntoLast(
-  counted: Map<string, number>,
-  lastStart: Date,
-  foldedStart: Date | undefined
-): Map<string, number> {
-  if (foldedStart === undefined) return counted;
-  const folded = counted.get(bucketStartToDbText(foldedStart)) ?? 0;
-  if (folded === 0) return counted;
-  const last = bucketStartToDbText(lastStart);
-  const merged = new Map(counted);
-  merged.set(last, (counted.get(last) ?? 0) + folded);
-  return merged;
-}
-
-/**
- * Refuses a rows end that is not a real instant, as an anchor that is not one
- * is refused (`assertUsableWindowAnchor`).
- */
-function assertUsableRowsEnd(rowsEnd: Date | undefined): void {
-  if (rowsEnd === undefined) return;
-  if (rowsEnd instanceof Date && Number.isFinite(rowsEnd.getTime())) return;
-  throw NextlyError.validation({
-    errors: [
-      {
-        path: "rowsEnd",
-        code: "TIMESERIES_WINDOW_INVALID",
-        message: "The instant a timeseries' rows end at must be a real date.",
-      },
-    ],
-  });
-}
-
-/**
- * The ends of the window the dialect can actually compare against, or
- * `undefined` when the window cannot contain a storable instant at all.
- *
- * Both ends compare the COLUMN rather than the bucketing expression, so an
- * index over the date can serve them; no index covers a computed value. A bound
- * the dialect cannot represent is OMITTED: on MySQL an out-of-range operand
- * renders as NULL, and `column >= NULL` matches nothing, so the predicate meant
- * to bound the scan would empty the answer. Omitting it is sound because the
- * column cannot store an instant outside that range.
- *
- * Whether the read happens at all is decided from the RAW endpoints rather than
- * from how many of them rendered. Dropping both ends means the window either
- * misses the storable range or surrounds it, and the two want opposite answers:
- * the first has nothing to read, while the second must scan unbounded because
- * every stored row falls inside it.
- *
- * Answers the OPERANDS rather than the comparisons, so the comparison is built
- * where the column still carries the type the schema gave it.
- */
-function windowScope(
-  window: Date[],
-  end: Date,
-  dialect: SupportedDialect
-): { from?: Date | SQL; to?: Date | SQL } | undefined {
-  const start = window[0];
-  if (!timeseriesWindowIsStorable(start, end, dialect)) return undefined;
-  const from = timeseriesBoundOperand(start, dialect);
-  const to = timeseriesBoundOperand(end, dialect, "end");
-  return {
-    ...(from === undefined ? {} : { from }),
-    ...(to === undefined ? {} : { to }),
-  };
-}
-
-/**
- * The read this timeline resolves its rows through.
- *
- * The date key travels as `groupBy`, so every refusal a grouped read already
- * makes applies unchanged: a field carrying a read rule, any spelling of it,
- * the owner column, a key naming no column. The two `require` flags move the
- * timeline's own preconditions inside the plan, where they land after
- * collection authorization and before the read hooks.
- *
- * `releaseNow` takes the REQUEST's clock, never the window anchor. Whether a
- * scheduled release has happened is a fact about the world at the moment of the
- * read, where the anchor is a reporting parameter the caller chooses -- so
- * anchoring a window on a future instant would make a draft scheduled for that
- * date count as published, and a timeline could then report rows an ordinary
- * read still hides. They are the same instant whenever the caller states no
- * anchor of its own, which is what keeps a release becoming due mid-read from
- * leaving the labels describing a later window than the row filter admitted.
- */
-function timelineReadPlanRequest(
-  params: FilteredReadParams & { dateField: string; interval: unknown },
-  anchor: Date,
-  requestNow: Date
-): FilteredReadParams {
-  return {
-    ...params,
-    groupBy: params.dateField,
-    requireTimestampGroupKey: true,
-    requireBucketableInterval: true,
-    now: anchor,
-    releaseNow: params.releaseNow ?? requestNow,
-  };
-}
-
-/**
- * The refusals a timeline makes before the read hooks run.
- *
- * Grouped into one step because they share a reason as well as a position:
- * each rejects a request that was never going to be answered, and
- * `beforeOperation` and `beforeRead` are ordinary user code that writes audit
- * rows and spends rate-limit budget. They sit after collection authorization,
- * so an untrusted caller naming a bad interval gets the access refusal rather
- * than a detailed validation response that confirms the collection exists.
- */
-function assertTimelinePreconditions(params: FilteredReadParams): void {
-  assertUsableWindowAnchor(params.now);
-  if (params.requireBucketableInterval === true) {
-    assertBucketableInterval(params.interval);
-  }
-}
-
-/** The interval, refused unless an expression exists for it. */
-function assertBucketableInterval(value: unknown): TimeseriesInterval {
-  if (isTimeseriesInterval(value)) return value;
-  throw NextlyError.validation({
-    errors: [
-      {
-        path: "interval",
-        code: "TIMESERIES_INTERVAL_UNSUPPORTED",
-        message: `"${String(value)}" is not an interval a timeseries can bucket by.`,
-      },
-    ],
-  });
-}
-
-/**
- * How many intervals the window covers, within the documented bound.
- *
- * `Number.isFinite` first, for the reason the bucket cap checks it: `Math.trunc`,
- * `Math.max` and `Math.min` all PRESERVE `NaN`, so a computed count arriving as
- * one would reach the window builder and throw rather than fall back to the
- * documented default.
- */
-function boundedIntervalCount(requested: unknown): number {
-  if (!Number.isFinite(requested)) return DEFAULT_TIMESERIES_INTERVALS;
-  return Math.min(
-    Math.max(1, Math.trunc(requested as number)),
-    MAX_TIMESERIES_INTERVALS
-  );
-}
-
-/**
- * Refuse a timeline over a column that does not store a date.
- *
- * Judged by the column's declared SHAPE rather than by the field's type name,
- * so a plugin field storing a timestamp is bucketable on the same terms as a
- * built-in one.
- */
-function assertDateColumn(
-  descriptor: ColumnDescriptor | undefined,
-  dateField: string
-): void {
-  if (descriptor?.kind === "timestamp") return;
-  throw NextlyError.validation({
-    errors: [
-      {
-        path: `dateField.${dateField}`,
-        code: "FIELD_NOT_A_DATE",
-        message: `"${dateField}" does not store a date, so its rows cannot be placed on a timeline.`,
-      },
-    ],
-  });
-}
-
-/** How many rows fall in each interval of a window, oldest interval first. */
-interface TimeseriesPoints {
-  points: { start: string; count: number }[];
-  interval: TimeseriesInterval;
-}
-
-/** Distinct values of one field with how many rows carry each. */
-interface GroupedRows {
-  buckets: { value: string | null; count: number }[];
-  /**
-   * Whether buckets were left out because the cap was reached.
-   *
-   * Reported for the reason `atLeast` is reported on a bounded count: a chart
-   * that silently omits categories reads as the whole picture, and a reader
-   * acts on the category it shows as largest.
-   */
-  truncated: boolean;
-}
-
-/**
- * A read's access, settled once: allowed, with the filter a read rule
- * answered where it answered one.
- */
-type SettledRead = { readonly denied: null; readonly filter?: RuleFilter };
-
-/**
- * The key a list's settled access is handed to its own count under. Private to
- * this module, so no other caller can make a count skip judging access: an
- * object without it carries nothing a count reads.
- */
-const SETTLED_ACCESS = Symbol("settled read access");
-
-/**
- * How many waiting parts `_waitingForMe` reads at most for one list. More
- * than this and the list keeps the documents of those it read, its total
- * marked a floor (`totalCapped`), as the waiting list's own is.
- */
-const WAITING_FILTER_CAP = 1000;
-
-/**
- * Ids bound per `IN` list: SQLite allows 999 bound values in a statement, the
- * lowest of the supported dialects, so a longer list is split.
- */
-const IDS_PER_IN = 500;
-
-/**
- * The scope of an API key's request, or undefined for anyone else's: a person's session carries a
- * scope too (`actorType: "user"`), and stands for the person, never for a key.
- */
-function keyScopeOf(
-  scope: AuthenticatedScope | undefined
-): AuthenticatedScope | undefined {
-  return scope?.actorType === "apiKey" ? scope : undefined;
-}
-
-/** The condition keeping the rows whose id is one of `ids`; none for no ids. */
-function idsCondition(idColumn: SQLWrapper, ids: readonly string[]): SQL {
-  if (ids.length === 0) return sql`1 = 0`;
-  const chunks: string[][] = [];
-  for (let at = 0; at < ids.length; at += IDS_PER_IN) {
-    chunks.push(ids.slice(at, at + IDS_PER_IN));
-  }
-  return or(...chunks.map(chunk => inArray(idColumn, chunk))) ?? sql`1 = 0`;
-}
-
-/** A list's settled access, as only this module can hand it to a count. */
-interface SettledAccessToken {
-  readonly [SETTLED_ACCESS]: SettledRead;
-}
-
-const settledAccess = (read: SettledRead): SettledAccessToken =>
-  Object.freeze({ [SETTLED_ACCESS]: read });
-
-/** The settled access a token carries, or none for anything else. */
-function settledReadIn(token: unknown): SettledRead | undefined {
-  if (token === null || typeof token !== "object") return undefined;
-  if (!Object.prototype.hasOwnProperty.call(token, SETTLED_ACCESS)) {
-    return undefined;
-  }
-  return (token as SettledAccessToken)[SETTLED_ACCESS];
-}
-
-/**
- * Everything a filtered read needs to settle the row set a caller is allowed
- * to see.
- *
- * Named rather than written inline at each call, because more than one
- * operation asks this same question and differs only in what it computes over
- * the rows the answer settles on. Two copies of the list would be two places
- * for a filter to be added to one read and forgotten on the other, and the
- * reads would then describe different row sets while looking alike.
- */
-interface FilteredReadParams {
-  collectionName: string;
-  user?: UserContext;
-  /**
-   * The identity field rules are judged for, when it is not `user`: the
-   * redaction basis of a trusted read that still enforces field access. The
-   * total beside a page narrows its search by the same fields the page did.
-   */
-  fieldAccessUser?: UserContext;
-  /**
-   * The instant the enclosing read resolved releases against.
-   *
-   * Set only by `listEntries`, which calls this as its own continuation. A
-   * standalone count takes its own clock; a nested one MUST take its
-   * parent's, or a release becoming due between the two makes the page report
-   * pre-release rows beside a post-release `totalDocs`.
-   */
-  releaseNow?: Date;
-  /** Search query to filter entries by searchable fields */
-  search?: string;
-  /** Where clause for advanced filtering */
-  where?: WhereFilter;
-  /** When true, bypass all access control checks */
-  overrideAccess?: boolean;
-  /**
-   * Enforce FIELD-level read rules even on a read that is otherwise trusted.
-   *
-   * Carried on the aggregate surface for the same reason the row scope is: the
-   * search narrowing drops searchable fields the caller may not read, and an
-   * aggregate resolved without this trusts every one of them. The page would
-   * then match on a narrowed set of fields while the total beside it matched on
-   * all of them — and `search=<guess>` against a withheld field becomes a
-   * probe whose answer is the count.
-   */
-  enforceFieldAccess?: boolean;
-  /**
-   * The instant a timeseries window ends at, when the caller named one.
-   *
-   * Carried on the shared params so the plan can refuse an unusable one before
-   * the read hooks run, rather than after.
-   */
-  now?: Date;
-  /**
-   * The interval a timeseries buckets by, when this read is one.
-   *
-   * Carried on the shared params so the plan can refuse an unusable one after
-   * collection authorization and before the read hooks, rather than before
-   * either.
-   */
-  interval?: unknown;
-  /** Whether the plan must refuse an interval it has no expression for. */
-  requireBucketableInterval?: boolean;
-  /**
-   * Refuse the group key unless the column it names stores a date.
-   *
-   * Carried on the params rather than checked by the caller after the fact, so
-   * the refusal happens inside the plan and therefore before the read hooks
-   * run. A timeline is the only read that needs it; a count and a bucket set
-   * group whatever scalar they were given.
-   */
-  requireTimestampGroupKey?: boolean;
-  /**
-   * This `where` was built by the framework from a route it was asked to
-   * render, not received from a request.
-   *
-   * Exempts it from `assertFilterableFields`, whose subject is a caller
-   * CHOOSING probe values against a field it may not read. Per-operation and
-   * never a config field, so a nested call cannot inherit it.
-   */
-  frameworkFilter?: boolean;
-  /**
-   * Which collections a trusted read may reach as relationships are expanded,
-   * asked per RELATED collection. Absent means every populated target inherits
-   * the caller's trust. Evaluated as `overrideAccess && trusted(target)`, so it
-   * can only ever narrow. See {@link RelatedRowReadContext.trusted}.
-   */
-  trusted?: TrustBound;
-  /**
-   * The route middleware already ran the RBAC gate for the authorizing
-   * operation; skip only that redundant re-check. Mirrors listEntries so the
-   * count beside a route-authorized enumeration answers the same question and
-   * does not fall back to 0 for update/delete-only callers.
-   */
-  routeAuthorized?: boolean;
-  /**
-   * The caller's authenticated scope, mirroring listEntries so a scoped key
-   * counts exactly the rows it can list.
-   */
-  authenticatedScope?: AuthenticatedScope;
-  /**
-   * The API key behind `authenticatedScope`, by id: what the waiting list
-   * names a key's caller by. Passed through only to build that caller for
-   * `_waitingForMe`; a scope with no key id keeps nothing there.
-   */
-  apiKeyId?: string;
-  /**
-   * Draft/Published filter override (only effective when collection.status === true).
-   * See listEntries for full semantics.
-   */
-  status?: StatusOption;
-  /**
-   * Requested content locale. Kept in parity with listEntries so a locale-scoped
-   * filter (M4c EXISTS) counts the same rows the page returns. For plain reads it has no
-   * effect on the count (localized display resolution is post-query).
-   */
-  locale?: string;
-  /** Fallback control (`false`/`"none"` disables fallback). */
-  fallbackLocale?: string | false;
-  /** `"all"`: every language's values are read beside the read's own. */
-  translations?: "all";
-  /**
-   * A grant waiving this collection's read hooks, issued to the plugin that
-   * declared it. Effective only for a collection it covers; see
-   * {@link readHooksWaived}.
-   */
-  hookExemptRead?: HookExemptRead;
-  /**
-   * Set by `listEntries`, which has already run the read hooks for this
-   * request and forwards the filter they settled on. A standalone count runs
-   * them itself, so the total answers the same question as a list would.
-   */
-  readHooksAlreadyRan?: boolean;
-  /**
-   * Language filter, already extracted by the caller (listEntries). When present it is
-   * applied directly instead of re-extracting `_translated` from `where` — listEntries strips
-   * `_translated` from the where it forwards, so re-extraction would find nothing and the count
-   * would over-count.
-   */
-  translationFilter?: TranslationStatusFilter;
-  /**
-   * The translation queue's condition, forwarded by `listEntries` from its own
-   * option of that name so the total counts the same documents the page lists.
-   * Never read from `where`, where the shape check refuses its key.
-   */
-  translationQueueFilter?: TranslationQueueWorkFilter;
-  /**
-   * Workflow conditions (`_pendingChange`, `_inRelease`), already extracted by
-   * the caller (listEntries), which strips them from the `where` it forwards
-   * exactly as it strips `_translated`.
-   */
-  workflowFilter?: WorkflowFilter;
-  /**
-   * Component table names and discriminator columns, already resolved by the
-   * caller (listEntries) for this same request.
-   *
-   * The list path resolves both to build its page, then asks for a total over
-   * the same filters, so without this the count repeats a registry lookup per
-   * component slug and a catalog introspection per table: column and index
-   * reads on Postgres and MySQL, a PRAGMA each on SQLite. A standalone count
-   * omits them and resolves its own.
-   */
-  resolvedComponentTables?: Map<string, string>;
-  resolvedComponentTypeColumns?: Map<string, string>;
-  /** Arbitrary data passed to hooks via context */
-  context?: Record<string, unknown>;
-  /** The HTTP request behind this operation, when one produced it. */
-  request?: Request;
-  /**
-   * The field whose distinct values become buckets.
-   *
-   * Judged by `assertQueryReadable` alongside `where` and `sort`, because the
-   * bucket set IS the distinct values of the column: grouping by a field the
-   * caller may not read hands back the whole value set at once, where a
-   * `where` yields it one probe at a time.
-   */
-  groupBy?: string;
-  /** See `listEntries`' `hiddenFields`: the same refusal, for an aggregate. */
-  hiddenFields?: HiddenFieldPaths;
-}
-
-/**
- * Refuse a group key that would disclose by grouping, or that names nothing.
- *
- * The owner column is stripped from responses and excluded from sort, because
- * ordering by it lets a caller target rows by creator; grouping by it is that
- * disclosure in one request -- a bucket per author with how much each wrote.
- * `assertGroupableField` does not reach it: that guard judges fields carrying
- * a read rule, and this is a system column carrying none.
- *
- * An unresolved column is refused rather than skipped, which is the deliberate
- * difference from the sort path. A dropped ORDER BY returns the right rows in
- * the wrong order; a dropped GROUP BY collapses every bucket into one row and
- * answers with a single total that reads exactly like a real one.
- *
- * A column a schema hook contributed as hidden is refused as one that is not
- * there. It is on the physical table, so the runtime schema resolves it, but
- * the entry API strips it from every row it returns — and an aggregate returns
- * no rows for that strip to act on, so its buckets would publish every
- * distinct stored value as a label. Whatever the caller's trust, because the
- * strip applies to trusted reads too.
- */
-function assertGroupKeyUsable(
-  groupBy: string,
-  column: unknown,
-  declaredFields: FieldDefinition[],
-  /** Whether a key names a hidden contributed column of the read's table. */
-  isHiddenColumn: (key: string) => boolean,
-  /** Whether the collection keeps its translatable fields per language. */
-  storedPerLanguage: boolean
-): FieldDefinition | undefined {
-  const snake = toSnakeCase(groupBy);
-  const isOwner =
-    groupBy === "created_by" ||
-    groupBy === "createdBy" ||
-    snake === "created_by";
-  if (isOwner) {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: `groupBy.${groupBy}`,
-          code: "FIELD_NOT_GROUPABLE",
-          message:
-            "Rows cannot be grouped by their creator. The buckets would report how many rows each user owns.",
-        },
-      ],
-    });
-  }
-  // Resolved BEFORE the missing-column refusal below, because a declared field
-  // can legitimately have no column on this table and the reason matters more
-  // than the absence.
-  const spelled = new Set([
-    groupBy,
-    toSnakeCase(groupBy),
-    toCamelCase(groupBy),
-  ]);
-  const declared = declaredFields.find(field => spelled.has(field.name));
-
-  const declaredProblem = groupKeyDeclarationProblem(
-    declaredAsStored(declared, storedPerLanguage),
-    groupBy
-  );
-  if (declaredProblem !== undefined) {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: `groupBy.${groupBy}`,
-          code: "FIELD_NOT_GROUPABLE",
-          message: declaredProblem,
-        },
-      ],
-    });
-  }
-
-  if (!column || isHiddenColumn(groupBy)) {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: `groupBy.${groupBy}`,
-          code: "FIELD_NOT_GROUPABLE",
-          message: `"${groupBy}" is not a column on this collection, so there is nothing to group by.`,
-        },
-      ],
-    });
-  }
-
-  // A password value never leaves the server, and the strip that enforces that
-  // works on ROWS. An aggregate returns none, so a bucket label would carry the
-  // stored hash out through a path with nothing on it to clear the value.
-  // `assertGroupableField` does not reach this: it judges fields carrying an
-  // `access.read` rule, and a password field's guarantee comes from its type.
-  if (isPasswordFieldName(declaredFields, groupBy)) {
-    throw NextlyError.validation({
-      errors: [
-        {
-          path: `groupBy.${groupBy}`,
-          code: "FIELD_NOT_GROUPABLE",
-          message:
-            "A password field cannot be grouped by. Its stored value never leaves the server, and buckets would carry it as their labels.",
-        },
-      ],
-    });
-  }
-
-  // Handed back rather than looked up again by the caller. The declaration is
-  // what decides how a bucket's value is rendered -- a decimal's scale, a
-  // date's interval -- and a second lookup is a second answer that has to
-  // agree with this one.
-  return declared;
-}
-
-/**
- * Bucket rows as the wire carries them.
- *
- * Annotated rather than inferred because the group column is resolved from a
- * dynamic schema, so the select cannot describe its own row shape. A date
- * travels as ISO rather than through the platform's default rendering, so the
- * same row groups to the same label on every runtime.
- */
-/**
- * One bucket's label, keeping values distinct that the database kept distinct.
- *
- * A JSON-backed column (`json`, `repeater`, `group`, `blocks`, a `hasMany`
- * relationship) comes back from PostgreSQL and MySQL as an object or an array.
- * `String()` renders every object as `[object Object]` and flattens arrays to
- * lossy comma-joined text, so two buckets the database grouped apart would
- * arrive wearing the same label — a chart that silently merges categories and
- * whose numbers no longer add up to the rows behind them.
- *
- * A date travels as ISO rather than through the platform's default rendering,
- * so the same row groups to the same label on every runtime.
- */
-function decimalLabel(value: unknown, scale: number): string | undefined {
-  // PostgreSQL and MySQL hand a decimal back as text precisely because it can
-  // exceed what a double holds, so the text is never parsed to re-render it.
-  // SQLite builds its numeric columns to read back as a JS number, which is the
-  // one adapter whose decimal arrives already parsed; its own rendering is
-  // taken rather than a fixed-point one.
-  const text =
-    typeof value === "string"
-      ? value.trim()
-      : typeof value === "number" && Number.isFinite(value)
-        ? String(value)
-        : undefined;
-  if (text === undefined) return undefined;
-
-  const match = /^(-?\d+)(?:\.(\d*))?$/.exec(text);
-  if (!match) return undefined;
-  const [, whole, fraction = ""] = match;
-
-  // PADS up to the declared scale and never truncates below what the value
-  // carries. Rounding to the scale would merge buckets the database kept
-  // apart: SQLite's NUMERIC affinity is best-effort and does not enforce the
-  // declared scale, so a column declared with scale 2 can hold 1.001 and 1.002
-  // as two distinct groups -- and labelling both "1.00" hands back separate
-  // counts under one label, which is the merge a bucket label exists to avoid.
-  //
-  // Two values that genuinely differ therefore still label differently on
-  // different adapters, because they ARE different: PostgreSQL rounds 1.001 to
-  // 1.00 on write while SQLite stores it whole. Making the labels agree by
-  // discarding digits would report data that is not there.
-  const padded = fraction.padEnd(Math.max(0, scale), "0");
-  return padded === "" ? whole : `${whole}.${padded}`;
-}
-
-/**
- * The label the column's DECLARATION decides, where it decides one.
- *
- * Only a decimal has one today: the same stored value reaches this as the
- * number 1 on SQLite and the string "1.00" on the other two, so a rendering
- * chosen from the value alone would label identical data differently per
- * adapter.
- */
-function declaredLabel(
-  value: unknown,
-  descriptor?: ColumnDescriptor
-): string | undefined {
-  if (descriptor?.kind !== "decimal") return undefined;
-  return decimalLabel(value, descriptor.scale ?? DEFAULT_DECIMAL_SCALE);
-}
-
-/** The label a scalar renders to, or `undefined` when the value is structured. */
-function scalarLabel(value: unknown): string | undefined {
-  if (value instanceof Date) return value.toISOString();
-  if (typeof value === "string") return value;
-  if (
-    typeof value === "number" ||
-    typeof value === "boolean" ||
-    typeof value === "bigint"
-  ) {
-    return String(value);
-  }
-  return undefined;
-}
-
-function bucketLabel(
-  value: unknown,
-  descriptor?: ColumnDescriptor
-): string | null {
-  if (value == null) return null;
-  // The declaration is asked first: it is the only source that knows the
-  // author's intent for the value, where the renderings below know only its
-  // runtime shape.
-  const declared = declaredLabel(value, descriptor);
-  if (declared !== undefined) return declared;
-  const scalar = scalarLabel(value);
-  if (scalar !== undefined) return scalar;
-  // Everything else is structured. `JSON.stringify` answers `undefined` for a
-  // value it cannot represent, which becomes the null bucket rather than the
-  // string "undefined" sitting among real labels.
-  return JSON.stringify(value) ?? null;
-}
-
-function toBuckets(
-  rows: Array<{
-    value: unknown;
-    total: number | string | null;
-  }>,
-  descriptor?: ColumnDescriptor
-): Array<{ value: string | null; count: number }> {
-  return rows.map(row => ({
-    value: bucketLabel(row.value, descriptor),
-    count: Number(row.total ?? 0),
-  }));
-}
-
-/**
- * A Drizzle table as this service reads it: columns addressed by name.
- *
- * Narrower than `any` on purpose. The helpers below index this to build
- * conditions, so `any` would drop checking from every one of those lookups and
- * from the values handed to the query builder — which is what the repository
- * prohibits rather than the dynamism itself. The value is genuinely dynamic
- * (the table is built from user schema at runtime) and genuinely a column map,
- * and this says exactly that.
- */
-type DynamicSchema = Record<string, SQLWrapper | undefined>;
-
-/**
- * Whether the field rules refuse a caller the promotion of an entry's working
- * draft: `CollectionMutationService.workingDraftPromotionRefused`, handed in by
- * the service that holds both, so a read asks the write's own judgement.
- */
-export type DraftPromotionRefused = (args: {
-  collectionName: string;
-  entryId: string;
-  snapshot: unknown;
-  draftLocale: string | null;
-  locale: string | undefined;
-  user: UserContext;
-  authenticatedScope?: AuthenticatedScope;
-}) => Promise<boolean>;
-
-/** One reason a list read refuses a query: where, which rule, and why. */
-export type QueryRefusalProblem = ValidationPublicData["errors"][number];
-
-/**
- * The problems a refusal from {@link CollectionQueryService.assertQueryReadable}
- * names, or `undefined` for any other failure.
- *
- * The one place the chain's refusal shape is named. Every check in it refuses
- * through `NextlyError.validation` with the problems it found: the release
- * filter (through `refuseFilterProblems`), password fields, hidden columns
- * (`refuseHiddenColumnFilter`), field read rules, field-group rules, the sort,
- * the group key, and fields the read leaves out. A validation error that names
- * no problem is not one of them, nor is a database or programming failure, so
- * those stay failures rather than reading as an answer.
- */
-export function queryRefusalProblems(
-  error: unknown
-): QueryRefusalProblem[] | undefined {
-  if (!NextlyError.is(error) || error.code !== "VALIDATION_ERROR") {
-    return undefined;
-  }
-  const data = error.publicData;
-  if (data === undefined || !("errors" in data)) return undefined;
-  return Array.isArray(data.errors) && data.errors.length > 0
-    ? data.errors
-    : undefined;
-}
-
-/**
- * A list's total from a count taken no further than `countUpTo`: exact when at
- * most that many entries match, otherwise `capped`, with a total to page by
- * that is one past the rows counted when more exist beyond them, so the page
- * after the last one counted is still offered.
- */
-function cappedListTotal(
-  result: CollectionServiceResult<{ count: number; atLeast: boolean }>,
-  countUpTo: number
-): { total: number; capped: boolean } {
-  // A count that failed reads as none, as an exact count's failure does.
-  if (!result.success || !result.data) return { total: 0, capped: false };
-  const { count, atLeast } = result.data;
-  if (!atLeast && count <= countUpTo) return { total: count, capped: false };
-  return { total: atLeast ? count + 1 : count, capped: true };
-}
-
-/**
- * What a read's caller asked of the response pipeline: who is reading, how far
- * that reader is trusted, and how the result is shaped. A listing and a read by
- * id hand `finalizeReadRows` the same facts, so they are named once here.
- */
-function readCallerOf(params: {
-  user?: UserContext;
-  fieldAccessUser?: UserContext;
-  overrideAccess?: boolean;
-  enforceFieldAccess?: boolean;
-  trusted?: TrustBound;
-  authenticatedScope?: AuthenticatedScope;
-  select?: Record<string, boolean>;
-  richTextFormat?: RichTextOutputFormat;
-  richTextStyles?: RichTextStyles;
-  locale?: string;
-}) {
-  return {
-    user: params.user,
-    fieldAccessUser: params.fieldAccessUser,
-    overrideAccess: params.overrideAccess,
-    enforceFieldAccess: params.enforceFieldAccess,
-    trusted: params.trusted,
-    authenticatedScope: params.authenticatedScope,
-    select: params.select,
-    richTextFormat: params.richTextFormat,
-    richTextStyles: params.richTextStyles,
-    locale: params.locale,
-  };
-}
+export type {
+  DraftPromotionRefused,
+  QueryRefusalProblem,
+  WholeChangeEditsShared,
+} from "./collection-query/refusals";
 
 export class CollectionQueryService extends BaseService {
   /** Each `_waitingForMe` filter's waiting read, so a list and its count read it once. */
@@ -1295,7 +405,14 @@ export class CollectionQueryService extends BaseService {
      * a caller who may publish and not update only where this says no; absent,
      * it shows them none.
      */
-    private readonly draftPromotionRefused?: DraftPromotionRefused
+    private readonly draftPromotionRefused?: DraftPromotionRefused,
+    /**
+     * Whether a language's change kept whole edits shared values, from the
+     * service that refuses a publish of that language alone over them. The
+     * editor read of the language is told the answer; absent, it is told
+     * nothing.
+     */
+    private readonly wholeChangeEditsShared?: WholeChangeEditsShared
   ) {
     super(adapter, logger);
   }
@@ -3583,28 +2700,18 @@ export class CollectionQueryService extends BaseService {
 
   /**
    * Whether this read's caller may read releases, asked of the releases
-   * service, which owns that decision.
-   *
-   * A trusted read has already decided who is asking. Without the releases
-   * service there is no one to ask, and the answer is no: a filter on release
-   * contents is refused rather than run unjudged.
+   * service, which owns that decision (`callerMayReadReleases`): without it,
+   * a filter on release contents is refused rather than run unjudged.
    */
-  private async mayReadReleases(params: {
+  private mayReadReleases(params: {
     overrideAccess?: boolean;
     accessUser?: UserContext;
     authenticatedScope?: AuthenticatedScope;
   }): Promise<boolean> {
-    if (params.overrideAccess === true) return true;
-    if (!container.has("releasesService")) return false;
-    const user = params.accessUser;
-    return container.get<ReleasesService>("releasesService").mayRead({
-      userId: user?.id ?? null,
-      // Forwarded so a code-defined rule judges the real person, as every
-      // other constructor of a release actor does.
-      ...(user?.roles !== undefined && { userRoles: user.roles }),
-      ...(params.authenticatedScope !== undefined && {
-        authenticatedScope: params.authenticatedScope,
-      }),
+    return callerMayReadReleases({
+      overrideAccess: params.overrideAccess,
+      user: params.accessUser,
+      authenticatedScope: params.authenticatedScope,
     });
   }
 
@@ -3895,6 +3002,9 @@ export class CollectionQueryService extends BaseService {
           "afterRead",
           params.storedHooks,
           this.hookService.buildPrebuiltHookContext({
+            // A read writes nothing: no language for a uniqueness check.
+            locale: null,
+            entryId: null,
             collection: collectionName,
             operation: "read",
             data: toPayload(afterCodeHooks),
@@ -6813,8 +5923,13 @@ export class CollectionQueryService extends BaseService {
       // one, which an explicit draft filter must not return (see the 404 below).
       let draftOverlaid = false;
       // Under per-language storage: whether the shared part holds a pending
-      // change, told on every language's editor read. Undefined elsewhere.
+      // change, told on every language's editor read. Kept whole: whether the
+      // change this read shows edits shared values. Undefined elsewhere.
       let sharedChangesPending: boolean | undefined;
+      // Set where the shared edits told above wait in the read language's own
+      // change kept whole, not in a shared draft every language saves into:
+      // discarding them resets only this language's held shared values.
+      let sharedChangesKeptWhole = false;
       // The pending change shown in place of the read's language, by top-level field: what that
       // language's field groups hold beside the read.
       let pendingChange:
@@ -6862,6 +5977,10 @@ export class CollectionQueryService extends BaseService {
         }
       }
       if (draftView) {
+        // The live entry's own status, read before a pending change is laid
+        // over it: whether anything of the entry is live for a change's shared
+        // values to differ from.
+        const liveStatus = (expandedEntry as { status?: unknown }).status;
         // The same key the store, the promote and the discard derive, from
         // the same function: an unlocalized document under the `locale IS
         // NULL` slot, a localized one under the language being read. A read
@@ -6886,7 +6005,15 @@ export class CollectionQueryService extends BaseService {
           draftsKeptByPart() && draftLocale !== SHARED_DRAFT_SLOT
             ? await findPartDrafts(draftRepo, draftRef, draftLocale)
             : undefined;
-        if (parts) sharedChangesPending = parts.shared !== undefined;
+        // Told only on a translated entry: an untranslated one has no shared part to publish apart
+        // from a language, so it has no shared changes to wait or to be discarded, though per-language
+        // storage still keeps its pending values in a shared draft.
+        if (
+          parts &&
+          (collection as { localized?: boolean }).localized === true
+        ) {
+          sharedChangesPending = parts.shared !== undefined;
+        }
         // A structured field's held share is laid over the entry as this
         // read assembled it, in the language it reads.
         const workingDraft = parts
@@ -7070,6 +6197,32 @@ export class CollectionQueryService extends BaseService {
             pendingChange = { locale: draftLocale, values: shownDraft };
           }
           draftOverlaid = true;
+          // Kept whole, the language's change holds the whole entry, its
+          // shared values too, and a publish of that language alone is refused
+          // while they differ from the live ones. The editor read of the
+          // language is told so by that refusal's own judgement, asked only
+          // where it can matter: a localized entry with something live, whose
+          // change this read has just shown. A boolean, so no value of the
+          // change reaches the caller beyond what the read already showed.
+          // Told even where the only shared field the change edits is one
+          // the caller may not read: it names no field, and without it a
+          // caller would be refused the language's publish with no word of
+          // why.
+          if (
+            !draftsKeptByPart() &&
+            typeof draftLocale === "string" &&
+            (collection as { localized?: boolean }).localized === true &&
+            liveStatus === "published" &&
+            this.wholeChangeEditsShared !== undefined
+          ) {
+            sharedChangesPending = await this.wholeChangeEditsShared({
+              collectionName: params.collectionName,
+              entryId: resolvedEntryId,
+              locale: draftLocale,
+              snapshot: rawSnapshot,
+            });
+            sharedChangesKeptWhole = sharedChangesPending;
+          }
         }
       }
 
@@ -7154,6 +6307,12 @@ export class CollectionQueryService extends BaseService {
       // language's editor read says whether there is one.
       if (sharedChangesPending !== undefined) {
         finalData._sharedChangesPending = sharedChangesPending;
+      }
+      // Beside it, where those shared edits wait in this language's change
+      // kept whole, so the editor words a discard of them for this language
+      // alone rather than for a shared draft.
+      if (sharedChangesKeptWhole) {
+        finalData._sharedChangesKeptWhole = true;
       }
       // After every gate above: only a read already granted is told where
       // the entry is served and who made and changed it.

@@ -16,17 +16,21 @@
  */
 
 import { AI_ACCESS_META_PREFIX } from "../command-door/ai-access-level";
+import { SYSTEM_ALERTS_META_PREFIX } from "../notices/system-alert-emails";
 
 /**
  * The prefixes of the site's own keys: its usage data; the bulk and scheduled
  * sends it holds (`environments/bulk-sends`), which are this site's to release
- * or discard and never another's; and the AI access setting's, so a copy from
- * a site at Full never opens the site it lands on.
+ * or discard and never another's; the AI access setting's, so a copy from
+ * a site at Full never opens the site it lands on; and the "Email system
+ * alerts" setting's, so a staging site that takes production's content keeps
+ * its own choice of whether it emails its failures.
  */
 const SITE_OWN_META_PREFIXES = [
   "usage.",
   "held-send.",
   AI_ACCESS_META_PREFIX,
+  SYSTEM_ALERTS_META_PREFIX,
 ] as const;
 
 /**

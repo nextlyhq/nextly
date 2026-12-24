@@ -18,13 +18,15 @@ import type {
   TokenMode,
 } from "@nextlyhq/blocks-engine";
 
+import { DESKTOP_PREVIEW_WIDTH } from "../canvas/canvas-width";
 import { FLUID_WORDS, STARTER_VALUE_WORDS } from "../glossary/editor-words";
 import {
   lengthFamilyOf,
   typeScaleProperty,
 } from "../panels/design/tokens-studio";
+import { isWidth } from "../panels/design/widths";
 
-import { fluidReading, lengthInPx } from "./fluid-size";
+import { fluidReading, lengthInPx, pxAtWidth } from "./fluid-size";
 import { variableLabel, variablesFor, type SiteVariable } from "./style-colour";
 
 /**
@@ -81,7 +83,7 @@ export function tokenForTypedName(
 export { lengthInPx };
 
 /** What a spacing value is for: one kind of spacing, or any of them. */
-export type SpacingUse = NonNullable<SiteVariable["purpose"]>;
+export type SpacingUse = Exclude<NonNullable<SiteVariable["purpose"]>, "width">;
 
 /** What a spacing value is judged for a field by. */
 type SpacingValue = Pick<SiteVariable, "identity" | "name" | "purpose">;
@@ -112,7 +114,10 @@ function fieldUseOf(cssProperty: string): SpacingUse | undefined {
  * Design's own choice take.
  */
 export function spacingUseOf(variable: SpacingValue): SpacingUse {
-  if (variable.purpose !== undefined) return variable.purpose;
+  // A width is no spacing value, so no list asks what spacing it is for.
+  if (variable.purpose !== undefined && variable.purpose !== "width") {
+    return variable.purpose;
+  }
   // By its identity too, which a rename leaves alone: a renamed `space.card`
   // is still the card's padding, unless its new name says another use.
   for (const spelling of [variable.name, variable.identity]) {
@@ -186,10 +191,22 @@ function isFluidLength(variable: ValueOfKind): boolean {
  * {@link SiteVariable}, so the Variables tab, which lists the site's tokens
  * rather than picker records, words its rows through the same rule.
  */
-export type ValueOfKind = Pick<SiteVariable, "kind" | "value"> & {
-  /** The code name, which says a radius from another length. */
+export type ValueOfKind = Pick<SiteVariable, "kind" | "value" | "purpose"> & {
+  /** The code name, which says a radius or a width from another length. */
   readonly name?: string;
 };
+
+/**
+ * The px one of the site's widths comes to on the desktop preview's screen,
+ * or `undefined` for any other value and for a width that can't be read
+ * there (`100%`). Read at that one screen, so a width is said and drawn the
+ * same in the Design panel and in every list.
+ */
+function desktopWidthPx(variable: ValueOfKind): number | undefined {
+  const { name } = variable;
+  if (name === undefined || !isWidth({ ...variable, name })) return undefined;
+  return pxAtWidth(variable.value, DESKTOP_PREVIEW_WIDTH);
+}
 
 /**
  * The smallest corner that rounds any block into a pill, as the starter
@@ -203,7 +220,11 @@ function isPillRadius(variable: ValueOfKind): boolean {
     return false;
   }
   if (
-    lengthFamilyOf({ name: variable.name, kind: variable.kind }) !== "radius"
+    lengthFamilyOf({
+      name: variable.name,
+      kind: variable.kind,
+      purpose: variable.purpose,
+    }) !== "radius"
   ) {
     return false;
   }
@@ -214,13 +235,18 @@ function isPillRadius(variable: ValueOfKind): boolean {
  * A variable's value in words short enough for a row: the value itself; a
  * length that changes with the page by its two ends ("32 → 48 px"), whose
  * whole text crowded the name out of a list row, or "Fluid" where its ends
- * can't be read; or "pill" for a radius large enough to round any block.
+ * can't be read; one of the site's widths in px, whatever unit it is written
+ * in; or "pill" for a radius large enough to round any block.
  * The whole value stays in the row's tooltip ({@link variableValueTitle}).
  */
 export function variableValueText(variable: ValueOfKind): string {
   if (isPillRadius(variable)) return STARTER_VALUE_WORDS.pill;
-  if (!isFluidLength(variable)) return variable.value;
-  return fluidReading(variable.value)?.short ?? FLUID_WORDS.fluid;
+  const fluid = isFluidLength(variable);
+  const ends = fluid ? fluidReading(variable.value) : undefined;
+  if (ends !== undefined) return ends.short;
+  const width = desktopWidthPx(variable);
+  if (width !== undefined) return `${String(Math.round(width))}px`;
+  return fluid ? FLUID_WORDS.fluid : variable.value;
 }
 
 /**
@@ -239,7 +265,10 @@ export function variableValueTitle(variable: ValueOfKind): string {
 export type VariableSample =
   /** The name itself, drawn at the type size, within {@link TYPE_SAMPLE_PX}. */
   | { readonly kind: "type"; readonly px: number }
-  /** A bar as wide as the length, up to {@link BAR_SAMPLE_MAX_PX}. */
+  /**
+   * A bar as wide as the length, up to {@link BAR_SAMPLE_MAX_PX}; for a
+   * width, that much of the longest bar as it takes of the screen.
+   */
   | { readonly kind: "bar"; readonly px: number }
   /** A small box casting the shadow. */
   | { readonly kind: "shadow"; readonly value: string }
@@ -264,9 +293,10 @@ const TYPE_SAMPLE_PX = { min: 10, max: 28 } as const;
 const BAR_SAMPLE_MAX_PX = 64;
 
 /**
- * The sample for one variable: a type size as its name at that size, any
- * other length as a bar scaled to it, a shadow as itself, and nothing for a
- * value that cannot be drawn faithfully here.
+ * The sample for one variable: a type size as its name at that size, a width
+ * as its share of the desktop preview's screen, any other length as a bar
+ * scaled to it, a shadow as itself, and nothing for a value that cannot be
+ * drawn faithfully here.
  */
 export function variableSample(variable: SiteVariable): VariableSample {
   if (variable.kind === "shadow") {
@@ -274,6 +304,12 @@ export function variableSample(variable: SiteVariable): VariableSample {
   }
   if (variable.kind !== "dimension") return { kind: "none" };
   if (isFluidLength(variable)) return { kind: "fluid" };
+  // Drawn as long as it is, every width would fill the bar and look alike.
+  const width = desktopWidthPx(variable);
+  if (width !== undefined) {
+    const share = Math.min(1, Math.max(0, width / DESKTOP_PREVIEW_WIDTH));
+    return { kind: "bar", px: Math.round(share * BAR_SAMPLE_MAX_PX) };
+  }
   // Through any other function (`calc(1rem + 2px)`) it has no length here
   // to draw, though it is fixed: drawn as nothing rather than as fluid.
   if (variable.value.includes("(")) return { kind: "none" };

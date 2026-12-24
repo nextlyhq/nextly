@@ -21,9 +21,13 @@
  * @module components/layout/sidebar/lib/resolve-settings-landing
  */
 import { ROUTES } from "@admin/constants/routes";
+import type { HostedSettings } from "@admin/lib/plugins/hosted-settings";
+import { firstMenuLink } from "@admin/lib/plugins/menu";
+import type { PluginMenuItemMeta } from "@admin/types/branding";
 
 import {
   SETTINGS_NAV,
+  canOpenHostedSettings,
   isSettingsNavItemVisible,
   type SettingsNavAccess,
   type SettingsNavGroup,
@@ -70,4 +74,44 @@ export function resolveSettingsLanding(
     }
   }
   return ROUTES.SETTINGS;
+}
+
+/** What decides the rail's Settings entry, beyond the reader's grants. */
+export interface SettingsEntryInputs {
+  access: SettingsNavAccess;
+  /** The panel, the pages plugins host in Settings placed in it. */
+  nav: readonly SettingsNavGroup[];
+  /** The pages plugins host in Settings. */
+  hosted: Pick<HostedSettings, "groups" | "pages">;
+  /** Whether the reader reaches any of core's own destinations. */
+  coreReachable: boolean;
+  /** The plugin menu items placed in Settings or Users the reader may open. */
+  pluginItems: readonly PluginMenuItemMeta[];
+}
+
+/**
+ * Where the rail's Settings entry sends this reader, and whether a plugin's
+ * way in (a page it hosts in Settings, or a menu item it places there) is
+ * one for them, so the entry is shown for it.
+ *
+ * A page a plugin hosts in Settings is in the panel's own table, so the
+ * landing reaches it as it reaches core's destinations. A reader who reaches
+ * neither but may open a plugin menu item placed in the panel lands on that
+ * item, rather than on a page that refuses them: its link as the panel draws
+ * it, so a branch, which opens its children, lands on its first child.
+ */
+export function resolveSettingsEntry(inputs: SettingsEntryInputs): {
+  href: string;
+  pluginReachable: boolean;
+} {
+  const hostedReachable = canOpenHostedSettings(inputs.hosted, inputs.access);
+  const [firstItem] = inputs.pluginItems;
+  const landsOnItem =
+    !inputs.coreReachable && !hostedReachable && firstItem !== undefined;
+  return {
+    href: landsOnItem
+      ? (firstMenuLink(inputs.pluginItems) ?? firstItem.to)
+      : resolveSettingsLanding(inputs.access, inputs.nav),
+    pluginReachable: hostedReachable || firstItem !== undefined,
+  };
 }

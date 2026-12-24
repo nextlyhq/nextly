@@ -41,7 +41,7 @@ const posts = await nextly.find({ collection: "posts", limit: 10 });
 
 ## TypeScript support
 
-Run `nextly generate:types` after defining your collections, in code or in the Visual Schema Builder, to get full type inference on every Direct API call:
+Run `nextly generate:types` after defining your collections, in code or in the Schema Builder, to get full type inference on every Direct API call:
 
 ```typescript
 const posts = await nextly.find({ collection: "posts" });
@@ -249,6 +249,8 @@ created.item.id;
 | `context`                  | `Record<string, unknown>` | —        | Forwarded to hooks.                                                                                           |
 
 **Returns:** `MutationResult<T>` (`{ message, item }`). Throws `NextlyError` (`VALIDATION_ERROR`) when the payload fails validation; the thrown error carries field-level details on `error.publicData.errors`.
+
+Publishing needs a title, also in a collection whose config declares no `title` field. A `create` or `update` that sets `status: "published"` on an entry with no title is refused with `VALIDATION_ERROR`, and `errors` holds `{ path: "title", code: "REQUIRED", message: "Title is required." }`. A create that sends no `title` takes the entry's `name`, if it has one. See [System fields](/docs/configuration/collections#conditionally-auto-injected-declared-definition-wins).
 
 ### update
 
@@ -575,6 +577,11 @@ single that has no stored document yet answers `null` (typed `T | null`), and
 nothing is created: no row, no version and no event. Use it where a read must
 not write, such as rendering a page from settings that may never have been
 saved.
+
+Where the database login may only read, the default `createIfMissing: true`
+cannot store the document. The read then answers the single's default values,
+built and not stored, as `whenAbsent: "default"` does below, and logs once per
+single that it could not store them.
 
 ```typescript
 const saved = await nextly.findSingle({
@@ -950,7 +957,7 @@ The Direct API also exposes typed namespaces for users, media, forms, field grou
 | `nextly.users`          | User records                     | `find`, `findOne`, `findByID`, `create`, `update`, `delete`                                            |
 | `nextly.media`          | Media library                    | `upload`, `find`, `findByID`, `update`, `delete`, `bulkDelete`, `folders.list`, `folders.create`       |
 | `nextly.forms`          | Form-builder forms               | `find`, `findBySlug`, `submit`, `submissions`                                                          |
-| `nextly.fieldGroups`    | Reusable field group definitions | `find`, `findBySlug`, `create`, `update`, `delete`                                                     |
+| `nextly.fieldGroups`    | Field group definitions (read)   | `find`, `findBySlug`                                                                                   |
 | `nextly.emailProviders` | Provider CRUD                    | `find`, `findByID`, `create`, `update`, `delete`, `setDefault`, `test`                                 |
 | `nextly.emailTemplates` | Template CRUD + preview + layout | `find`, `findByID`, `findBySlug`, `create`, `update`, `delete`, `preview`, `getLayout`, `updateLayout` |
 | `nextly.userFields`     | Custom user field definitions    | `find`, `findByID`, `create`, `update`, `delete`, `reorder`                                            |
@@ -960,7 +967,7 @@ The Direct API also exposes typed namespaces for users, media, forms, field grou
 | `nextly.apiKeys`        | API keys                         | `list`, `findByID`, `create`, `update`, `revoke`                                                       |
 | `nextly.webhooks`       | Webhook endpoints (experimental) | `list`, `get`                                                                                          |
 
-`nextly.access.checkApiKey({ rawKey })` authenticates a key as a REST request does. For a valid key it returns the key's `userId`, its own id as `apiKeyId`, its `permissions`, `roles` and `expiresAt`, and its scope as `actor`. Pass `actor` (and `apiKeyId`, where a call names its key) to a Direct API call made for the key, so it is judged by the key's own grants.
+`nextly.access.checkApiKey({ rawKey })` authenticates a key as a REST request does. For a valid key it returns the key's `userId`, its own id as `apiKeyId`, its `permissions`, `roles` and `expiresAt`, whether an admin marked it as an agent's (`forAgent`), and its scope as `actor`. Pass `actor` (and `apiKeyId`, where a call names its key) to a Direct API call made for the key, so it is judged by the key's own grants.
 
 `nextly.apiKeys`, on the module-level `nextly` and on `await getNextly()` alike, honours `overrideAccess: false`, set on the call or on the instance (`new Nextly({ overrideAccess: false, user })`), and judges the `user` the way the admin's API key routes judge them:
 
@@ -972,11 +979,12 @@ The Direct API also exposes typed namespaces for users, media, forms, field grou
 
 A trusted call, one that passes `overrideAccess: true`, is not refused for access.
 
-The writes of `nextly.roles` (`create`, `update`, `delete`, `setPermissions`), `nextly.permissions` (`create`, `delete`) and `nextly.fieldGroups` (`create`, `update`, `delete`) honour `overrideAccess: false` the same way. Each asks of its `user` the permission the matching REST route asks:
+The writes of `nextly.roles` (`create`, `update`, `delete`, `setPermissions`) and `nextly.permissions` (`create`, `delete`) honour `overrideAccess: false` the same way. Each asks of its `user` the permission the matching REST route asks:
 
 - roles: `create-roles`, `update-roles` (for `setPermissions` too) or `delete-roles`;
-- permissions: `create-permissions` or `delete-permissions`, or `manage-permissions` for either;
-- field groups: `create-settings`, `update-settings` or `delete-settings`.
+- permissions: `create-permissions` or `delete-permissions`, or `manage-permissions` for either.
+
+`nextly.fieldGroups` reads definitions only. A field group's definition is schema, as a collection's and a Single's are: change it in [`nextly.config.ts`](/docs/configuration/field-groups) or the [Schema Builder](/docs/schema-builder).
 
 A super-admin passes. An API key (`actor`) is judged by its own grants. A checked call that names no `user` is refused with `AUTH_REQUIRED`, and every refusal comes before anything is written.
 

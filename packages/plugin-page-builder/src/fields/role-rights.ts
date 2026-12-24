@@ -132,9 +132,35 @@ const HELD_BY_DESIGNERS: readonly PermissionHolding[] = [
 ];
 
 /**
- * The switches as the plugin declares them. Admin, Editor and Author hold
- * them as presets do, re-applied at every seeding; Viewer none. None is
- * named `manage` or `publish`, which an Author never takes.
+ * The preset roles a switch may name, as `PluginPermission.presets` types
+ * them; this module reads the errors entry, so the union is spelled here
+ * rather than imported.
+ */
+type PresetSlug = "admin" | "editor" | "author";
+
+/**
+ * The presets every switch but the design system's is opened to: the roles
+ * that write a page's content. None is named `manage` or `publish`, which an
+ * Author never takes.
+ */
+const WRITER_PRESETS: readonly PresetSlug[] = ["admin", "editor", "author"];
+
+/**
+ * The design switch's presets: Admin and Editor, so a new Author holds no
+ * switch and reads Design read-only. An author writes content, and one
+ * design change affects every page at once — the reach the Author preset
+ * claims for itself, "minus the actions that change what the public sees".
+ * A role that holds the switch keeps it across the seeding that drops it
+ * from the Author preset (`keepWhenPresetsDropIt`), so an Author role from
+ * before the change keeps the design system it had, while a new install's
+ * Author — which never held it — reads Design read-only.
+ */
+const DESIGN_PRESETS: readonly PresetSlug[] = ["admin", "editor"];
+
+/**
+ * The switches as the plugin declares them, re-applied to the preset roles
+ * at every seeding; Viewer none, the design switch Admin and Editor only,
+ * kept by whoever holds it.
  */
 export const ROLE_RIGHT_DECLARATIONS: readonly PluginPermission[] =
   Object.values(ROLE_RIGHTS).map(right => ({
@@ -144,11 +170,17 @@ export const ROLE_RIGHT_DECLARATIONS: readonly PluginPermission[] =
     description: right.description,
     group: ROLE_RIGHTS_GROUP,
     ...(right.danger === true ? { danger: true } : {}),
-    presets: ["admin", "editor", "author"],
+    presets:
+      right === ROLE_RIGHTS.designSystem ? DESIGN_PRESETS : WRITER_PRESETS,
     grantOnCreationToHoldersOf:
       right === ROLE_RIGHTS.designSystem
         ? [...HELD_BY_EDITORS, ...HELD_BY_DESIGNERS]
         : HELD_BY_EDITORS,
+    // The design switch is the one the presets drop from an Author: whoever
+    // holds it keeps it, so an upgrade takes nothing away.
+    ...(right === ROLE_RIGHTS.designSystem
+      ? { keepWhenPresetsDropIt: true }
+      : {}),
   }));
 
 /** The permission slug of a switch, as a role holds it (`edit-page-builder-layout`). */

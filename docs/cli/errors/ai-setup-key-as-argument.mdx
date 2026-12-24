@@ -1,0 +1,26 @@
+---
+title: AI_SETUP_KEY_AS_ARGUMENT
+description: "`nextly ai setup` was given a key as a command-line argument (`--key` or `--api-key`), which it never takes, so it stopped before anything was changed."
+---
+
+## Cause
+
+`nextly ai setup` was given a key as a command-line argument (`--key` or `--api-key`), which it never takes, so it stopped before anything was changed.
+
+`nextly ai setup` never takes a key as a command-line argument. A command line's words are kept in your shell's history and shown in the process list, where anyone on the machine can read them, so `--key` and `--api-key` are refused before anything is read, naming the flag and never the value.
+
+## Fix
+
+- Set the provider's key variable (such as `OPENAI_API_KEY`) in your environment, and run `nextly ai setup` again: it is read from there.
+- Or pipe the key in from a secret manager: `op read "op://Private/OpenAI/key" | nextly ai setup --provider openai --yes --key-stdin` (piped, nothing can be asked, so the answers go as flags). Never keep it in a file inside the project to pipe it from.
+- Or leave both out at a terminal, and paste the key at the hidden prompt.
+- If the key reached your shell history, replace it with the provider.
+
+## Example
+
+```text
+✗ `nextly ai setup` takes no key on the command line (--key), so nothing was changed.
+  Why:  A command line's words are kept in the shell's history and shown in the process list, where anyone on the machine can read them.
+  Next: Set the provider's key variable (such as OPENAI_API_KEY) in the environment, pipe the key in with --key-stdin, or leave both out and type it at the hidden prompt. If the key reached your shell history, replace it with the provider.
+  Docs: https://nextlyhq.com/docs/cli/errors/ai-setup-key-as-argument  (AI_SETUP_KEY_AS_ARGUMENT)
+```

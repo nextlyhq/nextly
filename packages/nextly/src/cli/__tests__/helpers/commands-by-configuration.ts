@@ -35,6 +35,8 @@ export const READ_ENTITIES: ReadonlyArray<readonly string[]> = [
   ["db:sync", "--demote", "notes"],
   ["plugins", "install", "@acme/seo"],
   ["plugins", "uninstall", "@acme/seo"],
+  ["ai", "test"],
+  ["ai", "status"],
   ["trash", "list"],
   ["trash", "restore", "an-id"],
   ["trash", "empty"],
@@ -60,6 +62,7 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["users", "create-admin", "--email", "a@example.com"],
   ["webhooks:prune"],
   ["setup-token"],
+  ["setup", "token"],
   ["permissions:cleanup"],
   ["media", "orphans"],
   ["media", "remove-sizes"],
@@ -69,11 +72,17 @@ export const LOAD_CONFIGURATION: ReadonlyArray<readonly string[]> = [
   ["plugins", "info", "@acme/seo"],
   ["plugins", "search"],
   ["whoami"],
+  // On this machine it serves the site's tools from the app's entities, so it reads them first.
+  ["mcp"],
 ];
 
 /** The commands the check is not asked of, each with why. */
 export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ["init", "writes a project's first configuration"],
+  [
+    "completion",
+    "prints a script from Nextly's own command list, reading no configuration",
+  ],
   ["generate:widget", "writes a widget's files, reading no configuration"],
   ["generate:schema", "a placeholder that does nothing"],
   ["events report", "reads the event tables alone"],
@@ -87,6 +96,14 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ["add", "edits the configuration, and loads it once edited"],
   ["plugins add", "edits the configuration, and loads it once edited"],
   [
+    "ai setup",
+    "runs plugins add where the project has no AI package, which checks it, then loads it as ai status does",
+  ],
+  [
+    "plugins update",
+    "reads the project's packages, then runs plugins add, which checks it",
+  ],
+  [
     "sites add",
     "the project's saved-sites file and the site's discovery document alone",
   ],
@@ -96,6 +113,22 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ["telemetry enable", "this machine's telemetry setting alone"],
   ["telemetry disable", "this machine's telemetry setting alone"],
   ["telemetry reset", "this machine's telemetry setting alone"],
+  [
+    "approvals list",
+    "runs only through a saved site's command door, refused without one before anything is read",
+  ],
+  [
+    "approvals get",
+    "runs only through a saved site's command door, refused without one before anything is read",
+  ],
+  [
+    "approvals reject",
+    "runs only through a saved site's command door, refused without one before anything is read",
+  ],
+  [
+    "api-keys request",
+    "runs only through a saved site's command door, refused without one before anything is read",
+  ],
   ["login", "this machine's sign-in to a site alone"],
   ["logout", "this machine's sign-in to a site alone"],
 ]);

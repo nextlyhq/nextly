@@ -2016,6 +2016,23 @@ describe("the built-in type sizes", () => {
   });
 });
 
+describe("the built-in font variables' names", () => {
+  // As the Type tab names the two fonts. "Body" alone is a type size's name
+  // too, and two variables shown under one name are refused.
+  it("say Body font and Headings font", () => {
+    expect(tokenDisplayLabel({ name: "font.body" })).toBe("Body font");
+    expect(tokenDisplayLabel({ name: "font.heading" })).toBe("Headings font");
+    // A type size of the same words keeps the plain name.
+    expect(tokenDisplayLabel({ name: "font-size.body" })).toBe("Body");
+  });
+
+  it("CONTROL: leave a name the site gave a font variable itself", () => {
+    expect(tokenDisplayLabel({ name: "font.body", label: "Text" })).toBe(
+      "Text"
+    );
+  });
+});
+
 describe("the built-in gap variables' names", () => {
   // As the Design panel names a built-in: by the plain name it ships with.
   const labelOf = (name: string) => tokenDisplayLabel({ name });

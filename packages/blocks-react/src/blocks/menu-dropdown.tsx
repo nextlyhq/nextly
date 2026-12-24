@@ -31,7 +31,9 @@
  *
  * @module blocks/menu-dropdown
  */
-import type { ReactElement } from "react";
+import { createElement, type ReactElement } from "react";
+
+import { drawLink, type LinkComponent } from "../link-element";
 
 import type { MenuMark } from "./menu-marks";
 import type { LinkAttributes } from "./props";
@@ -56,6 +58,12 @@ const TOGGLE_ATTRIBUTE = "data-nx-menu-toggle";
 const CARET_ATTRIBUTE = "data-nx-menu-caret";
 const FOLD_ATTRIBUTE = "data-nx-menu-fold";
 const DROPDOWN_ATTRIBUTE = "data-nx-menu-dropdown";
+/**
+ * Words a screen reader reads that are not shown: a linked top's fold names
+ * what it opens ("More in Services") beside the top's own link, whose label
+ * is already on screen, so the words stay out of sight.
+ */
+const VISUALLY_HIDDEN_ATTRIBUTE = "data-nx-visually-hidden";
 
 /**
  * The feature tests the rules are split by, written once so the rules and
@@ -117,6 +125,9 @@ const MENU_DROPDOWN_CSS: string = [
   `[${TOGGLE_ATTRIBUTE}]{display:none;cursor:pointer}`,
   `${SUMMARY}{display:inline-flex;align-items:center;list-style:none;cursor:pointer}`,
   `${SUMMARY}::-webkit-details-marker{display:none}`,
+  // Out of sight, still read: the standard visually hidden rule, as the
+  // stretched link hides its words.
+  `[${VISUALLY_HIDDEN_ATTRIBUTE}]{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}`,
   `${SUMMARY}::after,[${CARET_ATTRIBUTE}]{content:"";display:inline-block;box-sizing:border-box;width:.45em;height:.45em;margin:0 .3em .2em;border-right:2px solid;border-bottom:2px solid;transform:rotate(45deg)}`,
   `[${FOLD_ATTRIBUTE}][open]>summary::after{transform:rotate(-135deg);margin-bottom:-.2em}`,
   `[${DROPDOWN_ATTRIBUTE}]{display:none;flex-basis:100%;margin:0 0 .25rem .75rem}`,
@@ -280,23 +291,25 @@ function MenuAnchor({
   drawn,
   partClass,
   labelMark,
+  linkComponent,
 }: {
   readonly drawn: DrawnMenuLink;
   readonly partClass: (name: string) => string;
   readonly labelMark: MenuLabelMark;
+  readonly linkComponent: LinkComponent | undefined;
 }): ReactElement {
-  return (
-    <a
-      {...drawn.link}
-      {...labelMark?.(drawn.id)}
-      className={markedClass(partClass("link"), drawn.mark, partClass)}
-      // The page being read, for a screen reader; "Current page link" is a look
-      // only, since the page is not the one the link leads to.
-      {...(drawn.mark === "current" ? { "aria-current": "page" as const } : {})}
-    >
-      {drawn.label}
-    </a>
-  );
+  const attributes = {
+    ...labelMark?.(drawn.id),
+    className: markedClass(partClass("link"), drawn.mark, partClass),
+    // The page being read, for a screen reader; "Current section" is a look
+    // only, since the page is not the one the link leads to.
+    ...(drawn.mark === "current" ? { "aria-current": "page" as const } : {}),
+  };
+  // A link with nowhere to go stays an anchor with no address, as before; a
+  // page of the site moves without a reload where the route turned it on.
+  return drawn.link === undefined
+    ? createElement("a", attributes, drawn.label)
+    : drawLink(linkComponent, { ...drawn.link, ...attributes }, drawn.label);
 }
 
 /**
@@ -313,17 +326,25 @@ export function MenuItem({
   index,
   partClass,
   labelMark,
+  linkComponent,
 }: {
   readonly item: DrawnMenuItem;
   readonly stem: string;
   readonly index: number;
   readonly partClass: (name: string) => string;
   readonly labelMark: MenuLabelMark;
+  /** The route's link component, for a page of the site (`link-element`). */
+  readonly linkComponent?: LinkComponent;
 }): ReactElement {
   if (children.length === 0) {
     return (
       <li className={partClass("item")}>
-        <MenuAnchor drawn={top} partClass={partClass} labelMark={labelMark} />
+        <MenuAnchor
+          drawn={top}
+          partClass={partClass}
+          labelMark={labelMark}
+          linkComponent={linkComponent}
+        />
       </li>
     );
   }
@@ -350,7 +371,12 @@ export function MenuItem({
         {MENU_DROPDOWN_CSS}
       </style>
       {hasLink ? (
-        <MenuAnchor drawn={top} partClass={partClass} labelMark={labelMark} />
+        <MenuAnchor
+          drawn={top}
+          partClass={partClass}
+          labelMark={labelMark}
+          linkComponent={linkComponent}
+        />
       ) : null}
       <button
         type="button"
@@ -372,8 +398,10 @@ export function MenuItem({
       </button>
       <details {...{ [FOLD_ATTRIBUTE]: "" }}>
         <summary className={foldClass}>
+          {/* Beside the top's own link only the caret shows; its name is
+              read, not shown, as the desktop arrow's is. */}
           {hasLink ? (
-            moreIn
+            <span {...{ [VISUALLY_HIDDEN_ATTRIBUTE]: "" }}>{moreIn}</span>
           ) : labelMark === undefined ? (
             top.label
           ) : (
@@ -394,6 +422,7 @@ export function MenuItem({
               drawn={child}
               partClass={partClass}
               labelMark={labelMark}
+              linkComponent={linkComponent}
             />
           </li>
         ))}

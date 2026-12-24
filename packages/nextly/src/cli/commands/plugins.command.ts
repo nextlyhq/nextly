@@ -1,7 +1,8 @@
 /**
- * The declaration of `nextly plugins` and its subcommands: their arguments,
- * options and help, with each action loaded from `./plugins` only when it
- * runs.
+ * The declaration of `nextly plugins` and the subcommands still registered by
+ * hand: their arguments, options and help, with each action loaded only when
+ * it runs. `plugins list`, `info` and `search` are built from the operation
+ * list (`operations/core/plugins`) under the same group.
  */
 import type { Command } from "commander";
 
@@ -13,7 +14,7 @@ import { lazyAction } from "../lazy-action";
 
 import { defineAddCommand } from "./add.command";
 
-/** Register the `nextly plugins` command group (D48). */
+/** Register the `nextly plugins` command group. */
 export function registerPluginsCommand(program: Command): void {
   const plugins = program
     .command("plugins")
@@ -22,14 +23,40 @@ export function registerPluginsCommand(program: Command): void {
   // The one command that adds a plugin to a site; `nextly add` is the same.
   defineAddCommand(plugins.command("add <package>"));
 
+  // Moves an added plugin to a newer version through the add's plan and apply.
   declareFirstLine(
-    plugins
-      .command("list")
-      .description("List installed plugins and their contributions")
+    withDryRun(
+      plugins
+        .command("update [name]")
+        .description(
+          "Check that a newer version fits and show what changes; once approved, apply it as one step, and put every file back if any step fails"
+        )
+    )
+      .option("--all", "Update every plugin the project has added", false)
+      .option("--plan", "Show the plan; change nothing", false)
+      .option(
+        "--json",
+        "Give the plan, and what was applied, as one JSON document; applying needs --yes",
+        false
+      )
+      .option(
+        "--yes",
+        "Apply the plan without asking; needed with no terminal or with --json",
+        false
+      )
+      // Declared so a run aimed at a site is refused in the command's own
+      // words: plugins change in code, then are committed and deployed.
+      .option(
+        "--site <name>",
+        "Refused: plugins are updated on your machine, then deployed"
+      )
       .action(
-        lazyAction(async () => (await import("./plugins")).pluginsListAction)
+        lazyAction(async () => (await import("./plugins-update")).updateAction)
       ),
-    startLine("Listing plugins...", "no database")
+    startLine("Reading the plugin to update...", {
+      untimed:
+        "reads the package registry and installs a package before it connects, and a plan or a dry run does neither",
+    })
   );
 
   // `--dry-run` and the busy-table bounds carry the one meaning and help they have everywhere.
@@ -84,17 +111,5 @@ export function registerPluginsCommand(program: Command): void {
         )
       ),
     DATABASE_LINE
-  );
-
-  declareFirstLine(
-    plugins
-      .command("info <name>")
-      .description(
-        "Show one plugin's details (collections, permissions, routes, admin)"
-      )
-      .action(
-        lazyAction(async () => (await import("./plugins")).pluginsInfoAction)
-      ),
-    startLine("Reading the plugin...", "no database")
   );
 }

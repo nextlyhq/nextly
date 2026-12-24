@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  EDITING_SHORTCUT_SCOPE,
   PortalProvider,
   ShortcutProvider,
   TooltipProvider,
@@ -557,6 +558,11 @@ export function BuilderShell({
                   ref={setOverlayHost}
                   data-slot="builder-overlay-host"
                   className="nx-builder-tokens absolute h-0 w-0"
+                  // An editing surface, as the panels that open what it holds
+                  // are: a popup a click left focus on without reaching its
+                  // field (a colour picker's search) takes a word typed there
+                  // as text, not as the editor's single-letter keys.
+                  {...EDITING_SHORTCUT_SCOPE}
                 />
                 {/*
                  * `null` until the host mounts, which `usePortalContainer` reads

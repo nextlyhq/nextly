@@ -23,7 +23,19 @@ export function cookieName(
   settings: Pick<AccountsSettings, "origin">,
   kind: CookieKind
 ): string {
-  return isHttps(settings) ? `__Host-${BASE_NAMES[kind]}` : BASE_NAMES[kind];
+  return siteCookieName(settings, BASE_NAMES[kind]);
+}
+
+/**
+ * Any of the plugin's cookie names on this site, `base` with the `__Host-`
+ * prefix over HTTPS: the one rule every cookie of the plugin's is named by,
+ * the link pages' own included.
+ */
+export function siteCookieName(
+  settings: Pick<AccountsSettings, "origin">,
+  base: string
+): string {
+  return isHttps(settings) ? `__Host-${base}` : base;
 }
 
 /**
@@ -169,6 +181,7 @@ export function withKnownToken(
     .join(".");
 }
 
-function isHttps(settings: Pick<AccountsSettings, "origin">): boolean {
+/** Whether the site's configured origin is served over HTTPS. */
+export function isHttps(settings: Pick<AccountsSettings, "origin">): boolean {
   return new URL(settings.origin).protocol === "https:";
 }

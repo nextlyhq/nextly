@@ -560,3 +560,99 @@ describe("INLINE_STYLE_PROPERTIES", () => {
     expect(isInlineStyleProperty(undefined)).toBe(false);
   });
 });
+
+describe("a site colour on words", () => {
+  it("draws as the variable it names, on text and on a highlight", () => {
+    expect(
+      read("color: site-color(color.brand); background-color: site-color(sun)")
+    ).toEqual({
+      color: "var(--site-color-brand)",
+      "background-color": "var(--site-sun)",
+    });
+  });
+
+  it("draws an identity the site has no variable for the same way", () => {
+    // Nothing here knows the site's table, so a removed colour stays a `var()`
+    // and draws as the text's own colour, as it does on a block.
+    expect(read("color: site-color(gone.long-ago)")).toEqual({
+      color: "var(--site-gone-long-ago)",
+    });
+  });
+
+  it("is written under the site's own prefix", () => {
+    const options = { tokenPrefix: "--acme-" };
+    expect(
+      readInlineStyle("color: site-color(color.brand)", 0, options).get("color")
+    ).toBe("var(--acme-color-brand)");
+    expect(
+      sanitizeInlineStyle("color: site-color(color.brand)", 0, options)
+    ).toBe("color:var(--acme-color-brand)");
+  });
+
+  it.each([
+    "site-color(x;y)",
+    "site-color(var(--x))",
+    "site-color(a) red",
+    "site-color(a, red)",
+    "var(--site-a, site-color(a))",
+  ])("drops %s", value => {
+    expect(read(`color: ${value}`)).toEqual({});
+  });
+
+  it("drops one on a property words take no site colour in", () => {
+    expect(read("text-decoration-color: site-color(a)")).toEqual({});
+    expect(read("font-size: site-color(a)")["font-size"]).not.toBe(
+      "var(--site-a)"
+    );
+  });
+
+  it("takes its place among the other declarations", () => {
+    expect(read("color: red; color: site-color(a)")).toEqual({
+      color: "var(--site-a)",
+    });
+    expect(read("color: site-color(a); color: red")).toEqual({ color: "red" });
+    expect(read("color: red !important; color: site-color(a)")).toEqual({
+      color: "red",
+    });
+  });
+});
+
+describe("a quoted value a browser would end early", () => {
+  // A browser ends a CSS string at a raw line break, and reads what follows as
+  // declarations of its own. A quoted value carrying one would publish whatever
+  // it held past the break, around the property allowlist.
+  const carrying = (lineBreak: string): string =>
+    `color: red; font-family: "A${lineBreak}; position: fixed; inset: 0; x: "; font-size: 16px`;
+
+  for (const [name, lineBreak] of [
+    ["line feed", "\n"],
+    ["carriage return", "\r"],
+    ["form feed", "\f"],
+  ] as const) {
+    it(`drops a quoted value holding a ${name}, keeping the declarations around it`, () => {
+      expect(read(carrying(lineBreak))).toEqual({
+        color: "red",
+        "font-size": "16px",
+      });
+    });
+  }
+
+  it("drops a value whose quote never closes, keeping the one before it", () => {
+    expect(read('color: red; font-family: "Georgia')).toEqual({
+      color: "red",
+    });
+  });
+
+  it("drops a value carrying a backslash, which could escape its quote", () => {
+    expect(read('font-family: "A\\"; color: red')).toEqual({ color: "red" });
+  });
+
+  it("keeps a quoted family name, and the same text as the serializer joins it", () => {
+    expect(read('font-family: "Times New Roman", serif')).toEqual({
+      "font-family": '"Times New Roman", serif',
+    });
+    expect(sanitizeInlineStyle(carrying("\n"))).toBe(
+      "color:red;font-size:16px"
+    );
+  });
+});

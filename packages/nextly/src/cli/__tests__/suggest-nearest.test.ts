@@ -61,6 +61,19 @@ const program = createProgram();
 const paths = commandPaths(program);
 
 /**
+ * The commands a misspelling may be suggested for: those shown in their parent's help. An old
+ * name is hidden from help and never suggested, so its misspelling suggests the command shown.
+ */
+const shownPaths = paths.filter(path => {
+  const parent =
+    path.length === 1 ? program : commandAt(program, path.slice(0, -1));
+  return parent
+    .createHelp()
+    .visibleCommands(parent)
+    .includes(commandAt(program, path));
+});
+
+/**
  * The names a refusal of the unknown command `typed` suggests, in order: the one of
  * `(Did you mean <name>?)`, or each of `(Did you mean one of <a>, <b>?)`. None where the refusal
  * names no command typed so.
@@ -73,16 +86,26 @@ function suggestedFor(printed: string, typed: string): string[] {
 }
 
 /**
- * The names the command at `path` answers to, as a refusal may suggest them: its own and its
- * aliases (a plural group also answers to its singular), sorted. The misspelt name is one edit
- * from its own, so it may be as near to an alias; anything else suggested is another command.
+ * The names a refusal of the command at `path`, misspelt, may suggest: its own and its aliases (a
+ * plural group also answers to its singular), sorted. The misspelt name is one edit from its own,
+ * so it may be as near to an alias, or to a sibling's name (`ad` is one edit from `add` and from
+ * `ai`), which is then suggested beside it; anything further is another command.
  */
 function namesOf(path: string[]): string[] {
   const command = commandAt(program, path);
   const typed = misspelt(path.at(-1) ?? "");
-  return [command.name(), ...command.aliases()]
-    .filter(name => name === command.name() || within(typed, name, 1))
-    .sort();
+  const parent =
+    path.length > 1 ? commandAt(program, path.slice(0, -1)) : program;
+  const siblings = parent.commands
+    .filter(other => other !== command)
+    .flatMap(other => [other.name(), ...other.aliases()])
+    .filter(name => within(typed, name, 1));
+  return [
+    ...[command.name(), ...command.aliases()].filter(
+      name => name === command.name() || within(typed, name, 1)
+    ),
+    ...siblings,
+  ].sort();
 }
 
 /** Whether `a` and `b` are at most `edits` single-character edits apart. */
@@ -159,7 +182,7 @@ describe("a misspelt flag", () => {
 });
 
 describe("a misspelt command", () => {
-  it.each(paths.map(path => [path.join(" "), path] as const))(
+  it.each(shownPaths.map(path => [path.join(" "), path] as const))(
     "nextly %s, misspelt: refused, exit 1, the command suggested",
     async (_name, path) => {
       const name = path.at(-1) ?? "";
@@ -179,7 +202,7 @@ describe("a misspelt command asked for its help", () => {
   // name the program does not define printed its parent's help, exit 0: the
   // reader saw the program's or the group's help and no word that the
   // command they asked about is missing.
-  it.each(paths.map(path => [path.join(" "), path] as const))(
+  it.each(shownPaths.map(path => [path.join(" "), path] as const))(
     "nextly %s, misspelt, --help: refused, exit 1, the command suggested",
     async (_name, path) => {
       const name = path.at(-1) ?? "";

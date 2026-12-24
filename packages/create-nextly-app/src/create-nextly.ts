@@ -1,3 +1,6 @@
+// The helpers a run of createNextly calls live in `./create-nextly/`, one
+// module per area; this file keeps the run itself.
+
 import path from "path";
 
 import { installErrorCode } from "@nextlyhq/telemetry";
@@ -5,12 +8,19 @@ import fs from "fs-extra";
 
 import { connectedLine, testConnection } from "./connection-test";
 import { connectInteractively } from "./connection-test/prompt";
+import { withPlanAnswers, cwdProjectName } from "./create-nextly/run-options";
+import {
+  refuseMixedManagers,
+  stopAtConfig,
+  stepFailedMessage,
+} from "./create-nextly/stops";
 import {
   type BundledSkill,
   bundledSkillsVersion,
   projectNextlyVersion,
   readBundledSkills,
   skillsVersionMismatch,
+  skillHomesFor,
   writeAgentSkills,
 } from "./generators/agent-skills";
 import { generateEnv } from "./generators/env";
@@ -44,11 +54,7 @@ import {
 } from "./installers/first-files";
 import { recordLaunchingPackageManager } from "./installers/package-manager-field";
 import { DATABASES, connectionMismatch } from "./lib/choices";
-import {
-  holdsCredentials,
-  redactConnection,
-  scrubbed,
-} from "./lib/connection-string";
+import { holdsCredentials, scrubbed } from "./lib/connection-string";
 // The Next.js / React check an existing app passes before anything is written.
 import {
   frameworkVersionMessage,
@@ -61,6 +67,7 @@ import {
   nextlyVersionConflicts,
 } from "./lib/nextly-release";
 import { packageVersion } from "./lib/package-version";
+import { MIGRATIONS_DIR } from "./lib/project-paths";
 import { localTemplateSource } from "./lib/templates";
 // The prompt layer and colours, shaped for a screen that is not a terminal
 // and for --json, where standard output holds only the JSON document.
@@ -108,7 +115,6 @@ import {
   detectPluginPackage,
   detectProject,
   newProjectPackageManager,
-  packageManagerSignals,
 } from "./utils/detect";
 import { emptyDirectory, isDirectoryNotEmpty } from "./utils/fs";
 import { binaryRunner, scriptRunner } from "./utils/package-manager-commands";
@@ -122,111 +128,6 @@ import {
   findEnclosingWorkspace,
   workspaceJoinMessage,
 } from "./utils/workspace";
-
-/**
- * Pick a safe project name when the user has chosen "install in cwd".
- *
- * `path.basename("/")` returns `""`, which would silently propagate through
- * the scaffold (the `isFreshProject && projectName` guard later in this
- * file evaluates false on empty strings) and leave the user with a half-
- * scaffolded directory. Also defends against directory names that aren't
- * valid as the `package.json` "name" field (npm forbids uppercase, etc).
- */
-function cwdProjectName(cwd: string): string {
-  const basename = path.basename(cwd);
-  if (!/^[a-z0-9][a-z0-9._-]*$/.test(basename)) {
-    return DEFAULT_PROJECT_NAME;
-  }
-  return basename;
-}
-
-/**
- * Stop a run that failed while setting up the app's files: say why, and end
- * the run, recording where it failed. One place for it, since both the check
- * of the templates before anything is written and the writing itself end
- * this way.
- */
-function stopAtConfig(
-  error: unknown,
-  databaseUrl: string | undefined,
-  commandArguments: readonly string[]
-): Promise<never> {
-  p.cancel(
-    scrubbed(
-      redactConnection((error as Error).message, databaseUrl),
-      commandArguments
-    )
-  );
-  return stopInstall(1, {
-    step: "create_files",
-    error_code: installErrorCode(error, "config"),
-  });
-}
-
-/**
- * The message for a step after the install that failed: what failed and why,
- * where the project is, and the commands that finish it there, in order.
- */
-function stepFailedMessage(
-  failed: string,
-  cwd: string,
-  commands: readonly string[]
-): string {
-  return [
-    failed,
-    `The project is in ${cwd}. To finish it, run there once the cause is fixed:`,
-    ...commands.map(command => `  ${command}`),
-  ].join("\n");
-}
-
-/**
- * Stop, with nothing written, when anything says the project at `appDir` (or
- * the workspace it joins) is set up for another manager than `selected`:
- * installing with a second one leaves two lockfiles, or is refused part-way by
- * Corepack where a manager is declared. Each signal is checked on its own, so
- * a stale lockfile beside another is as mixed as either disagreeing.
- */
-async function refuseMixedManagers(
-  appDir: string,
-  selected: PackageManager,
-  folder: { emptied?: boolean } = {}
-): Promise<void> {
-  const signals = await packageManagerSignals(appDir, folder);
-  if (signals.every(signal => signal.manager === selected)) return;
-  const setUp = signals
-    .map(signal => `${signal.manager} (${signal.what})`)
-    .join(" and ");
-  const managers = [...new Set(signals.map(signal => signal.manager))];
-  const remedy =
-    managers.length === 1
-      ? `Leave out --package-manager, or pass --package-manager ${managers[0]}.`
-      : "Make the project use one manager, then pass that one to --package-manager, or leave the flag out.";
-  p.cancel(
-    `This project is set up for ${setUp}; installing it with ${selected} ` +
-      `would mix package managers. ${remedy} Nothing was written.`
-  );
-  return stopInstall(1, { step: "review", error_code: "unknown" });
-}
-
-/**
- * The options with each of `planAnswers` read into the option it answers
- * (the template, the database, the skills) where that option is left out,
- * so a call's plan answers choose what is made, not only what is checked.
- */
-function withPlanAnswers(options: CreateNextlyOptions): CreateNextlyOptions {
-  const answers = options.planAnswers;
-  if (!answers) return options;
-  return {
-    ...options,
-    projectType:
-      options.projectType ?? (answers.start && projectTypeFor(answers.start)),
-    database: options.database ?? (answers.db && databaseTypeFor(answers.db)),
-    // Read for a new project and an existing app alike: either installs what
-    // the host needs.
-    host: options.host ?? answers.host,
-    skills: options.skills ?? (answers.agents && answers.agents.length > 0),
-  };
-}
 
 /**
  * Main entry point for scaffolding Nextly in a Next.js project.
@@ -576,6 +477,7 @@ export async function createNextly(
           ? options.databaseUrl
           : undefined),
       skills: plan.agents.length > 0,
+      agents: plan.agents,
       // A plugin is asked nothing about hosting; its plan has no host.
       host: plan.start === "plugin" ? undefined : plan.host,
       packageManager:
@@ -755,13 +657,11 @@ export async function createNextly(
       // it read as the host or the database's name.
       p.cancel(
         scrubbed(
-          redactConnection(
-            tested.cause === "database-missing" && tested.database
-              ? `${tested.message} Create it, then run again.`
-              : tested.message,
-            databaseUrl
-          ),
-          commandArguments
+          tested.cause === "database-missing" && tested.database
+            ? `${tested.message} Create it, then run again.`
+            : tested.message,
+          commandArguments,
+          databaseUrl
         )
       );
       return stopInstall(1, {
@@ -770,12 +670,14 @@ export async function createNextly(
       });
     }
     p.log.success(
-      scrubbed(
-        redactConnection(connectedLine(tested), databaseUrl),
-        commandArguments
-      )
+      scrubbed(connectedLine(tested), commandArguments, databaseUrl)
     );
-    if (tested.variantWarning) p.log.warn(tested.variantWarning);
+    // The server's own words: through the same masking as every line here.
+    if (tested.variantWarning) {
+      p.log.warn(
+        scrubbed(tested.variantWarning, commandArguments, databaseUrl)
+      );
+    }
     if (tested.existingTables) {
       findings.existingTables = tested.existingTables;
       p.log.warn(
@@ -819,10 +721,7 @@ export async function createNextly(
         agentSkillsVersion = bundledSkillsVersion(agentSkills);
       } catch (error) {
         p.cancel(
-          scrubbed(
-            redactConnection((error as Error).message, databaseUrl),
-            commandArguments
-          )
+          scrubbed((error as Error).message, commandArguments, databaseUrl)
         );
         return stopInstall(1, { step: "review", error_code: "unknown" });
       }
@@ -964,10 +863,7 @@ export async function createNextly(
         }
       }
       p.cancel(
-        scrubbed(
-          redactConnection((error as Error).message, databaseUrl),
-          commandArguments
-        )
+        scrubbed((error as Error).message, commandArguments, databaseUrl)
       );
       // No message leaves the machine: the error's fixed code only.
       return stopInstall(1, {
@@ -999,10 +895,7 @@ export async function createNextly(
     } catch (error) {
       s.stop("Detection failed");
       p.cancel(
-        scrubbed(
-          redactConnection((error as Error).message, databaseUrl),
-          commandArguments
-        )
+        scrubbed((error as Error).message, commandArguments, databaseUrl)
       );
       return stopInstall(1, {
         step: "create_files",
@@ -1103,10 +996,7 @@ export async function createNextly(
     } catch (error) {
       s.stop("Failed to install dependencies");
       p.cancel(
-        scrubbed(
-          redactConnection((error as Error).message, databaseUrl),
-          commandArguments
-        )
+        scrubbed((error as Error).message, commandArguments, databaseUrl)
       );
       return stopInstall(1, {
         step: "install_dependencies",
@@ -1176,7 +1066,12 @@ export async function createNextly(
             // The update command names this CLI's release, whose tag publishes
             // this bundle; the release the skills were checked against may
             // be an older one whose tag carries no user skills.
-            await writeAgentSkills(cwd, agentSkills, packageVersion())
+            await writeAgentSkills(
+              cwd,
+              agentSkills,
+              packageVersion(),
+              skillHomesFor(options.agents)
+            )
           );
         } else {
           warnings.push(mismatch);
@@ -1189,7 +1084,7 @@ export async function createNextly(
       reportGeneratedFiles(
         envResult ? [...reported, envResult.files] : reported,
         [...(envResult?.warnings ?? []), ...warnings].map(warning =>
-          scrubbed(redactConnection(warning, databaseUrl), commandArguments)
+          scrubbed(warning, commandArguments, databaseUrl)
         )
       );
     } catch (error) {
@@ -1256,7 +1151,8 @@ export async function createNextly(
             s.stop(`Added ${label}`);
             const next = features[features.indexOf(feature) + 1];
             if (next) s.start(`Adding ${FEATURE_PLUGINS[next].label}...`);
-          }
+          },
+          { newProject: isFreshProject }
         );
       } catch (error) {
         if (!(error instanceof FeatureAddError)) throw error;
@@ -1268,15 +1164,13 @@ export async function createNextly(
           .map(feature => featureCommand(feature, projectInfo.packageManager));
         p.cancel(
           scrubbed(
-            redactConnection(
-              stepFailedMessage(error.message, cwd, [
-                error.command,
-                ...after,
-                ...stepsAfterFeatures(),
-              ]),
-              databaseUrl
-            ),
-            commandArguments
+            stepFailedMessage(error.message, cwd, [
+              error.command,
+              ...after,
+              ...stepsAfterFeatures(),
+            ]),
+            commandArguments,
+            databaseUrl
           )
         );
         return stopInstall(1, {
@@ -1303,14 +1197,12 @@ export async function createNextly(
       // of a project that has both.
       p.cancel(
         scrubbed(
-          redactConnection(
-            stepFailedMessage(error.message, cwd, [
-              ...error.commands,
-              ...(makesRepository ? firstCommitCommands() : []),
-            ]),
-            databaseUrl
-          ),
-          commandArguments
+          stepFailedMessage(error.message, cwd, [
+            ...error.commands,
+            ...(makesRepository ? firstCommitCommands() : []),
+          ]),
+          commandArguments,
+          databaseUrl
         )
       );
       return stopInstall(1, {
@@ -1333,14 +1225,12 @@ export async function createNextly(
       s.stop("No git repository was made");
       p.log.warn(
         scrubbed(
-          redactConnection(
-            [
-              `No git repository was made: ${commit.why}. The project is ready without one. To make it, run in ${cwd}:`,
-              ...firstCommitCommands().map(command => `  ${command}`),
-            ].join("\n"),
-            databaseUrl
-          ),
-          commandArguments
+          [
+            `No git repository was made: ${commit.why}. The project is ready without one. To make it, run in ${cwd}:`,
+            ...firstCommitCommands().map(command => `  ${command}`),
+          ].join("\n"),
+          commandArguments,
+          databaseUrl
         )
       );
     }
@@ -1454,7 +1344,7 @@ export async function createNextly(
       `  While you develop, ${pc.bold(devCommand)} applies schema changes to your database at once; ${pc.bold(`${binaryRunner(pm)} nextly migrate:check`)} lists the changes not yet in a migration.`
     );
     lines.push(
-      `  Before you deploy, capture them with ${pc.bold(`${binaryRunner(pm)} nextly migrate:create <name>`)}, and commit the ${pc.dim("src/db/migrations")} folder with your config.`
+      `  Before you deploy, capture them with ${pc.bold(`${binaryRunner(pm)} nextly migrate:create <name>`)}, and commit the ${pc.dim(MIGRATIONS_DIR)} folder with your config.`
     );
     // A new project's build script runs the migrations; an existing app keeps
     // its own build script, which this run does not change.

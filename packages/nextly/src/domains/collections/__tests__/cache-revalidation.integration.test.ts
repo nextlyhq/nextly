@@ -123,7 +123,7 @@ describe("cache revalidation — write path (sqlite)", () => {
     const entries = await boot([openCollection("posts")]);
     const created = await entries.createEntry(
       { collectionName: "posts", overrideAccess: true },
-      { title: "Hello", slug: "hello" }
+      { title: "Hello", slug: "hello", status: "published" }
     );
     const id = (created.data as { id: string }).id;
 
@@ -160,7 +160,7 @@ describe("cache revalidation — write path (sqlite)", () => {
     const entries = await boot([openCollection("docs")]);
     const created = await entries.createEntry(
       { collectionName: "docs", overrideAccess: true },
-      { title: "D", slug: "doomed" }
+      { title: "D", slug: "doomed", status: "published" }
     );
     const id = (created.data as { id: string }).id;
     spy.flushed.length = 0;
@@ -468,7 +468,7 @@ describe("cache revalidation — write path (sqlite)", () => {
     ]);
     await entries.createEntry(
       { collectionName: "builderon", overrideAccess: true },
-      { title: "T", slug: "on" }
+      { title: "T", slug: "on", status: "published" }
     );
     expect(spy.tags).toContain("nextly:builderon");
     expect(spy.tags).toContain("nextly:builderon:slug:on");

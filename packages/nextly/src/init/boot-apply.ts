@@ -70,9 +70,46 @@ export function bootApplyEnabled(): boolean {
   );
 }
 
+/**
+ * The development start's schema apply, then the plugins' `onReady` pass the
+ * start held for it (`readyAfterBootApply`), so an `onReady` reading a field
+ * this start adds finds its column. The pass runs whatever the apply did,
+ * applied, failed or turned off, since the plugins have not finished starting
+ * until it has; nothing is held where nothing passed the option.
+ */
 export async function runBootTimeApplyIfDev(opts?: {
   caller?: string;
 }): Promise<void> {
+  try {
+    await applyAtStartIfDev(opts);
+  } finally {
+    // What the start found its database to be is for this apply alone:
+    // forgotten once it has run, whatever it did (applied, skipped, turned
+    // off), so no later run in the process takes the database for a new one.
+    await forgetThisStartsNewDatabase();
+    // Loaded here, as the container is below: the registration imports this
+    // module.
+    const { readyPluginsAfterBootApply } = await import("../di/register");
+    await readyPluginsAfterBootApply();
+  }
+}
+
+/**
+ * Forget whether the start on the registered adapter found its database empty
+ * (`init/new-database-at-start`). Nothing where registration never got as far
+ * as registering one.
+ */
+async function forgetThisStartsNewDatabase(): Promise<void> {
+  const [{ container }, { forgetNewDatabaseAtStart }] = await Promise.all([
+    import("../di/container"),
+    import("./new-database-at-start"),
+  ]);
+  if (!container.has("adapter")) return;
+  forgetNewDatabaseAtStart(container.get<DrizzleAdapter>("adapter"));
+}
+
+/** The apply itself: development only, and not opted out. */
+async function applyAtStartIfDev(opts?: { caller?: string }): Promise<void> {
   if (!bootApplyEnabled()) return;
 
   const label = callerLabel(opts?.caller);

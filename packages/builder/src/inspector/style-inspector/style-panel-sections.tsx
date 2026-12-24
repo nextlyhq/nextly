@@ -46,6 +46,8 @@ import {
   offersArrange,
 } from "./css-properties";
 import { FocalFrame } from "./focal-frame";
+import { NamedWidthLine } from "./named-width-line";
+import { NamedWidthPicks } from "./named-width-picks";
 import {
   ArrangeFields,
   arrangedAway,
@@ -171,33 +173,35 @@ export function StyleSections({
   return (
     <RevealedRows.Provider value={revealed}>
       <HeightChoicesOffered.Provider value={offersHeightChoices(placed)}>
-        <FocalFrame.Provider value={{ picture, position, fit }}>
-          <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
-            {placed.map(section => (
-              <StyleSectionItem
-                // Keyed by group alone, so a closed section whose heading reads
-                // the same is kept as it is for the next block. What a field
-                // holds is keyed by node inside it (`SectionBody`).
-                key={section.key}
-                section={section}
-                open={open.includes(section.key)}
-                hidden={!sectionShown(match, "style", section.key)}
-                {...heldFor(section.properties.map(each => each.property))}
-                {...surroundings}
-              />
-            ))}
-            {css === undefined ? null : (
-              <CssPropertiesSection
-                extras={css}
-                added={added}
-                readOnlyReason={
-                  heldFor(css.map(each => each.row.property)).readOnlyReason
-                }
-                surroundings={surroundings}
-              />
-            )}
-          </Accordion>
-        </FocalFrame.Provider>
+        <NamedWidthPicks surroundings={surroundings}>
+          <FocalFrame.Provider value={{ picture, position, fit }}>
+            <Accordion type="multiple" value={open} onValueChange={onOpenChange}>
+              {placed.map(section => (
+                <StyleSectionItem
+                  // Keyed by group alone, so a closed section whose heading reads
+                  // the same is kept as it is for the next block. What a field
+                  // holds is keyed by node inside it (`SectionBody`).
+                  key={section.key}
+                  section={section}
+                  open={open.includes(section.key)}
+                  hidden={!sectionShown(match, "style", section.key)}
+                  {...heldFor(section.properties.map(each => each.property))}
+                  {...surroundings}
+                />
+              ))}
+              {css === undefined ? null : (
+                <CssPropertiesSection
+                  extras={css}
+                  added={added}
+                  readOnlyReason={
+                    heldFor(css.map(each => each.row.property)).readOnlyReason
+                  }
+                  surroundings={surroundings}
+                />
+              )}
+            </Accordion>
+          </FocalFrame.Provider>
+        </NamedWidthPicks>
       </HeightChoicesOffered.Provider>
     </RevealedRows.Provider>
   );
@@ -961,6 +965,8 @@ function ShownRow({
           {...surroundings}
         />
       )}
+      {/* Under Width where Size draws it; "Inside its parent" draws its own. */}
+      {property.property === WIDTH_PROPERTY ? <NamedWidthLine /> : null}
     </>
   );
 }

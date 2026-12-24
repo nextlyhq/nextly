@@ -19,7 +19,7 @@
  */
 
 import { getNextly } from "nextly";
-import { getSession, isSuperAdmin } from "nextly/auth";
+import { checkSessionWriteOrigin, getSession, isSuperAdmin } from "nextly/auth";
 import {
   declineSampleContent,
   readSampleContent,
@@ -84,6 +84,20 @@ export async function GET(request: Request): Promise<Response> {
 }
 
 export async function PUT(request: Request): Promise<Response> {
+  // A decline made with the session must come from this site, or an origin
+  // NEXTLY_ALLOWED_ORIGINS lists: the check Nextly's own API asks of every
+  // write, asked once Nextly has started, since it reads the session.
+  try {
+    await getNextly({ config });
+  } catch {
+    return Response.json(
+      { errors: [{ message: "Nextly is not available yet." }] },
+      { status: 503 }
+    );
+  }
+  const refused = await checkSessionWriteOrigin(request);
+  if (refused) return refused;
+
   const guard = await ensureSuperAdmin(request);
   if (!guard.ok) {
     return Response.json(

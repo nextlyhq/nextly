@@ -4,7 +4,9 @@
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { exitWithError } from "../report";
+import { databaseSettingsDisagree } from "../areas/database";
+import { endingStatusOf, exitWithError } from "../report";
+import { recordRunRefusal, startRunWithoutRefusal } from "../run-refusal";
 
 /** What `process.exit` was called with, and the order the print and the exit came in. */
 function capture() {
@@ -27,6 +29,7 @@ const logger = { getOptions: () => ({ verbose: false, noColor: true }) };
 
 afterEach(() => {
   vi.restoreAllMocks();
+  startRunWithoutRefusal();
 });
 
 describe("exitWithError", () => {
@@ -51,5 +54,28 @@ describe("exitWithError", () => {
     );
     expect(events.indexOf("print")).toBeGreaterThanOrEqual(0);
     expect(events.indexOf("print")).toBeLessThan(events.indexOf("exit 2"));
+  });
+});
+
+/**
+ * A run whose error a command it reused printed already ends, without printing it again, with
+ * the status `exitWithError` would have ended it with.
+ */
+describe("endingStatusOf", () => {
+  it("is the status a command gives when the run met no refusal", () => {
+    expect(endingStatusOf(new Error("printed by the step"), 1)).toBe(1);
+    expect(endingStatusOf(new Error("printed by the step"), 2)).toBe(2);
+  });
+
+  it("is the run's refusal status when the run met its refusal", () => {
+    // As a reused command meets database settings that name two databases: it prints the
+    // refusal and exits, and the refusal is the run's, so the run ends with 2, not the 1 the
+    // command gave its own error.
+    const refusal = databaseSettingsDisagree({
+      stated: "sqlite",
+      addressed: "postgresql",
+    });
+    recordRunRefusal(refusal);
+    expect(endingStatusOf(refusal, 1)).toBe(2);
   });
 });

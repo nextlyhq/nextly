@@ -437,6 +437,10 @@ export class RolePermissionService extends BaseService {
    * @param roleId - Role ID to set permissions for
    * @param permissionIds - The complete desired set of permission IDs
    * @param options.leaveOrphanedGrants - Leave grants of orphaned permissions as they are
+   * @param options.keep - Permission keys (`action:resource`, lower case) a
+   *   role that holds one keeps: it is added to the desired set from what
+   *   the role holds when the replacement runs, under the role's lock, and
+   *   never granted to a role that does not hold it
    * @param options.by - Who is making the change, named by its one security
    *   row, as for {@link addPermissionToRole}
    * @returns Updated array of permission objects with id, action, resource
@@ -444,7 +448,11 @@ export class RolePermissionService extends BaseService {
   async setRolePermissions(
     roleId: string,
     permissionIds: string[],
-    options: { leaveOrphanedGrants?: boolean; by?: RoleChangeBy } = {}
+    options: {
+      leaveOrphanedGrants?: boolean;
+      keep?: ReadonlySet<string>;
+      by?: RoleChangeBy;
+    } = {}
   ): Promise<Array<{ id: string; action: string; resource: string }>> {
     const { settled, before } = await this.readSettled(
       roleId,
@@ -492,7 +500,7 @@ export class RolePermissionService extends BaseService {
   async rolePermissionsSettled(
     roleId: string,
     permissionIds: string[],
-    options: { leaveOrphanedGrants?: boolean } = {}
+    options: { leaveOrphanedGrants?: boolean; keep?: ReadonlySet<string> } = {}
   ): Promise<boolean> {
     return (await this.readSettled(roleId, permissionIds, options)).settled;
   }
@@ -511,7 +519,7 @@ export class RolePermissionService extends BaseService {
     tx: TransactionContext,
     roleId: string,
     permissionIds: string[],
-    options: { leaveOrphanedGrants?: boolean } = {}
+    options: { leaveOrphanedGrants?: boolean; keep?: ReadonlySet<string> } = {}
   ): Promise<boolean> {
     return this.replaceOn(tx, roleId, permissionIds, options).then(
       result => result.changed
@@ -526,7 +534,7 @@ export class RolePermissionService extends BaseService {
   private async readSettled(
     roleId: string,
     permissionIds: string[],
-    options: { leaveOrphanedGrants?: boolean }
+    options: { leaveOrphanedGrants?: boolean; keep?: ReadonlySet<string> }
   ): Promise<{ settled: boolean; before: Assignment[] }> {
     // A retired `manage-` permission is stored as the plain four it stands
     // for, so a role set with one, a preset's at each boot included, never
@@ -562,7 +570,28 @@ export class RolePermissionService extends BaseService {
           )
         )
       : unchangedIf;
-    return { settled: sameMembers(heldBefore, wantedBefore), before };
+    // A kept permission the role holds counts as wanted here, as the
+    // replacement will keep it; the transaction re-derives the kept ones
+    // under the role's lock, so an answer taken before a concurrent change
+    // costs a rewrite and never a wrong one.
+    const wanted =
+      options.keep === undefined || options.keep.size === 0
+        ? wantedBefore
+        : new Set([
+            ...wantedBefore,
+            ...before
+              .filter(
+                row =>
+                  row.permission !== null &&
+                  row.permission !== undefined &&
+                  options.keep !== undefined &&
+                  options.keep.has(
+                    `${row.permission.action.toLowerCase()}:${row.permission.resource.toLowerCase()}`
+                  )
+              )
+              .map(row => row.permissionId),
+          ]);
+    return { settled: sameMembers(heldBefore, wanted), before };
   }
 
   /**
@@ -574,7 +603,7 @@ export class RolePermissionService extends BaseService {
     tx: TransactionContext,
     roleId: string,
     permissionIds: string[],
-    options: { leaveOrphanedGrants?: boolean }
+    options: { leaveOrphanedGrants?: boolean; keep?: ReadonlySet<string> }
   ): Promise<{
     changed: boolean;
     held: LockedBaseline<ReadonlySet<string>>;
@@ -601,6 +630,20 @@ export class RolePermissionService extends BaseService {
           await this.orphanedIn(tx, [...new Set([...stored, ...held])])
         )
       : stored;
+    // A kept permission a preset role holds stays held: read under the
+    // role's lock, like the rest of this reading, so a removal that
+    // committed while this writer waited is respected and only what is
+    // still held is kept.
+    if (options.keep !== undefined && options.keep.size > 0) {
+      for (const id of await this.keptHeldIn(
+        tx,
+        [...held],
+        options.keep,
+        maxParams
+      )) {
+        desired.add(id);
+      }
+    }
 
     const extra = [...held].filter(id => !desired.has(id));
     for (const ids of batches(extra, maxParams - 1)) {
@@ -665,6 +708,40 @@ export class RolePermissionService extends BaseService {
       }
     }
     return orphaned;
+  }
+
+  /**
+   * The ids of `permissionIds` whose permission's key (`action:resource`, in
+   * lower case, as `auth/preset-reach` matches declarations by) is named in
+   * `keep`, read on transaction `tx` in statements that bind no more
+   * parameters than one query may: the flagged permissions a role holds,
+   * read under the role's lock with the rest of a replacement's reading.
+   */
+  private async keptHeldIn(
+    tx: TransactionContext,
+    permissionIds: readonly string[],
+    keep: ReadonlySet<string>,
+    maxParams: number
+  ): Promise<Set<string>> {
+    const kept = new Set<string>();
+    for (const ids of batches(permissionIds, maxParams)) {
+      if (ids.length === 0) continue;
+      const rows = await tx.select<{
+        id: string;
+        action: string;
+        resource: string;
+      }>("permissions", {
+        columns: ["id", "action", "resource"],
+        where: { and: [{ column: "id", op: "IN", value: ids }] },
+      });
+      for (const row of rows) {
+        const key = `${String(row.action).toLowerCase()}:${String(
+          row.resource
+        ).toLowerCase()}`;
+        if (keep.has(key)) kept.add(String(row.id));
+      }
+    }
+    return kept;
   }
 
   /**

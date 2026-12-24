@@ -502,7 +502,7 @@ export function overlayRecordCases(
       async function refusedByEverySurface(config: unknown): Promise<void> {
         const files = sqlFiles();
         const checked = await check(config);
-        expect(checked.code, checked.said).toBe(1);
+        expect(checked.code, checked.said).toBe(2);
         expect(checked.said).toContain(OVERLAY_LINE);
         const ran = await migrate(config);
         expect(ran.code, ran.said).toBe(1);
@@ -576,7 +576,7 @@ export function overlayRecordCases(
           await leftByAnEarlierRelease("before");
           const now = projectWith("translated", { beside: "after" });
           const checked = await check(now);
-          expect(checked.code, checked.said).toBe(1);
+          expect(checked.code, checked.said).toBe(2);
           const ran = await migrate(now);
           expect(ran.code, ran.said).toBe(1);
           const started = await startsCheck(now);
@@ -759,7 +759,7 @@ export function overlayRecordCases(
         it("is refused by every surface, naming the main table's column", async () => {
           const files = sqlFiles();
           const checked = await check(project);
-          expect(checked.code, checked.said).toBe(1);
+          expect(checked.code, checked.said).toBe(2);
           const ran = await migrate(project);
           expect(ran.code, ran.said).toBe(1);
           const started = await startsCheck(project);

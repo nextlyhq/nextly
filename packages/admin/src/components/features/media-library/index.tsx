@@ -37,6 +37,7 @@ import { MEDIA_DELETE_LIMIT } from "nextly/config";
 import * as React from "react";
 
 import { Breadcrumbs, Pagination } from "@admin/components/shared";
+import { MediaItemsOutline } from "@admin/components/shared/loading-frame/outlines";
 import { ROUTES } from "@admin/constants/routes";
 import { useMediaContext } from "@admin/context/providers/MediaProvider";
 import {
@@ -71,6 +72,7 @@ import {
   useUndoMediaDelete,
 } from "./media-library-queries";
 import {
+  outlinedMediaView,
   setMediaLibraryView,
   useMediaLibraryView,
   useMediaViewMode,
@@ -245,9 +247,12 @@ export function MediaLibrary({
     defaultSortOrder
   );
 
-  // State: UI. The grid is the default; the choice is kept per browser and
-  // drawn from the first render.
+  // State: UI. The person's grid or list, kept for them on the server (the
+  // grid by default); undefined until it is known, while Media draws neither.
   const [viewMode, setViewMode] = useMediaViewMode();
+  // The shape Media's wait draws while the view is unknown, read from the
+  // device once per render and only while waiting.
+  const outlinedView = viewMode === undefined ? outlinedMediaView() : undefined;
   const [openMenuId, setOpenMenuId] = React.useState<string | null>(null);
   const [selectedIds, setSelectedIds] = React.useState<Set<string>>(new Set());
 
@@ -872,7 +877,11 @@ export function MediaLibrary({
         }}
         sort={{ value: `${sortBy}-${sortOrder}`, onChange: handleSortChange }}
         view={{
+          // Until the person's view is known (only where the startup request
+          // did not carry it), the toggle presses neither: the outline's shape
+          // is the device's guess, not the person's view.
           mode: viewMode,
+          listLikely: outlinedView === "list",
           onChange: setViewMode,
           hiddenColumns,
           onToggleColumn: toggleColumn,
@@ -943,7 +952,18 @@ export function MediaLibrary({
 
           {/* Media Content - Grid or List view */}
           <div className="rounded-lg border border-border bg-card overflow-hidden">
-            {viewMode === "grid" ? (
+            {viewMode === undefined ? (
+              // Neither view until the person's is known, so Media never
+              // draws one and then swaps to the other: the loading outline's
+              // own items, in the shape the outline drew.
+              <div
+                aria-busy="true"
+                data-media-view-pending=""
+                className={outlinedView === "grid" ? "p-4 sm:p-6" : undefined}
+              >
+                <MediaItemsOutline view={outlinedView} />
+              </div>
+            ) : viewMode === "grid" ? (
               <>
                 <div className="p-4 sm:p-6">
                   <MediaGrid

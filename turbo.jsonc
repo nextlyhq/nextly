@@ -81,9 +81,11 @@
   // every one of the ~200 root scripts (CI checks, release tooling, gates, and
   // their tests) a global input, so editing any of them re-ran every build,
   // lint, type-check and test in the workspace, about seven minutes cold on a
-  // local machine, to protect eleven files. Eight are every root script
+  // local machine, to protect twelve files. Nine are every root script
   // read from a package, an app or `e2e/` (`tsc-cli.mjs` counted with the
-  // declarations its importers compile), plus the three root scripts they import
+  // declarations its importers compile; `vitest-module-cache.mjs`, which every
+  // Vitest config imports and the playground's program compiles), plus the
+  // three root scripts they import
   // (`agent-skills` imports `agent-instructions`, which imports
   // `check-instruction-size`; `tsc`, which every package's `check-types` runs,
   // imports `local-limits` and `tsc-cli`), traced through every relative
@@ -103,7 +105,8 @@
     "scripts/tsc-cli.d.mts",
     "scripts/tsc-cli.mjs",
     "scripts/tsc.mjs",
-    "scripts/vitest-dom-setup.ts"
+    "scripts/vitest-dom-setup.ts",
+    "scripts/vitest-module-cache.mjs"
   ],
 
   // Runtime env vars referenced from package source (not build-time inputs).
@@ -655,7 +658,11 @@
       // How many workers run nextly's integration files. Passed through
       // rather than hashed: the worker count changes how long a run takes,
       // not its results, and strict environment mode would otherwise drop it.
-      "passThroughEnv": ["NEXTLY_INTEGRATION_WORKERS"]
+      // NEXTLY_TRACE_OUT: the folder the mutation trace writes its file to,
+      // for comparing two commits (src/__tests__/mutation-trace.integration.test.ts).
+      // Passed through for the same reason: it says where the trace goes, not
+      // what any test checks.
+      "passThroughEnv": ["NEXTLY_INTEGRATION_WORKERS", "NEXTLY_TRACE_OUT"]
     },
 
     // test:e2e - Drive the admin in a real browser (see e2e/README.md)

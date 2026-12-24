@@ -15,9 +15,10 @@ import {
 import { accountsLimitRules } from "./core/limit-rules";
 import type { AccountsCore } from "./core/ports";
 import { accountsError } from "./errors";
-import { ACCOUNTS_EVENTS } from "./flows/deps";
+import { ACCOUNTS_EVENTS, isDurableEvent } from "./flows/deps";
 import { primedPasswordPacer, type PasswordPacer } from "./flows/pacer";
 import { reportEveryAccountDeleted } from "./flows/uninstall";
+import { linkArrivalHandler } from "./http/link-arrival";
 import { accountKind } from "./http/principal";
 import { accountsRoutes } from "./http/routes";
 import {
@@ -44,6 +45,7 @@ import {
 } from "./wiring/jobs";
 import {
   accountPrincipals,
+  accountsEvents,
   flowDepsFor,
   sendQueuedEmail,
   sweepAll,
@@ -109,8 +111,14 @@ export function buildAccounts(
     // build carries every API it calls.
     nextly: `>=${PLUGIN_VERSION}`,
     schemaVersion: SCHEMA_VERSION,
-    // Its list of accounts sits with the site's own people, under Users.
-    admin: { placement: "users" },
+    // Its list of accounts sits with the site's own people, under Users. The
+    // description is what the admin's plugin lists show for it, in place of
+    // the bare package name.
+    admin: {
+      placement: "users",
+      description:
+        "Experimental. Lets site visitors sign up, sign in and manage their own account, kept apart from staff users.",
+    },
     contributes: {
       schema: accountsSchema,
       // The limit rules every flow reserves on, from the site's settings;
@@ -118,6 +126,14 @@ export function buildAccounts(
       limits: accountsLimitRules(settings),
       principals: [accountKind(deps)],
       routes: [...accountsRoutes(deps), ...staffRoutes(deps)],
+      // Where the site asked for the cookie (`linkTokens`), a visitor
+      // arriving from an email link is sent on to the page without the
+      // token in its address, which a cookie keeps instead, and the page
+      // gets its referrer rule, on a site whose Proxy hands requests to
+      // Nextly. By default nothing is contributed, as before the option.
+      ...(settings.linkTokens === "cookie"
+        ? { proxy: [linkArrivalHandler(settings)] }
+        : {}),
       permissions: STAFF_PERMISSIONS,
       audit: STAFF_AUDIT,
       // The typed server functions, for other plugins; a site's own server
@@ -140,7 +156,12 @@ export function buildAccounts(
         })),
       },
       emailTemplates: accountsEmailTemplates(),
-      events: ACCOUNTS_EVENTS.map(name => ({ name })),
+      // Each event the flows emit; an account deleted is also durable, so
+      // core hands it to every `onDurable` subscriber at least once.
+      events: ACCOUNTS_EVENTS.map(name => ({
+        name,
+        ...(isDurableEvent(name) ? { durable: true } : {}),
+      })),
       // The send puts an email's secrets back from their refs with the
       // secrets helper the flows minted them with, on the site's pages; the
       // same send runs the jobs queued before secrets were queued by ref.
@@ -183,9 +204,7 @@ export function buildAccounts(
       if (keepData) return;
       await reportEveryAccountDeleted({
         db: databaseFor(ctx),
-        events: {
-          emit: (name, payload) => ctx.events.emit(name, payload),
-        },
+        events: accountsEvents(ctx),
         principals: accountPrincipals(ctx),
       });
     },

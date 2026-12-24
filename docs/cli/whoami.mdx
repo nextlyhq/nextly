@@ -64,7 +64,7 @@ If the chosen person is deactivated, deleted, or was invited and never finished 
 
 ## Before the first administrator
 
-Until the database has an active administrator, only setup and project work runs against it, as no one: `nextly migrate` and the other `migrate:*` commands, `db:sync`, `build`, `init`, `add`, the `generate:*` commands, `plugins`, `upgrade`, `prune`, `repair-columns`, `permissions:cleanup`, `setup-token`, `users create`, `users create-admin`, `users:create-admin`, `media move-uploads`, `telemetry`, `codemods` and `whoami`.
+Until the database has an active administrator, only setup and project work runs against it, as no one: `nextly migrate` and the other `migrate:*` commands, `db:sync`, `build`, `init`, `add`, the `generate:*` commands, `plugins`, `upgrade`, `prune`, `repair-columns`, `permissions:cleanup`, `setup-token`, `users create`, `users create-admin`, `users:create-admin`, `media move-uploads`, `telemetry`, `codemods` and `whoami`. [`nextly mcp`](/docs/cli/mcp#before-the-first-administrator) starts too, serving only `get_initial_context`.
 
 The commands that work on the site's data stop with [`FIRST_ADMIN_MISSING`](/docs/cli/errors/first-admin-missing) and exit code 2: `media orphans`, `media remove-sizes`, `media reindex-usage`, `media make-thumbnails`, `events report`, `events abandon`, `webhooks:prune`, `i18n:restore`, `workflow:stranded` and `workflow:move-stranded`. Create the first administrator on the admin's setup page, `/admin/setup`, or with [`nextly users create --role admin`](/docs/cli/users-create). Where no one was chosen for this project and database, they then become the person the command line acts as, with no further step; a choice kept from an earlier database at the same address still applies, and `nextly whoami --set <email>` replaces it.
 
@@ -79,7 +79,7 @@ Next: Create one on the admin's setup page, /admin/setup, or with `nextly users 
 
 ## Once there is an administrator
 
-Every command acts as the person `whoami` names, setup work included. If the chosen person is deactivated, deleted or never finished signing up, or the record of choices can't be read, every command that reaches the database stops with exit code 2; none falls back to someone else.
+Every command acts as the person `whoami` names, setup work included. If the chosen person is deactivated, deleted or never finished signing up, or the record of choices can't be read, every command that reaches the database stops with exit code 2 (1 for `migrate:status --check`, where 2 means the database is out of step); none falls back to someone else.
 
 The commands that drop or rewrite data or accounts run only as a super-admin: `migrate:fresh`, `migrate:down`, `prune`, `users:clear-plaintext-passwords`, `i18n:convert-zoned-dates` and `permissions:cleanup`. As anyone else they stop with [`LOCAL_OWNER_NOT_SUPER_ADMIN`](/docs/cli/errors/local-owner-not-super-admin) and exit code 2. Any other command that would delete data, such as `db:sync` dropping a column or `plugins uninstall` dropping a plugin's tables, needs a consent to it, and only a super-admin may give one. For anyone else, `--accept-data-loss`, `NEXTLY_ACCEPT_DATA_LOSS` and the question at the terminal all end in the same refusal, before anything is deleted. A migration records the person who ran it on the activity it writes, such as the deletion of each document a removed collection held, even when a later run finishes recording it.
 

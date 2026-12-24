@@ -32,35 +32,6 @@ export function fixedIdentityNames(schema: {
 }
 
 /**
- * Return a copy of `fields` with the identity fields the Single's config fixes
- * (`fixed`, from `fixedIdentityNames`) marked not-required, at both the flat
- * (`field.required`) and nested (`field.validation.required`) shapes that
- * `generateClientSchema` reads.
- *
- * Singles render those read-only from config, so the client validation schema
- * must accept a submission that doesn't carry them. All other fields, an
- * author's own `title` or `slug` among them, pass through unchanged and keep
- * their own required rule.
- */
-export function relaxIdentityRequired(
-  fields: FieldConfig[],
-  fixed: ReadonlySet<string>
-): FieldConfig[] {
-  return fields.map(field => {
-    if (!("name" in field) || !fixed.has(field.name as string)) {
-      return field;
-    }
-    const validation = (field as { validation?: Record<string, unknown> })
-      .validation;
-    return {
-      ...field,
-      required: false,
-      ...(validation ? { validation: { ...validation, required: false } } : {}),
-    } as FieldConfig;
-  });
-}
-
-/**
  * Whether an author's own `title` is drawn in the document's heading, the
  * single-line text input at its head: a plain text field holding one string,
  * always shown, with no editor of its own. Any other (a number, a text field

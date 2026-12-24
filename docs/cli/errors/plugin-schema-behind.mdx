@@ -7,7 +7,7 @@ description: "In production, a plugin expects a schema version its applied migra
 
 In production, a plugin expects a schema version its applied migrations have not reached.
 
-A plugin declares the `schemaVersion` its code expects. The database's version is the newest `schemaVersion` among the plugin's migrations recorded as applied, and in production a plugin does not start ahead of its tables. Development warns instead.
+A plugin declares the `schemaVersion` its code expects. The database's version is the newest `schemaVersion` among the plugin's migrations recorded as applied, and in production a plugin does not start ahead of its tables. Development warns instead, except on a database the start found empty and set up itself: its schema apply, which runs next, applies every plugin's migrations, so none is behind of anything yet.
 
 ### Refused for consent
 

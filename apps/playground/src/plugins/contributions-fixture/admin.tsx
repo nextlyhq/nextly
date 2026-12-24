@@ -16,6 +16,7 @@ import {
   FixtureGatedBlock,
   FixtureReplacement,
   FixtureSection,
+  FixtureSettingsPage,
   FixtureTab,
 } from "./components";
 import {
@@ -25,6 +26,7 @@ import {
   GATED_BLOCK,
   REPLACEMENT,
   SECTION,
+  SETTINGS_PAGE,
   TAB,
 } from "./constants";
 
@@ -40,5 +42,6 @@ if (process.env.NEXTLY_E2E_STYLE_FIXTURE === "1") {
     [SECTION]: FixtureSection,
     [ACTION_DIALOG]: FixtureActionDialog,
     [REPLACEMENT]: FixtureReplacement,
+    [SETTINGS_PAGE]: FixtureSettingsPage,
   });
 }

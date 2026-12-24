@@ -44,6 +44,23 @@ vi.mock("@admin/lib/navigation", () => ({
   navigateTo: (path: string) => navigateTo(path),
 }));
 
+// The person's recently visited items are read through the page's query
+// client, which this test does not mount: none are listed here.
+vi.mock("@admin/hooks/queries/useRecentItems", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useRecentItems: () => ({ data: [] }),
+  useRecordPick: () => () => {},
+}));
+vi.mock("@admin/lib/navigation/useDocumentAddress", () => ({
+  useDocumentAddress: () => () => "",
+}));
+// The entries found by title, which the list asks for; these cases mount the
+// palette and never search.
+vi.mock("@admin/hooks/queries/useAdminSearch", async importOriginal => ({
+  ...(await importOriginal<object>()),
+  useAdminSearch: () => ({ rows: [], searching: false }),
+}));
+
 import { AdminCommandPalette, CommandPalette } from "./index";
 import { RailSearchButton } from "./PaletteSearchButton";
 import { setPaletteOpen } from "./palette-store";

@@ -10,6 +10,9 @@
  * command line can't reach yet (`OPERATION_DOOR_NOT_AVAILABLE`), which ends with 1: nothing the
  * person can change makes it run.
  *
+ * `APPROVAL_REQUESTS_NEED_SIGN_IN` refuses a run on the caller's own approval requests that came
+ * with no command-line sign-in to hold them to, such as an API key's, with exit 2.
+ *
  * The background-run codes say how a long operation's run ended while the command line waited for
  * it (failed or cancelled: exit 1; stopped, paused or waiting for approval: 1 or 5), and refuse a
  * run the person may not follow with exit 2, the same as one that does not exist.
@@ -136,6 +139,14 @@ export const OPERATION_CODES = defineCodes({
   OPERATION_KEPT_FOR_PERSON: {
     cause:
       "The operation is one a person must do themselves, such as approving in a workflow, and was asked for with an agent pass or an API key, so it was refused before anything was changed.",
+  },
+  OPERATION_PAGE_ONLY: {
+    cause:
+      "The operation runs only once a person approves it on the site's approval page, and was asked to run any other way, so it was refused before anything was changed.",
+  },
+  APPROVAL_REQUESTS_NEED_SIGN_IN: {
+    cause:
+      "The command reads or withdraws the approval requests of a command-line sign-in and its agent passes, and was asked for with neither, such as with an API key, so it was refused before anything was read or changed.",
   },
   OPERATION_NOT_TRUSTED: {
     cause:
@@ -293,17 +304,68 @@ export function operationKeptForPerson(command: readonly string[]): CliError {
 }
 
 /**
- * `command` declares it runs without access checks, or is judged on the background run it reads
- * (`background-run`), and is not in Nextly's fixed set for that kind.
+ * A run of `command`, an act that runs only once approved on the approval page, asked to run any
+ * other way: straight through a door, or as a step of a long plan's background run. The approval
+ * page's decision is the one way it runs, on every site.
+ */
+export function operationPageOnly(command: readonly string[]): CliError {
+  return new CliError("OPERATION_PAGE_ONLY", {
+    what: `\`${commandLine(command)}\` runs only once a person approves it on the site's approval page, and this run was not that approval's. Nothing was changed.`,
+    why: "Some acts hand control over, such as making an API key, so they wait for the one yes an agent can't give itself: a person's approval on the approval page, on every site, staging and preview included.",
+    next: "Run it through the site's command door with `--site <name>`, so it is held for the approval page, then approve it there.",
+  });
+}
+
+/**
+ * A run of `command`, which reads or withdraws the caller's own approval requests, asked for with
+ * no command-line sign-in to hold them to: an API key, or a door that knows no sign-in.
+ */
+export function approvalRequestsNeedSignIn(
+  command: readonly string[]
+): CliError {
+  return new CliError("APPROVAL_REQUESTS_NEED_SIGN_IN", {
+    what: `\`${commandLine(command)}\` reads the approval requests made through your command-line sign-in and its agent passes, and this call came with neither. Nothing was read or changed.`,
+    why: "An approval request belongs to the sign-in it was made through; an API key makes none, so it has none to read or withdraw.",
+    next: "Sign in to the site with `nextly login <url>`, then run it with `--site <name>`.",
+  });
+}
+
+/**
+ * A run of `command`, which asks for a new API key through an approval request, asked for with
+ * neither a command-line sign-in nor one of its agent passes: an API key, an agent's or not. Under
+ * the approval requests' own code, since only that sign-in and its passes make one.
+ */
+export function apiKeysNeedSignIn(command: readonly string[]): CliError {
+  return new CliError("APPROVAL_REQUESTS_NEED_SIGN_IN", {
+    what: `\`${commandLine(command)}\` asks for a new API key through an approval request, which only a command-line sign-in or one of its agent passes can make, and this call came with neither. Nothing was asked for or made.`,
+    why: "An API key never makes another key: an agent pass asks for one, and its person makes it on the approval page.",
+    next: "Ask with an agent pass from `nextly login <url>`, or make the key yourself in the admin, under API keys.",
+  });
+}
+
+/** What each kind an operation may only be in Nextly's fixed set for declares, as a refusal says it. */
+const UNTRUSTED_KIND_WORDS: Readonly<
+  Record<"background-run" | "own-approval-requests", string>
+> = {
+  "background-run":
+    "is judged on the background run it reads or steers (background-run), and only Nextly's own jobs operations may",
+  "own-approval-requests":
+    "is handed the caller's own approval requests (own-approval-requests), and only Nextly's own approvals operations may",
+};
+
+/**
+ * `command` declares it runs without access checks, is judged on the background run it reads
+ * (`background-run`), or is handed the caller's own approval requests (`own-approval-requests`),
+ * and is not in Nextly's fixed set for that kind.
  */
 export function operationNotTrusted(
   command: readonly string[],
-  kind: "maintenance" | "project" | "background-run"
+  kind: "maintenance" | "project" | "background-run" | "own-approval-requests"
 ): CliError {
   return new CliError("OPERATION_NOT_TRUSTED", {
     what:
-      kind === "background-run"
-        ? `\`${commandLine(command)}\` declares that it is judged on the background run it reads or steers (${kind}), and only Nextly's own jobs operations may. Nothing was read or changed.`
+      kind === "background-run" || kind === "own-approval-requests"
+        ? `\`${commandLine(command)}\` declares that it ${UNTRUSTED_KIND_WORDS[kind]}. Nothing was read or changed.`
         : `\`${commandLine(command)}\` declares that it runs without access checks (${kind}), and only Nextly's own ${kind} operations may. Nothing was read or changed.`,
     why: "Access checks are never off except for Nextly's fixed set of schema upkeep and project operations; any other operation runs as a person, held to their permissions.",
     next: "If a plugin declares this operation, update the plugin or remove it from `plugins` in `nextly.config.ts`.",
@@ -356,6 +418,19 @@ export function productionDatabaseOnSite(
     why: "--production-database is leave to run a critical or data-losing command on a database stamped production that this machine reaches directly. Through a site's command door, the site's own rules decide what runs, so the flag would change nothing there.",
     next: `Run it on the site without --production-database, or run it on this machine, without --site, against the database it names.`,
     context: { site },
+  });
+}
+
+/**
+ * `command` was given `--yes` with no saved site to run on: `--yes` answers only the question a
+ * live site's run asks before it is sent, and a run on this machine asks none, so the flag would
+ * be taken and change nothing. Nothing was run.
+ */
+export function yesWithoutSite(command: readonly string[]): CliError {
+  return new CliError("INPUT_REFUSED", {
+    what: `\`${commandLine(command)}\` was given --yes with no site to run on, and --yes answers only a live site's question. Nothing was run.`,
+    why: "--yes answers the question a change on a live site asks before it is sent, named with --site or NEXTLY_SITE. A run on this machine asks no such question, so the flag would change nothing.",
+    next: `Run it on this machine without --yes, or on a saved site with --site <name> --yes.`,
   });
 }
 

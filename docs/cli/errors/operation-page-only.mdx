@@ -1,0 +1,23 @@
+---
+title: OPERATION_PAGE_ONLY
+description: "The operation runs only once a person approves it on the site's approval page, and was asked to run any other way, so it was refused before anything was changed."
+---
+
+## Cause
+
+The operation runs only once a person approves it on the site's approval page, and was asked to run any other way, so it was refused before anything was changed.
+
+Some acts hand control over, such as `nextly api-keys request`, which makes an API key. They wait for a person's approval on the approval page on every site, staging and preview included, not only on the live site. A site's command door holds each run of one as an approval request, and the run is made only while the person's approval is answered. Any other run of it is refused before its own code is called: a run on this machine, a run whose approval rules said it may go ahead, and a step of a long plan's background run.
+
+## Fix
+
+- Run it through the site's command door with `--site <name>`, so it is held for the approval page, then approve it there.
+
+## Example
+
+```text
+✗ `nextly api-keys request` runs only once a person approves it on the site's approval page, and this run was not that approval's. Nothing was changed.
+  Why:  Some acts hand control over, such as making an API key, so they wait for the one yes an agent can't give itself: a person's approval on the approval page, on every site, staging and preview included.
+  Next: Run it through the site's command door with `--site <name>`, so it is held for the approval page, then approve it there.
+  Docs: https://nextlyhq.com/docs/cli/errors/operation-page-only  (OPERATION_PAGE_ONLY)
+```

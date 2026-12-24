@@ -10,6 +10,10 @@ import { z } from "zod";
 import { ROLE_AUDIT_KINDS } from "../keys/audit";
 import type { AIProviderKind, AIRoleModel, ResolvedOptions } from "../options";
 import { settings } from "../schema/tables";
+import {
+  recordSettingsChange,
+  type SettingsChangeBy,
+} from "../settings/activity";
 
 import { checkRoleModel } from "./models";
 
@@ -18,9 +22,10 @@ function settingKey(role: AIModelRole): string {
   return `role.${role}`;
 }
 
-const ROLE_SETTING_KEYS = AI_MODEL_ROLES.map(settingKey);
+export const ROLE_SETTING_KEYS: readonly string[] =
+  AI_MODEL_ROLES.map(settingKey);
 
-const TARGET = {
+const TARGET: { provider: z.ZodString; model: z.ZodString } = {
   provider: z.string().min(1).max(40),
   model: z.string().min(1).max(200),
 };
@@ -30,17 +35,14 @@ const TARGET = {
  * in and again on the way out, so a row edited by hand into another shape is
  * not used rather than trusted.
  */
-const ROLE_MAPPING = z.strictObject({
+export const ROLE_MAPPING: z.ZodType<AIRoleModel> = z.strictObject({
   ...TARGET,
   fallback: z.strictObject(TARGET).optional(),
 });
 
-/** Who changed a role, and through which door, for the activity log. */
-export interface RoleChange {
+/** Which role changed, who changed it and through which door. */
+export interface RoleChange extends SettingsChangeBy {
   readonly role: AIModelRole;
-  readonly actorUserId: string | null;
-  readonly via: "settings" | "api" | "cli";
-  readonly request?: Request;
 }
 
 /** What the store reaches: the plugin's database and the activity log. */
@@ -57,6 +59,16 @@ export interface RoleStore {
   set(change: RoleChange & { readonly mapping: unknown }): Promise<void>;
   /** Removes a role's saved mapping, refusing one the config sets. */
   clear(change: RoleChange): Promise<void>;
+  /**
+   * The checks a save makes before it writes, made alone and writing
+   * nothing: refuses a role the config sets, or a mapping that can't serve
+   * the role, as `set` would. For a plan, so a change refused at the run is
+   * refused before anything else is written.
+   */
+  check(change: {
+    readonly role: AIModelRole;
+    readonly mapping: unknown;
+  }): void;
 }
 
 function refused(
@@ -141,6 +153,11 @@ export function createRoleStore(
   };
 
   return {
+    check: change => {
+      notInConfig(change.role);
+      checkedMapping(change.role, change.mapping, kindOf);
+    },
+
     stored: async () => {
       const rows = await deps.db
         .select(settings)
@@ -179,22 +196,16 @@ export function createRoleStore(
           if ((await replace()) === 0) throw insertFailed;
         }
       }
-      await deps.audit()?.write({
-        kind: ROLE_AUDIT_KINDS.set,
-        actorUserId: change.actorUserId,
-        ...(change.request === undefined ? {} : { request: change.request }),
-        metadata: {
-          role: change.role,
-          provider: mapping.provider,
-          model: mapping.model,
-          ...(mapping.fallback === undefined
-            ? {}
-            : {
-                fallbackProvider: mapping.fallback.provider,
-                fallbackModel: mapping.fallback.model,
-              }),
-          via: change.via,
-        },
+      await recordSettingsChange(deps.audit(), ROLE_AUDIT_KINDS.set, change, {
+        role: change.role,
+        provider: mapping.provider,
+        model: mapping.model,
+        ...(mapping.fallback === undefined
+          ? {}
+          : {
+              fallbackProvider: mapping.fallback.provider,
+              fallbackModel: mapping.fallback.model,
+            }),
       });
     },
 
@@ -204,12 +215,12 @@ export function createRoleStore(
         .delete(settings)
         .where(eq(table.key, settingKey(change.role)));
       if (removed > 0) {
-        await deps.audit()?.write({
-          kind: ROLE_AUDIT_KINDS.cleared,
-          actorUserId: change.actorUserId,
-          ...(change.request === undefined ? {} : { request: change.request }),
-          metadata: { role: change.role, via: change.via },
-        });
+        await recordSettingsChange(
+          deps.audit(),
+          ROLE_AUDIT_KINDS.cleared,
+          change,
+          { role: change.role }
+        );
       }
     },
   };

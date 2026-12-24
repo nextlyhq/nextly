@@ -12,14 +12,14 @@ import {
   authoredText,
   findNode,
   getBlock,
-  resolveContentModel,
   type BlockDocument,
   type BlockNode,
   type BuilderOp,
-  type StyleValues,
 } from "@nextlyhq/blocks-engine";
 import {
   drawsStretchedLink,
+  scrollingOn,
+  sharedStyleInputs,
   stretchedLinkName,
   writtenLinkName,
 } from "@nextlyhq/blocks-react";
@@ -27,11 +27,12 @@ import { Button, detectApplePlatform, Input } from "@nextlyhq/ui";
 import * as React from "react";
 
 import { BindableField } from "../bindings/binding-controls";
+import { useCanvasInputs } from "../canvas/canvas-inputs";
 import {
-  effectShrinksLink,
-  LINK_EFFECT_WORDS,
   LINK_HINT_WORDS,
   LINK_NAME_WORDS,
+  LINK_SCROLL_WORDS,
+  scrollKeepsClicks,
 } from "../glossary/editor-words";
 import { layerLabel } from "../panels/layers/layers";
 import { keyHint, spokenKeyHint } from "../shell/key-hint";
@@ -173,99 +174,73 @@ function isLinkLabel(
   );
 }
 
-/** Whether a stored value sets a CSS value other than the one doing nothing. */
-function setsOtherThan(value: StyleValues[string] | undefined, inert: string) {
-  if (value === undefined) return false;
-  // A variable may hold anything, so it is read as setting something.
-  if (typeof value !== "string") return true;
-  const written = value.trim().toLowerCase();
-  return written !== "" && written !== inert;
-}
-
-/** Whether a stored opacity leaves a block less than fully opaque. */
-function fadesBelowOne(value: StyleValues[string] | undefined): boolean {
-  if (value === undefined) return false;
-  if (typeof value === "number") return value < 1;
-  return setsOtherThan(value, "1");
-}
-
 /**
- * Whether one device's values give a block an effect that draws it on a layer
- * of its own: a transform (perspective among them), a filter, an opacity
- * below 1 or a blend mode. Such a block is drawn over its container's
- * stretched link, so a click on it stops following the link.
+ * The first block inside a linked container, in page order, that scrolls. A
+ * click on one keeps to it, as scrolling it needs, where a click on any other
+ * block goes through to the container's link. What an inner linked container
+ * holds is that one's to say.
  */
-function drawsOwnLayer(values: StyleValues | undefined): boolean {
-  if (values === undefined) return false;
-  return (
-    setsOtherThan(values.transform, "none") ||
-    setsOtherThan(values.filter, "none") ||
-    setsOtherThan(values.mixBlendMode, "normal") ||
-    fadesBelowOne(values.opacity)
-  );
-}
-
-/** Whether a block draws something a visitor presses: a control. */
-function isControl(node: BlockNode): boolean {
-  return resolveContentModel(
-    getBlock(node.type)?.contentModel,
-    node.props
-  ).is.includes("interactive");
-}
-
-/**
- * The first block inside a linked container, in page order, whose own effect
- * in its Normal state, on any device, draws it over the container's link.
- * A control is drawn above the link whatever its effect, and an inner linked
- * container is a link of its own, so neither, nor anything inside them, is
- * read.
- */
-function effectOverLink(container: BlockNode): BlockNode | undefined {
-  for (const children of Object.values(container.slots ?? {})) {
-    for (const child of children) {
-      if (isControl(child)) continue;
-      const devices = child.styles?.base;
-      if (devices !== undefined && Object.values(devices).some(drawsOwnLayer)) {
-        return child;
-      }
-      const deeper = effectOverLink(child);
-      if (deeper !== undefined) return deeper;
-    }
+function scrollerInside(
+  container: BlockNode,
+  scrolls: (node: BlockNode) => boolean
+): BlockNode | undefined {
+  for (const child of Object.values(container.slots ?? {}).flat()) {
+    if (drawsStretchedLink(getBlock(child.type), child.props)) continue;
+    if (scrolls(child)) return child;
+    const deeper = scrollerInside(child, scrolls);
+    if (deeper !== undefined) return deeper;
   }
   return undefined;
 }
 
 /**
- * Under a linked container's Link: the block whose effect draws it over the
- * link, so only part of the container is clickable, and "Show me", which
- * selects it. Nothing where the container draws no link or no effect does.
+ * Under a linked container's Link: the block inside that scrolls, so a click
+ * on it doesn't follow the link, and "Show me", which selects it. Nothing
+ * where the container draws no link or nothing in it scrolls.
  */
-function LinkEffectNote({
+function LinkScrollNote({
   node,
   onShow,
 }: {
   node: BlockNode | undefined;
   onShow: ((nodeId: string) => void) | undefined;
 }): React.JSX.Element | null {
+  // The styles a block may scroll by beside its own, reconciled as the
+  // renderer reads them to mark it; a canvas not drawn yet leaves the block's
+  // own, and its type's, to say.
+  const inputs = useCanvasInputs();
   if (node === undefined) return null;
   const definition = getBlock(node.type);
   if (!drawsStretchedLink(definition, node.props)) return null;
-  const effect = effectOverLink(node);
-  if (effect === undefined) return null;
+  const site = inputs?.siteStyles;
+  const { namedClasses, blockBases, breakpoints } = sharedStyleInputs(
+    inputs?.render?.styleContext,
+    typeof site === "object" ? site : undefined
+  );
+  const scroller = scrollerInside(
+    node,
+    scrollingOn({
+      namedClasses,
+      blockBases,
+      breakpoints,
+      blocks: { get: getBlock },
+    })
+  );
+  if (scroller === undefined) return null;
   const container = (definition?.editor?.label ?? "block").toLowerCase();
   return (
-    <div className="nx-inspector__entry-content" data-link-effect="">
+    <div className="nx-inspector__entry-content" data-link-scroll="">
       <p className="nx-inspector__note">
-        {effectShrinksLink(layerLabel(effect), container)}
+        {scrollKeepsClicks(layerLabel(scroller), container)}
       </p>
       {onShow === undefined ? null : (
         <Button
           type="button"
           variant="outline"
           size="sm"
-          onClick={() => onShow(effect.id)}
+          onClick={() => onShow(scroller.id)}
         >
-          {LINK_EFFECT_WORDS.showMe}
+          {LINK_SCROLL_WORDS.showMe}
         </Button>
       )}
     </div>
@@ -274,8 +249,8 @@ function LinkEffectNote({
 
 /**
  * The lines under "Screen reader label": the setting's own hint, the line
- * asking for link text where nothing names the link, and an effect inside
- * that draws over the link.
+ * asking for link text where nothing names the link, and a block inside that
+ * scrolls and so keeps its clicks.
  */
 function LinkLabelNotes({
   hintId,
@@ -300,7 +275,7 @@ function LinkLabelNotes({
       {unnamed ? (
         <p className="nx-inspector__note">{LINK_NAME_WORDS.addLinkText}</p>
       ) : null}
-      <LinkEffectNote node={node} onShow={onShow} />
+      <LinkScrollNote node={node} onShow={onShow} />
     </>
   );
 }

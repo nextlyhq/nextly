@@ -480,6 +480,69 @@ describe("a live language nothing of which waits, under a workflow", () => {
   });
 });
 
+describe("a step taken the moment a save ends", () => {
+  /** The language saved, with the stored entry not yet read back. */
+  async function saveSpanish(): Promise<void> {
+    const saved = {
+      bio: "Una pionera!",
+      _rev: "8.es:5",
+      updatedAt: "2026-03-02T10:00:00.000Z",
+    };
+    api.update.mockResolvedValue({ item: { ...answer({}), ...saved } });
+    // The stored entry is read back later than the save answers: the review
+    // state must not wait on that read to be fresh.
+    api.findByID.mockImplementation(() => new Promise(() => {}));
+    const menu = within(await openMenu());
+    await userEvent.click(
+      menu.getByRole("menuitem", { name: /^Save Spanish/ })
+    );
+  }
+
+  it("is sent with the review state the save left, read again before the save is done", async () => {
+    render();
+    await screen.findByRole("button", { name: "Submit for review" });
+    await userEvent.type(bio(), "!");
+    // What the server holds once the save has landed: a newer revision.
+    attach(part({ revision: 5, version: "v-es-saved" }));
+
+    await saveSpanish();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Submit for review" })
+    );
+
+    await waitFor(() =>
+      expect(api.takeStep).toHaveBeenCalledWith({
+        document: { collection: "authors", id: "a1" },
+        step: "submit",
+        parts: ["es"],
+        seen: [{ part: "es", revision: 5, version: "v-es-saved" }],
+      })
+    );
+    expect(api.takeStep).toHaveBeenCalledTimes(1);
+  });
+
+  it("is refused as today where a colleague's change landed between the save and the step, and not sent again", async () => {
+    render();
+    await screen.findByRole("button", { name: "Submit for review" });
+    await userEvent.type(bio(), "!");
+    attach(part({ revision: 5, version: "v-es-saved" }));
+    await saveSpanish();
+    // A colleague moved the language after the review was read again.
+    api.takeStep.mockRejectedValue(
+      new Error("Someone changed this since you opened it.")
+    );
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Submit for review" })
+    );
+
+    expect(
+      await screen.findByText("Someone changed this since you opened it.")
+    ).toBeInTheDocument();
+    expect(api.takeStep).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("a language the workflow says nothing of", () => {
   it("has the page's own actions, and no stage, where no workflow is attached", async () => {
     schema.value = { ...COLLECTION, workflow: null };

@@ -55,6 +55,9 @@ import { prepareWhole, type PreparedFile } from "./writer-hold";
  */
 const CURRENT_NAMES_SNAPSHOT_VERSION = 2;
 
+/** Each table's elements, by the plugin that added them: what `SnapshotFile.owners` records. */
+export type PluginOwners = Record<string, Record<string, ContributedElements>>;
+
 export interface SnapshotFile {
   /** 1 for a history on the legacy field-group names, 2 for one on the current names. */
   version: 1 | typeof CURRENT_NAMES_SNAPSHOT_VERSION;
@@ -78,6 +81,15 @@ export interface SnapshotFile {
    * to one written before this field existed.
    */
   contributions?: Record<string, ContributedElements>;
+  /**
+   * Which plugin added each element of a collection's, Single's, field group's or core table the
+   * snapshot holds, by table and plugin (`plugin-owners.ts`): the one fact the table alone cannot
+   * say, and what lets a plugin taken out of the configuration keep what it added there. Optional:
+   * absent when no plugin added anything, so such a file stays byte-identical to one written before
+   * this field existed, and absent from every older file, which then reads as before. A reader that
+   * predates the field ignores it.
+   */
+  owners?: PluginOwners;
   /**
    * Every collection's, Single's and field group's settings at this point:
    * labels, description, admin options, versioning, Draft/Published, the
@@ -688,11 +700,26 @@ function fieldGroupStorageProblem(
   return undefined;
 }
 
-/** What is wrong with the envelope's optional parts, each checked only when present. */
-function optionalPartProblem(obj: Record<string, unknown>): string | undefined {
+/**
+ * What is wrong with the envelope's records of contributed elements: `contributions`, and which
+ * plugin added each (`owners`), each checked only when present.
+ */
+function contributedPartsProblem(
+  obj: Record<string, unknown>
+): string | undefined {
   if (obj.contributions !== undefined && !isContributions(obj.contributions)) {
     return "expected contributions to map table names to their contributed element names";
   }
+  if (obj.owners !== undefined && !isPluginOwners(obj.owners)) {
+    return "expected owners to map table names to each plugin's contributed element names";
+  }
+  return undefined;
+}
+
+/** What is wrong with the envelope's optional parts, each checked only when present. */
+function optionalPartProblem(obj: Record<string, unknown>): string | undefined {
+  const recorded = contributedPartsProblem(obj);
+  if (recorded !== undefined) return recorded;
   if (obj.entities !== undefined && !isEntitySettingsRecord(obj.entities)) {
     return "expected entities to record each collection's, single's and field group's settings by slug";
   }
@@ -784,7 +811,9 @@ export async function prepareSnapshot(
    * before the record existed (version 1, no record); current writes version 2 with
    * `fieldGroupStorage: "current"`.
    */
-  fieldGroupNaming: FieldGroupNaming = "legacy"
+  fieldGroupNaming: FieldGroupNaming = "legacy",
+  /** Which plugin added each element of an entity's or a core table (`SnapshotFile.owners`). */
+  owners: PluginOwners = {}
 ): Promise<PreparedFile> {
   await mkdir(metaDir, { recursive: true });
   const byName = (a: { name: string }, b: { name: string }) =>
@@ -801,6 +830,10 @@ export async function prepareSnapshot(
       ? {
           contributions: normalizeContributions(contributions),
         }
+      : {}),
+    // Only where a plugin added something, so every other file is written exactly as before.
+    ...(Object.keys(owners).length > 0
+      ? { owners: normalizeOwners(owners) }
       : {}),
     // Key order is sorted by the replacer below, so the record is written the
     // same way whatever order the config declares its entities in.
@@ -887,6 +920,25 @@ export async function prepareSnapshot(
   return prepareWhole(snapshotPathOf(metaDir, baseName), json + "\n");
 }
 
+/** The canonical form of an owners record: tables, then plugins, in name order, names sorted. */
+function normalizeOwners(owners: PluginOwners): PluginOwners {
+  return Object.fromEntries(
+    Object.keys(owners)
+      .sort()
+      .map(table => [table, normalizeContributions(owners[table])])
+  );
+}
+
+/** Structural check of a snapshot file's `owners`: each table's plugins' element names. */
+function isPluginOwners(value: unknown): value is PluginOwners {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    !Array.isArray(value) &&
+    Object.values(value).every(isContributions)
+  );
+}
+
 /** Structural check of a snapshot file's `contributions`. */
 function isContributions(
   value: unknown
@@ -918,7 +970,10 @@ export function computeMigrationHash(sqlContent: string): string {
 
 /**
  * Verify a SQL file's hash matches the paired snapshot's
- * `migrationHash`. Used by `migrate:check` (PR 4).
+ * `migrationHash`, for `migrate:check`. Only a snapshot that is not there
+ * (no file, or `meta` not a folder) comes back with no `expected`; one that
+ * is there and cannot be read (permissions, an I/O error) rethrows, so the
+ * check ends as could-not-run rather than reporting a missing snapshot.
  */
 export async function verifyMigrationHash(
   metaDir: string,
@@ -931,8 +986,12 @@ export async function verifyMigrationHash(
   let raw: string;
   try {
     raw = await readFile(snapshotPath, "utf-8");
-  } catch {
-    return { ok: false, expected: undefined, actual };
+  } catch (error) {
+    const code = (error as { code?: string }).code;
+    if (code === "ENOENT" || code === "ENOTDIR") {
+      return { ok: false, expected: undefined, actual };
+    }
+    throw error;
   }
   // F11 PR 3 review fix #4: validate the parsed envelope so a malformed
   // snapshot surfaces a clear error instead of "cannot read property

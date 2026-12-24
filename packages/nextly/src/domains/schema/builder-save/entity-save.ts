@@ -2,8 +2,8 @@
  * A field group's or a Single's change or delete, written as its migration
  * through the Builder save writer (`writeCollectionSave`), as a collection's is.
  *
- * The services every entry point reaches (the Builder, the REST routes, the
- * Direct API) write here, so a table any of them changes or drops stays on
+ * The services every entry point reaches (the Builder and the REST routes)
+ * write here, so a table either of them changes or drops stays on
  * record for the migrations after it. The writer plans the migration and
  * snapshot from the database as it stands, then `apply` (the service's own
  * DDL) makes the change: in development the writer runs it and records the
@@ -14,7 +14,6 @@
  * @module domains/schema/builder-save/entity-save
  */
 import type { UiSchemaEntity } from "../../../schemas/_zod/ui-schema";
-import { loadUiSchema } from "../ui-schema/loader";
 
 import {
   checkSaveHistory,
@@ -23,6 +22,7 @@ import {
   type CollectionSaveDeps,
   type CollectionSaveResult,
 } from "./collection-save";
+import { definitionBeforeSave } from "./definition-before";
 import type { StoppedChange } from "./stopped-save";
 
 // Kept in a module of its own, so a service can tell whether it has a writer
@@ -30,7 +30,7 @@ import type { StoppedChange } from "./stopped-save";
 export { entitySaveDeps } from "./entity-save-deps";
 
 /**
- * The entity as the definition file lists it, or as the registry stored it
+ * The entity as the definition file lists it (`definitionBeforeSave`), or as the registry stored it
  * (`stored`) where the file does not list it yet: what a change or a delete
  * starts from.
  */
@@ -40,10 +40,7 @@ export async function previousEntity(
   slug: string,
   stored: UiSchemaEntity
 ): Promise<UiSchemaEntity> {
-  const definition = await loadUiSchema({
-    projectRoot: deps.projectRoot,
-    uiSchemaFile: deps.config.db.uiSchemaFile,
-  });
+  const definition = await definitionBeforeSave(deps);
   const listed = kind === "single" ? definition.singles : definition.components;
   return listed.find(entity => entity.slug === slug) ?? stored;
 }

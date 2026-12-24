@@ -2,8 +2,8 @@
 
 /**
  * Settings' General tab: the site's homepage, its default header and its
- * default footer, each a choice of the tab's, saved together with its one
- * Save.
+ * default footer, and whether words may have a colour that is not the site's,
+ * each a choice of the tab's, saved together with its one Save.
  *
  * A choice is a draft until saved, so a wrong pick changes nothing on the live
  * site; "Discard changes" puts the saved values back. The header and the
@@ -22,6 +22,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Switch,
   toast,
 } from "@nextlyhq/ui";
 import { useEffect, useId, useState, type JSX } from "react";
@@ -32,6 +33,7 @@ import {
   type SitePartOption,
   type SitePartsRead,
   type SitePartsRequest,
+  type SiteWordColours,
 } from "../../library-contract";
 import { HomepageSetting } from "../editor/site-settings/settings-homepage";
 import {
@@ -48,6 +50,7 @@ import {
   SITE_PART_NONE,
   SITE_PART_WORDS,
   SITE_PARTS_FAILED,
+  WORD_COLOURS_WORDS,
 } from "./settings-words";
 import {
   choiceOf,
@@ -56,12 +59,17 @@ import {
   useSiteParts,
   type SitePartsQuery,
 } from "./site-parts-client";
+import {
+  saveCustomWordColours,
+  useSavedWordColours,
+} from "./word-colours-client";
 
 /** What General holds unsaved: each value changed, or undefined. */
 interface Draft {
   readonly homepage?: string;
   readonly header?: SitePartChoice;
   readonly footer?: SitePartChoice;
+  readonly customWordColours?: boolean;
 }
 
 export interface GeneralTabProps {
@@ -78,14 +86,20 @@ function messageOf(reason: unknown): string {
     : "Couldn't save the settings.";
 }
 
+/** Whether a value was chosen, and is not the one saved. */
+function isChange<T>(chosen: T | undefined, saved: T | undefined): boolean {
+  return chosen !== undefined && chosen !== saved;
+}
+
 /** What of `draft` differs from what is saved: what Save would write. */
 function changesOf(
   draft: Draft,
   savedHome: string | undefined,
-  saved: SitePartsRead | undefined
+  saved: SitePartsRead | undefined,
+  savedWordColours: boolean | undefined
 ): Draft {
   const changes: { -readonly [K in keyof Draft]: Draft[K] } = {};
-  if (draft.homepage !== undefined && draft.homepage !== savedHome) {
+  if (isChange(draft.homepage, savedHome)) {
     changes.homepage = draft.homepage;
   }
   for (const part of PARTS) {
@@ -97,6 +111,9 @@ function changesOf(
       changes[part] = chosen;
     }
   }
+  if (isChange(draft.customWordColours, savedWordColours)) {
+    changes.customWordColours = draft.customWordColours;
+  }
   return changes;
 }
 
@@ -104,10 +121,10 @@ function changesOf(
 const PARTS = ["header", "footer"] as const;
 
 /**
- * General's one Save: the header and footer in one write, then the
- * homepage. Answers the draft left to try again (empty once all is saved,
- * the homepage alone where only it was refused) and, where the header or
- * footer was saved, the site's answer with them.
+ * General's one Save: the header and footer in one write, then the switch for
+ * words' colours, then the homepage. Answers the draft left to try again
+ * (empty once all is saved, the homepage alone where only it was refused) and,
+ * where the header or footer was saved, the site's answer with them.
  */
 async function saveChanges(
   changes: Draft,
@@ -115,7 +132,9 @@ async function saveChanges(
   /** The settings' version the pickers were read at. */
   version: string | undefined,
   /** Tells the page's own header and footer reads the site's have changed. */
-  partsChanged: () => void
+  partsChanged: () => void,
+  /** Told what the switch for words' colours is saved as. */
+  wordColoursSaved: (saved: SiteWordColours) => void
 ): Promise<{ left: Draft; saved?: SitePartsRead }> {
   const request: SitePartsRequest = {
     ...(changes.header === undefined ? {} : { header: changes.header }),
@@ -130,6 +149,9 @@ async function saveChanges(
     // A canvas behind the builder's dialog draws the new header and footer.
     partsChanged();
   }
+  if (changes.customWordColours !== undefined) {
+    wordColoursSaved(await saveCustomWordColours(changes.customWordColours));
+  }
   const withSaved = saved === undefined ? {} : { saved };
   if (changes.homepage === undefined) return { left: {}, ...withSaved };
   // Undefined is a refusal, which the hook has already reported.
@@ -143,16 +165,38 @@ async function saveChanges(
 /**
  * What General compares its draft with and shows: the save's own answer
  * until the read it was given over has been read again, then the read.
+ *
+ * Read again means a new answer, or, where `fetching` is given, a read that
+ * began after the save and has finished: a read that comes back equal to the
+ * one before can keep the very same object, and what it holds is still what
+ * is stored now, which someone else may have changed since the save. A read
+ * that `failed` says nothing of what is stored and keeps the answer from
+ * before the save, so the save's own stays until a read succeeds.
  */
-function useSavedParts(read: SitePartsRead | undefined) {
+function useSaved<T>(read: T | undefined, fetching = false, failed = false) {
   const [answer, setAnswer] = useState<{
-    saved: SitePartsRead;
-    over: SitePartsRead | undefined;
+    saved: T;
+    over: T | undefined;
+    /** No read was in flight since the save: the next one is a new one. */
+    idle: boolean;
+    /** A read began after the save. */
+    asked: boolean;
   } | null>(null);
-  const current = answer !== null && answer.over === read ? answer.saved : read;
+  // Set while drawing, React's way of keeping state that follows a prop: it
+  // draws again at once, before anything is shown.
+  if (answer !== null && !answer.idle && !fetching) {
+    setAnswer({ ...answer, idle: true });
+  } else if (answer !== null && answer.idle && !answer.asked && fetching) {
+    setAnswer({ ...answer, asked: true });
+  }
+  const readAgain = answer !== null && answer.asked && !fetching && !failed;
+  if (readAgain) setAnswer(null);
+  const current =
+    answer !== null && !readAgain && answer.over === read ? answer.saved : read;
   return {
     current,
-    answered: (saved: SitePartsRead): void => setAnswer({ saved, over: read }),
+    answered: (saved: T): void =>
+      setAnswer({ saved, over: read, idle: !fetching, asked: false }),
   };
 }
 
@@ -169,12 +213,14 @@ export function GeneralTab({
     toast.error(error.message || "Couldn't set the homepage.")
   );
   const askChoicesAgain = useAskChoicesAgain();
-  const savedParts = useSavedParts(parts.data);
+  const savedParts = useSaved(parts.data);
+  const wordColours = useWordColoursChoice();
   // A draft equal to what is saved is no change, so Save stays quiet.
   const changes = changesOf(
     draft,
     home.state === "ready" ? home.page?.id : undefined,
-    savedParts.current
+    savedParts.current,
+    wordColours.saved
   );
   const editing = Object.keys(changes).length > 0;
   useEffect(() => onEditingChange?.(editing), [editing, onEditingChange]);
@@ -187,7 +233,8 @@ export function GeneralTab({
         changes,
         setHomePage,
         savedParts.current?.version,
-        askChoicesAgain
+        askChoicesAgain,
+        wordColours.answered
       );
       if (saved !== undefined) savedParts.answered(saved);
       setDraft(left);
@@ -199,6 +246,7 @@ export function GeneralTab({
       // refusal (a change saved meanwhile), so the draft kept is compared
       // with, and saved from, what is saved now.
       parts.refetch();
+      wordColours.readAfter(changes);
       setSaving(false);
     }
   };
@@ -222,6 +270,12 @@ export function GeneralTab({
           setDraft(held => ({ ...held, [part]: choice }))
         }
       />
+      <WordColoursSwitch
+        saved={wordColours.saved}
+        chosen={draft.customWordColours}
+        disabled={saving}
+        onChange={on => setDraft(held => ({ ...held, customWordColours: on }))}
+      />
       <div className="nx-pb-settings-general__actions">
         <Button
           type="button"
@@ -244,6 +298,70 @@ export function GeneralTab({
         ) : null}
       </div>
     </div>
+  );
+}
+
+/**
+ * What General compares its choice for words' colours with: what is saved, the
+ * save's own answer first. Read again after a save that changed it, refused
+ * or not.
+ */
+function useWordColoursChoice() {
+  const read = useSavedWordColours();
+  const { current, answered } = useSaved(
+    read.data,
+    read.fetching,
+    read.error !== null
+  );
+  return {
+    saved: current?.customWordColours,
+    answered,
+    readAfter: (changes: Draft): void => {
+      if (changes.customWordColours !== undefined) read.refetch();
+    },
+  };
+}
+
+/**
+ * Whether words may have a colour that is not the site's: off until chosen.
+ * Unknown, and so not drawn, until what is saved is read.
+ */
+function WordColoursSwitch({
+  saved,
+  chosen,
+  disabled,
+  onChange,
+}: {
+  saved: boolean | undefined;
+  /** The choice not saved yet, where there is one. */
+  chosen: boolean | undefined;
+  disabled: boolean;
+  onChange: (on: boolean) => void;
+}): JSX.Element | null {
+  const id = useId();
+  if (saved === undefined) return null;
+  return (
+    <section aria-labelledby={`${id}-label`} className="nx-pb-site-homepage">
+      <div className="nx-pb-settings-general__actions">
+        <Switch
+          id={id}
+          aria-describedby={`${id}-help`}
+          checked={chosen ?? saved}
+          disabled={disabled}
+          onCheckedChange={onChange}
+        />
+        <Label
+          id={`${id}-label`}
+          htmlFor={id}
+          className="nx-pb-site-homepage__label"
+        >
+          {WORD_COLOURS_WORDS.label}
+        </Label>
+      </div>
+      <p id={`${id}-help`} className="nx-pb-setting__note">
+        {WORD_COLOURS_WORDS.help}
+      </p>
+    </section>
   );
 }
 

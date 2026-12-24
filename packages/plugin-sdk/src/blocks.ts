@@ -651,6 +651,17 @@ export interface FormFieldDescription {
    */
   readonly provider?: Readonly<Record<string, string>>;
   /**
+   * For a `hidden` field whose provider's script draws something beside it
+   * (a bot check's widget, its notice): the page draws an empty element
+   * right after the field, `data-nx-form-script-room`, which the page's
+   * framework never hydrates or compares, and the script draws only inside
+   * that. A node a script adds anywhere else in the form makes hydration
+   * fail.
+   *
+   * @experimental
+   */
+  readonly scriptRoom?: boolean;
+  /**
    * Why the provider may refuse this field's answer, in the page's language
    * ("Please choose at least one."). A form sent with no script and refused
    * comes back naming the first field refused, and the page shows this

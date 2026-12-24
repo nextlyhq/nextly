@@ -34,6 +34,9 @@ export type StructuredDataDetail =
   | "itemType"
   | "streetAddress"
   | "openingHours"
+  | "telephone"
+  | "geo"
+  | "businessType"
   | "dateModified"
   | "keywords"
   | "articleSection"
@@ -65,6 +68,9 @@ export const DETAIL_LABELS: Readonly<Record<StructuredDataDetail, string>> = {
   itemType: "item type",
   streetAddress: "street address",
   openingHours: "opening hours",
+  telephone: "phone",
+  geo: "map location",
+  businessType: "kind of business",
   dateModified: "date modified",
   keywords: "keywords",
   articleSection: "section",
@@ -110,6 +116,11 @@ export const DETAIL_GUESSES: Readonly<
   itemType: ["itemType", "itemReviewedType"],
   streetAddress: ["streetAddress", "address"],
   openingHours: ["openingHours", "hours"],
+  telephone: ["telephone", "phone", "phoneNumber"],
+  geo: ["geo", "geoPoint", "coordinates", "mapLocation"],
+  // Usually one kind for every place of a type, given as a fixed value
+  // (`{ value: "AutoDealer" }`) rather than a field.
+  businessType: ["businessType"],
   // A correction or review date is the one a reader should see; the row's
   // own `updatedAt` changes with every save, so it is the last guess.
   dateModified: [
@@ -196,6 +207,7 @@ export interface StructuredDataType {
 export type StructuredDataTypeKey =
   | "article"
   | "blogPosting"
+  | "newsArticle"
   | "techArticle"
   | "webPage"
   | "aboutPage"
@@ -209,7 +221,8 @@ export type StructuredDataTypeKey =
   | "event"
   | "videoObject"
   | "review"
-  | "localBusiness";
+  | "localBusiness"
+  | "service";
 
 /** What an article of any kind is described with where the page has it. */
 const ARTICLE_EXTRAS: readonly StructuredDataDetail[] = [
@@ -234,6 +247,14 @@ export const STRUCTURED_DATA_TYPES: Readonly<
   blogPosting: {
     label: "Blog post",
     schemaType: "BlogPosting",
+    page: false,
+    needs: ["author", "datePublished", "image"],
+    uses: ARTICLE_EXTRAS,
+    richResult: true,
+  },
+  newsArticle: {
+    label: "News article",
+    schemaType: "NewsArticle",
     page: false,
     needs: ["author", "datePublished", "image"],
     uses: ARTICLE_EXTRAS,
@@ -368,8 +389,20 @@ export const STRUCTURED_DATA_TYPES: Readonly<
     schemaType: "LocalBusiness",
     page: false,
     needs: ["streetAddress", "openingHours"],
-    uses: ["image"],
+    // The kind of business replaces LocalBusiness as the node's type, such
+    // as `AutoDealer`, so search engines read what the place is.
+    uses: ["image", "telephone", "geo", "businessType"],
     richResult: true,
+  },
+  service: {
+    label: "Service",
+    schemaType: "Service",
+    page: false,
+    // Described from the page's own name and description, provided by
+    // whoever runs the site; Google shows no rich result for a service.
+    needs: [],
+    uses: ["image"],
+    richResult: false,
   },
 };
 

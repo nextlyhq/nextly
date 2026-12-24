@@ -264,6 +264,11 @@ describe("core/menu's dropdowns on the published page", () => {
     expect(css).toContain("@position-try --nx-menu-in-window{");
     expect(css).toMatch(/position-try-fallbacks:[^;}]*--nx-menu-in-window/);
     expect(css).toContain("prefers-reduced-motion:reduce");
+    // Words read but not shown (a link top's fold's name), hidden by the
+    // standard visually hidden rule.
+    expect(css).toMatch(
+      /\[data-nx-visually-hidden\]\{position:absolute;width:1px;height:1px;[^}]*clip-path:inset\(50%\)/
+    );
   });
 
   it("marks a label-only top's toggle and fold while one of its sub-links is the page, and a link top's link alone", async () => {
@@ -344,11 +349,11 @@ describe("a dropdown's room inside, on a site's page", () => {
     // written in that order: the later rule of equal weight wins there.
     const page = sheets
       .map(match => match[1] ?? "")
-      .find(css => css.includes(":where(ul)"));
+      .find(css => css.includes(":where(.nx-pb-page) ul {"));
     // CONTROL: every list on the page is given room for its markers, which
     // a dropdown, drawn as a list, would otherwise take.
     expect(page).toMatch(
-      /:where\(ul\) \{[^}]*padding-inline-start: max\(2\.5em/
+      /:where\(\.nx-pb-page\) ul \{[^}]*padding-inline-start: max\(2\.5em/
     );
     const dropdown = [...(page ?? "").matchAll(/([^{}]+)\{([^}]*)\}/g)]
       .filter(([, selector]) =>

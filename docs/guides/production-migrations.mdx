@@ -17,19 +17,19 @@ This page covers the common deploy patterns. Pick whichever fits your stack.
 
 ## The CLI commands you'll use
 
-| Command                                  | Purpose                                                                                                                                                                                                                                                                                                       |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `nextly migrate:baseline`                | Run **once**, when a project developed with `db:sync` starts using migrations. Records the schema the database already has as the starting point. See [Graduating from `db:sync`](#graduating-from-dbsync-to-migrations).                                                                                     |
-| `nextly migrate:create [name]`           | After you edit `nextly.config.ts`, generate a `.sql` file capturing the change. Commit it to git.                                                                                                                                                                                                             |
-| `nextly migrate:check`                   | CI gate. Verifies migration file integrity and names the changes not yet in a migration, as `migrate:create` would write them. Connects to no database and needs no `DATABASE_URL`; see [Which database the migrations are for](#which-database-the-migrations-are-for).                                      |
-| `nextly migrate`                         | Applies pending `.sql` files to the target database. Run from CI or your laptop.                                                                                                                                                                                                                              |
+| Command                                  | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `nextly migrate:baseline`                | Run **once**, when a project developed with `db:sync` starts using migrations. Records the schema the database already has as the starting point. See [Graduating from `db:sync`](#graduating-from-dbsync-to-migrations).                                                                                                                                                                                                                                     |
+| `nextly migrate:create [name]`           | After you edit `nextly.config.ts`, generate a `.sql` file capturing the change. Commit it to git.                                                                                                                                                                                                                                                                                                                                                             |
+| `nextly migrate:check`                   | CI gate. Verifies migration file integrity and names the changes not yet in a migration, as `migrate:create` would write them. Needs no `DATABASE_URL`, and connects to no database except to tell a departed plugin's entities on a history older than the record of them; see [Which database the migrations are for](#which-database-the-migrations-are-for).                                                                                              |
+| `nextly migrate`                         | Applies pending `.sql` files to the target database. Run from CI or your laptop.                                                                                                                                                                                                                                                                                                                                                                              |
 | `nextly migrate:status`                  | Shows applied / pending / failed / unfinished migrations with their checksums and durations. An unfinished one's last attempt recorded no outcome: the process running it stopped, or is still running. Also names [where the registry and the tables disagree](#where-the-registry-and-the-tables-disagree), and the database's schema version: the newest migration its stored version names (`schemaVersion` under `--json`, `null` where none is stored). |
-| `nextly migrate:resolve`                 | Recovery: mark a file applied/rolled-back or clean up a failed attempt without running SQL. See [Recovering from a failed migration](#recovering-from-a-failed-migration).                                                                                                                                    |
-| `nextly migrate:fresh`                   | Wipes all tables and re-applies every migration. Local-dev only. Confirmation required.                                                                                                                                                                                                                       |
-| `nextly migrate:down`                    | Rolls back the most-recently-applied migration(s) using their `-- DOWN` section. CLI-only; never runs on boot. See [Rolling back a migration](#rolling-back-a-migration).                                                                                                                                     |
-| `nextly i18n:convert-zoned-dates`        | PostgreSQL only. Run once after upgrading, when every instance serves the new release: converts translated date columns an earlier release made with a time zone. See [Translated date fields on PostgreSQL](#translated-date-fields-on-postgresql).                                                          |
-| `nextly upgrade [version]`               | Moves every Nextly package of the project to one release with the project's package manager: the version given, or the newest release of the installed release's channel. See [Upgrading Nextly](#upgrading-nextly).                                                                                          |
-| `nextly users:clear-plaintext-passwords` | Finds accounts an earlier release left holding a password stored as typed and, with `--apply --confirm-default-hasher`, clears it and ends their sessions. Previews by default. See [Clearing passwords stored as typed](#clearing-passwords-stored-as-typed).                                                |
+| `nextly migrate:resolve`                 | Recovery: mark a file applied/rolled-back or clean up a failed attempt without running SQL. See [Recovering from a failed migration](#recovering-from-a-failed-migration).                                                                                                                                                                                                                                                                                    |
+| `nextly migrate:fresh`                   | Wipes all tables and re-applies every migration. Local-dev only. Confirmation required.                                                                                                                                                                                                                                                                                                                                                                       |
+| `nextly migrate:down`                    | Rolls back the most-recently-applied migration(s) using their `-- DOWN` section. CLI-only; never runs on boot. See [Rolling back a migration](#rolling-back-a-migration).                                                                                                                                                                                                                                                                                     |
+| `nextly i18n:convert-zoned-dates`        | PostgreSQL only. Run once after upgrading, when every instance serves the new release: converts translated date columns an earlier release made with a time zone. See [Translated date fields on PostgreSQL](#translated-date-fields-on-postgresql).                                                                                                                                                                                                          |
+| `nextly upgrade [version]`               | Moves every Nextly package of the project to one release with the project's package manager: the version given, or the newest release of the installed release's channel. See [Upgrading Nextly](#upgrading-nextly).                                                                                                                                                                                                                                          |
+| `nextly users:clear-plaintext-passwords` | Finds accounts an earlier release left holding a password stored as typed and, with `--apply --confirm-default-hasher`, clears it and ends their sessions. Previews by default. See [Clearing passwords stored as typed](#clearing-passwords-stored-as-typed).                                                                                                                                                                                                |
 
 Global flags inherited from the root `nextly` command: `--config <path>` (custom `nextly.config.ts` path), `--cwd <path>`, `--verbose`, `-q/--quiet`, `--non-interactive` (never prompt; a command that needs an answer stops and names the flag).
 
@@ -40,8 +40,8 @@ Global flags inherited from the root `nextly` command: `--config <path>` (custom
 - `nextly migrate` -- `--dry-run` (list what a run would apply, without executing: each plugin's pending migration modules by `plugin:<name>/<module>`, then the app's pending files with the SQL each would run, in run order and within `--step`, with anything a run would refuse; the rows in the way of a column made required are counted only for the first migration a run applies, and a later one says they are counted when the run reaches it, since the migrations before it may fill them), `--step <n>` (apply only N pending migrations, counting a plugin's migration modules, which run first, together with the app's files; a step never ends inside the files that move a field between translated and shared, and the run says when it goes on through them), `--force-unlock` (clear a stale migrate lock left by a crashed run, then migrate), `--backup-confirmed` (your statement that the database is backed up, needed outside a terminal before the [migration records of an earlier release](#migration-records-of-an-earlier-release) are moved or [data an earlier release stored](#upgrading-an-existing-database) is brought up to date; ignored when there is neither).
 - `nextly migrate:baseline` -- `--name <name>` (the migration's name; defaults to `baseline`), `--force-unlock`, `--dry-run` (name the migration and snapshot it would write, whether it would create the ledger table, and the ledger row it would record, without writing any of them or taking the migrate lock; where a run would refuse, it says why and still exits 0).
 - `nextly migrate:check` -- `--dialect <dialect>` (`postgresql`, `mysql` or `sqlite`: the database the migrations are for, needed only where [nothing else says](#which-database-the-migrations-are-for)).
-- `nextly migrate:create` -- `[name]` positional or `--name <name>` flag, `--dialect <dialect>` (as for `migrate:check`), `--blank` (empty file for custom SQL), `--no-transaction` (with `--blank`, a file whose first line is the [no-transaction marker](#running-a-file-outside-a-transaction); with `--plugin`, a module with `transaction: false`), `--non-interactive` (a global option every command accepts), `--accept-renames` (with no terminal, accept every possible [rename](#renaming-a-field), a field group's included, instead of declining them; a field that looks moved and is declined as a move is never taken as a rename), `--accept-moves` (with no terminal, carry every field that looks [moved into or out of a group](#moving-a-field-into-or-out-of-a-group) as a move, its values copied to the new place, instead of deleting it and adding it empty), `--accept-data-loss[=targets]` (write a migration that [deletes data](#a-migration-that-deletes-data) without being asked), `--record-snapshot` (a migration that changes nothing, whose snapshot records which fields are translated as the database holds them, for a project whose snapshots [predate that record](/docs/localization#when-your-migrations-predate-the-record-of-translated-fields); it reads the database, so run it against one that has applied every migration), `--dry-run` (print the migration it would write and name it and its snapshot, or with `--plugin` the module and its barrel, without writing any of them; it still asks about possible renames, whose answers shape the migration, and where a run would refuse, it says why and still exits 0). With no pending schema changes it says so, writes nothing and exits 0 (earlier releases exited 2), so a CI step that must fail while changes are not yet in a migration runs `nextly migrate:check`, which exits 1 for them.
-- `nextly migrate:status` -- `--json` (machine-readable output for CI scripting), `--plugin <name>` (list that plugin's migration modules instead of the app's files).
+- `nextly migrate:create` -- `[name]` positional or `--name <name>` flag, `--dialect <dialect>` (as for `migrate:check`), `--blank` (empty file for custom SQL), `--no-transaction` (with `--blank`, a file whose first line is the [no-transaction marker](#running-a-file-outside-a-transaction); with `--plugin`, a module with `transaction: false`), `--non-interactive` (a global option every command accepts), `--accept-renames` (with no terminal, accept every possible [rename](#renaming-a-field), a field group's included, instead of declining them; a field that looks moved and is declined as a move is never taken as a rename), `--accept-moves` (with no terminal, carry every field that looks [moved into or out of a group](#moving-a-field-into-or-out-of-a-group) as a move, its values copied to the new place, instead of deleting it and adding it empty), `--accept-data-loss[=targets]` (write a migration that [deletes data](#a-migration-that-deletes-data) without being asked), `--record-snapshot` (a migration that changes nothing, whose snapshot records which fields are translated as the database holds them, for a project whose snapshots [predate that record](/docs/localization#when-your-migrations-predate-the-record-of-translated-fields); it reads the database, so run it against one that has applied every migration), `--dry-run` (print the migration it would write and name it and its snapshot, or with `--plugin` the module and its barrel, without writing any of them; it still asks about possible renames, whose answers shape the migration, and where a run would refuse, it says why and still exits 0). With no pending schema changes it says so, writes nothing and exits 0 (earlier releases exited 2), so a CI step that must fail while changes are not yet in a migration runs `nextly migrate:check`, which exits 2 for them.
+- `nextly migrate:status` -- `--json` (machine-readable output for CI scripting), `--plugin <name>` (list that plugin's migration modules instead of the app's files), `--check` (a gate a deploy reads by exit code: 0 when every migration in the folder is applied here and none changed since, 2 when one is out of step, 1 when it could not tell, as while a migration is in progress, the lock cannot be read, or `DB_DIALECT` and `DATABASE_URL` name different databases), `--schema` (also [compare every table with the declared schema](#comparing-the-tables-with-the-declared-schema) and list each difference; with `--check`, a difference exits 2; not with `--plugin`). It only reads: it writes nothing to the database, and creates no SQLite file where none is. On a SQLite database in WAL mode, SQLite's two reader files (`<file>-wal` and `<file>-shm`) may appear beside it, as they do for any reader of that database.
 - `nextly migrate:resolve` -- exactly one of `--applied <file>`, `--rolled-back <file>`, `--failed-cleanup <file>`, `--removed <file>` (record an applied migration's file removed on purpose; it stays applied); `--file-missing` (with `--rolled-back`, say the file is gone from the folder, so it is not read); `--skip-verify` (with `--applied`, skip the live-vs-snapshot check; a file with no snapshot is recorded without it when it is marked `-- nextly:no-transaction`, or on MySQL when its newest attempt failed or never finished); `--dry-run` (run the same checks and name the ledger rows it would record, recording none).
 - `nextly migrate:fresh` -- `--accept-data-loss` (skip confirmation; `-f, --force` still works for one release, with a notice, and `--yes` is refused), `--seed` (run seeders after migrations), `--dry-run` (name every table it would drop and each migration it would run again, needing no consent and dropping nothing).
 - `nextly migrate:down` -- `--step <n>` (roll back the last N migrations, going on through the files that move a field between translated and shared when the step would end inside them), `--allow-data-loss` (required when the DOWN drops a table or column), `--yes` (required in production), `--dry-run` (show targets + DOWN SQL without executing), `--plugin <name>` (roll back that plugin's modules instead of the app's files), `--force-unlock`.
@@ -186,12 +186,32 @@ back and the next run applies it whole. On MySQL each drop commits as it runs, s
 refuses, naming each drop as done or not done, until you finish the drops and record the file with
 `migrate:resolve`; the run after that removes the rows.
 
+### A setting `ui-schema.json` leaves out
+
+Earlier releases could write an entity into `ui-schema.json` without some of its admin settings,
+such as its icon, menu group or order, or without its stored hooks. When the newest migration
+records such a setting and the file doesn't mention it, Nextly keeps the setting. `migrate:check`,
+`migrate:create`, `nextly migrate` and a production start that runs migrations each print one line
+naming what was kept, and none of them stops for it. The next save in the Schema Builder writes the
+setting back into the file.
+
+To clear one of these settings, write its empty value into the file instead of deleting the key:
+`"icon": ""`, `"group": ""`, `"hidden": false`, `"hooks": []`. The order has no empty value; `100`
+is the place an entity without one takes in the menu. Then run `nextly migrate:create`.
+
 ### Renaming a field
 
 A migration compares your config with the last snapshot, so a renamed field first looks like one
 field removed and another added. `nextly migrate:create` asks about each such pair: answer yes and
 the migration keeps the data under the new name; answer no and the old field's data is not carried
 over.
+
+Every field removed from a table is offered with every field added to it. Once you accept a pair,
+neither of its fields is asked about again, since a field is renamed once. Where a field has more
+than one candidate (you removed or added more than one field on the table), which one it became
+cannot be told from the names, so the suggested answer is no: Enter leaves it a removed field,
+which the data-loss consent then asks about, rather than guessing a rename that would put its
+values under another field's name.
 
 - A field stored in a column (text, number, a relationship, a repeater...) is renamed with
   `RENAME COLUMN`.
@@ -223,12 +243,15 @@ WHERE "_parent_field" = 'legacySeo'
 ```
 
 With no terminal (CI, `--non-interactive`), every rename is declined unless you pass
-`--accept-renames`, which accepts them all. A declined field-group rename deletes nothing, so no
-consent is asked for it, but its rows stay under the old name, where nothing reads them, and the
-new field starts empty; `migrate:create` warns when it declines one. Check the pairs first with
-`nextly migrate:create --dry-run` at a terminal. If one field group could be renamed to more than
-one new field and `--accept-renames` accepts them all, `migrate:create` refuses and writes
-nothing: answer each pair at a terminal, or rename one field group per migration.
+`--accept-renames`, which accepts every pair where it is the only one for both of its fields. A
+declined field-group rename deletes nothing, so no consent is asked for it, but its rows stay under
+the old name, where nothing reads them, and the new field starts empty; `migrate:create` warns when
+it declines one. Check the pairs first with `nextly migrate:create --dry-run` at a terminal. If a
+field, a field group or a translated field could be renamed to more than one other, because the
+change removes or adds more than one on the same table, `--accept-renames` refuses and writes
+nothing (`FIELD_RENAME_AMBIGUOUS`, or `FIELD_GROUP_RENAME_AMBIGUOUS` for field groups): answer each
+pair at a terminal, or rename one field per migration. The run's summary counts the renames the
+migration applies.
 
 ### Moving a field into or out of a group
 
@@ -282,6 +305,14 @@ and `code` fields unless they set `localized: false` (see
 it writes anything, naming the field: answer no when it asks, or leave out `--accept-moves`, to
 write it as a delete at the old place and an empty field at the new one, which loses its values.
 A field kept once for every language, such as a `number`, moves with its values.
+
+A field group's own field is not moved into, out of or between groups while the field group is
+placed inside a named group or a repeater, whether in a collection, a Single or another field group.
+There its values are kept in that container's value, not in the field group's own table, and the move
+would leave them behind. `migrate:create` and the Schema Builder refuse the move before anything is
+written, naming each place, even where no entry holds a value there yet. A field group placed only
+directly, in the fields of a collection, a Single or another field group that is itself placed
+directly, moves its fields with their values.
 
 A working draft keeps the field at its old place, so publishing it after the move would drop the
 pending change. For a collection or a Single, the migration stops before it changes anything
@@ -1005,6 +1036,81 @@ configuration declares its entity), `missingColumns`, `unregistered`, and
 database with no registry yet, and when the comparison could not run, with the reason in
 `registryError`.
 
+## Comparing the tables with the declared schema
+
+`nextly migrate:status --check` reads the ledger: it says whether every migration ran. It does not
+look at the tables, so a column dropped by hand, an index a failed deploy never made, or a default
+changed outside the migrations all pass it. `nextly migrate:status --schema` compares every table
+with what the project declares, element by element: each table, each column with its type,
+nullability and default, and each index, unique, check and foreign key.
+
+```bash
+# After `nextly migrate`, in CI or before a deploy goes live
+nextly migrate:status --schema --check
+```
+
+The declared schema is read from the same sources the migrations are written from:
+
+- every table a plugin or the app declares in its schema (`contributes.schema`, `db.schema`);
+- the app's collections, Singles and field groups, from `nextly.config.ts`, the Schema Builder's
+  definition file and the migrations folder, as `nextly migrate:create` would record them next,
+  with what plugins add to them;
+- Nextly's own tables, as the release you run declares them. These are judged as `nextly migrate`
+  upgrades them: each statement it would run on them is listed, and each column or table the
+  database holds that the release no longer declares. What the app and the plugins add to them is
+  compared like the app's own tables.
+
+Each difference in the app's and the plugins' tables is named as `nextly migrate` names drift: `-`
+for what is declared and missing from the database, `+` for what the database has and the project
+does not declare, `?` for what both have and differ on.
+
+```text
+- dc_posts.summary absent from DB
+- index 'idx_acme_items_label' on 'acme__items' absent from DB
+? acme__items.score defaults to 4 in DB, not 3
+- foreign key 'fk_acme_items_list' on 'acme__items' absent from DB
+? `nextly migrate` would run on Nextly's own tables: CREATE INDEX "media_folder_id_idx" ON "media" ("folder_id");
+```
+
+Without `--check` the command lists the differences and exits 0. With `--check` it exits 0 when
+every declared table matches, 2 when one differs or a migration is out of step, and 1 when it could
+not tell: a migration is in progress, the lock cannot be read, the database cannot be read
+([`SCHEMA_COMPARISON_FAILED`](/docs/cli/errors/schema-comparison-failed)), or the configuration
+cannot be compiled. Under `--json` the differences are under `schema.differences`,
+each with its `kind` (`+`, `-` or `?`), `table` and `detail`, beside `schema.tables`, the number of
+declared tables compared.
+
+The per-document columns `nextly migrate` adds to every collection and Single table itself
+(`_revision` and the `_changed_*` columns) are compared too, whole: each one a content table lacks,
+or holds with another type, default or nullability than that step creates it with, is listed, and
+so is one on a plugin's or the app's own table that its declaration doesn't name.
+
+A primary key is compared on the app's and the plugins' tables: one dropped, or over other columns,
+is listed. Nextly's own tables are judged by the core upgrade's plan, as above.
+
+A collection a removed plugin contributed is still compared: the migrations keep its table, so a
+missing one is listed.
+
+A unique index someone added by hand under a name Nextly doesn't use (not `idx_` or `uq_`) is
+listed, on Nextly's own tables as on the app's and the plugins', since it refuses rows the
+declaration accepts, unless it enforces a declared unique index: the same columns in the same
+order, unique, and with the same condition where the index has one. Such an index meets the
+declaration, as an earlier release's inline `UNIQUE` does.
+
+Some things are not compared, on purpose:
+
+- a table nothing in the project declares or the migrations keep, such as a removed plugin's own
+  `schema.tables`;
+- a translations (`_locales`) table, which no snapshot records;
+- an index someone added by hand that isn't unique, under a name Nextly doesn't use: it changes no
+  answer the table gives;
+- what Nextly keeps on purpose: the columns, indexes and keys a plugin taken out of the
+  configuration added to another table, and the retired media `sizes` column until
+  `nextly media remove-sizes --apply --drop` drops it.
+
+Like the rest of `migrate:status`, it only reads: it takes no lock, waits for none, writes nothing,
+and creates no SQLite file. It reads the whole database, so it cannot be combined with `--plugin`.
+
 ## What a migration file may contain
 
 Every migration file, plugin module and `-- DOWN` section runs as **one
@@ -1172,7 +1278,7 @@ setting, a marked file may not write `PRAGMA foreign_keys` or
 ## Builder entities and production
 
 Everything above describes how **columns** reach production. Entities created in the
-[Visual Schema Builder](/docs/schema-builder) carry a second thing: a row in a registry table —
+[Schema Builder](/docs/schema-builder) carry a second thing: a row in a registry table —
 `dynamic_collections`, `dynamic_singles`, or for Field Groups `dynamic_components` — holding the
 label, description and admin display settings. A database that has run
 `nextly migrate:field-groups --apply --backup-confirmed` holds the Field Group registry as
@@ -1184,17 +1290,16 @@ Groups have none of those, and the Field Group registry has no columns for them 
 The runtime reads its Drizzle table from that row, so the row matters as much as the columns do.
 
 The Builder itself never runs in production. A production server refuses every Builder save,
-preview, repair and delete with `BUILDER_DISABLED`, and so does a field-group save through the
-Direct API or a collection save through a plugin's `ctx.services.collections`, whatever
-`admin.branding.showBuilder` says; a production start that finds `showBuilder: true` logs that it
+preview, repair and delete with `BUILDER_DISABLED`, and so does a collection save
+through a plugin's `ctx.services.collections`, whatever `admin.branding.showBuilder` says; a production start that finds `showBuilder: true` logs that it
 has no effect there. Make schema changes in development, commit them with their migration, and let
 `nextly migrate` apply them. Entry writes are unaffected.
 
 ### Commit `ui-schema.json`
 
-The Builder dual-writes every entity it creates or saves into the UI-schema manifest — the file
-`db.uiSchemaFile` names, `./ui-schema.json` by default — for all three entity kinds. Commit that
-file with your migrations: it is the **input** `nextly migrate:create` reads to know a Builder
+Each save in the Builder writes the entity into the UI-schema manifest, together with its
+migration: the file `db.uiSchemaFile` names, `./ui-schema.json` by default, for all three entity
+kinds. Commit that file with your migrations: it is the **input** `nextly migrate:create` reads to know a Builder
 entity exists, and a Builder change missing from the commit cannot appear in any migration.
 Nextly's scaffold does not ignore it; if your project's `.gitignore` lists it, remove that line.
 `nextly migrate:check` refuses a definition file git ignores, as
@@ -1282,20 +1387,43 @@ Single or Field Group left behind passes `migrate:check`, so nothing reminds you
 
 ## What `nextly migrate:check` does (CI-friendly, no DB)
 
-Runs five integrity checks; first failure exits non-zero with a specific code.
+Runs every check and reports every finding, each once, in the error shape,
+rather than stopping at the first, so one run in CI shows everything to fix.
+It ends with an exit code a CI step can read on its own:
+
+| Exit | Meaning                                                                                                                                                                                       |
+| ---- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`  | Every check passed, and no change is waiting for a migration.                                                                                                                                 |
+| `2`  | Out of step: one or more of the findings below. Fix the project.                                                                                                                              |
+| `1`  | Could not run: no configuration, an invalid one, a migrations folder or snapshot it cannot read (`MIGRATIONS_FOLDER_UNREADABLE` for the folder), or an error it has no code for. Fix the job. |
+
+A step that treats any non-zero exit as a failure needs no change. A script
+that tested for exactly `1` should test for non-zero, or for `2` when it means
+"out of step".
+
 Before the drift check it also warns, without failing, about any statement
 `nextly migrate` or `migrate:down` would refuse (`REFUSED_STATEMENT`), and
 names each file marked `-- nextly:no-transaction`. It does not connect, so it
 cannot tell a file still pending from one already applied, which never runs
 again.
 
-| Check               | What it catches                                                                                                                   |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `CHECKSUM_MISMATCH` | A `.sql` file's content differs from its paired `.snapshot.json`'s recorded hash. Someone edited the file after it was generated. |
-| `MISSING_SNAPSHOT`  | A `.sql` file has no paired `.snapshot.json` (operator deleted the snapshot or the file was hand-added).                          |
-| `INVALID_SNAPSHOT`  | A `.snapshot.json` exists but is corrupt, hand-edited, or version-incompatible.                                                   |
-| `MISSING_MIGRATION` | A `.snapshot.json` has no paired `.sql` (someone deleted the SQL but kept the snapshot).                                          |
-| `SCHEMA_DRIFT`      | Your current `nextly.config.ts` doesn't match the latest snapshot. You forgot to run `migrate:create` after editing config.       |
+| Finding                             | What it catches                                                                                                                     |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `CHECKSUM_MISMATCH`                 | A `.sql` file's content differs from its paired `.snapshot.json`'s recorded hash. Someone edited the file after it was generated.   |
+| `MISSING_SNAPSHOT`                  | A `.sql` file has no paired `.snapshot.json` (operator deleted the snapshot or the file was hand-added).                            |
+| `INVALID_SNAPSHOT`                  | A `.snapshot.json` exists but is corrupt, hand-edited, or version-incompatible.                                                     |
+| `MISSING_MIGRATION`                 | A `.snapshot.json` has no paired `.sql` (someone deleted the SQL but kept the snapshot).                                            |
+| `MIGRATION_HISTORY_FORKED`          | Migrations written without each other, on two branches or by two writers, that no migration yet records together.                   |
+| `SCHEMA_DRIFT`                      | Your current `nextly.config.ts` doesn't match the latest snapshot. You forgot to run `migrate:create` after editing config.         |
+| `SETTINGS_CHANGE_WITHOUT_MIGRATION` | An entity's settings changed in the configuration, and no migration records the change.                                             |
+| `BUILDER_DEFINITION_IGNORED`        | The Schema Builder's definition file is one git ignores, so the changes not yet in a migration cannot be told from what you commit. |
+
+The changes not yet in a migration are listed in full, one line per change,
+under "3 schema changes are not in a migration yet:", followed by "Create a
+migration for them: `nextly migrate:create`." Where a finding leaves them
+unknowable (the newest snapshot is invalid, the newest migration has no
+snapshot, or the Builder's definition file is one git ignores), the list is
+withheld with a line saying why; the finding itself still exits `2`.
 
 Run it in your PR CI to catch mistakes before they reach production.
 
@@ -1303,7 +1431,7 @@ Run it in your PR CI to catch mistakes before they reach production.
 
 | Variable                            | Where used                                                                                                      | Purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DATABASE_URL`                      | All commands                                                                                                    | Target database. Required (except SQLite, which falls back to `file:./data/nextly.db`). On PostgreSQL, `POSTGRES_URL` is read where it is unset. The commands connect with `DATABASE_URL_UNPOOLED` (or `POSTGRES_URL_NON_POOLING` beside `POSTGRES_URL`) where it is set.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| `DATABASE_URL`                      | All commands                                                                                                    | Target database. Required (except SQLite, which falls back to `file:./data/nextly.db`). On PostgreSQL, `POSTGRES_URL` is read where it is unset. The commands connect with `DATABASE_URL_UNPOOLED` (or `POSTGRES_URL_NON_POOLING` beside `POSTGRES_URL`) where it is set.                                                                                                                                                                                                                                                                                        |
 | `NEXTLY_APPLIED_BY`                 | `migrate`                                                                                                       | No effect today: the column exists on `nextly_schema_events` but the runner does not write it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `NEXTLY_ACCEPT_DATA_LOSS=1`         | `migrate`, `db:sync`, `migrate:fresh`, `prune`, `webhooks:prune`, `permissions:cleanup`, `i18n:restore --purge` | Acknowledge destructive changes (drops, type narrowings, deleted rows) without an interactive prompt, as `--accept-data-loss` does. Required for CI runs of destructive migrations.                                                                                                                                                                                                                                                                                                                                                                              |
 | `NEXTLY_ALLOW_CORE_DESTRUCTIVE=1`   | `migrate`, `upgrade --reconcile-core`                                                                           | Deprecated. Covers what a core upgrade deletes from Nextly's **own** tables, as `--accept-data-loss` without targets would for them, and prints a notice. Use `--accept-data-loss` naming the columns instead; see [When `migrate` refuses a destructive core change](#when-migrate-refuses-a-destructive-core-change).                                                                                                                                                                                                                                          |
@@ -1592,6 +1720,10 @@ With no version it follows the channel of the installed `nextly` release: the np
 
 Before it changes anything it checks that every Nextly package the project declares has the release (`UPGRADE_PACKAGE_CANNOT_MOVE` otherwise). It then writes that one exact version for each into `package.json`, where each is declared, and runs the package manager's install. If the install fails, it puts `package.json` and the lockfile back byte for byte, installs from them again, and reads every package back at the version it had (`UPGRADE_INSTALL_FAILED`); where that second install cannot put the packages back, it says exactly which are at another version and what to run (`UPGRADE_NOT_RESTORED`).
 
+A release also declares the Next.js, React and React DOM it runs on, and refuses to start outside those ranges. So the upgrade reads the chosen release's ranges from the registry, and moves each of `next`, `react` and `react-dom` that is installed outside its range to the newest version inside it, in the same install. It keeps a `^` or `~` the old declaration had, lists the move in `--dry-run`, and puts it back with the rest if the install fails. Run on a project whose Nextly packages are already at the release, it moves just those. Where the registry can't be read, or a package is not declared in this `package.json` as a registry version, it leaves that package as it is and says which range to install.
+
+With pnpm, a release younger than the project's `minimumReleaseAge` installs only where `pnpm-workspace.yaml` exempts it. Where that wait is not strict (pnpm's default when `minimumReleaseAge` is not set, or `minimumReleaseAgeStrict: false`), pnpm adds the new version to the exemption already naming the package, beside the old one (`nextly@0.0.2-alpha.95 || 0.0.2-alpha.97`). After the install, the upgrade leaves each exemption naming a Nextly package at exact versions with only the versions the new lockfile installs, removes one whose versions are all gone, and prints each change. It edits the list as pnpm writes it, one `- ` item per line. Other packages' exemptions, bare names, wildcards such as `'@nextlyhq/*'`, and the exemption of a Nextly package the lockfile does not install at all are left as written, and so is the file of a workspace whose projects keep lockfiles of their own (`sharedWorkspaceLockfile: false`). If the install fails, `pnpm-workspace.yaml` is put back with `package.json` and the lockfile.
+
 After a move it prints the link to the release's notes and what to run next: `nextly migrate:create`, which captures a migration if the release changes your schema and says so if not, then `nextly migrate`.
 
 It moves the packages of the `package.json` in the folder it runs in (or `--cwd`). In a workspace, run it in each package that depends on Nextly. It does not rewrite `peerDependencies`: a peer range says which releases a package works with, and stays yours to set. A package the install leaves out on purpose, such as a development dependency under an omit setting, is moved in `package.json` and not expected in `node_modules`. Yarn Plug'n'Play is not supported yet.
@@ -1638,7 +1770,9 @@ ones, so the schema can be checked before anything is run again.
 
 Once the database has its [registry record](#the-first-nextly-migrate-on-this-release), every
 point a rollback can leave it at must have something recording the registry there: that point's
-own snapshot, or the registry baseline at the point the record was taken at.
+own snapshot, or the registry baseline at the point the record was taken at. Where the file at that
+point has no snapshot, as a translations table's file or one written by hand has none, the newest
+snapshot before it is what records the registry there.
 
 A rollback that brings the database back to the record's point, where the record keeps a
 baseline, undoes what the rolled-back migrations did to the registry and the permissions, and
@@ -1874,10 +2008,15 @@ limits are accepted:
 | `MIGRATION_CHECKSUM_MISMATCH`   | A migration changed after it was generated or applied.                                                                                                                                                                                                                                                     |
 | `DROP_OF_FOREIGN_TABLE`         | A migration would drop or rename another owner's table, column, index, foreign key or check, or a plugin migration a table no owner row claims. Nothing was applied.                                                                                                                                       |
 
-In development, `PLUGIN_SCHEMA_BEHIND` and `PLUGIN_NOT_INSTALLED` only log:
-push reconciles from config on every reload, so a schema behind resolves
-itself moments later, and a plugin is added to the config and tried before
-anyone installs it. The other refusals hold in every environment. The
+In development, `PLUGIN_SCHEMA_BEHIND` and `PLUGIN_NOT_INSTALLED` do not
+refuse: push reconciles from config on every reload, so a schema behind
+resolves itself moments later, and a plugin is added to the config and tried
+before anyone installs it. A plugin behind is logged, except on a database the
+start found empty and set up itself, where none has applied a module before the
+apply that runs next. A plugin not installed is logged only where the start's
+schema apply is turned off (`NEXTLY_DISABLE_BOOT_APPLY=1`); otherwise the start
+creates its tables and applies its modules itself, and the deploy's build runs
+the install. The other refusals hold in every environment. The
 install-state refusals come before boot migrations run, so a refused plugin's
 modules are not applied first.
 
@@ -1989,7 +2128,11 @@ on PostgreSQL and MySQL. If `onUninstall` drops or renames one of the tables
 the DOWNs are to drop, the uninstall stops before the first DOWN
 (`tables-changed-by-hook`). If a table is still there after the DOWNs ran,
 the plugin is not recorded as uninstalled (`tables-left-by-down`); drop the
-table and run the uninstall again.
+table and run the uninstall again. A column or index the plugin added to a
+collection's, Single's, field group's or core table is the exception: the app's
+migrations carry it, so no DOWN drops it, and the uninstall leaves it in place
+with the record that it is the plugin's. A development push, the core upgrade
+and `nextly migrate:create` keep it after that, data-loss consent or not.
 
 `plugins install` holds the migrate lock from its first migration until
 `onInstall` returns, and `plugins uninstall` from its final decision until the

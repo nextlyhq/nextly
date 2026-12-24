@@ -60,7 +60,9 @@ async function heldInBoth(entries: CollectionEntryService): Promise<string> {
   });
   const created = await entries.createEntry(
     { collectionName: NOTES, overrideAccess: true, locale: "en" },
-    { body: "Hello", status: "published" }
+    // Titled, as publishing refuses an untitled entry: these cases are about
+    // the recovery point a discard forgets, not the title rule.
+    { title: "A note", body: "Hello", status: "published" }
   );
   const id = (created.data as { id: string }).id;
   for (const [locale, body] of [["de", "Hallo"]] as const) {
@@ -176,7 +178,8 @@ describe.each(getConfiguredTestDialects())(
       const entries = await boot(dialect);
       const created = await entries.createEntry(
         { collectionName: NOTES, overrideAccess: true, locale: "en" },
-        { body: "Hello", status: "published" }
+        // Titled, as publishing refuses an untitled entry.
+        { title: "A note", body: "Hello", status: "published" }
       );
       const id = (created.data as { id: string }).id;
       const repo = new VersionsRepository(

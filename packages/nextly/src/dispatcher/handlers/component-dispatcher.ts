@@ -126,6 +126,7 @@ import {
 import {
   movesRefusedFirst,
   readableFieldOwners,
+  refuseHeldFieldGroupMoves,
 } from "../helpers/readable-field-owners";
 import { readRequestLocalized } from "../helpers/request-localized";
 import { readRequestedMoves } from "../helpers/request-moves";
@@ -403,12 +404,11 @@ export const COMPONENTS_METHODS: Record<
       // The table is named by the service, under the naming the site's storage is on, so the
       // created table and the registry row agree.
 
-      // The table-name conflict is refused inside the service, alongside the DDL it guards, so all
-      // three create transports get it rather than this one alone.
+      // The table-name conflict is refused inside the service, alongside the DDL it guards, so the
+      // REST route gets it as well as this one.
 
-      // One service owns the table change and the registry write. This handler used to hold the
-      // DDL itself, which is why the other two create transports could not perform the schema
-      // half and shipped a registry row describing a table that was never made.
+      // One service owns the table change and the registry write, so the REST route's create
+      // performs both halves too.
       const metadata = getFieldGroupMetadataServiceFromDI();
       if (!metadata) {
         throw NextlyError.internal({
@@ -565,7 +565,7 @@ export const COMPONENTS_METHODS: Record<
 
       const { fields } = body as { fields: unknown[] };
       if (!fields) throw new Error("fields is required in request body");
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       // A field name the field group already holds keeps working whatever its case.
@@ -622,6 +622,20 @@ export const COMPONENTS_METHODS: Record<
         recordedFields: recordedFieldsOf(component),
       };
 
+      // A field moved while a group or repeater holds this field group's values is refused in the
+      // review, as the save refuses it.
+      const moves = readRequestedMoves(body);
+      await refuseHeldFieldGroupMoves(
+        adapter,
+        {
+          slug,
+          before: currentFields,
+          after: fields as FieldDefinition[],
+          moves,
+        },
+        cause => placementsUnreadable(slug, cause)
+      );
+
       const preview = await builderSchemaPreviewBody({
         desired,
         db,
@@ -645,7 +659,7 @@ export const COMPONENTS_METHODS: Record<
         stored: fieldGroupEntity(component),
         fields: fields as FieldDefinition[],
         // Each move checked as the save checks it, and what its column does not carry named.
-        moves: readRequestedMoves(body),
+        moves,
         localized:
           readRequestLocalized(body) ??
           (component as { localized?: boolean }).localized === true,
@@ -718,7 +732,7 @@ export const COMPONENTS_METHODS: Record<
       // The counts of removed fields' values the review showed and the person confirmed, compared
       // by the save just before it deletes them; refused here where malformed.
       const confirmedDeletions = readConfirmedDeletions(body);
-      // Same rules as the ui-schema.json mirror (see api/fields-payload):
+      // Same rules as ui-schema.json has (see api/fields-payload):
       // an invalid field must fail HERE, not only at the file write, or
       // the DB and the committed manifest diverge silently.
       assertValidFieldsPayload(fields, { stored: "under-lock" });
@@ -896,6 +910,19 @@ export const COMPONENTS_METHODS: Record<
               renames: renamedFieldsOf(renameResolutions ?? []),
               moved: moves,
             }));
+          // A group or repeater holding this field group keeps its values in its own JSON, which no
+          // road of this save carries a move in, so it is refused first, before any is judged and
+          // before the preflights below write anything.
+          await refuseHeldFieldGroupMoves(
+            adapter,
+            {
+              slug,
+              before: (component.fields ?? []) as unknown as FieldDefinition[],
+              after: fields as unknown as FieldDefinition[],
+              moves,
+            },
+            cause => placementsUnreadable(slug, cause)
+          );
           await refuseMovesOffTheFile({
             moves,
             writes: builderSave !== undefined,

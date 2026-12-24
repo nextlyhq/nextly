@@ -7,8 +7,8 @@ import {
 } from "@nextlyhq/ui";
 import type React from "react";
 
-import * as Icons from "@admin/components/icons";
 import { ChevronDown, Package } from "@admin/components/icons";
+import { iconByName } from "@admin/components/icons/icon-by-name";
 import {
   SidebarMenu,
   SidebarMenuButton,
@@ -36,11 +36,7 @@ import {
 
 /** Resolve a Lucide icon by name, falling back to the Package icon. */
 function iconFor(name?: string): React.ElementType {
-  const byName =
-    name != null
-      ? (Icons as Record<string, React.ElementType>)[name]
-      : undefined;
-  return byName ?? Package;
+  return (name != null ? iconByName(name) : undefined) ?? Package;
 }
 
 interface PluginMenuItemsProps {

@@ -9,7 +9,7 @@ A collection is a content type that stores multiple entries - blog posts, produc
 
 > **Source of truth:** the `CollectionConfig` interface and `defineCollection()` helper live in `packages/nextly/src/collections/config/define-collection.ts`. Hooks and access-control types are imported from `packages/nextly/src/shared/types/access.ts` and `packages/nextly/src/hooks/types.ts`.
 
-<Tabs items={["Code-first", "Visual Schema Builder"]}>
+<Tabs items={["Code-first", "Schema Builder"]}>
 <Tab value="Code-first">
 
 ## Defining a collection
@@ -84,17 +84,17 @@ export default defineConfig({
 ```
 
 </Tab>
-<Tab value="Visual Schema Builder">
+<Tab value="Schema Builder">
 
-## Creating a collection in the Visual Schema Builder
+## Creating a collection in the Schema Builder
 
-The Nextly admin panel ships with a Visual Schema Builder for creating collections without writing code. (In subsequent prose we'll just call it the Schema Builder.)
+The Nextly admin panel ships with a Schema Builder for creating collections without writing code.
 
 1. Open the admin panel and navigate to **Builder > Collections**.
 2. Click **Create Collection**.
 3. Enter a slug (e.g. `posts`) and display labels.
-4. Add fields using the drag-and-drop field editor.
-5. Configure admin options, access control, and hooks through the UI.
+4. Add fields with **Add field**, and drag them to reorder.
+5. Set its names, slug, description and sidebar icon in **Settings** (Basics); Advanced holds options such as status, versions and whether entries keep their text per language. Access rules and hook functions are not set here: who may read and write the collection comes from [roles and permissions](/docs/permissions), and hook functions are written in code (see [Builder vs code-first](/docs/schema-builder#builder-vs-code-first)).
 6. Click **Save** to generate the collection.
 
 The Schema Builder produces the same `CollectionConfig` that code-first collections use. To move a builder-created collection into code, run `nextly db:sync --promote <slug>`. It appends the collection's slug and fields to `nextly.config.ts` as a commented-out snippet, and removes the builder's record; the table and its content stay. Nothing else is carried over: add the labels, admin options, access rules, hooks and options such as `status` back in code before you move the snippet into your `collections` array. There is no supported way back: once a code-first collection has been synced, the Schema Builder shows it read-only, and its structure is edited in code.
@@ -121,22 +121,26 @@ Every collection row has these. Never declare them yourself.
 - `title`
 - `slug`
 
-If your `fields` array includes a field named `title` or `slug`, your definition replaces the auto-inject - same column, your shape. If you don't declare them, Nextly adds bare-bones columns with no validation, no uniqueness, no admin form input.
+If your `fields` array includes a field named `title` or `slug`, your definition replaces the auto-inject - same column, your shape. If you don't declare them, Nextly adds a required text `title` and a required, unique `slug`, and the admin's form shows the title at the top with the address under it.
+
+What an entry saved without a title gets depends on the collection:
+
+- **With Draft/Published (`status: true`):** a draft may stay untitled, and publishing needs a title. A create that sends no `title` takes the entry's `name`, if it has one. Otherwise publishing is refused with `Title is required.`, in the admin, the REST API and the Direct API alike. See [What a draft may hold](/docs/guides/draft-published-status#what-a-draft-may-hold).
+- **Without Draft/Published:** the entry's `name` becomes its title, or else its address does.
 
 ### Should you redeclare `title` and `slug`?
 
-Almost always **yes**, even though Nextly will inject them anyway. Five reasons:
+Almost always **yes**, even though Nextly will inject them anyway. Four reasons:
 
-1. **Uniqueness on `slug`** - the auto-injected `slug` is a plain `text NOT NULL` column with no unique constraint. To require unique slugs (the typical case for URL-routed content), declare your own field with `unique: true`.
-2. **Admin form visibility** - Nextly's admin builds the create/edit form from your `fields` array. The auto-injected columns are database-only and don't appear in the form. If you don't declare `title`, the admin shows no title input.
-3. **Validation and hooks** - auto-injected columns have no field config. Declared fields can attach `required`, `minLength`, `beforeChange` hooks (e.g. `auto-slug` to derive slug from title), defaults, and so on.
-4. **Custom UI** - placeholders, descriptions, field ordering, `admin: { readOnly: true }` all live on the field declaration.
-5. **Self-documentation** - a contributor reading the collection file sees the full surface in one place, without having to know Nextly's reserved-column behavior.
+1. **Your own rules** - the auto-injected `title` is always required. Declare your own to make it optional, or to add `minLength`, `unique`, a default and so on.
+2. **Field hooks** - only a field you declare can carry its own hooks, such as `beforeChange`.
+3. **Custom UI** - placeholders, descriptions, field ordering, `admin: { readOnly: true }` all live on the field declaration.
+4. **Self-documentation** - a contributor reading the collection file sees the full surface in one place, without having to know Nextly's reserved-column behavior.
 
-You can legitimately skip declaring them when the collection is internal-only (e.g. an `audit-log`) and you don't need form visibility, validation, or unique slugs.
+You can legitimately skip declaring them when the defaults above are what you want, for example in an internal-only collection such as an `audit-log`.
 
 ```ts
-// Good: declared explicitly so slug can be unique and the admin shows inputs.
+// Good: declared explicitly, so the rules are there to read and to change.
 import { defineCollection, text, textarea } from "nextly/config";
 
 export const Categories = defineCollection({
@@ -149,7 +153,7 @@ export const Categories = defineCollection({
 });
 ```
 
-> **Don't mix conventions.** If you declare a field named `name` for the user-facing label and don't declare `title`, the auto-injected `title` column still exists alongside `name` - you'll have a redundant database column you have to populate via API on every create. Pick `title` (matches the auto-inject and is what most callers expect) or be intentional about why you're using `name`.
+> **Don't mix conventions.** If you declare a field named `name` for the user-facing label and don't declare `title`, the auto-injected `title` column still exists alongside `name`. A create without a title copies the `name` into it, and a later change of `name` doesn't change the title. Pick `title` (matches the auto-inject and is what most callers expect) or be intentional about why you're using `name`.
 
 ## Entry addresses
 
@@ -179,7 +183,7 @@ Only new addresses follow the rule. A saved address changes only when someone ed
 
 ### How addresses are compared
 
-Two addresses are the same only when they are identical. `café` and `cafe`, `about` and `About`, or `tail` and `tail ` (with a trailing space) are two addresses on PostgreSQL, SQLite and MySQL alike, so a `slug` declared `unique` holds both, each opening its own entry. On MySQL the `slug` column compares character for character, trailing spaces included, by the server's exact collation: `utf8mb4_0900_bin` on MySQL 8.0.17 and later (Aurora MySQL 3, PlanetScale and Vitess on 8.0, and TiDB 7.4 and later too), and `utf8mb4_nopad_bin` on MariaDB. Nextly asks the server which it has when it connects. New tables are created that way. On an existing database the column's collation changes, its values untouched, either at the next schema apply (a development start or `nextly db:sync`) or, where you deploy with migration files, through the next `nextly migrate:create`, which writes the change into a migration that `nextly migrate` then applies. A column an earlier release moved to `utf8mb4_bin` moves on once more the same way. A migration file names the collation of the server `nextly migrate:create` reached, and MySQL's `utf8mb4_0900_bin` where it reached none. Before it runs anything, `nextly migrate` checks each pending file against the server it connects to. A file naming an exact collation that isn't that server's own (MySQL's name on MariaDB, or on MySQL 8.0.0 to 8.0.16) is refused, naming the one to use, and nothing is changed. Replace the name in the file and run it again. Where the server's own is `utf8mb4_bin` (MySQL 8.0.0 to 8.0.16, TiDB before 7.4), two stored addresses that differ only by trailing spaces make the server refuse the statement with `Duplicate entry`; edit one address first.
+Two addresses are the same only when they are identical. `café` and `cafe`, `about` and `About`, or `tail` and `tail ` (with a trailing space) are two addresses on PostgreSQL, SQLite and MySQL alike, so a `slug` declared `unique` holds both, each opening its own entry. On MySQL the `slug` column compares character for character, trailing spaces included, by the server's exact collation: `utf8mb4_0900_bin` on MySQL 8.0.17 and later (Aurora MySQL 3, PlanetScale and Vitess on 8.0, and TiDB 7.4 and later too), and `utf8mb4_nopad_bin` on MariaDB. Nextly asks the server which it has when it connects. New tables are created that way. On an existing database the column's collation changes, its values untouched, either at the next schema apply (a development start or `nextly db:sync`) or, where you deploy with migration files, through the next `nextly migrate:create`, which writes the change into a migration that `nextly migrate` then applies. Until that file exists, `nextly migrate`, `nextly migrate:check` and a production start give a notice of the column ("Column collations not recorded yet in a migration") and carry on, since your configuration did not change. A column an earlier release moved to `utf8mb4_bin` moves on once more the same way. A migration file names the collation of the server `nextly migrate:create` reached, and MySQL's `utf8mb4_0900_bin` where it reached none. Before it runs anything, `nextly migrate` checks each pending file against the server it connects to. A file naming an exact collation that isn't that server's own (MySQL's name on MariaDB, or on MySQL 8.0.0 to 8.0.16) is refused, naming the one to use, and nothing is changed. Replace the name in the file and run it again. Where the server's own is `utf8mb4_bin` (MySQL 8.0.0 to 8.0.16, TiDB before 7.4), two stored addresses that differ only by trailing spaces make the server refuse the statement with `Duplicate entry`; edit one address first.
 
 A server whose only exact collation is `utf8mb4_bin` (MySQL 8.0.0 to 8.0.16, TiDB before 7.4) ignores trailing spaces when it compares, so there `tail` and `tail ` would be one address. Before changing the column, the schema apply looks for stored addresses that would collide that way. If it finds any, it changes nothing and names the table and the addresses: edit one address of each pair (Nextly never cuts or rewrites one for you), then apply again. Upgrading the server to MySQL 8.0.17 or later avoids it altogether.
 
@@ -225,9 +229,8 @@ Unique identifier used as the database table name (with a `dc_` prefix, unless `
 #### The address rule
 
 A collection's, Single's or field group's slug is its address, and one rule judges a new address
-the same way wherever it is set: in `nextly.config.ts`, in the Visual Schema Builder, through the
-REST schema endpoints, through `nextly.fieldGroups.create()`, and by `nextly migrate:check` and
-`nextly migrate:create`. An address:
+the same way wherever it is set: in `nextly.config.ts`, in the Schema Builder, through the
+REST schema endpoints, and by `nextly migrate:check` and `nextly migrate:create`. An address:
 
 - starts with a lowercase letter and holds only lowercase letters, numbers, hyphens and
   underscores (`team-updates` and `team_updates` are both valid);
@@ -328,6 +331,16 @@ When enabled, the global sanitization hook strips HTML tags from plain-text fiel
 Compound database indexes. For single-field indexes, use `index: true` directly on the field. `id` is the primary key and `createdAt` is indexed on its own automatically.
 
 An index names top-level fields, and may also name `id`, `createdAt` and `updatedAt`. A field nested in a group or repeater cannot be indexed: its parent stores all its children in one JSON column, so the child has no column of its own, and naming one (`"seo.title"`) is refused when the collection is defined.
+
+Every site keeps its text fields (`text`, `textarea`, `richText`, `email`, `code`) per language, a collection that is not localized included, so their columns are in the collection's `<table>_locales` table rather than its own. An index cannot name such a field: every `nextly` command refuses a configuration that names one, with the reason and the fix. On a collection that is not localized a site still starts, with a warning and without the index. Mark a key that is never translated `localized: false`: its column stays on the collection's table, and the index can use it. That works for a `text` or `email` key; a `textarea`, `richText` or `code` field has no bounded width, so no index can name it on either table.
+
+```typescript
+fields: [
+  text({ name: "account", localized: false }),
+  number({ name: "price" }),
+],
+indexes: [{ fields: ["account", "price"] }],
+```
 
 ```typescript
 indexes: [
@@ -772,7 +785,7 @@ hooks: {
 
 - `beforeOperation` - validate the request, short-circuit before reading args (rate-limit metadata, audit logging entry).
 - `beforeValidate` - coerce inputs (trim strings, normalize emails, derive slugs).
-- `beforeChange` - final mutations before the row is persisted (hash passwords, stamp metadata).
+- `beforeChange` - final mutations before the row is persisted (stamp metadata, set derived values). Password fields need no hook: Nextly hashes them itself.
 - `afterChange` - outbound side effects (cache busting, webhooks, queue jobs).
 - `beforeRead` - modify query filters (multi-tenant scoping, soft-delete filtering).
 - `afterRead` - shape the response (compute virtual fields, redact sensitive properties).
@@ -784,5 +797,5 @@ hooks: {
 - [Fields](/docs/configuration/fields) - every field type and validation option
 - [Singles](/docs/configuration/singles) - single-document content like site settings
 - [Field Groups](/docs/configuration/field-groups) - reusable field groups for collections and singles
-- [Visual Schema Builder](/docs/schema-builder) - create collections visually with drag-and-drop
+- [Schema Builder](/docs/schema-builder) - create collections in the admin
 - [Direct API](/docs/api-reference/direct-api) - query collections from server-side code

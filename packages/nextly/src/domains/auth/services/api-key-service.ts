@@ -43,7 +43,17 @@
 import { createHash, randomBytes, randomUUID } from "crypto";
 
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
-import { and, desc, eq, inArray, isNull, lt, or, type SQL } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  inArray,
+  isNull,
+  lt,
+  or,
+  sql,
+  type SQL,
+} from "drizzle-orm";
 
 import {
   keyCallerHoldsSuperAdmin,
@@ -52,8 +62,10 @@ import {
 import { accountIsActive } from "../../../auth/session/session-standing";
 import { loadedDialect } from "../../../database/dialect-tables";
 import { toDbError } from "../../../database/errors";
+import { isMissingColumnError } from "../../../database/missing-column";
 import { getService } from "../../../di";
 import { NextlyError } from "../../../errors/nextly-error";
+import { AGENT_KEY_MUST_END } from "../../../schemas/_zod/api-keys";
 import { permissionSlug } from "../../../schemas/_zod/rbac";
 import type { apiKeys as apiKeysMysql } from "../../../schemas/api-keys/mysql";
 import type { apiKeys as apiKeysPg } from "../../../schemas/api-keys/postgres";
@@ -96,6 +108,7 @@ import type { Logger } from "../../../services/shared";
 import { affectedRowCount } from "../../../shared/lib/affected-row-count";
 import { readUnderRowLock } from "../../../shared/lib/row-lock";
 import { serializeOnSqlite } from "../../../shared/lib/run-adapter-transaction";
+import { agentKeyRefusalNow } from "../../agent-access/caller/agent-key-access";
 import {
   buildAuditLogWriter,
   rowLockServer,
@@ -116,6 +129,18 @@ import {
 import { wholeSecondExpiry } from "./token-account-binding";
 
 /** The three token types that determine how permissions are resolved at request time. */
+/** The API keys table, as the running dialect's tables define it. */
+type ApiKeysTable =
+  | typeof apiKeysPg
+  | typeof apiKeysMysql
+  | typeof apiKeysSqlite;
+
+/**
+ * A key's agent mark as a read selects it: the stored column, or a constant 0
+ * on a database `nextly migrate` has not yet given the column.
+ */
+type AgentMark = SQL | ApiKeysTable["forAgent"];
+
 export type ApiKeyTokenType = "read-only" | "full-access" | "role-based";
 
 /** Token duration options for key expiry. "unlimited" means the key never expires. */
@@ -138,7 +163,14 @@ export type ApiKeyRefusalCause =
  * can tell whether anything it carries has changed since.
  */
 export type ApiKeyStanding =
-  | { verdict: ApiKeyRefusalCause }
+  | {
+      /**
+       * Refused for a cause authentication refuses a raw key for, or, for a
+       * key an admin marked as an agent's, `ai-access-off`: AI access is Off
+       * (set so, or held there by the AI lock), which shuts every agent out.
+       */
+      verdict: ApiKeyRefusalCause | "ai-access-off";
+    }
   | {
       verdict: "active";
       /** The key's creator, whose authority it acts with. */
@@ -161,6 +193,8 @@ interface KeyStandingRow {
   expiresAt: Date | number | null;
   lastUsedAt: Date | number | null;
   isActive: boolean | number;
+  /** Whether an admin marked the key as an agent's. */
+  forAgent: boolean | number;
 }
 
 /** A key's row as judged: refused with its cause, or active. */
@@ -193,6 +227,8 @@ interface ApiKeyRecorded {
   tokenType: ApiKeyTokenType;
   roleId: string | null;
   expiresAt: Date | string | null;
+  /** Whether the key is marked as an agent's, as the change leaves it. */
+  forAgent: boolean;
 }
 
 // Re-exported where the key, role and account services have always found
@@ -251,6 +287,9 @@ async function recordApiKeyChange(
           expiresAt === null || Number.isNaN(expiresAt.getTime())
             ? null
             : expiresAt.toISOString(),
+        // Whether the key is an agent's, so the log shows a key marked
+        // when it was made, and a mark put on or taken off since.
+        forAgent: key.forAgent,
         ...(changed ? { changed: [...changed] } : {}),
         ...(actorMetadata.apiKeyId === undefined
           ? {}
@@ -288,6 +327,14 @@ export interface ApiKeyMeta {
   /** ISO 8601 string of the last request that used this key, or null if never used. */
   lastUsedAt: string | null;
   isActive: boolean;
+  /**
+   * Whether an admin marked the key as an agent's: its calls count as an
+   * agent's, acting for the key, under the rules agents follow.
+   *
+   * Always set by the service. Optional in the type, so a value built before
+   * the field existed (a test double, an adapter) still type-checks.
+   */
+  forAgent?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -302,12 +349,59 @@ export interface CreateApiKeyInput {
   /** Required when tokenType is "role-based". Must be absent for other token types. */
   roleId?: string | null;
   expiresIn: ExpiresIn;
+  /** Whether the key is made for an agent. Omitted, an ordinary key. */
+  forAgent?: boolean;
 }
 
-/** Input for updating an existing API key. Only name and description can change. */
+/**
+ * Input for updating an existing API key. Only the name, the description and
+ * the agent mark can change.
+ */
 export interface UpdateApiKeyInput {
   name?: string;
   description?: string | null;
+  /** Mark the key as an agent's, or take the mark off. Omit to keep it. */
+  forAgent?: boolean;
+  /**
+   * Never changes the key's duration, which is fixed once it is made. Read only
+   * so that "unlimited" for a key that is, or is being marked as, an agent's is
+   * refused rather than dropped in silence.
+   *
+   * @experimental
+   */
+  expiresIn?: ExpiresIn;
+}
+
+/**
+ * The refusal of an edit of `existing` that would leave an agent's key that
+ * never ends, or null where it doesn't: marking a key that never ends as an
+ * agent's, asking an agent's key (or one being marked) never to end, or both.
+ * An agent's key that already never ends, from before the rule, is not made to
+ * change: an edit that asks neither (a rename, or the mark sent unchanged) goes
+ * through, so its owner can still fix it by unmarking it.
+ *
+ * @internal Exported for its unit test; `updateApiKey` is its one caller.
+ */
+export function agentKeyNeverEnding(
+  existing: Pick<ApiKeyMeta, "forAgent" | "expiresAt">,
+  input: UpdateApiKeyInput
+): NextlyError | null {
+  const marking = input.forAgent === true && existing.forAgent !== true;
+  const agentAfter = input.forAgent ?? existing.forAgent === true;
+  const askedNeverToEnd = input.expiresIn === "unlimited";
+  const refused =
+    (marking && existing.expiresAt === null) || (askedNeverToEnd && agentAfter);
+  if (!refused) return null;
+  return NextlyError.validation({
+    errors: [
+      {
+        path: askedNeverToEnd ? "expiresIn" : "forAgent",
+        code: "custom",
+        message: AGENT_KEY_MUST_END,
+      },
+    ],
+    logContext: { reason: "agent-key-never-ending" },
+  });
 }
 
 /**
@@ -583,6 +677,7 @@ interface ApiKeyRow {
   expiresAt: Date | number | null;
   lastUsedAt: Date | number | null;
   isActive: boolean | number;
+  forAgent: boolean | number;
   createdAt: Date | number | string;
   updatedAt: Date | number | string;
 }
@@ -682,10 +777,7 @@ export async function resolveKeyCaller(
 }
 
 export class ApiKeyService extends BaseService {
-  private apiKeysTable:
-    | typeof apiKeysPg
-    | typeof apiKeysMysql
-    | typeof apiKeysSqlite;
+  private apiKeysTable: ApiKeysTable;
   private rolesTable: typeof rolesPg | typeof rolesMysql | typeof rolesSqlite;
   private userRolesTable:
     | typeof userRolesPg
@@ -744,6 +836,10 @@ export class ApiKeyService extends BaseService {
    * @throws NextlyError(VALIDATION_ERROR) if roleId is missing/extraneous for the token type
    * @throws NextlyError(API_KEY_ROLE_ABOVE_CREATOR) if the role's permissions exceed the creator's
    * @throws NextlyError via fromDatabaseError on DB constraint violations
+   * @throws NextlyError(INTERNAL_ERROR) if the key was written but could not
+   *   be read back, and was then revoked
+   * @throws NextlyError(API_KEY_UNCONFIRMED) if the key was written, could
+   *   not be read back and could not be revoked: it may be live
    */
   async createApiKey(
     userId: string,
@@ -775,6 +871,7 @@ export class ApiKeyService extends BaseService {
           expiresAt,
           lastUsedAt: null,
           isActive: true,
+          forAgent: input.forAgent === true,
           createdAt: now,
           updatedAt: now,
         });
@@ -784,6 +881,7 @@ export class ApiKeyService extends BaseService {
           tokenType: input.tokenType,
           roleId: input.roleId ?? null,
           expiresAt,
+          forAgent: input.forAgent === true,
         });
       });
     } catch (error) {
@@ -794,20 +892,64 @@ export class ApiKeyService extends BaseService {
       throw NextlyError.fromDatabaseError(toDbError(this.dialect, error));
     }
 
-    const meta = await this.getApiKeyById(id, userId, { allUsers: true });
+    let meta: ApiKeyMeta | null;
+    try {
+      meta = await this.getApiKeyById(id, userId, { allUsers: true });
+    } catch (error) {
+      return this.unconfirmedKey(id, userId, keyPrefix, opts?.by, error);
+    }
     if (!meta) {
-      // This is an internal invariant violation: we just inserted the row
-      // but cannot read it back. Identifier (id, userId) goes to logContext.
-      throw NextlyError.internal({
-        logContext: {
-          message: "Failed to retrieve created API key",
-          keyId: id,
-          userId,
-        },
-      });
+      // An internal invariant violation: the row was just written but can't
+      // be read back. Identifiers go to logContext.
+      return this.unconfirmedKey(id, userId, keyPrefix, opts?.by, null);
     }
 
     return { meta, key: fullKey };
+  }
+
+  /**
+   * A key just written whose row could not be read back (`readError`, or
+   * null where the read found nothing): it is revoked at once, in the same
+   * flow, so no key is left live that no one was shown. Revoked, the failure
+   * is an internal one; where the revoke fails too, the key may be live, and
+   * the error (`API_KEY_UNCONFIRMED`) says to find it in API keys and revoke
+   * it. Never answers: its return type only lets `createApiKey` return it.
+   */
+  private async unconfirmedKey(
+    id: string,
+    userId: string,
+    keyPrefix: string,
+    by: SecurityActor | null | undefined,
+    readError: unknown
+  ): Promise<never> {
+    const logContext = {
+      message: "Failed to retrieve created API key",
+      keyId: id,
+      keyPrefix,
+      userId,
+    };
+    const cause = readError instanceof Error ? readError : undefined;
+    try {
+      await this.revokeApiKey(id, userId, {
+        allUsers: true,
+        ...(by === undefined ? {} : { by }),
+      });
+    } catch (revokeError) {
+      throw NextlyError.apiKeyUnconfirmed({
+        logContext: {
+          ...logContext,
+          revokeFailed:
+            revokeError instanceof Error
+              ? revokeError.message
+              : String(revokeError),
+        },
+        ...(cause === undefined ? {} : { cause }),
+      });
+    }
+    throw NextlyError.internal({
+      logContext: { ...logContext, revoked: true },
+      ...(cause === undefined ? {} : { cause }),
+    });
   }
 
   /**
@@ -919,14 +1061,16 @@ export class ApiKeyService extends BaseService {
     userId: string,
     opts?: { allUsers?: boolean }
   ): Promise<ApiKeyMeta[]> {
-    let query = this.selectMeta();
-
-    if (!opts?.allUsers) {
-      query = query.where(eq(this.apiKeysTable.userId, userId));
-    }
-
-    const rows = await query.orderBy(desc(this.apiKeysTable.createdAt));
-    return (rows as ApiKeyRow[]).map(row => this.toMeta(row));
+    const rows = await this.readWithAgentMark(async mark => {
+      let query = this.selectMeta(mark);
+      if (!opts?.allUsers) {
+        query = query.where(eq(this.apiKeysTable.userId, userId));
+      }
+      return (await query.orderBy(
+        desc(this.apiKeysTable.createdAt)
+      )) as ApiKeyRow[];
+    });
+    return rows.map(row => this.toMeta(row));
   }
 
   /** Lock the account of who is making a key change (see {@link lockSecurityActor}). */
@@ -967,12 +1111,31 @@ export class ApiKeyService extends BaseService {
     userId: string,
     opts?: { allUsers?: boolean }
   ): Promise<ApiKeyMeta | null> {
-    const rows = await this.selectMeta()
-      .where(this.keyOwnedBy(id, userId, opts))
-      .limit(1);
+    return (await this.keyWithMarkById(id, userId, opts))?.meta ?? null;
+  }
 
-    if ((rows as ApiKeyRow[]).length === 0) return null;
-    return this.toMeta((rows as ApiKeyRow[])[0]);
+  /**
+   * The key `id` as {@link getApiKeyById} reads it, with the agent mark the
+   * read used: the stored column, or a constant 0 before `nextly migrate`
+   * adds it. A change hands that mark to its read inside its transaction
+   * ({@link keyAsLeftIn}), since there a statement naming the missing column
+   * cannot be retried: on PostgreSQL its error aborts the transaction, and a
+   * revoke would be rolled back with it.
+   */
+  private async keyWithMarkById(
+    id: string,
+    userId: string,
+    opts?: { allUsers?: boolean }
+  ): Promise<{ meta: ApiKeyMeta; mark: AgentMark } | null> {
+    let used: AgentMark = this.apiKeysTable.forAgent;
+    const rows = await this.readWithAgentMark(async mark => {
+      used = mark;
+      return (await this.selectMeta(mark)
+        .where(this.keyOwnedBy(id, userId, opts))
+        .limit(1)) as ApiKeyRow[];
+    });
+    if (rows.length === 0) return null;
+    return { meta: this.toMeta(rows[0]), mark: used };
   }
 
   /**
@@ -987,13 +1150,15 @@ export class ApiKeyService extends BaseService {
    *
    * @param id - The API key ID
    * @param userId - The requesting user's ID (the key owner, without `allUsers`)
-   * @param input - Fields to update (name, description)
+   * @param input - Fields to update (name, description, the agent mark)
    * @param opts.allUsers - When true, skips the ownership check
    * @param opts.by - Who is making the change, for its security row: omitted,
    *   `userId` is the person acting; `null`, trusted server code.
    * @returns Updated key metadata
    *
    * @throws NextlyError(NOT_FOUND) if key doesn't exist or is not owned by userId
+   * @throws NextlyError(VALIDATION_ERROR) if the change would leave an agent's
+   *   key that never ends (`agentKeyNeverEnding`)
    */
   async updateApiKey(
     id: string,
@@ -1001,12 +1166,16 @@ export class ApiKeyService extends BaseService {
     input: UpdateApiKeyInput,
     opts?: { allUsers?: boolean; by?: SecurityActor | null }
   ): Promise<ApiKeyMeta> {
-    const existing = await this.getApiKeyById(id, userId, opts);
-    if (!existing) {
+    const read = await this.keyWithMarkById(id, userId, opts);
+    if (!read) {
       // §13.8: never leak entity identifiers in publicMessage. Generic "Not found."
       // is provided by the factory; the id moves to logContext for operators.
       throw NextlyError.notFound({ logContext: { keyId: id, userId } });
     }
+    const existing = read.meta;
+    // A precondition, before anything is written.
+    const neverEnding = agentKeyNeverEnding(existing, input);
+    if (neverEnding !== null) throw neverEnding;
 
     const now = new Date();
     const updateData: Record<string, unknown> = { updatedAt: now };
@@ -1014,6 +1183,7 @@ export class ApiKeyService extends BaseService {
     if (input.name !== undefined) updateData.name = input.name;
     if (input.description !== undefined)
       updateData.description = input.description;
+    if (input.forAgent !== undefined) updateData.forAgent = input.forAgent;
 
     try {
       // The change and its security row in one transaction. The row names
@@ -1031,7 +1201,7 @@ export class ApiKeyService extends BaseService {
         // A key gone since it was read above (its maker's account deleted,
         // which takes the key with it) was not changed, and is not recorded.
         if (changedRows === 0) return;
-        const left = await this.keyAsLeftIn(tx, id);
+        const left = await this.keyAsLeftIn(tx, id, read.mark);
         await recordApiKeyChange(
           tx,
           "api-key-updated",
@@ -1042,8 +1212,11 @@ export class ApiKeyService extends BaseService {
             tokenType: existing.tokenType,
             roleId: left ? left.roleId : (existing.role?.id ?? null),
             expiresAt: existing.expiresAt,
+            forAgent: left
+              ? Boolean(left.forAgent)
+              : (input.forAgent ?? existing.forAgent === true),
           },
-          (["name", "description"] as const).filter(
+          (["name", "description", "forAgent"] as const).filter(
             field => input[field] !== undefined
           )
         );
@@ -1075,24 +1248,34 @@ export class ApiKeyService extends BaseService {
    * Read under the row's exclusive lock, which the update already holds, so
    * the read is never answered from a snapshot older than the update, as a
    * plain read could be on MySQL inside a caller's transaction that had read
-   * before.
+   * before. The agent mark is read as `mark`, the one the change's own read
+   * before the transaction used ({@link keyWithMarkById}).
    */
   private async keyAsLeftIn(
     tx: unknown,
-    id: string
-  ): Promise<{ name: string; roleId: string | null } | undefined> {
+    id: string,
+    mark: AgentMark
+  ): Promise<
+    | { name: string; roleId: string | null; forAgent: boolean | number }
+    | undefined
+  > {
     const [current] = (await readUnderRowLock(
       (tx as ActorLockDb)
         .select({
           name: this.apiKeysTable.name,
           roleId: this.apiKeysTable.roleId,
+          forAgent: mark,
         })
         .from(this.apiKeysTable)
         .where(eq(this.apiKeysTable.id, id))
         .limit(1),
       rowLockServer(this.adapter, this.dialect),
       "exclusive"
-    )) as Array<{ name: string; roleId: string | null }>;
+    )) as Array<{
+      name: string;
+      roleId: string | null;
+      forAgent: boolean | number;
+    }>;
     return current;
   }
 
@@ -1119,11 +1302,12 @@ export class ApiKeyService extends BaseService {
     userId: string,
     opts?: { allUsers?: boolean; by?: SecurityActor | null }
   ): Promise<void> {
-    const existing = await this.getApiKeyById(id, userId, opts);
-    if (!existing) {
+    const read = await this.keyWithMarkById(id, userId, opts);
+    if (!read) {
       // Identifier moves to logContext — generic "Not found." in publicMessage.
       throw NextlyError.notFound({ logContext: { keyId: id, userId } });
     }
+    const existing = read.meta;
 
     const now = new Date();
     try {
@@ -1151,13 +1335,14 @@ export class ApiKeyService extends BaseService {
           this.dialect
         );
         if (revoked === 0) return;
-        const left = await this.keyAsLeftIn(tx, id);
+        const left = await this.keyAsLeftIn(tx, id, read.mark);
         await recordApiKeyChange(tx, "api-key-revoked", by, {
           id: existing.id,
           name: left?.name ?? existing.name,
           tokenType: existing.tokenType,
           roleId: left ? left.roleId : (existing.role?.id ?? null),
           expiresAt: existing.expiresAt,
+          forAgent: left ? Boolean(left.forAgent) : existing.forAgent === true,
         });
       });
     } catch (error) {
@@ -1548,6 +1733,11 @@ export class ApiKeyService extends BaseService {
      * authority a scope made from it carries ends there too.
      */
     expiresAt: number | null;
+    /**
+     * Whether an admin marked the key as an agent's, so the request is
+     * classified as an agent's, acting for the key.
+     */
+    forAgent: boolean;
   } | null> {
     const judged = await this.judgedKey(
       eq(this.apiKeysTable.keyHash, hashApiKey(rawKey))
@@ -1567,6 +1757,7 @@ export class ApiKeyService extends BaseService {
       roleId: row.roleId ?? null,
       standingAskedAt,
       expiresAt: expiresAt === null ? null : expiresAt.getTime(),
+      forAgent: Boolean(row.forAgent),
     };
   }
 
@@ -1589,6 +1780,16 @@ export class ApiKeyService extends BaseService {
     const judged = await this.judgedKey(eq(this.apiKeysTable.id, keyId));
     if (judged.verdict !== "active") return { verdict: judged.verdict };
     const { row } = judged;
+    // A marked key is refused while AI access is Off, as REST authentication
+    // refuses it then, so a run it started stops at its next check rather
+    // than going on after AI was turned off. Read only for a marked key; a
+    // setting that can't be read throws, and the run is refused.
+    if (
+      Boolean(row.forAgent) &&
+      (await agentKeyRefusalNow(getService("metaService"))) !== null
+    ) {
+      return { verdict: "ai-access-off" };
+    }
     const tokenType = row.tokenType as ApiKeyTokenType;
     const roleId = row.roleId ?? null;
     const [grants, roles] = await Promise.all([
@@ -1615,21 +1816,7 @@ export class ApiKeyService extends BaseService {
    * on the day they were written and drift after.
    */
   private async judgedKey(where: SQL): Promise<JudgedKey> {
-    const rows = (await this.db
-      .select({
-        id: this.apiKeysTable.id,
-        userId: this.apiKeysTable.userId,
-        tokenType: this.apiKeysTable.tokenType,
-        roleId: this.apiKeysTable.roleId,
-        expiresAt: this.apiKeysTable.expiresAt,
-        lastUsedAt: this.apiKeysTable.lastUsedAt,
-        // Read rather than filtered on, so a revoked key is told from one
-        // that was never issued.
-        isActive: this.apiKeysTable.isActive,
-      })
-      .from(this.apiKeysTable)
-      .where(where)
-      .limit(1)) as KeyStandingRow[];
+    const rows = await this.keyStandingRows(where);
 
     if (rows.length === 0) return { verdict: "unknown" };
 
@@ -1656,6 +1843,79 @@ export class ApiKeyService extends BaseService {
       return { verdict: "creator-inactive" };
     }
     return { verdict: "active", row, expiresAt, standingAskedAt };
+  }
+
+  /**
+   * The row of the key `where` finds, in the columns it is judged by.
+   *
+   * A database `nextly migrate` has not yet given the agent mark holds no
+   * marked key, so there its keys are read as ordinary ones: every key keeps
+   * authenticating as it did, rather than every keyed request failing on
+   * the missing column. Any other failure throws.
+   */
+  private async keyStandingRows(where: SQL): Promise<KeyStandingRow[]> {
+    const columns = {
+      id: this.apiKeysTable.id,
+      userId: this.apiKeysTable.userId,
+      tokenType: this.apiKeysTable.tokenType,
+      roleId: this.apiKeysTable.roleId,
+      expiresAt: this.apiKeysTable.expiresAt,
+      lastUsedAt: this.apiKeysTable.lastUsedAt,
+      // Read rather than filtered on, so a revoked key is told from one
+      // that was never issued.
+      isActive: this.apiKeysTable.isActive,
+    };
+    return this.readWithAgentMark(
+      async mark =>
+        (await this.db
+          .select({ ...columns, forAgent: mark })
+          .from(this.apiKeysTable)
+          .where(where)
+          .limit(1)) as KeyStandingRow[]
+    );
+  }
+
+  /**
+   * Whether the database stores the agent mark: false where `nextly migrate`
+   * has not yet added the column, judged as every read of the mark judges
+   * it ({@link readWithAgentMark}). Asked before a key that must carry the
+   * mark is made, so such a database is told to migrate rather than failing
+   * the key's insert on the missing column.
+   *
+   * @experimental
+   */
+  // Reached through the key service a run's door hands an operation
+  // (`api/command-door/api-keys-for-run`).
+  async agentMarkStored(): Promise<boolean> {
+    let stored = true;
+    await this.readWithAgentMark(async mark => {
+      // The fallback hands the constant in place of the column.
+      stored = mark === this.apiKeysTable.forAgent;
+      return await this.db
+        .select({ forAgent: mark })
+        .from(this.apiKeysTable)
+        .limit(1);
+    });
+    return stored;
+  }
+
+  /**
+   * The rows `read` returns, read with each key's agent mark: the stored
+   * mark, or, on a database `nextly migrate` has not yet given the column,
+   * a constant 0, since such a database holds no marked key. There every
+   * key keeps authenticating, listing and being checked as an ordinary key,
+   * rather than every read failing on the missing column. The one fallback
+   * every read of a key's mark goes through; any other failure throws.
+   */
+  private async readWithAgentMark<R>(
+    read: (mark: AgentMark) => Promise<R[]>
+  ): Promise<R[]> {
+    try {
+      return await read(this.apiKeysTable.forAgent);
+    } catch (error) {
+      if (!isMissingColumnError(error)) throw error;
+      return read(sql`0`);
+    }
   }
 
   /**
@@ -1717,9 +1977,10 @@ export class ApiKeyService extends BaseService {
   /**
    * The columns every key's metadata is read with, and the joins that name its
    * role and its owner. One selection for the list and for a single key, so
-   * the two can never describe the same key differently.
+   * the two can never describe the same key differently. `mark` is the
+   * agent mark as {@link readWithAgentMark} hands it.
    */
-  private selectMeta() {
+  private selectMeta(mark: AgentMark) {
     return this.db
       .select({
         id: this.apiKeysTable.id,
@@ -1736,6 +1997,7 @@ export class ApiKeyService extends BaseService {
         expiresAt: this.apiKeysTable.expiresAt,
         lastUsedAt: this.apiKeysTable.lastUsedAt,
         isActive: this.apiKeysTable.isActive,
+        forAgent: mark,
         createdAt: this.apiKeysTable.createdAt,
         updatedAt: this.apiKeysTable.updatedAt,
       })
@@ -1786,6 +2048,7 @@ export class ApiKeyService extends BaseService {
             : String(row.lastUsedAt)
           : null,
       isActive: Boolean(row.isActive),
+      forAgent: Boolean(row.forAgent),
       createdAt:
         row.createdAt instanceof Date
           ? row.createdAt.toISOString()

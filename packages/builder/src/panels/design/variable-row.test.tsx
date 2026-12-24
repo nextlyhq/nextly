@@ -774,3 +774,52 @@ describe("the Body and Headings fonts' own variables", () => {
     expect(chip?.textContent).toContain("Bebas Neue");
   });
 });
+
+describe("a width", () => {
+  const WIDTHS: SiteTokenSet = {
+    tokens: [
+      {
+        name: "content.reading-width",
+        label: "Reading width",
+        kind: "dimension",
+        values: { light: "720px" },
+      },
+      { name: "content.width", kind: "dimension", values: { light: "72rem" } },
+      // A width by what it says it is for, not by its code name.
+      {
+        name: "size.article",
+        label: "Article",
+        kind: "dimension",
+        purpose: "width",
+        values: { light: "60rem" },
+      },
+    ],
+  };
+
+  it("marks Content width alone as the site default, on the row and to a screen reader", () => {
+    render(<Hosted tokens={WIDTHS} />);
+    const content = row(/^Content width, site default,/);
+    expect(within(content).getByText("Site default")).not.toBeNull();
+    const reading = row(/^Reading width,/);
+    expect(within(reading).queryByText("Site default")).toBeNull();
+    expect(nameOf(reading)).not.toContain("site default");
+    // Content width is listed first, though the site stores it last.
+    expect(
+      content.compareDocumentPosition(reading) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.toBe(0);
+  });
+
+  it("draws every width as its share of the screen, with its size in px", () => {
+    render(<Hosted tokens={WIDTHS} />);
+    for (const [name, size] of [
+      [/^Content width,/, "1152px"],
+      [/^Reading width,/, "720px"],
+      [/^Article,/, "960px"],
+    ] as const) {
+      const width = row(name);
+      expect(width.querySelector(".nx-vars__width-content")).not.toBeNull();
+      expect(width.querySelector(".nx-vars__chip")?.textContent).toBe(size);
+    }
+  });
+});

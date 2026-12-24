@@ -32,6 +32,7 @@ import {
   planImport,
   variableCss,
 } from "./tokens-transfer";
+import { isWidth } from "./widths";
 
 /** A site whose second token is RENAMED, so identity and name differ. */
 const SITE: SiteTokenSet = {
@@ -1972,6 +1973,44 @@ describe("what a spacing value is for, through an import", () => {
       imported({ ...card, values: { light: "24px", dark: "20px" } }).token
         ?.purpose
     ).toBe("gap");
+  });
+});
+
+describe("a site's widths, through an export and an import", () => {
+  it("are written as dimensions, and come back as widths under any name", () => {
+    const widths: SiteTokenSet = {
+      tokens: [
+        {
+          name: "content.width",
+          kind: "dimension",
+          values: { light: "72rem" },
+        },
+        {
+          name: "size.article",
+          label: "Article",
+          kind: "dimension",
+          values: { light: "720px" },
+          purpose: "width",
+        },
+      ],
+    };
+    const { text } = exportDtcg(widths);
+    const file = JSON.parse(text) as Record<
+      string,
+      Record<string, { $type?: string }>
+    >;
+    expect(file.content?.width?.$type).toBe("dimension");
+    expect(file.size?.article?.$type).toBe("dimension");
+
+    const plan = planImport([{ name: "kit.json", text }], { tokens: [] });
+    if (!plan.ok) throw new Error(plan.error);
+    const result = applyImport(plan, { tokens: [] }, new Map());
+    if (!result.ok) throw new Error(result.error);
+    expect(result.tokens.tokens.filter(isWidth).map(each => each.name)).toEqual(
+      ["content.width", "size.article"]
+    );
+    // CONTROL: without what it says, its name would not make it one.
+    expect(isWidth({ name: "size.article", kind: "dimension" })).toBe(false);
   });
 });
 

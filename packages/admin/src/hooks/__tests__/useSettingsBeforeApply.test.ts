@@ -36,6 +36,7 @@ async function orderOf(options: {
       fellBack: options.fellBack,
       settingChanges: [workflowChange],
       workflowAfter: options.workflowAfter,
+      pinFields: () => order.push("fields pinned"),
       write: handlers => {
         order.push("settings");
         handlers.onSuccess();
@@ -53,12 +54,13 @@ describe("useSettingsBeforeApply", () => {
     expect(await orderOf({ fellBack: false, workflowAfter: null })).toEqual([
       "settings",
       "apply",
+      "fields pinned",
     ]);
   });
 
   it("applies the fields before writing a workflow added or changed where none fell back", async () => {
     expect(await orderOf({ fellBack: false, workflowAfter: "review" })).toEqual(
-      ["apply", "settings"]
+      ["apply", "fields pinned", "settings"]
     );
   });
 
@@ -66,6 +68,7 @@ describe("useSettingsBeforeApply", () => {
     expect(await orderOf({ fellBack: true, workflowAfter: "review" })).toEqual([
       "settings",
       "apply",
+      "fields pinned",
     ]);
   });
 
@@ -90,6 +93,7 @@ describe("useSettingsBeforeApply", () => {
         fellBack: false,
         settingChanges: [{ ...workflowChange, to: "Review" }],
         workflowAfter: "review",
+        pinFields: () => {},
         write: handlers => handlers.onError(refused),
       })
     );
@@ -123,6 +127,7 @@ describe("useSettingsBeforeApply", () => {
         fellBack: true,
         settingChanges: [{ ...workflowChange, to: "Review" }],
         workflowAfter: "review",
+        pinFields: () => {},
         write: handlers => {
           writes += 1;
           if (writes === 1) {
@@ -151,6 +156,7 @@ describe("useSettingsBeforeApply", () => {
         fellBack: true,
         settingChanges: [{ ...workflowChange, to: "Review" }],
         workflowAfter: "review",
+        pinFields: () => {},
         write: handlers => handlers.onError(refused),
       })
     );

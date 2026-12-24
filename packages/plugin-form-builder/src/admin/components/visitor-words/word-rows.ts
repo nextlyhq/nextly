@@ -102,6 +102,17 @@ export const WORD_GROUPS: readonly WordGroup[] = [
         label: "Couldn't send",
         description: "When a form couldn't be sent for any other reason.",
       },
+      {
+        key: "botCheckFailed",
+        label: "Spam check couldn't finish",
+        description:
+          "Beside a form whose spam check couldn't finish, so nothing was sent.",
+      },
+      {
+        key: "botCheckRetry",
+        label: "Run the spam check again",
+        description: "The button beside that message.",
+      },
     ],
   },
   {

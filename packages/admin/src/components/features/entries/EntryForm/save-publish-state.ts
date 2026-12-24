@@ -186,9 +186,30 @@ function momentText(at: Date): string {
  * page of a collection without drafts, saving is publishing.
  */
 export function publishShown(lifecycle: DocumentLifecycle): boolean {
-  if (!lifecycle.hasStatus || !lifecycle.canPublish) return false;
-  return lifecycle.draftsEnabled || lifecycle.status === "draft";
+  return publishPlace(lifecycle) !== "none";
 }
+
+/**
+ * Where Publish stands: `shown` for a person who may publish, `held` while
+ * whether they may is still being asked, and `none` where publishing is no
+ * act of its own (see `publishShown`) or the answer says they may not.
+ *
+ * Held rather than removed while the answer is out: Save sits just before
+ * Publish at the bar's end, so a Publish gone for a moment put Save in its
+ * spot, and when the answer came back Publish took the spot again under a
+ * press meant for Save.
+ */
+export function publishPlace(
+  lifecycle: DocumentLifecycle
+): "shown" | "held" | "none" {
+  if (!lifecycle.hasStatus) return "none";
+  if (!lifecycle.draftsEnabled && lifecycle.status !== "draft") return "none";
+  if (lifecycle.canPublish) return "shown";
+  return lifecycle.publishAccessKnown === false ? "held" : "none";
+}
+
+/** Why a Publish held in its place waits: see `publishPlace`. */
+export const CHECKING_ACCESS = "Checking your access…";
 
 /**
  * The Publish button, first match wins:
@@ -231,7 +252,10 @@ export function publishButtonView(
       tooltip: "This page isn't live · publish it (saves first)",
     };
   }
-  if (input.dirty || lifecycle.hasWorkingDraft) {
+  // While a save runs the form comes clean before the save has answered: the
+  // words stay, for what it leaves to say.
+  const saving = input.storingAction === "save";
+  if (input.dirty || lifecycle.hasWorkingDraft || saving) {
     return {
       kind: "publish-changes",
       label: "Publish changes",

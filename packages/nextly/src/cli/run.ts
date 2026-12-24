@@ -12,8 +12,12 @@
 import { CommanderError, type Command } from "commander";
 
 import { loadProgramEnvironment } from "./environment";
-import { runRefusal } from "./errors/run-refusal";
+import { refusalStatus, runRefusal } from "./errors/run-refusal";
 import { createProgram } from "./program";
+import {
+  answerCompletionRequest,
+  isCompletionRequest,
+} from "./render/completion-hook";
 import { isBareRun } from "./render/overview";
 import { CommandRunUsage } from "./usage-data/run";
 
@@ -51,6 +55,10 @@ export async function runCli(
       usage.actionStarting(thisProgram, action),
   });
   options.extend?.(program);
+  // A shell's completion request, sent on each Tab press by the script `nextly completion` prints:
+  // answered from the program's own declarations before anything else runs, so it reads no
+  // environment file or project configuration, sends no usage data and prints no first line.
+  if (isCompletionRequest(argv)) return answerCompletionRequest(argv, program);
   usage.throwRefusals(program);
 
   try {
@@ -79,8 +87,8 @@ export async function runCli(
     reportCliError(error, { verbose: globals.verbose === true });
 
     // A refusal of the run itself (database settings that name two databases, refused as the
-    // first line names the database) ends it with 2, as it does from inside a command.
-    const exitCode = runRefusal() === undefined ? 1 : 2;
+    // first line names the database) ends it with its own status, as it does from inside a command.
+    const exitCode = runRefusal() === undefined ? 1 : refusalStatus();
     await usage.end(exitCode, error);
     process.exit(exitCode);
   }

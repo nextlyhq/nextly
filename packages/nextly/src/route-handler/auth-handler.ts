@@ -13,6 +13,7 @@ import { buildAuthRouterDeps } from "../auth/handlers/deps-bridge";
 import { routeAuthRequest } from "../auth/handlers/router";
 import { setSessionStandingBoot } from "../auth/session/session-standing";
 import type { SanitizedNextlyConfig } from "../collections/config/define-config";
+import { outsideTransactionBounds } from "../database/transaction-bounds";
 import { isServicesRegistered, getService } from "../di";
 // Only the type: the registry itself is loaded by `initializeServicesOnce`,
 // the one place here that registers or shuts the services down.
@@ -25,6 +26,7 @@ import {
   recordRegisteredLocalization,
   registeredLocalization,
 } from "../di/registered-localization";
+import { startSchemaChangeCatchUp } from "../domains/schema/journal/catch-up-in-flight";
 import { NextlyError } from "../errors/nextly-error";
 import { runWithRequestScope } from "../hooks/request-scope";
 import { awaitBootMigrations } from "../init/boot-migrations-gate";
@@ -253,7 +255,8 @@ async function initializeServicesOnce(): Promise<void> {
   // first boot, not by importing the route handler. Loaded first, so the
   // registered check and the registration below run with nothing awaited
   // between them, as they did with a static import.
-  const { registerServices, shutdownServices } = await import("../di/register");
+  const { registerServices, shutdownServices, readyPluginsAfterBootApply } =
+    await import("../di/register");
 
   // Dev-only staleness recovery: services register ONCE per process, but
   // editing nextly.config.ts re-evaluates the route module, which stores the
@@ -336,11 +339,25 @@ async function initializeServicesOnce(): Promise<void> {
     // start may join one a Direct API caller began, which can itself be
     // waiting on the seeding gate, and a hold around it would never release.
     const releaseSeeding = holdBootSeeding();
-    try {
-      await registerFromThisRequest(registerServices, nextlyConfig);
-    } finally {
-      releaseSeeding();
-    }
+    // Outside this request's transaction bounds, as `getNextly`'s start runs:
+    // the steps are the start's, which belongs to no one request, so its
+    // transactions take the start's own bounds whichever request begins it.
+    // The request's own work after this keeps the request bounds.
+    await outsideTransactionBounds(async () => {
+      try {
+        await registerFromThisRequest(registerServices, nextlyConfig);
+      } finally {
+        // The plugins' `onReady` pass this start held for its apply, where a
+        // step before the apply failed and never ran it: no plugin is left
+        // started but never ready. Before the seeding is released, so nothing
+        // is served before it.
+        try {
+          await readyPluginsAfterBootApply();
+        } finally {
+          releaseSeeding();
+        }
+      }
+    });
   }
 }
 
@@ -361,8 +378,14 @@ async function registerFromThisRequest(
   // initializeMediaStorage() with the correct plugins. Calling getMediaStorage()
   // before that creates a singleton with zero plugins (local fallback only).
   // A start, so in production it writes no bookkeeping (`isProductionStart`).
+  // In development the plugins' `onReady` waits for this start's schema apply,
+  // below, which may add a column an `onReady` reads.
+  const { bootApplyEnabled, runBootTimeApplyIfDev } = await import(
+    "../init/boot-apply"
+  );
   await registerServices(requestPathServiceConfig(nextlyConfig), {
     start: true,
+    readyAfterBootApply: bootApplyEnabled(),
   });
   // Services now match the block this config was registered from, so that
   // is the value a later request compares against.
@@ -386,10 +409,19 @@ async function registerFromThisRequest(
   // ever boots here still gets its new-site grace and an upgraded one records
   // it. Loaded here, as the registry is, so importing the route handler does
   // not load the start's tasks.
-  const { recordSiteFirstStartAtStart } = await import(
+  const { recordSiteFirstStartAtStart, runAfterSeedingTasks } = await import(
     "../init/post-init-tasks"
   );
   await recordSiteFirstStartAtStart();
+
+  // The super admins' catch-up on schema changes applied while no site ran
+  // to journal them (a deploy's `nextly migrate`), which `getNextly`'s start
+  // runs in the post-init tasks this boot never runs. Registration records
+  // the version it loaded, so no read finds it moved: started here, in the
+  // background and kept alive past the response, once per process and
+  // database however the site started. Not in `next build`: the recorder
+  // writes nothing there.
+  startSchemaChangeCatchUp("start");
 
   // The same seeding the instrumentation boot performs, so an app that cold
   // boots only through `createDynamicHandlers` ends up with the same rows.
@@ -401,6 +433,12 @@ async function registerFromThisRequest(
   // A production start seeds nothing, as `getNextly`'s does not: the
   // permissions, roles and grants are `nextly migrate`'s to write.
   if (!isProductionStart()) await seedPermissionsAndRolePresets();
+
+  // The start's steps that need those permissions, shared with `getNextly`'s
+  // post-init tasks, which this boot never runs: the same list, after the
+  // same seeding (`runAfterSeedingTasks`), such as the super admins' one-time
+  // notice that system alerts moved.
+  await runAfterSeedingTasks();
 
   // Sync user extension fields and ensure user_ext table exists
   // This mirrors the init.ts flow so route handler requests work
@@ -431,7 +469,6 @@ async function registerFromThisRequest(
   // applies code-first field renames/drops to the actual table columns,
   // not just to `dynamic_collections.fields` JSON. See
   // `init/boot-apply.ts` for full rationale.
-  const { runBootTimeApplyIfDev } = await import("../init/boot-apply");
   await runBootTimeApplyIfDev({ caller: "auth-handler" });
 
   // No production migration call here. `registerServices` above already ran

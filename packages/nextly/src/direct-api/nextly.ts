@@ -55,6 +55,7 @@ import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import { passwordCredentialDeps } from "../auth/credentials/credential-deps";
 import type { CredentialDeps } from "../auth/credentials/verify-credentials";
 import { readSessionRoles } from "../auth/session/read-session-roles";
+import { boundedSurface } from "../database/transaction-bounds";
 import { container } from "../di/container";
 import { isServicesRegistered } from "../di/service-access";
 import { onAIUsage } from "../domains/ai/ai-usage-events";
@@ -68,7 +69,6 @@ import { RolePermissionService } from "../domains/auth/services/role-permission-
 import { RoleService } from "../domains/auth/services/role-service";
 import { EmailDeliveryActivity } from "../domains/email/delivery-activity";
 import type { EmailDeliveryService } from "../domains/email/services/email-delivery-service";
-import type { FieldGroupMetadataService } from "../domains/field-groups/services/field-group-metadata-service";
 import type { FieldRewriteResult } from "../domains/versions/field-rewrite";
 import { NextlyError } from "../errors/nextly-error";
 import { assertBootMigrationsSettled } from "../init/boot-migrations-gate";
@@ -208,7 +208,6 @@ import type {
   CheckAccessArgs,
   CheckApiKeyArgs,
   CreateApiKeyArgs,
-  CreateFieldGroupArgs,
   CreateEmailProviderArgs,
   CreateEmailTemplateArgs,
   CreateFolderArgs,
@@ -216,7 +215,6 @@ import type {
   CreateRoleArgs,
   CreateUserArgs,
   CreateUserFieldArgs,
-  DeleteFieldGroupArgs,
   DeleteEmailProviderArgs,
   DeleteEmailTemplateArgs,
   DeleteMediaArgs,
@@ -272,7 +270,6 @@ import type {
   TestEmailProviderArgs,
   UnlinkIdentityArgs,
   UpdateApiKeyArgs,
-  UpdateFieldGroupArgs,
   UpdateEmailProviderArgs,
   UpdateEmailTemplateArgs,
   UpdateMediaArgs,
@@ -476,8 +473,16 @@ export class Nextly implements NextlyContext {
     // The instance its callers reach: only the collection and Single
     // operations may be made as a plugin-defined person, and every other
     // method and namespace refuses `principal` rather than ignore it and run
-    // as the server.
-    return guardPrincipalOperations(this);
+    // as the server. And every call made through it, from a route, a server
+    // action or a script, opens its transactions held to the site's
+    // transaction bounds, so a save whose process stops part way never keeps
+    // its collection's locks (`database/transaction-bounds`).
+    // The instance's settings are not a namespace and are handed out as
+    // they are, as the principal guard leaves them.
+    return boundedSurface(
+      guardPrincipalOperations(this),
+      new Set(["defaultConfig"])
+    );
   }
 
   /**
@@ -603,13 +608,6 @@ export class Nextly implements NextlyContext {
   public get fieldGroupRegistryService(): FieldGroupRegistryService {
     return container.get<FieldGroupRegistryService>(
       "fieldGroupRegistryService"
-    );
-  }
-
-  /** @internal */
-  public get fieldGroupMetadataService(): FieldGroupMetadataService {
-    return container.get<FieldGroupMetadataService>(
-      "fieldGroupMetadataService"
     );
   }
 
@@ -1356,6 +1354,7 @@ export const nextly = {
     embed: async args => (await requireNextlyOnceStarted()).ai.embed(args),
     checkBulkJob: async (args?) =>
       (await requireNextlyOnceStarted()).ai.checkBulkJob(args),
+    test: async (args?) => (await requireNextlyOnceStarted()).ai.test(args),
     onUsage: listener => onAIUsage(listener),
   } satisfies AINamespace,
 
@@ -1570,12 +1569,6 @@ export const nextly = {
       (await requireNextlyOnceStarted()).fieldGroups.find(args),
     findBySlug: async (args: FindFieldGroupBySlugArgs) =>
       (await requireNextlyOnceStarted()).fieldGroups.findBySlug(args),
-    create: async (args: CreateFieldGroupArgs) =>
-      (await requireNextlyOnceStarted()).fieldGroups.create(args),
-    update: async (args: UpdateFieldGroupArgs) =>
-      (await requireNextlyOnceStarted()).fieldGroups.update(args),
-    delete: async (args: DeleteFieldGroupArgs) =>
-      (await requireNextlyOnceStarted()).fieldGroups.delete(args),
   },
 
   email: {

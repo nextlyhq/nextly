@@ -1,11 +1,11 @@
 ---
 title: SQLite
-description: Set up Nextly with SQLite, which is great on your own machine and on a single server; on Vercel, choose PostgreSQL. This page covers when (and when not) to use it, install instructions, file paths, WAL mode, and limitations.
+description: Set up Nextly with SQLite, which works on your own computer and on a single server; on Vercel and similar hosts, use PostgreSQL or MySQL. This page covers when (and when not) to use it, install instructions, file paths, WAL mode, and limitations.
 ---
 
 import { Tab, Tabs } from 'fumadocs-ui/components/tabs';
 
-> **SQLite is great on your own machine and on a single server; on Vercel, choose PostgreSQL.** The database is one file beside your app, so it needs no server and starts with the project. Writes take turns on that file, which suits one app on one machine. On Vercel and other serverless hosts each function has its own short-lived disk, so a file written there neither lasts nor reaches the others: use **PostgreSQL** there, and wherever several servers share one database. See the [PostgreSQL setup page](/docs/database/postgres).
+> **SQLite works on your own computer and on a single server. On Vercel and similar hosts, use PostgreSQL or MySQL.** The database is one file beside your app, so it needs no server and starts with the project. Writes take turns on that file, which suits one app on one machine. On Vercel and other serverless hosts each function has its own short-lived disk, so a file written there neither lasts nor reaches the others: use **PostgreSQL** or **MySQL** there, and wherever several servers share one database. See the [PostgreSQL setup page](/docs/database/postgres).
 
 The SQLite adapter wraps [`better-sqlite3`](https://github.com/WiseLibs/better-sqlite3) -- a synchronous C++ binding -- behind the same async `DrizzleAdapter` interface as the other dialects. It needs no infrastructure: `npx create-nextly-app@alpha` uses it by default, and a test suite can run it in memory.
 

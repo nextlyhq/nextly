@@ -27,6 +27,8 @@ import {
   singleRelationTarget,
   tolerantly,
 } from "./capture-incoming";
+import { ID_CHUNK } from "./id-chunks";
+import type { IdFold } from "./restore-relations";
 
 /** What putting references back needs of the database. */
 export type ReferencesDb = Pick<
@@ -34,12 +36,12 @@ export type ReferencesDb = Pick<
   "tableExistsThrough" | "getCapabilities"
 >;
 
-/** Ids asked about in one statement. */
-const ID_CHUNK = 200;
-
-/** The ids of `table` among `ids` that are there now. */
+/**
+ * The ids of `table` among `ids` that are there now, each as the table spells
+ * it: on MySQL an id asked in another case is answered as stored.
+ */
 export async function idsPresent(
-  tx: TransactionContext,
+  tx: Pick<TransactionContext, "select">,
   table: string,
   ids: readonly string[]
 ): Promise<Set<string>> {
@@ -103,7 +105,8 @@ export async function putBackLinks(
   db: ReferencesDb,
   links: KeptLinks,
   entryId: string,
-  targetTable: string | undefined
+  targetTable: string | undefined,
+  fold: IdFold
 ): Promise<number> {
   if (
     targetTable === undefined ||
@@ -111,9 +114,17 @@ export async function putBackLinks(
   ) {
     return links.targetIds.length;
   }
-  const present = await idsPresent(tx, targetTable, links.targetIds);
+  // The database answers each target in its own spelling; on MySQL a link
+  // kept in another spelling of the same id still names it.
+  const present = new Set(
+    [...(await idsPresent(tx, targetTable, links.targetIds))].map(fold)
+  );
+  let missing = 0;
   for (const targetId of links.targetIds) {
-    if (!present.has(targetId)) continue;
+    if (!present.has(fold(targetId))) {
+      missing += 1;
+      continue;
+    }
     await insertLink(tx, db, {
       table: links.table,
       sourceColumn: links.sourceColumn,
@@ -122,7 +133,7 @@ export async function putBackLinks(
       targetId,
     });
   }
-  return links.targetIds.length - present.size;
+  return missing;
 }
 
 /**
@@ -135,7 +146,8 @@ async function putBackOneIncoming(
   tx: TransactionContext,
   db: ReferencesDb,
   incoming: KeptIncoming,
-  entryId: string
+  entryId: string,
+  removed: RemovedWith
 ): Promise<number> {
   if (incoming.kind === "column") {
     return putBackColumn(tx, incoming, entryId);
@@ -148,9 +160,21 @@ async function putBackOneIncoming(
     incoming.sourceTable,
     incoming.sourceIds
   );
-  const unchanged = await linksUnchangedSince(tx, incoming, present, entryId);
+  const unchanged = await linksUnchangedSince(
+    tx,
+    incoming,
+    present,
+    entryId,
+    removed
+  );
+  // Each source as the database compares ids: on MySQL a kept link may
+  // spell a source otherwise than its row does.
+  let missing = 0;
   for (const sourceId of incoming.sourceIds) {
-    if (!unchanged.has(sourceId)) continue;
+    if (!unchanged.has(removed.fold(sourceId))) {
+      missing += 1;
+      continue;
+    }
     await insertLink(tx, db, {
       table: incoming.table,
       sourceColumn: incoming.sourceColumn,
@@ -159,7 +183,13 @@ async function putBackOneIncoming(
       targetId: entryId,
     });
   }
-  return incoming.sourceIds.length - unchanged.size;
+  return missing;
+}
+
+/** The ids the same delete removed, keyed by `fold`, and how the database compares ids. */
+interface RemovedWith {
+  removedWith: ReadonlySet<string>;
+  fold: IdFold;
 }
 
 /**
@@ -167,23 +197,41 @@ async function putBackOneIncoming(
  * them: what else each linked then (`othersBySource`), exactly. One an
  * editor gave other links since keeps them as set, and its link to the
  * entry is not put back. A record kept before that was recorded puts back
- * every one still there.
+ * every one still there. Links to `removedWith` (the other entries the same
+ * delete removed, which the restore brings back together) are left out of
+ * both sides: the delete removed them, not an editor, and whether they are
+ * back yet depends only on the order the restore puts them back in.
  */
 async function linksUnchangedSince(
   tx: TransactionContext,
   incoming: Extract<KeptIncoming, { kind: "links" }>,
   present: ReadonlySet<string>,
-  entryId: string
+  entryId: string,
+  { removedWith, fold }: RemovedWith
 ): Promise<Set<string>> {
   const kept = incoming.othersBySource;
-  if (kept === undefined) return new Set(present);
-  const now = await otherLinksOf(tx, incoming, [...present], entryId);
+  // Answered by `fold`'s key, as the database compares ids.
+  if (kept === undefined) return new Set([...present].map(fold));
+  const now = await otherLinksOf(tx, incoming, [...present], entryId, fold);
+  const keptBy = new Map(
+    Object.entries(kept).map(([id, others]) => [fold(id), others])
+  );
+  const nowBy = new Map([...now].map(([id, others]) => [fold(id), others]));
+  // Compared as the database compares ids: on MySQL a junction may hold
+  // another spelling of an id the same delete removed.
+  const outside = (ids: readonly string[]) =>
+    ids
+      .map(fold)
+      .filter(id => !removedWith.has(id))
+      .sort();
   const same = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((id, at) => id === b[at]);
   return new Set(
-    [...present].filter(id =>
-      same(now.get(id) ?? [], [...(kept[id] ?? [])].sort())
-    )
+    [...present]
+      .map(fold)
+      .filter(id =>
+        same(outside(nowBy.get(id) ?? []), outside(keptBy.get(id) ?? []))
+      )
   );
 }
 
@@ -273,13 +321,18 @@ function referencesIn(incoming: KeptIncoming): number {
  * {@link putBackOneIncoming} for each one `stillHolds` (the field that held
  * it still exists and still points at this collection, checked against the
  * current definitions before the transaction); answers how many it could not.
+ * `removedWith` holds the ids of the entries of the same collection deleted
+ * with this one, which the restore brings back with it, each as `fold` keys it
+ * (how the database compares ids).
  */
 export async function putBackIncoming(
   tx: TransactionContext,
   db: ReferencesDb,
   incoming: readonly KeptIncoming[],
   entryId: string,
-  stillHolds: (kept: KeptIncoming) => boolean
+  stillHolds: (kept: KeptIncoming) => boolean,
+  removedWith: ReadonlySet<string>,
+  fold: IdFold
 ): Promise<number> {
   let leftOut = 0;
   for (const each of incoming) {
@@ -288,7 +341,10 @@ export async function putBackIncoming(
       continue;
     }
     try {
-      leftOut += await putBackOneIncoming(tx, db, each, entryId);
+      leftOut += await putBackOneIncoming(tx, db, each, entryId, {
+        removedWith,
+        fold,
+      });
     } catch (error) {
       // A table this process has not registered: refused before any
       // statement, so the transaction is still usable, and nothing of it

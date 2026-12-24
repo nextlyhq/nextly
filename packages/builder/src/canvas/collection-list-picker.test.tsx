@@ -38,6 +38,7 @@ import {
 import { CollectionListPicker } from "./collection-list-picker";
 import type { LoopCollection } from "../inspector/content/content-services";
 import type { FirstAdd } from "./first-add";
+import { CANVAS_FRAME_BOX_ATTRIBUTE } from "./geometry-dom";
 
 beforeAll(() => {
   registerBlocks([box, card, heading, image, paragraph] as never, {
@@ -90,6 +91,8 @@ const DOCUMENT: BlockDocument = {
 function mount(
   options: {
     collections?: readonly LoopCollection[];
+    /** The collections' answer, when a test decides when it arrives. */
+    listing?: Promise<readonly LoopCollection[]>;
     custom?: boolean;
     document?: BlockDocument;
   } = {}
@@ -108,6 +111,7 @@ function mount(
       document={options.document ?? DOCUMENT}
       services={{
         listLoopCollections: () =>
+          options.listing ??
           Promise.resolve(options.collections ?? [POSTS, AUTHORS]),
         listCustomSources: () =>
           Promise.resolve(
@@ -140,6 +144,147 @@ describe("the first step", () => {
     ).toEqual(["Authors", "Posts", "Skip"]);
     // The first source is where the keyboard starts.
     expect(document.activeElement?.textContent).toBe("Authors");
+  });
+
+  it("leaves focus in a field the person went to before the collections arrived", async () => {
+    let answer = (_collections: readonly LoopCollection[]): void => {};
+    const listing = new Promise<readonly LoopCollection[]>(resolve => {
+      answer = resolve;
+    });
+    mount({ listing });
+    // A field outside the picker, as the panel's "Find a setting" is.
+    const field = document.createElement("input");
+    document.body.append(field);
+    field.focus();
+    answer([POSTS, AUTHORS]);
+    await settled();
+    expect(screen.getByRole("button", { name: "Authors" })).toBeTruthy();
+    expect(document.activeElement).toBe(field);
+    field.remove();
+  });
+
+  it("leaves focus in a block's text being edited on the canvas", async () => {
+    let answer = (_collections: readonly LoopCollection[]): void => {};
+    const listing = new Promise<readonly LoopCollection[]>(resolve => {
+      answer = resolve;
+    });
+    mount({ listing });
+    // A block's text edited in place in the canvas's page, in its own frame
+    // inside the frame box, where the editor's document sees only the frame.
+    const canvas = document.createElement("div");
+    canvas.setAttribute(CANVAS_FRAME_BOX_ATTRIBUTE, "");
+    const frame = document.createElement("iframe");
+    canvas.append(frame);
+    document.body.append(canvas);
+    const page = frame.contentDocument;
+    if (page === null) throw new Error("the frame has no page");
+    const text = page.createElement("div");
+    text.setAttribute("contenteditable", "true");
+    text.tabIndex = 0;
+    page.body.append(text);
+    text.focus();
+    expect(document.activeElement).toBe(frame);
+    answer([POSTS, AUTHORS]);
+    await settled();
+    expect(screen.getByRole("button", { name: "Authors" })).toBeTruthy();
+    expect(document.activeElement).toBe(frame);
+    expect(page.activeElement).toBe(text);
+    canvas.remove();
+  });
+
+  it("takes focus from the canvas's frame when nothing in its page is", async () => {
+    let answer = (_collections: readonly LoopCollection[]): void => {};
+    const listing = new Promise<readonly LoopCollection[]>(resolve => {
+      answer = resolve;
+    });
+    mount({ listing });
+    // The canvas's frame focused with nothing inside its page: the canvas
+    // itself, which the new list stands on.
+    const canvas = document.createElement("div");
+    canvas.setAttribute(CANVAS_FRAME_BOX_ATTRIBUTE, "");
+    const frame = document.createElement("iframe");
+    frame.tabIndex = 0;
+    canvas.append(frame);
+    document.body.append(canvas);
+    frame.focus();
+    expect(document.activeElement).toBe(frame);
+    answer([POSTS, AUTHORS]);
+    await settled();
+    expect(document.activeElement?.textContent).toBe("Authors");
+    canvas.remove();
+  });
+
+  it("takes focus from the search it was added from, left as it was", async () => {
+    let answer = (_collections: readonly LoopCollection[]): void => {};
+    const listing = new Promise<readonly LoopCollection[]>(resolve => {
+      answer = resolve;
+    });
+    // The Add panel's search, where Enter added the list and focus stays.
+    const search = document.createElement("input");
+    search.value = "collection list";
+    document.body.append(search);
+    search.focus();
+    mount({ listing });
+    answer([POSTS, AUTHORS]);
+    await settled();
+    expect(document.activeElement?.textContent).toBe("Authors");
+    search.remove();
+  });
+
+  it("leaves focus in that search once the person has typed in it again", async () => {
+    let answer = (_collections: readonly LoopCollection[]): void => {};
+    const listing = new Promise<readonly LoopCollection[]>(resolve => {
+      answer = resolve;
+    });
+    const search = document.createElement("input");
+    search.value = "collection list";
+    document.body.append(search);
+    search.focus();
+    mount({ listing });
+    // Typed on: what the search holds is no longer what it held as the
+    // picker opened.
+    search.value = "hea";
+    answer([POSTS, AUTHORS]);
+    await settled();
+    expect(document.activeElement).toBe(search);
+    search.remove();
+  });
+
+  it("takes focus from that search typed in and put back exactly as it was", async () => {
+    // The one case the rule cannot tell apart: what the search holds is read,
+    // not each key, so a word typed and deleted again before the collections
+    // arrive leaves it as it was, and focus goes on to the picker.
+    let answer = (_collections: readonly LoopCollection[]): void => {};
+    const listing = new Promise<readonly LoopCollection[]>(resolve => {
+      answer = resolve;
+    });
+    const search = document.createElement("input");
+    search.value = "collection list";
+    document.body.append(search);
+    search.focus();
+    mount({ listing });
+    search.value = "collection listx";
+    search.value = "collection list";
+    answer([POSTS, AUTHORS]);
+    await settled();
+    expect(document.activeElement?.textContent).toBe("Authors");
+    search.remove();
+  });
+
+  it("still takes focus from the control it was opened from", async () => {
+    let answer = (_collections: readonly LoopCollection[]): void => {};
+    const listing = new Promise<readonly LoopCollection[]>(resolve => {
+      answer = resolve;
+    });
+    // The Add panel's row the list was added from, focused as it opens.
+    const row = document.createElement("button");
+    document.body.append(row);
+    row.focus();
+    mount({ listing });
+    answer([POSTS, AUTHORS]);
+    await settled();
+    expect(document.activeElement?.textContent).toBe("Authors");
+    row.remove();
   });
 
   it("says More sources… where the site registers custom sources", async () => {

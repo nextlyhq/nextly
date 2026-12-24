@@ -12,7 +12,13 @@
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import {
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join as joinPath } from "node:path";
 import { existsSync } from "node:fs";
@@ -30,6 +36,9 @@ import {
   digestOffences,
   normaliseComment,
   readAllowlist,
+  allowlistBase,
+  allowlistGrowth,
+  allowlistRatchet,
   readOptionsFor,
   SOURCE_EXTENSIONS,
   sourceFiles,
@@ -266,103 +275,9 @@ describe("the file walk", () => {
  * so. These are what say so.
  */
 describe("the allowlist", () => {
-  // Pinned so growth appears in the diff. Without it an entry can be added in the same commit as
-  // the comment it exempts, which turns the allowlist into a way of silencing the check rather
-  // than a record of what predates it. Lower these as entries are removed.
-  //
-  // Raising them is legitimate in exactly one case: when the scan WIDENS, whatever the repository
-  // already contained is by definition pre-existing. It has widened in two directions. The
-  // checker's own source came out of EXCLUDED_FILES and brought 12 recorded offences with it; and
-  // the roadmap-milestone pattern, added over prose that predated it, brought 148 across 35 new
-  // entries without removing or lowering any, one more when it learned the bracketed form, and one
-  // more when patterns began reading normalised text and a label wrapped across lines became
-  // visible. A raise for any other reason is the silencing this guards against.
-  // 210 -> 208: the one recorded offence each in `ui-schema/cross-file.ts` and
-  // `ui-schema/merge.ts`, a comment naming a plan, now describes the code, and
-  // both entries went with them.
-  // 208 -> 207: the one recorded offence in `cli/commands/index.ts` no longer
-  // exists, and its entry went with it.
-  // 207 -> 206: the one recorded offence in `cli/commands/upgrade.test.ts` no
-  // longer exists, and its entry went with it.
-  // 205 -> 190: the bell's files, the schema journal's admin hook and client,
-  // and the notifications barrel were removed or rewritten without their one
-  // recorded offence each, and their entries went with them.
-  // 190 -> 189: the one recorded offence in `shared/lib/entry-validation.ts` no
-  // longer exists, and its entry went with it.
-  const EXPECTED_ENTRIES = 189;
-  // 503 -> 498: recorded offences in `services/users.ts`, the Direct API auth
-  // namespace and its test, and `auth-service.ts` no longer exist, so the list
-  // shrank by five digests. Each entry itself remains, which is why the count
-  // above does not move. 498 -> 491: the comments in the register, migrate
-  // check, drift and resolve modules that named a plan or spec section were
-  // rewritten to describe the code, and four of those entries emptied (226 ->
-  // 222). 491 -> 489: the recorded offences in `migrate-status.ts` and one in
-  // `migrate-create/generate.ts` no longer exist, and the first entry emptied
-  // (222 -> 221). 489 -> 487: the recorded offence in `domains/users/index.ts`
-  // and `types.ts`, a comment naming a numbered change, no longer exists.
-  // 487 -> 485: the one recorded offence each in `runtime/hmr-listener.ts` and
-  // its test no longer exist, and both entries emptied (221 -> 219).
-  // 485 -> 484: one recorded offence in `collection-entry-service.ts` no longer
-  // exists; its entry remains, so the count above does not move.
-  // 482 -> 481: one recorded offence in `check-comment-convention.mjs` itself, in
-  // the scanner it no longer has, no longer exists; its entry remains.
-  // 480 -> 479: one recorded offence in `collection-dispatcher.ts` no longer
-  // exists; its entry remains.
-  // 479 -> 477: the two recorded offences in `legacy-preview/translate.ts`, each
-  // naming a numbered change, no longer exist, and its entry emptied (217 -> 216).
-  // 477 -> 475: one recorded offence each in `register-collections.ts` and
-  // `collections-handler.ts` no longer exists; both entries remain.
-  // 475 -> 452: the 23 recorded offences in `collection-query-service.ts`,
-  // comments naming milestones in its localized reads, were rewritten to
-  // describe the code, and its entry emptied (216 -> 215).
-  // 452 -> 449: one recorded offence each in `migrate-create.ts`,
-  // `permission-seed-service.ts` and `prompt-renames.ts` no longer exists;
-  // all three entries remain.
-  // 449 -> 446: three recorded offences in `collection-mutation-service.ts`,
-  // each naming a roadmap milestone, no longer exist; its entry remains.
-  // 446 -> 445: one recorded offence in `route-parser.ts`, naming a roadmap
-  // milestone, no longer exists; its entry remains.
-  // 445 -> 443: one recorded offence each in `generate.ts` and
-  // `collection-file-manager.ts` no longer exists; both entries remain.
-  // 443 -> 442: the one recorded offence in `scaffold-build.yml` no longer
-  // exists, and its entry went with it.
-  // 442 -> 441: one recorded offence in `init.ts`, a comment on the drift check
-  // naming a numbered change, now describes the code; its entry remains.
-  // 436 -> 433: both recorded offences in `BuilderFieldList.tsx` no longer
-  // exist, and its entry went with them; one in `routeHandler.ts` no longer
-  // exists, and its entry remains.
-  // 433 -> 432: one recorded offence in `collection-entry-service.ts`, a comment
-  // on publishing every language naming a milestone, now describes the code; its
-  // entry remains.
-  // 432 -> 430: the one recorded offence each in `ui-schema/cross-file.ts` and
-  // `ui-schema/merge.ts` no longer exists, and both entries went with them.
-  // 430 -> 429: the one recorded offence in `cli/commands/index.ts` no longer
-  // exists, and its entry went with it.
-  // 429 -> 427: one of the five recorded offences in `cli/commands/migrate-check.ts`
-  // and the one in `cli/commands/upgrade.test.ts` no longer exist, and the record
-  // shrank with them.
-  // 424 -> 409: the fifteen entries for the bell's removed or rewritten files
-  // each recorded one offence.
-  // 409 -> 408: one of the five recorded offences in `cli/commands/migrate-create.ts`
-  // no longer exists, and the record shrank with it.
-  // 408 -> 407: the one recorded offence in `shared/lib/entry-validation.ts` no
-  // longer exists, and the record shrank with it.
-  const EXPECTED_TOTAL = 407;
-
-  it("matches its pinned size exactly", () => {
-    expect(readAllowlist().size).toBe(EXPECTED_ENTRIES);
-  });
-
-  it("matches its pinned TOTAL exactly", () => {
-    // The size alone cannot see growth: adding an offence to a file already listed raises that
-    // entry's count and leaves the number of entries untouched, so a shrink-only list grows
-    // while every size assertion still passes. Lower both numbers as offences are fixed.
-    const total = [...readAllowlist().values()].reduce(
-      (sum, e) => sum + e.count,
-      0
-    );
-    expect(total).toBe(EXPECTED_TOTAL);
-  });
+  // No count is pinned here: the gate judges the allowlist against the branch a change merges
+  // into (`allowlistRatchet`, tested below), so growth fails the gate itself rather than a
+  // number every cleanup had to edit by hand.
 
   it("names files that exist", () => {
     // A path that no longer resolves exempts nothing, so it cannot fail visibly. It just sits
@@ -976,5 +891,126 @@ describe("the hash dialects", () => {
       // The positive control for the whole dialect.
       expect(names(yaml(`key: value\n# ${NARRATION}\n`))).toBe(true);
     });
+  });
+});
+
+describe("the allowlist judged against the branch it merges into", () => {
+  const list = entries =>
+    new Map(
+      Object.entries(entries).map(([path, digests]) => [
+        path,
+        { count: digests.length, digests },
+      ])
+    );
+  const base = list({ "a.ts": ["d1", "d2"], "b.ts": ["d3"] });
+
+  it("fails a change that records a new offence, naming the file", () => {
+    expect(
+      allowlistGrowth(
+        base,
+        list({ "a.ts": ["d1", "d2", "d9"], "b.ts": ["d3"] })
+      )
+    ).toEqual([
+      "scripts/comment-convention-allowlist.json — a.ts records 1 offence(s) the base branch's allowlist does not hold; the allowlist may only shrink, so rewrite the comment rather than record it",
+    ]);
+  });
+
+  it("fails a recorded comment copied into another file, naming the file that gained it", () => {
+    const [finding] = allowlistGrowth(
+      base,
+      list({ "a.ts": ["d1", "d2"], "b.ts": ["d3"], "c.ts": ["d1"] })
+    );
+    expect(finding).toMatch(/ — c\.ts records 1 offence\(s\)/);
+  });
+
+  it("fails a raised count that records an existing comment a second time in the same file", () => {
+    const [finding] = allowlistGrowth(
+      base,
+      list({ "a.ts": ["d1", "d1", "d2"], "b.ts": ["d3"] })
+    );
+    expect(finding).toMatch(/ — a\.ts records 1 offence\(s\)/);
+  });
+
+  it("passes a change that shrinks the allowlist, or leaves it as it was", () => {
+    expect(
+      allowlistGrowth(base, list({ "a.ts": ["d1"], "b.ts": ["d3"] }))
+    ).toEqual([]);
+    expect(allowlistGrowth(base, list({ "b.ts": ["d3"] }))).toEqual([]);
+    expect(allowlistGrowth(base, base)).toEqual([]);
+  });
+
+  it("passes a file split into two that carry the same offences: a split is not growth", () => {
+    expect(
+      allowlistGrowth(
+        base,
+        list({ "a/one.ts": ["d1"], "a/two.ts": ["d2"], "b.ts": ["d3"] })
+      )
+    ).toEqual([]);
+  });
+
+  it("fails, saying so, when the base cannot be found or its allowlist cannot be read", () => {
+    expect(allowlistRatchet(base, { base: null, read: () => base })).toEqual([
+      expect.stringMatching(
+        /the base branch could not be found, so whether this change grows the allowlist is not known/
+      ),
+    ]);
+    const unread = allowlistRatchet(base, {
+      base: "abc123",
+      read: () => {
+        throw new Error("fatal: invalid object name 'abc123'");
+      },
+    });
+    expect(unread).toEqual([
+      expect.stringMatching(
+        /the allowlist at the base abc123 could not be read \(fatal: invalid object name 'abc123'\)/
+      ),
+    ]);
+  });
+
+  it("reads the base's allowlist through git, and judges the change against it", () => {
+    const grown = list({ "a.ts": ["d1", "d2", "d9"], "b.ts": ["d3"] });
+    expect(
+      allowlistRatchet(grown, {
+        base: "base-ref",
+        read: ref => (ref === "base-ref" ? base : null),
+      })
+    ).toHaveLength(1);
+    // The working tree's own allowlist against HEAD: unchanged here, so nothing grew.
+    expect(allowlistRatchet(readAllowlist(), { base: "HEAD" })).toEqual([]);
+  });
+
+  it("compares with COMMENT_ALLOWLIST_BASE when set, HEAD^1 in GitHub Actions, and locally the merge base of origin/dev", () => {
+    const never = () => {
+      throw new Error("the local merge base was asked for");
+    };
+    expect(
+      allowlistBase({
+        env: { COMMENT_ALLOWLIST_BASE: "queue-base", GITHUB_ACTIONS: "true" },
+        mergeBase: never,
+      })
+    ).toBe("queue-base");
+    expect(
+      allowlistBase({ env: { GITHUB_ACTIONS: "true" }, mergeBase: never })
+    ).toBe("HEAD^1");
+    expect(allowlistBase({ env: {}, mergeBase: () => "f00d" })).toBe("f00d");
+    expect(allowlistBase({ env: {}, mergeBase: () => null })).toBe(null);
+  });
+
+  it("is given the merge queue's base in CI, and a checkout that holds a pull request's base", () => {
+    const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
+    const step = workflow.slice(
+      workflow.indexOf("      - name: Comment convention\n")
+    );
+    const body = step.slice(0, step.indexOf("\n      - name:", 1));
+    expect(body).toContain("${{ github.event.merge_group.base_sha }}");
+    expect(body).toMatch(/export COMMENT_ALLOWLIST_BASE="\$QUEUE_BASE"/);
+    expect(body).toContain("pnpm check:comments");
+    const job = workflow.slice(
+      workflow.indexOf(
+        "name: Comment convention (describes code, not process)"
+      ),
+      workflow.indexOf("      - name: Comment convention\n")
+    );
+    expect(job).toMatch(/fetch-depth: [2-9]/);
   });
 });

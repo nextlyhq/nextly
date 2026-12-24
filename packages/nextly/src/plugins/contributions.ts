@@ -13,6 +13,7 @@ import type { JsonValue as JobJsonValue } from "../direct-api/types/jobs";
 import type { GeneratedTypes } from "../direct-api/types/shared";
 import type { PluginAuditFilterDeclaration } from "../domains/audit/plugin-audit-filters";
 import type { PluginAuditKindDeclaration } from "../domains/audit/plugin-audit-kinds";
+import type { SuperAdminEmailDeclaration } from "../domains/email/plugin-super-admin-email";
 import type { RegisteredEmailProvider } from "../domains/email/provider-definition";
 import type { EmailSampleRecords } from "../domains/email/sample-records";
 import type { WrittenDocument } from "../domains/email/written/document";
@@ -103,6 +104,25 @@ export interface PluginPermission {
    * @experimental
    */
   grantOnCreationToHoldersOf?: readonly PermissionHolding[];
+  /**
+   * A preset role that holds this permission keeps it when `presets` stops
+   * naming it: the seeding that brings the preset roles back in line with
+   * their rules preserves what a role holds of it, so the change that drops
+   * it from a preset takes nothing a role had away. A role that never held
+   * it gets none, a new install's presets included — keeping is not
+   * granting — and taking it away by hand sticks, since the next seeding
+   * preserves only what is still held. Where the permission sits on a
+   * collection and `presets` name the role, the collection's opening
+   * decides beside them: a closure takes a held grant back, from a plugin's
+   * permission alone — the app's own declaration keeps the presets it
+   * names, and no closure is asked of it. A declaration with no `presets`
+   * asks neither: the flag alone keeps what is held. Only the preset roles
+   * are revisited; a custom role's grants were never the seeding's to
+   * change.
+   *
+   * @experimental
+   */
+  keepWhenPresetsDropIt?: boolean;
 }
 
 /**
@@ -347,6 +367,17 @@ export interface PluginEmailTemplate {
    * harmless to share; it cannot be changed from the admin.
    */
   carriesSecret?: boolean;
+  /**
+   * @experimental The slug of the template this one is sent in place of, such
+   * as a shorter version of the same email. A site that switches that one off
+   * has switched this one off too: it is sent only while both are on.
+   *
+   * It names another template of the same plugin, and one that names none
+   * itself; anything else is refused at startup and this template is not
+   * registered. Today it decides only whether the template is sent. Its
+   * wording, sender, reply-to and layout are its own.
+   */
+  sentInPlaceOf?: string;
   /**
    * @experimental Real records the template's test data can be filled from in
    * the admin, such as "A real order": what they are, what they read (`"users"`
@@ -1180,6 +1211,20 @@ export interface PluginContributions<W extends AnyWidget = AnyWidget> {
    * kinds.
    */
   notices?: AnyPluginNoticeKind[];
+  /**
+   * @experimental The emails this plugin may send the site's owners (its super
+   * admins), each declared with `defineSuperAdminEmail` from
+   * `@nextlyhq/plugin-sdk`: its event, what happened (`label`), why owners must
+   * know (`why`), and how many may go in 24 hours (`perDay`, 1 to 3). Declaring
+   * one is what creates `ctx.notify`; owners see each in Settings, where they
+   * can turn it off.
+   *
+   * Startup refuses, naming the plugin and the place in the list: an event
+   * that isn't lowercase letters, digits and hyphens (1 to 48), one declared
+   * twice, a label or reason missing or on more than one line, a `perDay`
+   * outside 1 to 3, and more than 5 events.
+   */
+  superAdminEmails?: SuperAdminEmailDeclaration[];
   /**
    * @experimental The admin's strings this plugin's components show, by
    * interface language and then by key: `{ en: { "acme-shop.cart.title": "Cart" } }`.
