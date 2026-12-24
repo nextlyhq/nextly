@@ -2393,14 +2393,25 @@ describe("the production browser tests before merge", () => {
     "steps.decide.outputs.inert": inert,
   });
 
-  it("runs on every push, and on a pull request once it is out of draft", () => {
+  it("runs on every push, on a dispatched run, and on a pull request once it is out of draft", () => {
     expect(decide(job.if, context({ event: "push" }))).toBe("true");
     expect(decide(job.if, context({ draft: false }))).toBe("true");
     expect(decide(job.if, context({ draft: true }))).toBe("false");
-    // Nothing else changes: the queue, a dispatch and the schedule skip it, as before.
-    for (const event of ["merge_group", "workflow_dispatch", "schedule"]) {
+    // A dispatch is how main-catch-up tests a branch's newest commit after a
+    // merge; a push run rarely reaches this job, since newer pushes cancel or
+    // supersede it.
+    expect(decide(job.if, context({ event: "workflow_dispatch" }))).toBe("true");
+    // Nothing else changes: the queue and the schedule skip it, as before.
+    for (const event of ["merge_group", "schedule"]) {
       expect(decide(job.if, context({ event })), event).toBe("false");
     }
+  });
+
+  it("runs every step on a dispatched run, whatever the scope would say", () => {
+    // A dispatch has no pull request, so the scope step does not run and the
+    // run answer is true: a catch-up run tests everything.
+    expect(decide(stepNamed("Decide").if, context({ event: "workflow_dispatch" }))).toBe("false");
+    expect(decide(runExpression, context({ event: "workflow_dispatch", inert: "" }))).toBe("true");
   });
 
   it("asks the scope only on a pull request, from a checkout that holds the merge base", () => {

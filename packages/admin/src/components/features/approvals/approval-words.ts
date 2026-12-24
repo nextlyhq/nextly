@@ -667,7 +667,7 @@ export function resultOf(
           tone: "warning",
           title: "It stopped where something had changed",
           lines: [
-            `Something changed since ${askerOf(view)} asked${what}. It stopped there, and what ran before that stays. ${askerAtStart(view)} has been told.`,
+            `Something changed since ${askerOf(view)} asked${what}. It stopped there, and what ran before that stays.${plannedBeforeTheFirst(view)} ${askerAtStart(view)} has been told.`,
             `${approvedBy(view, times)} What ran is in the Activity log. If you still want the rest, ${lowerFirst(next)}`,
           ],
         };
@@ -681,6 +681,18 @@ export function resultOf(
       };
     }
   }
+}
+
+/**
+ * What a request of more than one step adds where it stopped part-way at a
+ * changed target: every step is checked against the site as it was before the
+ * first one ran, so an earlier step that changed what a later one works on is
+ * the likely cause. Nothing for a request of one step.
+ */
+function plannedBeforeTheFirst(view: Pick<ApprovalPageView, "operations">) {
+  return view.operations.length > 1
+    ? " Every step was planned against the site as it was before the first one ran, so a step that changes what a later one works on stops it at that later step."
+    : "";
 }
 
 /**
