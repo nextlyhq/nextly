@@ -192,12 +192,19 @@ let adopted: string[] = [];
 /** The page's window: a browser's, of jsdom's making. */
 let win: PageWindow | undefined;
 
-/** A page drawing `html`, in a window of its own, no script run yet. */
-function browser(html: string): Document {
+/**
+ * A page drawing `html`, in a window of its own, no script run yet; one
+ * that can adopt a constructed style sheet, unless `styles` is false.
+ */
+function browser(html: string, { styles = true } = {}): Document {
   adopted = [];
   win = new JSDOM(`<!doctype html><body>${html}</body>`, {
     runScripts: "outside-only",
   }).window;
+  if (!styles) {
+    Object.assign(win, { CSSStyleSheet: undefined });
+    return win.document;
+  }
   // jsdom has no constructed style sheets; the stand-in keeps the rules.
   class FakeSheet {
     replaceSync(text: string) {
@@ -239,9 +246,9 @@ afterEach(() => {
 const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 /** A page drawing the form, with the plugin's module run on it. */
-async function page(row: ReturnType<typeof formOf>) {
+async function page(row: ReturnType<typeof formOf>, { styles = true } = {}) {
   const { fields, script } = await described(row);
-  const document = browser(drawForm(fields));
+  const document = browser(drawForm(fields), { styles });
   const drawn = document.body.innerHTML;
   await runModule();
   const form = document.querySelector("form")!;
@@ -1012,6 +1019,22 @@ describe("a condition reading a field the page leaves to the server", () => {
     expect(on.hidden()).toEqual(new Set());
     expect(on.starred("reason")).toBe(false);
     expect(on.form.checkValidity()).toBe(true);
+  });
+});
+
+describe("a page that can't adopt the script's styles", () => {
+  it("judges no condition: every field shows and asks for nothing, as with no script", async () => {
+    const order = await page(ORDER, { styles: false });
+    type(order.control("name"), "Ada");
+    order.choice("method", "delivery").click();
+    // Shown and empty, but the server alone asks for the shipping fields.
+    expect(order.control("street").validity.valid).toBe(true);
+    expect(order.form.checkValidity()).toBe(true);
+    type(order.control("postcode"), "12345 nope");
+    order.choice("method", "pickup").click();
+    // Still in sight, so nothing the visitor typed is set aside.
+    expect(order.control("postcode").value).toBe("12345 nope");
+    expect(order.drawn).toBe(windowOf().document.body.innerHTML);
   });
 });
 

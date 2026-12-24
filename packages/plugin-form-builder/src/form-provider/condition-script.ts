@@ -103,15 +103,18 @@ const conditionKept = new WeakMap();
 // The rules each form shows and hides by, in one sheet the document adopts.
 const conditionRules = new Map();
 let conditionSheet;
+// A page that can't adopt the script's own style sheet can't hide a field,
+// so judges none: every field shows and asks for nothing, as with no script.
+const conditionsStyled =
+  typeof CSSStyleSheet !== "undefined" &&
+  "adoptedStyleSheets" in document &&
+  typeof CSSStyleSheet.prototype.replaceSync === "function";
 function conditionStyle() {
-  if (typeof CSSStyleSheet === "undefined" || !("adoptedStyleSheets" in document)) return;
   if (!conditionSheet) {
     conditionSheet = new CSSStyleSheet();
     document.adoptedStyleSheets = [...document.adoptedStyleSheets, conditionSheet];
   }
-  if (typeof conditionSheet.replaceSync === "function") {
-    conditionSheet.replaceSync([...conditionRules.values()].flat().join("\\n"));
-  }
+  conditionSheet.replaceSync([...conditionRules.values()].flat().join("\\n"));
 }
 function conditionJson(text, fallback) {
   try {
@@ -299,6 +302,7 @@ function judgeConditions(form) {
   conditionStyle();
 }
 function readyConditions() {
+  if (!conditionsStyled) return;
   for (const element of document.querySelectorAll("[data-forms-condition]")) {
     const form = element.form || element.closest("form");
     if (!form || conditionForms.has(form)) continue;
