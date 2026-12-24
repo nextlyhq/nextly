@@ -216,6 +216,14 @@ entry counts as a draft only while every language of it stores the status
 `draft` and no due release shows it. A collection without drafts, and any
 status Nextly doesn't know, count as public.
 
+Nor does setting, moving or calling off a [release](/docs/releases) while its
+time is still to come: no visitor sees any of it before then. When the time
+comes, the background job that performs the release expires the pages of its
+documents, as any other write does. With Cache Components on, a cached page
+changes only then, so how often the job runs is how late it can be:
+[Running the queue](/docs/jobs#running-the-queue). Any change to a release whose
+time has come, or comes within a minute, expires them at once.
+
 <Callout type="warn" title="If you cache a read that includes drafts">
   A cached read that returns drafts too, such as a list for your own team, no
   longer refreshes when a draft is saved if `nextlyTags("posts")` is all it is

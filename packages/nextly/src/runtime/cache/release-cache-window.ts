@@ -30,7 +30,8 @@
  * Components both of those, outside a cache scope, stop a prerender, so a
  * page that should be a static shell fails to build. There the read keeps the
  * caller's own lifetime and nothing else, and a scheduled release reaches the
- * page only through the tags its schedule flushes.
+ * page only when the job that performs it writes its documents, which expires
+ * their tags. Setting its date expires nothing (`release-shown`).
  *
  * Whether Cache Components is on is what the app told Nextly
  * (`cacheComponentsOn`): its cached-read module, which the root layout loads
