@@ -111,7 +111,9 @@ const GRANT_ONLY_WRITE_METHODS: ReadonlySet<string> = new Set([
 /**
  * The methods of `service`'s routes whose access is judged on the collection or Single the path
  * names (its `<action>-<slug>` permission), read from the operations table the router answers
- * from: a route the table declares is judged here with no second list to keep in step.
+ * from: a route the table declares is judged here with no second list to keep in step. Only the
+ * content operations count: an internal row is the admin's own schema work, judged by its own
+ * branch below, and its declared auth is not what admits it.
  */
 function entityMethodsOf(
   service: "collections" | "singles"
@@ -120,6 +122,7 @@ function entityMethodsOf(
     REST_OPERATIONS.filter(
       operation =>
         operation.service === service &&
+        operation.internal !== true &&
         operation.auth.kind === "permission" &&
         operation.auth.target === "entity"
     ).map(operation => operation.method)
@@ -341,7 +344,9 @@ const LIFECYCLE_ROUTE_ACTIONS: Readonly<
 const VISITOR_METHODS: ReadonlySet<string> = new Set(
   REST_OPERATIONS.filter(
     operation =>
-      operation.auth.kind === "permission" && operation.auth.visitor === true
+      operation.internal !== true &&
+      operation.auth.kind === "permission" &&
+      operation.auth.visitor === true
   ).map(operation => operation.method)
 );
 
