@@ -4,7 +4,6 @@ import type { DynamicCollectionRecord } from "../../../schemas/dynamic-collectio
 import type { DynamicSingleRecord } from "../../../schemas/dynamic-singles/types";
 import {
   hasLifecycleStatus,
-  lifecycleStatusMember,
   lifecycleStatusZodMember,
 } from "./generated-lifecycle";
 import { TypeGenerator } from "./type-generator";
@@ -29,12 +28,20 @@ describe("hasLifecycleStatus", () => {
   });
 });
 
+/** The status member the generated entry interface states, as written. */
+function generatedStatusMember(): string | undefined {
+  return new TypeGenerator()
+    .generateTypesFile([collection(true)])
+    .code.split("\n")
+    .find(line => line.trimStart().startsWith("status"));
+}
+
 describe("the rendered members", () => {
   it("states the union from LIFECYCLE_STATUSES rather than from memory", () => {
     // Pinned deliberately. If a status is added to `LIFECYCLE_STATUSES` this
     // test fails, which is the prompt to decide whether the new value belongs
     // in a generated entry type — not something to discover from a user report.
-    expect(lifecycleStatusMember()).toBe('  status: "draft" | "published";');
+    expect(generatedStatusMember()).toBe('  status: "draft" | "published";');
     expect(lifecycleStatusZodMember()).toBe(
       '  status: z.enum(["draft", "published"]),'
     );
@@ -44,8 +51,8 @@ describe("the rendered members", () => {
     // The column is NOT NULL DEFAULT 'draft', so a read always has a value.
     // Offering `?` or `| null` would describe a state the database cannot
     // produce.
-    expect(lifecycleStatusMember()).not.toContain("status?:");
-    expect(lifecycleStatusMember()).not.toContain("| null");
+    expect(generatedStatusMember()).not.toContain("status?:");
+    expect(generatedStatusMember()).not.toContain("| null");
   });
 });
 

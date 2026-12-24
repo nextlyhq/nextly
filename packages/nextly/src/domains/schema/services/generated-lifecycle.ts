@@ -29,18 +29,6 @@ export function hasLifecycleStatus(record: { status?: boolean }): boolean {
   return record.status === true;
 }
 
-/**
- * The TypeScript member for the status column.
- *
- * Not optional and not nullable: the column is `NOT NULL DEFAULT 'draft'`, so a
- * read always has a value and offering `undefined` or `null` would describe a
- * state the database cannot produce.
- */
-export function lifecycleStatusMember(): string {
-  const union = LIFECYCLE_STATUSES.map(status => `"${status}"`).join(" | ");
-  return `  status: ${union};`;
-}
-
 /** The Zod member for the same column, in that generator's dialect. */
 export function lifecycleStatusZodMember(): string {
   const values = LIFECYCLE_STATUSES.map(status => `"${status}"`).join(", ");

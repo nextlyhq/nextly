@@ -26,15 +26,27 @@ import type { DynamicSingleRecord } from "../../../schemas/dynamic-singles/types
 import type { UserFieldDefinitionRecord } from "../../../schemas/user-field-definitions/types";
 import { addressableFieldsOf } from "../../../shared/addressable-fields";
 import { DEFAULT_TYPESCRIPT_CONFIG } from "../../../shared/types/config";
-import { currentFieldGroupTypeKey } from "../../field-groups/storage/field-group-type-key";
 import { workflowAttachedTo } from "../../workflows/registry";
 
+import {
+  collectionCreateInput,
+  collectionMembers,
+  type EntityMember,
+  fieldGroupMembers,
+  OVERWRITE,
+  SINGLE_UPDATE_OMITS,
+  singleMembers,
+  type SystemMember,
+} from "./entity-members";
 import { renderFieldMember } from "./field-nullability";
 import { type FieldShape, memberShapeOf } from "./field-shape";
+import { hasLifecycleStatus } from "./generated-lifecycle";
 import {
-  hasLifecycleStatus,
-  lifecycleStatusMember,
-} from "./generated-lifecycle";
+  fieldGroupTypeName,
+  freeTypeName,
+  referenceTarget,
+  typeNameOfSlug,
+} from "./generated-type-names";
 import {
   asScalarStorageField,
   pluginDeclaredImportNames,
@@ -49,18 +61,6 @@ import {
 // ============================================================
 // Types
 // ============================================================
-
-/**
- * The version a read gives a document, which an update sends back so a save
- * made since refuses it. Optional: a server that issues none leaves it off.
- */
-const DOCUMENT_VERSION_MEMBER = "  _rev?: string;";
-
-/**
- * An update's choice to replace whatever is stored rather than send the
- * version it read: one of the two an update must say.
- */
-const OVERWRITE_MEMBER = "_overwrite?: boolean";
 
 /**
  * Result of generating TypeScript types for a single collection.
@@ -612,33 +612,21 @@ export class TypeGenerator {
 
     // Interface definition
     lines.push(`export interface ${interfaceName} {`);
-    lines.push("  id: string;");
-    lines.push(DOCUMENT_VERSION_MEMBER);
-
-    // Generate field types. Restored in `finally`, so a throw cannot leave
-    // the next interface rendered as a draft.
+    // The members come from `entity-members.ts`, which the OpenAPI document
+    // reads too. A draft relaxes only the fields' own members.
     const outerShape = this.memberShape;
     this.memberShape = shape;
     try {
       lines.push(
-        ...this.fieldMembers(collection.fields, allCollections, allComponents)
+        ...this.entityMemberLines(
+          collectionMembers(collection),
+          allCollections,
+          allComponents
+        )
       );
     } finally {
       this.memberShape = outerShape;
     }
-
-    // Add timestamp fields if collection has timestamps
-    if (collection.timestamps) {
-      lines.push("  createdAt: string;");
-      lines.push("  updatedAt: string;");
-    }
-
-    // The publish lifecycle, when this collection declares one. Without it a
-    // consumer of these types cannot tell a draft from a published entry.
-    if (hasLifecycleStatus(collection)) {
-      lines.push(lifecycleStatusMember());
-    }
-
     lines.push("}");
 
     return {
@@ -691,22 +679,13 @@ export class TypeGenerator {
 
     // Interface definition
     lines.push(`export interface ${interfaceName} {`);
-    lines.push("  id: string;");
-    lines.push(DOCUMENT_VERSION_MEMBER);
-
-    // Generate field types
     lines.push(
-      ...this.fieldMembers(single.fields, allCollections, allComponents)
+      ...this.entityMemberLines(
+        singleMembers(single),
+        allCollections,
+        allComponents
+      )
     );
-
-    // Singles always have updatedAt (no createdAt)
-    lines.push("  updatedAt: string;");
-
-    // A Single declares the lifecycle on the same flag a collection does.
-    if (hasLifecycleStatus(single)) {
-      lines.push(lifecycleStatusMember());
-    }
-
     lines.push("}");
 
     return {
@@ -764,15 +743,15 @@ export class TypeGenerator {
 
     // Interface definition
     lines.push(`export interface ${interfaceName} {`);
-    lines.push("  id: string;");
-    // Add discriminator property for type narrowing in dynamic zones
-    lines.push(`  ${currentFieldGroupTypeKey}: "${component.slug}";`);
-
-    // Generate field types
+    // Its id, the key naming which group it is (what a reader narrows a
+    // several-group field by), then its fields.
     lines.push(
-      ...this.fieldMembers(component.fields, allCollections, allComponents)
+      ...this.entityMemberLines(
+        fieldGroupMembers(component),
+        allCollections,
+        allComponents
+      )
     );
-
     lines.push("}");
 
     return {
@@ -1156,6 +1135,40 @@ ${properties}
   }
 
   /**
+   * An entity's members as interface lines: a system member as written here,
+   * the entity's fields through `fieldMembers`.
+   */
+  private entityMemberLines(
+    members: readonly EntityMember[],
+    allCollections: DynamicCollectionRecord[],
+    allComponents: DynamicFieldGroupRecord[]
+  ): string[] {
+    const lines: string[] = [];
+    for (const member of members) {
+      if (member.kind === "fields") {
+        lines.push(
+          ...this.fieldMembers(member.fields, allCollections, allComponents)
+        );
+      } else {
+        lines.push(
+          `  ${this.systemMember(member, allCollections, allComponents)};`
+        );
+      }
+    }
+    return lines;
+  }
+
+  /** A system member as `name: type`, with `?` where it may be absent. */
+  private systemMember(
+    member: SystemMember,
+    allCollections: DynamicCollectionRecord[] = [],
+    allComponents: DynamicFieldGroupRecord[] = []
+  ): string {
+    const type = this.renderShape(member.shape, allCollections, allComponents);
+    return `${member.name}${member.optional ? "?" : ""}: ${type}`;
+  }
+
+  /**
    * The JSDoc block above a generated interface, or nothing when comments are
    * off: the summary lines (an empty one is a blank comment line), then the
    * entity's own description when it has one, then the generated marker.
@@ -1191,23 +1204,13 @@ ${properties}
       lines.push(" */");
     }
 
-    // A create is never judged by version, so it carries none.
-    const omitFields = ["id", "_rev"];
-    if (collection.timestamps) {
-      omitFields.push("createdAt", "updatedAt");
-    }
-
-    // The lifecycle column is NOT NULL with a default, so a read always has a
-    // value and the interface states it as required. A CREATE may omit it and
-    // take the default, so it is dropped from the `Omit` and reintroduced as an
-    // optional member rather than inherited as a required one.
-    const createOmits = hasLifecycleStatus(collection)
-      ? [...omitFields, "status"]
-      : omitFields;
-    const createBase = `Omit<${interfaceName}, ${createOmits.map(f => `"${f}"`).join(" | ")}>`;
+    // What a create leaves out comes from `entity-members.ts`, which the
+    // OpenAPI document reads too.
+    const { omits, optionalStatus } = collectionCreateInput(collection);
+    const createBase = `Omit<${interfaceName}, ${omits.map(f => `"${f}"`).join(" | ")}>`;
     lines.push(
       `export type ${interfaceName}CreateInput = ${
-        hasLifecycleStatus(collection)
+        optionalStatus
           ? `${createBase} & { status?: ${interfaceName}["status"] }`
           : createBase
       };`
@@ -1225,7 +1228,7 @@ ${properties}
     }
 
     lines.push(
-      `export type ${interfaceName}UpdateInput = Partial<${interfaceName}> & { id: string; ${OVERWRITE_MEMBER} };`
+      `export type ${interfaceName}UpdateInput = Partial<${interfaceName}> & { id: string; ${this.systemMember(OVERWRITE)} };`
     );
 
     return lines.join("\n");
@@ -1250,7 +1253,7 @@ ${properties}
     }
 
     lines.push(
-      `export type ${interfaceName}UpdateInput = Partial<Omit<${interfaceName}, "id" | "updatedAt">> & { ${OVERWRITE_MEMBER} };`
+      `export type ${interfaceName}UpdateInput = Partial<Omit<${interfaceName}, ${SINGLE_UPDATE_OMITS.map(name => `"${name}"`).join(" | ")}>> & { ${this.systemMember(OVERWRITE)} };`
     );
 
     return lines.join("\n");
@@ -1498,16 +1501,16 @@ ${properties}
     slug: string,
     allCollections: DynamicCollectionRecord[]
   ): string {
-    if (allCollections.some(c => c.slug === slug)) {
-      return this.toPascalCase(slug);
-    }
-    if (slug === "users") return "User";
-    if (slug === "media") {
-      this.referencesBuiltInMedia = true;
-      this.interfaceReferencesBuiltInMedia = true;
-      return this.builtInMediaName;
-    }
-    return this.toPascalCase(slug);
+    // Named by `generated-type-names.ts`, as the OpenAPI document names it;
+    // the built-in media type is this file's own choice of name, and is
+    // recorded so its import is written.
+    const target = referenceTarget(slug, candidate =>
+      allCollections.some(c => c.slug === candidate)
+    );
+    if (target.kind !== "media") return target.name;
+    this.referencesBuiltInMedia = true;
+    this.interfaceReferencesBuiltInMedia = true;
+    return this.builtInMediaName;
   }
 
   /**
@@ -1515,10 +1518,7 @@ ${properties}
    * e.g., "blog-posts" -> "BlogPosts", "blog_posts" -> "BlogPosts"
    */
   private toPascalCase(slug: string): string {
-    return slug
-      .split(/[-_]/)
-      .map(part => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
-      .join("");
+    return typeNameOfSlug(slug);
   }
 
   /**
@@ -1529,7 +1529,7 @@ ${properties}
    * reads in one vocabulary.
    */
   private toComponentInterfaceName(slug: string): string {
-    return this.toPascalCase(slug) + "FieldGroup";
+    return fieldGroupTypeName(slug);
   }
 
   /**
@@ -1642,12 +1642,7 @@ ${properties}
    * `Nextly<wanted>`, `Nextly<wanted>2`, ...
    */
   private freeName(wanted: string, declared: ReadonlySet<string>): string {
-    if (!declared.has(wanted)) return wanted;
-    let candidate = `Nextly${wanted}`;
-    for (let n = 2; declared.has(candidate); n++) {
-      candidate = `Nextly${wanted}${n}`;
-    }
-    return candidate;
+    return freeTypeName(wanted, declared);
   }
 
   /**
