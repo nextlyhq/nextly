@@ -132,6 +132,9 @@ const BUILD_DEPENDENT = new Set([
   // Runs the `nextly` CLI from `packages/nextly/dist` to compare the playground's committed
   // component map with its config: without a build there is no CLI to run.
   "Component map agrees with the config",
+  // Imports the built `nextly` root and `nextly/config` with Next.js unresolvable: without a
+  // build there are no entries to import.
+  "nextly root loads without Next.js",
 ]);
 
 /**
