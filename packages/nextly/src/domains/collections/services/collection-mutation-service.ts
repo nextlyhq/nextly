@@ -176,12 +176,13 @@ import {
 } from "../../../shared/lib/denied-change";
 import { detachData } from "../../../shared/lib/detach";
 import {
+  type EntryWriteContext,
   hookChangedWholeNumberIssues,
   isRequired,
-  validateEntryData,
-  type EntryWriteContext,
-  type ValidationIssue,
+  judgingStoredRows,
   type ValidatableField,
+  validateEntryData,
+  type ValidationIssue,
 } from "../../../shared/lib/entry-validation";
 import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
 import {
@@ -2669,7 +2670,8 @@ export class CollectionMutationService extends BaseService {
           componentFieldsOf,
           judgeInstances
         ),
-        judgeComponentInstances: judgeInstances,
+        // Stored field group rows are judged with the database they are on.
+        ...judgingStoredRows(judgeInstances, this.dialect),
         // Going live in a language whose component rules are not enforced,
         // a component held in a group or repeater is left alone too.
         ...(args.goesLive === true && !judgeInstances

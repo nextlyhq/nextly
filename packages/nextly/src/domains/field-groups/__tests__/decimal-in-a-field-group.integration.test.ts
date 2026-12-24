@@ -404,6 +404,35 @@ describeEachDialect("a decimal in a field group", dialect => {
     });
   }, 60_000);
 
+  it.each(["entry", "single"] as const)(
+    "publishes a held change over a row stored exactly at its bound: %s",
+    async kind => {
+      const place = await start(kind, true, false);
+      const sent = asRead(await place.read());
+      await place.save({
+        ...sent,
+        whole: {
+          ...(sent.whole as Doc),
+          atMost: 98765432109876.7,
+          atLeast: 0.000986,
+        },
+        status: "published",
+      });
+      // A change to the title alone waits, over the row as stored; then it goes live, the row
+      // judged as stored (SQLite reads its decimals back with digits of their own).
+      await place.save({ ...asRead(await place.read()), title: "held" });
+      await place.save({
+        ...asRead(await place.read(true)),
+        status: "published",
+      });
+      const live = await place.read();
+      expect(live.title).toBe("held");
+      expect(Number(one(live.whole).atLeast)).toBe(0.000986);
+      expect(Number(one(live.whole).atMost)).toBe(98765432109876.7);
+    },
+    60_000
+  );
+
   it("judges a text past a maximum by less than a JavaScript number can tell as the database stores it", async () => {
     const place = await start("entry", false, false);
     const sent = asRead(await place.read());

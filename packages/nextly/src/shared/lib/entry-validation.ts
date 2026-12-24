@@ -118,7 +118,31 @@ export interface ValidatableField {
   ): string | true | Promise<string | true>;
 }
 
-export interface ValidateEntryOptions {
+/**
+ * How a write is judged. Judging stored field group rows (`judgeComponentInstances`) needs the
+ * database the rows are on (`dialect`): on SQLite a row's decimal is a floating-point number, and
+ * its bounds are as exact as that number. Required there by the type, so no caller leaves it out.
+ */
+export type ValidateEntryOptions = ValidateEntryBase &
+  (
+    | { judgeComponentInstances: true; dialect: SupportedDialect }
+    | { judgeComponentInstances?: false; dialect?: SupportedDialect }
+  );
+
+/**
+ * The options that judge a write's stored field group rows (`judgeComponentInstances`) where
+ * `judge`, always naming the database they are on, as `ValidateEntryOptions` requires.
+ */
+export function judgingStoredRows(
+  judge: boolean,
+  dialect: SupportedDialect
+):
+  | { judgeComponentInstances: true; dialect: SupportedDialect }
+  | { dialect: SupportedDialect } {
+  return judge ? { judgeComponentInstances: true, dialect } : { dialect };
+}
+
+interface ValidateEntryBase {
   mode: "create" | "update";
   /** Request context forwarded to custom `validate` functions. */
   req?: Record<string, unknown>;
@@ -235,19 +259,14 @@ export interface ValidateEntryOptions {
    */
   fieldGroupRow?: boolean;
   /**
-   * The database the write goes to, where the caller knows it. On SQLite a field group row's
-   * decimal is stored as a floating-point number (a REAL), so its bounds are as exact as that number
-   * (`decimalBoundIssues`).
-   */
-  dialect?: SupportedDialect;
-  /**
    * Judge a top-level component's value against its own fields' rules too.
    * A component's instance is judged when it is written, so an ordinary write
    * leaves it to that write; a publish sets this, since a rule tightened since
    * the instance was saved is then judged as it goes live. Needs
-   * `componentFields` to resolve the top-level components.
+   * `componentFields` to resolve the top-level components. With it comes the database the rows are
+   * on (`dialect`, in `ValidateEntryOptions`): on SQLite a field group row's decimal is stored as a
+   * floating-point number (a REAL), so its bounds are as exact as that number (`decimalBoundIssues`).
    */
-  judgeComponentInstances?: boolean;
   /**
    * `false` leaves a component held in a group or repeater unjudged by its
    * own fields' rules too. A publish in a language whose component rules are
