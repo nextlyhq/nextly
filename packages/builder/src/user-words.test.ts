@@ -127,6 +127,11 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   "panels/add/inserter-palette.ts": ["Layout"],
   // The Style tab's Layout section.
   "inspector/inspector-sections.ts": ["Layout"],
+  // How a page's blocks are arranged and spaced, as a role that can't
+  // change it is told: the role editor's "Change layout and spacing".
+  "glossary/words.ts": [
+    "Your role can change words and images. Ask your designer to change the layout.",
+  ],
   // The spacing steps and corners a new site's Design starts with, which a
   // site may add or drop: values, never a design copied once.
   "glossary/editor-words.ts": [

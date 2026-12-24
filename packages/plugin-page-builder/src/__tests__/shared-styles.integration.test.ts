@@ -34,6 +34,10 @@ import {
 } from "../library-contract";
 import { pageBuilder } from "../plugin";
 import {
+  REMOVAL_COUNT_MS,
+  USES_NOT_CHECKED_MESSAGE,
+} from "../shared-style-rescan";
+import {
   lockSharedStyle,
   removeSharedStyles,
   siteStyleClassStore,
@@ -1023,9 +1027,49 @@ describe.each(getConfiguredTestDialects())(
       ]);
       // The stored documents are walked once per attempt: a page saved
       // between the two may use the style without the index counting it.
-      expect(stillUsed.uses.mock.calls).toEqual([[["c-spare"]], [["c-spare"]]]);
+      expect(stillUsed.uses.mock.calls.map(call => call[0])).toEqual([
+        ["c-spare"],
+        ["c-spare"],
+      ]);
       expect(heroLabels).toEqual([undefined, "Hero 1"]);
     });
+
+    it(
+      "refuses a removal whose check of the stored pages outlasts the removal's time box, removing nothing",
+      async () => {
+        const { t } = await boot();
+        const { store, writes } = interleaved(t, 0);
+        let handed: AbortSignal | undefined;
+        // A stored-page read that stalls: the walk never answers on its own.
+        const stillUsed = {
+          uses: (_ids: readonly string[], signal?: AbortSignal) => {
+            handed = signal;
+            return new Promise<never>(() => undefined);
+          },
+          firstReadable: async () => undefined,
+        };
+        const started = Date.now();
+        await expect(
+          removeSharedStyles(
+            routeRequest({ ids: ["c-spare"] }),
+            store,
+            NOTHING_USED,
+            new Set(),
+            stillUsed
+          )
+        ).rejects.toMatchObject({
+          code: "CONFLICT",
+          publicMessage: USES_NOT_CHECKED_MESSAGE,
+        });
+        // Answered at the box, not held by the read.
+        expect(Date.now() - started).toBeLessThan(REMOVAL_COUNT_MS + 3_000);
+        // The walk was told to stop, and nothing was written.
+        expect(handed?.aborted).toBe(true);
+        expect(writes.count).toBe(0);
+        expect(await stored(t)).toEqual([lockedCard, hero, spare]);
+      },
+      REMOVAL_COUNT_MS + 30_000
+    );
 
     it("refuses a lock as stale after three writes when the Single keeps changing, storing nothing of it", async () => {
       const { t } = await boot();

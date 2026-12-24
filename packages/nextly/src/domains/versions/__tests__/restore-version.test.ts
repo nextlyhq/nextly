@@ -37,6 +37,8 @@ vi.mock("../../i18n/configured-locales", async importOriginal => ({
 vi.mock("../../../shared/lib/field-level-registry", async importOriginal => ({
   applyFieldWriteAccess: vi.fn(),
   applyFieldReadAccess: vi.fn(),
+  // No field update rule is declared, so the probe reads no stored document.
+  hasFieldAccessRule: vi.fn(() => false),
   callerAccessGrants: vi.fn(
     () => () => Promise.resolve({ permissions: [], roles: [] })
   ),

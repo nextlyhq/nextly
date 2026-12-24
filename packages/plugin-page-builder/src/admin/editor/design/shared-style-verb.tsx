@@ -18,11 +18,11 @@ import {
   type SharedStyleVerbHost,
   type SharedStylesHost,
 } from "@nextlyhq/builder/shell";
-import { useCan } from "@nextlyhq/plugin-sdk/client";
 import { toast } from "@nextlyhq/ui";
 import { useMemo, useState, type JSX } from "react";
 
 import { useSharedStylesClient } from "../../shared-styles-client";
+import { useMayChangeDesign } from "../editor-rights";
 
 import type { ClassSurface } from "./site-style-studios";
 import { useUsageHere, useUsageReadKey } from "./usage-here";
@@ -48,7 +48,7 @@ export function useSharedStyleVerb({
 }): SharedStyleVerb {
   // Asked of the session's grants, which the server enforces on the write
   // anyway; a role without it sees shared styles read-only.
-  const mayChange = useCan("update-site-style");
+  const mayChange = useMayChangeDesign();
   // What the editor has open, whose saved blocks the site count swaps for
   // the open page's live ones. A never-saved entry is in no count yet.
   const here = useUsageHere();

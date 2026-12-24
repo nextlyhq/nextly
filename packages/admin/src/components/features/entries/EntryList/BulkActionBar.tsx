@@ -36,6 +36,12 @@ export interface BulkActionBarProps {
    * the bar's actions, as a declared bulk action's is.
    */
   deleteHold?: string | undefined;
+  /**
+   * Said with the selected count, as one sentence: where a list's selection
+   * has stopped at a limit, why it stops there. The count then reads
+   * "<n> selected, <note>", without the item label.
+   */
+  selectionNote?: string | undefined;
   /** Callback for bulk update action (optional) */
   onUpdate?: (data: Record<string, unknown>) => void;
   /**
@@ -113,6 +119,7 @@ export function BulkActionBar({
   collection,
   onDelete,
   deleteHold,
+  selectionNote,
   onPublish,
   onUnpublish,
   isPublishing = false,
@@ -151,8 +158,22 @@ export function BulkActionBar({
       className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-primary/[0.07] px-4 py-2.5"
     >
       {/* Selection info */}
+      {/* With a note, the count reads as the note's sentence does
+          ("500 selected, the most you can delete at a time"), so the label
+          gives way to it. */}
       <span className="text-sm font-medium text-foreground">
-        {selectedCount} {selectedItemLabel} selected
+        {selectionNote !== undefined ? (
+          <>
+            {selectedCount} selected
+            <span className="font-normal text-muted-foreground">
+              , {selectionNote}
+            </span>
+          </>
+        ) : (
+          <>
+            {selectedCount} {selectedItemLabel} selected
+          </>
+        )}
       </span>
 
       {/* Actions */}

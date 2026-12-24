@@ -116,7 +116,7 @@ test("on a crowded bar, the title is cut short and the way back keeps its whole 
   ).toBe(true);
 });
 
-test("a long Content group and a long title: the group is cut short, nothing overlaps, and the title keeps room", async ({
+test("a long Content group and a long title: on a folded bar the steps before the way back step aside; on a wide one the group is cut short, nothing overlaps, and the title keeps room", async ({
   page,
 }) => {
   const long = "Quarterly investor relations announcements and filings";
@@ -145,7 +145,31 @@ test("a long Content group and a long title: the group is cut short, nothing ove
     }
   );
 
-  for (const width of [1024, 1440]) {
+  // At 1024px the rail and its Content panel take their room, and the bar
+  // folds for the document's controls (under 44rem): the steps before the way
+  // back step aside, and the way back and the title keep the room.
+  await page.setViewportSize({ width: 1024, height: 900 });
+  await gotoAdmin(page, `/collections/posts/${id}`);
+  await waitForShellAnswers(page);
+  const folded = barTrail(page);
+  await expect(folded.getByText("Content", { exact: true })).toBeHidden();
+  await expect(folded.getByText(long, { exact: true })).toBeHidden();
+  const foldedBoxes = [];
+  for (const step of [
+    folded.getByRole("link", { name: "Posts" }),
+    folded.locator('[aria-current="page"]'),
+  ]) {
+    const box = await step.boundingBox();
+    expect(box, "a step at 1024px").not.toBeNull();
+    foldedBoxes.push(box!);
+  }
+  expect(foldedBoxes[0]!.x + foldedBoxes[0]!.width).toBeLessThanOrEqual(
+    foldedBoxes[1]!.x
+  );
+  expect(foldedBoxes[1]!.width, "the title at 1024px").toBeGreaterThan(24);
+
+  // Where the bar does not fold, every step shows.
+  for (const width of [1440]) {
     await page.setViewportSize({ width, height: 900 });
     await gotoAdmin(page, `/collections/posts/${id}`);
     await waitForShellAnswers(page);
