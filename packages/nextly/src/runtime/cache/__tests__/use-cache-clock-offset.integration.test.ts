@@ -92,7 +92,7 @@ describe.skipIf(!ON_POSTGRES).each([
       const ledger = createTagExpiryLedger(current.adapter);
       const probe = `probe-${offsetMs}`;
       await ledger.record([probe]);
-      const { now: databaseNow } = await ledger.expiriesOf([probe]);
+      const databaseNow = (await ledger.expiriesOf([probe]))?.now;
       expect(databaseNow).toBeDefined();
       const apart = Date.now() - (databaseNow ?? Number.NaN);
       expect(Math.abs(apart - offsetMs)).toBeLessThan(60_000);
