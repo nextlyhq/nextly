@@ -1037,7 +1037,8 @@ async function readParts(
     c.input.document,
     c.workflow,
     namedParts(c.input.parts, c.table.localized),
-    c.liveOn
+    c.liveOn,
+    c.table.localized
   );
 }
 
@@ -1050,9 +1051,11 @@ async function readPartsOn(
   document: ReviewDocument,
   workflow: Workflow,
   parts: readonly (string | null)[],
-  liveOn: ReadonlyMap<string | null, boolean>
+  liveOn: ReadonlyMap<string | null, boolean>,
+  /** Whether the document keeps translations, as its table says: see `pendingPartsOn`. */
+  localized: boolean
 ): Promise<PartRead[]> {
-  const pending = await pendingPartsOn(tx, document);
+  const pending = await pendingPartsOn(tx, document, localized);
   const read: PartRead[] = [];
   for (const part of parts) {
     const state = await readReviewState(tx, partOf(document, part));
@@ -1806,7 +1809,7 @@ async function submitStepOut(
   refuseUnknownParts(table, parts, () => "parts");
   const liveOn = await livePartsOf(adapter, input.document, parts);
   const read = await adapter.transaction(tx =>
-    readPartsOn(tx, input.document, workflow, parts, liveOn)
+    readPartsOn(tx, input.document, workflow, parts, liveOn, table.localized)
   );
   const idle = read.filter(entry => !staged(entry));
   if (idle.length > 0) {
@@ -1990,7 +1993,9 @@ async function readAssignedParts(
       document.scopeSlug,
       document.entryId,
     ]);
-    const pending = pendingOf.get(key) ?? (await pendingPartsOn(tx, document));
+    const pending =
+      pendingOf.get(key) ??
+      (await pendingPartsOn(tx, document, c.tables[index].localized));
     pendingOf.set(key, pending);
     const state = await readReviewState(tx, partOf(document, part));
     const content = { live: c.live[index] === true, pending: pending(part) };

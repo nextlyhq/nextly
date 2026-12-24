@@ -83,6 +83,30 @@ export interface UpgradePackagesArgs {
   report: (plan: DryRunPlan) => void;
 }
 
+/** One package a run moved: from the version it was at to the one it is at now. */
+export interface MovedPackage {
+  name: string;
+  from: string;
+  to: string;
+}
+
+/**
+ * What a run that was not a dry run did: the packages it moved, or that it found nothing to move,
+ * with what it said beside them. Everything here is also said as the run goes, through `log`.
+ */
+export interface UpgradeResult {
+  /** Whether any package moved. */
+  moved: boolean;
+  /** The release every Nextly package is at afterwards; null where the run can't tell. */
+  version: string | null;
+  /** Each package moved, the Nextly packages first, then Next.js and React moved with them. */
+  packages: MovedPackage[];
+  /** What else the run said: the channel and the newer releases elsewhere, or framework notes. */
+  notes: string[];
+  /** Where the release's notes are published, for a run that moved the packages. */
+  releaseNotes: string | null;
+}
+
 /** The project as the run found it. */
 interface Project {
   dir: string;
@@ -478,8 +502,8 @@ type Plan =
       /** Next.js and React moved with the release, and what is said of them. */
       frameworks: FrameworkPlan;
     }
-  /** Nothing to move, and what to say of it. */
-  | { kind: "nothing"; lines: string[] };
+  /** Nothing to move, the release the packages are at where known, and what to say of it. */
+  | { kind: "nothing"; version: string | undefined; lines: string[] };
 
 /** Next.js and React against the ranges of `version`, read from the registry. */
 function frameworksFor(
@@ -530,7 +554,9 @@ async function plan(
       : [
           `Every Nextly package is already at ${String(version)}. Nothing was changed.`,
         ];
-  if (version === undefined) return { kind: "nothing", lines: nothingLines() };
+  if (version === undefined) {
+    return { kind: "nothing", version, lines: nothingLines() };
+  }
   // Read before deciding there is nothing to do: a project whose Nextly
   // packages are already at the release can still have a Next.js or React
   // outside that release's range, as an upgrade before this one left them.
@@ -538,6 +564,7 @@ async function plan(
   if (toMove(project, version).length === 0 && frameworks.moves.length === 0) {
     return {
       kind: "nothing",
+      version,
       lines: [...nothingLines(), ...frameworks.notes],
     };
   }
@@ -582,26 +609,35 @@ async function dryRun(args: UpgradePackagesArgs): Promise<void> {
 }
 
 /**
- * Runs the upgrade. Returns having moved the packages, or having found
- * nothing to move; throws the refusal otherwise, with the project as it was.
+ * Runs the upgrade. Returns what it did, having moved the packages or found
+ * nothing to move, or nothing for a dry run, which reports its plan through
+ * `report`; throws the refusal otherwise, with the project as it was.
  */
 export async function upgradePackages(
   args: UpgradePackagesArgs
-): Promise<void> {
+): Promise<UpgradeResult | undefined> {
   if (args.dryRun) {
     await dryRun(args);
-    return;
+    return undefined;
   }
   const { log } = args;
   const planned = await plan(args.projectDir, args.version);
   if (planned.kind === "nothing") {
     for (const line of planned.lines) log(line);
-    return;
+    return {
+      moved: false,
+      version: planned.version ?? null,
+      packages: [],
+      notes: planned.lines,
+      releaseNotes: null,
+    };
   }
   const { project, version, frameworks } = planned;
+  // Read before the move: afterwards every package is at the release.
+  const moving = toMove(project, version);
 
   log(`Moving every Nextly package to ${version}:`);
-  for (const { name, from } of toMove(project, version)) {
+  for (const { name, from } of moving) {
     log(`  ${name}: ${from} → ${version}`);
   }
   if (frameworks.moves.length > 0) {
@@ -620,4 +656,14 @@ export async function upgradePackages(
   log(
     "Next: run `nextly migrate:create`, which captures a migration if this release changes your schema and says so if it does not, then `nextly migrate`."
   );
+  return {
+    moved: true,
+    version,
+    packages: [
+      ...moving.map(({ name, from }) => ({ name, from, to: version })),
+      ...frameworks.moves.map(({ name, from, to }) => ({ name, from, to })),
+    ],
+    notes: frameworks.notes,
+    releaseNotes: `${RELEASE_NOTES}${version}`,
+  };
 }

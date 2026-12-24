@@ -15,6 +15,7 @@ import {
   type NoticeKind,
   type PluginContext,
   type PluginDefinition,
+  withRenamedNoticeKind,
 } from "@nextlyhq/plugin-sdk";
 import { z } from "zod";
 
@@ -201,48 +202,19 @@ export function newSubmissionsKind(
 }
 
 /**
- * The name `.rename()` gave one of the plugin's declared collections, as core
- * reads it: the map's own entry for that slug, or the slug unchanged.
- */
-function renamedSlug(
-  renameMap: Readonly<Record<string, string>> | undefined,
-  declared: string
-): string {
-  const map = renameMap ?? {};
-  return Object.prototype.hasOwnProperty.call(map, declared)
-    ? (map[declared] ?? declared)
-    : declared;
-}
-
-/**
  * `plugin`, whose `.rename()` also renames the submissions collection its
- * Inbox kind is addressed by. Core takes a kind's audience as written, and
- * checks it against the renamed collections at startup, so a kind still
- * naming the declared collection would stop a renamed site from starting.
+ * Inbox kind is addressed by: the plugin SDK's `withRenamedNoticeKind`, with
+ * this plugin's kind for the served slug.
  */
 export function withRenamedInboxKind(
   plugin: PluginDefinition,
   config: ResolvedFormBuilderConfig
 ): PluginDefinition {
-  const rename = plugin.rename;
-  if (rename === undefined) return plugin;
-  return {
-    ...plugin,
-    rename: map => {
-      const renamed = rename(map);
-      const kind = newSubmissionsKind(
-        config,
-        renamedSlug(renamed.renameMap, config.formSubmissionOverrides.slug)
-      );
-      const notices = (renamed.contributes?.notices ?? []).map(each =>
-        each.key === NEW_SUBMISSIONS_KIND_KEY ? kind : each
-      );
-      return withRenamedInboxKind(
-        { ...renamed, contributes: { ...renamed.contributes, notices } },
-        config
-      );
-    },
-  };
+  return withRenamedNoticeKind(
+    plugin,
+    config.formSubmissionOverrides.slug,
+    slug => newSubmissionsKind(config, slug)
+  );
 }
 
 /** The parts of an after-create hook's context this file reads. */

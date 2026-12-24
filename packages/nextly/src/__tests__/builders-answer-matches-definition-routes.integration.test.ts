@@ -200,6 +200,7 @@ async function reader(
   );
   return {
     cookie: `nextly_session=${token}`,
+    origin: "http://localhost",
     "content-type": "application/json",
   };
 }
