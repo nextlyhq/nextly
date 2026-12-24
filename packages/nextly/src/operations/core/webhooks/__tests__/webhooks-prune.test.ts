@@ -18,14 +18,27 @@ import { LOCAL_AND_DEPLOY_APPROVALS } from "../../../run/approval";
 import type { RunCaller } from "../../../run/request";
 import { WEBHOOKS_OPERATIONS } from "../index";
 
-// The pass itself: what it was asked to do is read off its calls.
+/** What a pass is asked, as the operation hands it: a dry run, and whom to tell of each batch. */
+interface PassOptions {
+  dryRun?: boolean;
+  onDeleted?: (table: string, rows: number) => void;
+}
+
+// The pass itself: what it was asked to do is read off its calls. A real pass tells of each batch
+// it deletes as the batch commits, deliveries first, as the engine does.
 const prunePass = vi.hoisted(() =>
-  vi.fn(async () => ({
-    events: { webhook: 2, audit: 1 },
-    deliveries: 4,
-    batches: 3,
-    truncated: false,
-  }))
+  vi.fn(async (_deps: unknown, _policy: unknown, options?: PassOptions) => {
+    if (options?.dryRun === false) {
+      options.onDeleted?.("nextly_webhook_deliveries", 4);
+      options.onDeleted?.("nextly_events", 3);
+    }
+    return {
+      events: { webhook: 2, audit: 1 },
+      deliveries: 4,
+      batches: 3,
+      truncated: false,
+    };
+  })
 );
 // The answer given at the terminal, and whether the question was asked.
 const confirm = vi.hoisted(() => vi.fn(async () => false));
@@ -347,8 +360,8 @@ describe("webhooks.prune", () => {
         }),
       ]);
       expect(recorded.counts).toEqual([
-        ["deleted", "nextly_events", 3],
         ["deleted", "nextly_webhook_deliveries", 4],
+        ["deleted", "nextly_events", 3],
       ]);
       expect(recorded.finished).toEqual(["finished"]);
     });
@@ -377,6 +390,27 @@ describe("webhooks.prune", () => {
         });
       const { outcome } = await run({ acceptDataLoss: true });
       expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(recorded.finished).toEqual(["failed"]);
+    });
+
+    it("counts in a failed pass's row the rows its batches removed before it failed", async () => {
+      // The plan's read goes through; the pass deletes one batch of deliveries, then fails.
+      prunePass
+        .mockImplementationOnce(async () => ({
+          events: { webhook: 2, audit: 1 },
+          deliveries: 4,
+          batches: 3,
+          truncated: false,
+        }))
+        .mockImplementationOnce(async (_deps, _policy, options) => {
+          options?.onDeleted?.("nextly_webhook_deliveries", 4);
+          throw new Error("the database went away");
+        });
+      const { outcome } = await run({ acceptDataLoss: true });
+      expect(outcome).toMatchObject({ status: "failed", exitCode: 1 });
+      expect(recorded.counts).toEqual([
+        ["deleted", "nextly_webhook_deliveries", 4],
+      ]);
       expect(recorded.finished).toEqual(["failed"]);
     });
   });

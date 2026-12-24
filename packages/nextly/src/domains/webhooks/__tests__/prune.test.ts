@@ -299,12 +299,38 @@ describe("pruneWebhookData", () => {
 
   it("counts without deleting in dry-run", async () => {
     const f = fakeAdapter({ events: [["e1", "e2"]] });
+    const onDeleted = vi.fn();
     const result = await pruneWebhookData({ adapter: f.adapter }, policy(), {
       dryRun: true,
+      onDeleted,
     });
 
     expect(result.events.webhook).toBe(2);
     expect(f.deletes).toHaveLength(0);
+    expect(onDeleted).not.toHaveBeenCalled();
+  });
+
+  it("tells its caller of each batch it deletes, so a pass that fails part-way keeps the count of the batches before", async () => {
+    // Deliveries go first: a full batch of two, then a second batch whose delete fails.
+    const f = fakeAdapter({ deliveries: [["d1", "d2"], ["d3"]] });
+    const failing = {
+      ...f.adapter,
+      delete: async (
+        table: string,
+        where: { and: { column: string; value?: unknown }[] }
+      ): Promise<number> => {
+        if (f.deletes.length === 1) throw new Error("the database went away");
+        return f.adapter.delete(table, where);
+      },
+    };
+    const told: [string, number][] = [];
+
+    await expect(
+      pruneWebhookData({ adapter: failing }, policy(), {
+        onDeleted: (table, rows) => told.push([table, rows]),
+      })
+    ).rejects.toThrow("the database went away");
+    expect(told).toEqual([["nextly_webhook_deliveries", 2]]);
   });
 
   it("applies the cutoff from the injected clock", async () => {

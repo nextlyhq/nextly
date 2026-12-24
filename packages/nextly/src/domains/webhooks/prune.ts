@@ -39,6 +39,15 @@ import {
 
 const EVENTS_TABLE = "nextly_events";
 const DELIVERIES_TABLE = "nextly_webhook_deliveries";
+
+/** The two tables a pass deletes rows from, for a caller that names or counts them. */
+export const PRUNED_TABLES = Object.freeze({
+  events: EVENTS_TABLE,
+  deliveries: DELIVERIES_TABLE,
+} as const);
+
+/** A table a pass deletes rows from. */
+export type PrunedTable = (typeof PRUNED_TABLES)[keyof typeof PRUNED_TABLES];
 const WEBHOOKS_TABLE = "nextly_webhooks";
 
 /**
@@ -96,6 +105,13 @@ export interface PruneDeps {
 export interface PruneOptions {
   /** Count what would be deleted without deleting it. */
   dryRun?: boolean;
+  /**
+   * Told of each batch a real pass deletes, once its delete has returned: the table and how many
+   * rows left it. Each batch commits on its own, so a pass that throws part-way has kept every
+   * batch before the throw; a caller recording what the pass changed counts them here, where the
+   * result it never gets would lose them. Not called in a dry run.
+   */
+  onDeleted?: (table: PrunedTable, rows: number) => void;
 }
 
 export interface PruneResult {
@@ -289,9 +305,11 @@ async function pruneEventClass(
       skipped += candidates.length;
     } else {
       if (deletable.length > 0) {
-        deleted += await deps.adapter.delete(EVENTS_TABLE, {
+        const rows = await deps.adapter.delete(EVENTS_TABLE, {
           and: [{ column: "id", op: "IN", value: deletable }],
         });
+        deleted += rows;
+        options.onDeleted?.(EVENTS_TABLE, rows);
       }
       skipped += blocked.size;
     }
@@ -392,9 +410,11 @@ async function pruneDeliveries(
       deleted += ids.length;
       skipped += ids.length;
     } else {
-      deleted += await deps.adapter.delete(DELIVERIES_TABLE, {
+      const rows = await deps.adapter.delete(DELIVERIES_TABLE, {
         and: [{ column: "id", op: "IN", value: ids }],
       });
+      deleted += rows;
+      options.onDeleted?.(DELIVERIES_TABLE, rows);
     }
 
     if (candidates.length < policy.batchSize) {

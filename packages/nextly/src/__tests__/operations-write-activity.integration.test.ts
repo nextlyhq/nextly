@@ -848,6 +848,12 @@ const LEDGER: Record<string, Entry> = {
     "machine-only",
     "Removes a site from the project's `nextly.sites.json` on this machine; the site's database is never opened."
   ),
+  // One retention pass of the webhook queue, run by the command line's clean-up door.
+  "webhooks.prune": exempt(
+    "own-suite",
+    "A pass writes one `webhook-prune` system row, counting the rows it removed per table, or saying it failed with the rows its batches removed before the failure.",
+    "src/cli/commands/__tests__/webhooks-prune-configured-retention.integration.test.ts"
+  ),
   // A background data run steered from the operation list, not a job of the
   // queue the Direct API's `jobs.*` reaches.
   "jobs.cancel": pending(

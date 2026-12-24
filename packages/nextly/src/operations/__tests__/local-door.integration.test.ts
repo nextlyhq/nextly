@@ -47,6 +47,8 @@ import {
   type TestNextly,
 } from "../../plugins/test-nextly";
 import { recordStatements } from "../../__tests__/helpers/record-statements";
+import { resolveWebhookRetentionConfig } from "../../domains/webhooks/retention-config";
+import type { SanitizedNextlyConfig } from "../../shared/types/config";
 import {
   FIXTURE_KIND,
   fixtureRunKind,
@@ -72,6 +74,15 @@ import {
 import { NO_ROWS, spiesOf } from "./run-fixtures";
 
 const CONFIG = { collections: FIXTURE_COLLECTIONS };
+
+/**
+ * The configuration the command line hands a clean-up operation: the fixtures' collections, with
+ * webhook retention on as it is by default, so a clean-up's dry run reads what a pass would remove.
+ */
+const CLEANUP_CONFIG = {
+  ...CONFIG,
+  webhookRetention: resolveWebhookRetentionConfig(undefined),
+} as unknown as SanitizedNextlyConfig;
 
 /** A statement that changes something, as its caller wrote it. */
 const WRITES =
@@ -188,6 +199,9 @@ function local(
       // operation, and one judged on a background run, runs only where runs
       // are kept.
       runs: { record: t.getService("dataRuns"), operations: list.operations },
+      // The clean-up a clean-up operation is handed, as the command line hands it: this site's
+      // database and its configuration.
+      cleanup: { database: adapterOf(t), config: CLEANUP_CONFIG },
     }
   );
 }

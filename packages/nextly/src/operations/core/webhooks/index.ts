@@ -36,6 +36,7 @@ import {
 import { WEBHOOK_DRAIN_GRANT } from "../../../domains/auth/system-write-policy";
 import { ACCEPT_DATA_LOSS_HELP } from "../../../domains/schema/migrate/data-loss-consent-help";
 import {
+  PRUNED_TABLES,
   pruneCutoffs,
   pruneWebhookData,
   type PruneCutoffs,
@@ -50,9 +51,8 @@ import {
   type OperationDefinition,
 } from "../../definition";
 
-/** The two tables a pass removes rows from. */
-const EVENTS_TABLE = "nextly_events";
-const DELIVERIES_TABLE = "nextly_webhook_deliveries";
+/** The two tables a pass removes rows from, as the pass itself names them. */
+const { events: EVENTS_TABLE, deliveries: DELIVERIES_TABLE } = PRUNED_TABLES;
 
 /** What a pass deletes, as the data-loss consent lists and covers it. */
 const DELETIONS = [
@@ -214,7 +214,12 @@ async function recordedPass(
     result = await pruneWebhookData(
       { adapter: cleanup.database, now: () => now },
       policy,
-      { dryRun: false }
+      {
+        dryRun: false,
+        // Counted batch by batch as each commits, so a pass that fails part-way still records
+        // the rows its earlier batches removed.
+        onDeleted: (table, rows) => run?.count("deleted", table, rows),
+      }
     );
   } catch (error) {
     if (run !== undefined) {
@@ -224,15 +229,7 @@ async function recordedPass(
     }
     throw error;
   }
-  if (run !== undefined) {
-    run.count(
-      "deleted",
-      EVENTS_TABLE,
-      result.events.webhook + result.events.audit
-    );
-    run.count("deleted", DELIVERIES_TABLE, result.deliveries);
-    await finishSystemRun(run, "finished");
-  }
+  if (run !== undefined) await finishSystemRun(run, "finished");
   return result;
 }
 
