@@ -966,6 +966,7 @@ The Direct API also exposes typed namespaces for users, media, forms, field grou
 | `nextly.access`         | Permission checks                | `check`, `checkApiKey`                                                                                 |
 | `nextly.apiKeys`        | API keys                         | `list`, `findByID`, `create`, `update`, `revoke`                                                       |
 | `nextly.webhooks`       | Webhook endpoints (experimental) | `list`, `get`                                                                                          |
+| `nextly.rateLimit`      | Limit store sweep (experimental) | `sweep`                                                                                                |
 
 `nextly.access.checkApiKey({ rawKey })` authenticates a key as a REST request does. For a valid key it returns the key's `userId`, its own id as `apiKeyId`, its `permissions`, `roles` and `expiresAt`, whether an admin marked it as an agent's (`forAgent`), and its scope as `actor`. Pass `actor` (and `apiKeyId`, where a call names its key) to a Direct API call made for the key, so it is judged by the key's own grants.
 
@@ -989,6 +990,8 @@ The writes of `nextly.roles` (`create`, `update`, `delete`, `setPermissions`) an
 A super-admin passes. An API key (`actor`) is judged by its own grants. A checked call that names no `user` is refused with `AUTH_REQUIRED`, and every refusal comes before anything is written.
 
 `nextly.webhooks` reads endpoints only: `list()` answers every endpoint on one page as `{ items, meta }`, and `get({ id })` one endpoint or `null`, each in the shape `GET /admin/api/webhooks` answers, with its `failing` mark and `switchedOff` record and never a secret. With `overrideAccess: false` each asks of its `user` `read-webhooks` or `update-webhooks`, as the REST routes do; see [Webhooks](/docs/webhooks#an-endpoint-that-keeps-failing).
+
+`nextly.rateLimit.sweep()` removes the limit store's expired entries now and answers how many went, for a site that sets `rateLimit.sweep: "app"` and sweeps from a scheduled task or a request's after-response work; see [Who sweeps](/docs/configuration/limit-store#who-sweeps).
 
 The full TypeScript surface is generated from [`packages/nextly/src/direct-api/namespaces/`](https://github.com/nextlyhq/nextly/tree/main/packages/nextly/src/direct-api/namespaces).
 

@@ -28,12 +28,15 @@
 
 import { requireAnyPermission } from "../auth/middleware";
 import { container } from "../di";
+import type { NextlyServiceConfig } from "../di/boot/service-config";
 import { getLoggerFromDI } from "../dispatcher/helpers/di";
 import type { JobRegistry } from "../domains/jobs/job-registry";
 import {
   runJobsPass,
   type JobsPassDatabase,
 } from "../domains/jobs/jobs-runner";
+import type { LimitStore } from "../domains/limits/limit-store";
+import { sweepAndReport } from "../domains/limits/limit-sweep-report";
 import { offerSiteUsage } from "../domains/usage-data/after-response";
 import { getCachedNextly } from "../init";
 
@@ -101,9 +104,18 @@ export const runJobsRoute = withErrorHandler(
     const adapter = container.get<JobsPassDatabase>("adapter");
     const registry = container.get<JobRegistry>("jobRegistry");
 
+    // Where the site said the job runner sweeps the limit store
+    // (`rateLimit.sweep: "jobs"`), each pass does it, since the store then
+    // runs no timer of its own.
+    const sweepsHere =
+      container.get<NextlyServiceConfig>("config").rateLimit?.sweep === "jobs";
+
     const result = await runJobsPass(adapter, registry, {
       batchSize: JOBS_RUN_BATCH_SIZE,
       maxDurationMs: JOBS_RUN_MAX_DURATION_MS,
+      sweepLimits: sweepsHere
+        ? () => sweepAndReport(container.get<LimitStore>("limitStore"))
+        : undefined,
       // A sweep that cannot be queued is the failure that hides itself: the
       // pass succeeds, reports zero work, and the thing it was meant to keep
       // running silently stops. Said out loud rather than swallowed.

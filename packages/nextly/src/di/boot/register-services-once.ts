@@ -530,6 +530,7 @@ export async function registerServicesOnce(
             secret: env.NEXTLY_SECRET,
             maxEntries: transformedConfig.rateLimit?.maxEntries,
             timeoutMs: transformedConfig.rateLimit?.storeTimeoutMs,
+            sweep: transformedConfig.rateLimit?.sweep,
           }
         );
         globalForReg.__nextly_closeLimitStore = selected.close;

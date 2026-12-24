@@ -58,6 +58,12 @@ export interface RunJobsPassOptions {
   retentionMs?: number | null;
   /** Rows one pass may remove. */
   pruneLimit?: number;
+  /**
+   * Housekeeping the site runs from each pass rather than on a timer: the
+   * limit store's sweep, where `rateLimit.sweep` is `"jobs"`. Run after the
+   * drain and the prune, and never in a way that fails the pass.
+   */
+  sweepLimits?: () => Promise<void>;
   /** Told when a sweep could not be queued; the pass proceeds regardless. */
   onSweepError?: (error: unknown, slug: string) => void;
 }
@@ -309,6 +315,10 @@ export async function runJobsPass(
       options?.pruneLimit ?? DEFAULT_PRUNE_LIMIT
     )
     .catch(() => 0);
+
+  // The site's own housekeeping, where it said a pass does it: last, and
+  // never able to fail a pass that ran its jobs.
+  await options?.sweepLimits?.().catch(() => undefined);
 
   return result;
 }

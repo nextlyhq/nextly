@@ -152,6 +152,10 @@ import {
   type UserFieldsNamespace,
   type UsersNamespace,
 } from "./namespaces/index";
+import {
+  createRateLimitNamespace,
+  type RateLimitNamespace,
+} from "./namespaces/rate-limit";
 import * as singlesNs from "./namespaces/singles";
 import { guardPrincipalOperations } from "./principal-boundary";
 import type {
@@ -341,6 +345,8 @@ export class Nextly implements NextlyContext {
   public readonly webhooks: WebhooksNamespace;
   /** A person's own notices. */
   public readonly notices: NoticesNamespace;
+  /** @experimental Housekeeping of the store rate limits count in. */
+  public readonly rateLimit: RateLimitNamespace;
   /** @experimental AI: run, stream, embed, status, and the usage hook. */
   public readonly ai: AINamespace;
   /** @experimental A translated document's texts, their sources and their suggestions. */
@@ -440,6 +446,7 @@ export class Nextly implements NextlyContext {
       this.defaultConfig
     );
     this.notices = withLanguagesPinned(createNoticesNamespace());
+    this.rateLimit = createRateLimitNamespace();
     // `onUsage` kept as it is: the pinning wraps a method's answer in a
     // promise, and this one answers with the function that stops listening.
     const ai = createAINamespace(this);
@@ -1357,6 +1364,10 @@ export const nextly = {
     test: async (args?) => (await requireNextlyOnceStarted()).ai.test(args),
     onUsage: listener => onAIUsage(listener),
   } satisfies AINamespace,
+
+  rateLimit: {
+    sweep: async () => (await requireNextlyOnceStarted()).rateLimit.sweep(),
+  } satisfies RateLimitNamespace,
 
   notices: {
     find: async (args: Parameters<NoticesNamespace["find"]>[0]) =>

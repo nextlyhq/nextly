@@ -41,7 +41,9 @@ import type { AnyJobDefinition } from "../../domains/jobs/job-registry";
 import {
   resolveStoreSetting,
   resolveStoreTimeoutSetting,
+  resolveSweepSetting,
   type LimitStoreSelection,
+  type LimitStoreSweep,
   type RateLimitStoreSetting,
 } from "../../domains/limits/limit-store-setting";
 import type { PreviewConfig } from "../../domains/preview/route-config";
@@ -359,6 +361,20 @@ export interface RateLimitingConfig {
   storeTimeoutMs?: number;
 
   /**
+   * Who removes the database store's expired entries. `"timer"` is the
+   * store's own five-minute timer. A host that freezes an instance between
+   * requests (a serverless function) never fires it, so a site there sets
+   * `"jobs"` when it runs the job runner, and each of its passes sweeps; or
+   * `"app"`, and calls `nextly.rateLimit.sweep()` itself, from a scheduled
+   * task or a request's after-response work. Only the database store sweeps
+   * on a timer.
+   *
+   * @default "timer"
+   * @experimental
+   */
+  sweep?: LimitStoreSweep;
+
+  /**
    * Function to generate a unique key for rate limiting.
    * Defaults to using the client IP address.
    */
@@ -439,6 +455,8 @@ export interface SanitizedRateLimitingConfig {
   maxEntries?: number;
   /** How long a limit store call may take; the default when absent. */
   storeTimeoutMs?: number;
+  /** Who removes the database store's expired entries; the store's own timer when absent. */
+  sweep?: LimitStoreSweep;
   /** Function to generate a unique key for rate limiting (optional) */
   keyGenerator?: (request: Request) => string;
   /** Function to skip rate limiting for certain requests (optional) */
@@ -1912,6 +1930,7 @@ export function sanitizeConfig(config: NextlyConfig): SanitizedNextlyConfig {
     storeTimeoutMs: resolveStoreTimeoutSetting(
       config.rateLimit?.storeTimeoutMs
     ),
+    sweep: resolveSweepSetting(config.rateLimit?.sweep),
     keyGenerator: config.rateLimit?.keyGenerator,
     skip: config.rateLimit?.skip,
     collections: config.rateLimit?.collections,

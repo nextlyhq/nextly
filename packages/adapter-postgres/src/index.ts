@@ -419,6 +419,27 @@ const CHECKOUT_RETRY_CODES = new Set([
 const CHECKOUT_ATTEMPTS = 3;
 
 /**
+ * Codes the operating system gives a connection that broke or could not be
+ * made, which node-postgres passes on as they are. They are no SQLSTATE, so
+ * `PG_ERROR_CODES` does not know them; without this a connection cut under a
+ * statement read as an unknown failure rather than the connection error it is.
+ */
+const NETWORK_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "EPIPE",
+  "ETIMEDOUT",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+]);
+
+/** node-postgres's own words for a connection that ended under it, which carry no code. */
+const CONNECTION_ENDED = /^Connection terminated/;
+
+/**
  * Delay helper for retry logic.
  */
 function delay(ms: number): Promise<void> {
@@ -746,6 +767,10 @@ export class PostgresAdapter extends DrizzleAdapter {
         // EAI_AGAIN) continue to retry; only confirmed version mismatch
         // surfaces as UnsupportedDialectVersionError and exits the loop.
         const client = await this.pool.connect();
+        // Heard while the checks below run (`watchSession`): a connection cut
+        // during them fails the check, which the retry below judges, instead
+        // of an unheard `error` on the client ending the process.
+        const session = watchSession(client);
         try {
           await client.query("SELECT 1");
           // Before anything writes. `search_path` naming a schema that is not
@@ -790,7 +815,10 @@ export class PostgresAdapter extends DrizzleAdapter {
 
           return; // Success — exit retry loop
         } finally {
-          client.release();
+          // A client whose connection ended was released, destroyed, when it
+          // ended; any other goes back to the pool as before.
+          session.stopWatching();
+          session.release();
         }
       } catch (error) {
         // Clean up the failed pool before deciding whether to retry
@@ -1236,8 +1264,14 @@ export class PostgresAdapter extends DrizzleAdapter {
   override async inspectConnection(): Promise<ConnectionInspection> {
     let local = this.isLocalHost(this.configuredHost());
     let client: PoolClient | undefined;
+    // The checkout's session, heard for as long as it is held (`watchSession`):
+    // a connection cut while the check reads answers "unknown", as any failed
+    // read does, and its client is destroyed rather than pooled, instead of an
+    // unheard `error` on it ending the process.
+    let session: WatchedSession | undefined;
     try {
       client = await this.ensurePool().connect();
+      session = watchSession(client);
       local = this.isLocalHost(resolvedHost(client) ?? this.configuredHost());
       const started = performance.now();
       const result = await client.query<{
@@ -1262,7 +1296,8 @@ export class PostgresAdapter extends DrizzleAdapter {
     } catch {
       return { encryption: "unknown", local };
     } finally {
-      client?.release();
+      session?.stopWatching();
+      session?.release();
     }
   }
 
@@ -1860,9 +1895,15 @@ export class PostgresAdapter extends DrizzleAdapter {
       });
     }
 
-    // Determine error kind from PostgreSQL error code
+    // Determine error kind from PostgreSQL error code, or, for a connection
+    // that broke under the statement, from the network's code or the driver's
+    // own words for it.
+    const brokenConnection =
+      (pgError.code !== undefined && NETWORK_ERROR_CODES.has(pgError.code)) ||
+      CONNECTION_ENDED.test(pgError.message ?? "");
     const kind: DatabaseErrorKind =
-      (pgError.code && PG_ERROR_CODES[pgError.code]) || "unknown";
+      (pgError.code && PG_ERROR_CODES[pgError.code]) ||
+      (brokenConnection ? "connection" : "unknown");
 
     // Build error message
     let message = pgError.message ?? String(error);
