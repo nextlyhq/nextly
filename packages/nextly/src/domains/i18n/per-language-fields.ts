@@ -210,14 +210,17 @@ export function keepsContentPerLanguage(
 }
 
 /**
- * Whether the site is known to have one language alone, so a value its languages share is shown in
- * no other: `localization` is its list as it is now, the one the rules are told
- * (`appLocalization`). A language Settings removed is in no list and is served to nobody, so it
- * does not count. Only the checks of a shared change ask this: whether content is kept per
- * language (`keepsContentPerLanguage`) stays the storage's answer, however many languages there
- * are. A site that never set languages up has a list of one, the language its values are stored
- * under (`IMPLICIT_LANGUAGE`). No list, or an empty one, is a list that is not known, answered no,
- * so those checks still run.
+ * Whether the site has one language alone, so a value its languages share is shown in no other:
+ * `localization` is its list as it is now, the one the rules are told (`appLocalization`). A site
+ * that never set languages up has one, the language its values are stored under
+ * (`IMPLICIT_LANGUAGE`). A language Settings removed is in no list and is served to nobody, so it
+ * does not count, though its rows are kept. Only the checks of a shared change ask this: whether
+ * content is kept per language (`keepsContentPerLanguage`) stays the storage's answer, however
+ * many languages there are.
+ *
+ * A stored list that cannot be read never reaches here: bringing it up to date
+ * (`LanguageRegistry.refresh`) fails the start, or the request, that needed it. A caller holding no
+ * list at all is answered no, so the checks run.
  */
 export function hasOneLanguage(
   localization: SanitizedLocalizationConfig | undefined

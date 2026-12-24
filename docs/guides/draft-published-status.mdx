@@ -127,9 +127,7 @@ export const Posts = defineCollection({
           : null,
     },
   },
-  fields: [
-    /* ... */
-  ],
+  fields: [/* ... */],
 });
 ```
 
@@ -191,9 +189,8 @@ drafts, changing one on a live document is a publish: send
 `status: "published"` with it, as someone who may publish every language.
 Translated text needs only `update`.
 
-Languages are counted as they are now, whether your config declares them or
-Settings does. A language you remove in Settings doesn't count. Add it again and
-it shows the shared fields as they stand, with the text it had.
+A language you removed in Settings doesn't count. A language you add back shows
+the shared fields as they are now.
 
 ## Localized documents: moving every language at once
 

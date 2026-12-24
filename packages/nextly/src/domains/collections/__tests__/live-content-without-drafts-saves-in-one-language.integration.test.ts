@@ -63,7 +63,11 @@ const DRAFTED = "ld_drafted";
 const REVIEWED = "ld_reviewed";
 /** Marked translated, with Draft/Published and no drafts. */
 const TRANSLATED = "ld_translated";
+/** Its update rule answers a filter, and its cost may not be set by the editor. */
+const RULED = "ld_ruled";
 const HOME = "ld_home";
+/** The translated collection's twin. */
+const TRANSLATED_HOME = "ld_translated_home";
 const DRAFTED_HOME = "ld_drafted_home";
 
 /** May read and update, and not publish. */
@@ -176,22 +180,40 @@ async function siteIn(
         access: { read: () => true },
         fields: sharedFields(),
       }),
-      ...(languages
-        ? [
-            defineCollection({
-              slug: TRANSLATED,
-              status: true,
-              localized: true,
-              access: { read: () => true },
-              fields: sharedFields(),
-            }),
-          ]
-        : []),
+      defineCollection({
+        slug: TRANSLATED,
+        status: true,
+        localized: true,
+        access: { read: () => true },
+        fields: sharedFields(),
+      }),
+      defineCollection({
+        slug: RULED,
+        status: true,
+        access: {
+          read: () => true,
+          update: () => ({ code: { equals: "A" } }),
+        },
+        fields: [
+          ...sharedFields(),
+          number({
+            name: "cost",
+            access: { update: ({ user }) => user?.id !== EDITOR },
+          }),
+        ],
+      }),
     ],
     singles: [
       defineSingle({
         slug: HOME,
         status: true,
+        access: { read: () => true },
+        fields: sharedFields(),
+      }),
+      defineSingle({
+        slug: TRANSLATED_HOME,
+        status: true,
+        localized: true,
         access: { read: () => true },
         fields: sharedFields(),
       }),
@@ -212,8 +234,10 @@ async function siteIn(
     SEALED,
     DRAFTED,
     REVIEWED,
-    ...(languages ? [TRANSLATED] : []),
+    TRANSLATED,
+    RULED,
     HOME,
+    TRANSLATED_HOME,
     DRAFTED_HOME,
   ];
   // A later start finds the people the first one was given.
@@ -452,21 +476,18 @@ describe.each(getConfiguredTestDialects())(
           expect((await visitorSees(site, SEALED, id)).price).toBe(20);
         });
 
-        it.runIf(languages !== undefined)(
-          "a number of an entry of a translated collection",
-          async () => {
-            const id = await entryOf(site, TRANSLATED);
+        it("a number of an entry of a translated collection", async () => {
+          const id = await entryOf(site, TRANSLATED);
 
-            const answer = await site.send(EDITOR, entryPath(TRANSLATED, id), {
-              price: 20,
-              ...status,
-              _overwrite: true,
-            });
+          const answer = await site.send(EDITOR, entryPath(TRANSLATED, id), {
+            price: 20,
+            ...status,
+            _overwrite: true,
+          });
 
-            expect(answer.status, JSON.stringify(answer.json)).toBe(200);
-            expect((await visitorSees(site, TRANSLATED, id)).price).toBe(20);
-          }
-        );
+          expect(answer.status, JSON.stringify(answer.json)).toBe(200);
+          expect((await visitorSees(site, TRANSLATED, id)).price).toBe(20);
+        });
 
         it("a number, in a batch save and on a transaction the caller holds", async () => {
           const [first, second] = [
@@ -569,6 +590,53 @@ describe.each(getConfiguredTestDialects())(
           expect(answer.status).toBe(403);
           expect((await visitorSees(site, LIVE, id)).price).toBe(10);
         });
+
+        it("a save made from an older version is refused", async () => {
+          const id = await entryOf(site, LIVE);
+          const { _rev } = await visitorSees(site, LIVE, id);
+          await site.send(EDITOR, entryPath(LIVE, id), { price: 11, _rev });
+
+          const stale = await site.send(EDITOR, entryPath(LIVE, id), {
+            price: 20,
+            _rev,
+          });
+
+          expect(refusalCodes(stale)[0]).toBe("STALE_VERSION");
+          expect((await visitorSees(site, LIVE, id)).price).toBe(11);
+        });
+
+        it.each(STATUSES)(
+          "an update rule's filter and a field's own rule still hold, $naming",
+          async ({ status }) => {
+            const inside = await entryOf(site, RULED, { cost: 1 });
+            const outside = await entryOf(site, RULED, { cost: 1, code: "Z" });
+            const save = (id: string, data: Doc) =>
+              site.send(EDITOR, entryPath(RULED, id), {
+                ...data,
+                ...status,
+                _overwrite: true,
+              });
+
+            const allowed = await save(inside, { price: 20 });
+            const notMatched = await save(outside, { price: 20 });
+            const movedOut = await save(inside, { code: "B" });
+            await save(inside, { cost: 2 });
+
+            expect(allowed.status, JSON.stringify(allowed.json)).toBe(200);
+            expect(notMatched.status).toBe(403);
+            expect(movedOut.status).toBe(403);
+            const seen = [
+              await visitorSees(site, RULED, inside),
+              await visitorSees(site, RULED, outside),
+            ];
+            expect(
+              seen.map(({ price, code, cost }) => [price, code, cost])
+            ).toEqual([
+              [20, "A", 1],
+              [10, "Z", 1],
+            ]);
+          }
+        );
 
         it("putting a draft live still asks for publish", async () => {
           const id = await entryOf(site, LIVE, { status: "draft" });
@@ -755,6 +823,22 @@ describe.each(getConfiguredTestDialects())(
         }
       });
 
+      it("a number of an entry whose collection asks for drafts but can keep none", async () => {
+        const id = await entryOf(site, SEALED, { pin: "1234" });
+        const held = { price: 20, _overwrite: true };
+
+        const answers = [
+          await site.send(EDITOR, entryPath(SEALED, id), held),
+          await site.send(EDITOR, entryPath(SEALED, id), {
+            ...held,
+            status: "published",
+          }),
+        ];
+
+        expect(answers.map(({ status }) => status)).toEqual([409, 403]);
+        expect((await visitorSees(site, SEALED, id)).price).toBe(10);
+      });
+
       it("control: a text of the written language alone saves", async () => {
         const id = await entryOf(site, LIVE);
 
@@ -820,6 +904,133 @@ describe.each(getConfiguredTestDialects())(
         ]);
       });
     });
+
+    describe.each(["entry", "Single"] as const)(
+      "a translated %s live in a language Settings then removes",
+      kind => {
+        let site: Site;
+        let settings: LanguageSettingsService;
+        beforeAll(async () => {
+          site = await siteIn(dialect, undefined);
+          settings = site.t.getService(
+            "languageSettingsService"
+          ) as LanguageSettingsService;
+        }, 120_000);
+        afterAll(async () => {
+          await site?.t.destroy();
+        });
+
+        /** Live in English and French, then French taken off the site's list. */
+        async function removedWhileLive() {
+          await settings.change({ kind: "add", code: "fr", label: "French" });
+          const id =
+            kind === "entry"
+              ? await entryOf(site, TRANSLATED)
+              : (await liveSingle(site, TRANSLATED_HOME), "");
+          const write = (locale: string, data: Doc) =>
+            kind === "entry"
+              ? site.t.nextly.update({
+                  collection: TRANSLATED as never,
+                  id,
+                  locale,
+                  data: { ...data, _overwrite: true },
+                } as never)
+              : site.t.nextly.updateSingle({
+                  slug: TRANSLATED_HOME as never,
+                  locale,
+                  data: { ...data, _overwrite: true },
+                } as never);
+          await write("fr", { title: "Titre", status: "published" });
+          /** A read of the document, as a visitor unless `options` say more. */
+          const read = async (options: Doc = {}): Promise<Doc | null> => {
+            const asked = { depth: 0, overrideAccess: false, ...options };
+            try {
+              return (await (kind === "entry"
+                ? site.t.nextly.findByID({
+                    collection: TRANSLATED as never,
+                    id,
+                    ...asked,
+                  } as never)
+                : site.t.nextly.findSingle({
+                    slug: TRANSLATED_HOME as never,
+                    ...asked,
+                  } as never))) as unknown as Doc | null;
+            } catch (error) {
+              if ((error as { code?: unknown }).code === "NOT_FOUND") {
+                return null;
+              }
+              throw error;
+            }
+          };
+          const path =
+            kind === "entry"
+              ? entryPath(TRANSLATED, id)
+              : `singles/${TRANSLATED_HOME}`;
+          // French is live before it goes: what follows is not read off a page nobody had.
+          expect((await read({ locale: "fr" }))?.title).toBe("Titre");
+          return { path, read, write };
+        }
+
+        it("takes a save at once, shows the removed language to nobody, and brings it back with the values as they are", async () => {
+          const { path, read } = await removedWhileLive();
+          await settings.change({ kind: "remove", code: "fr" });
+
+          const saved = await site.send(EDITOR, path, {
+            price: 20,
+            _overwrite: true,
+          });
+
+          expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+          const asked = await read({ locale: "fr" });
+          expect([asked?.title, asked?.price]).toEqual(["Title", 20]);
+          // Nor in a read of every language, nor in what a preview reads.
+          expect(JSON.stringify(await read({ locale: "all" }))).not.toContain(
+            "Titre"
+          );
+          const preview = await read({
+            locale: "fr",
+            draft: true,
+            overrideAccess: true,
+          });
+          expect(preview?.title).toBe("Title");
+
+          await settings.change({ kind: "add", code: "fr", label: "French" });
+          const back = await read({ locale: "fr" });
+          expect([back?.title, back?.price]).toEqual(["Titre", 20]);
+          await settings.change({ kind: "remove", code: "fr" });
+        });
+
+        it("where the language left is a draft again, takes the save, and putting it live still asks for publish", async () => {
+          const { path, read, write } = await removedWhileLive();
+          await write("en", { price: 10, status: "draft" });
+          // With the default language down, French shows nothing either, removed or not.
+          expect(await read({ locale: "fr" })).toBeNull();
+          await settings.change({ kind: "remove", code: "fr" });
+
+          const saved = await site.send(EDITOR, path, {
+            price: 21,
+            _overwrite: true,
+          });
+          const published = await site.send(EDITOR, path, {
+            price: 22,
+            status: "published",
+            _overwrite: true,
+          });
+
+          expect(saved.status, JSON.stringify(saved.json)).toBe(200);
+          expect(published.status).toBe(403);
+          expect(await read()).toBeNull();
+          expect(await read({ locale: "fr" })).toBeNull();
+
+          await settings.change({ kind: "add", code: "fr", label: "French" });
+          expect(await read({ locale: "fr" })).toBeNull();
+          await write("en", { status: "published" });
+          const back = await read({ locale: "fr" });
+          expect([back?.title, back?.price]).toEqual(["Titre", 21]);
+          await settings.change({ kind: "remove", code: "fr" });
+        });
+      }
+    );
 
     // The three ways a site can come to have no list of its own: never set up, started again over a
     // database that stores none, and one that can't be read, which is no list of one language.

@@ -30,3 +30,5 @@
 ---
 
 On a site with one language, saving a published entry or Single that keeps no drafts now changes it at once, whichever fields the save sets: a number, a date, a relationship or a field group saves as text does. The save needs the `update` permission, with or without `status: "published"`. Moving a draft to published still needs `publish`.
+
+The SEO bulk editor says a page was saved by someone else only where it was, and shows any other refusal in its own words.
