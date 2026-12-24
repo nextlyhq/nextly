@@ -62,13 +62,14 @@ const PATH = z
       "Give a page's own path, such as /blog/hello, not a route pattern.",
   });
 
-/** The most tags or paths one purge names. */
-const MOST = 100;
-
+/**
+ * One tag, one path, or both, each a plain text field so the command line offers `--tag` and
+ * `--path` for them (a list of text would only ever be a trailing argument).
+ */
 const INPUT = z
   .object({
-    tag: z.array(TAG).min(1).max(MOST).optional(),
-    path: z.array(PATH).min(1).max(MOST).optional(),
+    tag: TAG.optional(),
+    path: PATH.optional(),
   })
   .strict();
 
@@ -102,7 +103,7 @@ function refusePathHere(door: Door, input: PurgeInput): void {
   if (door !== "local" || input.path === undefined) return;
   throw NextlyError.invalidInput({
     message:
-      "A path can be revalidated only by the running site. Purge it through the site's command door (`--site <name>`), or purge by tag here (`--tag`).",
+      "A path can be revalidated only by the running site: purge it through the site's command door (`--site <name>`), or purge by tag here (`--tag`).",
     logContext: { reason: "cache-purge-path-on-local-door" },
   });
 }
@@ -132,18 +133,17 @@ async function everyNextlyTag(): Promise<string[]> {
   ];
 }
 
-/** What one purge expires: the tags and paths named, or every Nextly tag where none is. */
+/** What one purge expires: the tag and path named, or every Nextly tag where neither is. */
 async function intentOf(input: PurgeInput): Promise<RevalidationIntent> {
   const tags =
     input.tag !== undefined
-      ? [...new Set(input.tag)]
+      ? [input.tag]
       : input.path === undefined
         ? await everyNextlyTag()
         : [];
-  const paths = [...new Set(input.path ?? [])];
   return {
     tags,
-    ...(paths.length === 0 ? {} : { paths: paths.map(path => ({ path })) }),
+    ...(input.path === undefined ? {} : { paths: [{ path: input.path }] }),
   };
 }
 
@@ -171,7 +171,7 @@ const purge = defineOperation({
   aliases: [],
   summary: "Purge the site's cached pages",
   description:
-    "Expires the site's cached pages, so visitors see what is stored now on their next visit. With no tag or path: every tag Nextly puts on a cached read (each collection's and Single's, with the extra tags their revalidate settings name, and the site settings'), opted-out ones included. With tag: only those tags. With path: that page, through the site's command door only, since only the running Next.js server revalidates a path; on this machine a path is refused. On this machine the tags are recorded in the cache tag expiry ledger, which every running instance reads, so no server needs to be running. Stored content is not changed; dryRun lists what would be purged.",
+    "Expires the site's cached pages, so visitors see what is stored now on their next visit. With no tag or path: every tag Nextly puts on a cached read (each collection's and Single's, with the extra tags their revalidate settings name, and the site settings'), opted-out ones included. With tag: only that tag. With path: that page, through the site's command door only, since only the running Next.js server revalidates a path; on this machine a path is refused. On this machine the tags are recorded in the cache tag expiry ledger, which every running instance reads, so no server needs to be running. Stored content is not changed; dryRun lists what would be purged.",
   input: INPUT,
   output: OUTPUT,
   level: "change",
@@ -188,8 +188,8 @@ const purge = defineOperation({
   long: false,
   examples: [
     { summary: "Purge every cached page", input: {} },
-    { summary: "Purge one tag", input: { tag: ["nextly:posts"] } },
-    { summary: "Purge one page, on the site", input: { path: ["/blog"] } },
+    { summary: "Purge one tag", input: { tag: "nextly:posts" } },
+    { summary: "Purge one page, on the site", input: { path: "/blog" } },
   ],
   exitCodes: [],
   source: { kind: "core" },

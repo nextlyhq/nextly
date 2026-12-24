@@ -196,7 +196,7 @@ describe.each(getConfiguredTestDialects())("cache purge (%s)", dialect => {
     const planned = await run(
       site.list,
       "cache.purge",
-      { tag: [POSTS_TAG] },
+      { tag: POSTS_TAG },
       site.sam,
       { dryRun: true }
     );
@@ -207,7 +207,7 @@ describe.each(getConfiguredTestDialects())("cache purge (%s)", dialect => {
     const purged = await run(
       site.list,
       "cache.purge",
-      { tag: [POSTS_TAG] },
+      { tag: POSTS_TAG },
       site.sam
     );
     expect(purged).toMatchObject({
@@ -242,7 +242,7 @@ describe.each(getConfiguredTestDialects())("cache purge (%s)", dialect => {
     const refused = await run(
       site.list,
       "cache.purge",
-      { path: ["/blog"], tag: [POSTS_TAG] },
+      { path: "/blog", tag: POSTS_TAG },
       site.sam
     );
     expect(refused.status).not.toBe("done");
@@ -270,7 +270,7 @@ describe.each(getConfiguredTestDialects())("cache purge (%s)", dialect => {
     const purged = await run(
       site.list,
       "cache.purge",
-      { path: ["/blog"], tag: [POSTS_TAG] },
+      { path: "/blog", tag: POSTS_TAG },
       site.sam,
       { door: "site" }
     );

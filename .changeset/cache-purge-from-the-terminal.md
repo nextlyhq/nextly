@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-New `nextly cache purge` expires the site's cached pages: with no flag, every tag Nextly puts on a cached read (each collection's and Single's, and the site settings'); with `--tag`, only those tags. On this machine the tags are recorded where every running instance reads them, so no server needs to be running. `--path` revalidates a page through the site's command door (`--site <name>`) only, and is refused on this machine. Needs update-settings; `--dry-run` lists what would be purged.
+New `nextly cache purge` expires the site's cached pages: with no flag, every tag Nextly puts on a cached read (each collection's and Single's, and the site settings'); with `--tag <tag>`, only that tag. On this machine the tags are recorded where every running instance reads them, so no server needs to be running. `--path <path>` revalidates a page through the site's command door (`--site <name>`) only, and is refused on this machine. Needs update-settings; `--dry-run` lists what would be purged.
