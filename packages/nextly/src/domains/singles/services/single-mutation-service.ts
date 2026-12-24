@@ -2098,7 +2098,7 @@ export class SingleMutationService extends BaseService {
             // through this same walk (`fieldGroupsAsSaved`).
             await applyInlineFieldGroupWriteAccess({
               data,
-              fields: singleMeta.fields,
+              fields: singleMeta.fields as unknown as FieldConfig[],
               source: this.fieldGroupDataService,
               operation: "update",
               access: {
