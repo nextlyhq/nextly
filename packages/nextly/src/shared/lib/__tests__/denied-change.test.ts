@@ -2536,6 +2536,50 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
     ).toEqual({ rows: [{ id: "a", [type]: "quote" }] });
   });
 
+  // A field that offers `quote` alone: an instance of any other kind is of none it offers.
+  const OFFERS_QUOTE: ShapeDefinitions = {
+    ...ANY_SHAPE,
+    groupOf: (_owner, _path, value) =>
+      readFieldGroupType(value) === "quote" ? "quote" : undefined,
+  };
+  it.each([
+    ["the kind stored, under its id", "card", "a", true],
+    ["no kind, as a read gives it", undefined, undefined, true],
+    ["another kind it does not offer", "note", "a", false],
+    ["a kind it offers", "quote", "a", false],
+    ["the kind stored, under another id", "card", "b", false],
+  ])(
+    "keeps a hidden value of an instance of a kind its field does not offer, sent %s: %s, %s, kept %s",
+    async (_what, kind, id, keeps) => {
+      const type = currentFieldGroupTypeKey;
+      const stored = { spot: { [type]: "card", id: "a", secret: "s" } };
+      const sent = {
+        spot: {
+          ...(kind === undefined ? {} : { [type]: kind, id }),
+          words: "w",
+        },
+      };
+      const { kept } = await keepDeniedAtStored({
+        definitions: OFFERS_QUOTE,
+        update: sent,
+        stored,
+        applyRules: allow,
+        unread: {
+          stored,
+          openStored: document => document,
+          // A read gives nothing an instance of such a kind holds.
+          applyRules: document => {
+            document.spot = {};
+            return Promise.resolve();
+          },
+        },
+      });
+      expect(kept).toEqual(
+        keeps ? { spot: { ...stored.spot, words: "w" } } : sent
+      );
+    }
+  );
+
   it("keeps a value its writer may neither read nor change, whatever they send there", async () => {
     expect(
       await saved(

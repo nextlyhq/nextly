@@ -130,7 +130,7 @@ export async function keepDeniedAtStoredOnUpdate(params: {
    */
   storedIn?: StoredFieldGroupsInLanguages;
   /** What the writer may not read of the document they save; see {@link unreadBy}. */
-  unread?: UnreadValues;
+  unread?: UnreadOfSave;
   /** See `keepDeniedAtStored`'s `idlessCopies`: `"keep"` for a restore or a field rewrite. */
   idlessCopies?: "refuse" | "keep";
 }): Promise<{
@@ -153,8 +153,9 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   // The ids guards of the entity's own fields, asked once every stored instance is put back.
   const guards: IdGuard[] = [];
   // The field groups the entity reaches, read on the write's own connection at most once, for
-  // every pass below that asks of them.
-  let reached: Promise<FieldGroupFieldsBySlug> | undefined;
+  // every pass below that asks of them: those the read rules were judged by, where they were.
+  let reached: Promise<FieldGroupFieldsBySlug> | undefined =
+    params.unread && Promise.resolve(params.unread.fieldGroupFields);
   const reachedGroups = () =>
     (reached ??= resolveFieldGroupFields(
       params.fields,
@@ -284,9 +285,10 @@ async function askWrittenGuards(
 /**
  * The definitions a save's walks tell each instance by (`shapeDefinitionsIn`), and those that tell
  * an instance put in place of a stored one (`replacedAsNew`): the field groups the entity reaches
- * are read where a field group declares a rule an update asks, and where the update sends an
- * instance in a list of one without its id, inside a field group's own fields possibly. Otherwise
- * no rule can deny a value inside an instance, and nothing is read.
+ * are read where a field group declares a rule an update asks, where a value may be hidden from
+ * the writer (`unread`), which is kept only in the instance it is hidden in, and where the update
+ * sends an instance in a list of one without its id, inside a field group's own fields possibly.
+ * Otherwise no rule can deny or hide a value inside an instance, and nothing is read.
  */
 async function shapesOfSave(
   params: SaveGateParams,
@@ -297,10 +299,12 @@ async function shapesOfSave(
 }> {
   const asksGroups = fieldGroupRulesAskStored();
   const reaches = reachesFieldGroup(params.fields);
+  const tellsInstances =
+    asksGroups ||
+    params.unread !== undefined ||
+    holdsUnnamedInstance(params.data);
   const groups: FieldGroupFieldsBySlug =
-    (asksGroups || holdsUnnamedInstance(params.data)) && reaches
-      ? await reachedGroups()
-      : new Map();
+    tellsInstances && reaches ? await reachedGroups() : new Map();
   const definitions = shapeDefinitionsIn(params.fields, slug =>
     groups.get(slug)
   );
@@ -523,6 +527,15 @@ export function openStoredDocumentBuilder(
 }
 
 /**
+ * {@link unreadBy}'s answer, with the field groups the entity reaches as they were read for it: the
+ * save tells each instance by the same ones, so a hidden value is kept by the definitions it was
+ * hidden by, and they are read once.
+ */
+export interface UnreadOfSave extends UnreadValues {
+  readonly fieldGroupFields: FieldGroupFieldsBySlug;
+}
+
+/**
  * What a writer may not read of the document they save: `stored`, the document
  * as its editors are shown it, judged by the entity's own read rules and those
  * of the field groups it holds, as a read of it is. `id` is the document's, as
@@ -536,7 +549,7 @@ export async function unreadBy(params: {
   source: FieldGroupFieldsSource | undefined;
   access: FieldGroupWriteAccess;
   executor?: unknown;
-}): Promise<UnreadValues | undefined> {
+}): Promise<UnreadOfSave | undefined> {
   const { entity, id, fields, source, executor } = params;
   if (!mayHideInside(entity, fields, params.access.overrideAccess)) {
     return undefined;
@@ -559,6 +572,7 @@ export async function unreadBy(params: {
     }
   );
   return {
+    fieldGroupFields,
     stored: await params.stored(),
     openStored: openStoredDocumentBuilder(fields, fieldGroupFields),
     applyRules: async document => {

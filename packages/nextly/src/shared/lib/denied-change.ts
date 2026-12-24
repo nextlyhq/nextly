@@ -36,7 +36,10 @@ import {
   instanceHeld,
   isAnother,
 } from "../../domains/field-groups/one-instance";
-import { fieldGroupTypeKeys } from "../../domains/field-groups/storage/field-group-type-key";
+import {
+  fieldGroupTypeKeys,
+  readFieldGroupType,
+} from "../../domains/field-groups/storage/field-group-type-key";
 import { NextlyError } from "../../errors";
 
 import { detachData } from "./detach";
@@ -742,7 +745,7 @@ function keepUnread(
   if (
     isRecord(kept) &&
     isRecord(stored) &&
-    sameFieldGroupType(kept, stored, where) &&
+    sameKindAt(where, kept, stored) &&
     !anotherInstance(kept, stored, where)
   ) {
     keepUnreadInRecord(kept, stored, readable, where);
@@ -751,32 +754,24 @@ function keepUnread(
 
 /**
  * Whether the update sends another instance than the stored one, in whichever shape either came:
- * both are of a field group (`groupAt`) and name the id they are stored under, and the ids differ.
- * Such an instance is a new one, which inherits nothing the stored one's writer was not shown. A
- * field's one instance of one field group is replaced in place under any id, as its save writes
- * it.
+ * a field holding one of several field groups, or an instance of a kind no field here offers,
+ * names each by the id it is stored under, and the ids differ. Such an instance is a new one,
+ * which inherits nothing the stored one's writer was not shown. A field's one instance of one
+ * field group is replaced in place under any id, as its save writes it.
  */
 function anotherInstance(
   kept: Record<string, unknown>,
   stored: Record<string, unknown>,
   where: ShapePlace
 ): boolean {
-  if (!groupAt(where, kept) || !groupAt(where, stored)) return false;
-  if (!where.definitions.oneOfSeveral(where.owner, where.path)) return false;
+  const namedById =
+    where.definitions.oneOfSeveral(where.owner, where.path) ||
+    (groupAt(where, stored) === undefined &&
+      readFieldGroupType(stored) !== undefined);
+  if (!namedById) return false;
   const id = rowId(kept);
   const storedId = rowId(stored);
   return id !== undefined && storedId !== undefined && id !== storedId;
-}
-
-/** Whether two records are of one field group, or either is of none: another's fields are not its. */
-function sameFieldGroupType(
-  kept: Record<string, unknown>,
-  stored: Record<string, unknown>,
-  where: ShapePlace
-): boolean {
-  const type = groupAt(where, kept);
-  const storedType = groupAt(where, stored);
-  return !type || !storedType || type === storedType;
 }
 
 /** The place of `key` inside `record` at `where`: in its field group where it is an instance. */
@@ -1548,7 +1543,7 @@ function anotherAt(where: ShapePlace, place: ReplacedPlace): boolean {
     isRecord(sent) &&
     isRecord(stored) &&
     rowId(stored) === undefined &&
-    groupAt(where, sent) === groupAt(where, stored)
+    sameKindAt(where, sent, stored)
   );
 }
 
@@ -2177,8 +2172,9 @@ function sameComponentsAlong(
   for (let depth = 1; depth < steps.length; depth++) {
     const prefix = steps.slice(0, depth).join(".");
     where = { ...where, path: [...where.path, unescapedKey(steps[depth - 1])] };
-    const group = groupAt(where, valueAt(input.pending, prefix));
-    if (group !== groupAt(where, valueAt(persisted, prefix))) return false;
+    const held = valueAt(input.pending, prefix);
+    if (!sameKindAt(where, held, valueAt(persisted, prefix))) return false;
+    const group = groupAt(where, held);
     if (group !== undefined) where = { ...where, owner: group, path: [] };
   }
   return true;
@@ -2469,6 +2465,27 @@ function groupAt(where: ShapePlace, ...values: unknown[]): string | undefined {
     if (group !== undefined) return group;
   }
   return undefined;
+}
+
+/**
+ * Whether the value `sent` at `where` is of the kind of the one `stored` there, so it may hold
+ * what is kept of it: the same field group, where the definitions name one for either
+ * (`groupAt`). Where they name none for both, a plain group or a repeater's row names no kind, and
+ * an instance of a kind its field does not offer is of the kind it names: one sent naming none is
+ * the stored one, which a read gives without anything it holds.
+ */
+function sameKindAt(
+  where: ShapePlace,
+  sent: unknown,
+  stored: unknown
+): boolean {
+  const group = groupAt(where, sent);
+  const storedGroup = groupAt(where, stored);
+  if (group !== undefined || storedGroup !== undefined) {
+    return group === storedGroup;
+  }
+  const named = readFieldGroupType(sent);
+  return named === undefined || named === readFieldGroupType(stored);
 }
 
 /** One instance out of its list, or in one, where `like` holds it so; anything else as it is. */
