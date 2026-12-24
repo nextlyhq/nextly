@@ -339,9 +339,21 @@ jobs:
       # digest per offence. That record is what lets this run blocking rather
       # than advisory, and it may only shrink: adding an entry to silence a new
       # comment is the one use it does not have.
+      # The allowlist may only shrink, judged against the branch this merges
+      # into: `HEAD^1` of a pull request's merge commit, which the gate uses in
+      # GitHub Actions, and in the merge queue the queue's base, given here, for
+      # the reason the changeset step in the build job gives.
       - name: Comment convention
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
-        run: pnpm check:comments
+        env:
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+        run: |
+          set -euo pipefail
+          if [ -n "$QUEUE_BASE" ]; then
+            git fetch --quiet --no-tags --depth=1 origin "$QUEUE_BASE"
+            export COMMENT_ALLOWLIST_BASE="$QUEUE_BASE"
+          fi
+          pnpm check:comments
 
       # The files a change adds or edits are formatted as the commit hook
       # formats them. The hook is the only other place formatting is enforced,
