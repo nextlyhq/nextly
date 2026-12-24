@@ -3331,16 +3331,22 @@ describeEachDialect("a shared value waits for its publish", dialect => {
       (perLanguageStorage || child.reads === "locales")
         ? "live"
         : "held";
-    // How a write the child's rule refuses is answered: refused, naming the child, at every French
-    // door and on an English save the other live language's rules are asked of; an English save of
-    // a field group kept per language is answered, with the child kept at its value.
+    // How a write the child's rule refuses is answered: refused, naming the child, where the write
+    // would put the change live, at every French door and on an English save the other live
+    // language's rules are asked of. Answered, with the child kept at its value, where the save's
+    // own rules keep it there, so it changes nothing another language is asked about: an English
+    // save of a field group kept per language, and a save of one the same in every language whose
+    // rule reads every language the save involves, English among them (kept whole only). A publish
+    // of a held change through the publish route is the held change's, judged as it is.
     const refusedBy = (
       side: "French" | "English",
       caller: string,
-      child: Child
+      child: Child,
+      door: "the publish route" | "a save"
     ) =>
       childGoesLive(caller, child) === "live" &&
-      !(side === "English" && perLanguageStorage);
+      !(side === "English" && perLanguageStorage) &&
+      !(door === "a save" && !perLanguageStorage && child.reads === "locales");
     /** The write's answer: refused naming the child, or answered. */
     const expectAnswer = (
       answer: { status: number; json: Record<string, unknown> },
@@ -3410,7 +3416,16 @@ describeEachDialect("a shared value waits for its publish", dialect => {
             status: "published",
           });
         }
-        expectAnswer(answer, refusedBy("French", caller, child), child);
+        expectAnswer(
+          answer,
+          refusedBy(
+            "French",
+            caller,
+            child,
+            door === "the publish route" ? door : "a save"
+          ),
+          child
+        );
         expect(await tone()).toBe(childGoesLive(caller, child));
       }
     );
@@ -3432,7 +3447,11 @@ describeEachDialect("a shared value waits for its publish", dialect => {
           [child.field]: { caption: "en", tone: "held" },
           status: "published",
         });
-        expectAnswer(answer, refusedBy("English", caller, child), child);
+        expectAnswer(
+          answer,
+          refusedBy("English", caller, child, "a save"),
+          child
+        );
         expect(await tone()).toBe(childGoesLive(caller, child));
       }
     );
