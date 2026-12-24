@@ -685,6 +685,47 @@ describe.each(getConfiguredTestDialects())("on %s", (dialect: TestDialect) => {
   const forged = (position: unknown) =>
     Buffer.from(JSON.stringify(position), "utf8").toString("base64url");
 
+  it("leaves out of Scheduled a member in a language the site does not configure", async () => {
+    const t = await boot();
+    const admin = await sessionOf(await owner(t));
+    await people(t);
+    const ids = await seedDrafts(t);
+    const mixed = await release(t, {
+      title: "Mixed",
+      kind: "release",
+      when: new Date(Date.now() + DAY),
+      members: [{ slug: POSTS, entryId: ids.published, action: "unpublish" }],
+    });
+    // The page draft scheduled in a language the site no longer has: a read
+    // in it would answer with the default language, which cannot stand for
+    // the translation scheduled.
+    const ref = {
+      scopeKind: "collection" as const,
+      scopeSlug: PAGES,
+      entryId: ids.pageDraft,
+      locale: "xx",
+    };
+    await t.adapter.insert(RELEASE_MEMBERS_TABLE, {
+      id: crypto.randomUUID(),
+      releaseId: mixed,
+      ...ref,
+      action: "publish",
+      memberKey: releaseMemberKey(mixed, ref),
+      singleSlot: null,
+      createdBy: ANA.id,
+      createdAt: new Date(Date.now() + 60_000),
+    });
+
+    // 🔴 Listed and counted: the member in no language only.
+    expect((await walk("scheduled", admin)).map(row => row.entryId)).toEqual([
+      ids.published,
+    ]);
+    expect((await counts(admin)).scheduled).toEqual({
+      count: 1,
+      atLeast: false,
+    });
+  });
+
   it("continues Scheduled past a page whose last release has published since", async () => {
     const t = await boot();
     const admin = await sessionOf(await owner(t));

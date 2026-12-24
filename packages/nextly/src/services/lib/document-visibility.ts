@@ -132,8 +132,22 @@ function subjectOf(
   const kind = scope.kinds.get(ref.slug);
   if (!kind || kind !== ref.kind) return null;
   const locale = ref.locale ?? null;
-  if (locale !== null && !scope.locales?.has(locale)) return null;
+  if (!inConfiguredLanguage(locale, scope.locales)) return null;
   return { kind, slug: ref.slug, entryId: ref.entryId, locale };
+}
+
+/**
+ * Whether a document's language is one the site still configures: a document
+ * in no language always is, one in a language the site removed is not, and
+ * none is while the languages cannot be read (`locales` null). A read in a
+ * removed language falls back to the default language, which cannot answer
+ * for the translation, so such a reference is never judged readable.
+ */
+export function inConfiguredLanguage(
+  locale: string | null,
+  locales: ReadonlySet<string> | null
+): boolean {
+  return locale === null || locales?.has(locale) === true;
 }
 
 /** One read's worth of items: a slug, in a language, and what it answers for. */

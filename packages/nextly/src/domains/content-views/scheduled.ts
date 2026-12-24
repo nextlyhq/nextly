@@ -44,6 +44,8 @@ import {
   type DocumentRef,
 } from "../../services/dashboard/readable-headings";
 import type { ReadCaller } from "../../services/dashboard/readable-resources";
+import { inConfiguredLanguage } from "../../services/lib/document-visibility";
+import { configuredLocales } from "../i18n/configured-locales";
 import {
   ReleasesRepository,
   type ReleaseMemberRow,
@@ -343,10 +345,15 @@ async function walkScheduled(
 ): Promise<Walk> {
   const collections = new Set(types.collections);
   const singles = new Set(types.singles);
+  // A member in a language the site removed is never read: a read in it
+  // falls back to the default language, which cannot answer for the
+  // translation it schedules. Read once for the whole walk.
+  const locales = configuredLocales();
   const listed = (member: ReleaseMemberRow) =>
-    member.scopeKind === "single"
+    inConfiguredLanguage(member.locale, locales) &&
+    (member.scopeKind === "single"
       ? singles.has(member.scopeSlug)
-      : collections.has(member.scopeSlug);
+      : collections.has(member.scopeSlug));
   const rows: ContentViewRow[] = [];
   const positions: MemberPosition[] = [];
   let read = 0;
