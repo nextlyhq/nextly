@@ -132,6 +132,12 @@ const shape = (
           text({ name: "memo", access: { update: memoRule } }),
         ]
       : []),
+    // A group allowed only by an "open" rank, as a whole.
+    group({
+      name: "panel",
+      access: { update: badgeRule },
+      fields: [text({ name: "caption" })],
+    }),
     // A group whose words are guarded by the kind in the same row.
     group({
       name: "box",
@@ -350,9 +356,13 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
       return { path, ...(id === undefined ? {} : { id }), slug };
     }
 
-    /** Each language's tier as `tiers` gives it, written and published by a super admin. */
+    /**
+     * Each language's tier as `tiers` gives it, written and published by a super admin, over a
+     * document whose tiers are all "open".
+     */
     async function setTiers(path: string, tiers: Record<Locale, Tier>) {
       for (const locale of LOCALES) {
+        if (tiers[locale] === "open") continue;
         await by.ok(
           by.save(path, locale, { tier: tiers[locale], status: "published" })
         );
@@ -981,6 +991,38 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
         expect(await liveOf(path, "de", "box")).toEqual({
           kind: german,
           words: expected(german),
+        });
+      }
+    );
+
+    // A publish that puts a held change live with a group of its own judges the group over the
+    // document it publishes: a group rule that allows by a sibling lets it through where the
+    // sibling allows it, and the group is not left behind. The rank is every language's here, as
+    // a group's structure is shown in every language.
+    it.each(HOLDERS.flatMap(what => TIERS.map(rank => ({ what, rank }))))(
+      "reads the stored $rank rank on a German publish of $what's held change that sends a group",
+      async ({ what, rank }) => {
+        const { path } = await liveInAll(what, allAt("open"));
+        // The group stored while every rank allows it, then the rank.
+        for (const locale of LOCALES) {
+          await by.ok(
+            by.save(path, locale, {
+              rank: "open",
+              panel: { caption: "first" },
+              status: "published",
+            })
+          );
+          await by.ok(by.save(path, locale, { rank, status: "published" }));
+        }
+        await by.ok(by.save(path, "de", { title: "held de" }));
+        const answer = await editor.save(path, "de", {
+          panel: { caption: "changed" },
+          status: "published",
+        });
+        expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        expect(await liveOf(path, "de", "title")).toBe("held de");
+        expect(await liveOf(path, "de", "panel")).toEqual({
+          caption: expected(rank),
         });
       }
     );
