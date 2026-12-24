@@ -491,6 +491,56 @@ describe.each(getConfiguredTestDialects())(
       180_000
     );
 
+    it.runIf(dialect === "sqlite")(
+      "serves a registry's timestamps as they stand when the repair fails part way",
+      async () => {
+        const url = await deployed();
+        // A collection and a Single stored in milliseconds, with the repair
+        // owed, and the Singles' registry refusing the repair's update: the
+        // repair rewrites the collection's row, then fails on the Single's.
+        const setup = await adapterFor(url);
+        await setup.executeQuery(
+          `UPDATE "dynamic_collections" SET "created_at" = "created_at" * 1000 WHERE "slug" = '${KEPT}'`
+        );
+        await setup.executeQuery(
+          `UPDATE "dynamic_singles" SET "created_at" = "created_at" * 1000 WHERE "slug" = 'prso_banner'`
+        );
+        await setup.executeQuery(
+          `CREATE TRIGGER "prso_refuse_repair" BEFORE UPDATE ON "dynamic_singles" BEGIN SELECT RAISE(ABORT, 'refused'); END`
+        );
+        await new MetaService(setup, consoleLogger).set(
+          TIMESTAMP_REPAIR_META_KEY,
+          new Date().toISOString()
+        );
+        await setup.disconnect().catch(() => undefined);
+
+        await productionStart(url);
+        // The control: the repair ran and failed, so its mark is still owed.
+        expect(texts(() => true).some(text => REPAIR_SCAN_MS.test(text))).toBe(
+          true
+        );
+        const marker = await new MetaService(probe!, consoleLogger).getEntry(
+          TIMESTAMP_REPAIR_META_KEY
+        );
+        expect(
+          (
+            (marker.present ? marker.value : undefined) as
+              | { registries?: unknown }
+              | undefined
+          )?.registries
+        ).not.toBe(true);
+        const listed = (
+          await getService(
+            "collectionRegistryService"
+          ).getAllCollectionsForRead()
+        ).find(collection => collection.slug === KEPT);
+        expect(listed).toBeDefined();
+        // The collection's row as the repair rewrote it before it failed.
+        expect(new Date(listed!.createdAt).getUTCFullYear()).toBeLessThan(3000);
+      },
+      180_000
+    );
+
     it("serves a per-language table another process migrated into place, within five seconds, without a restart", async () => {
       const nextly = await productionStart(await deployed({ holdAside: true }));
       const spanishTitle = async () =>

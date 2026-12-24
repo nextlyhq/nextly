@@ -72,6 +72,28 @@ export async function provisionUserFieldsAtStart(): Promise<void> {
 }
 
 /**
+ * `repair`'s answer, with the registries' cached rows cleared where it rewrote one (`rewrote`) or
+ * failed, since a repair can rewrite rows before a later statement of it fails. A repair rewrites
+ * rows in place and moves no stored count, so the cached rows, which a production start keeps from
+ * its own reads before this runs (`keep-start-reads`), would go on serving the dates from before
+ * it. Cleared as a registry write clears them; a repair that changed nothing clears nothing.
+ */
+async function clearingAfter<T>(
+  repair: () => Promise<T>,
+  rewrote: (result: T) => boolean
+): Promise<T> {
+  let result: T;
+  try {
+    result = await repair();
+  } catch (error) {
+    clearRegistryRowCache();
+    throw error;
+  }
+  if (rewrote(result)) clearRegistryRowCache();
+  return result;
+}
+
+/**
  * SQLite's timestamp repairs, each once, under one mark.
  *
  * The first rewrites timestamps an older SQLite writer stored as text. It scans every table, and
@@ -94,10 +116,11 @@ async function repairSqliteTimestampsOnce(building: boolean): Promise<void> {
     );
     if (typeof done === "object" && done?.registries) return;
     const logger = getService("logger");
-    let textRepaired = 0;
     if (!done) {
-      const { repaired, columns } = await repairSqliteTimestamps(adapter);
-      textRepaired = repaired;
+      const { repaired, columns } = await clearingAfter(
+        () => repairSqliteTimestamps(adapter),
+        result => result.repaired > 0
+      );
       if (repaired > 0) {
         logger.info(
           `Repaired ${repaired} timestamp(s) stored as text in ${columns.length} column(s)`,
@@ -105,18 +128,15 @@ async function repairSqliteTimestampsOnce(building: boolean): Promise<void> {
         );
       }
     }
-    const registries = await repairSqliteRegistryTimestamps(adapter);
+    const registries = await clearingAfter(
+      () => repairSqliteRegistryTimestamps(adapter),
+      result => result.repaired > 0
+    );
     if (registries.repaired > 0) {
       logger.info(
         `Repaired the timestamps of ${registries.repaired} registry row(s) stored in milliseconds`
       );
     }
-    // A repair rewrites rows in place and moves no stored count, so the
-    // registries' cached rows, which a production start keeps from its own
-    // reads before this runs (`keep-start-reads`), would go on serving the
-    // dates from before it. Cleared, as a registry write clears them, once
-    // either repair changed a row.
-    if (textRepaired > 0 || registries.repaired > 0) clearRegistryRowCache();
     const mark: TimestampRepairsDone = {
       at: new Date().toISOString(),
       registries: true,

@@ -28,7 +28,6 @@ import type {
 import type { NextlyServiceConfig } from "../di/register";
 import { clearRegistryRowCache } from "../domains/dynamic-collections/services/collection-row-cache";
 import { declaredSlugsOf } from "../domains/dynamic-collections/services/removed-from-code";
-import { forgetEveryCompanionReadiness } from "../domains/i18n/runtime/companion-readiness";
 import { consoleLogger } from "../shared/types";
 
 import { isProductionStart } from "./production-start";
@@ -161,11 +160,10 @@ interface ReloadDeps {
  */
 async function runReload(label: string, creates: boolean): Promise<boolean> {
   // A reload follows a change to the registry made outside the registry
-  // services (a migration, a schema apply), so the cached rows go first, and
-  // in production the translation-table verdicts with them
-  // (`forgetReadinessForReload`), resolved again below before it answers.
+  // services (a migration, a schema apply), so the cached rows go first. In
+  // production the translation-table verdicts are worked out again below and
+  // replace the old ones at once, before it answers (`resolveReadinessAgain`).
   clearRegistryRowCache();
-  forgetReadinessForReload();
   try {
     const deps = await resolveDeps(label, creates);
     if (!deps) return false;
@@ -245,31 +243,27 @@ async function runReload(label: string, creates: boolean): Promise<boolean> {
 }
 
 /**
- * In production, every remembered translation-table verdict forgotten: the change the reload
- * follows may have made or dropped one, which a production process otherwise remembers until it
- * learns of a schema change. A development process trusts a verdict for its time limit only, so
- * it keeps them.
- */
-function forgetReadinessForReload(): void {
-  if (isProductionStart()) forgetEveryCompanionReadiness();
-}
-
-/**
- * Every translated entity's translation table resolved again, from one listing of the tables,
- * once a production reload has forgotten their verdicts (`forgetReadinessForReload`): a write
- * inside a caller's own transaction reads only a remembered verdict (`cachedCompanionReadiness`),
- * and with none it refuses as it would for a missing table, so the reload answers only once they
- * are back. The registries it lists are read once each, into the cache their next lookups read
- * anyway. Nothing in development, which forgot nothing. Never throws: a failure is logged, and
- * the tables resolve on use.
+ * In production, every translated entity's translation table worked out again, from one listing
+ * of the tables, its verdict replacing the old one at once (`replaceCompanionReadiness`): the
+ * change the reload follows may have made or dropped one, which a production process otherwise
+ * remembers until it learns of a schema change. Until then the old verdicts answer, so a write
+ * inside a transaction already under way, which reads only a remembered verdict
+ * (`cachedCompanionReadiness`), is not left with none. The registries it lists are read once
+ * each, into the cache their next lookups read anyway. Nothing in development, where a verdict
+ * is trusted for its time limit only. Never throws: a failure is logged, and the old verdicts
+ * stay.
  */
 async function resolveReadinessAgain(label: string): Promise<void> {
   if (!isProductionStart()) return;
-  const [{ getService }, { resolveEveryCompanionReadiness }] =
-    await Promise.all([
-      import("../di/service-access"),
-      import("./warm-companion-readiness"),
-    ]);
+  const [
+    { getService },
+    { resolveEveryCompanionReadiness },
+    { replaceCompanionReadiness },
+  ] = await Promise.all([
+    import("../di/service-access"),
+    import("./warm-companion-readiness"),
+    import("../domains/i18n/runtime/companion-readiness"),
+  ]);
   await resolveEveryCompanionReadiness({
     adapter: getService("adapter"),
     registries: {
@@ -281,6 +275,7 @@ async function resolveReadinessAgain(label: string): Promise<void> {
       warn: (message, meta) => consoleLogger.warn(`${label} ${message}`, meta),
     },
     when: "after a schema reload",
+    resolve: replaceCompanionReadiness,
   });
 }
 

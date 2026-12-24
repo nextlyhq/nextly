@@ -142,10 +142,11 @@ export function startCompanionReadinessWarmUp(deps: {
 
 /**
  * Every translated entity's translation table resolved, all at once, and awaited: the warm-up's
- * step at boot, and the registry reload's once a schema change has forgotten every verdict
- * (`reloadDynamicTables`), so a write inside a caller's own transaction finds them remembered
- * again. One catalogue read where the adapter lists its tables, so the statements do not grow
- * with the number of translated entities.
+ * step at boot (`resolveCompanionsReady`, the default `resolve`), and the registry reload's once a
+ * schema change may have made or dropped one (`replaceCompanionReadiness`, which puts every
+ * verdict in place at once), so a write inside a caller's own transaction finds them remembered.
+ * One catalogue read where the adapter lists its tables, so the statements do not grow with the
+ * number of translated entities.
  *
  * Never throws: a failure is logged as a code, `when` saying at which step, and the tables then
  * resolve on use. Once `stopped` answers true it reads nothing more and logs nothing.
@@ -156,6 +157,10 @@ export async function resolveEveryCompanionReadiness(deps: {
   logger: Pick<Logger, "warn">;
   when: string;
   stopped?: () => boolean;
+  resolve?: (
+    adapter: CompanionIntrospectAdapter,
+    companionTableNames: readonly string[]
+  ) => Promise<void>;
 }): Promise<void> {
   const stopped = (): boolean => deps.stopped?.() === true;
   // A failure is logged only while the step is wanted: once its teardown stopped it, nothing
@@ -178,7 +183,7 @@ export async function resolveEveryCompanionReadiness(deps: {
   }
   if (stopped()) return;
   try {
-    await resolveCompanionsReady(
+    await (deps.resolve ?? resolveCompanionsReady)(
       deps.adapter,
       entities.map(entity => entity.companionTable)
     );
