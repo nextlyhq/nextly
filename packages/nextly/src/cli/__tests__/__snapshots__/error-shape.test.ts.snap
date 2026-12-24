@@ -1403,6 +1403,13 @@ exports[`each code, as a command ends with it > I18N_RESTORE_KIND_INVALID 1`] = 
   Docs: https://nextlyhq.com/docs/cli/errors/i18n-restore-kind-invalid  (I18N_RESTORE_KIND_INVALID)"
 `;
 
+exports[`each code, as a command ends with it > IN_TRASH_WITH_OTHERS 1`] = `
+"✗ An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written.
+  Why:  Writing it back would take its record out of the trash, and with it the copies the trash keeps of the entries deleted with it, without emptying their collections being judged. Nothing of the entry was written.
+  Next: Restore it from the trash with \`nextly trash restore <id>\`, which brings back the entries deleted with it too, then run the command again.
+  Docs: https://nextlyhq.com/docs/cli/errors/in-trash-with-others  (IN_TRASH_WITH_OTHERS)"
+`;
+
 exports[`each code, as a command ends with it > INIT_ANSWERS_REQUIRED 1`] = `
 "✗ Nextly was not initialized, and nothing was written.
   Why:  \`nextly init\` asks where collections go and whether to add an example, and no terminal is attached to ask (or \`--non-interactive\` was given, or \`CI\` is set).

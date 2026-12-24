@@ -26,6 +26,10 @@ import { resolveRoute } from "@admin/lib/routing";
 import type { PluginMetadata } from "@admin/types/branding";
 
 import {
+  clearDocumentViews,
+  registerDocumentViews,
+} from "../document-view-registry";
+import {
   arePluginPagesKnown,
   clearPluginPages,
   setPluginPagesKnown,
@@ -72,6 +76,7 @@ beforeEach(() => {
 
 afterEach(() => {
   clearPluginPages();
+  clearDocumentViews();
   setPluginPagesKnown(false);
 });
 
@@ -193,6 +198,63 @@ describe("once the registry is known", () => {
     act(() => rerender({ plugins: [] }));
 
     draw(ADDRESS);
+
+    expect(screen.getByText("Page Not Found")).toBeInTheDocument();
+  });
+});
+
+// The page builder opens at a document view's address. Document views are registered from the
+// same admin-meta answer as plugin pages, so a direct load or a reload of the builder resolves the
+// address before its view exists.
+describe("a document view's address, as the page builder's, loaded directly", () => {
+  const PATH = "/admin/collections/pages/e1/builder";
+
+  it("holds a loading state before views are known, never the not-found page", () => {
+    brandingStatus.isPending = true;
+    expect(resolveRoute(PATH, "?field=layout").routeType).toBe("private");
+
+    draw(PATH);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading");
+    expect(screen.queryByText("Page Not Found")).toBeNull();
+  });
+
+  it("holds a Single's view too", () => {
+    draw("/admin/singles/homepage/builder");
+
+    expect(screen.getByRole("status")).toHaveTextContent("Loading");
+  });
+
+  it("shows an error with a retry, not an endless hold, when admin-meta failed", () => {
+    brandingStatus.isUnavailable = true;
+    const client = new QueryClient();
+    const refetch = vi.spyOn(client, "refetchQueries").mockResolvedValue();
+
+    draw(PATH, client);
+
+    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("Page Not Found")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(refetch).toHaveBeenCalledWith({ queryKey: ADMIN_WORKSPACE_KEY });
+  });
+
+  it("is the entry's builder once views are known and the builder is declared", () => {
+    registerDocumentViews([
+      { slug: "pages", path: "builder", component: "@acme/pb/admin#Builder" },
+    ]);
+    setPluginPagesKnown(true);
+
+    expect(resolveRoute(PATH, "?field=layout").params).toEqual({
+      slug: "pages",
+      id: "e1",
+      view: "builder",
+    });
+  });
+
+  it("is not found once views are known and no plugin declared it", () => {
+    setPluginPagesKnown(true);
+
+    draw(PATH);
 
     expect(screen.getByText("Page Not Found")).toBeInTheDocument();
   });

@@ -108,6 +108,7 @@
   "INPUT_REFUSED": "A command refused something it was given or read as not valid, for the reason its message names.",
   "INTERRUPTED_BEFORE_START": "The command was interrupted while it waited to take a schema lock, before it changed anything.",
   "INVALID_SNAPSHOT": "A migration's snapshot file is not valid JSON, or not a snapshot this version of Nextly reads.",
+  "IN_TRASH_WITH_OTHERS": "An entry written back under its own id is in the trash with other entries its deletion took with it, so it was not written.",
   "LEGACY_BOOKKEEPING_FOUND": "The database still has the migration bookkeeping tables of an earlier Nextly release.",
   "LOCALIZATION_NOT_PROVISIONED": "`db:sync` could not create the translation tables of a localized entity, so its translations cannot be written or read.",
   "LOCAL_OWNER_GONE": "The person chosen with `nextly whoami --set` for this project and database is deactivated, deleted or has not finished signing up, so the command line acts as no one.",

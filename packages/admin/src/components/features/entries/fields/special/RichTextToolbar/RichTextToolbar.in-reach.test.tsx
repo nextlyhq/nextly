@@ -1,7 +1,7 @@
 /**
  * The rich-text toolbar within reach while writing: the toolbar stays at the top of the editor's
  * scrolling area as a long text scrolls under it, selected text gets its own small toolbar beside
- * it, and a field that takes images offers Insert image as a button of its own.
+ * it, and a field that takes images offers Add image as a button of its own.
  *
  * The selection toolbar never takes the focus from the text: it appears as text is selected, its
  * buttons act without moving the focus, Escape closes it, and Alt+F10 moves the focus into it on
@@ -177,7 +177,7 @@ describe("the rich-text toolbar stays in view", () => {
   });
 });
 
-describe("Insert image, as a button of its own", () => {
+describe("Add image, as a button of its own", () => {
   it("is offered where the field takes images, and opens the image picker", async () => {
     const { editor } = await mount();
     const opened = vi.fn(() => true);
@@ -190,7 +190,7 @@ describe("Insert image, as a button of its own", () => {
     const toolbar = within(
       screen.getByRole("toolbar", { name: "Text formatting" })
     );
-    fireEvent.click(toolbar.getByRole("button", { name: "Insert image" }));
+    fireEvent.click(toolbar.getByRole("button", { name: "Add image" }));
 
     expect(opened).toHaveBeenCalledTimes(1);
     stop();
@@ -202,7 +202,7 @@ describe("Insert image, as a button of its own", () => {
       screen.getByRole("toolbar", { name: "Text formatting" })
     );
 
-    expect(toolbar.queryByRole("button", { name: "Insert image" })).toBeNull();
+    expect(toolbar.queryByRole("button", { name: "Add image" })).toBeNull();
   });
 });
 

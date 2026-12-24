@@ -20,7 +20,11 @@ import {
   clearActiveExtensionSchema,
 } from "../domains/schema/extension/active-schema";
 
-import { failingSingletons } from "./shared-module-guards-policy";
+import {
+  failingSingletons,
+  singletonKeys,
+  singletonName,
+} from "./shared-module-guards-policy";
 
 afterAll(() => {
   if (activeExtensionSchema() === null) return;
@@ -31,15 +35,6 @@ afterAll(() => {
 });
 
 /**
- * The process-wide singletons nextly keeps on `globalThis`, so they survive a
- * module being loaded twice under Next.js: the hook, route and filter
- * registries, the DI container, the event bus, flags, factories and the rest.
- * Each is named `__nextly<something>`, so one prefix finds all of them,
- * including ones added after this file was written.
- */
-const SINGLETON = /^__nextly/;
-
-/**
  * Singletons the test setup itself changes after every test, so a change in
  * them says nothing about the file: `setup.ts` reads the aborted-transaction
  * sightings after each test, which creates the list on the first read and
@@ -47,8 +42,15 @@ const SINGLETON = /^__nextly/;
  */
 const SETUP_OWNED = new Set(["__nextly_abortedTransactionSightings"]);
 
-function watched(name: string): boolean {
-  return SINGLETON.test(name) && !SETUP_OWNED.has(name);
+/**
+ * The singletons this guard puts back: every one `singletonKeys` finds on
+ * `globalThis` (`__nextly*` names, and `Symbol.for("nextly/…")` keys), except
+ * those the setup owns.
+ */
+function watchedKeys(): PropertyKey[] {
+  return singletonKeys(globalThis).filter(
+    key => typeof key !== "string" || !SETUP_OWNED.has(key)
+  );
 }
 
 type Collection = Map<unknown, unknown> | Set<unknown> | unknown[];
@@ -61,7 +63,9 @@ type Collection = Map<unknown, unknown> | Set<unknown> | unknown[];
  */
 interface Slot {
   owner: Record<PropertyKey, unknown>;
-  key: string;
+  key: PropertyKey;
+  /** The singleton's name in a report (`singletonName`). */
+  singleton: string;
   /** The slot's name in a report: the global, or `global.field`. */
   label: string;
   had: boolean;
@@ -80,13 +84,15 @@ function entriesOf(value: unknown): unknown[] | null {
 
 function slot(
   owner: Record<PropertyKey, unknown>,
-  key: string,
-  label = key
+  key: PropertyKey,
+  singleton: string,
+  label = singleton
 ): Slot {
   const value = owner[key];
   return {
     owner,
     key,
+    singleton,
     label,
     had: key in owner,
     value,
@@ -104,15 +110,19 @@ const GLOBALS = globalThis as unknown as Record<PropertyKey, unknown>;
 
 /** Every singleton and each of its fields, as they stand now. */
 function slots(): Slot[] {
-  return Object.getOwnPropertyNames(globalThis)
-    .filter(watched)
-    .flatMap(name => {
-      const value = GLOBALS[name];
-      const fields = fieldsOf(value).map(field =>
-        slot(value as Record<PropertyKey, unknown>, field, `${name}.${field}`)
-      );
-      return [slot(GLOBALS, name), ...fields];
-    });
+  return watchedKeys().flatMap(key => {
+    const name = singletonName(key);
+    const value = GLOBALS[key];
+    const fields = fieldsOf(value).map(field =>
+      slot(
+        value as Record<PropertyKey, unknown>,
+        field,
+        name,
+        `${name}.${field}`
+      )
+    );
+    return [slot(GLOBALS, key, name), ...fields];
+  });
 }
 
 function sameEntries(a: unknown[] | null, b: unknown[] | null): boolean {
@@ -130,7 +140,7 @@ function sameEntry(a: unknown, b: unknown): boolean {
 
 /** Whether a slot still holds what it held: the same value, the same entries. */
 function unchanged(kept: Slot): boolean {
-  const now = slot(kept.owner, kept.key, kept.label);
+  const now = slot(kept.owner, kept.key, kept.singleton, kept.label);
   if (now.had !== kept.had || !Object.is(now.value, kept.value)) return false;
   if (kept.entries === null || now.entries === null)
     return kept.entries === now.entries;
@@ -165,7 +175,7 @@ function restore(kept: Slot): void {
 }
 
 let atStart: Slot[] = [];
-let namesAtStart = new Set<string>();
+let namesAtStart = new Set<PropertyKey>();
 
 beforeAll(() => {
   atStart = slots();
@@ -182,11 +192,9 @@ beforeAll(() => {
 // the next file, so that also fails the file, naming the singleton.
 afterAll(() => {
   const changed = atStart.filter(kept => !unchanged(kept));
-  const created = Object.getOwnPropertyNames(globalThis).filter(
-    name => watched(name) && !namesAtStart.has(name)
-  );
+  const created = watchedKeys().filter(key => !namesAtStart.has(key));
   for (const kept of changed) restore(kept);
-  for (const name of created) delete GLOBALS[name];
+  for (const key of created) delete GLOBALS[key];
   const names = failingSingletons(changed);
   if (names.length === 0) return;
   expect.fail(

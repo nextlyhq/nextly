@@ -95,6 +95,18 @@ export function nextlyJobsPgColumns() {
     // by the unique index rather than run twice. NULL on every other row.
     releasedDedupeKey: text("released_dedupe_key"),
 
+    // A recurring job that keeps failing (see `domains/jobs/job-stuck`). The
+    // fingerprint of the last failed attempt, so two failures can be told to
+    // be the same error; when the job ran out of attempts and became Stuck,
+    // kept on the row that stays queued under its dedupe key; and the
+    // fingerprint last reported and when, so the same error is reported
+    // once and a changed one at most once a day. NULL on every other row,
+    // and on every row written before these columns existed.
+    errorFingerprint: text("error_fingerprint"),
+    stuckSince: timestamp("stuck_since", { withTimezone: true }),
+    alertedFingerprint: text("alerted_fingerprint"),
+    alertedAt: timestamp("alerted_at", { withTimezone: true }),
+
     createdAt: timestamp("created_at", { withTimezone: true })
       .$defaultFn(() => new Date())
       .notNull(),

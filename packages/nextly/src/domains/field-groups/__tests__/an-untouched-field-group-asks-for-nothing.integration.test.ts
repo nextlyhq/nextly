@@ -620,31 +620,24 @@ describeEachDialectAndStorage(
         // today, and none of those answers touches the first language's text:
         // - kept by part, German's change holds the instance with its required text left blank,
         //   and publishing German needs German's required text: refused, rightly;
-        // - kept whole, an entry's German change began before English published the group, the
-        //   shared value it holds is out of date: the take-the-live-values refusal;
-        // - kept whole, a Single counts the group German's form sent as an edit of its own.
+        // - kept whole, German's change holds the group as German's form sent it, which differs
+        //   from the live one: a publish of German alone would write it, so it is told to take
+        //   the shared part with it, an entry as a Single, since a publish of chosen languages
+        //   judges a change's field groups too.
         const german = await by.publish(path, { locales: ["de"] });
         const error = german.json.error as Doc;
-        expect(german.status, JSON.stringify(german.json)).toBe(
-          perLanguageStorage || kind === "Single" ? 400 : 409
-        );
+        expect(german.status, JSON.stringify(german.json)).toBe(400);
         if (perLanguageStorage) {
           expect((error.data as Doc).errors).toEqual([
             expect.objectContaining({ path: "kind", code: "REQUIRED" }),
           ]);
-        } else if (kind === "Single") {
+        } else {
           expect((error.data as Doc).errors).toEqual([
             expect.objectContaining({
               path: "hero",
               code: "SHARED_EDITS_PENDING",
             }),
           ]);
-        } else {
-          expect(error.code).toBe("CONFLICT");
-          expect(error.data).toMatchObject({
-            reason: "shared-fields-out-of-date",
-            fields: ["hero"],
-          });
         }
         expect(one((await by.read(path, "en")).hero)?.kind).toBe("Art");
       });

@@ -82,10 +82,12 @@ import {
 } from "./notice-query";
 import {
   NoticeSettings,
+  siteEmailOf,
   type NoticeSetting,
   type NoticeSettingChange,
 } from "./notice-settings";
 import { queueNoticeSummary, summaryTiming } from "./notice-summary-queue";
+import { isSystemAlertsAudience, nobodyReceivesWarning } from "./system-alerts";
 
 export { NOTICE_TABS, type NoticeTab } from "./notice-query";
 
@@ -420,6 +422,12 @@ export async function kindVisibleTo(
   ) {
     return false;
   }
+  if (
+    kind.alsoHolding !== undefined &&
+    !(await holdsAudience(userId, kind.alsoHolding))
+  ) {
+    return false;
+  }
   return kind.visible === undefined || kind.visible(userId, recording);
 }
 
@@ -439,6 +447,9 @@ export class NoticesService {
   /** Once seen, the table stays; absence is probed again on each call. */
   private tableKnownPresent = false;
   private warnedMissing = false;
+
+  /** Says, at most hourly per kind, that a system alert reaches nobody. */
+  private readonly warnNobodyReceives: ReturnType<typeof nobodyReceivesWarning>;
 
   /** Each person's notification settings, read and written on the same db. */
   private readonly settings: NoticeSettings;
@@ -462,6 +473,7 @@ export class NoticesService {
     }
   ) {
     this.settings = new NoticeSettings(deps.db);
+    this.warnNobodyReceives = nobodyReceivesWarning(deps.logger);
   }
 
   /**
@@ -599,8 +611,16 @@ export class NoticesService {
    * Record an alert for everyone its kind's audience reaches now, each their
    * own item: a person who has it already is left as they are (the same
    * occurrence again), and a person given the permission since receives it.
-   * Read and written on the pool, one person at a time, never inside a
-   * transaction: the holders are read first, and the writes follow.
+   * Of the audience's holders, only those who also hold the kind's
+   * `alsoHolding`, found the same way, are written for, so nobody holds an
+   * item they could never be shown. Read and written on the pool, one person
+   * at a time, never inside a transaction: the holders are read first, and
+   * the writes follow.
+   *
+   * A system alert that reaches nobody (no one holds "Receive system alerts"
+   * and can open its screen) is recorded for nobody, and the install says so
+   * in its log at most once an hour for each kind; its own screen shows the
+   * problem.
    *
    * @returns each person's write, with whom it was for, in no particular
    *   order
@@ -622,8 +642,17 @@ export class NoticesService {
       });
     }
     if (!(await this.tablePresent())) return [];
+    const also = input.kind.alsoHolding;
+    const alsoHeld = also === undefined ? null : new Set(await holders(also));
+    const held = await holders(audience);
+    const recipients = held.filter(
+      userId => alsoHeld === null || alsoHeld.has(userId)
+    );
+    if (recipients.length === 0 && isSystemAlertsAudience(audience)) {
+      this.warnNobodyReceives(input.kind.key, held.length, also);
+    }
     const results: AudienceRecordResult[] = [];
-    for (const userId of await holders(audience)) {
+    for (const userId of recipients) {
       results.push({ ...(await this.record({ ...input, userId })), userId });
     }
     return results;
@@ -1170,8 +1199,10 @@ export class NoticesService {
   }
 
   /**
-   * Whether this person's Email is on for a kind: what a notice's email asks
-   * as it is sent, so turning it off stops one already queued.
+   * Whether a kind's email goes to this person: their Email is on for it, and
+   * the kind's site switch over its email, where it has one, is not off
+   * (such as "Email system alerts"). What a notice's email asks as it is
+   * sent, so turning either off stops one already queued.
    *
    * @experimental
    */
@@ -1179,7 +1210,8 @@ export class NoticesService {
     userId: string,
     kind: NoticeKind<unknown>
   ): Promise<boolean> {
-    return this.settings.emailOn(userId, kind);
+    if (!(await this.settings.emailOn(userId, kind))) return false;
+    return (await siteEmailOf(kind)) !== "off";
   }
 
   /**

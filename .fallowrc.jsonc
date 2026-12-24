@@ -83,6 +83,11 @@
     // Loaded by its path by `nextly migrate:create --plugin`, which reads its
     // default export to write the AI plugin's migrations; nothing imports it.
     "packages/plugin-ai/src/schema/definition.ts",
+    // Named only as paths by the playground's first-start test: the start
+    // script is run by `tsx` in a process of its own, and the configuration is
+    // copied into a scratch project as its `nextly.config.ts`.
+    "apps/playground/src/first-start/start-once.ts",
+    "apps/playground/src/first-start/website.config.ts",
   ],
 
   // A lazy import, an `import()` inside a function, loads nothing when the

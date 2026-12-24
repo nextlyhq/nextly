@@ -256,7 +256,10 @@ describe("version capture on update (integration)", () => {
     // A published main row with a draft German translation. A shared-field write
     // at German folds in that translation and tags the snapshot German — its
     // status must be the German draft, not the published main-row status, or
-    // restoring this snapshot would publish the translation.
+    // restoring this snapshot would publish the translation. English is live,
+    // so the write changes a shared value English shows: it is held as German's
+    // pending change until a publish of the shared part, server code's save
+    // included, and the version it records is that held change's.
     current = await createTestNextly({
       singles: [
         defineSingle({
@@ -293,14 +296,26 @@ describe("version capture on update (integration)", () => {
       { overrideAccess: true, locale: "de" }
     );
 
+    // Held: English still shows the shared value it published.
+    const live = (await current.nextly.findSingle({
+      slug: "preferences",
+      locale: "en",
+    } as never)) as { siteName?: unknown };
+    expect(live.siteName).toBe("Acme");
+
     const rows = await versions(current, "preferences");
     const latest = rows[rows.length - 1];
-    const snapshot = latest.snapshot as { status?: string; tagline?: string };
+    const snapshot = latest.snapshot as {
+      status?: string;
+      siteName?: string;
+      tagline?: string;
+    };
     expect(latest.locale).toBe("de");
-    // Both the version's recorded status and the snapshot's own status field are
-    // the German draft, not the published main row's.
+    // The version's recorded status is the German draft, and its snapshot names
+    // no published status of its own: restoring it publishes nothing.
     expect(latest.status).toBe("draft");
-    expect(snapshot.status).toBe("draft");
+    expect(snapshot.status).not.toBe("published");
+    expect(snapshot.siteName).toBe("Acme 2");
     expect(snapshot.tagline).toBe("hallo");
   });
 
