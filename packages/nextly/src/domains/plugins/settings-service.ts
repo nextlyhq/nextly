@@ -18,7 +18,14 @@ import { isDeepStrictEqual } from "node:util";
 import type { ZodObject, ZodRawShape, ZodType } from "zod";
 
 import { NextlyError } from "../../errors/nextly-error";
+import { isProductionStart } from "../../init/production-start";
 import { getNextlyLogger } from "../../observability/logger";
+import {
+  followValue,
+  followedState,
+  markFollowedChanged,
+  type FollowedState,
+} from "../../shared/lib/followed-value";
 import { secretGenerations } from "../../shared/lib/secret-generations";
 
 import {
@@ -142,6 +149,13 @@ export interface PluginSettingsServiceDeps {
   store: PluginSettingsStore;
   /** The current secret, and any retired ones still able to read old rows. */
   secrets: () => string[];
+  /**
+   * What identifies the database the rows are read from, which the followed
+   * read in production is kept by: the handle every service of one database
+   * is built from, so the seal at start and the plugin's own reads share it.
+   * Absent, the store.
+   */
+  followKey?: object;
 }
 
 /** A marker only this module writes, so a decrypt is never attempted on plain JSON. */
@@ -365,6 +379,21 @@ interface DecodedSettings {
    * such a leaf decrypted, and a rewrite stored it as plaintext.
    */
   sealedPaths: Map<string, string[][]>;
+}
+
+/**
+ * How long this process reuses one read of a plugin's stored settings in
+ * production, the bound on how long a save another copy of the app made goes
+ * unseen. The general settings' bound (`GENERAL_SETTINGS_READ_INTERVAL_MS`),
+ * since both are values every copy reads and this one follows.
+ */
+export const PLUGIN_SETTINGS_READ_INTERVAL_MS = 2000;
+
+/** One plugin's followed stored rows, by owner. */
+function followedSettingsOf(
+  owner: string
+): FollowedState<PluginSettingRow[]> {
+  return followedState<PluginSettingRow[]>(`nextly_plugin_settings:${owner}`);
 }
 
 export class PluginSettingsService {
@@ -630,7 +659,7 @@ export class PluginSettingsService {
     // unrelated `clientId` edit is the shape that costs the most.
     let changedKeys: string[] = [];
     const inTransaction = opts?.inTransaction;
-    await this.deps.store.mutate(
+    await this.mutateStored(
       this.deps.owner,
       Object.keys(patch),
       stored => {
@@ -1023,10 +1052,10 @@ export class PluginSettingsService {
    * value is not stored as plain text by then.
    */
   async sealStored(): Promise<void> {
-    const rows = await this.deps.store.read(this.deps.owner);
+    const rows = await this.storedRows();
     const decoded = this.decodeRows(rows);
     if (!rows.some(row => this.owesRepair(row, decoded))) return;
-    await this.deps.store.mutate(
+    await this.mutateStored(
       this.deps.owner,
       [],
       stored => this.rowsForUpdate(stored, {}, undefined).rows
@@ -1066,6 +1095,47 @@ export class PluginSettingsService {
   }
 
   /**
+   * The plugin's stored rows.
+   *
+   * In production they are followed, as the general settings are
+   * (`followValue`): read at most once every
+   * {@link PLUGIN_SETTINGS_READ_INTERVAL_MS} by this process, the read shared
+   * by every caller in the interval, and read again at once after a write
+   * here ({@link mutateStored}). So the seal at start and every read soon
+   * after it share one read of the table, and a save another copy of the app
+   * makes is read within the interval. A development process reads them on
+   * every call, as before.
+   */
+  private async storedRows(): Promise<PluginSettingRow[]> {
+    const read = () => this.deps.store.read(this.deps.owner);
+    if (!isProductionStart()) return read();
+    const rows = await followValue(
+      followedSettingsOf(this.deps.owner),
+      this.deps.followKey ?? this.deps.store,
+      read,
+      { intervalMs: PLUGIN_SETTINGS_READ_INTERVAL_MS }
+    );
+    return rows ?? [];
+  }
+
+  /**
+   * A write of the plugin's stored rows, after which the next read reads
+   * them again rather than answering with the rows from before it.
+   */
+  private async mutateStored(
+    ...args: Parameters<PluginSettingsStore["mutate"]>
+  ): Promise<void> {
+    try {
+      await this.deps.store.mutate(...args);
+    } finally {
+      // Marked whether the write committed or not: a write that failed part
+      // way may still have changed a row on a dialect whose statements commit
+      // as they run, and a read again costs one statement.
+      markFollowedChanged(followedSettingsOf(this.deps.owner));
+    }
+  }
+
+  /**
    * The stored settings, decoded, after any repair a read owes them.
    *
    * Two repairs, both through the store's serialized mutation so they race
@@ -1076,16 +1146,14 @@ export class PluginSettingsService {
    * each leaves a row in a state the manifest or the rotation says it is not.
    */
   private async readStored(): Promise<DecodedSettings> {
-    const rows = await this.deps.store.read(this.deps.owner);
+    const rows = await this.storedRows();
     const decoded = this.decodeRows(rows);
     if (rows.some(row => this.owesRepair(row, decoded))) {
-      await this.deps.store
-        .mutate(
-          this.deps.owner,
-          [],
-          stored => this.rowsForUpdate(stored, {}, undefined).rows
-        )
-        .catch((error: unknown) => {
+      await this.mutateStored(
+        this.deps.owner,
+        [],
+        stored => this.rowsForUpdate(stored, {}, undefined).rows
+      ).catch((error: unknown) => {
           getNextlyLogger().warn({
             kind: "plugin-settings-secret-repair-failed",
             plugin: this.deps.owner,
