@@ -6581,6 +6581,7 @@ export class CollectionMutationService extends BaseService {
         companion?.localizedFields ?? [],
         tx.getDrizzle()
       ),
+      entity: collection,
       createdBy: params.user?.id ?? null,
       maxPerDoc: (collection as { versions?: ResolvedVersionsConfig | null })
         .versions?.maxPerDoc,

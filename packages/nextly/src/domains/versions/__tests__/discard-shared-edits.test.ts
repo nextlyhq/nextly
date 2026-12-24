@@ -22,6 +22,7 @@ describe("holdsNothingUncompared", () => {
       { name: "lines", type: "repeater" },
     ],
     refs: [{ name: "lines", sharedStructure: LINES }],
+    entity: {},
     comparison: {
       shared: ["sharedFlag", "pin", "lines"],
       live: {
@@ -69,6 +70,31 @@ describe("holdsNothingUncompared", () => {
       )
     ).toBe(false);
   });
+
+  // Broken by judging without the record: a field named `status` is the lifecycle's only where
+  // there is Draft/Published; elsewhere it is a shared value a publish compares.
+  it("compares a field named status only where it is not the lifecycle's", () => {
+    const withStatus = {
+      ...input,
+      fields: [...input.fields, { name: "status", type: "text" }],
+      comparison: {
+        shared: [...input.comparison.shared, "status"],
+        live: { ...input.comparison.live, status: "open" },
+      },
+    };
+    const draft = {
+      sharedFlag: "live",
+      pin: "hash-1",
+      lines: [{ id: "r1" }],
+      status: "closed",
+    };
+    expect(holdsNothingUncompared(draft, { ...withStatus, entity: {} })).toBe(
+      true
+    );
+    expect(
+      holdsNothingUncompared(draft, { ...withStatus, entity: { status: true } })
+    ).toBe(false);
+  });
 });
 
 describe("discardSharedEdits", () => {
@@ -89,6 +115,7 @@ describe("discardSharedEdits", () => {
         languageLive: { sharedFlag: "live" },
         fields: [{ name: "sharedFlag", type: "text" }],
         refs: [],
+        entity: {},
         createdBy: null,
         rulesIn: () => () => Promise.resolve(),
         byPart: {

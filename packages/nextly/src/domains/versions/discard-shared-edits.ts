@@ -64,6 +64,8 @@ export interface SharedDiscardInput {
   fields: readonly unknown[];
   /** The translations table's fields, each container's shape read with its components. */
   refs: readonly { name: string; sharedStructure?: SharedStructureShape }[];
+  /** The collection's or Single's record, which says whether `status` is the lifecycle's. */
+  entity: unknown;
   createdBy: string | null;
   maxPerDoc?: number | false;
   /** The caller's field rules for an update, as asked in a language, applied to a document in place. */
@@ -136,6 +138,7 @@ export async function discardSharedEdits(
     wholeChangeSharedEdits({
       comparison: { shared, views, live },
       fields: input.fields,
+      entity: input.entity,
       refs: input.refs,
       change,
     });
@@ -221,13 +224,13 @@ function ruledDocuments(
  */
 export function holdsNothingUncompared(
   snapshot: Record<string, unknown>,
-  input: Pick<SharedDiscardInput, "fields" | "refs"> & {
+  input: Pick<SharedDiscardInput, "fields" | "refs" | "entity"> & {
     comparison: Pick<SharedDiscardInput["comparison"], "shared" | "live">;
   }
 ): boolean {
   const structured = structuredShapes(input.refs);
   const compared = new Set(
-    comparedSharedFields(input.comparison.shared, input.fields)
+    comparedSharedFields(input.comparison.shared, input.fields, input.entity)
   );
   return Object.entries(snapshot).every(([name, value]) => {
     const shape = structured.get(name);

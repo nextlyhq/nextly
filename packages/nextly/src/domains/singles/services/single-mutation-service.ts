@@ -1999,6 +1999,7 @@ export class SingleMutationService extends BaseService {
       comparison,
       languageLive: await textIn(locale),
       fields: singleMeta.fields,
+      entity: singleMeta,
       // Each container's shape read with the components it places, as a save splits it.
       refs: await withComponentShapes(
         companion.localizedFields,
