@@ -150,12 +150,15 @@ export function queuedJobOf(
 }
 
 /**
- * The installed site's queue: its repository, and what the domain's Retry and Cancel need. Read
- * from the site's services, which a door that keeps runs has started.
+ * The installed site's queue: its repository, its job types, and what the domain's Retry and
+ * Cancel need. Read from the site's services, which a door that keeps runs has started. What Retry
+ * and Cancel need (the database's row locks, the run-as check, the alerts) is gathered only when
+ * one of them runs, so reading the queue asks for no more than a read needs.
  */
 export interface SiteQueue {
   readonly repository: JobsRepository;
-  readonly deps: JobPersonActionDeps;
+  readonly registry: JobRegistry;
+  deps(): JobPersonActionDeps;
 }
 
 export function siteQueue(): SiteQueue {
@@ -166,7 +169,8 @@ export function siteQueue(): SiteQueue {
   }
   return {
     repository: container.get<JobsRepository>("jobsRepository"),
-    deps: installedJobPersonActionDeps(),
+    registry: container.get<JobRegistry>("jobRegistry"),
+    deps: installedJobPersonActionDeps,
   };
 }
 
@@ -235,7 +239,7 @@ export async function queuedJobsPage(
         : { before: { createdAt: before.at, id: before.id } }),
     });
     for (const row of rows) {
-      const job = queuedJobOf(row, now, queue.deps.registry);
+      const job = queuedJobOf(row, now, queue.registry);
       if (!statuses.includes(job.status)) continue;
       found.push({ job, position: { at: row.createdAt, id: row.id } });
       if (found.length === input.limit) return found;
@@ -273,12 +277,12 @@ export async function cancelQueuedJob(
   id: string,
   person: RunPerson
 ): Promise<QueuedJob> {
-  const { job } = await cancelJob(queue.deps, {
+  const { job } = await cancelJob(queue.deps(), {
     id,
     caller: null,
     actor: actorOf(person),
   });
-  return queuedJobOf(job, new Date(), queue.deps.registry);
+  return queuedJobOf(job, new Date(), queue.registry);
 }
 
 /** Retry a failed queued job as `person`, by the domain's rule, as `cancelQueuedJob` does. */
@@ -287,12 +291,12 @@ export async function retryQueuedJob(
   id: string,
   person: RunPerson
 ): Promise<QueuedJob> {
-  const { job } = await retryJob(queue.deps, {
+  const { job } = await retryJob(queue.deps(), {
     id,
     caller: null,
     actor: actorOf(person),
   });
-  return queuedJobOf(job, new Date(), queue.deps.registry);
+  return queuedJobOf(job, new Date(), queue.registry);
 }
 
 /**

@@ -324,7 +324,7 @@ async function jobById(
   if (queue === undefined || row === null) {
     throw NextlyError.notFound({ logContext: { runId: id } });
   }
-  return queuedJobOf(row, new Date(), queue.deps.registry);
+  return queuedJobOf(row, new Date(), queue.registry);
 }
 
 /** The lines `jobs get`, `cancel` and `retry` print for one queued job. */
@@ -472,7 +472,7 @@ async function queuedCancelPlan(
   id: string
 ): Promise<OperationPlanDraft> {
   const { queue, row } = await queuedJobFor(runs, id);
-  const job = queuedJobOf(row, new Date(), queue.deps.registry);
+  const job = queuedJobOf(row, new Date(), queue.registry);
   return {
     steps: [
       job.status === "running"
@@ -797,7 +797,7 @@ const jobsRetryOperation = defineOperation({
     await refuseLongRun(runs, input.id);
     const { queue, row } = await queuedJobFor(runs, input.id);
     // The status the jobs screen shows, worked out in one place, says whether it is Stuck.
-    const job = queuedJobOf(row, new Date(), queue.deps.registry);
+    const job = queuedJobOf(row, new Date(), queue.registry);
     return {
       steps: [
         job.status === "stuck"
