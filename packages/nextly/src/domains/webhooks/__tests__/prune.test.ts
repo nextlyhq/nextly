@@ -7,7 +7,11 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { pruneWebhookData, pruneWebhookDataSafely } from "../prune";
+import {
+  pruneWebhookData,
+  pruneWebhookDataSafely,
+  type PruneAdapter,
+} from "../prune";
 import { resolveWebhookRetentionConfig } from "../retention-config";
 
 interface SelectCall {
@@ -32,6 +36,8 @@ function fakeAdapter(script: {
   hasEndpoint?: boolean;
   /** The delivery rows each event holds, by event id: those its delete cascades to. */
   deliveriesOfEvent?: Record<string, string[]>;
+  /** Whether a pass beside this one removed the events and deliveries first. */
+  removedElsewhere?: boolean;
 }) {
   const selects: SelectCall[] = [];
   const deletes: { table: string; ids: unknown }[] = [];
@@ -81,7 +87,28 @@ function fakeAdapter(script: {
       ): Promise<number> => {
         const ids = where.and[0]?.value;
         deletes.push({ table, ids });
-        return Array.isArray(ids) ? ids.length : 0;
+        if (!Array.isArray(ids)) return 0;
+        // An event batch's deliveries, deleted by their event: the rows those events hold, gone
+        // once deleted, or none where a pass beside this one removed them first.
+        if (where.and[0]?.column === "eventId") {
+          if (script.removedElsewhere) return 0;
+          let removed = 0;
+          for (const id of ids as string[]) {
+            removed += script.deliveriesOfEvent?.[id]?.length ?? 0;
+            delete script.deliveriesOfEvent?.[id];
+          }
+          return removed;
+        }
+        return script.removedElsewhere && table === "nextly_events"
+          ? 0
+          : ids.length;
+      },
+      // The work runs on this same double: a transaction's statements are its own.
+      async transaction<T>(
+        this: PruneAdapter,
+        work: (tx: PruneAdapter) => Promise<T>
+      ): Promise<T> {
+        return work(this);
       },
     },
   };
@@ -277,14 +304,18 @@ describe("pruneWebhookData", () => {
         return [] as T[];
       },
       delete: async (
-        _t: string,
+        t: string,
         where: { and: { value?: unknown }[] }
       ): Promise<number> => {
+        // The free events hold no deliveries, so a batch's delivery delete removes none.
+        if (t !== "nextly_events") return 0;
         const ids = where.and[0]?.value as string[];
         deletes.push(ids);
         table = table.filter(id => !ids.includes(id));
         return ids.length;
       },
+      transaction: async <T>(work: (tx: PruneAdapter) => Promise<T>) =>
+        work(adapter),
     };
 
     const result = await pruneWebhookData({ adapter }, policy());
@@ -341,6 +372,27 @@ describe("pruneWebhookData", () => {
       ["nextly_events", 1],
       ["nextly_webhook_deliveries", 2],
     ]);
+  });
+
+  it("counts only the rows its own deletes removed, where a pass beside it removed them first", async () => {
+    // Both passes read the same aged event and its two deliveries; the other pass's delete went
+    // first, so this pass's delete of the same rows removes none.
+    const f = fakeAdapter({
+      events: [["e1"]],
+      deliveriesOfEvent: { e1: ["d1", "d2"] },
+      removedElsewhere: true,
+    });
+    const told: [string, number][] = [];
+
+    const result = await pruneWebhookData({ adapter: f.adapter }, policy(), {
+      onDeleted: (table, rows) => told.push([table, rows]),
+    });
+
+    expect(result.events.webhook).toBe(0);
+    expect(result.deliveries).toBe(0);
+    expect(
+      told.filter(([table]) => table === "nextly_webhook_deliveries")
+    ).toEqual([]);
   });
 
   it("counts in a dry run each delivery row once, whether its own window or its event removes it", async () => {

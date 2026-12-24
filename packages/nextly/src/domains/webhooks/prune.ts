@@ -27,6 +27,7 @@
 
 import type { WhereCondition } from "@nextlyhq/adapter-drizzle/types";
 
+import { runAdapterTransaction } from "../../shared/lib/run-adapter-transaction";
 import type { Logger } from "../../shared/types";
 
 import { NOT_SENT_STATUS } from "./delivery-policy";
@@ -72,7 +73,8 @@ const TERMINAL_DELIVERY_STATUSES = [
 ] as const;
 
 /** The subset of the adapter this module needs, so tests can supply a double. */
-export interface PruneAdapter {
+/** The statements a pass issues: reads and deletes, on the pool or inside a transaction. */
+export interface PruneStatements {
   select<T = unknown>(
     table: string,
     options?: {
@@ -84,6 +86,15 @@ export interface PruneAdapter {
     }
   ): Promise<T[]>;
   delete(table: string, where: { and: WhereCondition[] }): Promise<number>;
+}
+
+/** The adapter a pass runs on: its statements, and a transaction to group them in. */
+export interface PruneAdapter extends PruneStatements {
+  /**
+   * Runs `work` in one transaction, handed the statements that run inside it: an event batch's
+   * delete takes its deliveries and its events together.
+   */
+  transaction<T>(work: (tx: PruneStatements) => Promise<T>): Promise<T>;
 }
 
 export interface PruneDeps {
@@ -242,13 +253,13 @@ async function eventIdsWithRetainedDeliveries(
 }
 
 /**
- * The delivery rows the events `eventIds` hold that this pass has not already counted (`counted`,
- * the rows a dry run's delivery prune counted and left in place): the rows the database removes
- * with those events, since the delivery's foreign key cascades. Only aged terminal rows remain on
- * such an event, a live or young one having held it back, so these are rows retention removes
- * anyway: those of an endpoint whose resend window is held, and those the delivery prune's budget
- * did not reach. Counted by their ids, as this module counts the rows a dry run would remove; the
- * `(event_id)` index serves the read.
+ * In a dry run, the delivery rows the events `eventIds` hold that this pass has not already counted
+ * (`counted`, the rows its delivery prune counted and left in place): the rows a real pass removes
+ * with those events (`deleteEventBatch`). Only aged terminal rows remain on such an event, a live or
+ * young one having held it back, so these are rows retention removes anyway: those of an endpoint
+ * whose resend window is held, and those the delivery prune's budget did not reach. Counted by
+ * their ids, as this module counts the rows a dry run would remove; the `(event_id)` index serves
+ * the read.
  */
 async function deliveriesGoingWith(
   adapter: PruneAdapter,
@@ -261,6 +272,32 @@ async function deliveriesGoingWith(
     columns: ["id"],
   });
   return rows.filter(row => !counted.has(String(row.id))).length;
+}
+
+/**
+ * Deletes the events `eventIds` and the delivery rows they hold, in one transaction, answering how
+ * many of each this call removed. The deliveries go by their event first, so the count is of the
+ * rows this statement removed: a pass running beside this one that reaches the same rows waits on
+ * them and removes none, and a failure keeps both, so no event is left without the deliveries it
+ * held (which a held resend window would read as missed). The events' delete then finds no
+ * delivery left for the foreign key's cascade.
+ */
+function deleteEventBatch(
+  adapter: PruneAdapter,
+  eventIds: string[]
+): Promise<{ events: number; deliveries: number }> {
+  return runAdapterTransaction(
+    run => adapter.transaction(tx => run(tx)),
+    async (tx: PruneStatements) => {
+      const deliveries = await tx.delete(DELIVERIES_TABLE, {
+        and: [{ column: "eventId", op: "IN", value: eventIds }],
+      });
+      const events = await tx.delete(EVENTS_TABLE, {
+        and: [{ column: "id", op: "IN", value: eventIds }],
+      });
+      return { events, deliveries };
+    }
+  );
 }
 
 /**
@@ -335,20 +372,12 @@ async function pruneEventClass(
       skipped += candidates.length;
     } else {
       if (deletable.length > 0) {
-        // Read before the delete, which removes them with their events in the one statement.
-        const going = await deliveriesGoingWith(
-          deps.adapter,
-          deletable,
-          counted
-        );
-        const rows = await deps.adapter.delete(EVENTS_TABLE, {
-          and: [{ column: "id", op: "IN", value: deletable }],
-        });
-        deleted += rows;
-        options.onDeleted?.(EVENTS_TABLE, rows);
-        if (going > 0) {
-          cascaded += going;
-          options.onDeleted?.(DELIVERIES_TABLE, going);
+        const removed = await deleteEventBatch(deps.adapter, deletable);
+        deleted += removed.events;
+        cascaded += removed.deliveries;
+        options.onDeleted?.(EVENTS_TABLE, removed.events);
+        if (removed.deliveries > 0) {
+          options.onDeleted?.(DELIVERIES_TABLE, removed.deliveries);
         }
       }
       skipped += blocked.size;
