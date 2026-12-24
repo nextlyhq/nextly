@@ -7,11 +7,12 @@
  * the new grants and the new epoch at once, never the grants without the
  * epoch that tells every instance its cached answers are stale; and a process
  * stopped right after the commit leaves no bump unmade. A bump that fails
- * there is undone alone: the change still commits, and the bump, owed, is
- * made right after the commit. A store whose row could not be written keeps
- * the bump for after the commit, and a retirement's emptying runs on the
- * transaction too, so a pool of one connection never waits. (A plugin's
- * transaction keeps the bump for after its commit; see
+ * there is undone alone: the change still commits, and the bump is made once
+ * it commits, not before, and not at all if it rolls back. A store whose row
+ * could not be written keeps the bump for after the commit, and a
+ * retirement's emptying runs on the transaction too, so a pool of one
+ * connection never waits. (A plugin's transaction keeps the bump for after
+ * its commit; see
  * `plugins/__tests__/plugin-transaction-permissions.integration.test.ts`.)
  *
  * @module services/lib/rbac-epoch-in-a-core-transaction.integration.test
@@ -228,7 +229,7 @@ describe.each(getConfiguredTestDialects())(
 
     // A bump that fails inside a core transaction (here the row's lock, held by
     // another connection past the transaction's bound) neither fails the change
-    // nor goes unannounced: it is owed, and made once the transaction commits.
+    // nor goes unannounced: it is made once the transaction commits.
     it.skipIf(dialect === "sqlite")(
       "commits a change whose bump failed, and announces it after the commit",
       async () => {
