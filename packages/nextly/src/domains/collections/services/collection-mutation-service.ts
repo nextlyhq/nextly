@@ -31,8 +31,11 @@ import {
   and,
   getColumns,
   inArray,
+  isTable,
   sql,
+  type Column,
   type SQLWrapper,
+  type Table,
 } from "drizzle-orm";
 
 // `OperationType` was removed during the PR 4 migration — this module no longer
@@ -1054,6 +1057,41 @@ async function refusalAskedIn<R>(
 ): Promise<R | null> {
   if (languages.length === 0) return ask();
   return (await askEachLanguage(languages, ask))?.refusal ?? null;
+}
+
+/**
+ * Whether another entry holds a value, as `fieldValueHeld` answers: or that the field is stored
+ * nowhere a value could be compared. @experimental
+ */
+export type FieldValueHeld = "held" | "free" | "unstored";
+
+/** A companion's column for one field kept per language, and its language and owner columns. */
+interface CompanionUniqueColumns {
+  readonly table: Table;
+  readonly value: Column;
+  readonly locale: Column;
+  readonly parent: Column;
+}
+
+/**
+ * The companion columns a value of `field` is compared in, or null where the
+ * companion keeps no such field: found by their physical names, as the
+ * companion's own reads and writes name them.
+ */
+function companionUniqueColumns(
+  companion: CompanionSchema,
+  field: string
+): CompanionUniqueColumns | null {
+  const ref = companion.localizedFields.find(each => each.name === field);
+  if (ref === undefined || !isTable(companion.table)) return null;
+  const columns = Object.values(getColumns(companion.table));
+  const named = (name: string) => columns.find(column => column.name === name);
+  const value = named(ref.column);
+  const locale = named(COMPANION_LOCALE_COLUMN);
+  const parent = named(COMPANION_PARENT_COLUMN);
+  return value && locale && parent
+    ? { table: companion.table, value, locale, parent }
+    : null;
 }
 
 export class CollectionMutationService extends BaseService {
@@ -9114,6 +9152,11 @@ export class CollectionMutationService extends BaseService {
    * Used by stored hooks for uniqueness validation. Can optionally exclude a specific document
    * (useful for update operations where we want to exclude the current document).
    *
+   * A field kept per language is judged in `locale`, as {@link fieldValueHeld} explains. A field
+   * stored in neither table answers false, as it always has, so a save a stored hook validates
+   * keeps passing, with a warning naming the collection and the field; a caller that must tell
+   * that apart from a free value asks `fieldValueHeld`.
+   *
    * @param collectionName - Name of the collection to query
    * @param field - Field name to check for uniqueness
    * @param value - Value to check for duplicates
@@ -9130,65 +9173,25 @@ export class CollectionMutationService extends BaseService {
     // Optional transaction-bound executor so the uniqueness read runs on the
     // caller's transaction connection (a stored unique-validation hook firing
     // inside a caller-owned transaction) instead of the pool; defaults to it.
-    executor?: unknown
+    executor?: unknown,
+    // The language a value kept per language is judged in: the write's, else
+    // the default. A shared field has one value for every language.
+    locale?: string
   ): Promise<boolean> {
     try {
-      // Load the schema for this collection
-      // Forward the executor so an uncached runtime-schema load (UI collection)
-      // stays on the caller's transaction connection rather than the pool.
-      const schema = await this.fileManager.loadDynamicSchema(
-        collectionName,
-        executor
-      );
-
-      // Check if the field exists in the schema
-      if (!schema[field]) {
+      const held = await this.fieldValueHeld(collectionName, field, value, {
+        caseInsensitive,
+        excludeId,
+        executor,
+        locale,
+      });
+      if (held === "unstored") {
         this.logger.warn(
-          `Field ${field} does not exist in collection ${collectionName}`
+          `The uniqueness of "${field}" in "${collectionName}" can't be checked: the field is stored in neither the collection's table nor its per-language table, so it is treated as free.`,
+          { collectionName, field }
         );
-        return false;
       }
-
-      // Build the query. Runs on the caller's transaction connection when an
-      // executor is supplied so this read does not re-enter the pool from inside
-      // the transaction; falls back to the pooled connection otherwise.
-      const db = executor ?? this.db;
-      let query = db.select().from(schema);
-
-      // Build the WHERE condition
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any -- Drizzle SQL condition accumulator
-      const conditions: any[] = [];
-
-      // Add field value condition (case-sensitive or case-insensitive)
-      if (caseInsensitive && typeof value === "string") {
-        // Lowercased on both sides, on every database, rather than through
-        // the column's collation: a MySQL slug compares exactly
-        // (`utf8mb4_bin`), and LIKE would read `_` and `%` in the value as
-        // wildcards.
-        conditions.push(sql`lower(${schema[field]}) = lower(${value})`);
-      } else {
-        // Case-sensitive comparison
-        conditions.push(eq(schema[field], value));
-      }
-
-      // Exclude the current document ID if provided (for update operations)
-      if (excludeId && schema.id) {
-        conditions.push(ne(schema.id, excludeId));
-      }
-
-      // Apply all conditions
-      if (conditions.length > 0) {
-        query = query.where(and(...conditions));
-      }
-
-      // Limit to 1 result since we only need to know if any match exists
-      query = query.limit(1);
-
-      // Execute the query
-      const results = await query;
-
-      // Return true if any matching document exists
-      return results.length > 0;
+      return held === "held";
     } catch (error: unknown) {
       this.logger.error(
         `Error checking field uniqueness for ${field} in ${collectionName}`,
@@ -9202,6 +9205,113 @@ export class CollectionMutationService extends BaseService {
       // The actual validation error will be caught elsewhere
       return false;
     }
+  }
+
+  /**
+   * Whether another entry holds `value` in `field`: `"held"`, `"free"`, or `"unstored"` where the
+   * field is stored in neither the collection's table nor its per-language table, so nothing can
+   * be compared. A field kept per language lives in the `_locales` companion, unique within each
+   * language, and is judged there in `locale` (the default where none is given); a shared field
+   * has one value for every language, on the main table. A failed read throws.
+   *
+   * @experimental
+   */
+  async fieldValueHeld(
+    collectionName: string,
+    field: string,
+    value: unknown,
+    options: {
+      caseInsensitive?: boolean;
+      excludeId?: string;
+      /** The caller's transaction connection, where it holds one. */
+      executor?: unknown;
+      locale?: string;
+    } = {}
+  ): Promise<FieldValueHeld> {
+    const { caseInsensitive = false, excludeId, executor } = options;
+    // Forward the executor so an uncached runtime-schema load (UI collection)
+    // stays on the caller's transaction connection rather than the pool.
+    const schema = await this.fileManager.loadDynamicSchema(
+      collectionName,
+      executor
+    );
+    if (!schema[field]) {
+      const companion = await this.fileManager.loadCompanionSchema(
+        collectionName,
+        executor
+      );
+      const columns =
+        companion === null || companion === undefined
+          ? null
+          : companionUniqueColumns(companion, field);
+      if (columns === null) return "unstored";
+      const held = await this.valueHeldInLanguage(columns, {
+        value,
+        caseInsensitive,
+        excludeId,
+        executor,
+        locale: options.locale ?? this.localization?.defaultLocale,
+      });
+      return held ? "held" : "free";
+    }
+
+    // Runs on the caller's transaction connection when an executor is
+    // supplied so this read does not re-enter the pool from inside the
+    // transaction; falls back to the pooled connection otherwise.
+    const db = executor ?? this.db;
+    const conditions = [
+      caseInsensitive && typeof value === "string"
+        ? // Lowercased on both sides, on every database, rather than through
+          // the column's collation: a MySQL slug compares exactly
+          // (`utf8mb4_bin`), and LIKE would read `_` and `%` in the value as
+          // wildcards.
+          sql`lower(${schema[field]}) = lower(${value})`
+        : eq(schema[field], value),
+      // The current document, for an update.
+      ...(excludeId && schema.id ? [ne(schema.id, excludeId)] : []),
+    ];
+    // One row is enough to know a match exists.
+    const results = await db
+      .select()
+      .from(schema)
+      .where(and(...conditions))
+      .limit(1);
+    return results.length > 0 ? "held" : "free";
+  }
+
+  /**
+   * Whether a row other than `excludeId` holds `value` in the companion
+   * column `columns` names, in `locale` (every language where none is known),
+   * as the companion's unique index judges it: within one language.
+   */
+  private async valueHeldInLanguage(
+    columns: CompanionUniqueColumns,
+    args: {
+      value: unknown;
+      caseInsensitive: boolean;
+      excludeId?: string;
+      executor?: unknown;
+      locale?: string;
+    }
+  ): Promise<boolean> {
+    const conditions = [
+      args.caseInsensitive && typeof args.value === "string"
+        ? sql`lower(${columns.value}) = lower(${args.value})`
+        : eq(columns.value, args.value),
+      ...(args.locale === undefined ? [] : [eq(columns.locale, args.locale)]),
+      ...(args.excludeId === undefined
+        ? []
+        : [ne(columns.parent, args.excludeId)]),
+    ];
+    // On the caller's transaction connection where one is given, as the
+    // main-table read above.
+    const db = args.executor ?? this.db;
+    const found = await db
+      .select({ parent: columns.parent })
+      .from(columns.table)
+      .where(and(...conditions))
+      .limit(1);
+    return found.length > 0;
   }
 
   // ============================================================
@@ -10022,8 +10132,17 @@ export class CollectionMutationService extends BaseService {
         });
       }
 
+      // In the language the write stores, where the slug is kept per language.
       const isSlugTaken = (slug: string) =>
-        this.checkFieldUniqueness(params.collectionName, "slug", slug);
+        this.checkFieldUniqueness(
+          params.collectionName,
+          "slug",
+          slug,
+          false,
+          undefined,
+          undefined,
+          params.locale
+        );
       // Whether an untitled draft keeps its title empty, and whether it waits
       // for its address: read once for generation and each later re-sanitize.
       const keepsEmptyTitle = this.keepsEmptyTitle(
@@ -20234,8 +20353,17 @@ export class CollectionMutationService extends BaseService {
       // from its first title. Made before the field rules judge the save, as
       // a create's address is, so they judge it like any value of the save. A
       // status-only write stays one: its publish is given the address below.
+      // In the language the write stores, where the slug is kept per language.
       const isSlugTaken = (slug: string) =>
-        this.checkFieldUniqueness(params.collectionName, "slug", slug);
+        this.checkFieldUniqueness(
+          params.collectionName,
+          "slug",
+          slug,
+          false,
+          undefined,
+          undefined,
+          params.locale
+        );
       if (!statusOnly) {
         await this.addressFromTitleOnSave({
           data: sent,

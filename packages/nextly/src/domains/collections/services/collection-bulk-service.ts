@@ -17,6 +17,8 @@
 import type { DrizzleAdapter } from "@nextlyhq/adapter-drizzle";
 import type { TransactionContext } from "@nextlyhq/adapter-drizzle/types";
 
+import type { FieldDefinition } from "@nextly/schemas/dynamic-collections";
+
 import type { RuleFilter } from "../../../auth/access/rule-answer";
 import type { AuthenticatedScope } from "../../../auth/authenticated-scope";
 import type { RequestActor } from "../../../auth/request-actor";
@@ -36,10 +38,16 @@ import type { TrustBound } from "../../../services/collections/trust-grant";
 import { narrows } from "../../../services/collections/trust-grant";
 import type { Logger } from "../../../services/shared";
 import { BaseService } from "../../../shared/base-service";
+import { isRequired } from "../../../shared/lib/entry-validation";
 import { assertFilterableFields } from "../../../shared/lib/filterable-fields";
 import { runReadsInTransaction } from "../../../shared/lib/read-transaction-scope";
 import { PAGINATION_DEFAULTS } from "../../../types/pagination";
 import { refuseWriteIfRemovedFromCode } from "../../dynamic-collections/services/removed-from-code-writes";
+import {
+  builderColumnIsUnique,
+  fieldProducesColumn,
+} from "../../schema/field-rules";
+import { fieldsStoredOnRow } from "../../schema/services/field-column-descriptor";
 import { DOCUMENT_VERSION_KEY } from "../../versions/document-revision";
 import {
   sameValuesVersionRequirement,
@@ -48,6 +56,7 @@ import {
 import { copyValue, firstFreeCopyValue } from "../copy-value";
 
 import type { CollectionAccessService } from "./collection-access-service";
+import { errorToServiceResult } from "./collection-mutation/results";
 import type {
   CollectionMutationService,
   DeleteRowFilter,
@@ -724,13 +733,11 @@ const TITLE_FIELDS = new Set(["title", "name", "label", "subject"]);
 /** The field types a unique value can be given a free copy of: text. */
 const COPYABLE_UNIQUE_TYPES = new Set(["text", "textarea"]);
 
-/** A declared field, as much as a duplicate reads of it. */
-interface DuplicatedField {
-  readonly name?: unknown;
-  readonly type?: unknown;
-  readonly unique?: unknown;
-  readonly required?: unknown;
-}
+/**
+ * A declared field, as the collection's record holds it: the shape the schema
+ * rules and the validator each read, so a duplicate asks them, not a copy.
+ */
+type DuplicatedField = FieldDefinition;
 
 /**
  * What a duplicate creates from the caller's read of its source: every field
@@ -771,8 +778,15 @@ function uniqueFieldsByName(
   fields: readonly DuplicatedField[]
 ): ReadonlyMap<string, DuplicatedField> {
   const unique = new Map<string, DuplicatedField>();
-  for (const field of fields) {
-    if (field.unique === true && typeof field.name === "string") {
+  // The rule the column's unique constraint is made by, as a restore from the
+  // trash reads it: declared unique, or a one-to-one relation, unique by its
+  // kind; over the fields stored on the row, a group with no name's included.
+  for (const field of fieldsStoredOnRow(fields)) {
+    if (
+      builderColumnIsUnique(field) &&
+      typeof field.name === "string" &&
+      fieldProducesColumn(field)
+    ) {
       unique.set(field.name, field);
     }
   }
@@ -796,7 +810,9 @@ async function freeUniqueValue(
   rule: DuplicatedField,
   isTaken: (field: string, candidate: string) => Promise<boolean>
 ): Promise<unknown> {
-  const namesOrRequired = rule.required === true || TITLE_FIELDS.has(key);
+  // Required in either spelling the validator reads, so the copy agrees with
+  // the check that would refuse it.
+  const namesOrRequired = isRequired(rule) || TITLE_FIELDS.has(key);
   if (
     !namesOrRequired ||
     !COPYABLE_UNIQUE_TYPES.has(String(rule.type)) ||
@@ -863,17 +879,40 @@ function refusedSourceRead(
   };
 }
 
-/** A copy that threw, as the service's failure envelope. */
-function failedCopy(error: unknown): CollectionServiceResult {
-  return {
-    success: false,
-    statusCode:
-      error instanceof Error && "statusCode" in error
-        ? (error as Error & { statusCode: number }).statusCode
-        : 500,
-    message: error instanceof Error ? error.message : "Failed to copy entry",
-    data: null,
-  };
+/**
+ * A copy that threw, as the service's failure envelope: the one conversion
+ * every write uses, so a refusal keeps its code, its public message and the
+ * field it names, and a driver's text never reaches the caller.
+ */
+function failedCopy(
+  error: unknown,
+  dialect: Parameters<typeof errorToServiceResult>[2]
+): CollectionServiceResult {
+  return errorToServiceResult(
+    error,
+    { defaultMessage: "Failed to copy entry" },
+    dialect
+  );
+}
+
+/**
+ * The refusal of a copy whose unique `field` cannot be given a free value:
+ * it is stored where no value can be compared. Names the field, never a value.
+ */
+function uncheckableCopyRefusal(
+  collectionName: string,
+  field: string
+): NextlyError {
+  return NextlyError.validation({
+    errors: [
+      {
+        path: field,
+        code: "UNIQUE_NOT_CHECKABLE",
+        message: `A copy can't be given a free value for "${field}": its stored values can't be compared. Give the copy its own value.`,
+      },
+    ],
+    logContext: { reason: "copy-unique-unstored", collectionName, field },
+  });
 }
 
 export class CollectionBulkService extends BaseService {
@@ -940,11 +979,7 @@ export class CollectionBulkService extends BaseService {
           params.overrides,
           await this.mutationService.declaredFieldsOf(params.collectionName),
           (field, candidate) =>
-            this.mutationService.checkFieldUniqueness(
-              params.collectionName,
-              field,
-              candidate
-            )
+            this.copyValueTaken(params.collectionName, field, candidate)
         ),
       user: params.user,
       overrideAccess: params.overrideAccess,
@@ -955,6 +990,27 @@ export class CollectionBulkService extends BaseService {
       actor: params.actor,
       authenticatedScope: params.authenticatedScope,
     });
+  }
+
+  /**
+   * Whether `candidate` is held in `field` by another entry, in the default
+   * language a duplicate writes. A field stored where no value can be
+   * compared refuses the copy by its name rather than reading as free.
+   */
+  private async copyValueTaken(
+    collectionName: string,
+    field: string,
+    candidate: string
+  ): Promise<boolean> {
+    const held = await this.mutationService.fieldValueHeld(
+      collectionName,
+      field,
+      candidate
+    );
+    if (held === "unstored") {
+      throw uncheckableCopyRefusal(collectionName, field);
+    }
+    return held === "held";
   }
 
   /**
@@ -1086,7 +1142,7 @@ export class CollectionBulkService extends BaseService {
         : this.mutationService.createEntryInTransaction(tx, create, data));
     } catch (error: unknown) {
       this.logger.error("Error in createFromSource", { error: error });
-      return failedCopy(error);
+      return failedCopy(error, this.dialect);
     }
   }
 

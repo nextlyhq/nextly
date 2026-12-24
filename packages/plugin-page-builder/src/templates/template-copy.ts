@@ -9,7 +9,7 @@
  * without this the copy would name no collection at all and the guard would
  * refuse it. A collection has one default template and one address, so a copy
  * never takes either: like a page copied in a site builder, it is a further
- * design beside the original, ready to rename and edit.
+ * design beside the original, ready to rename and edit. It is always a draft.
  *
  * Asked only of a create the core marks as a copy of a template
  * (`copiedFrom`), which it sets from its own read of the source and never from
@@ -82,20 +82,38 @@ async function templateCopyData(
     namedCollection(source[TEMPLATE_ENTRY_COLLECTION_FIELD]);
   if (collection === null) return undefined;
   const base = sourceTitle(source);
-  // The duplicate's own title for a copy is the first copy of the name; any
-  // other is the caller's, kept as given and judged as any name is.
+  // The title the core's duplicate gave the copy: the shared helper's first
+  // copy of the stored title, spaces and all, or the stored blank. Any other
+  // is the caller's, kept as given and judged as any name is.
+  const stored = typeof source.title === "string" ? source.title : "";
   const title =
-    data.title === copyValue(base)
+    data.title === (stored === "" ? stored : copyValue(stored))
       ? await firstFreeCopyValue(
           base,
           await namesTakenIn(collection, templatesOf)
         )
       : data.title;
   return {
-    ...data,
+    ...withoutRolesOfItsOwn(data),
     title,
-    [TEMPLATE_COLLECTION_FIELD]: null,
     [TEMPLATE_ALTERNATE_OF_FIELD]: collection,
+  };
+}
+
+/**
+ * What every copy of a template is, read from nothing: a draft for every
+ * caller, whatever the source's state or a caller's overrides, since a
+ * template's copy changes what entries are drawn with only once someone
+ * publishes it; and with no default role, address or entry of its own, each
+ * of which one template alone may hold. An alternate it copied stays named.
+ */
+function withoutRolesOfItsOwn(
+  data: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  return {
+    ...data,
+    status: "draft",
+    [TEMPLATE_COLLECTION_FIELD]: null,
     [TEMPLATE_ADDRESS_FIELD]: null,
     [TEMPLATE_ENTRY_FIELD]: null,
     [TEMPLATE_ENTRY_COLLECTION_FIELD]: null,
@@ -133,24 +151,28 @@ export function registerTemplateCopies(
     const id = copiedTemplateId(hook, setup.templatesCollection);
     const data = recordOf(hook?.data);
     if (id === null || data === null) return undefined;
+    // Inside a caller's transaction a read would wait on the connection that
+    // transaction holds, so the copy keeps only what needs no read: a draft
+    // with no role of its own. The guard then judges it as it came: an
+    // alternate's copy stays an alternate; a default's, naming none, is
+    // refused by its field.
+    if (hook?.executor !== undefined) return withoutRolesOfItsOwn(data);
     const source = await setup.storedTemplate(id);
     return source === null
-      ? undefined
+      ? withoutRolesOfItsOwn(data)
       : templateCopyData(data, source, setup.templatesOf);
   });
 }
 
 /**
  * The id of the template a create copies, as the core told its hooks
- * (`copiedFrom`), or null for any other create. Null too inside a caller's
- * transaction, where reading the source would wait on the connection that
- * transaction holds: the write is then judged as it came.
+ * (`copiedFrom`), or null for any other create.
  */
 function copiedTemplateId(
   hook: Readonly<Record<string, unknown>> | null,
   templatesCollection: string
 ): string | null {
-  if (hook === null || hook.executor !== undefined) return null;
+  if (hook === null) return null;
   const copied = recordOf(hook.copiedFrom);
   return copied?.collection === templatesCollection &&
     typeof copied.id === "string"

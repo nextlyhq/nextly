@@ -51,9 +51,25 @@ const DESIGNER = [
 
 type Row = Record<string, unknown>;
 
-describe.each(getConfiguredTestDialects())(
-  "duplicating a collection template (%s)",
-  (dialect: TestDialect) => {
+/** The two places a template's translatable name can be stored. */
+const LAYOUTS = [
+  { name: "translatable values on the main table", perLanguage: false },
+  { name: "translatable values kept per language", perLanguage: true },
+] as const;
+
+describe.each(
+  getConfiguredTestDialects().flatMap(dialect =>
+    LAYOUTS.map(layout => ({ dialect, layout }))
+  )
+)(
+  "duplicating a collection template ($dialect, $layout.name)",
+  ({
+    dialect,
+    layout,
+  }: {
+    dialect: TestDialect;
+    layout: (typeof LAYOUTS)[number];
+  }) => {
     let current: TestNextly | undefined;
 
     afterEach(async () => {
@@ -64,6 +80,9 @@ describe.each(getConfiguredTestDialects())(
     async function boot(): Promise<TestNextly> {
       current = await createTestNextly({
         dialect,
+        perLanguageStorage: layout.perLanguage,
+        // Three languages: the default, and two a name may be held in alone.
+        localization: { locales: ["en", "fr", "de"], defaultLocale: "en" },
         plugins: [pageBuilder()],
         collections: [
           defineCollection({
@@ -199,6 +218,43 @@ describe.each(getConfiguredTestDialects())(
         alternateOf: "events",
       });
       expect(copy.collection ?? null).toBeNull();
+    });
+
+    it("makes a copy a draft for a caller who asks for nothing, the source published", async () => {
+      const t = await boot();
+      const designer = await holding(t, DESIGNER);
+      const original = await publishedDefault(t, designer.cookie);
+
+      const copy = (await t.nextly.duplicate({
+        collection: TEMPLATES_SLUG,
+        id: original,
+        user: { id: designer.id },
+        overrideAccess: false,
+      } as never)) as unknown as { item: Row };
+
+      expect(copy.item).toMatchObject({
+        status: "draft",
+        alternateOf: "events",
+      });
+      expect((await stored(t, String(copy.item.id))).status).toBe("draft");
+    });
+
+    it("names the copies of a template whose stored name has spaces around it", async () => {
+      const t = await boot();
+      const designer = await holding(t, DESIGNER);
+      const original = await publishedDefault(t, designer.cookie);
+      await t.nextly.update({
+        collection: TEMPLATES_SLUG,
+        id: original,
+        data: asOverwrite({ title: "  Event page  " }),
+        overrideAccess: true,
+      });
+
+      const first = await duplicate(t, original, designer.id);
+      const second = await duplicate(t, original, designer.id);
+
+      expect(first.title).toBe("Event page (Copy)");
+      expect(second.title).toBe("Event page (Copy 2)");
     });
   }
 );
