@@ -1,6 +1,6 @@
 {
   "name": "nextly",
-  "version": "0.0.2-alpha.107",
+  "version": "0.0.2-alpha.106.2",
   "description": "Nextly is an open-source Next.js CMS with a visual page builder. It runs inside your Next.js app, keeps content in your own database, and is MIT licensed and in alpha.",
   "license": "MIT",
   "type": "module",

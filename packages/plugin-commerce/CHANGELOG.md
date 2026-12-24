@@ -1,6 +1,6 @@
 # @nextlyhq/plugin-commerce
 
-## 0.0.2-alpha.107
+## 0.0.2-alpha.106.2
 
 ### Patch Changes
 
@@ -63,8 +63,8 @@
 - [#6596](https://github.com/nextlyhq/nextly/pull/6596) [`9ac0bf5`](https://github.com/nextlyhq/nextly/commit/9ac0bf5d17bd5e71ccc8c5bb1991c84345fbf619) Thanks [@mobeenabdullah](https://github.com/mobeenabdullah)! - Fixes a security issue in how Nextly reads a document's earlier versions. Upgrade every site whose content uses field groups.
 
 - Updated dependencies [[`3e4bf65`](https://github.com/nextlyhq/nextly/commit/3e4bf653771cc91828066c3f76ad93da1cfc3894), [`ac12d02`](https://github.com/nextlyhq/nextly/commit/ac12d025feac7d212da6c9748d4fa1a685e2a6c4), [`ca7a8a5`](https://github.com/nextlyhq/nextly/commit/ca7a8a5fc156480b7f63e862c0dc2524b9000db6), [`15d5d43`](https://github.com/nextlyhq/nextly/commit/15d5d439120aa71b01c2fce6a82f231cbc29fded), [`65fa891`](https://github.com/nextlyhq/nextly/commit/65fa89177473d3cf1a8ba32a342d0a52b65e61b9), [`ba0b360`](https://github.com/nextlyhq/nextly/commit/ba0b3602621a188cf5c3188e319b3b42c6cd97fb), [`578f8cd`](https://github.com/nextlyhq/nextly/commit/578f8cd7274f2998d0a9c18286394ea521802782), [`8e24188`](https://github.com/nextlyhq/nextly/commit/8e24188862657e38582062d009960eb4ac1d740d), [`cfb798a`](https://github.com/nextlyhq/nextly/commit/cfb798acfd7e33966ce6ba23a862ecc7413dfe18), [`dc81a1e`](https://github.com/nextlyhq/nextly/commit/dc81a1ea6440718d67b7c5f6203418e641a08145), [`fddb786`](https://github.com/nextlyhq/nextly/commit/fddb78663faf798c7b78ad3e3d423ac9b87eeefa), [`843b4f0`](https://github.com/nextlyhq/nextly/commit/843b4f0d5e715be23a0d3c4f07af9b4410f3c31c), [`c93b9e0`](https://github.com/nextlyhq/nextly/commit/c93b9e0437fc4364ed4a1cfe3d9978195b5e0903), [`9ac0bf5`](https://github.com/nextlyhq/nextly/commit/9ac0bf5d17bd5e71ccc8c5bb1991c84345fbf619)]:
-  - nextly@0.0.2-alpha.107
-  - @nextlyhq/plugin-sdk@0.0.2-alpha.107
+  - nextly@0.0.2-alpha.106.2
+  - @nextlyhq/plugin-sdk@0.0.2-alpha.106.2
 
 ## 0.0.2-alpha.106.1
 
