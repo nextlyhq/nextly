@@ -7,8 +7,8 @@
  * script (`provider`), a conditional field's condition among them, with
  * whether it is required while it shows. Without that script every field
  * shows, none of them is required in the browser, and the plugin's server
- * leaves the answers to a field whose condition failed out of what it checks
- * and keeps.
+ * leaves a field whose condition failed out of what it checks; an answer
+ * sent for it is still kept.
  *
  * @module form-provider/describe-fields
  */

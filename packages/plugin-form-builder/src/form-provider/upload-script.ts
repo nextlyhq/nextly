@@ -30,8 +30,8 @@
  */
 export const UPLOAD_SCRIPT = `
 // File inputs whose field a condition hides now, kept by the conditions'
-// part of this module: their files hold no send, since the server ignores a
-// hidden field's answer and a visitor can't reach them to try again.
+// part of this module: their files hold no send, since a send leaves a
+// hidden field's answer out and a visitor can't reach them to try again.
 const uploadsOutOfSight = new WeakSet();
 // What runs on a form just before a send its uploads held is made again,
 // added to by the conditions' part: a field reading an upload's answer is

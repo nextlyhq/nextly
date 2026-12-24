@@ -18,8 +18,13 @@
  *   text it holds that the browser would refuse (an email it can't read) is
  *   set aside while it is hidden and put back if it shows again, and its
  *   files, still uploading or failed, are passed over by the uploads' part
- *   (`uploadsOutOfSight`, which that part declares). The server ignores a
- *   hidden field's answer.
+ *   (`uploadsOutOfSight`, which that part declares).
+ * - **A hidden field's answer is not sent.** Each send made from the
+ *   form's answers leaves it out, files and "Other" words too (the
+ *   `formdata` event), and sends it again once the field shows. The server
+ *   checks only the fields that show, but keeps whatever it is sent, so a
+ *   consent ticked or a file attached before the field was hidden would
+ *   otherwise be kept though the visitor could no longer take it back.
  *
  * As the choices' part does, it never changes what the framework drew: it
  * shows and hides through a style sheet the document adopts, and refuses
