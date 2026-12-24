@@ -62,9 +62,14 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # The suites import the built entries of the packages nextly depends on.
-      - name: Build nextly's dependencies
-        run: pnpm turbo build --filter='nextly^...'
+      # The suites import the built entries of the packages nextly depends on,
+      # and two of them import nextly's own: `with-nextly-loads.test.ts` and
+      # `with-nextly-html-limited-bots.test.ts` load the built `nextly/next`
+      # entry as an app's config does. So nextly is built too (`nextly...`, not
+      # `nextly^...`, which leaves it out), as the regular unit job's `test`
+      # waits for nextly's own `build` (`packages/nextly/turbo.json`).
+      - name: Build nextly and its dependencies
+        run: pnpm turbo build --filter='nextly...'
 
       # The seed is today's date unless a run was dispatched with one, and it
       # is passed through the environment rather than spliced into the script.

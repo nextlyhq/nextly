@@ -5,6 +5,8 @@ import { defineConfig } from "vitest/config";
 
 // The supported ranges, as the build inlines them.
 import { frameworkRanges } from "../../scripts/framework-ranges.mjs";
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
 
 // With forward slashes, as Vite writes every module id it hands a plugin: on
 // Windows `fileURLToPath` answers with backslashes, and an importer such as
@@ -98,6 +100,7 @@ export default defineConfig({
     ],
   },
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },

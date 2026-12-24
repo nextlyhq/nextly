@@ -412,13 +412,6 @@ export const KNOWN_ESCAPES: readonly KnownEscape[] = [
   },
   {
     dialect: "postgresql",
-    key: "packages/nextly/src/plugins/__tests__/plugin-tx-after-commit.integration.test.ts#<anonymous> (opened the transaction) \u00b7 select single_*",
-    witness:
-      "packages/nextly/src/plugins/__tests__/plugin-tx-after-commit.integration.test.ts",
-    reason: CALLER,
-  },
-  {
-    dialect: "postgresql",
     key: "packages/nextly/src/plugins/__tests__/plugin-tx-after-commit.integration.test.ts#<anonymous> (opened the transaction) \u00b7 select unnest",
     witness:
       "packages/nextly/src/plugins/__tests__/plugin-tx-after-commit.integration.test.ts",
