@@ -15,6 +15,13 @@
  * - The body is parsed at the boundary; an operation without the `site` door
  *   gets the very answer an unknown ID gets; one with it runs through the
  *   run path and is answered with its outcome.
+ * - A plan's body is the second form: 2 to 20 operations, the cap answered
+ *   before any is looked up; one without the `site` door makes the whole plan
+ *   an unknown ID's not-found, and a read is refused with its place in the
+ *   error's data alone. Each operation of a plan's answer states what it
+ *   declares that a person's question reads: content, and its permission.
+ *   An API key's plan holding a page-only operation, and an agent's holding
+ *   an act kept for a person, are refused whole, nothing run.
  * - The limits: per address before authentication, the failed-authentication
  *   wait, per credential and per person, each 429 with `Retry-After`, and
  *   503 whenever the limit store cannot answer.
@@ -818,6 +825,271 @@ describe("the command door's runs", () => {
   });
 });
 
+/** A change the site door offers, with a plan, answering the id it was given. */
+const SITE_PUBLISH = writeOperation({
+  id: "fixture.publish",
+  command: ["fixture", "publish"],
+  input: z.object({ id: z.string() }),
+  output: z.object({ id: z.string() }),
+  examples: [{ summary: "Publish one", input: { id: "1" } }],
+  plan: () => Promise.resolve({ steps: ["Publish"], triggers: [], target: {} }),
+  run: (_context, input) =>
+    Promise.resolve({ id: (input as { id: string }).id }),
+});
+
+/** A plan's body of `count` publishes. */
+const publishes = (count: number) => ({
+  plan: Array.from({ length: count }, (_, index) => ({
+    operation: SITE_PUBLISH.id,
+    input: { id: String(index) },
+  })),
+});
+
+describe("the command door's plans", () => {
+  it("takes a plan's body beside the single form, and refuses a body mixing the two or an item of another shape, 400", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    const ran = await door.call(
+      "POST",
+      bearer(door.signIn),
+      undefined,
+      publishes(2)
+    );
+    expect(ran.status).toBe(200);
+    expect(await ran.json()).toMatchObject({
+      status: "done",
+      exitCode: 0,
+      results: [
+        { operation: SITE_PUBLISH.id, status: "done", result: { id: "0" } },
+        { operation: SITE_PUBLISH.id, status: "done", result: { id: "1" } },
+      ],
+    });
+    expect(door.rows.map(row => row.outcome)).toEqual(["done", "done"]);
+
+    // Two valid operations, one of them carrying a field an item does not
+    // take: refused for that field alone, as the same plan without it runs.
+    const withExtra = publishes(2);
+    const extra = {
+      plan: [withExtra.plan[0], { ...withExtra.plan[1], dryRun: true }],
+    };
+    for (const body of [
+      { ...publishes(2), operation: SITE_PUBLISH.id },
+      extra,
+    ]) {
+      const response = await door.call(
+        "POST",
+        bearer(door.signIn),
+        undefined,
+        body
+      );
+      expect(response.status, JSON.stringify(body)).toBe(400);
+      expect((await errorOf(response)).code).toBe("INVALID_INPUT");
+    }
+    const without = await door.call(
+      "POST",
+      bearer(door.signIn),
+      undefined,
+      withExtra
+    );
+    expect(without.status).toBe(200);
+  });
+
+  it("refuses a plan of one or of twenty-one operations naming the cap, before any operation is looked up", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    for (const count of [1, 21]) {
+      const body = publishes(count);
+      // An unknown ID among them: the cap answers first, never its not-found.
+      body.plan[0] = { operation: "fixture.nothing", input: { id: "0" } };
+      const response = await door.call(
+        "POST",
+        bearer(door.signIn),
+        undefined,
+        body
+      );
+      expect(response.status, String(count)).toBe(400);
+      const error = await errorOf(response);
+      expect(error.code).toBe("INVALID_INPUT");
+      expect(error.message).toMatch(/20 operations/);
+    }
+    expect(door.rows).toEqual([]);
+  });
+
+  it("answers a plan holding an operation without the site door exactly as an unknown ID, naming no place in the plan", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    const plan = await door.call("POST", bearer(door.signIn), undefined, {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: LOCAL_ONLY, input: {} },
+      ],
+    });
+    const unknown = await door.call("POST", bearer(door.signIn));
+    expect(plan.status).toBe(404);
+    const strip = (error: Record<string, unknown>) => ({
+      ...error,
+      requestId: undefined,
+    });
+    expect(strip(await errorOf(plan))).toEqual(strip(await errorOf(unknown)));
+    expect(door.rows).toEqual([]);
+  });
+
+  it("refuses a read in a plan as invalid input, its place only in the error's data", async () => {
+    const door = await doorAt("full", { core: [SITE_PUBLISH] });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: SITE_READ, input: {} },
+      ],
+    });
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as {
+      error: { code: string; message: string; data?: unknown };
+    };
+    expect(body.error.code).toBe("INVALID_INPUT");
+    expect(body.error.data).toEqual({ planItems: [1] });
+    expect(body.error.message).toContain("`nextly fixture read`");
+    expect(body.error.message).not.toMatch(/\d/);
+    expect(door.rows).toEqual([]);
+  });
+
+  it("answers each operation of a plan with what it declares that a person's question reads: content, and its permission", async () => {
+    // A delete of content: the one a person's own run types the site's name for, which the
+    // command line can tell only from what the site states, holding no declaration of it.
+    const contentDelete = writeOperation({
+      id: "fixture.delete",
+      command: ["fixture", "delete"],
+      input: z.object({ id: z.string() }),
+      output: z.object({ id: z.string() }),
+      examples: [{ summary: "Delete one", input: { id: "1" } }],
+      effects: {
+        destroys: true,
+        idempotent: true,
+        outside: false,
+        spendsAi: false,
+      },
+      content: "write",
+      permission: { kind: "permission", name: "delete-posts" },
+      plan: () =>
+        Promise.resolve({
+          steps: ["Delete"],
+          triggers: [],
+          target: {},
+          removesForGood: false,
+        }),
+      run: (_context, input) =>
+        Promise.resolve({ id: (input as { id: string }).id }),
+    });
+    const door = await doorAt("full", { core: [SITE_PUBLISH, contentDelete] });
+    const response = await door.call("POST", bearer(door.signIn), undefined, {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: contentDelete.id, input: { id: "2" } },
+      ],
+      dryRun: true,
+    });
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as {
+      items: {
+        operation: string;
+        declared?: unknown;
+        plan: { effects?: { destroys?: boolean } };
+      }[];
+    };
+    expect(body.items.map(each => [each.operation, each.declared])).toEqual([
+      [
+        SITE_PUBLISH.id,
+        { permission: { kind: "permission", name: "publish-posts" } },
+      ],
+      [
+        contentDelete.id,
+        {
+          content: "write",
+          permission: { kind: "permission", name: "delete-posts" },
+        },
+      ],
+    ]);
+    expect(body.items.map(each => each.plan.effects?.destroys)).toEqual([
+      false,
+      true,
+    ]);
+    expect(door.rows).toEqual([]);
+  });
+
+  it("refuses an API key's whole plan holding an operation that runs only once approved on the page, which a key's run never waits for", async () => {
+    // Page-only: critical, the site's door alone, run only from the page's decision.
+    const pageOnly = writeOperation({
+      id: "fixture.page-only",
+      command: ["fixture", "page-only"],
+      level: "critical",
+      doors: ["site"],
+      pageOnly: true,
+      input: z.object({ id: z.string() }),
+      output: z.object({ id: z.string() }),
+      examples: [{ summary: "Ask once", input: { id: "1" } }],
+      plan: () => Promise.resolve({ steps: ["Ask"], triggers: [], target: {} }),
+      run: (_context, input) =>
+        Promise.resolve({ id: (input as { id: string }).id }),
+    });
+    const door = await doorAt("full", { core: [SITE_PUBLISH, pageOnly] });
+    const response = await door.call("POST", bearer(GOOD_KEY), undefined, {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: pageOnly.id, input: { id: "2" } },
+      ],
+    });
+    expect(response.status).toBe(403);
+    const body = (await response.json()) as {
+      error: { code: string; data?: unknown };
+    };
+    expect(body.error.code).toBe("APPROVALS_NOT_AVAILABLE");
+    expect(body.error.data).toEqual({ planItems: [1] });
+    // The publish planned before it never ran: the refused operation's own row alone.
+    expect(door.rows.map(row => row.outcome)).toEqual(["refused"]);
+  });
+
+  it("refuses an agent's whole plan holding an act kept for a person, and runs the same plan for the person's own sign-in", async () => {
+    const personOnly = writeOperation({
+      id: "fixture.approve",
+      command: ["fixture", "approve"],
+      personOnly: true,
+      input: z.object({ id: z.string() }),
+      output: z.object({ id: z.string() }),
+      examples: [{ summary: "Approve one", input: { id: "1" } }],
+      plan: () =>
+        Promise.resolve({ steps: ["Approve"], triggers: [], target: {} }),
+      run: (_context, input) =>
+        Promise.resolve({ id: (input as { id: string }).id }),
+    });
+    const door = await doorAt("full", { core: [SITE_PUBLISH, personOnly] });
+    const plan = {
+      plan: [
+        { operation: SITE_PUBLISH.id, input: { id: "1" } },
+        { operation: personOnly.id, input: { id: "2" } },
+      ],
+    };
+    const agent = await door.call("POST", bearer(door.pass), undefined, plan);
+    expect(agent.status).toBe(403);
+    const body = (await agent.json()) as {
+      error: { code: string; data?: unknown };
+    };
+    expect(body.error.code).toBe("OPERATION_KEPT_FOR_PERSON");
+    expect(body.error.data).toEqual({ planItems: [1] });
+    expect(door.rows.map(row => row.outcome)).toEqual(["refused"]);
+
+    const person = await door.call(
+      "POST",
+      bearer(door.signIn),
+      undefined,
+      plan
+    );
+    expect(person.status).toBe(200);
+    expect(await person.json()).toMatchObject({ status: "done" });
+    expect(door.rows.map(row => row.outcome)).toEqual([
+      "refused",
+      "done",
+      "done",
+    ]);
+  });
+});
+
 /** An obviously fake key: never a real provider's. */
 const FAKE_KEY = "FAKE-door-key-0000000000000000";
 
@@ -906,6 +1178,7 @@ describe("the command door's discovery document", () => {
       {
         "limits": {
           "files": "none",
+          "planOperations": 20,
           "requestBytes": 1048576,
         },
         "nextly": {

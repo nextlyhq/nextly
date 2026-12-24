@@ -116,6 +116,8 @@
 
 @import "./text-styles.css";
 
+@import "./word-styles.css";
+
 @import "./field-rows.css";
 
 @import "./inserters.css";

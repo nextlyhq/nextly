@@ -127,6 +127,9 @@ function sharedEditor(setsColours = false) {
       link: vi.fn(),
       selection: vi.fn(() => undefined),
       clearFormatting: vi.fn(),
+      wordStyle: vi.fn(),
+      /** The author selecting words: the selection told to the host. */
+      select: (state: Record<string, unknown>) => told?.(state),
       ...(setsColours ? { setStyle: vi.fn() } : {}),
       block: vi.fn((kind: string) => {
         if (kind === "h2") words = heading("Hello");
@@ -330,6 +333,7 @@ describe("the full editor", () => {
       "Bold",
       "Italic",
       "Link",
+      "Word style",
       "Clear formatting",
       "Heading 2",
       "Heading 3",
@@ -337,6 +341,29 @@ describe("the full editor", () => {
       "Numbers",
       "Quote",
     ]);
+  });
+
+  it("offers the site's word styles for selected words, drawn as the page draws them", async () => {
+    const { editor } = await openFullEditor();
+    const options = editor.attach.mock.calls[0]?.[2] as {
+      wordStyles?: { classOf: (id: string) => string | undefined };
+    };
+    expect(options.wordStyles?.classOf("accent")).toBe("nx-w-accent");
+    expect(options.wordStyles?.classOf("x}y")).toBeUndefined();
+    act(() => {
+      editor.sessions[0]?.select({
+        collapsed: false,
+        bold: false,
+        italic: false,
+        link: null,
+        block: "paragraph",
+        wordStyles: ["accent"],
+      });
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Word style" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^None/ }));
+    expect(editor.sessions[0]?.wordStyle).toHaveBeenCalledWith(null);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
   it("presses the editor's own verbs, and says which block is on", async () => {
@@ -390,6 +417,7 @@ describe("the full editor", () => {
       "Bold",
       "Italic",
       "Link",
+      "Word style",
       "Text color",
       "Highlight",
       "Clear formatting",
@@ -491,6 +519,33 @@ describe("the full editor", () => {
       ).toBeNull();
     }
     expect(editor.sessions[0]?.setStyle).not.toHaveBeenCalled();
+    expect(editor.sessions[0]?.detach).not.toHaveBeenCalled();
+  });
+
+  it("closes the word-style choices on Escape, not the dialog around them", async () => {
+    const { editor, onCommit } = await openFullEditor();
+    act(() => {
+      editor.sessions[0]?.select({
+        collapsed: false,
+        bold: false,
+        italic: false,
+        link: null,
+        block: "paragraph",
+        wordStyles: [null],
+      });
+    });
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Word style" }));
+    });
+    const at = document.activeElement as HTMLElement;
+    expect(screen.getByRole("menu").contains(at)).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(at, { key: "Escape" });
+    });
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByText(FULL_EDITOR_WORDS.unsaved)).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
     expect(editor.sessions[0]?.detach).not.toHaveBeenCalled();
   });
 

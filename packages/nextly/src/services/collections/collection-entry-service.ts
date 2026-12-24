@@ -77,6 +77,7 @@ import {
   localizationNow,
 } from "../../domains/i18n/localization-source";
 import type { SuggestionAcceptance } from "../../domains/i18n/pipeline/acceptance";
+import { storedForWriteRules } from "../../domains/i18n/pipeline/document-access";
 import {
   readInFirstPublishedLanguage,
   readOfEveryLanguage,
@@ -392,6 +393,7 @@ export class CollectionEntryService extends BaseService {
       | "hiddenFields"
       | "countUpTo"
       | "translationQueueFilter"
+      | "preHookRows"
     >
   ): Promise<CollectionServiceResult<PaginatedResponse<unknown>>> {
     return (
@@ -1231,6 +1233,16 @@ export class CollectionEntryService extends BaseService {
     // save and its hooks must still be handed what was submitted.
     const writable = structuredClone({ ...written });
     if (params.overrideAccess !== true) {
+      // Over the entry as stored in that language, as the save reads its values over it, so a
+      // rule reading a field the save leaves out reads its stored value here as it will there.
+      const entry = await storedForWriteRules(
+        {
+          kind: "collection",
+          slug: params.collectionName,
+          id: params.entryId,
+        },
+        writeLocale
+      );
       // Asked in the language the save writes, as the save itself asks them, so a field rule
       // that answers by language answers here as it will there.
       await withRuleLanguage(
@@ -1245,6 +1257,7 @@ export class CollectionEntryService extends BaseService {
             authenticatedScope: params.authenticatedScope,
             overrideAccess: false,
             id: params.entryId,
+            ...(entry === null ? {} : { entry }),
           })
       );
     }

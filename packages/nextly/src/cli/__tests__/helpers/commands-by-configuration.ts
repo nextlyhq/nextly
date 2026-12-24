@@ -131,4 +131,8 @@ export const NOT_CHECKED: ReadonlyMap<string, string> = new Map([
   ],
   ["login", "this machine's sign-in to a site alone"],
   ["logout", "this machine's sign-in to a site alone"],
+  [
+    "plan run",
+    "runs only through a saved site's command door, refused without one before anything is read",
+  ],
 ]);

@@ -611,6 +611,9 @@ export type { AcceptedFormat } from "./services/upload-validation/mime";
 // The most media items one delete may name: the admin refuses a larger
 // selection before asking, from the number the endpoint enforces.
 export { MEDIA_DELETE_LIMIT } from "./domains/media/media-delete-limit";
+// The most collections one delete may name: the admin's collections list stops
+// a selection there, from the number the endpoint enforces.
+export { COLLECTION_DELETE_LIMIT } from "./domains/collections/collection-delete-limit";
 export type { WebFontFormat } from "./services/upload-validation/web-fonts";
 
 // The API-key authorization policy. Exported here so the admin's route guards
