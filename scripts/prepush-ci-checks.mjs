@@ -38,7 +38,7 @@ export const GATE_JOB = "gate";
  * When the runner runs a check: before the build, after it, or after it only
  * when a push changes what the doc-sample check reads.
  */
-export const PHASES = ["source", "built", "docs"];
+export const PHASES = ["quick", "built", "docs"];
 
 /** Why a step is left to CI. */
 export const REASONS = {
@@ -105,14 +105,14 @@ export const CI_CHECKS = {
   ci: {
     "Install dependencies": SETUP_INSTALL,
     "Decide how this run tests its units": DECIDE_UNITS,
-    "Check drizzle-kit pin": runner("source", "pnpm check:drizzle-kit-pin"),
-    "Drizzle v1 legacy gate": runner("source", "pnpm check:drizzle-v1-legacy"),
+    "Check drizzle-kit pin": runner("quick", "pnpm check:drizzle-kit-pin"),
+    "Drizzle v1 legacy gate": runner("quick", "pnpm check:drizzle-v1-legacy"),
     "Storage-spelling gate (field-group storage format)": ci(
       "budget",
       "39.0 s measured"
     ),
     "Dev concurrency gate (persistent task count)": runner(
-      "source",
+      "quick",
       "pnpm check:dev-concurrency"
     ),
     "Drizzle v1 safety suites (unit)": ci(
@@ -127,11 +127,11 @@ export const CI_CHECKS = {
     "Design tokens lint": hook("lint:design"),
     "Workspace consistency": hook("lint:workspace"),
     "Release versions in lockstep": runner(
-      "source",
+      "quick",
       "node scripts/release/check-lockstep.mjs"
     ),
     "Plugin catalogue matches its packages": runner(
-      "source",
+      "quick",
       "node scripts/build-plugin-catalogue.mjs check"
     ),
     "Scripts lint": hook("lint:scripts"),
@@ -166,16 +166,16 @@ export const CI_CHECKS = {
     "Comment convention": ci("budget", "9.1 s measured"),
     "Docs and README claims": ci("budget", "24.2 s measured"),
     "Telemetry page matches the usage catalog": runner(
-      "source",
+      "quick",
       "pnpm check:telemetry-docs"
     ),
     "Archive format schemas match the code": runner(
-      "source",
+      "quick",
       "pnpm check:archive-schemas"
     ),
     "Agent instructions resolve": ci("budget", "5.9 s measured"),
     "Agent instructions fit what Codex reads": runner(
-      "source",
+      "quick",
       "pnpm check:instruction-size"
     ),
     "Skills survive a checkout without symbolic links": ci(
@@ -183,10 +183,10 @@ export const CI_CHECKS = {
       "clones the repository, then runs the agent-contract check (5.9 s measured) on the clone"
     ),
     "Local gates declare their resource bound": runner(
-      "source",
+      "quick",
       "pnpm check:local-gate-bounds"
     ),
-    "Docs pages compile": runner("source", "pnpm check:docs-compile"),
+    "Docs pages compile": runner("quick", "pnpm check:docs-compile"),
     "Every test task is run by a lane": ci("budget", "6.6 s measured"),
     "A suite that boots an instance is in the integration lane": ci(
       "budget",
@@ -290,7 +290,7 @@ export function runnerChecks(phase) {
 }
 
 /** The phase a runner phase is started by: the built run also starts the doc-sample check. */
-const INVOKED_AS = { source: "source", built: "built", docs: "built" };
+const INVOKED_AS = { quick: "quick", built: "built", docs: "built" };
 
 /** The runner phases `.husky/pre-push` starts, read from its lines that run it. */
 export function runnerPhasesIn(hookText) {

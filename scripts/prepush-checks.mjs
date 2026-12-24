@@ -3,7 +3,7 @@
  * Runs CI's quick offline checks before a push, so a push CI would refuse for
  * one of them is refused here first, with the check's own message.
  *
- *   node scripts/prepush-checks.mjs source   before the build
+ *   node scripts/prepush-checks.mjs quick   before the build
  *   node scripts/prepush-checks.mjs built    after it, with the doc-sample
  *                                            check when the push changes what
  *                                            that check reads
@@ -261,8 +261,8 @@ function report(results) {
 
 async function main() {
   const phase = process.argv[2];
-  if (phase !== "source" && phase !== "built") {
-    console.error("usage: node scripts/prepush-checks.mjs source|built");
+  if (phase !== "quick" && phase !== "built") {
+    console.error("usage: node scripts/prepush-checks.mjs quick|built");
     process.exit(2);
   }
   const checks = runnerChecks(phase);
@@ -296,7 +296,7 @@ async function main() {
     process.exit(1);
   }
   console.log(
-    `pre-push: CI's ${phase === "source" ? "quick" : "built-tree"} checks passed in ${seconds} s.`
+    `pre-push: CI's ${phase === "quick" ? "quick" : "built-tree"} checks passed in ${seconds} s.`
   );
 }
 

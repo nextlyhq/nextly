@@ -268,10 +268,10 @@ describe("the hook and the runner", () => {
   };
 
   it("runs the quick checks after the cheap lints and before the build", () => {
-    expect(at("node scripts/prepush-checks.mjs source")).toBeGreaterThan(
+    expect(at("node scripts/prepush-checks.mjs quick")).toBeGreaterThan(
       at("pnpm lint:scripts")
     );
-    expect(at("node scripts/prepush-checks.mjs source")).toBeLessThan(
+    expect(at("node scripts/prepush-checks.mjs quick")).toBeLessThan(
       at("pnpm run build")
     );
   });

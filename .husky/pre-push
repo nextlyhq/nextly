@@ -173,7 +173,7 @@ pnpm lint:scripts
 # build, since none of them reads it, so a finding stops the push early.
 # Which of CI's checks run here, and why each other one is left to CI:
 # `scripts/prepush-ci-checks.mjs`, held to CI and to this hook by its test.
-node scripts/prepush-checks.mjs source
+node scripts/prepush-checks.mjs quick
 
 # The build BEFORE lint, for the reason the typecheck below follows it.
 # Every type-aware rule resolves a workspace import through the sibling's

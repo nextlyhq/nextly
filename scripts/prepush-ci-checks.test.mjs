@@ -72,7 +72,7 @@ describe("the list of CI's blocking checks", () => {
   });
 
   it("runs the drizzle checks before the build, and the doc-sample check after it", () => {
-    const source = runnerChecks("source").map(check => check.command);
+    const source = runnerChecks("quick").map(check => check.command);
     expect(source).toEqual(
       expect.arrayContaining([
         "pnpm check:drizzle-v1-legacy",
@@ -87,10 +87,10 @@ describe("the list of CI's blocking checks", () => {
   });
 
   it("reads which runner phases the hook starts", () => {
-    expect(runnerPhasesIn(hookText)).toEqual(new Set(["source", "built"]));
-    expect(
-      runnerPhasesIn("# node scripts/prepush-checks.mjs source\n")
-    ).toEqual(new Set());
+    expect(runnerPhasesIn(hookText)).toEqual(new Set(["quick", "built"]));
+    expect(runnerPhasesIn("# node scripts/prepush-checks.mjs quick\n")).toEqual(
+      new Set()
+    );
   });
 });
 
@@ -146,12 +146,12 @@ describe("the list's drift test finds each way it can drift", () => {
   it("a runner phase the hook stops starting, naming every check it held", () => {
     const problems = listProblems({
       workflowText,
-      hookText: hookWithout("node scripts/prepush-checks.mjs source"),
+      hookText: hookWithout("node scripts/prepush-checks.mjs quick"),
     });
     expect(problems).toContain(
-      'the list says the pre-push runs "Drizzle v1 legacy gate" (ci), and .husky/pre-push never starts `node scripts/prepush-checks.mjs source`'
+      'the list says the pre-push runs "Drizzle v1 legacy gate" (ci), and .husky/pre-push never starts `node scripts/prepush-checks.mjs quick`'
     );
-    expect(problems).toHaveLength(runnerChecks("source").length);
+    expect(problems).toHaveLength(runnerChecks("quick").length);
   });
 
   it("a runner command that is not CI's", () => {
