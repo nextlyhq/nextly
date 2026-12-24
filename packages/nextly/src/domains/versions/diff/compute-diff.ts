@@ -26,9 +26,12 @@ import {
   SYSTEM_COLUMNS,
   type SystemColumnEntity,
 } from "../../../lib/system-columns";
-import { isDecimalText, sameDecimal } from "../../../shared/lib/decimal-text";
+import {
+  isDecimalField,
+  isDecimalText,
+  sameDecimal,
+} from "../../../shared/lib/decimal-text";
 import { normalizeStoredValue } from "../../../shared/lib/normalize-stored-value";
-import { isDecimalOfRow } from "../../field-groups/decimals-by-value";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
 import { documentSystemKeys } from "../snapshot-system-keys";
@@ -1007,7 +1010,7 @@ function diffField(
   if (isSourceField(field)) {
     return sourceFieldNode(meta, field, rawBefore, rawAfter, before, after);
   }
-  if (isDecimalOfRow(field)) {
+  if (isDecimalField(field)) {
     return decimalNode(meta, field, rawBefore, rawAfter, before, after);
   }
   return valueNode(meta, before, after, pickFieldDisplay(field));

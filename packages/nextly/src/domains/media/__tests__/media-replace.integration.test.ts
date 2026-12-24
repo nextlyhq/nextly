@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { perLanguageStorageSuite } from "../../../__tests__/storage-layout";
 import {
   retiredSizesColumnDdl,
   retiredSizesOn,
@@ -65,6 +66,9 @@ import {
   replaceDocumentUsage,
 } from "../usage/media-usage-store";
 import { reindexMediaUsage } from "../usage/reindex-usage";
+
+// Written for per-language storage, as every installation now runs it.
+perLanguageStorageSuite();
 
 type Doc = Record<string, unknown>;
 

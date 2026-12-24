@@ -137,6 +137,7 @@ describe.each(getConfiguredTestDialects())(
           method: "POST",
           headers: {
             cookie: `nextly_session=${token}`,
+            origin: "http://localhost",
             "content-type": "application/json",
           },
           body: JSON.stringify({ queries: cards }),

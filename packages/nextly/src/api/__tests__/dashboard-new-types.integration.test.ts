@@ -169,7 +169,11 @@ describe.each(getConfiguredTestDialects())("on %s", dialect => {
     return handlers().POST(
       new Request("http://localhost/api/dashboard/new-types", {
         method: "POST",
-        headers: { cookie, "content-type": "application/json" },
+        headers: {
+          cookie,
+          origin: "http://localhost",
+          "content-type": "application/json",
+        },
         body: JSON.stringify({ slug }),
       }),
       { params: Promise.resolve({ params: ["dashboard", "new-types"] }) }
