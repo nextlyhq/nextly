@@ -78,6 +78,8 @@ const HIDDEN = "rle_hidden";
 /** A field group whose `stamp` is guarded by its own `tone`, as `label` is by `tier`. */
 const CARDS = "rle_cards";
 const CARD = "rle_card";
+/** A field group with a translated mark and a seal every language shares, guarded by the mark. */
+const CREST = "rle_crest";
 /** The page shape, with a read hook showing each tier as the other. */
 const SHOWN = "rle_shown";
 /** The page shape with a stage the editor may not change and a memo it guards. */
@@ -132,6 +134,8 @@ const shape = (
           text({ name: "memo", access: { update: memoRule } }),
         ]
       : []),
+    // A field group whose shared seal is guarded by its translated mark.
+    fieldGroup({ name: "crest", component: CREST }),
     // A group allowed only by an "open" rank, as a whole.
     group({
       name: "panel",
@@ -192,6 +196,20 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
         seedPublic: true,
         localization: { locales: [...LOCALES], defaultLocale: "en" },
         fieldGroups: [
+          defineFieldGroup({
+            slug: CREST,
+            fields: [
+              text({ name: "mark" }),
+              text({
+                name: "seal",
+                localized: false,
+                access: {
+                  update: ({ data }: { data?: Record<string, unknown> }) =>
+                    data?.mark !== "fixed",
+                },
+              }),
+            ],
+          }),
           defineFieldGroup({
             slug: CARD,
             fields: [
@@ -1024,6 +1042,64 @@ describeEachDialect("a field rule reads the entry the save leaves", dialect => {
         expect(await liveOf(path, "de", "panel")).toEqual({
           caption: expected(rank),
         });
+      }
+    );
+
+    // A field group's shared seal, guarded by the instance's own translated mark: a German save
+    // that sends the seal alone is judged over the German instance as stored, both where the
+    // instance is saved and where the publish asks which shared values it changes, so the two
+    // agree: a seal the save keeps is no change the other languages are asked about.
+    // A field group's plain values are kept per language only in the per-language layout; as
+    // declared, the mark is one value every language shares.
+    const MARKS = [
+      { label: "every language's mark fixed", marks: allAt("fixed") },
+      { label: "every language's mark open", marks: allAt("open") },
+      ...(perLanguageStorage
+        ? [
+            { label: "German's mark alone fixed", marks: germanAlone("fixed") },
+            { label: "German's mark alone open", marks: germanAlone("open") },
+          ]
+        : []),
+    ];
+    it.each(HOLDERS.flatMap(what => MARKS.map(each => ({ what, ...each }))))(
+      "reads the stored mark on a German publish of $what that sends a field group's seal alone, with $label",
+      async ({ what, marks }) => {
+        const { path } = await liveInAll(what, allAt("open"));
+        // The instance, its seal written while every mark allows it, then each language's mark.
+        await by.ok(
+          by.save(path, "en", {
+            crest: { mark: "open", seal: "first" },
+            status: "published",
+          })
+        );
+        const crest = (await by.read(path, "en")).crest as Doc;
+        for (const locale of LOCALES) {
+          await by.ok(
+            by.save(path, locale, {
+              crest: { id: crest.id, mark: marks[locale] },
+              status: "published",
+            })
+          );
+        }
+        const answer = await editor.save(path, "de", {
+          crest: { id: crest.id, seal: "changed" },
+          status: "published",
+        });
+        // Every language shows the seal, so every language's rule is asked of a change to it.
+        const changes = LOCALES.every(locale => marks[locale] === "open");
+        const refusedElsewhere =
+          marks.de === "open" &&
+          LOCALES.some(locale => marks[locale] === "fixed");
+        if (refusedElsewhere) {
+          expect(answer.status, JSON.stringify(answer.json)).toBe(400);
+        } else {
+          expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(300);
+        }
+        for (const locale of LOCALES) {
+          const shown = (await by.read(path, locale)).crest as Doc;
+          expect(shown.mark).toBe(marks[locale]);
+          expect(shown.seal).toBe(changes ? "changed" : "first");
+        }
       }
     );
   });

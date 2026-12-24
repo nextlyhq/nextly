@@ -19,6 +19,7 @@ import {
 import {
   isRecord,
   keepDeniedAtStored,
+  rowId,
   storedProvenance,
   type UnreadValues,
 } from "../../shared/lib/denied-change";
@@ -452,6 +453,7 @@ export async function applyInlineFieldGroupWriteAccess(params: {
     params.source,
     params.executor
   );
+  const inlineOnly = params.inlineOnly ?? true;
   await judgeFieldGroupInstances({
     data: params.data,
     fields: params.fields,
@@ -459,10 +461,21 @@ export async function applyInlineFieldGroupWriteAccess(params: {
     operation,
     access: withGrants(access, params.executor),
     // One stored in its own table is judged by the save that writes it there.
-    inlineOnly: params.inlineOnly ?? true,
+    inlineOnly,
     existing: params.stored
       ? await storedInstanceKeys(params.stored, params.fields, fieldGroupFields)
       : undefined,
+    // Judged here too, an instance in its own table is read as its own save reads it
+    // (`applyInstanceWriteRules`): over the instance as stored, as it is saved field by field.
+    ...(params.stored && !inlineOnly
+      ? {
+          storedInstances: await storedInstancesById(
+            params.stored,
+            params.fields,
+            fieldGroupFields
+          ),
+        }
+      : {}),
   });
 }
 
@@ -843,6 +856,32 @@ async function storedInstanceKeys(
     { declaredComponentDecides: true }
   );
   return keys;
+}
+
+/**
+ * Each instance `document` stores in a table of its own, by its id: what a save of one updates
+ * field by field.
+ */
+async function storedInstancesById(
+  document: Record<string, unknown>,
+  fields: readonly FieldConfig[],
+  fieldGroupFields: FieldGroupFieldsBySlug
+): Promise<Map<string, Record<string, unknown>>> {
+  const instances = new Map<string, Record<string, unknown>>();
+  await forEachFieldGroupInstance(
+    detachData(document),
+    fields,
+    fieldGroupFields,
+    reached => {
+      const id = rowId(reached.instance);
+      if (!reached.inline && id !== undefined) {
+        instances.set(id, reached.instance);
+      }
+      return Promise.resolve();
+    },
+    { declaredComponentDecides: true }
+  );
+  return instances;
 }
 
 /**
@@ -1614,6 +1653,11 @@ async function judgeFieldGroupInstances(params: {
    * otherwise takes `operation`, the document's.
    */
   existing?: ReadonlyMap<string, string>;
+  /**
+   * The stored instances in their own tables, by id (`storedInstancesById`). Given, an update of
+   * one is read over it, as its own save reads it.
+   */
+  storedInstances?: ReadonlyMap<string, Record<string, unknown>>;
 }): Promise<void> {
   const { access, existing } = params;
   const seen = {
@@ -1633,6 +1677,10 @@ async function judgeFieldGroupInstances(params: {
         seen
       );
       if (params.inlineOnly && !inline) return;
+      const stored =
+        storedId === undefined
+          ? undefined
+          : params.storedInstances?.get(storedId);
       const judge = (operation: "create" | "update") =>
         applyFieldWriteAccess({
           kind: "fieldGroup",
@@ -1649,6 +1697,9 @@ async function judgeFieldGroupInstances(params: {
           // of its own to name.
           id: storedId,
           grants: access.grants,
+          ...(operation === "update" && stored !== undefined
+            ? { entry: stored }
+            : {}),
         });
       await judge(isNew ? "create" : params.operation);
       if (asUpdateToo) await judge("update");
