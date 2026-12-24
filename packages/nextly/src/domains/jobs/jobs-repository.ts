@@ -230,6 +230,20 @@ const SUMMARY_COLUMNS = [
 ] as const satisfies readonly (keyof JobRow)[];
 
 /**
+ * A Stuck job: still queued with the mark set. A discarded Stuck job keeps its
+ * mark once cancelled, and must not count: newer discarded rows would
+ * otherwise fill a window and push out the jobs a reader asked for. One
+ * condition, so the list reads that narrow to Stuck jobs agree on which those
+ * are.
+ */
+const IS_STUCK: NonNullable<WhereClause["and"]>[number] = {
+  and: [
+    { column: "state", op: "=", value: "pending" },
+    { column: "stuckSince", op: "IS NOT NULL" },
+  ],
+};
+
+/**
  * A job as a monitor needs it: exactly the columns the summary query selects.
  *
  * Projected from {@link JobRow} through {@link SUMMARY_COLUMNS}, so a column
@@ -553,16 +567,6 @@ export class JobsRepository {
       columns: [...SUMMARY_COLUMNS],
       ...(() => {
         const conditions: Array<Record<string, unknown>> = [];
-        // Stuck means still queued with the mark set. A discarded Stuck job
-        // keeps its mark once cancelled, and must not be added back: newer
-        // discarded rows would otherwise fill the window and push out the
-        // failures a reader asked for.
-        const isStuck = {
-          and: [
-            { column: "state", op: "=", value: "pending" },
-            { column: "stuckSince", op: "IS NOT NULL" },
-          ],
-        };
         if (input.states !== undefined && input.states.length > 0) {
           const inStates = {
             column: "state",
@@ -570,10 +574,10 @@ export class JobsRepository {
             value: [...input.states],
           };
           conditions.push(
-            input.stuck === "also" ? { or: [inStates, isStuck] } : inStates
+            input.stuck === "also" ? { or: [inStates, IS_STUCK] } : inStates
           );
         }
-        if (input.stuck === "only") conditions.push(isStuck);
+        if (input.stuck === "only") conditions.push(IS_STUCK);
         if (input.slug !== undefined) {
           conditions.push({ column: "slug", op: "=", value: input.slug });
         }
@@ -601,6 +605,12 @@ export class JobsRepository {
     limit: number;
     /** Restrict to these states. Omitted means every state. */
     states?: readonly JobState[];
+    /**
+     * `"only"` narrows the page to Stuck jobs (within `states`), in the query:
+     * Stuck is stored `pending`, so `states` alone would read every waiting
+     * job to find the few that are Stuck.
+     */
+    stuck?: "only";
     /** Leave out jobs of these types. */
     exceptSlugs?: readonly string[];
     /** Only jobs queued before this one, in the page's order. */
@@ -612,6 +622,7 @@ export class JobsRepository {
       if (input.states.length === 0) return [];
       conditions.push({ column: "state", op: "IN", value: [...input.states] });
     }
+    if (input.stuck === "only") conditions.push(IS_STUCK);
     if (input.exceptSlugs !== undefined && input.exceptSlugs.length > 0) {
       conditions.push({
         column: "slug",

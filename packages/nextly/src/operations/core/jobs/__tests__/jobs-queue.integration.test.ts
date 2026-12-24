@@ -7,6 +7,8 @@
  * - `jobs cancel` ends a waiting job, which no pass then runs, and records who cancelled it;
  * - `jobs list` shows a queued job beside a running long run, each with its kind, never a long
  *   run's own pass as a job, and pages over both with one cursor, skipping and repeating nothing;
+ * - a Stuck job (one that keeps trying after its attempts ran out) lists under `--state stuck`
+ *   alone, never as queued, and `jobs retry` tries it on the next pass, keeping its attempts;
  * - `jobs run` runs one pass of the queue, and its dry run runs nothing;
  * - a person without `manage-background-jobs` neither sees nor steers a queued job.
  *
@@ -197,8 +199,11 @@ function registry(): JobRegistry {
   return container.get<JobRegistry>("jobRegistry");
 }
 
-/** A job type of this test's own, which fails while `control.fail` is true. */
-function kind() {
+/**
+ * A job type of this test's own, which fails while `control.fail` is true. `keepTrying` makes it
+ * Stuck when its one attempt fails, rather than failed.
+ */
+function kind(whenExhausted: "fail" | "keepTrying" = "fail") {
   seq += 1;
   const slug = `test:jobs-queue-${seq}`;
   const control = { fail: true, ran: [] as string[] };
@@ -210,7 +215,7 @@ function kind() {
         if (control.fail) throw new Error("the provider refused it");
         return Promise.resolve();
       },
-      retry: { maxAttempts: 1 },
+      retry: { maxAttempts: 1, whenExhausted },
     })
   );
   return { slug, control };
@@ -407,6 +412,62 @@ describe.each(getConfiguredTestDialects())("jobs: the queue (%s)", dialect => {
         item => item.id
       )
     ).toEqual([job4, job2]);
+  });
+
+  it("lists a Stuck job under stuck alone, and retry tries it on the next pass, keeping its attempts", async () => {
+    const site = await install(dialect);
+    const stuckKind = kind("keepTrying");
+    const waitingKind = kind();
+    const stuckId = await queue(site, stuckKind.slug, 1);
+    await runJobNow(adapterOf(site.n), registry(), stuckId);
+    const stuckRow = await stored(site, stuckId);
+    // Stored `pending`, as a waiting job is: only the Stuck mark tells them apart.
+    expect(stuckRow).toMatchObject({ state: "pending", attemptCount: 1 });
+    expect(stuckRow.stuckSince).not.toBeNull();
+    const waitingId = await queue(site, waitingKind.slug, 2);
+
+    const ids = async (state: string) => {
+      const outcome = await run(
+        site,
+        "jobs.list",
+        { kind: "job", state },
+        site.olu
+      );
+      expect(outcome).toMatchObject({ status: "done" });
+      return (
+        outcome.result as { items: { id: string; state: string }[] }
+      ).items.map(item => `${item.state}:${item.id}`);
+    };
+    expect(await ids("stuck")).toEqual([`stuck:${stuckId}`]);
+    expect(await ids("queued")).toEqual([`queued:${waitingId}`]);
+    // The page read narrows by the mark in the query, not only after it.
+    const narrowed = await site.repository.listPage({
+      limit: 10,
+      states: ["pending"],
+      stuck: "only",
+    });
+    expect(narrowed.map(row => row.id)).toEqual([stuckId]);
+
+    const planned = await run(site, "jobs.retry", { id: stuckId }, site.olu, true);
+    expect(planned).toMatchObject({ status: "planned", exitCode: 0 });
+    expect(planned.plan?.steps.join(" ")).toContain(`Try stuck job ${stuckId}`);
+
+    const retried = await run(site, "jobs.retry", { id: stuckId }, site.olu);
+    expect(retried).toMatchObject({
+      status: "done",
+      exitCode: 0,
+      result: { kind: "job", id: stuckId, state: "stuck", attempts: 1 },
+    });
+    // Due now, with its attempts and its mark kept: not requeued with a fresh set.
+    const due = await stored(site, stuckId);
+    expect(due).toMatchObject({ state: "pending", attemptCount: 1 });
+    expect(due.stuckSince).not.toBeNull();
+    expect(due.nextAttemptAt?.getTime() ?? 0).toBeLessThanOrEqual(Date.now());
+
+    stuckKind.control.fail = false;
+    await runJobNow(adapterOf(site.n), registry(), stuckId);
+    expect(await stored(site, stuckId)).toMatchObject({ state: "done" });
+    expect(stuckKind.control.ran).toEqual([stuckId, stuckId]);
   });
 
   it("runs one pass of the queue; its dry run runs nothing", async () => {

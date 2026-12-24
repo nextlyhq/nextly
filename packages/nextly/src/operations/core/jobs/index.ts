@@ -154,8 +154,8 @@ const JOB = z.object({
   failure: z.object({ code: z.string(), message: z.string() }).optional(),
 });
 
-/** The states `--state` takes: a long run's, and a queued job's `retrying`. */
-const LISTED_STATES = [...DATA_RUN_STATES, "retrying"] as const;
+/** The states `--state` takes: a long run's, and a queued job's `retrying` and `stuck`. */
+const LISTED_STATES = [...DATA_RUN_STATES, "retrying", "stuck"] as const;
 
 /** A queued job, as `jobs get`, `jobs cancel` and `jobs retry` answer it. */
 const QUEUED_JOB = z.object({
@@ -342,6 +342,10 @@ function queuedJobLines(job: QueuedJob): string[] {
   if (job.status === "failed") {
     lines.push(`  Queue it again: nextly jobs retry ${job.id}`);
   }
+  // A Stuck job is still queued, on a slow schedule: retry tries it on the next pass instead.
+  if (job.status === "stuck") {
+    lines.push(`  Try it on the next pass: nextly jobs retry ${job.id}`);
+  }
   return lines;
 }
 
@@ -456,6 +460,9 @@ function queuedPlanTarget(row: JobRow): Record<string, unknown> {
     state: row.state,
     attempts: row.attemptCount,
     cancelRequested: row.cancelRequestedAt !== null,
+    // Retry does something else to a Stuck job, so a plan made before it became Stuck no longer
+    // matches.
+    stuck: row.stuckSince !== null,
   };
 }
 
@@ -519,11 +526,11 @@ const jobsListOperation = defineOperation({
         : input.operation === undefined
           ? runs.follows
           : runs.follows.filter(kind => kind === input.operation);
-    // `retrying` is a queued job's alone: no run is in it.
+    // `retrying` and `stuck` are a queued job's alone: no run is in either.
     const runStates =
       input.state === undefined
         ? undefined
-        : input.state === "retrying"
+        : input.state === "retrying" || input.state === "stuck"
           ? []
           : [input.state];
     // One more than the page holds from each, to know whether a next page exists without
@@ -612,7 +619,7 @@ const jobsGetOperation = defineOperation({
   aliases: [],
   summary: "Show a background run's or queued job's state, progress and result",
   description:
-    "Reads one background run by its id: its state (queued, running, waiting_for_approval, paused, failed, cancelled, done), its stage and counts so far and, once done, its result in the output shape of the long operation that started it. Given a queued job's id instead (with manage-background-jobs), reads that job: its task, its status (waiting, retrying, running, succeeded, failed, cancelled), its attempts and its last error. The kind field says which it is. Reads only; call it again to follow a run, never the long operation, which starts another.",
+    "Reads one background run by its id: its state (queued, running, waiting_for_approval, paused, failed, cancelled, done), its stage and counts so far and, once done, its result in the output shape of the long operation that started it. Given a queued job's id instead (with manage-background-jobs), reads that job: its task, its status (waiting, retrying, running, succeeded, stuck, failed, cancelled), its attempts and its last error. The kind field says which it is. Reads only; call it again to follow a run, never the long operation, which starts another.",
   input: ONE_INPUT,
   output: z.union([JOB.partial(), QUEUED_JOB.partial()]),
   level: "read",
@@ -650,7 +657,7 @@ const jobsCancelOperation = defineOperation({
   summary:
     "Ask a background run to stop, keeping what it did, or cancel a queued job",
   description:
-    "Asks a background run to stop at its next safe point: at once where no step is under way (queued, paused, waiting for approval, or its runner stopped), otherwise at the end of its current step. What it already did is kept, and what its writes held back (webhooks, cache updates) is released for that much. A cancelled run never goes on. Answers the run as it stands, with its counts so far. Given a queued job's id instead (with manage-background-jobs), cancels that job: a waiting, retrying or failed one ends as cancelled and never runs; a running one finishes its current attempt and is not tried again. A recurring sweep, and a job that already finished, are refused.",
+    "Asks a background run to stop at its next safe point: at once where no step is under way (queued, paused, waiting for approval, or its runner stopped), otherwise at the end of its current step. What it already did is kept, and what its writes held back (webhooks, cache updates) is released for that much. A cancelled run never goes on. Answers the run as it stands, with its counts so far. Given a queued job's id instead (with manage-background-jobs), cancels that job: a waiting, retrying, stuck or failed one ends as cancelled and never runs; a running one finishes its current attempt and is not tried again. A recurring sweep, and a job that already finished, are refused.",
   input: STEER_INPUT,
   output: ANY_JOB,
   level: "change",
@@ -763,7 +770,7 @@ const jobsRetryOperation = defineOperation({
   aliases: [],
   summary: "Queue a failed job again",
   description:
-    "Queues a failed job of the site's queue again (manage-background-jobs): the same job, with the same id, input and run-as person, and a fresh set of attempts, due at once; the next pass of the queue runs it. Refused for a job that is not failed, for one whose run-as person is deleted or deactivated, and for a recurring sweep. A long run is never retried: resume it with jobs.resume, which goes on from where it stopped. A repeat of a retry that already took effect changes nothing. Answers the job as it stands.",
+    "Queues a failed job of the site's queue again (manage-background-jobs): the same job, with the same id, input and run-as person, and a fresh set of attempts, due at once; the next pass of the queue runs it. A stuck job (a recurring one that ran out of attempts and keeps trying on a slow schedule) is instead made due at once, keeping its attempts: a success ends it, and a failure leaves it stuck and is reported again. Refused for a job that is neither failed nor stuck, for a stuck one being tried right now, for one whose run-as person is deleted or deactivated, and for a recurring sweep that is not stuck. A long run is never retried: resume it with jobs.resume, which goes on from where it stopped. A repeat of a retry that already took effect changes nothing. Answers the job as it stands.",
   input: STEER_INPUT,
   output: QUEUED_JOB,
   level: "change",
@@ -788,10 +795,14 @@ const jobsRetryOperation = defineOperation({
   plan: async (context, input) => {
     const runs = runsOf(context);
     await refuseLongRun(runs, input.id);
-    const { row } = await queuedJobFor(runs, input.id);
+    const { queue, row } = await queuedJobFor(runs, input.id);
+    // The status the jobs screen shows, worked out in one place, says whether it is Stuck.
+    const job = queuedJobOf(row, new Date(), queue.deps.registry);
     return {
       steps: [
-        `Queue job ${row.id} (${row.slug}) again: the same job, with a fresh set of attempts, due at once.`,
+        job.status === "stuck"
+          ? `Try stuck job ${row.id} (${row.slug}) on the next pass, keeping its attempts: a failure leaves it stuck and is reported again.`
+          : `Queue job ${row.id} (${row.slug}) again: the same job, with a fresh set of attempts, due at once.`,
       ],
       triggers: [],
       target: queuedPlanTarget(row),

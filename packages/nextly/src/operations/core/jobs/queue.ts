@@ -25,6 +25,7 @@ import { getLoggerFromDI } from "../../../dispatcher/helpers/di";
 import { DATA_RUN_JOB_SLUG } from "../../../domains/data/runs/data-run-job";
 import {
   JOB_DISPLAY_STATUSES,
+  storedNarrowingFor,
   storedStatesFor,
   type JobDisplayStatus,
 } from "../../../domains/jobs/job-display-status";
@@ -50,10 +51,11 @@ import { NextlyError } from "../../../errors/nextly-error";
 import type { JobState } from "../../../schemas/jobs/types";
 import type { OperationContext, RunPerson } from "../../definition";
 
-/** A queued job's states, in the words the long runs use, and `retrying`. */
+/** A queued job's states, in the words the long runs use, and `retrying` and `stuck`. */
 export const QUEUED_JOB_STATES = Object.freeze([
   "queued",
   "retrying",
+  "stuck",
   "running",
   "done",
   "failed",
@@ -64,8 +66,9 @@ export type QueuedJobState = (typeof QUEUED_JOB_STATES)[number];
 
 /**
  * The states a queued job shows as, in the words the long runs use, so one `state` column and one
- * `--state` filter read both. `retrying` is the queue's own: an attempt failed and another is due,
- * which no long run has.
+ * `--state` filter read both. `retrying` and `stuck` are the queue's own: an attempt failed and
+ * another is due, or a recurring job ran out of attempts and keeps trying on a slow schedule, which
+ * no long run has.
  */
 export const QUEUED_JOB_STATE: Readonly<
   Record<JobDisplayStatus, QueuedJobState>
@@ -74,6 +77,7 @@ export const QUEUED_JOB_STATE: Readonly<
   retrying: "retrying",
   running: "running",
   succeeded: "done",
+  stuck: "stuck",
   failed: "failed",
   cancelled: "cancelled",
 });
@@ -187,11 +191,12 @@ function statusesShowing(
 /**
  * Up to `limit` queued jobs older than `before`, newest first, of those that show as `state`.
  *
- * Several statuses are stored alike (waiting, retrying and running are all `pending`, told apart
- * by attempts and a live lease), so the database is asked for the stored states and each row's
- * status is then worked out as the jobs screen works it out; rows it leaves out are read past, in
- * further pages of the same order, until `limit` are found or none are left. Nothing a page leaves
- * out is ever older than what it shows, so a cursor at the last job shown skips none.
+ * Several statuses are stored alike (waiting, retrying, stuck and running are all `pending`, told
+ * apart by attempts, the Stuck mark and a live lease), so the database is asked for the stored
+ * states and each row's status is then worked out as the jobs screen works it out; rows it leaves
+ * out are read past, in further pages of the same order, until `limit` are found or none are left.
+ * Nothing a page leaves out is ever older than what it shows, so a cursor at the last job shown
+ * skips none.
  */
 export async function queuedJobsPage(
   queue: SiteQueue,
@@ -203,16 +208,27 @@ export async function queuedJobsPage(
 ): Promise<ListedQueuedJob[]> {
   const statuses = statusesShowing(input.state);
   if (statuses.length === 0) return [];
-  const stored = [
-    ...new Set<JobState>(statuses.flatMap(status => storedStatesFor(status))),
-  ];
+  // One status asks the database exactly as the jobs screen narrows to it, the Stuck mark
+  // included, so `stuck` never reads every waiting job; several take the union of their states.
+  const only = statuses[0];
+  const narrowing =
+    statuses.length === 1 && only !== undefined
+      ? storedNarrowingFor(only)
+      : {
+          states: [
+            ...new Set<JobState>(
+              statuses.flatMap(status => storedStatesFor(status))
+            ),
+          ],
+        };
   const now = new Date();
   const found: ListedQueuedJob[] = [];
   let before = input.before;
   for (;;) {
     const rows = await queue.repository.listPage({
       limit: input.limit,
-      states: stored,
+      states: narrowing.states,
+      ...(narrowing.stuck === undefined ? {} : { stuck: narrowing.stuck }),
       exceptSlugs: [DATA_RUN_JOB_SLUG],
       ...(before === undefined
         ? {}
