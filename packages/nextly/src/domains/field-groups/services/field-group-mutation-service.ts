@@ -25,6 +25,7 @@ import type { DynamicFieldGroupRecord } from "../../../schemas/dynamic-field-gro
 import { STORAGE_FORMAT } from "../../../schemas/storage-format";
 import type { FieldGroupRegistryService } from "../../../services/field-groups/field-group-registry-service";
 import { BaseService } from "../../../shared/base-service";
+import { decimalTextAsNumbers } from "../../../shared/lib/decimal-text";
 import {
   keepDeniedAtStored,
   type UnreadValues,
@@ -1254,7 +1255,7 @@ export class FieldGroupMutationService extends BaseService {
         // of the same fields, so a scalar JSON document has to be written the
         // same way on both sides or a translation reads back differently from
         // the value it was translated from.
-        out[column] = toJsonColumnValue(value);
+        out[column] = toJsonColumnValue(decimalTextAsNumbers(value, field));
       } else {
         out[column] = value;
       }
@@ -3485,6 +3486,9 @@ export class FieldGroupMutationService extends BaseService {
         ...(assembledFromStorage ? { assembledFromStorage: true } : {}),
         componentFields: nested,
         fieldGroupRow: true,
+        // Where its decimals are kept as floating-point numbers (SQLite), their bounds are as exact
+        // as those numbers.
+        dialect: this.adapter.dialect,
         // A field type that reads the library judges this instance with the
         // host write's context, as it judges the host's own field.
         ...instanceValidationWrite(write, componentFields),
@@ -4058,8 +4062,10 @@ export class FieldGroupMutationService extends BaseService {
         continue;
       }
 
+      // A decimal in a group or a repeater of the row is stored as JSON's number; the row's own
+      // decimal columns keep their text.
       result[columnName] = shouldTreatAsJson(field)
-        ? toJsonColumnValue(value)
+        ? toJsonColumnValue(decimalTextAsNumbers(value, field))
         : value;
     }
 

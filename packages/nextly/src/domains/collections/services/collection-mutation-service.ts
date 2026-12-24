@@ -163,6 +163,12 @@ import {
   SYSTEM_TIMESTAMP_KEYS,
 } from "../../../shared/lib/case-conversion";
 import {
+  comparableDecimalsAt,
+  comparableDecimalsIn,
+  decimalTextAsNumbers,
+  holdDecimalTextAsNumbers,
+} from "../../../shared/lib/decimal-text";
+import {
   declaredFieldNames,
   keepDeniedAtStored,
   keepPendingWhereDenied,
@@ -171,12 +177,13 @@ import {
 } from "../../../shared/lib/denied-change";
 import { detachData } from "../../../shared/lib/detach";
 import {
+  type EntryWriteContext,
   hookChangedWholeNumberIssues,
   isRequired,
-  validateEntryData,
-  type EntryWriteContext,
-  type ValidationIssue,
+  judgingStoredRows,
   type ValidatableField,
+  validateEntryData,
+  type ValidationIssue,
 } from "../../../shared/lib/entry-validation";
 import { applyFieldDefaults } from "../../../shared/lib/field-defaults";
 import {
@@ -2632,7 +2639,8 @@ export class CollectionMutationService extends BaseService {
           componentFieldsOf,
           judgeInstances
         ),
-        judgeComponentInstances: judgeInstances,
+        // Stored field group rows are judged with the database they are on.
+        ...judgingStoredRows(judgeInstances, this.dialect),
         // Going live in a language whose component rules are not enforced,
         // a component held in a group or repeater is left alone too.
         ...(args.goesLive === true && !judgeInstances
@@ -9355,7 +9363,10 @@ export class CollectionMutationService extends BaseService {
     // (`fieldsStoredOnRow`), as the creating SQL makes them.
     for (const field of fieldsStoredOnRow(fields)) {
       if (isJsonFieldType(field.type, field) && data[field.name] != null) {
-        data[field.name] = toJsonColumnValue(data[field.name]);
+        // A decimal in a group or a repeater is stored as JSON's number, its text turned into it.
+        data[field.name] = toJsonColumnValue(
+          decimalTextAsNumbers(data[field.name], field)
+        );
       }
     }
   }
@@ -18067,11 +18078,16 @@ export class CollectionMutationService extends BaseService {
     /** The field groups' schemas the promotion resolved, by slug. */
     componentSchemas: ComponentSchemas | null | undefined;
   }): Promise<Record<string, unknown>> {
+    // Every document judged with its declared decimals in the one form a comparison sees for each
+    // number (`comparableDecimalsIn`), so a decimal held as text on one side and as a number, or
+    // spelled otherwise, on another is no change.
+    const decimals = (document: Record<string, unknown>) =>
+      comparableDecimalsIn(document, args.fields);
     return resolvePromotedDocument({
-      before: args.before,
-      live: args.live,
-      callerSupplied: args.callerSupplied,
-      pending: args.pending,
+      before: decimals(args.before),
+      live: decimals(args.live),
+      callerSupplied: decimals(args.callerSupplied),
+      pending: args.pending === undefined ? undefined : decimals(args.pending),
       // The entry's own rules, then every field group's on the instances the
       // document holds: a pending change can carry a field-group edit too, and
       // a denied one is refused or kept at its live value like any other.
@@ -19110,11 +19126,29 @@ export class CollectionMutationService extends BaseService {
     draftDocument: Record<string, unknown>
   ): void {
     if (!existingDraft || !ctx.keptAtStored) return;
+    // Every side with its declared decimals in the one form a comparison sees for each number
+    // (`comparableDecimalsIn`): what the save sent, what live holds and what the pending change
+    // holds. A value one side holds as text (an earlier release's, an import's) or spells otherwise
+    // is then the same value, never a change.
+    const fields = ctx.fields as unknown as FieldConfig[];
+    const kept = ctx.keptAtStored;
     keepPendingWhereDenied({
       slug: ctx.params.collectionName,
       document: draftDocument,
-      pending: existingDraft.snapshot as Record<string, unknown>,
-      kept: ctx.keptAtStored,
+      pending: comparableDecimalsIn(
+        existingDraft.snapshot as Record<string, unknown>,
+        fields
+      ),
+      kept: {
+        ...kept,
+        sent: comparableDecimalsIn(kept.sent, fields),
+        values: new Map(
+          [...kept.values].map(([path, value]) => [
+            path,
+            comparableDecimalsAt(fields, path, value),
+          ])
+        ),
+      },
     });
   }
 
@@ -20710,6 +20744,9 @@ export class CollectionMutationService extends BaseService {
         locale: params.locale,
         overrideAccess: params.overrideAccess,
       });
+      // A decimal sent as its text is the number it names before any rule judges the save, so the
+      // same number written either way is no change to a field its writer may not change.
+      holdDecimalTextAsNumbers(finalData, fields);
       // The save as sent, before the rules keep a denied value at the row's: a save held over
       // another writer's pending change is judged against what it sent.
       const sent = finalData;
