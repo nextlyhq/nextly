@@ -18,6 +18,7 @@ import {
   type BlockDocument,
   type ConditionDemand,
   type SourceDemand,
+  type StoredPageParts,
 } from "@nextlyhq/blocks-engine";
 import {
   bindingFieldShapes,
@@ -747,6 +748,8 @@ export function routeReadSources(args: {
   layoutsProvider: BlocksLayoutsProvider | undefined;
   window: number | false | undefined;
   budget: QueryBudget;
+  /** The site frame's own choice of parts, in place of the entry's. */
+  parts?: StoredPageParts;
 }): PageReadSources {
   const { config, entry, context, budget, window } = args;
   const cache: ReadCache = {
@@ -773,6 +776,7 @@ export function routeReadSources(args: {
         locale: context.locale,
         budget,
         drafts,
+        ...(args.parts === undefined ? {} : { parts: args.parts }),
       }),
     bindings: async ask =>
       await readBindingSources({

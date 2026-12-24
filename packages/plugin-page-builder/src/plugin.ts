@@ -166,6 +166,7 @@ import {
   SITE_CODE_SAVED_AUDIT,
   SITE_CODE_SAVED_METADATA,
 } from "./site-code/route";
+import { siteFontsStylesheetRoute } from "./site-fonts/stylesheet";
 import {
   BREAKPOINT_REMOVED_AUDIT,
   BREAKPOINT_REMOVED_METADATA,
@@ -585,6 +586,8 @@ export const pageBuilder = (
       // plugin route declares one permission, so the tier a role may read
       // without the other has to be reachable without the other's gate.
       routes: [
+        // The site's fonts as a stylesheet of their own, at `/_site/`.
+        siteFontsStylesheetRoute(),
         // Other plugins' page checks about the page being edited.
         providedChecksRoute(() => pageCheckProviders.all()),
         components.blocksList,

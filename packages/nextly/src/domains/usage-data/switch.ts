@@ -30,6 +30,11 @@ import { z } from "zod";
 import type { RequestActor } from "../../auth/request-actor";
 import { NextlyError } from "../../errors/nextly-error";
 import type { MetaService } from "../meta/services/meta-service";
+import {
+  changeStoredSwitch,
+  storedSwitchTransaction,
+  type StoredSwitchChangeDeps,
+} from "../meta/stored-switch";
 
 import { USAGE_META_KEYS } from "./keys";
 
@@ -152,32 +157,16 @@ export async function readUsageSwitch(
 }
 
 /**
- * How many times a change that lost to one made at the same moment is run
- * again. Each runs after the adapter's wait, longer each time, by when the
- * winner has committed and the run again finds its row.
- */
-const LOST_RACE_RETRIES = 3;
-
-/**
- * The transaction a switch change runs in: the adapter's own, so a deadlock
- * or a serialization failure is run again under the adapter's one retry
- * policy, handing the work the transaction's Drizzle handle, on which the
- * switch and its activity row are both written.
- *
- * Two first changes of an unset switch have no row to lock, and on MySQL
- * each locked read takes a gap lock the other's insert then waits on: one is
- * ended as a deadlock. Run again, it finds the winner's row and changes and
- * records nothing, or is told to reload.
+ * The transaction a switch change runs in: the adapter's own, run again when
+ * it loses a deadlock to a change made at the same moment
+ * (`meta/stored-switch`, which every stored switch's change shares).
  *
  * @experimental
  */
 export function usageSwitchTransaction(
   adapter: Pick<DrizzleAdapter, "transaction">
 ): UsageSwitchChangeDeps["transaction"] {
-  return work =>
-    adapter.transaction(tx => work(tx.getDrizzle()), {
-      retryCount: LOST_RACE_RETRIES,
-    });
+  return storedSwitchTransaction(adapter);
 }
 
 /**
@@ -249,18 +238,11 @@ export async function saveFirstAdminChoice(
   };
 }
 
-/** What {@link changeUsageSwitch} reads and writes through. */
-export interface UsageSwitchChangeDeps {
-  meta: Pick<MetaService, "getEntry" | "insertIfAbsent" | "compareAndSet">;
-  /** Runs `work` in one transaction, handing it the transaction's executor. */
-  transaction: <T>(work: (executor: unknown) => Promise<T>) => Promise<T>;
-  /**
-   * Writes the change's activity row, on the change's own transaction, so the
-   * row commits with it and one that cannot be written undoes it. Called once
-   * per change that moved the switch, never for one that left it as it was.
-   */
-  recordChange: (actor: RequestActor, executor: unknown) => Promise<void>;
-}
+/**
+ * What {@link changeUsageSwitch} reads and writes through: what every stored
+ * switch's change does (`meta/stored-switch`).
+ */
+export type UsageSwitchChangeDeps = StoredSwitchChangeDeps;
 
 /**
  * Turn the switch on or off for `actor`.
@@ -269,13 +251,10 @@ export interface UsageSwitchChangeDeps {
  * anything is read or written: the admin cannot change a locked switch, and
  * neither can the API.
  *
- * The switch and its activity row (`recordChange`) are one transaction. The
- * stored switch is read locked where the database can lock it, and moved by
- * compare-and-set from the exact value read (or inserted only if still
- * absent), so two changes at once cannot both win: the other finds the
- * switch already as it asked, and changes and records nothing, or finds it
- * moved the other way and is told to reload. A switch already as asked
- * changes and records nothing.
+ * The switch and its activity row (`recordChange`) are one transaction, run
+ * as every stored switch's change is (`changeStoredSwitch`): two changes at
+ * once cannot both win, and a switch already as asked changes and records
+ * nothing. A change made here is stored as made in Settings.
  *
  * @experimental
  */
@@ -291,59 +270,16 @@ export async function changeUsageSwitch(
       logContext: { lockedBy, requested: input.enabled },
     });
   }
-  const { meta } = deps;
-  const key = USAGE_META_KEYS.enabled;
-  return deps.transaction(async tx => {
-    const entry = await meta.getEntry(key, tx, { lock: true });
-    const current = stateOf(storedSwitchOf(entry), input.env, null);
-    if (current.enabled === input.enabled) {
-      return { changed: false, state: current };
-    }
-    const next: StoredSwitch = {
-      changeId: randomUUID(),
-      enabled: input.enabled,
-      changedAt: (input.now ?? new Date()).toISOString(),
-      changedBy:
-        input.actor.id === undefined
-          ? null
-          : { type: input.actor.type, id: input.actor.id },
-      via: "settings",
-    };
-    const moved = entry.present
-      ? await meta.compareAndSet(key, entry.value, next, tx)
-      : await insertedAs(meta, key, next, tx);
-    if (!moved) {
-      // Another change landed between the read and the write.
-      const now = stateOf(
-        storedSwitchOf(await meta.getEntry(key, tx)),
-        input.env,
-        null
-      );
-      if (now.enabled === input.enabled) return { changed: false, state: now };
-      throw NextlyError.conflict({
-        reason: "version",
-        logContext: { key, requested: input.enabled },
-      });
-    }
-    await deps.recordChange(input.actor, tx);
-    return { changed: true, state: stateOf(next, input.env, null) };
-  });
-}
-
-/**
- * Insert `value` under `key` if absent, and whether this insert is the one
- * that landed: judged by its own `changeId`, since another request's insert
- * can store the very same values in the same instant.
- */
-async function insertedAs(
-  meta: Pick<MetaService, "getEntry" | "insertIfAbsent">,
-  key: string,
-  value: StoredSwitch,
-  tx: unknown
-): Promise<boolean> {
-  await meta.insertIfAbsent(key, value, tx);
-  const landed = storedSwitchOf(await meta.getEntry(key, tx));
-  return landed?.changeId === value.changeId;
+  return changeStoredSwitch(
+    deps,
+    {
+      key: USAGE_META_KEYS.enabled,
+      storedOf: storedSwitchOf,
+      stateOf: stored => stateOf(stored, input.env, null),
+      recordOf: (change): StoredSwitch => ({ ...change, via: "settings" }),
+    },
+    input
+  );
 }
 
 /**

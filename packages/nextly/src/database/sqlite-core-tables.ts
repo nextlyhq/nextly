@@ -790,6 +790,10 @@ export function generateSqliteCoreTableStatements(): string[] {
       "cancel_requested_at" INTEGER,
       "person_actions" TEXT,
       "released_dedupe_key" TEXT,
+      "error_fingerprint" TEXT,
+      "stuck_since" INTEGER,
+      "alerted_fingerprint" TEXT,
+      "alerted_at" INTEGER,
       "created_at" INTEGER NOT NULL,
       "updated_at" INTEGER NOT NULL
     )`,
@@ -965,7 +969,14 @@ export function generateSqliteCoreTableStatements(): string[] {
       "idle_ends_at" INTEGER,
       "ends_at" INTEGER NOT NULL,
       "revoked_at" INTEGER,
-      "revoked_reason" TEXT
+      "revoked_reason" TEXT,
+      "connection_id" TEXT,
+      "allowed_by_roles" TEXT,
+      "audience" TEXT,
+      "client_id" TEXT,
+      "redirect_uri" TEXT,
+      "code_challenge" TEXT,
+      "scope" TEXT
     )`,
     `CREATE INDEX IF NOT EXISTS "ncc_user_id_idx"
       ON "${CLI_CREDENTIALS_TABLE}" ("user_id")`,
@@ -973,6 +984,10 @@ export function generateSqliteCoreTableStatements(): string[] {
       ON "${CLI_CREDENTIALS_TABLE}" ("family_id")`,
     `CREATE INDEX IF NOT EXISTS "ncc_ends_at_idx"
       ON "${CLI_CREDENTIALS_TABLE}" ("ends_at")`,
+    // Unique: an AI-app connection has one pass. NULL on every other
+    // credential, which a unique index allows many of.
+    `CREATE UNIQUE INDEX IF NOT EXISTS "ncc_connection_id_unique"
+      ON "${CLI_CREDENTIALS_TABLE}" ("connection_id")`,
     // The command line's sign-ins waiting to be approved. Columns match
     // schemas/cli-sign-in-requests/sqlite.ts; times are integers of
     // milliseconds, and every secret is a hash.

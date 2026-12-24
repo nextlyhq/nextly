@@ -46,7 +46,7 @@ import { useRoles } from "@admin/hooks/queries/useRoles";
 import { z } from "@admin/lib/forms/form-zod";
 import { assignableRoles } from "@admin/lib/roles/assignable";
 
-import { AgentKeyField } from "./AgentKeyField";
+import { AGENT_KEY_MUST_END, AgentKeyField } from "./AgentKeyField";
 import { KeySummary } from "./KeySummary";
 
 // ============================================================
@@ -96,6 +96,15 @@ const createApiKeySchema: z.ZodMiniObject<{
           code: "custom",
           message: "A role must be selected for role-based token type",
           path: ["roleId"],
+        });
+      }
+      // The server's own rule, said before submitting: an agent's key always
+      // ends, so it is never unlimited.
+      if (data.forAgent && data.expiresIn === "unlimited") {
+        ctx.addIssue({
+          code: "custom",
+          message: AGENT_KEY_MUST_END,
+          path: ["expiresIn"],
         });
       }
     })

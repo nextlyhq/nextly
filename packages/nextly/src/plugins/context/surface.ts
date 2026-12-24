@@ -9,6 +9,7 @@ import type {
   RegistrationMode,
   StartPurpose,
 } from "../../di/registration-mode";
+import type { PluginNotifyApi } from "../../domains/email/plugin-super-admin-email";
 import type { PluginLimiter } from "../../domains/limits/plugin-limiter";
 import type { PluginWebhooksApi } from "../../domains/webhooks/plugin-record";
 import type { Logger } from "../../services/shared";
@@ -329,6 +330,17 @@ export interface PluginContext {
    * Present only when the plugin declares `contributes.notices`.
    */
   notices?: PluginNoticesApi;
+
+  /**
+   * @experimental Emailing the site's owners (its super admins) about an
+   * event this plugin declares in `contributes.superAdminEmails`, through
+   * core: production only, owners only, limited per event and per plugin,
+   * plain text prefixed with the plugin's label, and one Activity log row per
+   * email. Never throws: every outcome is a result.
+   *
+   * Present only when the plugin declares `contributes.superAdminEmails`.
+   */
+  notify?: PluginNotifyApi;
 
   /**
    * @experimental Storing, reading and deleting files in this plugin's own

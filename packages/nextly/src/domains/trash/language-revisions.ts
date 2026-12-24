@@ -23,10 +23,8 @@ import {
 } from "../schema/services/runtime-schema-generator";
 
 import { tolerantly } from "./capture-incoming";
+import { ID_CHUNK } from "./id-chunks";
 import { keepRow, keptColumn } from "./kept-values";
-
-/** Ids asked about in one statement. */
-const ID_CHUNK = 200;
 
 /** The part of a Drizzle handle a read through the model uses. */
 interface SelectsAll {

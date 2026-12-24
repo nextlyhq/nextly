@@ -5,6 +5,9 @@ import path from "path";
 import tsconfigPaths from "vite-tsconfig-paths";
 import { configDefaults, defineConfig } from "vitest/config";
 
+// No module cache between runs: `scripts/vitest-module-cache.mjs` says why.
+import { fsModuleCache } from "../../scripts/vitest-module-cache.mjs";
+
 import { nextlyForTemplates } from "./src/__tests__/template-imports";
 import { UNIT_FILE } from "./src/__tests__/unit-files";
 
@@ -109,6 +112,11 @@ const CHANGES_GLOBAL_SINGLETONS = [
   "src/domains/widgets/__tests__/canonical.test.ts",
   "src/domains/widgets/__tests__/dismissible.test.ts",
   "src/domains/widgets/__tests__/publish.test.ts",
+  // Symbol.for("nextly/cache-components-queued-warnings"), Symbol.for("nextly/cache-components-off-warned"):
+  // `withNextly()` on a config with Cache Components off queues its warning,
+  // with a timer that sends it on after the file has ended.
+  "src/__tests__/with-nextly-external-packages.test.ts",
+  "src/__tests__/with-nextly-root-files.test.ts",
 ];
 
 /**
@@ -150,6 +158,7 @@ export default defineConfig({
     },
   },
   test: {
+    fsModuleCache,
     // What each file loaded on its last run, so `--changed` and `related` pick
     // tests from real dependencies rather than a static import graph.
     experimental: { recordDependencies: true },
@@ -162,7 +171,12 @@ export default defineConfig({
     ],
     globals: true,
     environment: "node",
-    setupFiles: ["./src/__tests__/setup.ts"],
+    // The globals a Next.js server sets at boot first, so a suite loading
+    // Next.js's server modules finds them; then the suite's own setup.
+    setupFiles: [
+      "./src/__tests__/next-server-globals.ts",
+      "./src/__tests__/setup.ts",
+    ],
     // Capped below the (cores - 1) default: the pre-push gate runs this suite
     // alongside admin's on the same machine, and every worker competing for
     // every core made route/service tests exceed their timeouts — flaking the

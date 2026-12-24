@@ -294,6 +294,16 @@ export { resolvedCollectionView } from "nextly";
 export { PLUGIN_CATEGORIES, isPluginCategory, pluginAdminSlug } from "nextly";
 
 /**
+ * The AI settings summary's schema: the one shape Nextly reads the summary
+ * of the plugin that provides AI with, for that plugin to declare as its
+ * settings operation's output, so the two never drift apart.
+ *
+ * @experimental Intended to be stable once the AI contract is; until then
+ *   its fields may change.
+ */
+export { AI_SETTINGS_SUMMARY_SCHEMA } from "nextly";
+
+/**
  * A plugin package's declaration: what the plugin needs, said in the `nextly`
  * key of its package.json so it can be read before any of its code runs.
  * `PluginPackageDeclaration` is its type and
@@ -485,6 +495,30 @@ export type {
   PluginCapabilities,
   PluginAuditDeclaration,
   PluginHookPointDeclaration,
+} from "nextly";
+
+/**
+ * The passes AI apps hold, for a plugin that opens a door for them.
+ * @experimental `AiAppPasses` (`ctx.auth.aiAppPasses`, present only for a
+ *   plugin declaring `capabilities.auth.aiAppPasses` that the app lists in
+ *   `auth.aiAppPassPlugins`: register its door's
+ *   audience, begin a pass on the signed-in person's consent, exchange its
+ *   one-use code by the app it is bound to, check an access token for that
+ *   audience, renew for that client, revoke by token, end a connection),
+ *   what its calls
+ *   answer (`AiAppPassResult`, `AiAppPassRefusal`, `AiAppConsent`,
+ *   `AiAppPassTokens`) and the pass a checked token belongs to
+ *   (`CheckedAiAppPass`). Core keeps every token and stores only hashes; the
+ *   plugin holds none. Held experimental until the AI apps' door is complete
+ *   (see STABILITY.md).
+ */
+export type {
+  AiAppConsent,
+  AiAppPasses,
+  AiAppPassRefusal,
+  AiAppPassResult,
+  AiAppPassTokens,
+  CheckedAiAppPass,
 } from "nextly";
 
 /**
@@ -1504,6 +1538,24 @@ export type {
 } from "nextly";
 
 /**
+ * @experimental Groups and pages a plugin hosts in the admin's Settings
+ * (`contributes.admin.settingsGroups` and `settingsPages`):
+ *
+ * - `PluginSettingsGroup` `{ id, label, after? }` is a heading in the
+ *   Settings menu and the segment of its pages' addresses. Groups are joined
+ *   by `id`: pages naming a group core's menu already has are listed after
+ *   core's own, and a group two plugins declare is headed by the first.
+ * - `PluginSettingsPage` `{ group, path, label, component, icon?, order?,
+ *   requiredPermission? }` is a page at `/admin/settings/<group>/<path>`,
+ *   listed in the menu, drawn in the trail and the Settings panel as core's
+ *   settings pages are. Its menu item and its route share one permission.
+ *
+ * Startup refuses a malformed group or page, a page in a group its own
+ * plugin does not declare, and two pages at one address. See `STABILITY.md`.
+ */
+export type { PluginSettingsGroup, PluginSettingsPage } from "nextly";
+
+/**
  * @experimental Where a plugin's own item goes (`contributes.admin.header`):
  * the top bar's right end (the default), the rail's foot above the Inbox, or
  * the person's menu.
@@ -1697,6 +1749,37 @@ export {
   type NoticeEmailTiming,
   type NoticeIntent,
   type PluginNoticeKindDeclaration as NoticeKind,
+} from "nextly";
+
+/**
+ * @experimental `defineSuperAdminEmail(declaration)` — declare one email the
+ * plugin may send the site's owners (its super admins), and list it in
+ * `contributes.superAdminEmails`: its `event`, what happened (`label`), why
+ * owners must know (`why`) and how many may go in 24 hours (`perDay`, 1 to 3).
+ * Declaring one is what creates `ctx.notify` (`PluginNotifyApi`), whose
+ * `superAdmins` takes the declaration as its `event` (a bare event name does
+ * not compile; a declaration left out of `contributes.superAdminEmails` is
+ * refused when sent, as `invalid: undeclared-event`), with a plain-text
+ * `subject` and `body`, an
+ * optional `dedupeKey` and an optional `adminPath` (`SuperAdminEmailInput`).
+ * Core sends it to the owners only, in production only, never while the site
+ * is held; at most `perDay` per event and 5 per plugin in 24 hours; prefixed
+ * with the plugin's label; with no link but core's own admin link; and with
+ * one Activity log row per email. It never throws: every outcome is a
+ * `SuperAdminEmailResult`, `SuperAdminEmailSkipReason` and
+ * `SuperAdminEmailProblem` naming why nothing went. Owners can turn each
+ * event off through `/api/plugin-super-admin-emails`; its Settings screen
+ * follows in a later release. Held experimental until a first-party plugin uses it
+ * in production (see STABILITY.md).
+ */
+export {
+  defineSuperAdminEmail,
+  type PluginNotifyApi,
+  type SuperAdminEmailDeclaration,
+  type SuperAdminEmailInput,
+  type SuperAdminEmailProblem,
+  type SuperAdminEmailResult,
+  type SuperAdminEmailSkipReason,
 } from "nextly";
 
 /**

@@ -636,6 +636,11 @@ describe.each(getConfiguredTestDialects())("provider keys on %s", dialect => {
         "POST /cache/clear": {},
         // Test my key reads no body; it checks every provider and role.
         "POST /test": {},
+        // The owner's instructions: a brand voice, terms, and an
+        // instruction, which this site, having no posts, refuses (400).
+        "PUT /instructions/brand-voice": { text: "Warm and plain." },
+        "PUT /instructions/protected-terms": { terms: ["Harbor Roast"] },
+        "PUT /instructions/item": { collection: "posts", text: "Be brief." },
       };
       // What each POST route needs done before it is asked, so it runs
       // nothing costly: Test my key, over a budget too small for any check,

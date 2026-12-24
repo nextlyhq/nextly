@@ -7,6 +7,7 @@ import {
 import { z } from "zod";
 
 import { changeBy, jsonBody, MANAGE_AI_SETTINGS } from "../keys/routes";
+import { recordSettingsChange } from "../settings/activity";
 import { TASK_NAME } from "../task-name";
 
 import { clearSite, clearTask } from "./store";
@@ -66,19 +67,18 @@ export function cacheRoutes(): PluginRoute[] {
             ? await clearSite(ctx.db)
             : await clearTask(ctx.db, task.owner, task.name);
         const by = changeBy(ctx, req);
-        await ctx.audit?.write({
-          kind: CACHE_CLEARED_AUDIT_KIND.kind,
-          actorUserId: by.actorUserId,
-          ...(by.request === undefined ? {} : { request: by.request }),
-          metadata: {
+        await recordSettingsChange(
+          ctx.audit,
+          CACHE_CLEARED_AUDIT_KIND.kind,
+          by,
+          {
             scope: task === undefined ? "site" : "task",
             ...(task === undefined
               ? {}
               : { taskOwner: task.owner, taskName: task.name }),
             entries,
-            via: by.via,
-          },
-        });
+          }
+        );
         return respondMutation(
           task === undefined
             ? "Every kept AI answer is cleared."

@@ -67,8 +67,7 @@ function readRenderer(): string {
  *
  * Read as SOURCE for the same reason the renderer is, and it is not the same
  * reason as the renderer's: this package has NO dependency on `blocks-engine`
- * and must not gain one — measured, and it is why the video node is declared
- * unrendered above rather than fixed. A static read creates no dependency.
+ * and must not gain one, as measured. A static read creates no dependency.
  */
 const ENGINE_INLINE_STYLE = join(
   HERE,
@@ -85,15 +84,7 @@ const ENGINE_INLINE_STYLE = join(
  * Deleting the check, or narrowing what it reads until the type disappears, is
  * not.
  */
-const DECLARED_UNRENDERED: Readonly<Record<string, string>> = {
-  video:
-    "Needs the provider-to-embed-URL derivation, which lives in this package " +
-    "(getEmbedUrl) and cannot be reached from blocks-react: it is forbidden to " +
-    "import the admin, and re-deriving it there would be a second " +
-    "implementation of one question. Sharing it means giving this package a " +
-    "dependency on blocks-engine, which it does not have today — worth taking " +
-    "as its own decision rather than inside a rendering change.",
-};
+const DECLARED_UNRENDERED: Readonly<Record<string, string>> = {};
 
 /** Every node type the editor can produce, from the classes it registers. */
 function editorNodeTypes(): string[] {

@@ -158,6 +158,20 @@ function hasBrand(value: unknown): boolean {
 }
 
 /**
+ * What a refusal of a group's delete, restore or emptying says
+ * (`trashGroupNotGranted`): why, in the act's own words, and never which
+ * collections, one of which the caller may not be allowed to read.
+ */
+const TRASH_GROUP_REFUSALS = {
+  delete:
+    "Deleting this entry would also delete entries in other collections, and deleting them needs permission to delete those collections too, so nothing was deleted.",
+  restore:
+    "This entry was deleted together with entries in other collections, which a restore brings back with it, and restoring them needs permission to restore those collections too.",
+  empty:
+    "An entry this would remove for good was deleted together with entries in other collections, which go for good with it, and removing them needs permission to empty those collections too, so nothing was removed.",
+} as const;
+
+/**
  * Unified error class for Nextly. Used at every throw site across services,
  * direct API, auth, and plugins. Carries two distinct payloads:
  *
@@ -484,6 +498,26 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A delete, restore or emptying of an entry that goes together with
+   * entries of other collections (those a relation deletes with it), by a
+   * caller who may not do the same to one of those collections. The group
+   * is deleted, restored or removed for good whole or not at all, so each
+   * needs the caller's permission on every collection in it. Forbidden, and
+   * the message says why without naming the collections, one of which the
+   * caller may not be allowed to read; they go to the log.
+   */
+  static trashGroupNotGranted(opts: {
+    action: "delete" | "restore" | "empty";
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "FORBIDDEN",
+      publicMessage: TRASH_GROUP_REFUSALS[opts.action],
+      logContext: opts.logContext,
+    });
+  }
+
+  /**
    * A restore or an emptying of a collection whose trash permission's name
    * (`restore-<collection>` or `empty-<collection>`) another permission holds:
    * one the trash's own seeding did not make, such as one made by hand
@@ -738,6 +772,51 @@ export class NextlyError extends Error {
   }
 
   /**
+   * A key an agent asked for, on a database `nextly migrate` has not yet
+   * given the agent mark the key would carry: nothing is made, and the
+   * message names the command that adds it.
+   *
+   * @experimental
+   */
+  static apiKeyAgentMarkNotMigrated(opts?: {
+    logContext?: Record<string, unknown>;
+  }): NextlyError {
+    return new NextlyError({
+      code: "API_KEY_AGENT_MARK_NOT_MIGRATED",
+      publicMessage:
+        "This site's database has not been migrated for agents' API keys, so no key was made. Run `nextly migrate`, then ask again.",
+      logMessage: "api_keys.for_agent is missing; nextly migrate adds it",
+      logContext: {
+        reason: "api-key-agent-mark-not-migrated",
+        ...opts?.logContext,
+      },
+    });
+  }
+
+  /**
+   * An API key whose row was written but could not be read back, and which
+   * could not then be revoked: it may be live, and its secret can never be
+   * shown again. The message says to find it in API keys and revoke it; the
+   * key's id and prefix go to the log alone.
+   *
+   * @experimental
+   */
+  static apiKeyUnconfirmed(opts?: {
+    logContext?: Record<string, unknown>;
+    cause?: Error;
+  }): NextlyError {
+    return new NextlyError({
+      code: "API_KEY_UNCONFIRMED",
+      publicMessage:
+        "An API key may have been made, but it couldn't be confirmed or revoked. Check API keys and revoke any key you don't recognise.",
+      logMessage:
+        "api key written, but neither read back nor revoked: it may be live",
+      logContext: { reason: "api-key-unconfirmed", ...opts?.logContext },
+      ...(opts?.cause === undefined ? {} : { cause: opts.cause }),
+    });
+  }
+
+  /**
    * An API key an admin marked as an agent's, used while AI access is Off.
    * The message names the switch that holds it there, as an agent pass's
    * refusal does: the setting an owner turns on in Settings, or the
@@ -845,6 +924,12 @@ export class NextlyError extends Error {
     /** See {@link ValidationPublicData.described}. */
     described?: ValidationPublicData["described"];
     cause?: Error;
+    /**
+     * What the log says, where the generic public message would leave a
+     * reader of the log with nothing: a refusal no request receives, as a
+     * start refused over its configuration is.
+     */
+    logMessage?: string;
     logContext?: Record<string, unknown>;
   }): NextlyError {
     return new NextlyError({
@@ -855,6 +940,7 @@ export class NextlyError extends Error {
         ...(opts.described === undefined ? {} : { described: opts.described }),
       },
       cause: opts.cause,
+      ...(opts.logMessage === undefined ? {} : { logMessage: opts.logMessage }),
       logContext: opts.logContext,
     });
   }

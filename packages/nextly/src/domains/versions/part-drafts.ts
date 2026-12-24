@@ -25,28 +25,41 @@
  * @module domains/versions/part-drafts
  */
 
+import { createHash, randomUUID } from "node:crypto";
+
 import { isServicesRegistered } from "../../di/service-access";
 import { addressableFields } from "../../shared/addressable-fields";
+import { isPlainObject } from "../../shared/lib/plain-copy";
+import { isUuid } from "../collections/services/collection-id";
 import { SYSTEM_TEXT_FIELD_NAMES } from "../collections/system-text-fields";
 import {
   instanceHeld,
   isAnother,
+  isStoredOne,
+  namesNoInstance,
   withUnnamedFromLive,
 } from "../field-groups/one-instance";
+import { refuseRepeatedInstanceIds } from "../field-groups/repeated-instance-ids";
+import { newRowsOf } from "../field-groups/row-standing";
 import { extractFieldGroupReferences } from "../field-groups/storage/field-group-field-type";
+import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
 import { resolveLocalizedFieldNames } from "../i18n/classify-fields";
 import { perLanguageFieldNames } from "../i18n/per-language-fields";
 import { perLanguageStorageEnabled } from "../i18n/per-language-storage";
 import {
   assembleSharedStructure,
   componentStructureShape,
+  heldOverlayOf,
+  heldOverlayOn,
   type ComponentFieldsOf,
   overlayOver,
   placesComponent,
+  rowKeys,
   sameShare,
   sameStructure,
   sharedStructureShape,
   splitSharedStructure,
+  withHeldElsewhere,
   type SharedStructureShape,
   type StructuredField,
 } from "../i18n/shared-structure";
@@ -488,15 +501,61 @@ export function combinedDraft(
       delete combined[name];
       continue;
     }
-    // The language's held text over its live text: a text the draft holds,
-    // a cleared one included, is the draft's; any other is as live.
-    combined[name] = assembleSharedStructure(
-      structure,
-      [inLanguage ? overlayOver(language[name], text, shape) : text],
+    combined[name] = textLaidOn(
+      name,
+      { structure, text },
+      inLanguage ? { held: language[name] } : undefined,
+      source.live,
       shape
     );
   }
   return combined;
+}
+
+/**
+ * A structured field's value: `structure`, as a waiting change holds it, with the language's held
+ * text (`language`, where its draft holds the field) over `text`, the live text that belongs on it.
+ */
+function textLaidOn(
+  name: string,
+  { structure, text }: { structure: unknown; text: unknown },
+  language: { held: unknown } | undefined,
+  live: Record<string, unknown>,
+  shape: SharedStructureShape
+): unknown {
+  // A language's held text keeps each instance's under its id: only the text written for the
+  // instance this structure holds is laid on it (`heldOverlayOn`).
+  const held =
+    language === undefined
+      ? undefined
+      : heldOverlayOn(language.held, structure, shape);
+  // The language lays text on the field only where it holds some for what the field holds. A
+  // group's text held for another instance alone (one the shared part put this one in place of)
+  // is none of this one's: the field reads as the shared part alone gives it, as for a language
+  // holding no text of the field at all.
+  const laysText =
+    language !== undefined && !(shape.kind === "group" && holdsNoText(held));
+  // The language's held text over its live text: a text the draft holds,
+  // a cleared one included, is the draft's; any other is as live.
+  return assembleSharedStructure(
+    structure,
+    [laysText ? overlayOver(held, text, shape) : text],
+    shape,
+    // Where a language's text is laid on the field, a new row's text no part holds stays unset,
+    // as a change kept whole holds it: its save fills a default there. The shared part on its
+    // own carries no language's text, and its new rows keep `null` for each, as before: unset,
+    // a row holding nothing but its kind would read as no row at all, and the text its language
+    // holds would lose the row it belongs on. A stored row reads as today, its live text or
+    // `null`; so does every row for a reader with no live document to hand.
+    laysText && Object.hasOwn(live, name)
+      ? newRowsOf(name, live[name], shape)
+      : undefined
+  );
+}
+
+/** Whether a language's text laid on one instance holds nothing: no text, not even a cleared one. */
+function holdsNoText(level: unknown): boolean {
+  return isPlainObject(level) && Object.keys(level).length === 0;
 }
 
 /**
@@ -509,11 +568,86 @@ function heldOver(
   live: ReturnType<typeof splitSharedStructure>,
   shape: SharedStructureShape
 ): { structure: unknown; text: unknown } {
-  if (shape.kind !== "group") return { structure, text: live.overlay };
+  if (shape.kind !== "group") {
+    return {
+      structure,
+      text: liveTextOnHeld(live.overlay, structure, live.structure, shape),
+    };
+  }
   return {
     structure: withUnnamedFromLive(structure, live.structure),
-    text: isAnother(structure, live.structure) ? undefined : live.overlay,
+    text: liveTextOnHeld(live.overlay, structure, live.structure, shape),
   };
+}
+
+/**
+ * The live text of a container that belongs on the structure a waiting change holds: at every
+ * depth, an instance of a field group holding one that the change put another in place of takes
+ * none of the live one's text (`isAnother`), a row of a list takes its own by its id, and
+ * everything else is laid as live. So the text of an instance taken out, inside another field
+ * group or a row too, never lands on the one put in its place.
+ */
+function liveTextOnHeld(
+  overlay: unknown,
+  held: unknown,
+  live: unknown,
+  shape: SharedStructureShape
+): unknown {
+  if (!isPlainObject(overlay)) return overlay;
+  if (shape.kind === "group") {
+    if (isAnother(held, live)) return undefined;
+    return liveLevelOnHeld(
+      overlay,
+      instanceHeld(held),
+      instanceHeld(live),
+      shape
+    );
+  }
+  const heldRows = keyedById(held);
+  const liveRows = keyedById(live);
+  const out: Record<string, unknown> = {};
+  for (const [key, entry] of Object.entries(overlay)) {
+    out[key] = isPlainObject(entry)
+      ? liveLevelOnHeld(entry, heldRows.get(key), liveRows.get(key), shape)
+      : entry;
+  }
+  return out;
+}
+
+/** {@link liveTextOnHeld} for one row's (or one instance's) entry: its containers in turn. */
+function liveLevelOnHeld(
+  entry: Record<string, unknown>,
+  held: unknown,
+  live: unknown,
+  shape: SharedStructureShape
+): Record<string, unknown> {
+  const heldLevel = isPlainObject(held) ? held : {};
+  const liveLevel = isPlainObject(live) ? live : {};
+  const out: Record<string, unknown> = { ...entry };
+  for (const [name, inner] of Object.entries(shape.inner)) {
+    if (!Object.hasOwn(out, name)) continue;
+    const kept = liveTextOnHeld(
+      out[name],
+      heldLevel[name],
+      liveLevel[name],
+      inner
+    );
+    if (kept === undefined) delete out[name];
+    else out[name] = kept;
+  }
+  return out;
+}
+
+/** A list's rows by their key; none for a value that is no list. */
+function keyedById(value: unknown): Map<string, unknown> {
+  const rows = new Map<string, unknown>();
+  if (!Array.isArray(value)) return rows;
+  const keys = rowKeys(value);
+  value.forEach((row, index) => {
+    const key = keys[index];
+    if (key !== undefined) rows.set(key, row);
+  });
+  return rows;
 }
 
 /** `document`'s values of the keys in `keys`. */
@@ -527,23 +661,172 @@ function pick(
 }
 
 /**
- * `document`'s share of its structured fields for one part: each field's
- * structure for the shared part, its text keyed by row id for a language's. A
- * value the field cannot split (none, or cleared) is the structure's alone.
+ * `document`'s share of each structured field it holds, as `share` takes it from the field's split
+ * value: a field `share` answers nothing for is left out.
  */
-function structuredShares(
+function sharesOf(
   document: Record<string, unknown>,
   keys: PartKeys,
-  share: "structure" | "overlay"
+  share: (
+    split: ReturnType<typeof splitSharedStructure>,
+    shape: SharedStructureShape,
+    name: string
+  ) => { value: unknown } | undefined
 ): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [name, shape] of keys.structured) {
     if (!Object.hasOwn(document, name)) continue;
-    const split = splitSharedStructure(document[name], shape);
-    if (share === "structure") out[name] = split.structure;
-    else if (split.overlay !== undefined) out[name] = split.overlay;
+    const taken = share(
+      splitSharedStructure(document[name], shape),
+      shape,
+      name
+    );
+    if (taken !== undefined) out[name] = taken.value;
   }
   return out;
+}
+
+/**
+ * `document`'s structure of its structured fields, the shared part's share. A value the field
+ * cannot split (none, or cleared) is the structure's alone.
+ */
+function structureShares(
+  document: Record<string, unknown>,
+  keys: PartKeys
+): Record<string, unknown> {
+  return sharesOf(document, keys, split => ({ value: split.structure }));
+}
+
+/**
+ * `document`'s text of its structured fields as a language's held draft keeps it: each instance of
+ * a field group holding one keyed by its id, as a list's rows are (`heldOverlayOf`), so a publish
+ * lays it only on that instance. Text the language's draft `before` held for an instance the
+ * shared part has since put another in place of is kept beside it (`withHeldElsewhere`): the
+ * language's until it publishes or discards, laid on nothing meanwhile.
+ */
+function heldTextShares(
+  document: Record<string, unknown>,
+  keys: PartKeys,
+  before: Record<string, unknown>
+): Record<string, unknown> {
+  return sharesOf(document, keys, (split, shape, name) => {
+    const held = withHeldElsewhere(
+      heldOverlayOf(split.overlay, split.structure, shape),
+      before[name],
+      split.structure,
+      shape
+    );
+    return held === undefined ? undefined : { value: held };
+  });
+}
+
+/**
+ * `document` with an id on each instance of a field-group list placed on the document that names
+ * none of its own. A list naming one id on two of its instances is refused (`refuseRepeatedInstanceIds`).
+ *
+ * A held change is split by row id: each instance's structure to the shared part, its text to the
+ * language's, keyed by that id (`splitSharedStructure`). An instance with no id has no key to keep
+ * its text by, so it stayed whole in the shared part, whose text no reader or publish takes, and
+ * went live empty. Such an instance matches no stored row, so the save writes it as a new one
+ * (`rowStanding`): giving it a fresh id here keeps its text the language's, paired with its
+ * structure in both parts, as an instance the editor sent with an id of its own.
+ *
+ * Only these instances. A repeater's rows are given ids by the write's own rule before this
+ * (`assignRepeaterRowIds`), which pairs an unchanged row with the stored one rather than calling
+ * it new, and so are rows and instances held inside a field group, by its own table's write. One
+ * instance of a field group (a group, not a list) keeps its text by field name and needs none.
+ *
+ * Called once on the held document, before it is recorded, answered or split, so every copy of the
+ * save carries the same ids.
+ *
+ * Where drafts are kept by part, one instance of a field group (a field holding one, not a list)
+ * held with no id is named too, since a language's held text is kept by its instance's UUID
+ * (`heldOverlayOf`): the id of the instance `before` (the held document the save replaced) holds
+ * for the field where it is that instance (`isStoredOne`: of its field group, under no id), and a
+ * new one where it is put in its place, so its text is never laid on another. One sent under a
+ * name of a client's own, or under the stored id of another field group's instance, takes a UUID
+ * of its own (`withInstanceId`).
+ */
+export function withRowIds(
+  document: Record<string, unknown>,
+  fields: readonly PartField[],
+  newId: () => string = randomUUID,
+  before: Record<string, unknown> = {},
+  /**
+   * The live document, where it is not `before` (a held change saved again): an instance held
+   * with no id that is not the one `before` holds, but is of the live instance's field group, is
+   * the live instance, as a publish of the change pairs it.
+   */
+  live: Record<string, unknown> = before
+): Record<string, unknown> {
+  let out = document;
+  // Read as `unknown`, as `partKeysOf` reads them, so the guard narrows each to a field
+  // stored under a name. The walk already returns only those, a field with no name being one that
+  // lays out others, which it descends through; the guard says so to the type checker as well.
+  const reached: readonly unknown[] = addressableFields(fields);
+  const named = reached.filter(isNamedPartField);
+  for (const field of named) {
+    const value = withInstancesNamed(
+      field,
+      document[field.name],
+      { before: before[field.name], live: live[field.name] },
+      newId,
+      // What an id derived for the field's instance is the document's and the field's own by.
+      `${documentKey(document.id)}\u0000${field.name}`
+    );
+    if (value === document[field.name]) continue;
+    if (out === document) out = { ...document };
+    out[field.name] = value;
+  }
+  return out;
+}
+
+/** A document's id as text, for an id derived from it; none where it holds none. */
+function documentKey(id: unknown): string {
+  return typeof id === "string" || typeof id === "number" ? String(id) : "";
+}
+
+/**
+ * A field's value in {@link withRowIds}: a field-group field's instances each named by an id,
+ * a list's and a field holding one alike; any other field's value as it is.
+ */
+function withInstancesNamed(
+  field: PartField & { name: string },
+  value: unknown,
+  stored: { before: unknown; live: unknown },
+  newId: () => string,
+  scope: string
+): unknown {
+  // A field naming one field group or several.
+  const { single, many } = extractFieldGroupReferences(field);
+  if (single === undefined && many === undefined) return value;
+  if ((field as { repeatable?: unknown }).repeatable === true) {
+    return withListIds(value, field.name, newId);
+  }
+  // One instance is named only where a language's text is kept apart from the structure, by the
+  // instance's id. Kept whole, each language's draft names it alone, and two languages naming one
+  // new instance differently would hold two.
+  return draftsKeptByPart()
+    ? withInstanceId(value, stored, newId, many !== undefined, scope)
+    : value;
+}
+
+/** A field-group list's rows with an id on each that names none of its own. */
+function withListIds(
+  rows: unknown,
+  name: string,
+  newId: () => string
+): unknown {
+  if (!Array.isArray(rows)) return rows;
+  // One id on two instances is refused, not given out again: see `refuseRepeatedInstanceIds`.
+  refuseRepeatedInstanceIds(rows, name);
+  const ids = rowKeys(rows);
+  if (ids.every(key => key !== undefined)) return rows;
+  return rows.map((row, index) =>
+    isPlainObject(row) && ids[index] === undefined
+      ? { ...row, id: newId() }
+      : row
+  );
 }
 
 /**
@@ -574,9 +857,10 @@ export async function storePartDrafts(
 ): Promise<void> {
   const touches = (part: ReadonlySet<string>) =>
     touchesPart(input.touched, part);
+  const { document } = input;
   const structured = structuredSharesChanged(input.touched, input.keys, {
     before: input.before,
-    after: input.document,
+    after: document,
   });
   // Each row records the part it holds (`draftSlotParts`).
   if (
@@ -585,8 +869,8 @@ export async function storePartDrafts(
     touches(input.keys.shared)
   ) {
     const next = {
-      ...pick(input.document, input.keys.shared),
-      ...structuredShares(input.document, input.keys, "structure"),
+      ...pick(document, input.keys.shared),
+      ...structureShares(document, input.keys),
     };
     const { structured: shapes } = input.keys;
     // Every language's part is read only where the stored shared one still holds text.
@@ -618,13 +902,174 @@ export async function storePartDrafts(
       ref: input.ref,
       locale: input.locale,
       snapshot: {
-        ...pick(input.document, input.keys.language),
-        ...structuredShares(input.document, input.keys, "overlay"),
+        ...pick(document, input.keys.language),
+        ...heldTextShares(
+          document,
+          input.keys,
+          valuesOf(input.existing.language)
+        ),
       },
       createdBy: input.createdBy,
       parts: draftSlotParts(input.locale),
     });
   }
+}
+
+/**
+ * What a write publishing a held change in one language hands its field-group save: kept by
+ * part, a record of the ids the change gave new instances (`givenIds`), so each keeps the id the
+ * change gave it where it is free, and a language published later finds its held text, kept by
+ * that id, under it. Nothing for any other write.
+ */
+export function publishedChangeIds(promotesHeldChange: boolean): {
+  givenIds?: Map<string, string>;
+} {
+  return promotesHeldChange && draftsKeptByPart()
+    ? { givenIds: new Map<string, string>() }
+    : {};
+}
+
+/**
+ * A language's held draft `snapshot` as text keyed the way a stored version keeps it: each field
+ * group instance's text by field name, not by the id of the instance it was written for
+ * (`heldOverlayOf`), so a version made of the draft holds no key only a held draft reads. Laid on
+ * the structure the draft's text goes on: `structures`, the shared draft's values, where it holds
+ * the field, else `live`, the document as it stands. Text held for an instance that structure does
+ * not hold is left out, as a publish leaves it: which instance it was is never guessed.
+ */
+export function heldDraftAsText(
+  snapshot: Record<string, unknown>,
+  keys: PartKeys,
+  structures: Record<string, unknown>,
+  live: Record<string, unknown>
+): Record<string, unknown> {
+  let out = snapshot;
+  for (const [name, shape] of keys.structured) {
+    if (!Object.hasOwn(snapshot, name)) continue;
+    const held = snapshot[name];
+    const from = Object.hasOwn(structures, name) ? structures : live;
+    const { structure } = splitSharedStructure(from[name], shape);
+    const text = heldOverlayOn(held, structure, shape);
+    if (text === held) continue;
+    if (out === snapshot) out = { ...snapshot };
+    out[name] = text;
+  }
+  return out;
+}
+
+/**
+ * A field holding one field group instance, as held, with the instance named by an id where it has
+ * none: the one `before` holds where it is that instance, else the live one where it is that one
+ * (a kind swapped back to the live one's within a held change, which its publish pairs with the
+ * live instance and updates), a new one otherwise (see `withRowIds`). Kept in the shape it came
+ * in, by itself or as a list of one.
+ */
+function withInstanceId(
+  value: unknown,
+  { before, live }: { before: unknown; live: unknown },
+  newId: () => string,
+  /** A field offering several field groups: an instance of another is put in the stored one's place. */
+  offersSeveral: boolean,
+  /** The document and field an id derived here is of (`idForKind`). */
+  scope: string
+): unknown {
+  const instance = instanceHeld(value);
+  if (!isPlainObject(instance)) return value;
+  const stored = instanceHeld(before);
+  // The instance as the held document holds it, else as live: an instance this one is.
+  const storedOne = (several: boolean) =>
+    storedIdFor(instance, stored, several) ??
+    storedIdFor(instance, instanceHeld(live), several);
+  // A field offering one field group writes its one stored instance in place, whatever id it is
+  // sent under (`saveSingleComponentInTx`): held, it is that instance, under that instance's id.
+  // One offering several puts an instance it is sent in the stored one's place as a new one.
+  const inPlace = offersSeveral ? undefined : storedOne(false);
+  const id =
+    inPlace ??
+    (namesNoInstance(instance)
+      ? (storedOne(offersSeveral) ?? newId())
+      : !isUuid(instance.id)
+        ? idOfClientNamed(instance, scope)
+        : offersSeveral
+          ? idOfItsOwnKind(instance, stored, scope)
+          : instance.id);
+  if (id === instance.id) return value;
+  const named = { ...instance, id };
+  return Array.isArray(value) ? [named] : named;
+}
+
+/**
+ * The id an instance sent under a name of a client's own (an id that is no UUID) is held under.
+ * Every instance the system stores has a UUID, so it is a new one; a language's held text is kept
+ * by a UUID (`heldOverlayOf`), and the publish would store it under a fresh one besides. It takes
+ * a UUID derived from that name and its field group, so every language that sends it so names the
+ * one instance, its held text is kept by that id, and the publish keeps it.
+ */
+function idOfClientNamed(
+  instance: Record<string, unknown>,
+  scope: string
+): string {
+  return idForKind(
+    `${scope}\u0000${String(instance.id)}`,
+    readFieldGroupType(instance) ?? ""
+  );
+}
+
+/**
+ * The id an instance of a field offering several field groups is held under, where it is sent
+ * under the id of the instance `stored` holds of another field group: it is put in that one's
+ * place, a new instance, and under the replaced one's id each language's text held for that one
+ * would be laid on it. It takes an id of its own, derived from the id and its field group, so
+ * every language that sends it so names the one instance (`stored` holds it under that id once a
+ * save has). Any other instance keeps the id it is sent under.
+ */
+function idOfItsOwnKind(
+  instance: Record<string, unknown>,
+  stored: unknown,
+  scope: string
+): unknown {
+  const { id } = instance;
+  const kind = readFieldGroupType(instance);
+  if (typeof id !== "string" || id === "" || kind === undefined) return id;
+  if (!isPlainObject(stored) || stored.id === undefined) return id;
+  const own = idForKind(`${scope}\u0000${id}`, kind);
+  const replaced = stored.id === id && readFieldGroupType(stored) !== kind;
+  return replaced || stored.id === own ? own : id;
+}
+
+/**
+ * A UUID derived from `id` (scoped to its document and field) and `kind` alone: the same for every
+ * save that sends the pair, and no other document's or field's.
+ */
+function idForKind(id: string, kind: string): string {
+  const hex = createHash("sha256").update(`${kind}\u0000${id}`).digest("hex");
+  // Laid out as a version 4, variant 1 UUID, as every instance id the system gives is.
+  const variant = ((parseInt(hex[16], 16) & 0x3) | 0x8).toString(16);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${variant}${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * The id of `stored`, the instance the held document held, where `instance`, held with no id, is
+ * that instance: always for a field offering one field group, which writes its one instance in
+ * place whatever it is sent under; of its field group for one offering several (`isStoredOne`).
+ */
+function storedIdFor(
+  instance: Record<string, unknown>,
+  stored: unknown,
+  offersSeveral: boolean
+): string | undefined {
+  if (!isPlainObject(stored)) return undefined;
+  const { id } = stored;
+  if (typeof id !== "string" || id === "") return undefined;
+  const same =
+    !offersSeveral ||
+    isStoredOne(
+      instance,
+      readFieldGroupType(instance),
+      stored,
+      readFieldGroupType(stored)
+    );
+  return same ? id : undefined;
 }
 
 /**

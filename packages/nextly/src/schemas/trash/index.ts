@@ -12,6 +12,7 @@ export { TRASH_TABLE } from "./table-name";
 export type {
   IncomingSource,
   IncomingSourceKind,
+  DeletedWithMember,
   KeptIncoming,
   KeptLinks,
   KeptRow,

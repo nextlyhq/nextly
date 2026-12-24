@@ -84,7 +84,7 @@ import { runRendered } from "../render/run-rendered";
 import { exitRun } from "../usage-data/exit";
 import { answered } from "../utils/prompt-cancelled";
 
-import { apply } from "./add/apply";
+import { apply, askOptionsFirst } from "./add/apply";
 import type { ResolvedAddOptions, AddCommandOptions } from "./add/options";
 import { applyCommand } from "./add/options";
 import type { AddHooks, Planned } from "./add/plan-sections";
@@ -338,10 +338,13 @@ export async function runAdd(
 
   // How it was approved, as the record says: answered, or skipped with `--yes`.
   const how = approvalWay(options.yes === true, canPrompt());
+  // A required option left out is asked for now, before the install, so a
+  // run left at the question has changed nothing.
+  const settled = await askOptionsFirst(planned, options);
   const { applied, exitCode, error } = await apply(
     planned,
     cwd,
-    options,
+    settled,
     context,
     how
   );

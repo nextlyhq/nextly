@@ -10,19 +10,18 @@
  *
  * @module hooks/useSettingsLanding
  */
-import {
-  canAccessApiKeys,
-  canAccessWebhooks,
-} from "@admin/components/layout/sidebar/lib/has-settings-section";
+import { settingsNavAccess } from "@admin/components/layout/sidebar/lib/has-settings-section";
 import { resolveSettingsLanding } from "@admin/components/layout/sidebar/lib/resolve-settings-landing";
 
 import { useCurrentUserPermissions } from "./useCurrentUserPermissions";
+import { useSettingsNav } from "./useSettingsNav";
 
 export function useSettingsLanding(): string {
-  const { hasPermission } = useCurrentUserPermissions();
-  return resolveSettingsLanding({
-    hasPermission,
-    canAccessApiKeys: canAccessApiKeys(hasPermission),
-    canAccessWebhooks: canAccessWebhooks(hasPermission),
-  });
+  const { hasPermission, isSuperAdmin } = useCurrentUserPermissions();
+  // The panel as the rail lands in it, the pages plugins host there included.
+  const nav = useSettingsNav();
+  return resolveSettingsLanding(
+    settingsNavAccess(hasPermission, isSuperAdmin),
+    nav
+  );
 }

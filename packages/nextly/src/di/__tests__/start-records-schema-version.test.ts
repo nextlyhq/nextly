@@ -34,7 +34,7 @@ function at(text: string): number {
 
 describe("the start's record of the schema version it loaded at", () => {
   it("reads the version before the start's shared registry reads begin", () => {
-    expect(at("await versionBeforeLoading(adapter)")).toBeLessThan(
+    expect(at("await versionBeforeLoading(adapter, {")).toBeLessThan(
       at("if (structure.productionStart) beginStartReads(adapter)")
     );
   });

@@ -792,3 +792,63 @@ describe("comparing where the plugin shows in the admin", () => {
     ]);
   });
 });
+
+describe("the emails to the site's owners each side names", () => {
+  const email = {
+    event: "providers-changed",
+    label: "AI providers changed",
+    why: "Content may go to a new provider.",
+  };
+  const withEmail = (superAdminEmails: (typeof email)[]) =>
+    definition({
+      contributes: {
+        ...definition().contributes,
+        superAdminEmails,
+      },
+    });
+  const declaring = (superAdminEmails: (typeof email)[]) =>
+    declaration({
+      access: {
+        outbound: ["api.example.com"],
+        secrets: ["apiKey"],
+        superAdminEmails,
+      },
+    });
+
+  it("agree when both name the same emails in the same words", () => {
+    expect(
+      comparePluginPackageDeclaration(declaring([email]), withEmail([email]))
+    ).toEqual([]);
+  });
+
+  it("differ when only the definition declares one", () => {
+    expect(
+      comparePluginPackageDeclaration(declaration(), withEmail([email]))
+    ).toEqual([
+      expect.objectContaining({
+        kind: "access",
+        direction: "more",
+        message: expect.stringMatching(
+          /email to the site's owners "providers-changed", which the declaration does not list/
+        ),
+      }),
+    ]);
+  });
+
+  it("differ when only the declaration lists one", () => {
+    expect(
+      comparePluginPackageDeclaration(declaring([email]), definition())
+    ).toEqual([expect.objectContaining({ kind: "access", direction: "less" })]);
+  });
+
+  it("differ when the two describe one in other words", () => {
+    expect(
+      comparePluginPackageDeclaration(
+        declaring([{ ...email, why: "Something milder." }]),
+        withEmail([email])
+      )
+    ).toEqual([
+      expect.objectContaining({ kind: "access", direction: "other" }),
+    ]);
+  });
+});

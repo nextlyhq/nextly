@@ -2,8 +2,10 @@
  * The "Scheduled work isn't running" alert, against a real database, on
  * every configured dialect, with no runner at all.
  *
- * - Late, it is one warning alert for the super admin and the people who may
- *   manage background jobs, and nobody else, however often it is read; once
+ * - Late, it is one warning alert for the super admin and the people who
+ *   receive system alerts and may manage background jobs, and nobody else
+ *   (not someone who may only manage background jobs, as the built-in Admin
+ *   role may), however often it is read; once
  *   a scheduled release is missed it is the same alert, critical, unread
  *   again.
  * - Opening it marks it read and leaves it open; it cannot be marked Done
@@ -37,6 +39,7 @@ import {
 } from "vitest";
 
 import {
+  grantTo,
   superAdminUser,
   userWhoMay,
 } from "../../../__tests__/fixtures/permission-holders";
@@ -185,13 +188,20 @@ async function scheduledRelease(t: TestNextly, at: Date): Promise<void> {
 }
 
 /**
- * The people of one site: a super admin, a person who may manage background
- * jobs, and an editor who may not.
+ * The people of one site: a super admin, a person who receives system alerts
+ * and may manage background jobs, a person who may only manage background
+ * jobs, and an editor who may do neither.
  */
 async function people(t: TestNextly) {
+  const admin = await superAdminUser(t, "admin");
+  const operator = await userWhoMay(t, "operator", "manage", [
+    "background-jobs",
+  ]);
+  await grantTo(t, operator, "receive", ["system-alerts"]);
   return {
-    admin: await superAdminUser(t, "admin"),
-    operator: await userWhoMay(t, "operator", "manage", ["background-jobs"]),
+    admin,
+    operator,
+    jobsOnly: await userWhoMay(t, "jobs-only", "manage", ["background-jobs"]),
     editor: await userWhoMay(t, "editor", "read", ["posts"]),
   };
 }
@@ -302,13 +312,15 @@ async function openKinds(t: TestNextly, userId: string): Promise<string[]> {
 describe.each(getConfiguredTestDialects())(
   "the scheduled work alert (%s)",
   (dialect: TestDialect) => {
-    it("is one warning for super admins and job managers, whoever reads, and only them", async () => {
+    it("is one warning for super admins and job managers who receive system alerts, whoever reads, and only them", async () => {
       const t = await boot(dialect);
-      const { admin, operator, editor } = await people(t);
+      const { admin, operator, jobsOnly, editor } = await people(t);
       await stoppedWithWorkWaiting(t);
 
-      // Read three times, by three people: one alert each, never more.
+      // Read four times, by four people: one alert each, never more, and
+      // none for someone who may only manage background jobs.
       await noticesOf(t).counts(editor);
+      await noticesOf(t).counts(jobsOnly);
       await noticesOf(t).counts(admin);
       await noticesOf(t).counts(operator);
 

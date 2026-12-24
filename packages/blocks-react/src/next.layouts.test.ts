@@ -1223,6 +1223,29 @@ describe("a page with no usable default", () => {
   });
 
   it.each([
+    ["a static render's", undefined],
+    ["a prerender's", "prerender"],
+  ])(
+    "leaves %s dynamic bail-out to Next.js, never drawing the page without regions",
+    async (_what, type) => {
+      const bailOut = Object.assign(new Error("Dynamic server usage"), {
+        digest: "DYNAMIC_SERVER_USAGE",
+      });
+      await expect(
+        withFailingSettings(bailOut, "production", type)
+      ).rejects.toBe(bailOut);
+      expect(keptSettings()).toEqual([]);
+      expect(
+        vi
+          .mocked(console.warn)
+          .mock.calls.some(call =>
+            String(call[0]).includes("could not be read")
+          )
+      ).toBe(false);
+    }
+  );
+
+  it.each([
     ["a provider's bug in production", () => new Error("bug"), "production"],
     ["an outage in development", outage, "development"],
   ])(

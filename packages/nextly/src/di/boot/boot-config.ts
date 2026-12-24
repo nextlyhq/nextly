@@ -338,12 +338,23 @@ export function validateBootContributions(
         problem.crossEntity === true
     )
   ) {
+    const errors = problems.map(({ path, code, message }) => ({
+      path,
+      code,
+      message,
+    }));
     throw NextlyError.validation({
-      errors: problems.map(({ path, code, message }) => ({
-        path,
-        code,
-        message,
-      })),
+      errors,
+      // Each problem in the line a failed start logs ("Nextly failed to
+      // start." and this): no request receives this refusal, so its data is
+      // printed nowhere, and the generic public message alone told a site
+      // that would not start nothing about why.
+      logMessage: [
+        `The configuration has ${errors.length === 1 ? "a problem" : `${errors.length} problems`}:`,
+        ...errors.map(
+          problem => `  ${problem.path}: ${problem.message} (${problem.code})`
+        ),
+      ].join("\n"),
       logContext: { reason: "config-invalid" },
     });
   }

@@ -15,9 +15,11 @@ import {
 import {
   combinedDraft,
   draftSlotParts,
+  heldDraftAsText,
   partKeysOf,
   partsWritten,
   storePartDrafts,
+  type PartKeys,
 } from "../part-drafts";
 import type { VersionRow, VersionsRepository } from "../versions-repository";
 
@@ -444,6 +446,9 @@ describe("a structured field's shares", () => {
  * counts as a change of the shared part.
  */
 describe("one instance of several component types, live in a list", () => {
+  // Instances' ids, UUIDs as the system gives them: a held draft keeps their text by them.
+  const I1 = "1f0c2b5e-0000-4000-8000-0000000000f1";
+  const I2 = "1f0c2b5e-0000-4000-8000-0000000000f2";
   const lead = {
     type: "component",
     name: "lead",
@@ -461,12 +466,12 @@ describe("one instance of several component types, live in a list", () => {
   const keysOf = () =>
     partKeysOf([{ type: "text", name: "title" }, lead], { components });
   const hero = (title: string, size = 1) => ({
-    id: "i1",
+    id: I1,
     _componentType: "hero",
     title,
     size,
   });
-  const structure = { id: "i1", _componentType: "hero", size: 1 };
+  const structure = { id: I1, _componentType: "hero", size: 1 };
   const row = (snapshot: Record<string, unknown>) =>
     ({ snapshot }) as unknown as VersionRow;
   const leadOf = (document: Record<string, unknown>): unknown =>
@@ -510,8 +515,8 @@ describe("one instance of several component types, live in a list", () => {
     const keys = await keysOf();
     const live = { lead: [hero("Hola")] };
     for (const lead of [
-      { id: "i2", _componentType: "hero" },
-      { id: "i1", _componentType: "cta" },
+      { id: I2, _componentType: "hero" },
+      { id: I1, _componentType: "cta" },
     ]) {
       const combined = combinedDraft(
         {},
@@ -543,6 +548,104 @@ describe("one instance of several component types, live in a list", () => {
     expect(
       leadOf(combinedDraft({}, { shared }, { keys, live: { lead: [] } }))
     ).toMatchObject({ _componentType: "hero", title: null });
+  });
+
+  // A new row's text no part holds is unset, not `null`: `null` is a value set empty, and its save
+  // fills a default only where a value is unset, as for a change kept whole.
+  // A new row's text no part holds is unset where a language's text is laid on it, not `null`:
+  // `null` is a value set empty, and its save fills a default only where a value is unset, as for
+  // a change kept whole. The shared part on its own lays no language's text, and its new rows read
+  // `null` as before: a row holding nothing but its kind would read as no row.
+  it("leaves a new instance's text no part holds unset under a language's text, and null otherwise", async () => {
+    const keys = await keysOf();
+    const live = { lead: [hero("Hola")] };
+    const another = { id: I2, _componentType: "hero", size: 3 };
+    const combined = (
+      language: Record<string, unknown> | undefined,
+      liveNow: Record<string, unknown> = live
+    ) =>
+      leadOf(
+        combinedDraft(
+          {},
+          {
+            shared: row({ lead: another }),
+            ...(language ? { language: row({ lead: language }) } : {}),
+          },
+          { keys, live: liveNow }
+        )
+      );
+    // Put in place of the live one, and with none live, under a language's text kept for it.
+    expect(combined({ [I2]: { size: 3 } })).toEqual(another);
+    expect(combined({ [I2]: { size: 3 } }, { lead: [] })).toEqual(another);
+    // A language holding text for the replaced instance alone lays none on this one: it reads as
+    // the shared part on its own gives it, so it never reads as no instance at all.
+    expect(combined({ [I1]: { title: "Hola 2" } })).toEqual({
+      ...another,
+      title: null,
+    });
+    // What a language holds is laid on it, a text it sets empty included.
+    expect(combined({ title: "Nuevo" })).toEqual({
+      ...another,
+      title: "Nuevo",
+    });
+    expect(combined({ title: "" })).toEqual({ ...another, title: null });
+    // The shared part on its own: `null`, as before.
+    expect(combined(undefined)).toEqual({ ...another, title: null });
+    // The stored instance: its live text, or `null` where it has none, as before.
+    expect(
+      leadOf(
+        combinedDraft({}, { shared: row({ lead: structure }) }, { keys, live })
+      )
+    ).toEqual(hero("Hola"));
+    expect(
+      leadOf(
+        combinedDraft(
+          {},
+          { shared: row({ lead: structure }) },
+          {
+            keys,
+            live: { lead: [structure] },
+          }
+        )
+      )
+    ).toEqual({ ...structure, title: null });
+  });
+
+  // A field offering one field group still names each instance's and matches it by id: a block
+  // under another id is a new row, as the save makes it, not the live block filled in.
+  it("tells a new block of a field offering one field group by its id", async () => {
+    // Named before it is passed, as `lead` above is: a field config carries keys, `components`
+    // among them, that the shape `partKeysOf` reads does not declare.
+    const onlyHero = { type: "component", name: "lead", components: ["hero"] };
+    const keys = await partKeysOf([onlyHero], { components });
+    const another = { id: I2, _componentType: "hero", size: 3 };
+    expect(
+      leadOf(
+        combinedDraft(
+          {},
+          {
+            shared: row({ lead: another }),
+            // The language's text, kept by the instance it was written for.
+            language: row({ lead: { [I2]: { size: 3 } } }),
+          },
+          { keys, live: { lead: [hero("Hola")] } }
+        )
+      )
+    ).toEqual(another);
+  });
+
+  it("reads every instance as before for a reader with no live document to hand", async () => {
+    const keys = await keysOf();
+    const another = { id: I2, _componentType: "hero", size: 3 };
+    expect(
+      leadOf(
+        combinedDraft(
+          {},
+          { shared: row({ lead: another }) },
+          { keys, live: {} }
+        )
+      )
+    ).toEqual({ ...another, title: null });
   });
 
   it("changes neither part where a save sends the instance the list holds", async () => {
@@ -587,9 +690,99 @@ describe("one instance of several component types, live in a list", () => {
       existing: {},
     });
     expect(leadOf(written.get(null)!)).toEqual({ ...structure, size: 2 });
+    // The text kept by the instance it was written for.
     expect(written.get("es")).toEqual({
       title: "Uno",
-      lead: { title: "Hola 2" },
+      lead: { [I1]: { title: "Hola 2" } },
     });
+  });
+});
+
+describe("heldDraftAsText", () => {
+  const X = "1f0c2b5e-0000-4000-8000-0000000000aa";
+  const Y = "1f0c2b5e-0000-4000-8000-0000000000bb";
+  const keys: PartKeys = {
+    language: new Set(["title"]),
+    shared: new Set(),
+    structured: new Map([
+      [
+        "block",
+        {
+          kind: "group" as const,
+          texts: ["words"],
+          inner: {},
+          fieldGroup: true as const,
+        },
+      ],
+    ]),
+  };
+
+  it("puts a group's text back by field name, for the instance the shared draft holds", () => {
+    const language = {
+      title: "eins",
+      block: { [X]: { words: "X de" }, [Y]: { words: "Y de" } },
+    };
+    expect(
+      heldDraftAsText(
+        language,
+        keys,
+        { block: { id: Y, words: null } },
+        { block: { id: X } }
+      )
+    ).toEqual({ title: "eins", block: { words: "Y de" } });
+  });
+
+  // Broken by guessing the instance from the held text: text held for X is never laid on Y.
+  it("lays it on the live instance where no shared draft holds the field, and on nothing else", () => {
+    const held = { block: { [X]: { words: "X de" } } };
+    expect(heldDraftAsText(held, keys, {}, { block: { id: X } })).toEqual({
+      block: { words: "X de" },
+    });
+    expect(heldDraftAsText(held, keys, {}, { block: { id: Y } })).toEqual({
+      block: {},
+    });
+    // A field the shared draft cleared holds no instance: the text is laid on none.
+    expect(
+      heldDraftAsText(held, keys, { block: null }, { block: { id: X } })
+    ).toEqual({ block: {} });
+  });
+
+  it("puts back a group's text inside a group with no id, by the live structure", () => {
+    const nested: PartKeys = {
+      language: new Set(),
+      shared: new Set(),
+      structured: new Map([
+        [
+          "layout",
+          {
+            kind: "group" as const,
+            texts: [],
+            inner: {
+              hero: {
+                kind: "group",
+                texts: ["title"],
+                inner: {},
+                fieldGroup: true,
+              },
+            },
+          },
+        ],
+      ]),
+    };
+    expect(
+      heldDraftAsText(
+        { layout: { hero: { [X]: { title: "Unsaved" } } } },
+        nested,
+        {},
+        { layout: { hero: { id: X, title: "Live" } } }
+      )
+    ).toEqual({ layout: { hero: { title: "Unsaved" } } });
+  });
+
+  it("leaves a text held before it was kept by instance as it is", () => {
+    const legacy = { block: { words: "old de" } };
+    expect(heldDraftAsText(legacy, keys, { block: { id: Y } }, {})).toEqual(
+      legacy
+    );
   });
 });
