@@ -674,9 +674,9 @@ interface SingleRewriteInTx {
   locked: { id?: string };
   /**
    * For a rewrite of a shared field of a translated Single, how it is judged while a language
-   * other than the default is live: the person's update and publish told every language, asked
-   * before the transaction (null where they allow it, or for the system). Absent for a translated
-   * field, or a Single that keeps no translations.
+   * other than the one it is written in is live, the default included: the person's update and
+   * publish told every language, asked before the transaction (null where they allow it, or for
+   * the system). Absent for a translated field, or a Single that keeps no translations.
    */
   sharedRewrite?: { refusal: SingleResult | null };
 }
@@ -919,6 +919,15 @@ export class SingleMutationService extends BaseService {
       liveShared?: () => Promise<
         SharedComparison & { live: Record<string, unknown> }
       >;
+      /**
+       * The field groups the save sends as the field-group save stores them, each child its
+       * writer may not set kept at its value in `stored`, so a value kept is no change; as sent
+       * where absent.
+       */
+      fieldGroupsAsSaved?: (
+        components: Record<string, unknown>,
+        stored: Record<string, unknown>
+      ) => Promise<Record<string, unknown>>;
     }
   ): Promise<string[]> {
     // The payload spells columns and keeps JSON as text: read by field name, decoded.
@@ -978,10 +987,16 @@ export class SingleMutationService extends BaseService {
           args.locale
         );
     const judged = args.against?.judged ?? touched;
+    const base = args.against?.base ?? live;
+    // The field groups as the field-group save stores them, laid over the document the save is
+    // laid over: a child its writer may not set is kept there, so it is no change.
+    const components = args.fieldGroupsAsSaved
+      ? await args.fieldGroupsAsSaved(args.save.components, base)
+      : args.save.components;
     const intended = mergeComponentPatches(
-      { ...(args.against?.base ?? live), ...values },
+      { ...base, ...values },
       tagComponentTypes(
-        args.save.components,
+        components,
         args.fieldConfigs,
         slug => args.componentSchemas?.get(slug)?.fields
       ),
@@ -5114,6 +5129,33 @@ export class SingleMutationService extends BaseService {
               companionPhysicallyExists ? companion : null,
               singleLanguageWritten ?? null
             ));
+          // The field groups a save sends as the field-group save stores them: each child its
+          // writer may not set kept at its value in `stored` (`keepContainersAtStored`), every
+          // field group's own rules asked. The one step every check of what this save changes in
+          // the shared part reads, so a value the save keeps is no change, and one it writes is.
+          const fieldGroupsAsSaved = async (
+            components: Record<string, unknown>,
+            stored: Record<string, unknown>
+          ): Promise<Record<string, unknown>> =>
+            Object.keys(components).length === 0
+              ? components
+              : (
+                  await keepDeniedAtStored({
+                    update: components,
+                    stored,
+                    applyRules: data =>
+                      applyInlineFieldGroupWriteAccess({
+                        data,
+                        fields: fieldConfigs,
+                        source: this.fieldGroupDataService,
+                        operation: "update",
+                        access: singleWriteAccess,
+                        executor: tx.getDrizzle(),
+                        stored,
+                        inlineOnly: false,
+                      }),
+                  })
+                ).kept;
           // Judged on the whole document, its field groups and links included, and only where a
           // live language would show the change: the check reads the live document.
           const sharedChangeOfSave = async (): Promise<boolean> =>
@@ -5131,6 +5173,7 @@ export class SingleMutationService extends BaseService {
                   links: manyToManyLinks,
                 },
                 liveShared,
+                fieldGroupsAsSaved,
               })
             ).length > 0;
           // Keyed on whether the Single keeps any content per language, as the rules' language is
@@ -5195,6 +5238,7 @@ export class SingleMutationService extends BaseService {
                 links: {},
               },
               liveShared,
+              fieldGroupsAsSaved,
               values,
               touched,
               against: {
@@ -5252,26 +5296,12 @@ export class SingleMutationService extends BaseService {
             // instance a rule reads.
             const { live } = await liveShared();
             const instances = { ...live, ...document };
-            // The field groups as the save stores them. The save's field gate leaves an instance
-            // kept in its own table to the field-group save, which keeps each child its writer
-            // may not set at its stored value (`keepContainersAtStored`): judged here the same
-            // way, every field group's own rules, so a value that save keeps is no change another
-            // language is asked about, and one it writes is.
-            const { kept: stored } = await keepDeniedAtStored({
-              update: attemptComponentFields,
-              stored: instances,
-              applyRules: data =>
-                applyInlineFieldGroupWriteAccess({
-                  data,
-                  fields: fieldConfigs,
-                  source: this.fieldGroupDataService,
-                  operation: "update",
-                  access: singleWriteAccess,
-                  executor: tx.getDrizzle(),
-                  stored: instances,
-                  inlineOnly: false,
-                }),
-            });
+            // The field groups as the save stores them (`fieldGroupsAsSaved`): a value that save
+            // keeps is no change another language is asked about, and one it writes is.
+            const stored = await fieldGroupsAsSaved(
+              attemptComponentFields,
+              instances
+            );
             // The document the promotion writes: its scalars over the held change's, its field
             // groups merged as the promotion merges them, never a patch laid over one whole.
             const values: Record<string, unknown> = {
@@ -10294,7 +10324,9 @@ export class SingleMutationService extends BaseService {
       )
         ? sharedRewriteJudgedIn({
             showing: await this.languagesShowingLiveSingle(tx, args, entryId),
-            defaultLocale: this.localization?.defaultLocale,
+            // The language the rewrite's own checks are told: a translated field's own, the
+            // default for a shared one's.
+            rewrittenIn: translatedIn ?? this.localization?.defaultLocale,
             refusal: args.sharedRewrite.refusal,
           })
         : null;

@@ -2762,6 +2762,19 @@ interface SharedSaveJudged {
   liveShared?: () => Promise<
     SharedComparison & { live: Record<string, unknown> }
   >;
+  /**
+   * Who writes, whose field-group rules keep a child they may not set at its stored value, as the
+   * field-group save keeps it (`fieldGroupsAsSaved`): a value kept is no change. Absent for trusted
+   * code, and where no field rule could ask, whose save keeps nothing.
+   */
+  writer?: FieldGroupWriter;
+}
+
+/** Who writes a save, as the field-group rules judge them. */
+interface FieldGroupWriter {
+  user: UserContext | undefined;
+  authenticatedScope?: AuthenticatedScope;
+  grants: () => Promise<CallerGrants>;
 }
 
 /**
@@ -8477,10 +8490,11 @@ export class CollectionMutationService extends BaseService {
 
   /**
    * How a rewrite of a shared field of a translated entry is judged while a language other than the
-   * default is live, read before the transaction: such a rewrite changes what every language shows,
-   * so it is judged as a publish of the shared part is, the person's update and publish told every
-   * language (null where they allow it, or for the system); and whether the entry's languages keep
-   * a status of their own, which says how to read which are live under the row lock.
+   * one it is written in is live, read before the transaction: such a rewrite changes what every
+   * language shows, so it is judged as a publish of the shared part is, the person's update and
+   * publish told every language (null where they allow it, or for the system); and whether the
+   * entry's languages keep a status of their own, which says how to read which are live under the
+   * row lock.
    */
   private async sharedRewriteJudgement(
     params: RewriteParams,
@@ -8540,11 +8554,12 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
-   * A rewrite of a shared field, judged under the row lock while a language other than the default
-   * shows the live copy as a publish of the shared part is (`sharedRewriteJudgedIn`): the refusal
-   * asked before the transaction, then the person's update and publish again on the locked row,
-   * told every language. Answers the languages whose field rules judge each copy; null for a
-   * translated field's rewrite, or while the default alone shows it.
+   * A rewrite of a shared field, judged under the row lock while a language other than the one the
+   * rewrite is told shows the live copy, the default included, as a publish of the shared part is
+   * (`sharedRewriteJudgedIn`): the refusal asked before the transaction, then the person's update
+   * and publish again on the locked row, told every language. Answers the languages whose field
+   * rules judge each copy; null for a translated field's rewrite, or while the rewrite's own
+   * language alone shows it.
    */
   private async judgeSharedRewriteUnderLock(
     tx: TransactionContext,
@@ -8554,7 +8569,9 @@ export class CollectionMutationService extends BaseService {
     if (args.sharedRewrite === undefined) return null;
     const judgedIn = sharedRewriteJudgedIn({
       showing: await this.languagesShowingLiveOn(tx, args),
-      defaultLocale: this.localization?.defaultLocale,
+      // The language the rewrite's own checks are told: a translated field's own, the default for
+      // a shared one's (`rewriteRefusal` told no language resolves to it).
+      rewrittenIn: args.translatedIn ?? this.localization?.defaultLocale,
       refusal: args.sharedRewrite.refusal,
     });
     if (judgedIn !== null) {
@@ -9697,6 +9714,43 @@ export class CollectionMutationService extends BaseService {
   }
 
   /**
+   * The field groups a save sends, as the field-group save stores them: each child its writer may
+   * not set kept at its value in `stored` (`keepContainersAtStored`), every field group's own rules
+   * asked (`applyInlineFieldGroupWriteAccess`, `inlineOnly: false`). The one step every check of
+   * what a save changes in the shared part reads, so a value the save keeps is no change, and one
+   * it writes is. As sent where no writer is named: trusted code, or no field rule that could ask.
+   */
+  private async fieldGroupsAsSaved(
+    tx: TransactionContext,
+    args: Pick<SharedSaveJudged, "fields" | "save" | "writer">,
+    stored: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const writer = args.writer;
+    if (
+      writer === undefined ||
+      Object.keys(args.save.components).length === 0
+    ) {
+      return args.save.components;
+    }
+    const { kept } = await keepDeniedAtStored({
+      update: args.save.components,
+      stored,
+      applyRules: data =>
+        applyInlineFieldGroupWriteAccess({
+          data,
+          fields: args.fields as unknown as FieldConfig[],
+          source: this.fieldGroupDataService,
+          operation: "update",
+          access: { ...this.fieldGroupAccess(writer), grants: writer.grants },
+          executor: tx.getDrizzle(),
+          stored,
+          inlineOnly: false,
+        }),
+    });
+    return kept;
+  }
+
+  /**
    * The shared fields of `judged` that a document changes against the live one: `base` with the
    * save's values laid over it as a held save or a promotion lays them (`mergeComponentPatches`),
    * each shared field compared through its view, and each structured container by its shared
@@ -9713,12 +9767,14 @@ export class CollectionMutationService extends BaseService {
     const values = inFieldShape(namedFieldShapes(fields), args.save.values);
     const touched = this.keysSaveSends(args);
     // The save's own values in the shape the live document is read in, its field groups tagged
-    // with their types, as the held save that would keep them shapes them.
+    // with their types, as the held save that would keep them shapes them, and as the field-group
+    // save stores them (`fieldGroupsAsSaved`): a child its writer may not set is kept at its value
+    // in the document the save is laid over, so it is no change.
     const sent = assembleDocument(
       await this.snapshotPartsFor(
         {
           parentRow: values,
-          components: args.save.components,
+          components: await this.fieldGroupsAsSaved(tx, args, against.base),
           manyToMany: args.save.manyToMany,
         },
         fields,
@@ -16200,10 +16256,49 @@ export class CollectionMutationService extends BaseService {
     const comparison = args.liveShared
       ? await args.liveShared()
       : await this.liveSharedOf(tx, { ...args, locale: args.locale ?? null });
-    const names = await this.sharedFieldsChangedFrom(tx, args, comparison, {
-      base: { ...comparison.live, ...document },
-      judged: new Set([...Object.keys(document), ...this.keysSaveSends(args)]),
-    });
+    // A field group the save patches, merged onto the instance it patches: the held change's,
+    // or, where none is held, the live one, so the change holds the whole instance a rule reads,
+    // its untouched children included. Each field group stored at the document's own level, one
+    // laid out in a group with no name among them (`directComponentFields`), as the write stores it.
+    const instances = Object.fromEntries(
+      directComponentFields(args.fields).flatMap(field =>
+        Object.hasOwn(document, field.name)
+          ? [[field.name, document[field.name]]]
+          : Object.hasOwn(comparison.live, field.name)
+            ? [[field.name, comparison.live[field.name]]]
+            : []
+      )
+    );
+    // The field groups as the save stores them (`fieldGroupsAsSaved`), judged once: a value that
+    // save keeps is no change another language is asked about, and one it writes is.
+    const stored = await this.fieldGroupsAsSaved(
+      tx,
+      {
+        ...args,
+        writer: {
+          user: args.user,
+          authenticatedScope: args.authenticatedScope,
+          grants: args.grants,
+        },
+      },
+      instances
+    );
+    const names = await this.sharedFieldsChangedFrom(
+      tx,
+      {
+        ...args,
+        writer: undefined,
+        save: { ...args.save, components: stored },
+      },
+      comparison,
+      {
+        base: { ...comparison.live, ...document },
+        judged: new Set([
+          ...Object.keys(document),
+          ...this.keysSaveSends(args),
+        ]),
+      }
+    );
     if (names.length === 0) return undefined;
     // The values from the document the promotion writes, built by the promotion's own builder
     // (`foldedDocument`): a component patch merged onto the held change's component, never laid
@@ -16218,39 +16313,6 @@ export class CollectionMutationService extends BaseService {
       manyToManyFields: args.manyToManyFields,
       componentSchemas: args.componentSchemas ?? null,
       restoreContext: args.restoreCtx,
-    });
-    // A field group the save patches, merged onto the instance it patches: the held change's,
-    // or, where none is held, the live one, so the change holds the whole instance a rule reads,
-    // its untouched children included. Each field group stored at the document's own level, one
-    // laid out in a group with no name among them (`directComponentFields`), as the write stores it.
-    const instances = Object.fromEntries(
-      directComponentFields(args.fields).flatMap(field =>
-        Object.hasOwn(document, field.name)
-          ? [[field.name, document[field.name]]]
-          : Object.hasOwn(comparison.live, field.name)
-            ? [[field.name, comparison.live[field.name]]]
-            : []
-      )
-    );
-    // The field groups as the save stores them. The save's field gate leaves an instance kept in
-    // its own table to the field-group save, which keeps each child its writer may not set at its
-    // stored value (`keepContainersAtStored`): judged here the same way, every field group's own
-    // rules, so a value that save keeps is no change another language is asked about, and one it
-    // writes is.
-    const { kept: stored } = await keepDeniedAtStored({
-      update: args.save.components,
-      stored: instances,
-      applyRules: data =>
-        applyInlineFieldGroupWriteAccess({
-          data,
-          fields: args.fields as unknown as FieldConfig[],
-          source: this.fieldGroupDataService,
-          operation: "update",
-          access: { ...this.fieldGroupAccess(args), grants: args.grants },
-          executor: tx.getDrizzle(),
-          stored: instances,
-          inlineOnly: false,
-        }),
     });
     const patched = mergeComponentPatches(
       instances,
@@ -22023,6 +22085,17 @@ export class CollectionMutationService extends BaseService {
       const promoteGrants = promoteRulesCouldRun
         ? await this.resolvedGrants(params.user, params.authenticatedScope)
         : undefined;
+      // Who writes, for the checks of what this save changes in the shared part: their field-group
+      // rules keep a child they may not set at its stored value, which is no change
+      // (`fieldGroupsAsSaved`). None for trusted code, or where no field rule could ask.
+      const fieldGroupWriter =
+        promoteGrants === undefined
+          ? undefined
+          : {
+              user: params.user,
+              authenticatedScope: params.authenticatedScope,
+              grants: promoteGrants,
+            };
       const promoteRestoreCtx = promotePossible
         ? promoteRestoreContext({
             collection,
@@ -22519,6 +22592,7 @@ export class CollectionMutationService extends BaseService {
             liveRow: preUpdateRow as Record<string, unknown> | undefined,
             locale: localizedUpdate?.writeLocale ?? params.locale,
             liveShared,
+            writer: fieldGroupWriter,
             keepsPerLanguage,
             save: {
               values: finalData,
@@ -22626,6 +22700,7 @@ export class CollectionMutationService extends BaseService {
                   },
                   componentSchemas: splitComponentSchemas,
                   liveShared,
+                  writer: fieldGroupWriter,
                 }))))
           ) {
             if (sharedPublishRefusal) {
@@ -22661,6 +22736,7 @@ export class CollectionMutationService extends BaseService {
                 liveRow: preUpdateRow as Record<string, unknown> | undefined,
                 locale: localizedUpdate?.writeLocale ?? params.locale,
                 liveShared,
+                writer: fieldGroupWriter,
                 save: {
                   values: finalData,
                   components: componentFieldData,
@@ -30390,6 +30466,22 @@ export class CollectionMutationService extends BaseService {
         collection,
         tx.getDrizzle()
       );
+      // Who writes, for the checks of what this write changes in the shared part: their
+      // field-group rules keep a child they may not set at its stored value, which is no change
+      // (`fieldGroupsAsSaved`). None for trusted code, or where no field rule could ask.
+      const fieldGroupWriter =
+        params.overrideAccess !== true &&
+        this.promotionRulesCanAsk(params.collectionName)
+          ? {
+              user: params.user,
+              authenticatedScope: params.authenticatedScope,
+              grants: this.callerGrants(
+                params.user,
+                params.authenticatedScope,
+                tx.getDrizzle()
+              ),
+            }
+          : undefined;
       const sharedEdit = await this.sharedEditWhileLive(tx, {
         collection,
         collectionName: params.collectionName,
@@ -30403,6 +30495,7 @@ export class CollectionMutationService extends BaseService {
           components: componentFieldData,
           manyToMany: manyToManyData,
         },
+        writer: fieldGroupWriter,
         takesDown:
           defaultLanguage !== undefined &&
           ownStatus === "published" &&
@@ -30532,6 +30625,7 @@ export class CollectionMutationService extends BaseService {
               manyToMany: manyToManyData,
             },
             componentSchemas: splitComponentSchemas,
+            writer: fieldGroupWriter,
             user: params.user,
             authenticatedScope: params.authenticatedScope,
             keepsPerLanguage,
