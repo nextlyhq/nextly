@@ -581,6 +581,11 @@ export class JobsRepository {
      * job to find the few that are Stuck.
      */
     stuck?: "only";
+    /**
+     * Narrows the page to jobs that show as running at this instant, in the query: a live
+     * lease in any stored state, or a stored `running` state.
+     */
+    runningAt?: Date;
     /** Leave out jobs of these types. */
     exceptSlugs?: readonly string[];
     /** Only jobs queued before this one, in the page's order. */

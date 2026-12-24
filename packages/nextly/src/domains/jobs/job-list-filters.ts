@@ -59,12 +59,14 @@ export function recentJobsFilter(input: {
 
 /**
  * The paged read's filter, or null where it asks for no job at all (an empty list of states):
- * the states asked for, Stuck jobs only, job types left out, and only jobs queued before the
- * last of the page before, by when each was queued and then its ID.
+ * the states asked for, Stuck jobs only, jobs running at an instant only, job types left out,
+ * and only jobs queued before the last of the page before, by when each was queued and then its
+ * ID.
  */
 export function jobsPageFilter(input: {
   states?: readonly JobState[];
   stuck?: "only";
+  runningAt?: Date;
   exceptSlugs?: readonly string[];
   before?: { createdAt: Date; id: string };
 }): { where?: WhereClause } | null {
@@ -75,6 +77,18 @@ export function jobsPageFilter(input: {
     conditions.push({ column: "state", op: "IN", value: [...input.states] });
   }
   if (input.stuck === "only") conditions.push(IS_STUCK);
+  // A job shows as running while its lease is live, in any stored state, or when it is stored
+  // `running` (`jobDisplayStatus`). Every stored state can show as running, so the states alone
+  // narrow nothing, and a page of running jobs read without this would read past every finished
+  // job to find the few in flight.
+  if (input.runningAt !== undefined) {
+    conditions.push({
+      or: [
+        { column: "lockedUntil", op: ">", value: input.runningAt },
+        { column: "state", op: "=", value: "running" },
+      ],
+    });
+  }
   if (input.exceptSlugs !== undefined && input.exceptSlugs.length > 0) {
     conditions.push({
       column: "slug",

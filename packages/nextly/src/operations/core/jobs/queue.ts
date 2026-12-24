@@ -193,16 +193,21 @@ function statusesShowing(
 
 /**
  * How the database is asked for the rows that can show as `statuses`: one status exactly as the
- * jobs screen narrows to it, the Stuck mark included, so `stuck` never reads every waiting job;
- * several by the union of their stored states.
+ * jobs screen narrows to it, the Stuck mark included, so `stuck` never reads every waiting job,
+ * and `running` by the lease as well, since every stored state can show as running and a page of
+ * running jobs would otherwise read past every finished one; several by the union of their stored
+ * states.
  */
 function narrowingFor(statuses: readonly JobDisplayStatus[]): {
   states: readonly JobState[];
   stuck?: "only";
+  running?: "only";
 } {
   const [only, ...others] = statuses;
-  if (only !== undefined && others.length === 0)
-    return storedNarrowingFor(only);
+  if (only !== undefined && others.length === 0) {
+    const narrowing = storedNarrowingFor(only);
+    return only === "running" ? { ...narrowing, running: "only" } : narrowing;
+  }
   return {
     states: [
       ...new Set<JobState>(statuses.flatMap(status => storedStatesFor(status))),
@@ -210,17 +215,22 @@ function narrowingFor(statuses: readonly JobDisplayStatus[]): {
   };
 }
 
-/** One page of the queue's rows in the list's order, narrowed as `narrowing` says. */
+/**
+ * One page of the queue's rows in the list's order, narrowed as `narrowing` says, a running job
+ * being one whose lease is live at `now`, the instant each row's status is then worked out at.
+ */
 function queueRows(
   queue: SiteQueue,
   narrowing: ReturnType<typeof narrowingFor>,
   limit: number,
-  before: QueuePosition | undefined
+  before: QueuePosition | undefined,
+  now: Date
 ): Promise<JobSummaryRow[]> {
   return queue.repository.listPage({
     limit,
     states: narrowing.states,
     ...(narrowing.stuck === undefined ? {} : { stuck: narrowing.stuck }),
+    ...(narrowing.running === undefined ? {} : { runningAt: now }),
     exceptSlugs: [DATA_RUN_JOB_SLUG],
     ...(before === undefined
       ? {}
@@ -253,7 +263,7 @@ export async function queuedJobsPage(
   const found: ListedQueuedJob[] = [];
   let before = input.before;
   for (;;) {
-    const rows = await queueRows(queue, narrowing, input.limit, before);
+    const rows = await queueRows(queue, narrowing, input.limit, before, now);
     for (const row of rows) {
       const job = queuedJobOf(row, now, queue.registry);
       if (!statuses.includes(job.status)) continue;
