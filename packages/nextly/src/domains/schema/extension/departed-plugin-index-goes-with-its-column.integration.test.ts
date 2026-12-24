@@ -439,7 +439,7 @@ describeEachDialect(
       const pushed = await pushAnsweringRename(renamedSchema);
 
       expect(pushed.success).toBe(false);
-      const said = pushed.success ? "" : pushed.error.message;
+      const said = pushed.error?.message ?? "";
       expect(said).toContain(partial);
       expect(said).toContain(PLUGIN);
       expect(said).toContain("its condition names");
@@ -487,7 +487,7 @@ describeEachDialect(
         return;
       }
       expect(pushed.success).toBe(false);
-      const said = pushed.success ? "" : pushed.error.message;
+      const said = pushed.error?.message ?? "";
       expect(said).toContain(onLegacy);
       expect(said).toContain(`by changing the type of the column "${legacy}"`);
       // Nothing ran: MySQL commits a rename as it runs, so a refusal after it would leave it.
