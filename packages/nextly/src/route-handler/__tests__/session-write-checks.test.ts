@@ -51,6 +51,8 @@ vi.mock("..", async importOriginal => ({
   }),
 }));
 
+import { isValueSegment } from "../../api/rest-operations/match";
+import { REST_OPERATIONS } from "../../api/rest-operations/table";
 import { buildClaims } from "../../auth/jwt/claims";
 import { signAccessToken } from "../../auth/jwt/sign";
 import { createDynamicHandlers } from "../../routeHandler";
@@ -90,7 +92,11 @@ function source(relative: string): string {
   );
 }
 
-/** Every lowercase string literal in the route parser and its route modules. */
+/**
+ * Every lowercase string literal in the route parser and its route modules, and every literal
+ * segment of the operations table's paths: the router answers the table's resources from that
+ * table, so their words are read from it rather than from any source text.
+ */
 function routerWords(): string[] {
   const routesDir = fileURLToPath(new URL("../routes/", import.meta.url));
   const files = [
@@ -103,6 +109,11 @@ function routerWords(): string[] {
   for (const text of files) {
     for (const match of text.matchAll(/"([a-z_][a-z0-9_-]*)"/g)) {
       words.add(match[1] as string);
+    }
+  }
+  for (const operation of REST_OPERATIONS) {
+    for (const part of operation.path) {
+      if (!isValueSegment(part)) words.add(part);
     }
   }
   return [...words];
@@ -305,6 +316,17 @@ describe("the session-write checks reach every write the built-in router serves"
       "PUT files.receiveLocalFile",
     ]) {
       expect(named, known).toContain(known);
+    }
+    // Every write the operations table declares is among them, so a row added there is
+    // enumerated and checked without an edit here.
+    for (const operation of REST_OPERATIONS) {
+      if (operation.verb === "GET") continue;
+      const write = `${operation.verb} ${operation.service}.${operation.method}`;
+      const request = operation.path.map(part =>
+        isValueSegment(part) ? ID : part
+      );
+      if (exempt(operation.verb, request)) continue;
+      expect(named, write).toContain(write);
     }
     // Every route listed as taking its own bytes is one the router serves.
     for (const raw of RAW_BODY_ROUTES) {
