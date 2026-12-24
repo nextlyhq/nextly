@@ -163,6 +163,7 @@ import {
 } from "../../../shared/lib/case-conversion";
 import {
   declaredFieldNames,
+  keepDeniedAtStored,
   keepPendingWhereDenied,
   refusalIssues,
   resolvePromotedDocument,
@@ -14708,6 +14709,10 @@ export class CollectionMutationService extends BaseService {
         CollectionMutationService["foldWorkingDraft"]
       >[1]["callerSplit"];
       restoreCtx: RestoreSchemaContext;
+      /** Who writes, whose field-group rules keep a child they may not set at its stored value. */
+      user: UserContext | undefined;
+      authenticatedScope?: AuthenticatedScope;
+      grants: () => Promise<CallerGrants>;
     }
   ): Promise<Record<string, unknown> | undefined> {
     const draft = args.promotes
@@ -14756,9 +14761,29 @@ export class CollectionMutationService extends BaseService {
             : []
       )
     );
+    // The field groups as the save stores them. The save's field gate leaves an instance kept in
+    // its own table to the field-group save, which keeps each child its writer may not set at its
+    // stored value (`keepContainersAtStored`): judged here the same way, every field group's own
+    // rules, so a value that save keeps is no change another language is asked about, and one it
+    // writes is.
+    const { kept: stored } = await keepDeniedAtStored({
+      update: args.save.components,
+      stored: instances,
+      applyRules: data =>
+        applyInlineFieldGroupWriteAccess({
+          data,
+          fields: args.fields as unknown as FieldConfig[],
+          source: this.fieldGroupDataService,
+          operation: "update",
+          access: { ...this.fieldGroupAccess(args), grants: args.grants },
+          executor: tx.getDrizzle(),
+          stored: instances,
+          inlineOnly: false,
+        }),
+    });
     const patched = mergeComponentPatches(
       instances,
-      args.save.components,
+      stored,
       args.fields as unknown as FieldConfig[],
       args.componentSchemas ?? null
     );
