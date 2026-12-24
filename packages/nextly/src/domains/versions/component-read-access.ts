@@ -26,7 +26,9 @@ import {
 import {
   forEachFieldGroupInstance,
   isRecord,
+  keepWhatAllKept,
   nameOf,
+  namesNoType,
   subFieldsOf,
   type ComponentFieldMap,
 } from "../field-groups/field-group-instances";
@@ -35,6 +37,7 @@ import {
   fieldGroupSlugList,
 } from "../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
+import { isTextByInstance } from "../i18n/shared-structure";
 
 import { isListField } from "./diff/field-cardinality";
 
@@ -104,6 +107,7 @@ export async function applyComponentReadAccess(
         withholdMalformed: caller.declaredComponentDecides === true,
         // A version's dynamic-zone blocks keep the types they were captured under.
         liveZones: caller.declaredComponentDecides === true,
+        versionRead: caller.declaredComponentDecides !== true,
       }
     );
   if (caller.declaredComponentDecides === true) {
@@ -117,65 +121,7 @@ export async function applyComponentReadAccess(
   const byDeclared = structuredClone(entry);
   await judge(byRecorded, false);
   await judge(byDeclared, true);
-  keepWhatBothKept(entry, byRecorded, byDeclared);
-}
-
-/**
- * Remove from `value`, in place and at every depth, each field `one` or `other` lacks: two copies
- * of it, each judged by read rules that remove fields and nothing else. A container held as JSON
- * text is opened to be compared, and written back as text where something in it was removed.
- */
-function keepWhatBothKept(
-  value: Record<string, unknown>,
-  one: Record<string, unknown>,
-  other: Record<string, unknown>
-): void {
-  for (const key of Object.keys(value)) {
-    if (!Object.hasOwn(one, key) || !Object.hasOwn(other, key)) {
-      delete value[key];
-      continue;
-    }
-    value[key] = keptOf(value[key], one[key], other[key]);
-  }
-}
-
-/** `value` with what `one` or `other` removed from it removed too (`keepWhatBothKept`). */
-function keptOf(value: unknown, one: unknown, other: unknown): unknown {
-  if (typeof value === "string") {
-    const opened = openedText(value);
-    if (opened === undefined) return value;
-    const kept = keptOf(opened, openedText(one), openedText(other));
-    return JSON.stringify(kept) === JSON.stringify(opened)
-      ? value
-      : JSON.stringify(kept);
-  }
-  // A copy may hold a container opened where the document holds its text, or the other way round.
-  const first = openedText(one);
-  const second = openedText(other);
-  if (Array.isArray(value)) {
-    return value.map((item: unknown, index) =>
-      keptOf(
-        item,
-        Array.isArray(first) ? first[index] : undefined,
-        Array.isArray(second) ? second[index] : undefined
-      )
-    );
-  }
-  if (isRecord(value) && isRecord(first) && isRecord(second)) {
-    keepWhatBothKept(value, first, second);
-  }
-  return value;
-}
-
-/** A container held as JSON text, opened; undefined for anything else. */
-function openedText(value: unknown): unknown {
-  if (typeof value !== "string") return value;
-  try {
-    const opened: unknown = JSON.parse(value);
-    return Array.isArray(opened) || isRecord(opened) ? opened : undefined;
-  } catch {
-    return undefined;
-  }
+  keepWhatAllKept(entry, [byRecorded, byDeclared]);
 }
 
 /**
@@ -227,18 +173,66 @@ function pairedRows(
 }
 
 /**
+ * {@link pairedRows}, each with what names its place in a list: its index, or its id where a
+ * language's text of a field-group field is kept by row id, each entry being a row's text.
+ */
+function namedRows(
+  field: FieldConfig,
+  beforeValue: unknown,
+  afterValue: unknown
+): {
+  place: string;
+  before: Record<string, unknown>;
+  after: Record<string, unknown>;
+}[] {
+  return pairedRows(beforeValue, afterValue).flatMap(
+    ({ index, before, after }) => {
+      const byId =
+        isFieldGroupField(field) &&
+        namesNoType(before) &&
+        isTextByInstance(before);
+      if (!byId) return [{ place: String(index), before, after }];
+      return Object.entries(before).flatMap(([id, held]) => {
+        const kept = after[id];
+        return isRecord(held) && isRecord(kept)
+          ? [{ place: id, before: held, after: kept }]
+          : [];
+      });
+    }
+  );
+}
+
+/**
  * The fields one row of a container declares: a component instance's own
- * type's, or its field's single one; a group's or repeater's own fields.
+ * type's and its field's single one, since a version is judged by both, or
+ * every type its field offers where it names none; a group's or repeater's own
+ * fields.
  */
 function rowFields(
   field: FieldConfig,
   row: Record<string, unknown>,
   componentFields: ComponentFieldMap
-): readonly FieldConfig[] | undefined {
-  if (!isFieldGroupField(field)) return subFieldsOf(field);
-  return componentFields.get(
-    readFieldGroupType(row) ?? extractFieldGroupReferences(field).single ?? ""
-  );
+): readonly FieldConfig[] {
+  if (!isFieldGroupField(field)) return subFieldsOf(field) ?? [];
+  const judgedBy = [
+    readFieldGroupType(row),
+    extractFieldGroupReferences(field).single,
+  ].filter(slug => slug !== undefined);
+  const slugs = judgedBy.length > 0 ? judgedBy : fieldGroupSlugList(field);
+  return [...new Set(slugs)].flatMap(slug => componentFields.get(slug) ?? []);
+}
+
+/**
+ * The keys an instance that names no type lost to a redaction, one that no type its field offers
+ * declares among them: that one has no field to be named by. None for any other row.
+ */
+function keysLost(
+  field: FieldConfig,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>
+): string[] {
+  if (!isFieldGroupField(field) || !namesNoType(before)) return [];
+  return Object.keys(before).filter(key => !(key in after));
 }
 
 /**
@@ -292,13 +286,16 @@ export function nestedWithheldPaths(
       paths.add(path);
       return;
     }
-    for (const row of pairedRows(beforeObj[name], afterObj[name])) {
-      const inner = rowFields(field, row.before, componentFields);
+    for (const row of namedRows(field, beforeObj[name], afterObj[name])) {
       // A row of a list is named by its index, decided by the field's
       // cardinality as the comparison reads rows: a single group or instance
       // is named by none, even arriving as a one-element array.
-      const rowPath = isListField(field) ? `${path}.${row.index}` : path;
-      if (inner) walk(row.before, row.after, inner, rowPath);
+      const rowPath = isListField(field) ? `${path}.${row.place}` : path;
+      for (const key of keysLost(field, row.before, row.after)) {
+        paths.add(`${rowPath}.${key}`);
+      }
+      const inner = rowFields(field, row.before, componentFields);
+      walk(row.before, row.after, inner, rowPath);
     }
   };
   walk(before, after, fields, prefix);

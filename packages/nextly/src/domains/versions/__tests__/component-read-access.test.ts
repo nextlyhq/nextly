@@ -15,6 +15,10 @@ import {
   type SharedStructureShape,
 } from "../../i18n/shared-structure";
 import {
+  forEachFieldGroupInstance,
+  keepWhatAllKept,
+} from "../../field-groups/field-group-instances";
+import {
   applyComponentReadAccess,
   fieldsCarryingReadRules,
   nestedWithheldPaths,
@@ -224,6 +228,260 @@ describe("applyComponentReadAccess", () => {
     expect(JSON.parse(entry.hero as string)).toEqual({ title: "c" });
   });
 
+  /** A zone offering `card`, whose `secret` is denied, and `quote`, which declares no rule. */
+  function zone(more: Record<string, unknown> = {}) {
+    const card = [
+      { name: "title", type: "text" },
+      { name: "secret", type: "text", access: denied },
+    ];
+    const quote = [
+      { name: "title", type: "text" },
+      // A group with no name keeps its fields on the block itself.
+      { type: "group", fields: [{ name: "aside", type: "text" }] },
+    ];
+    registerFieldFunctions("fieldGroup", "card", card);
+    registerFieldFunctions("fieldGroup", "quote", quote);
+    return {
+      schema: fields({
+        name: "blocks",
+        type: "component",
+        components: ["card", "quote"],
+        repeatable: true,
+        ...more,
+      }),
+      groups: new Map([
+        ["card", fields(...card)],
+        ["quote", fields(...quote)],
+      ]),
+    };
+  }
+
+  it("judges a version's block that names no type by every type its zone offers", async () => {
+    const { schema, groups } = zone();
+    const entry = {
+      blocks: [
+        {
+          id: "row-1",
+          _order: 0,
+          title: "untyped",
+          aside: "a",
+          secret: "S-1",
+          unheard: "U-1",
+        },
+        // A type the zone does not offer is judged by its own rules alone.
+        { _componentType: "plain", unheard: "b" },
+      ],
+    };
+    const before = structuredClone(entry);
+
+    await applyComponentReadAccess(entry, schema, groups, caller);
+
+    expect(entry.blocks).toEqual([
+      { id: "row-1", _order: 0, title: "untyped", aside: "a" },
+      { _componentType: "plain", unheard: "b" },
+    ]);
+    expect([...nestedWithheldPaths(before, entry, schema, groups)]).toEqual([
+      "blocks.0.secret",
+      "blocks.0.unheard",
+    ]);
+  });
+
+  it("leaves a block that names no type as it is, unvisited, in a walk that is no version's read", async () => {
+    const { schema, groups } = zone();
+    const entry = {
+      blocks: [{ id: "row-1", title: "untyped", secret: "S-1", unheard: "U" }],
+    };
+    const before = structuredClone(entry);
+    const visited: string[] = [];
+
+    await forEachFieldGroupInstance(
+      entry,
+      schema,
+      groups,
+      ({ slug }) => {
+        visited.push(slug);
+        return Promise.resolve();
+      },
+      { declaredComponentDecides: false }
+    );
+
+    expect(visited).toEqual([]);
+    expect(entry).toEqual(before);
+  });
+
+  it("judges a block that names no type in a container held as text, and one inside another", async () => {
+    const { schema, groups } = zone({ name: "parts" });
+    groups.set("holder", schema);
+    const entry = {
+      box: JSON.stringify({
+        blocks: [
+          {
+            title: "outer",
+            secret: "S-1",
+            parts: JSON.stringify([
+              { title: "inner", secret: "S-2", unheard: "U-1" },
+            ]),
+          },
+        ],
+      }),
+    };
+
+    await applyComponentReadAccess(
+      entry,
+      fields({
+        name: "box",
+        type: "group",
+        fields: [
+          {
+            name: "blocks",
+            type: "component",
+            components: ["card", "holder"],
+            repeatable: true,
+          },
+        ],
+      }),
+      groups,
+      caller
+    );
+
+    expect(entry.box).toBe(
+      JSON.stringify({
+        blocks: [
+          { title: "outer", parts: JSON.stringify([{ title: "inner" }]) },
+        ],
+      })
+    );
+  });
+
+  it("judges a list's text kept by row id, row by row", async () => {
+    const { schema, groups } = zone();
+    const [cards] = fields({
+      name: "cards",
+      type: "component",
+      component: "card",
+      repeatable: true,
+    });
+    const shape = [...schema, cards];
+    const row = "1f0c2b5e-0000-4000-8000-0000000000aa";
+    const kept = () => ({ [row]: { title: "a", secret: "S-1" } });
+    const entry = { blocks: kept(), cards: kept() };
+    const before = structuredClone(entry);
+
+    await applyComponentReadAccess(entry, shape, groups, caller);
+
+    expect(entry).toEqual({
+      blocks: { [row]: { title: "a" } },
+      cards: { [row]: { title: "a" } },
+    });
+    expect([...nestedWithheldPaths(before, entry, shape, groups)]).toEqual([
+      `blocks.${row}.secret`,
+      `cards.${row}.secret`,
+    ]);
+  });
+
+  it("withholds a block that names no type where a type its zone offers is not known", async () => {
+    const { schema, groups } = zone();
+    groups.delete("quote");
+    const entry = { blocks: [{ id: "row-1", title: "untyped" }] };
+
+    await applyComponentReadAccess(entry, schema, groups, caller);
+
+    expect(entry.blocks).toEqual([{}]);
+  });
+
+  it("withholds the field groups inside a version's block whose fields are not known", async () => {
+    const price = () => ({
+      _componentType: "price",
+      label: "a",
+      note: "S-1",
+    });
+    const entry = {
+      blocks: [
+        {
+          _componentType: "card",
+          caption: "c",
+          box: { size: 1, price: price() },
+          text: JSON.stringify({ size: 2, price: price() }),
+          list: [price(), { size: 3 }],
+          inner: price(),
+        },
+      ],
+    };
+
+    await applyComponentReadAccess(
+      entry,
+      fields({
+        name: "blocks",
+        type: "component",
+        components: ["hero"],
+        repeatable: true,
+      }),
+      new Map([["hero", fields({ name: "title", type: "text" })]]),
+      caller
+    );
+
+    expect(entry.blocks).toEqual([
+      {
+        _componentType: "card",
+        caption: "c",
+        box: { size: 1 },
+        text: JSON.stringify({ size: 2 }),
+        list: [{}, { size: 3 }],
+      },
+    ]);
+  });
+
+  it("judges a container a version holds as text like any other, at every depth", async () => {
+    const { groups } = zone();
+    const holder = fields({
+      name: "held",
+      type: "component",
+      component: "card",
+    });
+    groups.set("holder", holder);
+    const card = (title: string) => ({ title, secret: "S-1" });
+    // Laid out by hand: text in which nothing is withheld is kept as it is, byte for byte.
+    const untouched = '{ "held" : {"title":"kept"} }';
+    const entry: Record<string, unknown> = {
+      box: JSON.stringify({
+        outer: JSON.stringify({ held: JSON.stringify(card("deep")) }),
+      }),
+      cards: JSON.stringify([card("one"), card("two")]),
+      plain: untouched,
+      title: '{"a": 1',
+    };
+
+    await applyComponentReadAccess(
+      entry,
+      fields(
+        {
+          name: "box",
+          type: "group",
+          fields: [{ name: "outer", type: "component", component: "holder" }],
+        },
+        {
+          name: "cards",
+          type: "component",
+          component: "card",
+          repeatable: true,
+        },
+        { name: "plain", type: "component", component: "holder" },
+        { name: "title", type: "text" }
+      ),
+      groups,
+      caller
+    );
+
+    expect(entry).toEqual({
+      box: JSON.stringify({
+        outer: JSON.stringify({ held: JSON.stringify({ title: "deep" }) }),
+      }),
+      cards: JSON.stringify([{ title: "one" }, { title: "two" }]),
+      plain: untouched,
+      title: '{"a": 1',
+    });
+  });
+
   it("judges a version's single component by the type it was captured under", async () => {
     // The field now names `plain`; the snapshot was captured under `card`,
     // whose rule still withholds what the snapshot holds.
@@ -247,6 +505,40 @@ describe("applyComponentReadAccess", () => {
 
     expect(snapshot.hero).not.toHaveProperty("secret");
     expect(snapshot.hero.title).toBe("a");
+  });
+});
+
+describe("keepWhatAllKept", () => {
+  it("keeps what every copy holds", () => {
+    const value = { rows: [{ a: 1, b: 2, c: 3 }], box: { a: 1, b: 2 }, d: 4 };
+
+    keepWhatAllKept(value, [
+      { rows: [{ b: 2, c: 3 }], box: { a: 1, b: 2 }, d: 4 },
+      { rows: JSON.stringify([{ a: 1, c: 3 }]), box: { a: 1, b: 2 }, d: 4 },
+      { rows: [{ a: 1, b: 2, c: 3 }], box: { a: 1 } },
+    ]);
+
+    expect(value).toEqual({ rows: [{ c: 3 }], box: { a: 1 } });
+  });
+
+  it.each([
+    ["a list with a copy that is an object", [{ a: 1 }], { a: 1 }, []],
+    ["a list with a shorter copy", [{ a: 1 }, "b"], [{ a: 1 }], []],
+    ["an object with a copy that is a list", { a: 1 }, [{ a: 1 }], {}],
+    ["an object with a copy that is text", { a: 1 }, "a", {}],
+    ["JSON text with a copy that is not JSON", '{"a":1}', "a", "{}"],
+  ])("withholds %s", (_name, held, copy, left) => {
+    for (const copies of [
+      [copy, held],
+      [held, copy],
+    ]) {
+      const value: Record<string, unknown> = { box: structuredClone(held) };
+      keepWhatAllKept(
+        value,
+        copies.map(box => ({ box }))
+      );
+      expect(value).toEqual({ box: left });
+    }
   });
 });
 

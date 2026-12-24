@@ -60,6 +60,9 @@ const whereAllowed = ({ data }: { data?: Record<string, unknown> }) =>
 const claiming = (slug: string): Doc =>
   Object.fromEntries(fieldGroupTypeKeys.map(key => [key, slug]));
 const NOTE = "kept-from-the-writer";
+/** A container as a version holds it: opened, or as its JSON text. */
+const opened = (value: unknown): unknown =>
+  typeof value === "string" ? JSON.parse(value) : value;
 
 // As the Builder stores them. A collection takes a group with no name at its top through a schema
 // change; a Single holds one inside a named group.
@@ -134,6 +137,28 @@ describeEachDialect("a version's field groups", dialect => {
                 name: "blocks",
                 components: ["hero"],
                 repeatable: true,
+              }),
+              group({
+                name: "layout",
+                fields: [
+                  fieldGroup({
+                    name: "blocks",
+                    components: ["gate", "hero"],
+                    repeatable: true,
+                  }),
+                  fieldGroup({ name: "choice", components: ["gate", "hero"] }),
+                  // Offering two groups, one's rule reading what the other's withholds: in turn.
+                  fieldGroup({
+                    name: "covers",
+                    components: ["listing", "listing_cover"],
+                    repeatable: true,
+                  }),
+                  fieldGroup({
+                    name: "covered",
+                    components: ["listing_cover", "listing"],
+                    repeatable: true,
+                  }),
+                ],
               }),
             ],
           }),
@@ -331,18 +356,47 @@ describeEachDialect("a version's field groups", dialect => {
       return out;
     }
 
+    /** The writer's save of `path`, its pricing claiming `hero`; answers the writer's requests. */
+    async function savedClaimingHero(kind: Kind, path: string) {
+      const writer = await documentRequests(t, WRITER);
+      await writer.ok(
+        writer.send("PATCH", path, {
+          title: "two",
+          ...placed(kind, { ...claiming("hero"), label: "b" }),
+          _overwrite: true,
+        })
+      );
+      return writer;
+    }
+
+    /** The maker has every version hold the note, so its absence for a reader is a reading. */
+    async function expectNoteStored(kind: Kind, path: string) {
+      for (const { snapshot } of await storedVersions(path)) {
+        expect(pricingOf(kind, snapshot as Doc)?.note).toBe(NOTE);
+      }
+    }
+
+    /** Each reader is shown at least `count` versions, none with the note, each with `kept`. */
+    async function expectNoteWithheld(
+      kind: Kind,
+      path: string,
+      count: number,
+      kept: readonly string[] = []
+    ) {
+      for (const [who, pricings] of Object.entries(await shown(kind, path))) {
+        expect(pricings.length, who).toBeGreaterThanOrEqual(count);
+        for (const pricing of pricings) {
+          expect(pricing?.note, who).toBeUndefined();
+          for (const name of kept) expect(pricing?.[name], who).toBeDefined();
+        }
+      }
+    }
+
     it.each(["entry", "single"] as const)(
       "records each instance under the group its field declares: %s",
       async kind => {
         const path = await made(kind);
-        const writer = await documentRequests(t, WRITER);
-        await writer.ok(
-          writer.send("PATCH", path, {
-            title: "two",
-            ...placed(kind, { ...claiming("hero"), label: "b" }),
-            _overwrite: true,
-          })
-        );
+        await savedClaimingHero(kind, path);
         const versions = await storedVersions(path);
         const latest = versions[versions.length - 1];
         expect(
@@ -356,34 +410,14 @@ describeEachDialect("a version's field groups", dialect => {
       "reads a version by the group its field declares: %s",
       async kind => {
         const path = await made(kind);
-        const writer = await documentRequests(t, WRITER);
-        await writer.ok(
-          writer.send("PATCH", path, {
-            title: "two",
-            ...placed(kind, { ...claiming("hero"), label: "b" }),
-            _overwrite: true,
-          })
-        );
-        // The maker still has every version hold the note, so its absence below is a reading.
-        for (const { snapshot } of await storedVersions(path)) {
-          expect(pricingOf(kind, snapshot as Doc)?.note).toBe(NOTE);
-        }
-        for (const [who, pricings] of Object.entries(await shown(kind, path))) {
-          for (const pricing of pricings) {
-            expect(pricing?.note, who).toBeUndefined();
-            expect(pricing?.label, who).toBeDefined();
-          }
-        }
+        const writer = await savedClaimingHero(kind, path);
+        await expectNoteStored(kind, path);
+        await expectNoteWithheld(kind, path, 2, ["label"]);
         const maker = await documentRequests(t, MAKER);
         await maker.ok(
           maker.send("PATCH", path, { title: "three", _overwrite: true })
         );
-        for (const [who, pricings] of Object.entries(await shown(kind, path))) {
-          expect(pricings.length, who).toBeGreaterThanOrEqual(3);
-          for (const pricing of pricings) {
-            expect(pricing?.note, who).toBeUndefined();
-          }
-        }
+        await expectNoteWithheld(kind, path, 3);
         // The document itself, read as the writer: the same.
         const live = await writer.ok(writer.send("GET", path));
         expect(pricingOf(kind, live)?.note).toBeUndefined();
@@ -418,6 +452,32 @@ describeEachDialect("a version's field groups", dialect => {
         { and: [{ column: "id", op: "=", value: row?.id }] } as never
       );
     }
+
+    /** The first version of a new entry holding `values`, changed by `edit`: its address. */
+    async function editedFirstVersion(
+      values: Doc,
+      edit: (snapshot: Doc) => void
+    ): Promise<string> {
+      const maker = await documentRequests(t, MAKER);
+      const created = await maker.ok(
+        maker.send("POST", "collections/priced_drafts/entries", {
+          title: "one",
+          ...values,
+          status: "published",
+        })
+      );
+      const path = `collections/priced_drafts/entries/${String(created.id)}`;
+      const [first] = await storedVersions(path);
+      await editedVersion(path, Number(first.n), edit);
+      return `${path}/versions/${String(first.n)}`;
+    }
+
+    /** The writer's two ways to read: signed in, and with a read-only key. */
+    const writerReads = async () =>
+      Promise.all([
+        sessionRequests(WRITER),
+        documentRequests(t, WRITER, "read-only"),
+      ]);
 
     /** Version `n` of `path`, its pricing recorded under `slug` and with `more` laid on it. */
     const recordedUnder = (
@@ -478,6 +538,8 @@ describeEachDialect("a version's field groups", dialect => {
       expect(read?.caption).toBe("c");
       expect(read?.label).toBe("a");
       expect(read?.note).toBeUndefined();
+      // Named, though the group the version was recorded under declares no such field.
+      expect(version.withheld).toContain("details.pricing.note");
     }, 120_000);
 
     it.each([
@@ -564,6 +626,133 @@ describeEachDialect("a version's field groups", dialect => {
       // Judged by its own type's rules.
       expect(covered?.note).toBe("n");
       expect(covered?.visibility).toBeUndefined();
+    }, 120_000);
+
+    it("judges a version's block that names no type by every group its field offers", async () => {
+      const path = await editedFirstVersion(
+        { layout: { blocks: [{ ...claiming("hero"), label: "x" }] } },
+        snapshot => {
+          const layout = opened(snapshot.layout) as { blocks: Doc[] };
+          layout.blocks.push({
+            id: "row-1",
+            secret: "allowed",
+            label: "untyped",
+            unheard: "U",
+          });
+          snapshot.layout = layout;
+        }
+      );
+      for (const reader of await writerReads()) {
+        const version = await reader.ok(reader.send("GET", path));
+        const { blocks } = (version.snapshot as Doc).layout as {
+          blocks: Doc[];
+        };
+        expect(blocks[0]?.label).toBe("x");
+        // A name no offered group declares is withheld too; the instance's own id stays.
+        expect(blocks[1]).toEqual({ id: "row-1", label: "untyped" });
+        expect(version.withheld).toEqual(
+          expect.arrayContaining([
+            "layout.blocks.1.secret",
+            "layout.blocks.1.unheard",
+          ])
+        );
+      }
+    }, 120_000);
+
+    it("judges a version's one instance that names no type by every group its field offers", async () => {
+      const path = await editedFirstVersion(
+        { layout: { choice: { ...claiming("hero"), label: "x" } } },
+        snapshot => {
+          snapshot.layout = {
+            ...(opened(snapshot.layout) as Doc),
+            choice: { secret: "allowed", label: "untyped", unheard: "U" },
+          };
+        }
+      );
+      for (const reader of await writerReads()) {
+        const version = await reader.ok(reader.send("GET", path));
+        const { choice } = (version.snapshot as Doc).layout as Doc;
+        expect(one(choice)).toEqual({ label: "untyped" });
+        expect(version.withheld).toEqual(
+          expect.arrayContaining([
+            "layout.choice.secret",
+            "layout.choice.unheard",
+          ])
+        );
+      }
+    }, 120_000);
+
+    it.each(["covers", "covered"])(
+      "each offered group's rules see the whole block: %s",
+      async field => {
+        const path = await editedFirstVersion(
+          { layout: { [field]: [{ ...claiming("listing"), note: "x" }] } },
+          snapshot => {
+            snapshot.layout = {
+              ...(opened(snapshot.layout) as Doc),
+              [field]: [
+                { visibility: "private", note: NOTE },
+                { visibility: "public", note: "shown" },
+              ],
+            };
+          }
+        );
+        for (const reader of await writerReads()) {
+          const version = await reader.ok(reader.send("GET", path));
+          const layout = (version.snapshot as Doc).layout as Doc;
+          expect(layout[field]).toEqual([{}, { note: "shown" }]);
+        }
+      },
+      120_000
+    );
+
+    it("judges a container a version holds as text like any other", async () => {
+      const path = await editedFirstVersion(
+        {
+          ...placed("entry", { label: "a", note: NOTE }),
+          layout: { blocks: [{ ...claiming("gate"), label: "x" }] },
+        },
+        snapshot => {
+          const details = opened(snapshot.details) as Doc;
+          // Text inside text: the field group's value as text, in its group's text.
+          snapshot.details = JSON.stringify({
+            pricing: JSON.stringify(one(opened(details.pricing))),
+          });
+          snapshot.layout = JSON.stringify({
+            blocks: JSON.stringify([
+              { ...claiming("gate"), secret: "allowed", label: "listed" },
+            ]),
+          });
+        }
+      );
+      const parts = (version: Doc) => {
+        const snapshot = version.snapshot as Doc;
+        const details = opened(snapshot.details) as Doc;
+        const layout = opened(snapshot.layout) as Doc;
+        return {
+          pricing: one(opened(details.pricing)),
+          block: (opened(layout.blocks) as Doc[])[0],
+        };
+      };
+      // The version holds both, so their absence for the writer is a reading.
+      const maker = await documentRequests(t, MAKER);
+      const whole = parts(await maker.ok(maker.send("GET", path)));
+      expect(whole.pricing?.note).toBe(NOTE);
+      expect(whole.block?.secret).toBe("allowed");
+      for (const reader of await writerReads()) {
+        const version = await reader.ok(reader.send("GET", path));
+        const read = parts(version);
+        expect(read.pricing?.note).toBeUndefined();
+        expect(read.pricing?.label).toBe("a");
+        expect(read.block?.secret).toBeUndefined();
+        expect(read.block?.label).toBe("listed");
+        expect(version.withheld).toEqual(
+          expect.arrayContaining([
+            "details.pricing.note",
+            "layout.blocks.0.secret",
+          ])
+        );
+      }
     }, 120_000);
   });
 });
