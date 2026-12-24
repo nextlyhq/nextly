@@ -972,29 +972,47 @@ describe("field-level registry", () => {
   });
 
   it("evaluates each access rule against a snapshot, so order does not matter", async () => {
-    // Rule on `b` reads `a`; rule on `a` denies. Whether `a` is deleted
-    // first must not change `b`'s outcome.
-    registerFieldFunctions("collection", "posts", [
-      { name: "a", type: "text", access: { update: () => false } },
-      {
-        name: "b",
-        type: "text",
-        access: {
-          update: ({ data }: { data: Record<string, unknown> }) =>
-            data.a === "present",
-        },
+    // Rule on `b` reads `a`; rule on `a` denies. The order the fields are
+    // registered in must not change `b`'s outcome. A refused `a` is not
+    // written, so `b` reads it as the write leaves it: at its stored value
+    // where the entry is given, and absent where it is not.
+    const a = { name: "a", type: "text", access: { update: () => false } };
+    const b = {
+      name: "b",
+      type: "text",
+      access: {
+        update: ({ data }: { data: Record<string, unknown> }) =>
+          data.a === "present",
       },
-    ]);
-    const data: Record<string, unknown> = { a: "present", b: "keep" };
-    await applyFieldWriteAccess({
-      kind: "collection",
-      slug: "posts",
-      data,
-      operation: "update",
-      user: { id: "u1" },
-    });
-    // `a` denied and removed; `b` allowed because the snapshot still had `a`.
-    expect(data).toEqual({ b: "keep" });
+    };
+    for (const fields of [
+      [a, b],
+      [b, a],
+    ]) {
+      clearFieldFunctions();
+      registerFieldFunctions("collection", "posts", fields);
+      const data: Record<string, unknown> = { a: "present", b: "keep" };
+      await applyFieldWriteAccess({
+        kind: "collection",
+        slug: "posts",
+        data,
+        operation: "update",
+        user: { id: "u1" },
+      });
+      // `a` refused, and absent once the write is made, so `b` is refused too.
+      expect(data).toEqual({});
+      const over: Record<string, unknown> = { a: "present", b: "keep" };
+      await applyFieldWriteAccess({
+        kind: "collection",
+        slug: "posts",
+        data: over,
+        operation: "update",
+        user: { id: "u1" },
+        entry: { a: "present" },
+      });
+      // `a` refused, and still "present" as stored, so `b` is allowed.
+      expect(over).toEqual({ b: "keep" });
+    }
   });
 
   it("enforces access rules for fields nested in groups and repeaters", async () => {
