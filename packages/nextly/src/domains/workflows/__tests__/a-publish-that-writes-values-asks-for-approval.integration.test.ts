@@ -656,7 +656,7 @@ describe.each(
           });
           expect(held.status).toBe(200);
           // The live copy keeps its value; only the draft's moves.
-          const result = (await t.nextly.rewriteField({
+          const result = await t.nextly.rewriteField({
             ...(doc.target.kind === "collection"
               ? { collection: doc.slug as never, id: doc.id }
               : { single: doc.slug as never }),
@@ -671,7 +671,7 @@ describe.each(
                 copy.form === "draft" ? "Rewritten draft" : current,
             },
             reason: "Correcting a typo in the draft",
-          } as never)) as { item: { copies: { form: string }[] } };
+          } as never);
           expect(result.item.copies.length).toBeGreaterThan(0);
           expect(result.item.copies.every(copy => copy.form === "draft")).toBe(
             true
