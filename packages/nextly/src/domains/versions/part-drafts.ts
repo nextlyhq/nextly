@@ -815,8 +815,8 @@ function liveTextOnHeld(
   for (const [key, entry] of Object.entries(overlay)) {
     const heldRow = heldRows.get(key);
     const liveRow = liveRows.get(key);
-    // A row of another kind under the live one's id takes none of its text either.
-    if (isAnother(heldRow, liveRow)) continue;
+    // A field group's row of another kind under the live one's id takes none of its text either.
+    if (shape.fieldGroup === true && isAnother(heldRow, liveRow)) continue;
     out[key] = isPlainObject(entry)
       ? liveLevelOnHeld(entry, heldRow, liveRow, shape)
       : entry;

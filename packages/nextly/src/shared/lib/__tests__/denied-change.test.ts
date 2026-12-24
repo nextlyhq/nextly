@@ -27,6 +27,7 @@ import {
   storedProvenance,
   type ShapeDefinitions,
 } from "../denied-change";
+import { idForKind } from "../id-for-kind";
 
 /** Removes the named top-level or nested paths, as the field rules would. */
 function denies(...paths: string[]) {
@@ -2054,10 +2055,11 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
     stored: Record<string, unknown>,
     reads: (document: Record<string, unknown>) => Promise<void>,
     rules: (document: Record<string, unknown>) => Promise<void> = allow,
-    openedFields: ReadonlySet<string> = new Set(["meta", "rows"])
+    openedFields: ReadonlySet<string> = new Set(["meta", "rows"]),
+    definitions: ShapeDefinitions = ANY_SHAPE
   ): Promise<Record<string, unknown>> {
     const { kept } = await keepDeniedAtStored({
-      definitions: ANY_SHAPE,
+      definitions,
       update,
       stored,
       applyRules: rules,
@@ -2110,7 +2112,10 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
       const kept = await saved(
         { meta: { lead: shaped(sentAs, quote({ words: "b" })) } },
         stored,
-        hidesSecret
+        hidesSecret,
+        allow,
+        new Set(["meta"]),
+        severalAt([undefined, "meta.lead"])
       );
       const lead = (kept.meta as { lead: unknown }).lead;
       expect(Array.isArray(lead) ? lead[0] : lead).toEqual(
@@ -2151,7 +2156,10 @@ describe("keepDeniedAtStored keeps what the writer may not read", () => {
       const kept = await saved(
         { meta: { lead: shaped(sentAs, quote("q2", { words: "new" })) } },
         stored,
-        hidesSecret
+        hidesSecret,
+        allow,
+        new Set(["meta"]),
+        severalAt([undefined, "meta.lead"])
       );
       const lead = (kept.meta as { lead: unknown }).lead;
       expect(Array.isArray(lead) ? lead[0] : lead).toEqual(
@@ -3569,5 +3577,101 @@ describe("a row of another kind than the stored one under its id", () => {
       definitions()
     );
     expect((again.rows as Record<string, unknown>[])[0].id).toBe(row.id);
+  });
+});
+
+// What names an instance's kind says nothing where no field holds field groups: the document
+// itself, a plain group, a repeater's row.
+describe("a type key where no field holds field groups", () => {
+  const type = currentFieldGroupTypeKey;
+  const definitions = byType({
+    oneOfSeveral: () => false,
+    holdsGroups: (_owner, path) => path.at(-1) === "rows",
+  });
+  const rows = (kind: string) => ({ rows: [{ id: "a", [type]: kind }] });
+
+  it.each([
+    ["the document", (level: Record<string, unknown>) => level],
+    ["a group", (level: Record<string, unknown>) => ({ box: level })],
+    [
+      "a repeater's row",
+      (level: Record<string, unknown>) => ({ lines: [{ id: "l", ...level }] }),
+    ],
+  ])("names a row of another kind apart all the same, in %s", (_where, at) => {
+    const sent = at({ [type]: "any", ...rows("card") });
+    const named = namedApart(sent, at(rows("hero")), definitions);
+    expect(named).not.toBe(sent);
+    expect(JSON.stringify(named)).not.toContain('"id":"a"');
+  });
+
+  it.each([
+    ["sent", { [type]: "any" }, {}],
+    ["stored", {}, { [type]: "any" }],
+    ["sent and stored as two", { [type]: "any" }, { [type]: "other" }],
+  ])(
+    "keeps a hidden value of a group and of a repeater's row, %s",
+    async (_what, sent, stored) => {
+      const level = { id: "1", words: "w", secret: "s", ...stored };
+      const live = { box: level, lines: [level] };
+      const { kept } = await keepDeniedAtStored({
+        definitions,
+        update: {
+          // A group's own `id` is a field like any other.
+          box: { id: "2", words: "x", ...sent },
+          lines: [{ id: "1", words: "x", ...sent }],
+        },
+        stored: live,
+        applyRules: allow,
+        unread: {
+          stored: live,
+          openStored: document => document,
+          applyRules: document => {
+            delete (document.box as Record<string, unknown>).secret;
+            for (const row of document.lines as Record<string, unknown>[]) {
+              delete row.secret;
+            }
+            return Promise.resolve();
+          },
+        },
+      });
+      expect(kept.box).toMatchObject({ words: "x", secret: "s" });
+      expect(kept.lines).toMatchObject([{ words: "x", secret: "s" }]);
+    }
+  );
+});
+
+describe("the id a row of another kind is given", () => {
+  const type = currentFieldGroupTypeKey;
+  const definitions = byType({
+    oneOfSeveral: () => false,
+    holdsGroups: (_owner, path) => path.at(-1) === "rows",
+  });
+  const card = { rows: [{ id: "a", [type]: "card" }] };
+  /** Heroes stored under "a" and under each of the first `taken` ids a card sent as "a" is given. */
+  const heroes = (taken: number) => {
+    const ids = ["a"];
+    while (ids.length <= taken) {
+      ids.push(idForKind(ids[ids.length - 1], "card"));
+    }
+    return { ids, rows: ids.map(id => ({ id, [type]: "hero" })) };
+  };
+
+  it("is one no row of another kind is stored under", () => {
+    const { ids, rows } = heroes(2);
+    const named = namedApart(card, { rows }, definitions);
+    const [{ id }] = named.rows as { id: string }[];
+    expect(ids).not.toContain(id);
+    expect(id).toBe(idForKind(ids[2], "card"));
+    // The same for every save that sends it.
+    expect(namedApart(card, { rows }, definitions)).toEqual(named);
+  });
+
+  it("is refused, naming the row, where each it could be given is another row's", () => {
+    expect(() =>
+      namedApart(card, { rows: heroes(20).rows }, definitions)
+    ).toThrow(expect.objectContaining({ code: "VALIDATION_ERROR" }));
+    // One sent under an id of its own keeps it, whatever the ids derived from it name.
+    const free = { rows: heroes(20).rows.slice(1) };
+    expect(namedApart(card, free, definitions)).toBe(card);
   });
 });

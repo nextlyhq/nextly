@@ -1008,12 +1008,6 @@ export async function keepDeniedFieldGroupsInDraft(params: {
   putBack?: InstancesPutBack;
 }): Promise<void> {
   if (params.access.overrideAccess) return;
-  if (
-    !anyFieldGroupHasAccessRule("update") &&
-    !anyFieldGroupHasAccessRule("create")
-  ) {
-    return;
-  }
   const pick = (document: Record<string, unknown>) =>
     Object.fromEntries(
       params.names
@@ -1028,12 +1022,25 @@ export async function keepDeniedFieldGroupsInDraft(params: {
     params.fieldGroupFields.get(slug)
   );
   const stored = namedApart(replaced, live, definitions);
+  // Named against the change it replaces too, where a row only that change holds is of another
+  // kind: a language's text is held by the row's id, whichever rules the field groups declare.
+  const update = namedApart(
+    namedApart(pick(params.draft), live, definitions),
+    stored,
+    definitions
+  );
+  if (
+    !anyFieldGroupHasAccessRule("update") &&
+    !anyFieldGroupHasAccessRule("create")
+  ) {
+    Object.assign(params.draft, update);
+    return;
+  }
   const existing = await storedInstanceKeys(
     live,
     params.fields,
     params.fieldGroupFields
   );
-  const update = namedApart(pick(params.draft), live, definitions);
   if (params.putBack !== undefined && params.putBack.ids.size > 0) {
     heldWherePutBack(update, {
       putBack: params.putBack.ids,
@@ -1130,9 +1137,12 @@ async function storedInstanceKeys(
   return keys;
 }
 
+/** What names a stored instance among those of every field group: its own and its id. */
+const kindAndId = (slug: string, id: string) => JSON.stringify([slug, id]);
+
 /**
- * Each instance `document` stores in a table of its own, by its id: what a save of one updates
- * field by field.
+ * Each instance `document` stores in a table of its own, by its field group and id
+ * (`kindAndId`): what a save of one updates field by field.
  */
 async function storedInstancesById(
   document: Record<string, unknown>,
@@ -1147,7 +1157,7 @@ async function storedInstancesById(
     reached => {
       const id = rowId(reached.instance);
       if (!reached.inline && id !== undefined) {
-        instances.set(id, reached.instance);
+        instances.set(kindAndId(reached.slug, id), reached.instance);
       }
       return Promise.resolve();
     },
@@ -2274,8 +2284,8 @@ async function judgeFieldGroupInstances(params: {
    */
   existing?: ReadonlyMap<string, string>;
   /**
-   * The stored instances in their own tables, by id (`storedInstancesById`). Given, an update of
-   * one is read over it, as its own save reads it.
+   * The stored instances in their own tables, by field group and id (`storedInstancesById`).
+   * Given, an update of one is read over it, as its own save reads it.
    */
   storedInstances?: ReadonlyMap<string, Record<string, unknown>>;
   /**
@@ -2315,7 +2325,7 @@ async function judgeFieldGroupInstances(params: {
       const stored =
         storedId === undefined
           ? undefined
-          : params.storedInstances?.get(storedId);
+          : params.storedInstances?.get(kindAndId(slug, storedId));
       const judge = (operation: "create" | "update") =>
         applyFieldWriteAccess({
           kind: "fieldGroup",

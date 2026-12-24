@@ -765,10 +765,11 @@ function anotherInstance(
   stored: Record<string, unknown>,
   where: ShapePlace
 ): boolean {
+  const { definitions, owner, path } = where;
   const namedById =
-    where.definitions.oneOfSeveral(where.owner, where.path) ||
-    (groupAt(where, stored) === undefined &&
-      readFieldGroupType(stored) !== undefined);
+    definitions.oneOfSeveral(owner, path) ||
+    (definitions.holdsGroups(owner, path) &&
+      groupAt(where, stored) === undefined);
   if (!namedById) return false;
   const id = rowId(kept);
   const storedId = rowId(stored);
@@ -795,9 +796,15 @@ function keepUnreadInRecord(
   readable: unknown,
   where: ShapePlace
 ): void {
+  // Inside an instance of a kind its field does not offer no definitions tell one value from
+  // another: a value its writer sends there is theirs as it is.
+  const told =
+    !where.definitions.holdsGroups(where.owner, where.path) ||
+    groupAt(where, stored) !== undefined;
   for (const key of Object.keys(stored)) {
     const judged = valueIn(readable, key);
     if (hasOwn(kept, key)) {
+      if (!told) continue;
       keepUnread(
         kept[key],
         stored[key],
@@ -1978,13 +1985,31 @@ export function namedApart(
   ) as Record<string, unknown>;
 }
 
+/** How many ids of its own a row of another kind is tried under before its save is refused. */
+const OWN_IDS_TRIED = 8;
+
+/** Refuse a save whose row at `path` is sent under another row's id and can be given none. */
+function refuseNoOwnId(path: string, id: string): never {
+  throw NextlyError.validation({
+    errors: [
+      {
+        path: `${path}.id`,
+        code: "ROW_ID_REPEATED",
+        message: `'${path}' is sent under the id '${id}', which names an entry of another kind. Leave its id out and one is given.`,
+      },
+    ],
+  });
+}
+
 /**
  * `rows`, a list of field-group instances at `where`, each under an id that names it: a row sent
  * under the id of a stored one of another kind is not that row but a new one, as an instance in a
  * table of its own is told by its field group and id together. It takes an id of its own, derived
  * from the one it was sent under and its kind (`idForKind`), so a change held, saved again and
  * published names one row, and the stored row keeps its id, the values and the text of every
- * language kept by it. Any other list, and a list with no such row, is given back as it is.
+ * language kept by it. Any other list, and a list with no such row, is given back as it is. An id
+ * a stored row of another kind has is never given: the next derived from it is, and the save is
+ * refused where none of the first {@link OWN_IDS_TRIED} is free.
  */
 function rowsUnderOwnIds(
   rows: unknown[],
@@ -2004,19 +2029,29 @@ function rowsUnderOwnIds(
     else under.push(row);
   }
   if (storedUnder.size === 0) return rows;
-  const named = rows.map(row => {
+  const named = rows.map((row, index) => {
     const id = rowId(row);
     if (id === undefined || !isRecord(row)) return row;
-    const under = storedUnder.get(id);
-    if (under?.some(held => sameKindAt(where, row, held))) return row;
-    const own = idForKind(
-      id,
-      groupAt(where, row) ?? readFieldGroupType(row) ?? ""
-    );
-    // Stored under its own id already, where an earlier save gave it one.
-    return under !== undefined || storedUnder.has(own)
-      ? { ...row, id: own }
-      : row;
+    /** Whether the stored rows under `at` are of `row`'s kind; undefined where there are none. */
+    const isStoredAt = (at: string) =>
+      storedUnder.get(at)?.some(held => sameKindAt(where, row, held));
+    const sentAs = isStoredAt(id);
+    if (sentAs === true) return row;
+    const kind = groupAt(where, row) ?? readFieldGroupType(row) ?? "";
+    let own = id;
+    for (let tried = 0; tried < OWN_IDS_TRIED; tried += 1) {
+      own = idForKind(own, kind);
+      const taken = isStoredAt(own);
+      // Stored under its own id already, where an earlier save gave it one.
+      if (taken === true) return { ...row, id: own };
+      // Free: the row's where the id it is sent under is another's, and otherwise it keeps that.
+      if (taken === undefined) {
+        return sentAs === undefined ? row : { ...row, id: own };
+      }
+    }
+    // Its own id is free, whatever those derived from it name.
+    if (sentAs === undefined) return row;
+    return refuseNoOwnId(`${path.join(".")}[${String(index)}]`, id);
   });
   return named.some((row, index) => row !== rows[index]) ? named : rows;
 }
@@ -2603,15 +2638,17 @@ function groupAt(where: ShapePlace, ...values: unknown[]): string | undefined {
 /**
  * Whether the value `sent` at `where` is of the kind of the one `stored` there, so it may hold
  * what is kept of it: the same field group, where the definitions name one for either
- * (`groupAt`). Where they name none for both, a plain group or a repeater's row names no kind, and
- * an instance of a kind its field does not offer is of the kind it names: one sent naming none is
- * the stored one, which a read gives without anything it holds.
+ * (`groupAt`). Where they name none for both, an instance of a kind its field does not offer is of
+ * the kind it names: one sent naming none is the stored one, which a read gives without anything
+ * it holds. Where the field holds no field groups (the document itself, a plain group, a
+ * repeater's row) there is no kind to tell, and a type key a value holds there says nothing.
  */
 function sameKindAt(
   where: ShapePlace,
   sent: unknown,
   stored: unknown
 ): boolean {
+  if (!where.definitions.holdsGroups(where.owner, where.path)) return true;
   const group = groupAt(where, sent);
   const storedGroup = groupAt(where, stored);
   if (group !== undefined || storedGroup !== undefined) {
