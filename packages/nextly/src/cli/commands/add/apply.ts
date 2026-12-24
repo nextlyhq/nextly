@@ -160,6 +160,21 @@ function reachesLessThanDeclared(
 }
 
 /**
+ * Whether `difference` is only that the definition provides a capability its
+ * manifest does not say, where the manifest leaves `provides` out altogether.
+ * Plugin versions published before manifests named `provides` say nothing of
+ * it, so the install lets that silence through; a manifest that does name
+ * `provides` is held to the definition both ways, and the plugin's own
+ * declaration test holds every version to it.
+ */
+function providesUnsaid(
+  difference: PluginDeclarationDifference,
+  declaration: PluginPackageDeclaration
+): boolean {
+  return difference.kind === "provides" && declaration.provides === undefined;
+}
+
+/**
  * How the installed package is registered, the options it asks for, and the
  * plugin those make, with its declaration read again from the installed
  * package and checked against the plugin's own definition: read and checked
@@ -197,7 +212,11 @@ async function planRegistration(
     const differences = comparePluginPackageDeclaration(
       reading.declaration,
       plugin as PluginDefinition
-    ).filter(difference => !reachesLessThanDeclared(difference));
+    ).filter(
+      difference =>
+        !reachesLessThanDeclared(difference) &&
+        !providesUnsaid(difference, reading.declaration)
+    );
     if (differences.length > 0) {
       throw pluginDeclarationDisagrees(
         name,
