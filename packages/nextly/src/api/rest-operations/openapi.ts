@@ -18,6 +18,11 @@ import { z, type ZodType } from "zod";
 
 import { NEXTLY_ERROR_STATUS } from "../../errors/error-codes";
 
+import {
+  type EntityRecords,
+  type EntrySchemas,
+  entrySchemas,
+} from "./entry-schemas";
 import { isValueSegment } from "./match";
 import type { RestAuth, RestEnvelope, RestOperation } from "./operation";
 
@@ -31,6 +36,14 @@ export interface OpenApiDocumentOptions {
   /** The base the operations' paths are under, as the app mounts the router. */
   readonly serverUrl?: string;
   readonly title?: string;
+  /**
+   * The site's own collections, Singles and field groups. Given them, each
+   * row that carries an entry (`RestOperation.entry`) is described once per
+   * collection or Single, its entry and bodies by that entity's own fields
+   * (`entry-schemas.ts`), as the router answers every slug at the row's path.
+   * Without them, every row keeps its one templated path and generic payloads.
+   */
+  readonly entities?: EntityRecords;
 }
 
 /** The mount the scaffolded app gives the router: session cookies are scoped to `/admin`. */
@@ -194,21 +207,28 @@ function parametersOf(operation: RestOperation): Record<string, unknown>[] {
 }
 
 /** One operation as an OpenAPI operation object. */
-function operationObject(operation: RestOperation): Record<string, unknown> {
+function operationObject(
+  operation: RestOperation,
+  entity?: EntityOperation
+): Record<string, unknown> {
   const { security, permission } = securityOf(operation.auth);
-  const parameters = parametersOf(operation);
+  const parameters = parametersOf(operation).filter(
+    parameter => parameter.name !== entity?.parameter
+  );
+  const body =
+    entity?.body ??
+    (operation.body === undefined ? undefined : jsonSchemaOf(operation.body));
   return {
-    operationId: operation.id,
+    operationId:
+      entity === undefined ? operation.id : `${operation.id}_${entity.slug}`,
     summary: operation.summary,
     ...(parameters.length === 0 ? {} : { parameters }),
-    ...(operation.body === undefined
+    ...(body === undefined
       ? {}
       : {
           requestBody: {
             required: true,
-            content: {
-              "application/json": { schema: jsonSchemaOf(operation.body) },
-            },
+            content: { "application/json": { schema: body } },
           },
         }),
     responses: {
@@ -216,7 +236,8 @@ function operationObject(operation: RestOperation): Record<string, unknown> {
         description: "The request was carried out.",
         content: {
           "application/json": {
-            schema: ref(envelopeSchemaName(operation.envelope)),
+            schema:
+              entity?.response ?? ref(envelopeSchemaName(operation.envelope)),
           },
         },
       },
@@ -229,6 +250,83 @@ function operationObject(operation: RestOperation): Record<string, unknown> {
   };
 }
 
+/** One row described for one collection or Single: its slug, and its entry's schemas. */
+interface EntityOperation {
+  /** The collection's or Single's slug, in place of the path's parameter. */
+  readonly slug: string;
+  /** The path parameter the slug fills: `collectionName` or `slug`. */
+  readonly parameter: string;
+  readonly body?: Record<string, unknown>;
+  readonly response: Record<string, unknown>;
+}
+
+/** The path parameter naming the entity, by the service a row reaches. */
+const ENTITY_PARAMETER: Partial<Record<RestOperation["service"], string>> = {
+  collections: "collectionName",
+  singles: "slug",
+};
+
+/**
+ * The response a row that carries an entry answers with: a list of entries
+ * where it answers many, and otherwise the entry, inside a mutation's
+ * envelope with its message where the row's envelope is one.
+ */
+function entryResponse(
+  answers: "one" | "many",
+  envelope: RestEnvelope,
+  entry: Record<string, unknown>
+): Record<string, unknown> {
+  if (answers === "many") {
+    return {
+      type: "object",
+      required: ["items", "meta"],
+      properties: {
+        items: { type: "array", items: entry },
+        meta: { type: "object", additionalProperties: true },
+      },
+    };
+  }
+  if (envelope === "mutation") {
+    return {
+      type: "object",
+      required: ["message", "item"],
+      properties: { message: { type: "string" }, item: entry },
+    };
+  }
+  return entry;
+}
+
+/**
+ * Each collection or Single a row that carries an entry is described for, or
+ * none for a row that carries none, or where no entities were given.
+ */
+function entityOperations(
+  operation: RestOperation,
+  entries: EntrySchemas | undefined
+): EntityOperation[] {
+  const parameter = ENTITY_PARAMETER[operation.service];
+  if (entries === undefined || operation.entry === undefined || !parameter) {
+    return [];
+  }
+  const { body, answers } = operation.entry;
+  if (operation.service === "collections") {
+    return [...entries.collections].map(([slug, names]) => ({
+      slug,
+      parameter,
+      ...(body === undefined
+        ? {}
+        : { body: ref(body === "create" ? names.create : names.update) }),
+      response: entryResponse(answers, operation.envelope, ref(names.entry)),
+    }));
+  }
+  return [...entries.singles].map(([slug, names]) => ({
+    slug,
+    parameter,
+    ...(body === "update" ? { body: ref(names.update) } : {}),
+    response: entryResponse(answers, operation.envelope, ref(names.document)),
+  }));
+}
+
 /**
  * The OpenAPI 3.1 document of `operations`: every one not marked internal, under the paths and
  * methods the router answers it at.
@@ -237,14 +335,27 @@ export function buildOpenApiDocument(
   operations: readonly RestOperation[],
   options: OpenApiDocumentOptions
 ): OpenApiDocument {
+  const entries =
+    options.entities === undefined ? undefined : entrySchemas(options.entities);
   const paths: Record<string, Record<string, unknown>> = {};
+  const add = (path: string, verb: string, object: Record<string, unknown>) => {
+    paths[path] = { ...(paths[path] ?? {}), [verb]: object };
+  };
   for (const operation of operations) {
     if (operation.internal === true) continue;
-    const path = openApiPath(operation.path);
-    paths[path] = {
-      ...(paths[path] ?? {}),
-      [operation.verb.toLowerCase()]: operationObject(operation),
-    };
+    const verb = operation.verb.toLowerCase();
+    const perEntity = entityOperations(operation, entries);
+    if (perEntity.length === 0) {
+      add(openApiPath(operation.path), verb, operationObject(operation));
+      continue;
+    }
+    // Once per collection or Single, its slug in place of the parameter.
+    for (const entity of perEntity) {
+      const path = operation.path.map(part =>
+        part === `:${entity.parameter}` ? entity.slug : part
+      );
+      add(openApiPath(path), verb, operationObject(operation, entity));
+    }
   }
   const errorContent = {
     "application/problem+json": { schema: ref("ErrorEnvelope") },
@@ -266,6 +377,7 @@ export function buildOpenApiDocument(
           ])
         ),
         ErrorEnvelope: ERROR_SCHEMA,
+        ...(entries?.schemas ?? {}),
       },
       responses: {
         Refused: {

@@ -197,6 +197,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     auth: READ_OR_VISITOR,
     envelope: "list",
     stability: "stable",
+    entry: { answers: "many" },
   },
   {
     id: "createCollectionEntry",
@@ -214,6 +215,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     },
     envelope: "mutation",
     stability: "stable",
+    entry: { body: "create", answers: "one" },
   },
   {
     id: "updateCollectionEntriesByQuery",
@@ -279,6 +281,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     auth: READ_OR_VISITOR,
     envelope: "document",
     stability: "stable",
+    entry: { answers: "one" },
   },
   {
     id: "updateCollectionEntry",
@@ -291,6 +294,7 @@ export const COLLECTION_OPERATIONS: readonly RestOperation[] = [
     auth: STATUS_WRITE_OR_VISITOR,
     envelope: "mutation",
     stability: "stable",
+    entry: { body: "update", answers: "one" },
   },
   {
     id: "deleteCollectionEntry",

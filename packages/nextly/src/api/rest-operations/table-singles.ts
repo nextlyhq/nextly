@@ -168,6 +168,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     auth: READ_OR_VISITOR,
     envelope: "document",
     stability: "stable",
+    entry: { answers: "one" },
   },
   {
     id: "updateSingleDocument",
@@ -180,6 +181,7 @@ export const SINGLE_OPERATIONS: readonly RestOperation[] = [
     auth: STATUS_WRITE_OR_VISITOR,
     envelope: "mutation",
     stability: "stable",
+    entry: { body: "update", answers: "one" },
   },
   {
     id: "publishAllSingleLocales",

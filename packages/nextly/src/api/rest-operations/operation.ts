@@ -88,4 +88,15 @@ export interface RestOperation {
    * route. The document names the route without them.
    */
   readonly trailing?: true;
+  /**
+   * What the row carries of an entry, for a document that describes each
+   * collection's and Single's entries by their own fields
+   * (`entry-schemas.ts`): the body it takes, a create's or an update's, and
+   * whether it answers one entry or a list of them. Absent on a row whose
+   * payloads aren't an entry; the document describes those generically.
+   */
+  readonly entry?: {
+    readonly body?: "create" | "update";
+    readonly answers: "one" | "many";
+  };
 }
