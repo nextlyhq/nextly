@@ -37,6 +37,8 @@ async function runPhase(
     operation: "create",
     data: { message: "hello" },
     storedHooks: [{ id: "h1", type: "beforeChange", enabled: true }] as never,
+    locale: null,
+    entryId: null,
     queryDatabase: async () => false,
     req: req as never,
   });

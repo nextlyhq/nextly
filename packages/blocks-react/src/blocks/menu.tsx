@@ -8,7 +8,7 @@
  * renamed page shows its new title and address, and a deleted, unpublished
  * or withheld page's link is left out. The link to the page being read is
  * marked for sight and for screen readers, and a link the page sits under
- * gets the "Current page link" look (`menu-marks.ts`).
+ * gets the "Current section" look (`menu-marks.ts`).
  *
  * A top link's sub-links open in a dropdown on a click, a tap or the
  * keyboard, with no script (`menu-dropdown.tsx`); a browser with no popover
@@ -379,7 +379,7 @@ async function renderMenu({
   }
   const pageRef = pageRefOf(ctx);
   // Every picked entry and the page's own, in one ask: the page's address
-  // is what a typed link and the "Current page link" look compare with.
+  // is what a typed link and the "Current section" look compare with.
   const asked = new Map<string, EntryRef>();
   for (const ref of [
     ...everyLink(links).map(refOf),

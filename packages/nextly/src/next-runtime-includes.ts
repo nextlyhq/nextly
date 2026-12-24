@@ -170,10 +170,24 @@ const DATABASE_TRACING_INCLUDES = [
 ];
 
 /**
+ * Each installed `@nextlyhq/` package's manifest, and nothing else of it. A
+ * build bundles a first-party plugin's code, so core tells it is one of
+ * Nextly's own from this file, which no trace otherwise copies, and a
+ * deployment without it names the plugin "a plugin" in its owners' emails
+ * (scripts/standalone-first-party-plugin-app.mjs). Every package's, not only
+ * those named `plugin-*`: the files are small, the check itself asks for
+ * `nextly.plugin`, and a first-party plugin named otherwise is still covered.
+ */
+const FIRST_PARTY_MANIFEST_INCLUDES = [
+  "./node_modules/@nextlyhq/*/package.json",
+];
+
+/**
  * Every file Nextly needs in a deployed function that a build trace may leave
- * out: the database drivers and adapters, and the Next.js runtime files it
- * loads at request time. `withNextly` adds them to every route; a config not
- * wrapped in it adds them itself:
+ * out: the database drivers and adapters, each installed `@nextlyhq/`
+ * package's manifest, and the Next.js runtime files it loads at request
+ * time. `withNextly` adds them to every route; a config not wrapped in it
+ * adds them itself:
  *
  * ```ts
  * import { nextlyTracingIncludes } from "nextly/next";
@@ -188,5 +202,9 @@ const DATABASE_TRACING_INCLUDES = [
 export function nextlyTracingIncludes(
   projectDir: string = process.cwd()
 ): string[] {
-  return [...DATABASE_TRACING_INCLUDES, ...nextRuntimeIncludes(projectDir)];
+  return [
+    ...DATABASE_TRACING_INCLUDES,
+    ...FIRST_PARTY_MANIFEST_INCLUDES,
+    ...nextRuntimeIncludes(projectDir),
+  ];
 }

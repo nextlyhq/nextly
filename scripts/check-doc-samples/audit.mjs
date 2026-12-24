@@ -432,6 +432,9 @@ export async function auditDocs() {
   // report names, so a page cannot read clean here and fail there.
   return {
     byFile,
+    // Every sample extracted, for the content keys the baseline holds findings
+    // by and for saying where each one sits on its page now.
+    samples: all,
     // Everything set aside, by identity, each carrying the reason. None of it
     // charges a page a finding; what it can no longer do is change unnoticed.
     setAside,

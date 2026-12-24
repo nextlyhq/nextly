@@ -63,7 +63,10 @@ import {
   restoreVersion,
   type RestoreVersionResult,
 } from "../../domains/versions/restore-version";
-import type { TakenLiveValues } from "../../domains/versions/shared-publish-base";
+import type {
+  DiscardedSharedChanges,
+  TakenLiveValues,
+} from "../../domains/versions/shared-publish-base";
 import { markVersionSeen } from "../../domains/versions/version-views";
 import { VersionsRepository } from "../../domains/versions/versions-repository";
 import type {
@@ -997,6 +1000,59 @@ export async function takeLiveSharedValuesForDocument(args: {
             ...caller,
           });
   return unwrapServiceResult<TakenLiveValues>(result, {
+    slug: args.slug,
+    entryId: args.entryId,
+  });
+}
+
+/**
+ * Discard the shared changes waiting in one language's pending work, so the language can be
+ * published alone: the REST door to the entry services' `discardSharedChanges`.
+ *
+ * The same gate as a discard, since both remove pending work. The service then judges the
+ * caller's field rules, in the language named, and answers which fields it put back and which it
+ * left.
+ */
+export async function discardSharedChangesForDocument(args: {
+  scopeKind: DiscardScopeKind;
+  slug: string;
+  entryId: string;
+  user: UserContext;
+  /** The language whose pending work it is; none means the default. */
+  locale?: string | null;
+  /** `_rev` and `_overwrite`: the discard writes the pending work, judged as a save of it. */
+  version?: Readonly<Record<string, unknown>>;
+}): Promise<DiscardedSharedChanges> {
+  const authenticatedScope = await assertDocumentWriteAllowed(
+    args,
+    "discard-shared-changes-read-denied"
+  );
+  const caller = {
+    user: args.user,
+    locale: args.locale ?? null,
+    actor: readAuthenticatedActor(),
+    // The field rules run; the route's update gate already did, and the per-document gate above.
+    overrideAccess: false,
+    routeAuthorized: true,
+    authenticatedScope,
+    version: args.version,
+  };
+  const result =
+    args.scopeKind === "single"
+      ? await getService("singleEntryService").discardSharedChanges({
+          slug: args.slug,
+          // The document every check above was made against.
+          entryId: args.entryId,
+          ...caller,
+        })
+      : await getService("collectionsHandler")
+          .getEntryService()
+          .discardSharedChanges({
+            collectionName: args.slug,
+            entryId: args.entryId,
+            ...caller,
+          });
+  return unwrapServiceResult<DiscardedSharedChanges>(result, {
     slug: args.slug,
     entryId: args.entryId,
   });

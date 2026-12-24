@@ -248,6 +248,14 @@ describe("the connection string", () => {
     );
   });
 
+  it("masks a one-letter secret where it stands, and leaves the same letter inside the host shown", () => {
+    // The user name, the password and the query value are all "x"; so is the
+    // host's first letter, which is part of a longer word and not a secret.
+    expect(
+      maskConnectionString("postgres://x:x@xhost.example.com/app?password=x")
+    ).toBe("postgres://•:•@xhost.example.com/app?••••••••••");
+  });
+
   it("masks everything after the scheme while its :// is broken mid-edit", () => {
     for (const text of [
       "postgres//alice:secret@localhost/app",
