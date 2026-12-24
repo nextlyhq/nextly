@@ -1,0 +1,909 @@
+/**
+ * A form's conditional fields on a page builder page: shown, hidden and
+ * required as the visitor answers, by the server's own condition rules, and
+ * every field shown and none required in the browser without a script.
+ *
+ * Each form is described by the plugin's provider, drawn as the Form block
+ * draws a description (the plugin may not import the block, so `drawForm`
+ * draws the same markup), and run with the module the plugin's route serves
+ * in a browser window of its own (jsdom's), as a page loads it. A send is
+ * then posted to the provider as the page posts it, and judged by the
+ * server's own checks, in this test's Node: the server's modules refuse to
+ * load in a browser.
+ */
+import { createRequire } from "node:module";
+
+import type { FormFieldDescription } from "@nextlyhq/plugin-sdk/blocks";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const submitForm = vi.hoisted(() => vi.fn());
+vi.mock("../handlers/submit-form", () => ({ submitForm }));
+
+import { prepareSubmission } from "../handlers/prepare-submission";
+import { formBuilder } from "../plugin";
+import type { AnyFormField } from "../types";
+import { fieldsHiddenByCondition } from "../utils/condition-visibility";
+import { CONDITION_RULES } from "../utils/evaluate-conditions";
+import { transformFormData } from "../utils/generate-schema";
+
+import { botCheckScriptRoute } from "./bot-check-script";
+import { formsProvider } from "./provider";
+
+/** A form whose fields are `fields`, as the forms collection stores one. */
+const formOf = (fields: readonly object[]) => ({
+  id: "f1",
+  name: "Order",
+  slug: "order",
+  status: "published",
+  fields,
+  settings: { confirmationType: "message", successMessage: "Thanks" },
+});
+
+/** The plugin's provider over one stored form. */
+function providerOf(row: ReturnType<typeof formOf>) {
+  const context = {
+    self: {
+      name: "@nextlyhq/plugin-form-builder",
+      collections: {},
+      singles: {},
+    },
+    services: {
+      collections: {
+        listEntries: vi.fn(async () => ({
+          data: [row],
+          pagination: { total: 1, limit: 1, offset: 0, hasMore: false },
+        })),
+      },
+      ownCollections: { count: vi.fn(async () => 0) },
+    },
+    files: { storageOf: () => ({ local: false }) },
+  };
+  const { config } = formBuilder({});
+  return formsProvider({ config, context: () => context as never });
+}
+
+/** The form's description, as a page builder page is handed it. */
+async function described(row: ReturnType<typeof formOf>) {
+  const result = await providerOf(row).describe("f1", {
+    access: { as: "public" },
+  });
+  if (!("fields" in result)) throw new Error("the form was not described");
+  return result as unknown as {
+    fields: readonly FormFieldDescription[];
+    script?: unknown;
+  };
+}
+
+/** Text for an HTML attribute. */
+const attr = (value: string) =>
+  value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+/** A field's `data-*` values, as the Form block draws a provider's. */
+const dataOf = (field: FormFieldDescription) =>
+  Object.entries(field.provider ?? {})
+    .map(([key, value]) => ` data-${key}="${attr(value)}"`)
+    .join("");
+
+/** The label's required marks, as the Form block draws them. */
+const marks = (field: FormFieldDescription) =>
+  field.required === true
+    ? '<span aria-hidden="true"> *</span><span class="spoken"> (required)</span>'
+    : "";
+
+/** One field, drawn as the Form block draws its kind (`form-draw.tsx`). */
+function drawField(field: FormFieldDescription, id: string): string {
+  const required = field.required === true ? " required" : "";
+  const end = `<p id="${id}-error" data-nx-form-error="" hidden></p>`;
+  const described = ` aria-describedby="${id}-error"`;
+  if (
+    field.options !== undefined &&
+    (field.kind === "radio" || field.kind === "checkbox")
+  ) {
+    const picked = new Set(
+      typeof field.defaultValue === "string"
+        ? [field.defaultValue]
+        : Array.isArray(field.defaultValue)
+          ? field.defaultValue
+          : []
+    );
+    const native =
+      field.kind === "radio" && field.required === true && !field.other
+        ? " required"
+        : "";
+    const boxes = field.options
+      .map(
+        option =>
+          `<label class="choice"><input type="${field.kind}" name="${field.name}" value="${attr(option.value)}"${picked.has(option.value) ? " checked" : ""}${native}>${option.label}</label>`
+      )
+      .join("");
+    const other =
+      field.other === undefined
+        ? ""
+        : `<div data-nx-choice-other=""><label class="choice"><input type="${field.kind}" name="${field.name}" value="${field.other.value}">${field.other.label}</label><input type="text" name="${field.other.textName}" maxlength="${field.other.maxLength}"></div>`;
+    return `<fieldset class="field"${described}${dataOf(field)}><legend>${field.label}${marks(field)}</legend>${boxes}${other}${end}</fieldset>`;
+  }
+  if (field.kind === "checkbox") {
+    return `<div class="field"><label class="choice" for="${id}"><input id="${id}" type="checkbox" name="${field.name}" value="yes"${required}${described}${dataOf(field)}>${field.label}${marks(field)}</label>${end}</div>`;
+  }
+  const shared = `id="${id}" name="${field.name}"${required}${described}${dataOf(field)}`;
+  let control: string;
+  if (field.kind === "select") {
+    const options = (field.options ?? [])
+      .map(
+        option =>
+          `<option value="${attr(option.value)}">${option.label}</option>`
+      )
+      .join("");
+    control = `<select ${shared}><option value="">Choose…</option>${options}</select>`;
+  } else if (field.kind === "textarea") {
+    control = `<textarea ${shared} rows="4"></textarea>`;
+  } else {
+    const limits = [
+      field.pattern === undefined ? "" : ` pattern="${attr(field.pattern)}"`,
+      field.min === undefined ? "" : ` min="${field.min}"`,
+      field.max === undefined ? "" : ` max="${field.max}"`,
+      field.kind === "number" ? ' step="any"' : "",
+    ].join("");
+    control = `<input ${shared} type="${field.kind}"${limits}>`;
+  }
+  return `<div class="field"><label for="${id}">${field.label}${marks(field)}</label>${control}${end}</div>`;
+}
+
+/** A described form, drawn: each field's control id is `f-<its place>`. */
+function drawForm(fields: readonly FormFieldDescription[]): string {
+  const drawn = fields
+    .map((field, index) =>
+      field.kind === "hidden"
+        ? `<input type="hidden" name="${field.name}"${dataOf(field)}>`
+        : drawField(field, `f-${index}`)
+    )
+    .join("");
+  return `<form method="post">${drawn}<button>Send</button></form>`;
+}
+
+/** The module as the plugin's route serves it. */
+async function servedModule(): Promise<string> {
+  const route = botCheckScriptRoute();
+  return await (await (route.handler as () => Response)()).text();
+}
+
+/** A browser window, as the page's script meets it. */
+type PageWindow = Window & typeof globalThis;
+
+/**
+ * jsdom's window maker. jsdom ships no types and the repo carries none, so
+ * the little used here is typed here.
+ */
+const { JSDOM } = createRequire(import.meta.url)("jsdom") as {
+  JSDOM: new (
+    html: string,
+    options: { runScripts: "outside-only" }
+  ) => { window: PageWindow };
+};
+
+/** The rules the document adopted from the script, as it last set them. */
+let adopted: string[] = [];
+
+/** The page's window: a browser's, of jsdom's making. */
+let win: PageWindow | undefined;
+
+/** A page drawing `html`, in a window of its own, no script run yet. */
+function browser(html: string): Document {
+  adopted = [];
+  win = new JSDOM(`<!doctype html><body>${html}</body>`, {
+    runScripts: "outside-only",
+  }).window;
+  // jsdom has no constructed style sheets; the stand-in keeps the rules.
+  class FakeSheet {
+    replaceSync(text: string) {
+      adopted = text === "" ? [] : text.split("\n");
+    }
+    insertRule() {
+      return 0;
+    }
+    cssRules = [];
+  }
+  Object.assign(win, { CSSStyleSheet: FakeSheet });
+  Object.defineProperty(win.document, "adoptedStyleSheets", {
+    configurable: true,
+    writable: true,
+    value: [],
+  });
+  return win.document;
+}
+
+/** The page's window, once `browser` has made one. */
+function windowOf(): PageWindow {
+  if (win === undefined) throw new Error("no page yet");
+  return win;
+}
+
+/** The plugin's module, run in the page as the page loads it. */
+async function runModule(): Promise<void> {
+  windowOf().eval(await servedModule());
+}
+
+// Each page's window is let go, never closed: closing empties its document,
+// which its observers would then be called for.
+afterEach(() => {
+  submitForm.mockReset();
+  win = undefined;
+});
+
+/** Lets the page's observers see what changed. */
+const settled = () => new Promise(resolve => setTimeout(resolve, 0));
+
+/** A page drawing the form, with the plugin's module run on it. */
+async function page(row: ReturnType<typeof formOf>) {
+  const { fields, script } = await described(row);
+  const document = browser(drawForm(fields));
+  const drawn = document.body.innerHTML;
+  await runModule();
+  const form = document.querySelector("form")!;
+  /** The field named `name`'s error slot id. */
+  const slotOf = (name: string) =>
+    `f-${fields.findIndex(field => field.name === name)}-error`;
+  return {
+    fields,
+    script,
+    drawn,
+    form,
+    /** The names the page hides now. */
+    hidden: () =>
+      new Set(
+        fields
+          .map(field => field.name)
+          .filter(name =>
+            adopted.includes(
+              `:has(> [id="${slotOf(name)}"]){display:none!important}`
+            )
+          )
+      ),
+    /** Whether the field named `name` has its star. */
+    starred: (name: string) =>
+      adopted.some(
+        rule =>
+          rule.startsWith(`:has(> [id="${slotOf(name)}"]) > `) &&
+          rule.includes('::after{content:" *"')
+      ),
+    control: (name: string) =>
+      document.getElementById(
+        `f-${fields.findIndex(field => field.name === name)}`
+      ) as HTMLInputElement,
+    choice: (name: string, value: string) =>
+      document.querySelector<HTMLInputElement>(
+        `input[name="${name}"][value="${value}"]`
+      )!,
+  };
+}
+
+/** Types `value` into a control, as a visitor does. */
+function type(control: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  control.value = value;
+  control.dispatchEvent(new (windowOf().Event)("input", { bubbles: true }));
+}
+
+/** Picks a dropdown's option, as a visitor does. */
+function choose(control: HTMLSelectElement, value: string) {
+  control.value = value;
+  control.dispatchEvent(new (windowOf().Event)("change", { bubbles: true }));
+}
+
+/** The page's answers as a plain post sends them. */
+function postOf(form: HTMLFormElement) {
+  const answers = new Map<string, string[]>();
+  for (const [name, value] of new (windowOf().FormData)(form)) {
+    if (typeof value !== "string") continue;
+    answers.set(name, [...(answers.get(name) ?? []), value]);
+  }
+  return {
+    answers,
+    request: new Request("https://site.example/forms/send", { method: "POST" }),
+  };
+}
+
+/** What the server makes of a post of the page as it stands: its checks. */
+async function serverJudges(
+  row: ReturnType<typeof formOf>,
+  form: HTMLFormElement
+) {
+  submitForm.mockResolvedValue({ success: true, outcome: "accepted" });
+  await providerOf(row).accept("f1", postOf(form));
+  const data = submitForm.mock.calls.at(-1)?.[0].data as Record<
+    string,
+    unknown
+  >;
+  const stored = row.fields as AnyFormField[];
+  return {
+    hidden: fieldsHiddenByCondition(stored, transformFormData(data, stored)),
+    refused: Object.keys(
+      prepareSubmission({ data, fields: stored, validate: true })
+        .validationErrors ?? {}
+    ).sort(),
+  };
+}
+
+const forDelivery = {
+  enabled: true,
+  action: "show",
+  operator: "AND",
+  conditions: [{ field: "method", comparison: "equals", value: "delivery" }],
+};
+
+/** How an order is had: picked up, or delivered to five shipping fields. */
+const ORDER = formOf([
+  {
+    type: "radio",
+    name: "method",
+    label: "How you get it",
+    required: true,
+    defaultValue: "pickup",
+    options: [
+      { value: "pickup", label: "Pick up" },
+      { value: "delivery", label: "Delivery" },
+    ],
+  },
+  { type: "text", name: "name", label: "Your name", required: true },
+  {
+    type: "text",
+    name: "street",
+    label: "Street",
+    required: true,
+    conditionalLogic: forDelivery,
+  },
+  {
+    type: "text",
+    name: "city",
+    label: "City",
+    required: true,
+    conditionalLogic: forDelivery,
+  },
+  {
+    type: "text",
+    name: "postcode",
+    label: "Postcode",
+    required: true,
+    validation: { pattern: "^\\d{5}$" },
+    conditionalLogic: forDelivery,
+  },
+  {
+    type: "phone",
+    name: "phone",
+    label: "Phone for the driver",
+    conditionalLogic: forDelivery,
+  },
+  {
+    type: "select",
+    name: "days",
+    label: "Delivery days",
+    required: true,
+    allowMultiple: true,
+    options: [
+      { value: "mon", label: "Monday" },
+      { value: "tue", label: "Tuesday" },
+    ],
+    conditionalLogic: forDelivery,
+  },
+]);
+
+const SHIPPING = ["street", "city", "postcode", "phone", "days"];
+
+describe("the shipping fields, as the visitor answers", () => {
+  it("are hidden while pickup is chosen and shown once delivery is", async () => {
+    const order = await page(ORDER);
+    expect(order.hidden()).toEqual(new Set(SHIPPING));
+    order.choice("method", "delivery").click();
+    expect(order.hidden()).toEqual(new Set());
+    order.choice("method", "pickup").click();
+    expect(order.hidden()).toEqual(new Set(SHIPPING));
+  });
+
+  it("are asked for only while they show, a hidden one never holding the send", async () => {
+    const order = await page(ORDER);
+    type(order.control("name"), "Ada");
+    // Pickup: the empty shipping fields hold nothing.
+    expect(order.form.checkValidity()).toBe(true);
+
+    order.choice("method", "delivery").click();
+    expect(order.form.checkValidity()).toBe(false);
+    expect(order.control("street").validity.customError).toBe(true);
+    expect(order.control("street").validationMessage).not.toBe("");
+    type(order.control("street"), "1 Long Road");
+    type(order.control("city"), "Leeds");
+    type(order.control("postcode"), "12345");
+    // The checkbox group still has nothing ticked.
+    expect(order.form.checkValidity()).toBe(false);
+    order.choice("days", "tue").click();
+    expect(order.form.checkValidity()).toBe(true);
+    // Not required: an empty phone never holds it.
+    expect(order.control("phone").validity.valid).toBe(true);
+  });
+
+  it("need at least one box of a required group ticked while it shows, with the group's own words", async () => {
+    const order = await page(ORDER);
+    const first = order.choice("days", "mon");
+    expect(first.validity.valid).toBe(true);
+    order.choice("method", "delivery").click();
+    expect(first.validationMessage).toBe("Please select at least one option");
+    order.choice("days", "tue").click();
+    expect(first.validity.valid).toBe(true);
+    order.choice("days", "tue").click();
+    expect(first.validity.valid).toBe(false);
+    order.choice("method", "pickup").click();
+    expect(first.validity.valid).toBe(true);
+  });
+
+  it("star a required field only while it shows, unread by a screen reader but for the word required", async () => {
+    const order = await page(ORDER);
+    expect(order.starred("street")).toBe(false);
+    expect(order.starred("days")).toBe(false);
+    order.choice("method", "delivery").click();
+    expect(order.starred("street")).toBe(true);
+    expect(order.starred("days")).toBe(true);
+    // Not required, so no star while it shows either.
+    expect(order.starred("phone")).toBe(false);
+    expect(adopted).toContain(
+      ':has(> [id="f-2-error"]) > label::after{content:" *";content:" *" / " (required)"}'
+    );
+    // A group's star follows its legend.
+    expect(adopted).toContain(
+      ':has(> [id="f-6-error"]) > legend::after{content:" *";content:" *" / " (required)"}'
+    );
+    order.choice("method", "pickup").click();
+    expect(order.starred("street")).toBe(false);
+  });
+
+  it("set aside a text the browser would refuse while its field is hidden, and put it back", async () => {
+    const order = await page(ORDER);
+    type(order.control("name"), "Ada");
+    order.choice("method", "delivery").click();
+    type(order.control("postcode"), "nope");
+    expect(order.control("postcode").validity.patternMismatch).toBe(true);
+    order.choice("method", "pickup").click();
+    // Hidden, it can't hold the send: a browser can't show a hidden refusal.
+    expect(order.form.checkValidity()).toBe(true);
+    order.choice("method", "delivery").click();
+    expect(order.control("postcode").value).toBe("nope");
+  });
+
+  it("change nothing the page drew", async () => {
+    const order = await page(ORDER);
+    order.choice("method", "delivery").click();
+    order.choice("method", "pickup").click();
+    expect(windowOf().document.body.innerHTML).toBe(order.drawn);
+  });
+
+  it("are judged on a form drawn after the module ran", async () => {
+    const { fields } = await described(ORDER);
+    const document = browser("");
+    await runModule();
+    document.body.innerHTML = drawForm(fields);
+    await settled();
+    expect(adopted).toContain(
+      ':has(> [id="f-2-error"]){display:none!important}'
+    );
+  });
+});
+
+/** A form with one required field of `field`'s kind shown for delivery. */
+const oneOf = (field: object) =>
+  formOf([
+    {
+      type: "radio",
+      name: "method",
+      label: "How you get it",
+      defaultValue: "pickup",
+      options: [
+        { value: "pickup", label: "Pick up" },
+        { value: "delivery", label: "Delivery" },
+      ],
+    },
+    {
+      name: "answer",
+      label: "Answer",
+      required: true,
+      conditionalLogic: forDelivery,
+      ...field,
+    },
+  ]);
+
+type Page = Awaited<ReturnType<typeof page>>;
+
+/** Each kind of control, and how a visitor answers it. */
+const KINDS: [string, object, (on: Page) => void | Promise<void>][] = [
+  ["text", { type: "text" }, on => type(on.control("answer"), "Yes")],
+  ["email", { type: "email" }, on => type(on.control("answer"), "a@b.co")],
+  ["number", { type: "number" }, on => type(on.control("answer"), "3")],
+  ["date", { type: "date" }, on => type(on.control("answer"), "2026-12-24")],
+  ["textarea", { type: "textarea" }, on => type(on.control("answer"), "Notes")],
+  [
+    "dropdown",
+    { type: "select", options: [{ value: "a", label: "A" }] },
+    on => choose(on.control("answer") as unknown as HTMLSelectElement, "a"),
+  ],
+  [
+    "radio list",
+    {
+      type: "radio",
+      options: [
+        { value: "a", label: "A" },
+        { value: "b", label: "B" },
+      ],
+    },
+    on => on.choice("answer", "b").click(),
+  ],
+  [
+    "radio list with Other, its box typed in",
+    {
+      type: "radio",
+      otherChoice: {},
+      options: [{ value: "a", label: "A" }],
+    },
+    on =>
+      type(
+        windowOf().document.querySelector('input[name="answer:other"]')!,
+        "Mine"
+      ),
+  ],
+  ["lone checkbox", { type: "checkbox" }, on => on.control("answer").click()],
+  [
+    "consent",
+    { type: "consent", agreementText: "I agree." },
+    on => on.control("answer").click(),
+  ],
+  [
+    "checkbox group",
+    {
+      type: "select",
+      allowMultiple: true,
+      options: [
+        { value: "a", label: "A" },
+        { value: "b", label: "B" },
+      ],
+    },
+    on => on.choice("answer", "b").click(),
+  ],
+  [
+    "file, its upload listed",
+    { type: "file" },
+    async on => {
+      // As the uploads' part leaves a picked file: listed after the input,
+      // its id posted under the field's name once uploaded.
+      on.control("answer").insertAdjacentHTML(
+        "afterend",
+        '<ul class="nx-forms-files"><li>cv.pdf<input type="hidden" name="answer" value="file-1"></li></ul>'
+      );
+      await settled();
+    },
+  ],
+];
+
+describe("every kind of conditional control", () => {
+  it.each(KINDS)(
+    "asks for a required %s only while it shows",
+    async (_, field, answer) => {
+      const on = await page(oneOf(field));
+      expect(on.hidden()).toEqual(new Set(["answer"]));
+      expect(on.form.checkValidity()).toBe(true);
+      on.choice("method", "delivery").click();
+      expect(on.hidden()).toEqual(new Set());
+      expect(on.starred("answer")).toBe(true);
+      expect(on.form.checkValidity()).toBe(false);
+      await answer(on);
+      expect(on.form.checkValidity()).toBe(true);
+      on.choice("method", "pickup").click();
+      expect(on.hidden()).toEqual(new Set(["answer"]));
+      expect(on.starred("answer")).toBe(false);
+      expect(on.form.checkValidity()).toBe(true);
+    }
+  );
+
+  it.each(KINDS)(
+    "is drawn as a %s with no requirement of the browser's own",
+    async (_, field) => {
+      const { fields } = await described(oneOf(field));
+      const answer = fields.find(each => each.name === "answer")!;
+      expect(answer).not.toHaveProperty("required");
+      expect(answer.provider?.["forms-required"]).toBeDefined();
+      const document = browser(drawForm(fields));
+      // No script: nothing is hidden, and nothing holds the send.
+      expect(document.querySelectorAll("[required]")).toHaveLength(0);
+      expect(document.querySelector("form")!.checkValidity()).toBe(true);
+    }
+  );
+});
+
+describe("with no script on the page", () => {
+  it("draws every field, none of them required in the browser, and the server judges which apply", async () => {
+    const { fields, script } = await described(ORDER);
+    // The form asks for the module that shows and hides them.
+    expect(script).toBeTruthy();
+    for (const name of SHIPPING) {
+      const field = fields.find(each => each.name === name)!;
+      expect(field, name).not.toHaveProperty("required");
+    }
+    const document = browser(drawForm(fields));
+    const form = document.querySelector("form")!;
+    // Every field is there to see, the drawn star only on the unconditional ones.
+    expect(document.querySelectorAll("[data-forms-condition]")).toHaveLength(5);
+    expect(adopted).toEqual([]);
+    expect(document.querySelectorAll('[aria-hidden="true"]')).toHaveLength(2);
+    type(
+      document.querySelector<HTMLInputElement>('input[name="name"]')!,
+      "Ada"
+    );
+    expect(form.checkValidity()).toBe(true);
+
+    // Pickup, the shipping fields left empty: the server takes it.
+    expect((await serverJudges(ORDER, form)).refused).toEqual([]);
+    // Delivery, the same fields empty: the server refuses each required one.
+    document
+      .querySelector<HTMLInputElement>('input[value="delivery"]')!
+      .click();
+    expect((await serverJudges(ORDER, form)).refused).toEqual([
+      "city",
+      "days",
+      "postcode",
+      "street",
+    ]);
+  });
+
+  it("asks for the script on a form whose only need of it is a condition", async () => {
+    const plain = formOf([
+      { type: "text", name: "company", label: "Company" },
+      {
+        type: "text",
+        name: "role",
+        label: "Role",
+        conditionalLogic: {
+          enabled: true,
+          action: "show",
+          operator: "AND",
+          conditions: [{ field: "company", comparison: "isNotEmpty" }],
+        },
+      },
+    ]);
+    expect((await described(plain)).script).toMatchObject({
+      module: expect.stringContaining("/page-forms/bot-check.js"),
+    });
+    // The control: without the condition, no script.
+    const none = formOf([{ type: "text", name: "company", label: "Company" }]);
+    expect(await described(none)).not.toHaveProperty("script");
+  });
+});
+
+/** A condition on `field`s answers, `action` taken when it is met. */
+const when = (
+  conditions: { field: string; comparison: string; value?: unknown }[],
+  { action = "show", operator = "AND" } = {}
+) => ({ enabled: true, action, operator, conditions });
+
+/** Condition shapes, each with the answers a visitor gives in turn. */
+const SHAPES: [string, object[], ((on: Page) => void | Promise<void>)[]][] = [
+  [
+    "AND, with a number",
+    [
+      {
+        type: "radio",
+        name: "method",
+        label: "Method",
+        options: [
+          { value: "pickup", label: "P" },
+          { value: "delivery", label: "D" },
+        ],
+      },
+      { type: "number", name: "boxes", label: "Boxes" },
+      {
+        type: "text",
+        name: "dock",
+        label: "Loading dock",
+        conditionalLogic: when([
+          { field: "method", comparison: "equals", value: "delivery" },
+          { field: "boxes", comparison: "greaterThan", value: 9 },
+        ]),
+      },
+    ],
+    [
+      on => on.choice("method", "delivery").click(),
+      on => type(on.control("boxes"), "12"),
+      on => type(on.control("boxes"), "9"),
+      on => type(on.control("boxes"), "10.5"),
+      on => on.choice("method", "pickup").click(),
+    ],
+  ],
+  [
+    "OR, a lone checkbox and a choice",
+    [
+      { type: "checkbox", name: "gift", label: "A gift" },
+      {
+        type: "radio",
+        name: "method",
+        label: "Method",
+        options: [
+          { value: "pickup", label: "P" },
+          { value: "delivery", label: "D" },
+        ],
+      },
+      {
+        type: "textarea",
+        name: "note",
+        label: "Note",
+        conditionalLogic: when(
+          [
+            { field: "gift", comparison: "equals", value: true },
+            { field: "method", comparison: "equals", value: "pickup" },
+          ],
+          { operator: "OR" }
+        ),
+      },
+    ],
+    [
+      on => on.control("gift").click(),
+      on => on.choice("method", "delivery").click(),
+      on => on.control("gift").click(),
+      on => on.choice("method", "pickup").click(),
+    ],
+  ],
+  [
+    "hide, on typed text and an empty check",
+    [
+      { type: "text", name: "country", label: "Country" },
+      { type: "email", name: "email", label: "Email" },
+      {
+        type: "text",
+        name: "region",
+        label: "Region",
+        conditionalLogic: when(
+          [
+            { field: "country", comparison: "contains", value: "land" },
+            { field: "email", comparison: "isEmpty" },
+          ],
+          { action: "hide" }
+        ),
+      },
+    ],
+    [
+      on => type(on.control("country"), "  Ireland  "),
+      on => type(on.control("email"), "a@b.co"),
+      on => type(on.control("email"), "   "),
+      on => type(on.control("country"), "Spain"),
+    ],
+  ],
+  [
+    "a chain, a hidden field's answer deciding nothing",
+    [
+      {
+        type: "radio",
+        name: "member",
+        label: "Member",
+        options: [
+          { value: "yes", label: "Y" },
+          { value: "no", label: "N" },
+        ],
+      },
+      {
+        type: "text",
+        name: "number",
+        label: "Member number",
+        conditionalLogic: when([
+          { field: "member", comparison: "equals", value: "yes" },
+        ]),
+      },
+      {
+        type: "select",
+        name: "tier",
+        label: "Tier",
+        options: [{ value: "gold", label: "Gold" }],
+        conditionalLogic: when([{ field: "number", comparison: "isNotEmpty" }]),
+      },
+      {
+        type: "consent",
+        name: "terms",
+        label: "Terms",
+        agreementText: "I agree.",
+        conditionalLogic: when([
+          { field: "tier", comparison: "equals", value: "gold" },
+        ]),
+      },
+    ],
+    [
+      on => on.choice("member", "yes").click(),
+      on => type(on.control("number"), "42"),
+      on => choose(on.control("tier") as unknown as HTMLSelectElement, "gold"),
+      on => on.choice("member", "no").click(),
+      on => on.choice("member", "yes").click(),
+    ],
+  ],
+  [
+    "checkbox groups and Other, read by contains and equals",
+    [
+      {
+        type: "select",
+        name: "extras",
+        label: "Extras",
+        allowMultiple: true,
+        otherChoice: {},
+        options: [
+          { value: "wrap", label: "Wrap" },
+          { value: "card", label: "Card" },
+        ],
+      },
+      {
+        type: "text",
+        name: "message",
+        label: "Card message",
+        conditionalLogic: when([
+          { field: "extras", comparison: "equals", value: "card" },
+        ]),
+      },
+      {
+        type: "text",
+        name: "detail",
+        label: "Tell us more",
+        conditionalLogic: when([
+          { field: "extras", comparison: "contains", value: "ribbon" },
+        ]),
+      },
+    ],
+    [
+      on => on.choice("extras", "card").click(),
+      on => on.choice("extras", "__other").click(),
+      on =>
+        type(
+          windowOf().document.querySelector('input[name="extras:other"]')!,
+          " Red ribbon "
+        ),
+      on => on.choice("extras", "card").click(),
+    ],
+  ],
+  [
+    "a loop, two fields reading each other",
+    [
+      {
+        type: "text",
+        name: "a",
+        label: "A",
+        conditionalLogic: when([{ field: "b", comparison: "isNotEmpty" }], {
+          action: "hide",
+        }),
+      },
+      {
+        type: "text",
+        name: "b",
+        label: "B",
+        conditionalLogic: when([{ field: "a", comparison: "isNotEmpty" }], {
+          action: "hide",
+        }),
+      },
+    ],
+    [on => type(on.control("a"), "x"), on => type(on.control("a"), "")],
+  ],
+];
+
+describe("the page and the server", () => {
+  it.each(SHAPES)("hide the same fields: %s", async (_, fields, answers) => {
+    const row = formOf(fields);
+    const on = await page(row);
+    // Must-be-found: some answer in the run changes what is hidden.
+    const seen = new Set<string>();
+    for (const answer of [() => undefined, ...answers]) {
+      await answer(on);
+      const hidden = on.hidden();
+      seen.add([...hidden].sort().join());
+      expect(hidden).toEqual((await serverJudges(row, on.form)).hidden);
+    }
+    expect(seen.size).toBeGreaterThan(1);
+  });
+});
+
+describe("the rules the page carries", () => {
+  it("are the server's own functions, each under its own name, so they call one another there", async () => {
+    const served = await servedModule();
+    // Must-be-found: the function the page asks, among the rest.
+    expect(CONDITION_RULES).toContain(fieldsHiddenByCondition);
+    for (const rule of CONDITION_RULES) {
+      expect(rule.name, String(rule)).toMatch(/^[A-Za-z_$][\w$]*$/);
+      expect(served).toContain(`const ${rule.name} = ${String(rule)};`);
+    }
+  });
+});

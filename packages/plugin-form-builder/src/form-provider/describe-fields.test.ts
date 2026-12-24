@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import { BUILT_IN_FORM_FIELD_TYPES, type AnyFormField } from "../types";
+import { BUILT_IN_VISITOR_WORDS } from "../utils/visitor-words";
 
 import { describeField, FIELD_KINDS } from "./describe-fields";
 
@@ -175,7 +176,7 @@ describe("the plugin's field types, described", () => {
     }
   });
 
-  it("leaves a conditional field's requirement to the server, which knows when it applies", () => {
+  it("asks for a conditional field's requirement through the plugin's script and its server, never the browser's own check", () => {
     const described = describeField(
       field("text", {
         required: true,
@@ -190,10 +191,45 @@ describe("the plugin's field types, described", () => {
       })
     );
     expect(described).not.toHaveProperty("required");
+    // Asked for by the plugin's script while it shows, with the word a
+    // screen reader hears after its label; the browser's own words refuse it.
+    expect(described?.provider).toMatchObject({
+      "forms-required": "Please check this answer.",
+      "forms-required-said": "required",
+    });
     // An unconditional required field is still required in the browser.
     expect(describeField(field("text", { required: true }))?.required).toBe(
       true
     );
+  });
+
+  it("asks for a required conditional set of checkboxes in the page's language, and nothing of an optional one", () => {
+    const conditionalLogic = {
+      enabled: true,
+      action: "show",
+      operator: "AND",
+      conditions: [
+        { field: "method", comparison: "equals", value: "delivery" },
+      ],
+    };
+    const days = (extra: object) =>
+      describeField(
+        field("select", {
+          allowMultiple: true,
+          options: [{ value: "mon", label: "Monday" }],
+          conditionalLogic,
+          ...extra,
+        }),
+        undefined,
+        BUILT_IN_VISITOR_WORDS.es
+      );
+    const required = days({ required: true });
+    expect(required).not.toHaveProperty("required");
+    expect(required?.provider).toMatchObject({
+      "forms-required": BUILT_IN_VISITOR_WORDS.es?.atLeastOne,
+      "forms-required-said": "obligatorio",
+    });
+    expect(days({})?.provider).not.toHaveProperty("forms-required");
   });
 
   it("describes no type another plugin added, which no plain control draws", () => {

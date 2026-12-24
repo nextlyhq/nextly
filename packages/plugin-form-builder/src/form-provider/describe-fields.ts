@@ -4,9 +4,11 @@
  * with its label, help, placeholder, options and limits.
  *
  * What a control cannot say is carried as opaque values for the plugin's own
- * script (`provider`), a conditional field's condition among them. Without
- * that script every field shows, and the plugin's server already leaves the
- * answers to a field whose condition failed out of what it checks and keeps.
+ * script (`provider`), a conditional field's condition among them, with
+ * whether it is required while it shows. Without that script every field
+ * shows, none of them is required in the browser, and the plugin's server
+ * leaves the answers to a field whose condition failed out of what it checks
+ * and keeps.
  *
  * @module form-provider/describe-fields
  */
@@ -15,6 +17,7 @@ import type {
   FormFieldKind,
 } from "@nextlyhq/plugin-sdk/blocks";
 
+import { hiddenPrefillOf } from "../config/hidden-prefill";
 import { FILES_PER_FIELD } from "../handlers/visitor-upload";
 import type { AnyFormField } from "../types";
 import { pickLimitsOf, pickRuleWords } from "../utils/choice-limits";
@@ -316,8 +319,9 @@ export function describeField(
     name: field.name,
     label: labelOf(field, raw),
     kind: many ? "checkbox" : kind,
-    // A conditional field's requirement holds only while its condition does,
-    // which the plugin's server judges; the browser would demand it always.
+    // A conditional field's requirement holds only while its condition does:
+    // the plugin's script asks for it while the field shows (`providerData`),
+    // and its server judges it; a page with no script would demand it always.
     ...(field.required === true && !conditional(raw) ? { required: true } : {}),
     ...wordingOf(field, picks.hint),
     ...(choices
@@ -333,7 +337,10 @@ export function describeField(
       : {}),
     ...limitsOf(field, raw),
     ...fileLimitsOf(field, raw, uploads),
-    ...providerData(raw, picks.data),
+    ...providerData(raw, {
+      ...picks.data,
+      ...requiredWhileShown(field, many, words),
+    }),
     ...widthOf(field),
   };
 }
@@ -405,12 +412,105 @@ function conditional(field: Record<string, unknown>): boolean {
 }
 
 /**
+ * What the plugin's script needs to ask for a required conditional field
+ * while it shows, and only then: the words a set of checkboxes with none
+ * ticked is refused with (any other control is refused in the browser's own
+ * words, these standing in where it has none), and the word a screen reader
+ * hears after its label. Nothing for any other field.
+ */
+function requiredWhileShown(
+  field: AnyFormField,
+  many: boolean,
+  words: VisitorWords
+): Record<string, string> {
+  const raw = field as unknown as Record<string, unknown>;
+  if (field.required !== true || !conditional(raw)) return {};
+  return {
+    "forms-required": many ? words.atLeastOne : words.refused,
+    "forms-required-said": words.required,
+  };
+}
+
+/**
+ * The kind of answer a field gives a condition, as the server reads a post
+ * of it (`transformFormData`): a number, a ticked box, a consent with the
+ * words agreed to, several picks or files, a trimmed text, or the value as
+ * sent. `stored` for a hidden field whose value is the stored form's, which
+ * a page never has.
+ */
+export type AnswerType =
+  | { readonly kind: "number" | "checkbox" | "many" | "files" | "text" }
+  | { readonly kind: "consent"; readonly text?: string }
+  | { readonly kind: "plain" | "stored" };
+
+/** Field types whose answer is kept trimmed. */
+const TRIMMED: ReadonlySet<string> = new Set([
+  "text",
+  "email",
+  "phone",
+  "url",
+  "textarea",
+]);
+
+/** {@link AnswerType} for one stored field. */
+function answerTypeOf(field: AnyFormField): AnswerType {
+  const raw = field as unknown as Record<string, unknown>;
+  switch (field.type) {
+    case "number":
+      return { kind: "number" };
+    case "checkbox":
+      return { kind: "checkbox" };
+    case "consent": {
+      const text = raw.agreementText;
+      return typeof text === "string"
+        ? { kind: "consent", text }
+        : { kind: "consent" };
+    }
+    case "select":
+      return { kind: raw.allowMultiple === true ? "many" : "plain" };
+    case "file":
+      return { kind: raw.multiple === true ? "files" : "plain" };
+    case "hidden":
+      return { kind: hiddenPrefillOf(field) === undefined ? "stored" : "text" };
+    default:
+      return { kind: TRIMMED.has(field.type) ? "text" : "plain" };
+  }
+}
+
+/**
+ * For a conditional field, the kind of answer it and each field its
+ * condition reads give (`AnswerType`), by name, so the plugin's script reads
+ * them from the page as the server reads them from a post. Only fields the
+ * form has and a page can draw; nothing for a field with no condition.
+ */
+export function answerTypesOf(
+  field: AnyFormField,
+  stored: readonly AnyFormField[]
+): Record<string, AnswerType> | undefined {
+  if (!conditional(field as unknown as Record<string, unknown>)) {
+    return undefined;
+  }
+  const names = new Set([
+    field.name,
+    ...(field.conditionalLogic?.conditions ?? []).map(each => each.field),
+  ]);
+  return Object.fromEntries(
+    stored
+      .filter(
+        each => names.has(each.name) && FIELD_KINDS[each.type] !== undefined
+      )
+      .map(each => [each.name, answerTypeOf(each)])
+  );
+}
+
+/**
  * What the plugin's own script reads about a field and a control cannot
- * say: its condition, as the plugin stores it. Opaque to the page builder.
+ * say: its condition, as the plugin stores it, and the rest it is handed
+ * (`more`). Opaque to the page builder.
  */
 function providerData(
   field: Record<string, unknown>,
-  picks: Readonly<Record<string, string>> = {}
+  more: Readonly<Record<string, string>> = {}
 ): {
   provider?: Record<string, string>;
 } {
@@ -419,7 +519,7 @@ function providerData(
     ...(logic?.enabled === true
       ? { "forms-condition": JSON.stringify(logic) }
       : {}),
-    ...picks,
+    ...more,
   };
   return Object.keys(data).length === 0 ? {} : { provider: data };
 }
@@ -436,8 +536,8 @@ function picksOf(
   const limits = pickLimitsOf(field);
   if (limits === undefined) return {};
   const hint = pickRuleWords(limits, "hint", words);
-  // A conditional field's count is the server's to hold, as its requirement
-  // is: the browser can't tell whether it shows.
+  // A conditional field's count is the server's to hold: the choices' part
+  // of the script can't tell whether it shows.
   if (conditional(field as unknown as Record<string, unknown>)) return { hint };
   return {
     hint,

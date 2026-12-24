@@ -63,7 +63,7 @@ import {
 } from "../utils/visitor-words";
 
 import { BOT_CHECK_SCRIPT_PATH } from "./bot-check-script";
-import { describeField } from "./describe-fields";
+import { answerTypesOf, describeField } from "./describe-fields";
 
 /** The provider's id, stored in every Form block that picks one of its forms. */
 export const FORMS_PROVIDER_ID = "forms";
@@ -270,6 +270,27 @@ function uploadAddressOf(
 }
 
 /**
+ * A conditional field's description with the kind of answer it and each
+ * field its condition reads give (`answerTypesOf`), for the plugin's script,
+ * which reads them from the page as the server reads a post of them.
+ */
+function withAnswerTypes(
+  described: FormFieldDescription,
+  field: AnyFormField,
+  stored: readonly AnyFormField[]
+): FormFieldDescription {
+  const types = answerTypesOf(field, stored);
+  if (types === undefined) return described;
+  return {
+    ...described,
+    provider: {
+      ...described.provider,
+      "forms-answer-types": JSON.stringify(types),
+    },
+  };
+}
+
+/**
  * The described fields, with the hidden answers the plugin's own script
  * fills (the bot check's token, and the browser's for one response per
  * browser) and the address each file field's files upload to as they are
@@ -285,8 +306,9 @@ function describedFields(
     : [];
   const upload = uploadAddressOf(parts, row);
   const fields = stored.flatMap(field => {
-    const described = describeField(field, parts.config.uploads, words);
-    if (described === undefined) return [];
+    const own = describeField(field, parts.config.uploads, words);
+    if (own === undefined) return [];
+    const described = withAnswerTypes(own, field, stored);
     // Read by the script alone, which fills the field from the page.
     const prefill = hiddenPrefillOf(field);
     if (prefill !== undefined) {
@@ -337,6 +359,10 @@ function describedFields(
       field.shuffle === true ||
       field.provider?.["forms-picks-message"] !== undefined
   );
+  // Conditional fields it shows, hides and requires as the visitor answers.
+  const conditions = fields.some(
+    field => field.provider?.["forms-condition"] !== undefined
+  );
   const oneResponse = publicOneResponse(normalizeFormSettings(row.settings));
   if (oneResponse !== undefined) {
     fields.push({
@@ -350,7 +376,12 @@ function describedFields(
   if (check === undefined || check === null) {
     return {
       fields,
-      script: oneResponse !== undefined || uploads || choices || prefills,
+      script:
+        oneResponse !== undefined ||
+        uploads ||
+        choices ||
+        prefills ||
+        conditions,
     };
   }
   // The answer the bot check's widget fills in, posted with the form. The
@@ -686,7 +717,7 @@ export function formsProvider(parts: FormsProviderParts): FormProvider {
             script: {
               module: `${API_MOUNT}/plugins/${PLUGIN_NAME}${BOT_CHECK_SCRIPT_PATH}`,
               reason:
-                "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, and fills hidden fields from the page.",
+                "Draws the form's bot check and its browser token, uploads its files as they are picked, orders and counts its choices, fills hidden fields from the page, and shows, hides and requires its conditional fields as they are answered.",
             },
           }
         : {}),

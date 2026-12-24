@@ -1,0 +1,252 @@
+/**
+ * The forms plugin's script for a form's conditional fields on a page
+ * builder page, served last in the plugin's one page module:
+ *
+ * - **Shown or hidden as the visitor answers.** A conditional field carries
+ *   its stored condition (`data-forms-condition`) and the kind of answer
+ *   each field it reads gives (`data-forms-answer-types`). The script reads
+ *   the form's answers as the server reads a post of them, and asks the
+ *   server's own rules (`CONDITION_RULES`, carried into the module as they
+ *   are written) which fields they hide. A hidden field is hidden whole:
+ *   its label, control, help and error slot.
+ * - **Required while it shows.** A required conditional field
+ *   (`data-forms-required`, the words a group of checkboxes is refused
+ *   with) holds the send while it shows and is empty, the browser saying
+ *   why in its own words, as for any required field, and its label gains
+ *   the star. Hidden, it asks for nothing.
+ * - **A hidden field never holds the send.** Its refusal is cleared, and a
+ *   text it holds that the browser would refuse (an email it can't read) is
+ *   set aside while it is hidden and put back if it shows again. The server
+ *   ignores a hidden field's answer.
+ *
+ * As the choices' part does, it never changes what the framework drew: it
+ * shows and hides through a style sheet the document adopts, and refuses
+ * through the controls' own validity.
+ *
+ * Without JavaScript every field shows, none of them asks for an answer in
+ * the browser, and the server alone judges which apply, refusing an empty
+ * required field only where its condition shows it.
+ *
+ * @module form-provider/condition-script
+ */
+import {
+  CONDITION_RULES,
+  fieldsHiddenByCondition,
+} from "../utils/evaluate-conditions";
+import { OTHER_VALUE } from "../utils/other-choice";
+
+/**
+ * The server's own condition rules, as one expression the module runs:
+ * each function as it is written, under the name it has here (a bundler
+ * may rename them, and their calls to each other follow), the whole kept
+ * in its own scope so nothing else in the module meets those names.
+ */
+const RULES = `(() => {
+// A bundler keeping function names (esbuild's \`keepNames\`) names inner
+// functions through a helper of its own, which the page lacks.
+const __name = target => target;
+${CONDITION_RULES.map(rule => `const ${rule.name} = ${String(rule)};`).join("\n")}
+return ${fieldsHiddenByCondition.name};
+})()`;
+
+/** The module part. Plain browser JavaScript, its rules the server's own. */
+export const CONDITION_SCRIPT: string = `
+{
+// Which of a form's fields its conditions hide: the server's own function.
+const conditionsHidden = ${RULES};
+// The forms readied, kept here rather than marked on the page, as the
+// choices' part keeps its own; each is judged again as it is answered.
+const conditionForms = new Set();
+// A text set aside while its field is hidden, put back when it shows.
+const conditionKept = new WeakMap();
+// The rules each form shows and hides by, in one sheet the document adopts.
+const conditionRules = new Map();
+let conditionSheet;
+function conditionStyle() {
+  if (typeof CSSStyleSheet === "undefined" || !("adoptedStyleSheets" in document)) return;
+  if (!conditionSheet) {
+    conditionSheet = new CSSStyleSheet();
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, conditionSheet];
+  }
+  if (typeof conditionSheet.replaceSync === "function") {
+    conditionSheet.replaceSync([...conditionRules.values()].flat().join("\\n"));
+  }
+}
+function conditionJson(text, fallback) {
+  try {
+    const value = JSON.parse(text);
+    return value !== null && typeof value === "object" ? value : fallback;
+  } catch {
+    return fallback;
+  }
+}
+// One conditional field: the control carrying its data (a group's
+// fieldset), its name and condition, and its error slot, a direct child of
+// the element that holds the whole field.
+function conditionField(element) {
+  const group = element.tagName === "FIELDSET";
+  const name = group ? element.querySelector("input[name]")?.name : element.getAttribute("name");
+  const logic = conditionJson(element.dataset.formsCondition, undefined);
+  const slotId = (element.getAttribute("aria-describedby") || "").split(/\\s+/).find(id => id.endsWith("-error"));
+  if (!name || !logic || !slotId) return undefined;
+  const types = conditionJson(element.dataset.formsAnswerTypes || "{}", {});
+  return { element, group, name, logic, slotId, types };
+}
+// A field's posted values, as the server reads them: empty ones left out,
+// a file by its name, and "Other" folded into what was typed in its box.
+function conditionValues(posted, name) {
+  const sent = posted.getAll(name)
+    .map(value => (typeof value === "string" ? value : value.name))
+    .filter(value => value !== "");
+  if (!posted.has(name + ":other")) return sent;
+  const text = posted.getAll(name + ":other").at(-1);
+  const typed = typeof text === "string" ? text.trim() : "";
+  if (sent.includes(${JSON.stringify(OTHER_VALUE)})) {
+    return typed === "" ? sent : sent.map(pick => (pick === ${JSON.stringify(OTHER_VALUE)} ? typed : pick));
+  }
+  if (sent.length === 0 && typed !== "") return [typed];
+  return sent;
+}
+// A field's answer as the server keeps it for its conditions
+// (\`transformFormData\`), by the kind of answer it gives.
+function conditionAnswer(type, values) {
+  if (values.length === 0) return undefined;
+  const last = values[values.length - 1];
+  switch (type.kind) {
+    case "number": {
+      const number = parseFloat(last);
+      return Number.isNaN(number) ? last : number;
+    }
+    case "checkbox":
+      // A ticked box, whatever it sends, as the server reads one: "on".
+      return true;
+    case "consent":
+      return { agreed: true, text: type.text };
+    case "many":
+    case "files":
+      return values;
+    case "text":
+      return last.trim();
+    default:
+      return last;
+  }
+}
+function conditionBlank(value) {
+  return value === undefined || value === "" || (Array.isArray(value) && value.length === 0);
+}
+// The control the field's refusal is set on, where the browser says it.
+function conditionCarrier(field) {
+  return field.group ? field.element.querySelector('input[type="checkbox"], input[type="radio"]') : field.element;
+}
+// The words the browser refuses an empty required control of this kind
+// with, so a visitor reads one voice; the field's own where it has none.
+function conditionWords(field, carrier) {
+  const own = field.element.dataset.formsRequired || "";
+  if (field.group && carrier.type === "checkbox") return own;
+  const probe = document.createElement(carrier.tagName === "INPUT" ? "input" : carrier.tagName.toLowerCase());
+  if (carrier.tagName === "INPUT") probe.type = carrier.type;
+  probe.required = true;
+  return probe.validationMessage || own;
+}
+// The controls inside the element that holds the whole field.
+function conditionControls(field) {
+  const holder = document.getElementById(field.slotId)?.parentElement;
+  return holder ? [...holder.querySelectorAll("input, select, textarea")] : [field.element];
+}
+// A text the browser would refuse in a hidden field, set aside so it can't
+// hold the send (a hidden control the browser can't focus would); put back
+// when the field shows.
+function conditionHide(field) {
+  for (const control of conditionControls(field)) {
+    if (typeof control.setCustomValidity === "function") control.setCustomValidity("");
+    const text = control.tagName === "TEXTAREA" || (control.tagName === "INPUT" && !/^(checkbox|radio|file|hidden)$/.test(control.type));
+    if (text && control.validity && !control.validity.valid && !conditionKept.has(control)) {
+      conditionKept.set(control, control.value);
+      control.value = "";
+    }
+  }
+}
+function conditionShow(field) {
+  for (const control of conditionControls(field)) {
+    if (!conditionKept.has(control)) continue;
+    if (control.value === "") control.value = conditionKept.get(control);
+    conditionKept.delete(control);
+  }
+}
+// Whether a file field's files are listed by the uploads' part: picked,
+// they are its answer even before their upload ends, which holds the send.
+function conditionFilesListed(field) {
+  const list = field.element.nextElementSibling;
+  return field.element.type === "file" && !!list && list.matches(".nx-forms-files") && list.children.length > 0;
+}
+// The field's holder, named by its error slot: nothing on the page changes.
+function conditionHolder(field) {
+  return ":has(> [id=" + JSON.stringify(field.slotId) + "])";
+}
+function judgeConditions(form) {
+  if (!form.isConnected) {
+    conditionForms.delete(form);
+    conditionRules.delete(form);
+    return;
+  }
+  const fields = [...form.querySelectorAll("[data-forms-condition]")].map(conditionField).filter(Boolean);
+  // A condition reading an answer the page never has (a hidden field's
+  // stored value) is left to the server: the field shows, as without a script.
+  const judged = fields.filter(field => !Object.values(field.types).some(type => type && type.kind === "stored"));
+  const posted = new FormData(form);
+  const answers = {};
+  const types = Object.assign({}, ...judged.map(field => field.types));
+  for (const [name, type] of Object.entries(types)) {
+    const answer = conditionAnswer(type || {}, conditionValues(posted, name));
+    if (answer !== undefined) answers[name] = answer;
+  }
+  let hidden;
+  try {
+    hidden = conditionsHidden(judged.map(field => ({ name: field.name, conditionalLogic: field.logic })), answers);
+  } catch {
+    hidden = new Set();
+  }
+  const rules = [];
+  for (const field of judged) {
+    const holder = conditionHolder(field);
+    if (hidden.has(field.name)) {
+      rules.push(holder + "{display:none!important}");
+      conditionHide(field);
+      continue;
+    }
+    conditionShow(field);
+    if (field.element.dataset.formsRequired === undefined) continue;
+    const carrier = conditionCarrier(field);
+    if (!carrier) continue;
+    const empty = conditionBlank(answers[field.name]) && !conditionFilesListed(field);
+    carrier.setCustomValidity(empty ? conditionWords(field, carrier) : "");
+    // The star the page draws beside a required field's label, unread by a
+    // screen reader, which is told the field is required instead.
+    const said = field.element.dataset.formsRequiredSaid || "";
+    rules.push(
+      holder + " > " + (field.group ? "legend" : "label") + "::after" +
+        '{content:" *";content:" *" / ' + JSON.stringify(said === "" ? "" : " (" + said + ")") + "}"
+    );
+  }
+  conditionRules.set(form, rules);
+  conditionStyle();
+}
+function readyConditions() {
+  for (const element of document.querySelectorAll("[data-forms-condition]")) {
+    const form = element.form || element.closest("form");
+    if (!form || conditionForms.has(form)) continue;
+    conditionForms.add(form);
+    const judge = () => judgeConditions(form);
+    form.addEventListener("input", judge);
+    form.addEventListener("change", judge);
+    // A reset puts the answers back after its event: judged once it has.
+    form.addEventListener("reset", () => setTimeout(judge, 0));
+  }
+  // Judged again as the page changes: a framework drawing a form again, or
+  // a file's upload ending, changes its answers without an input event.
+  for (const form of [...conditionForms]) judgeConditions(form);
+}
+readyConditions();
+new MutationObserver(readyConditions).observe(document.documentElement, { childList: true, subtree: true });
+}
+`;
