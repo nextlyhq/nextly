@@ -197,10 +197,11 @@ describe("the read rules for another instance's mark", () => {
     expect(await useCacheRead("k")).toBe("stale");
   });
 
-  it("keeps this process's newer mark over an older shared mark that a lookup read before the newer one was recorded", async () => {
+  it("keeps the earlier end while this process's mark and an older snapshot are not known to be ordered, and follows the row once a lookup reads it", async () => {
     const marks = memoryStaleMarks();
     publishTagExpiryLedger(memoryLedger().ledger, marks.store);
-    await HANDLERS["use cache"].fill("k", ["posts"]);
+    await HANDLERS["use cache"].fill("first", ["posts"]);
+    await HANDLERS["use cache"].fill("second", ["posts"]);
     vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
     // Another instance's one-second mark; a lookup reads it, and answers
     // only after this process's own minute-long mark has been recorded.
@@ -214,7 +215,7 @@ describe("the read rules for another instance's mark", () => {
       });
       return snapshot;
     });
-    const reading = useCacheRead("k");
+    const reading = useCacheRead("first");
     // The lookup reads the stale marks now, before the mark below.
     await vi.advanceTimersByTimeAsync(0);
     vi.advanceTimersByTime(1);
@@ -222,8 +223,99 @@ describe("the read rules for another instance's mark", () => {
     vi.advanceTimersByTime(19);
     answer();
     await reading;
-    // Past the other instance's window, before the lookup is asked again.
+    // Within the lookup's clock error the two marks have no known order:
+    // the earlier end is kept, at the cost of one render (fail closed).
     vi.advanceTimersByTime(1_001);
+    expect(await useCacheRead("first")).toBe("miss");
+    // The next lookup reads the row this process's mark is in.
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+
+    expect(await useCacheRead("second")).toBe("stale");
+  });
+
+  /**
+   * A lookup that reads the ledger first and the stale marks only once the
+   * test lets it: what happens between its start and its stale marks read
+   * is in or out of the snapshot by when that read runs.
+   */
+  function lookupHeldBeforeItsMarksRead(
+    ledger: ReturnType<typeof memoryLedger>
+  ) {
+    const read = ledger.ledger.expiriesOf.bind(ledger.ledger);
+    let release: () => void = () => {};
+    vi.spyOn(ledger.ledger, "expiriesOf").mockImplementationOnce(async tags => {
+      await new Promise<void>(resolve => {
+        release = resolve;
+      });
+      return read(tags);
+    });
+    return () => release();
+  }
+
+  it("lets a newer mark from another instance that its stale marks read found set the end over this process's mark", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    publishTagExpiryLedger(ledger.ledger, marks.store);
+    await HANDLERS["use cache"].fill("k", ["posts"]);
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+    const readMarks = lookupHeldBeforeItsMarksRead(ledger);
+    // The lookup begins; this process's "max" lands, then another instance's
+    // one-second mark, and only then does the lookup read the stale marks.
+    const reading = useCacheRead("k");
+    // The lookup begins now, and waits on the ledger.
+    await vi.advanceTimersByTimeAsync(0);
+    vi.advanceTimersByTime(1);
+    await useCacheHandler.updateTags(["posts"], MAX);
+    vi.advanceTimersByTime(1);
+    marks.markElsewhere("posts", 1_000);
+    readMarks();
+    await reading;
+    // Past the other instance's later, shorter window.
+    vi.advanceTimersByTime(1_100);
+
+    expect(await useCacheRead("k")).toBe("miss");
+  });
+
+  it("follows the shared row once its stale marks read began after this process's mark was recorded, though the lookup began before", async () => {
+    const ledger = memoryLedger();
+    const marks = memoryStaleMarks();
+    publishTagExpiryLedger(ledger.ledger, marks.store);
+    await HANDLERS["use cache"].fill("k", ["posts"]);
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+    const readMarks = lookupHeldBeforeItsMarksRead(ledger);
+    const reading = useCacheRead("k");
+    // The lookup begins now, and waits on the ledger.
+    await vi.advanceTimersByTimeAsync(0);
+    vi.advanceTimersByTime(1);
+    // This process's one-second mark lands, then another instance's minute.
+    await useCacheHandler.updateTags(["posts"], { expire: 1 });
+    vi.advanceTimersByTime(1);
+    marks.markElsewhere("posts", 60_000);
+    readMarks();
+    await reading;
+    vi.advanceTimersByTime(1_001);
+
+    expect(await useCacheRead("k")).toBe("stale");
+  });
+
+  it("keeps judging this process's recorded mark when a later stale marks read fails", async () => {
+    const marks = memoryStaleMarks();
+    publishTagExpiryLedger(memoryLedger().ledger, marks.store);
+    await HANDLERS["use cache"].fill("k", ["posts"]);
+    vi.advanceTimersByTime(1_000);
+    // Another instance's ten-second mark, read by a lookup.
+    marks.markElsewhere("posts", 10_000);
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+    expect(await useCacheRead("k")).toBe("stale");
+    // This process extends it to a minute, recorded; the next stale marks
+    // read fails, so the lookup keeps the mark it read before.
+    vi.advanceTimersByTime(1);
+    await useCacheHandler.updateTags(["posts"], { expire: 60 });
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+    marks.marksOf.mockRejectedValueOnce(new Error("connection reset"));
+    expect(await useCacheRead("k")).toBe("stale");
+    // Past the ten seconds the kept mark ran to, within this process's minute.
+    vi.advanceTimersByTime(1_000);
 
     expect(await useCacheRead("k")).toBe("stale");
   });

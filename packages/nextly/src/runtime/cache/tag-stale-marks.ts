@@ -302,9 +302,14 @@ export function createTagStaleMarks(
       // A retried mark keeps or shortens an open window's end, and starts
       // its own once it has ended; any other sets it when it comes at or
       // after the row's stale point (`mergeStaleMark`). Whether the old
-      // window has ended is asked of the database's clock as the update
-      // applies, not of the time read before the statement: one that ended
-      // while the statement waited on a lock stays ended.
+      // window has ended is asked of the database's clock in the statement,
+      // not of the time read before it. PostgreSQL's `clock_timestamp()` is
+      // read as each row updates, so a window that ended while the statement
+      // waited on a lock stays ended; MySQL's `UTC_TIMESTAMP()` and SQLite's
+      // `'now'` hold the statement's start, so there the boundary is when the
+      // statement began. MySQL's per-row `SYSDATE()` is not used: it is in the
+      // session's time zone, and a server started with `--sysdate-is-now`
+      // makes it the statement's start anyway.
       const retried = options?.retried === true;
       if (dialect === "mysql") {
         const ended = sql`${table.staleExpiresAt} <= ${now}`;

@@ -355,6 +355,25 @@ describe("a refused stale record", () => {
     expect(row === undefined || row.staleExpiresAt <= deadline).toBe(true);
   });
 
+  it("follows the shared row once a retried mark of this process's has landed", async () => {
+    const marks = memoryStaleMarks();
+    marks.record.mockRejectedValueOnce(new Error("deadlock detected"));
+    publishTagExpiryLedger(memoryLedger().ledger, marks.store);
+    await fill("k", ["posts"]);
+    vi.advanceTimersByTime(1);
+
+    // This process's one-second mark is refused, and lands on its retry.
+    await useCacheHandler.updateTags(["posts"], { expire: 2 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(marks.rows.has("posts")).toBe(true);
+    // Another instance then extends the window to a minute.
+    marks.markElsewhere("posts", 60_000);
+    // Past this process's own window, after a lookup that read both.
+    vi.advanceTimersByTime(TAG_LOOKUP_TTL_MS);
+
+    expect(await useCacheRead("k")).toBe("stale");
+  });
+
   it("is expired at once instead once it has been refused for longer than the retries' bound", async () => {
     const ledger = memoryLedger();
     const marks = memoryStaleMarks();

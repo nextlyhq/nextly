@@ -204,9 +204,10 @@ interface TagLookup {
   /** When the ledger was asked, on this process's clock. */
   askedAt: number;
   /**
-   * When the lookup that answered began, on this process's clock: a mark this
-   * process recorded before then is in the row it read. Absent in a lookup an
-   * earlier copy of this module wrote, or one that did not answer.
+   * When the stale marks read behind `stale` was asked, on this process's
+   * clock: a mark this process recorded before then is in the row it read.
+   * Absent in a lookup an earlier copy of this module wrote, or one with no
+   * stale marks read behind it.
    */
   startedAt?: number;
   /**
@@ -633,6 +634,9 @@ function askLedger(view: ViewState, ledger: TagExpiryLedger, tags: string[]) {
   const marks = view.staleMarks;
   return withinLedgerBound(view, "lookup", async () => {
     const expiries = await ledger.expiriesOf(tags);
+    // When the stale marks are asked: their row is read after this, so a
+    // mark this process recorded before it is in what comes back.
+    const marksAskedAt = Date.now();
     const markLookup =
       marks === undefined
         ? undefined
@@ -644,7 +648,7 @@ function askLedger(view: ViewState, ledger: TagExpiryLedger, tags: string[]) {
               warnOnce("the cache tag stale marks could not be read", error);
               return MARKS_UNREAD;
             });
-    return [expiries, markLookup] as const;
+    return [expiries, markLookup, marksAskedAt] as const;
   });
 }
 
@@ -692,8 +696,7 @@ function rememberUnanswered(
 function rememberAnswered(
   view: ViewState,
   tags: string[],
-  [expiries, markLookup]: LedgerAnswer,
-  startedAt: number
+  [expiries, markLookup, marksAskedAt]: LedgerAnswer
 ): void {
   const finishedAt = Date.now();
   // A read that found no rows carries no clock to learn from. Each read that
@@ -707,7 +710,11 @@ function rememberAnswered(
       expiredAt: expiries?.expired.get(tag) ?? 0,
       stale: markOf(view, tag, markLookup),
       askedAt: finishedAt,
-      startedAt,
+      // A failed read keeps the mark read before, with when that was asked.
+      startedAt:
+        markLookup === MARKS_UNREAD
+          ? view.lookups.get(tag)?.startedAt
+          : marksAskedAt,
       by: THIS_COPY,
     });
   }
@@ -784,7 +791,7 @@ export async function refreshTagExpiries(
           rememberUnanswered(view, stale, answer);
           return;
         }
-        rememberAnswered(view, stale, answer, now);
+        rememberAnswered(view, stale, answer);
       } catch (error) {
         warnOnce("the cache tag expiry ledger could not be read", error);
         rememberFailed(view, stale);
@@ -927,11 +934,12 @@ interface MarkToJudge {
  * order rather than by the clock offset, a lower bound that a slow lookup
  * makes lower still.
  *
- * - The lookup began after this process's own mark was recorded: the row it
- *   read holds that mark, joined by the merge rule, so it alone decides.
- * - This process's mark was made after the lookup began: it is the latest
- *   mark, so it sets the shared mark's window's end, as the merge rule would
- *   once it is recorded, while the shared mark's ended windows stay gone.
+ * - The stale marks read was asked after this process's own mark was
+ *   recorded: the row it read holds that mark, joined by the merge rule, so
+ *   it alone decides.
+ * - This process's mark was made after the stale marks read was asked: the
+ *   two join by the merge rule, as they will once it is recorded; where
+ *   their order is not known, the earlier end is kept (fail closed).
  * - Otherwise each is judged on its own, as neither is known to hold the
  *   other: an own mark refused, or not yet recorded when the lookup began.
  */
@@ -947,20 +955,30 @@ function staleMarksOf(view: ViewState, tag: string): MarkToJudge[] {
   if (shared === undefined) return [{ mark: own, onDatabaseClock: false }];
   const startedAt = lookup?.startedAt;
   const landed = view.ownStaleLanded?.get(tag);
-  if (startedAt !== undefined && landed !== undefined && startedAt >= landed) {
+  // Strictly after: a read asked in the instant the record landed may have
+  // read the row before it.
+  if (startedAt !== undefined && landed !== undefined && startedAt > landed) {
     return [{ mark: shared, onDatabaseClock: true }];
   }
   if (startedAt !== undefined && own.staleAt > startedAt) {
+    // Joined by the merge rule, on the database's clock. The own mark's time
+    // there is a lower bound: past the shared mark it is surely the later and
+    // sets the end; before it, the order is not known, so it joins as a
+    // retried mark does, keeping or shortening the end (fail closed).
     const offset = offsetOf(view);
-    const at = Math.max(own.staleAt + offset, shared.staleAt);
+    const at = own.staleAt + offset;
+    const merged = mergeStaleMark(
+      shared,
+      at,
+      own.staleExpiresAt - own.staleAt,
+      { retried: at < shared.staleAt }
+    );
     return [
       {
         mark: {
-          staleAt: at,
-          staleExpiresAt: at + (own.staleExpiresAt - own.staleAt),
+          ...merged,
           goneBefore: Math.max(
-            shared.goneBefore,
-            shared.staleExpiresAt <= at ? shared.staleAt : 0,
+            merged.goneBefore,
             own.goneBefore > 0 ? own.goneBefore + offset : 0
           ),
         },
@@ -1212,16 +1230,7 @@ export async function markTagsStale(
     view.ownStaleLanded?.delete(tag);
   }
   const outcome = await recordStale(view, tags, { ms: windowMs }, false);
-  if (outcome === "recorded") {
-    const landedAt = Date.now();
-    view.ownStaleLanded ??= new Map();
-    for (const [tag, mark] of made) {
-      // Only the mark this record carried: a later one made meanwhile is not.
-      if (view.ownStale.get(tag) === mark) {
-        view.ownStaleLanded.set(tag, landedAt);
-      }
-    }
-  }
+  if (outcome === "recorded") noteOwnMarksLanded(view, made);
   return outcome;
 }
 
@@ -1233,11 +1242,31 @@ export async function markTagsStale(
  * slot opens a window past the one the mark asked for. Answers `"ended"` when
  * none of it is left.
  */
-export function recordStaleMarksAgain(
+export async function recordStaleMarksAgain(
   tags: readonly string[],
   until: number
 ): Promise<StaleRecord> {
-  return recordStale(state(), tags, { until }, true);
+  const view = state();
+  const owned = new Map(tags.map(tag => [tag, view.ownStale?.get(tag)]));
+  const outcome = await recordStale(view, tags, { until }, true);
+  if (outcome === "recorded") noteOwnMarksLanded(view, owned);
+  return outcome;
+}
+
+/**
+ * Notes that this process's own marks `owned`, as they were when a record of
+ * them began, are in the stale marks now. A mark made meanwhile is not.
+ */
+function noteOwnMarksLanded(
+  view: ViewState,
+  owned: ReadonlyMap<string, StaleMark | undefined>
+): void {
+  const landedAt = Date.now();
+  for (const [tag, mark] of owned) {
+    if (mark === undefined || view.ownStale?.get(tag) !== mark) continue;
+    view.ownStaleLanded ??= new Map();
+    view.ownStaleLanded.set(tag, landedAt);
+  }
 }
 
 /** What a stale record answers when the window it was to carry had ended. */
