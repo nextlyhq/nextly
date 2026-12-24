@@ -15,24 +15,6 @@
 import type { DataFieldConfig, FieldConfig } from "@nextly/collections";
 
 import {
-  isTextField,
-  isTextareaField,
-  isRichTextField,
-  isEmailField,
-  isPasswordField,
-  isCodeField,
-  isIconField,
-  isNumberField,
-  isCheckboxField,
-  isDateField,
-  isSelectField,
-  isRadioField,
-  isUploadField,
-  isRelationshipField,
-  isRepeaterField,
-  isGroupField,
-  isJSONField,
-  isChipsField,
   isFieldGroupField,
   isDataField,
 } from "../../../collections/fields/guards";
@@ -122,6 +104,124 @@ function hasMany(field: DataFieldConfig): boolean {
   return (field as { hasMany?: boolean }).hasMany === true;
 }
 
+/** A string, a value the shapes below share: a shape is never changed once made. */
+const STRING: FieldShape = Object.freeze({ kind: "string" });
+
+/** A value nothing narrows. */
+const UNKNOWN: FieldShape = Object.freeze({ kind: "unknown" });
+
+/** A list of `shape`. */
+function listOf(shape: FieldShape): FieldShape {
+  return { kind: "list", of: shape };
+}
+
+/** `one`, or a list of it where the field holds many. */
+function oneOrMany(field: DataFieldConfig, one: FieldShape): FieldShape {
+  return hasMany(field) ? listOf(one) : one;
+}
+
+/** A select's or radio's value: one of its options, or any string where it declares none. */
+function optionShape(field: DataFieldConfig): FieldShape {
+  const values = optionValues(field);
+  return values.length === 0 ? STRING : { kind: "literals", values };
+}
+
+/**
+ * An upload's or relationship's value, which points at another collection's
+ * rows: an upload with no target points at media, and one with no target at
+ * all is held as the ids it stores.
+ */
+function referenceShape(field: DataFieldConfig): FieldShape {
+  const reference = field as {
+    type?: string;
+    relationTo?: string | string[];
+    hasMany?: boolean;
+    options?: unknown;
+  };
+  const relationTo =
+    reference.relationTo ??
+    relationshipTargetSlug(reference) ??
+    (reference.type === "upload" ? "media" : undefined);
+  const many = relationHoldsReferenceList(reference);
+  if (!relationTo) return many ? listOf(STRING) : STRING;
+  return {
+    kind: "reference",
+    targets: Array.isArray(relationTo) ? relationTo : [relationTo],
+    many,
+  };
+}
+
+/** A repeater's rows, each with an id of its own unless its fields declare one. */
+function rowsShape(field: DataFieldConfig): FieldShape {
+  const { fields } = field as { fields?: FieldConfig[] };
+  if (!fields || fields.length === 0) return listOf(UNKNOWN);
+  return { kind: "rows", fields, rowId: !declaresOwnId(fields) };
+}
+
+/** A group's object of its fields, or any record where it holds none. */
+function groupShape(field: DataFieldConfig): FieldShape {
+  const { fields } = field as { fields?: FieldConfig[] };
+  if (!fields || fields.length === 0) return { kind: "record" };
+  return { kind: "group", fields };
+}
+
+/** A field group field's value: the groups it names, one or a list of them. */
+function fieldGroupShape(field: DataFieldConfig): FieldShape {
+  const named = field as { repeatable?: boolean };
+  const { single, many } = extractFieldGroupReferences(field);
+  const slugs =
+    single !== undefined ? [single] : many !== undefined ? many : [];
+  if (slugs.length === 0) return UNKNOWN;
+  return {
+    kind: "fieldGroups",
+    slugs,
+    repeatable: named.repeatable === true,
+  };
+}
+
+/**
+ * What each built-in field type holds, by its `type`: one entry per type the
+ * built-in guards name (`collections/fields/guards`), each shaped as
+ * `generate:types` has always shaped it. A table rather than a chain of tests,
+ * so each type's decision stands on its own.
+ */
+const BUILT_IN_SHAPES: Readonly<
+  Record<string, (field: DataFieldConfig) => FieldShape>
+> = {
+  text: field => oneOrMany(field, STRING),
+  textarea: () => STRING,
+  richText: () => STRING,
+  email: () => STRING,
+  password: () => STRING,
+  code: () => STRING,
+  icon: () => STRING,
+  number: field => oneOrMany(field, { kind: "number" }),
+  checkbox: () => ({ kind: "boolean" }),
+  date: () => STRING,
+  select: field => oneOrMany(field, optionShape(field)),
+  radio: optionShape,
+  upload: referenceShape,
+  relationship: referenceShape,
+  repeater: rowsShape,
+  group: groupShape,
+  // A JSON column hands back whatever was stored, so it can't be narrowed.
+  json: () => UNKNOWN,
+  chips: () => listOf(STRING),
+};
+
+/**
+ * What a built-in field holds, or undefined for a type no built-in claims. A
+ * field group field is asked after the table, as it always was after every
+ * other built-in: its guard names several types, none of them in the table.
+ */
+function builtInShapeOf(field: DataFieldConfig): FieldShape | undefined {
+  const shape = Object.hasOwn(BUILT_IN_SHAPES, field.type)
+    ? BUILT_IN_SHAPES[field.type]
+    : undefined;
+  if (shape !== undefined) return shape(field);
+  return isFieldGroupField(field) ? fieldGroupShape(field) : undefined;
+}
+
 /**
  * What `field` holds, by the same tests in the same order `generate:types`
  * always applied: the built-in types first, then a plugin type's own
@@ -131,99 +231,20 @@ function shapeOf(field: DataFieldConfig): {
   field: DataFieldConfig;
   shape: FieldShape;
 } {
-  const of = (shape: FieldShape) => ({ field, shape });
-  const list = (shape: FieldShape): FieldShape => ({ kind: "list", of: shape });
-
-  if (isTextField(field)) {
-    return of(hasMany(field) ? list({ kind: "string" }) : { kind: "string" });
-  }
-  if (
-    isTextareaField(field) ||
-    isRichTextField(field) ||
-    isEmailField(field) ||
-    isPasswordField(field) ||
-    isCodeField(field) ||
-    isIconField(field)
-  ) {
-    return of({ kind: "string" });
-  }
-  if (isNumberField(field)) {
-    return of(hasMany(field) ? list({ kind: "number" }) : { kind: "number" });
-  }
-  if (isCheckboxField(field)) return of({ kind: "boolean" });
-  if (isDateField(field)) return of({ kind: "string" });
-  if (isSelectField(field)) {
-    const values = optionValues(field);
-    const one: FieldShape =
-      values.length === 0 ? { kind: "string" } : { kind: "literals", values };
-    return of(hasMany(field) ? list(one) : one);
-  }
-  if (isRadioField(field)) {
-    const values = optionValues(field);
-    return of(
-      values.length === 0 ? { kind: "string" } : { kind: "literals", values }
-    );
-  }
-  // Upload and relationship fields both point at another collection's rows.
-  if (isUploadField(field) || isRelationshipField(field)) {
-    const reference = field as {
-      type?: string;
-      relationTo?: string | string[];
-      hasMany?: boolean;
-      options?: unknown;
-    };
-    const relationTo =
-      reference.relationTo ??
-      relationshipTargetSlug(reference) ??
-      (reference.type === "upload" ? "media" : undefined);
-    const many = relationHoldsReferenceList(reference);
-    if (!relationTo) {
-      return of(many ? list({ kind: "string" }) : { kind: "string" });
-    }
-    return of({
-      kind: "reference",
-      targets: Array.isArray(relationTo) ? relationTo : [relationTo],
-      many,
-    });
-  }
-  if (isRepeaterField(field)) {
-    const { fields } = field as { fields?: FieldConfig[] };
-    if (!fields || fields.length === 0) return of(list({ kind: "unknown" }));
-    return of({ kind: "rows", fields, rowId: !declaresOwnId(fields) });
-  }
-  if (isGroupField(field)) {
-    const { fields } = field as { fields?: FieldConfig[] };
-    if (!fields || fields.length === 0) return of({ kind: "record" });
-    return of({ kind: "group", fields });
-  }
-  // A JSON column hands back whatever was stored, so it can't be narrowed.
-  if (isJSONField(field)) return of({ kind: "unknown" });
-  if (isChipsField(field)) return of(list({ kind: "string" }));
-  if (isFieldGroupField(field)) {
-    const named = field as { repeatable?: boolean };
-    const { single, many } = extractFieldGroupReferences(field);
-    const slugs =
-      single !== undefined ? [single] : many !== undefined ? many : [];
-    if (slugs.length === 0) return of({ kind: "unknown" });
-    return of({
-      kind: "fieldGroups",
-      slugs,
-      repeatable: named.repeatable === true,
-    });
-  }
-
+  const builtIn = builtInShapeOf(field);
+  if (builtIn !== undefined) return { field, shape: builtIn };
   // Anything the built-ins did not claim. A plugin type may state its own
   // TypeScript expression; failing that, the registry still knows what it
   // stores, so it is shaped as that built-in scalar would be.
   const contributed = pluginTsType(field);
   if (contributed !== undefined) {
-    return of({ kind: "contributed", tsType: contributed });
+    return { field, shape: { kind: "contributed", tsType: contributed } };
   }
   const storageType = pluginStorageFieldType(field);
   if (storageType !== undefined) {
     return shapeOf(asScalarStorageField(field, storageType));
   }
-  return of({ kind: "unknown" });
+  return { field, shape: UNKNOWN };
 }
 
 /** `field` as a member, or null for a field without a name (it has no member). */
