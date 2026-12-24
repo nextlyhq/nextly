@@ -522,6 +522,33 @@ describe("the full editor", () => {
     expect(editor.sessions[0]?.detach).not.toHaveBeenCalled();
   });
 
+  it("closes the word-style choices on Escape, not the dialog around them", async () => {
+    const { editor, onCommit } = await openFullEditor();
+    act(() => {
+      editor.sessions[0]?.select({
+        collapsed: false,
+        bold: false,
+        italic: false,
+        link: null,
+        block: "paragraph",
+        wordStyles: [null],
+      });
+    });
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "Word style" }));
+    });
+    const at = document.activeElement as HTMLElement;
+    expect(screen.getByRole("menu").contains(at)).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(at, { key: "Escape" });
+    });
+    expect(screen.queryByRole("dialog")).not.toBeNull();
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByText(FULL_EDITOR_WORDS.unsaved)).toBeNull();
+    expect(onCommit).not.toHaveBeenCalled();
+    expect(editor.sessions[0]?.detach).not.toHaveBeenCalled();
+  });
+
   it("writes the words on Done, closes, and goes back to the block", async () => {
     const { button, editor, onCommit, openPassages } = await openFullEditor();
     expect(openPassages.isOpen()).toBe(true);

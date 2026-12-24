@@ -358,10 +358,16 @@ function WordStylesOnPage(): React.JSX.Element | null {
   return css === "" ? null : <style>{css}</style>;
 }
 
-/** Whether `target` is in the toolbar's open address or colour choices. */
+/**
+ * Whether `target` is in the toolbar's open address, colour choices or word
+ * style choices, each of which closes itself on Escape.
+ */
 function inToolbarForm(target: EventTarget | null): boolean {
   return (
-    isElement(target) && target.closest(".nx-rich-text-editor__link") !== null
+    isElement(target) &&
+    target.closest(
+      ".nx-rich-text-editor__link, .nx-rich-text-editor__choices"
+    ) !== null
   );
 }
 
