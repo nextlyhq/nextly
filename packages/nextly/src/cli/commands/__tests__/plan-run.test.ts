@@ -21,11 +21,18 @@
  * real run, a person's own plan sent unasked, and a stopped plan that exits 0.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { Command } from "commander";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+// The file reads `plan run` makes, observed: each still reads the file.
+vi.mock("node:fs/promises", async importOriginal => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return { ...actual, readFile: vi.fn(actual.readFile) };
+});
 
 import type { DiscoveryDocument } from "../../../api/command-door/discovery/document";
 import type { PlanOperation } from "../../door-client/plan-on-site";
@@ -271,10 +278,15 @@ describe("nextly plan run, before anything is sent", () => {
     try {
       const file = join(folder, "plan.json");
       writeFileSync(file, `[${" ".repeat(64)}]`);
+      const reads = vi.mocked(readFile);
+      reads.mockClear();
       expect(await readPlan(file, 16)).toEqual({ tooLarge: true });
+      // Refused from its size alone: the file was never read.
+      expect(reads).not.toHaveBeenCalled();
       expect(await readPlan(file, 1024)).toEqual({
         text: `[${" ".repeat(64)}]`,
       });
+      expect(reads).toHaveBeenCalledTimes(1);
       expect(await readPlan(join(folder, "missing.json"), 16)).toEqual({
         unreadable: "no such file",
       });

@@ -862,9 +862,15 @@ describe("the command door's plans", () => {
     });
     expect(door.rows.map(row => row.outcome)).toEqual(["done", "done"]);
 
+    // Two valid operations, one of them carrying a field an item does not
+    // take: refused for that field alone, as the same plan without it runs.
+    const withExtra = publishes(2);
+    const extra = {
+      plan: [withExtra.plan[0], { ...withExtra.plan[1], dryRun: true }],
+    };
     for (const body of [
       { ...publishes(2), operation: SITE_PUBLISH.id },
-      { plan: [{ operation: SITE_PUBLISH.id, input: {}, dryRun: true }] },
+      extra,
     ]) {
       const response = await door.call(
         "POST",
@@ -875,6 +881,13 @@ describe("the command door's plans", () => {
       expect(response.status, JSON.stringify(body)).toBe(400);
       expect((await errorOf(response)).code).toBe("INVALID_INPUT");
     }
+    const without = await door.call(
+      "POST",
+      bearer(door.signIn),
+      undefined,
+      withExtra
+    );
+    expect(without.status).toBe(200);
   });
 
   it("refuses a plan of one or of twenty-one operations naming the cap, before any operation is looked up", async () => {

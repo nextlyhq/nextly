@@ -530,11 +530,16 @@ for (const dialect of getConfiguredTestDialects()) {
       expect(note.run).not.toHaveBeenCalled();
       expect(await stateOf(a)).toBe("draft");
       expect(await requestCount()).toBe(requestsBefore);
-      // The refusing operation's own refused row, as its call alone would write.
+      // The refusing operation's own refused row, as its call alone would
+      // write: naming the plan it was refused on, at that plan's level.
       const rows = await rowsSince(rowsBefore);
       expect(rows.map(row => [row.entryId, factsOf(row).outcome])).toEqual([
         [pin.id, "refused"],
       ]);
+      expect(factsOf(rows[0])).toMatchObject({
+        plan: expect.any(String),
+        level: "change",
+      });
     });
 
     it("runs a plan that needs no page now, in order, and stops at the operation that fails, keeping what ran before it", async () => {

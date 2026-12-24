@@ -102,6 +102,14 @@ type RecordedOperation = Pick<
 >;
 
 /**
+ * What of a plan its run's Activity log row is made from: its ID, its level, and the fingerprint
+ * a bound run is compared by.
+ *
+ * @experimental
+ */
+export type RecordedPlan = Pick<OperationPlan, "id" | "level" | "fingerprint">;
+
+/**
  * The outcome `status` ends with, its exit code read from the one table. A
  * refusal never carries a plan, whatever it was handed: what the plan read is
  * for someone the run may go ahead for.
@@ -456,8 +464,11 @@ function readOnlyForPlan<C extends OperationContext>(context: C): C {
  * takes its level from the one the run went ahead on.
  */
 interface PlansMade {
-  /** The latest made: the run's own, or the fresh one a changed target's refusal made. */
-  latest: OperationPlan | null;
+  /**
+   * The latest made: the run's own, or the fresh one a changed target's refusal made; for a
+   * plan's operation a door settled from its dry run, the plan that dry run was asked about.
+   */
+  latest: RecordedPlan | null;
   /**
    * The plan the run went ahead on, once it did. A fresh plan made after it
    * stopped can read lower (a draft the run published now plans as a read),
@@ -1119,7 +1130,7 @@ const OUT_OF_DATE_CODES: ReadonlySet<string> = new Set([
 function activityOutcomeOf(
   outcome: OperationRunOutcome,
   request: OperationRunRequest,
-  latest: OperationPlan | null
+  latest: RecordedPlan | null
 ): OperationRunActivityOutcome | undefined {
   switch (outcome.status) {
     case "planned":
@@ -1235,13 +1246,19 @@ async function recordRun(
  * How a door settled one operation of a plan from its dry run, outside this
  * path: held for approval with the plan's other operations, in the request
  * `held` names, on the plan the dry run made; or `stopped`, the dry run's own
- * refusal or failure, which ends the whole plan before anything changes.
+ * refusal or failure, which ends the whole plan before anything changes, with
+ * the plan the rules were asked about (`planned`) where it got that far. A
+ * refusal never carries its plan, so the door hands it over apart, for the
+ * row alone.
  *
  * @experimental
  */
 export type SettledPlanItem =
   | { readonly held: ApprovalRequestRef; readonly plan: OperationPlan }
-  | { readonly stopped: OperationRunOutcome };
+  | {
+      readonly stopped: OperationRunOutcome;
+      readonly planned?: RecordedPlan;
+    };
 
 /**
  * Writes the Activity log row of one operation of a plan sent to a door as one
@@ -1272,12 +1289,13 @@ export async function recordPlanItem(
     );
     return;
   }
-  // A refusal carries no plan, so the row names none and takes the declared level.
+  // Refused or failed: the row names the plan the rules were asked about and
+  // takes its level, as a run refused here does; none where planning failed.
   await recordRun(
     op,
     asked,
     settled.stopped,
-    { latest: null, ran: null },
+    { latest: settled.planned ?? null, ran: null },
     dependencies
   );
 }

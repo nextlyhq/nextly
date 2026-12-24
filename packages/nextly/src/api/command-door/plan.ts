@@ -87,7 +87,10 @@ import {
   type OperationRunOutcome,
   type OperationRunRequest,
 } from "../../operations/run/request";
-import { recordPlanItem } from "../../operations/run/run-operation";
+import {
+  recordPlanItem,
+  type RecordedPlan,
+} from "../../operations/run/run-operation";
 import { mayWrite } from "../../operations/start-up-checks";
 import { respondAccepted, respondAction } from "../response-shapes";
 
@@ -137,6 +140,8 @@ interface Planning {
   readonly stopped?: {
     readonly item: PlanItem;
     readonly outcome: OperationRunOutcome;
+    /** The plan the rules were asked about, where planning got that far. */
+    readonly plan?: RecordedPlan;
   };
 }
 
@@ -268,19 +273,40 @@ async function planEach(
   const dependencies = runDependenciesOf(actor, list, caller, origin, deps);
   const planned: PlannedItem[] = [];
   for (const item of items) {
-    const asked = { page: false };
+    const asked: { page: boolean; plan?: RecordedPlan } = { page: false };
+    const rules = siteApprovals(actor.credential, access, environment, () => {
+      asked.page = true;
+      return Promise.resolve(holdable ? { kind: "run" } : null);
+    });
     const outcome = await list.run(
       { ...requestOf(item, actor), dryRun: true },
       {
-        approval: siteApprovals(actor.credential, access, environment, () => {
-          asked.page = true;
-          return Promise.resolve(holdable ? { kind: "run" } : null);
-        }),
+        approval: {
+          decide: question => {
+            // The plan the rules are asked about, kept for the Activity row
+            // of a refusal, which the outcome never carries.
+            if (question.heldPlan !== null) {
+              asked.plan = {
+                id: question.heldPlan.id,
+                fingerprint: question.heldPlan.fingerprint,
+                level: question.level,
+              };
+            }
+            return rules.decide(question);
+          },
+        },
         ...dependencies,
       }
     );
     if (outcome.status !== "planned") {
-      return { planned, stopped: { item, outcome } };
+      return {
+        planned,
+        stopped: {
+          item,
+          outcome,
+          ...(asked.plan === undefined ? {} : { plan: asked.plan }),
+        },
+      };
     }
     if (outcome.plan === undefined) {
       // Every operation here offers a dry run (step 4), so the run path makes
@@ -405,7 +431,7 @@ async function stoppedAnswer(
   dryRun: boolean,
   actor: CommandDoorActor
 ): Promise<Response> {
-  const { item, outcome } = planning.stopped;
+  const { item, outcome, plan } = planning.stopped;
   const error = atItems(
     outcome.status === "refused"
       ? refusalOf(outcome.error)
@@ -419,7 +445,7 @@ async function stoppedAnswer(
     await recordPlanItem(
       item.op,
       requestOf(item, actor),
-      { stopped: outcome },
+      { stopped: outcome, ...(plan === undefined ? {} : { planned: plan }) },
       actor
     );
   }
