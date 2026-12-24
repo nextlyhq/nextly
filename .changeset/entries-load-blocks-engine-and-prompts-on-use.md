@@ -29,4 +29,4 @@
 "@nextlyhq/module-specifiers": patch
 ---
 
-Importing `nextly` or `nextly/runtime` no longer loads the blocks engine's style compiler and CSS parser, or the command line's prompt library, until code that needs them runs. A cold start loads about 120 fewer modules and 3 MB less. Rendering rich text, checking an inline style, and applying a schema at a terminal load them the first time they run, and behave as before.
+Importing `nextly` or `nextly/runtime` no longer loads the blocks engine's style compiler and CSS parser, or the command line's prompt library, until code that needs them runs. A cold start loads about 120 fewer modules and 3 MB less. Rendering rich text, checking an inline style, and applying a schema at a terminal load them the first time they run, and behave as before. On a host that turns `require(esm)` off, as AWS Lambda and Vercel functions do by default, the blocks engine loads when Nextly's services start instead of at import, so the cold start there costs what it did before; the prompt library still waits for first use.
