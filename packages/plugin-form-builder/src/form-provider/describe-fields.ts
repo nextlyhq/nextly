@@ -438,10 +438,19 @@ function requiredWhileShown(
  * sent. `stored` for a hidden field whose value is, or may be, the stored
  * form's, which a page never has.
  */
-export type AnswerType =
+export type AnswerType = (
   | { readonly kind: "number" | "checkbox" | "many" | "files" | "text" }
   | { readonly kind: "consent"; readonly text?: string }
-  | { readonly kind: "plain" | "stored" };
+  | { readonly kind: "plain" | "stored" }
+) & {
+  /**
+   * For a field offering Other: its tick's value and the name its box's
+   * words post under, which the server folds into the answer
+   * (`postedPicks`).
+   */
+  readonly other?: string;
+  readonly otherText?: string;
+};
 
 /** Field types whose answer is kept trimmed. */
 const TRIMMED: ReadonlySet<string> = new Set([
@@ -507,8 +516,13 @@ const ANSWER_TYPES: ReadonlyMap<string, (raw: StoredField) => AnswerType> =
 function answerTypeOf(field: AnyFormField): AnswerType {
   const raw = field as unknown as StoredField;
   const own = ANSWER_TYPES.get(field.type);
-  if (own !== undefined) return own(raw);
-  return { kind: TRIMMED.has(field.type) ? "text" : "plain" };
+  const kind: AnswerType =
+    own !== undefined
+      ? own(raw)
+      : { kind: TRIMMED.has(field.type) ? "text" : "plain" };
+  return otherChoiceOf(field) === undefined
+    ? kind
+    : { ...kind, other: OTHER_VALUE, otherText: otherTextName(field.name) };
 }
 
 /**

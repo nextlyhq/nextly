@@ -54,7 +54,7 @@ import {
   normalizeFormSettings,
 } from "../utils/form-settings";
 import { transformFormData } from "../utils/generate-schema";
-import { foldOtherAnswer } from "../utils/other-choice";
+import { postedPicks } from "../utils/other-choice";
 import { visitorWordsCacheTags } from "../utils/saved-visitor-words";
 import {
   visitorWordsFor,
@@ -492,10 +492,13 @@ function postedValues(
   field: FormFieldDescription,
   answers: FormPost["answers"]
 ): readonly string[] {
-  const sent = (answers.get(field.name) ?? []).filter(value => value !== "");
-  return field.other === undefined
-    ? sent
-    : foldOtherAnswer(sent, answers.get(field.other.textName)?.at(-1));
+  return postedPicks(
+    answers.get(field.name) ?? [],
+    field.other === undefined
+      ? undefined
+      : answers.get(field.other.textName)?.at(-1),
+    field.other?.value
+  );
 }
 
 /** A post's answers as the plugin's JSON address takes a submission's `data`. */

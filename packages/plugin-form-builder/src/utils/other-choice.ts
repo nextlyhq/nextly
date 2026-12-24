@@ -91,15 +91,53 @@ export function foldOtherAnswer(
   picks: readonly string[],
   text: string | undefined
 ): readonly string[] {
+  return foldOther(picks, text, OTHER_VALUE);
+}
+
+/**
+ * {@link foldOtherAnswer}, the Other tick's value handed in, so it reads
+ * nothing outside itself: the plugin's page script carries it as written.
+ */
+export function foldOther(
+  picks: readonly string[],
+  text: string | undefined,
+  otherValue: string
+): readonly string[] {
   const typed = text?.trim() ?? "";
-  if (picks.includes(OTHER_VALUE)) {
+  if (picks.includes(otherValue)) {
     return typed === ""
       ? picks
-      : picks.map(pick => (pick === OTHER_VALUE ? typed : pick));
+      : picks.map(pick => (pick === otherValue ? typed : pick));
   }
   if (picks.length === 0 && typed !== "") return [typed];
   return picks;
 }
+
+/**
+ * What a post sent for a field, as the server reads it: the values sent,
+ * empty ones left out, and, for a field offering Other (`otherValue`, its
+ * tick's value), its tick and its box's words (`text`) as one answer.
+ */
+export function postedPicks(
+  sent: readonly string[],
+  text: string | undefined,
+  otherValue: string | undefined
+): readonly string[] {
+  const values = sent.filter(value => value !== "");
+  return otherValue === undefined
+    ? values
+    : foldOther(values, text, otherValue);
+}
+
+/**
+ * The functions above that read nothing outside themselves and one another,
+ * carried as written into the plugin's page script (`condition-script`), so
+ * a page reads a choice's answer exactly as the server does.
+ */
+export const OTHER_CHOICE_RULES: readonly ((...args: never[]) => unknown)[] = [
+  foldOther,
+  postedPicks,
+];
 
 /**
  * Why a field's answer is refused where it offers Other, or `undefined` for

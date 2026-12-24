@@ -1,0 +1,74 @@
+/**
+ * The server's own functions the conditions' part of the page module
+ * carries, one group per module: each is in the module exactly as written,
+ * and, run on its own in a context with nothing of the server's, answers as
+ * the server's does. So the page holds no second copy of a server rule.
+ */
+import { runInNewContext } from "node:vm";
+
+import { describe, expect, it } from "vitest";
+
+import {
+  OTHER_CHOICE_RULES,
+  OTHER_VALUE,
+  postedPicks,
+} from "../utils/other-choice";
+
+import { botCheckScriptRoute } from "./bot-check-script";
+
+/** A function of the server's, as a group lists it. */
+type Rule = (...args: never[]) => unknown;
+
+/** The module as the plugin's route serves it. */
+async function servedModule(): Promise<string> {
+  const answer = (botCheckScriptRoute().handler as () => Response)();
+  return await answer.text();
+}
+
+/** A group's functions, run on their own: each by its name. */
+function alone(rules: readonly Rule[]): Record<string, Rule> {
+  const names = rules.map(rule => rule.name).join(", ");
+  return runInNewContext(
+    `(() => {\n${rules.map(rule => `const ${rule.name} = ${String(rule)};`).join("\n")}\nreturn { ${names} };\n})()`
+  ) as Record<string, Rule>;
+}
+
+/** Each group, and the answers its functions give, page and server alike. */
+const GROUPS: [string, readonly Rule[], (run: Record<string, Rule>) => void][] =
+  [
+    [
+      "a choice's posted picks, Other folded in (utils/other-choice)",
+      OTHER_CHOICE_RULES,
+      run => {
+        const cases: [string[], string | undefined, string | undefined][] = [
+          [["a", ""], undefined, undefined],
+          [["a", OTHER_VALUE], " Mine ", OTHER_VALUE],
+          [[OTHER_VALUE], "  ", OTHER_VALUE],
+          [[], " typed ", OTHER_VALUE],
+          [["", "b"], "ignored", OTHER_VALUE],
+          [[], undefined, OTHER_VALUE],
+        ];
+        for (const [sent, text, other] of cases) {
+          expect(
+            (run.postedPicks as typeof postedPicks)(sent, text, other)
+          ).toEqual(postedPicks(sent, text, other));
+        }
+      },
+    ],
+  ];
+
+describe("the server's functions the page carries", () => {
+  it.each(GROUPS)(
+    "%s: carried as written, and answering as the server's",
+    async (_, rules, check) => {
+      const served = await servedModule();
+      // Must-be-found: the group names functions at all.
+      expect(rules.length).toBeGreaterThan(0);
+      for (const rule of rules) {
+        expect(rule.name, String(rule)).toMatch(/^[A-Za-z_$][\w$]*$/);
+        expect(served).toContain(`const ${rule.name} = ${String(rule)};`);
+      }
+      check(alone(rules));
+    }
+  );
+});

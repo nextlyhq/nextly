@@ -42,7 +42,7 @@ import {
   CONDITION_RULES,
   fieldsHiddenByCondition,
 } from "../utils/evaluate-conditions";
-import { OTHER_VALUE } from "../utils/other-choice";
+import { OTHER_CHOICE_RULES, postedPicks } from "../utils/other-choice";
 
 /**
  * The server's own condition rules, as one expression the module runs:
@@ -58,6 +58,23 @@ ${CONDITION_RULES.map(rule => `const ${rule.name} = ${String(rule)};`).join("\n"
 return ${fieldsHiddenByCondition.name};
 })()`;
 
+/**
+ * A group of the server's own functions from one module, as one expression
+ * the module runs: each as it is written, under the name it has here (a
+ * bundler may rename them, and their calls to one another follow), in a
+ * scope of its own, giving back `given`.
+ */
+function carried(
+  rules: readonly ((...args: never[]) => unknown)[],
+  given: (...args: never[]) => unknown
+): string {
+  return `(() => {
+const __name = target => target;
+${rules.map(rule => `const ${rule.name} = ${String(rule)};`).join("\n")}
+return ${given.name};
+})()`;
+}
+
 /** The module part. Plain browser JavaScript, its rules the server's own. */
 export const CONDITION_SCRIPT: string = `
 {
@@ -67,6 +84,8 @@ const conditionsHidden = ${RULES};
 // (\`prepareSubmission\`): nextly's own \`stripHtmlTags\`, self-contained,
 // carried as written.
 const stripHtmlTags = ${String(stripHtmlTags)};
+// A field's posted values as the server reads them: the server's own.
+const conditionPicks = ${carried(OTHER_CHOICE_RULES, postedPicks)};
 // The forms readied, kept here rather than marked on the page, as the
 // choices' part keeps its own; each is judged again as it is answered.
 const conditionForms = new Set();
@@ -113,20 +132,13 @@ function conditionField(element) {
   const types = conditionJson(element.dataset.formsAnswerTypes || "{}", {});
   return { element, group, name, logic, slotId, types };
 }
-// A field's posted values, as the server reads them: empty ones left out,
-// a file by its name, and "Other" folded into what was typed in its box.
-function conditionValues(posted, name) {
-  const sent = posted.getAll(name)
-    .map(value => (typeof value === "string" ? value : value.name))
-    .filter(value => value !== "");
-  if (!posted.has(name + ":other")) return sent;
-  const text = posted.getAll(name + ":other").at(-1);
-  const typed = typeof text === "string" ? text.trim() : "";
-  if (sent.includes(${JSON.stringify(OTHER_VALUE)})) {
-    return typed === "" ? sent : sent.map(pick => (pick === ${JSON.stringify(OTHER_VALUE)} ? typed : pick));
-  }
-  if (sent.length === 0 && typed !== "") return [typed];
-  return sent;
+// A field's posted values, as the server reads them (\`postedPicks\`, the
+// server's own): empty ones left out, and "Other" folded into what was typed
+// in its box. A file is read by its name.
+function conditionValues(posted, name, type) {
+  const sent = posted.getAll(name).map(value => (typeof value === "string" ? value : value.name));
+  const text = type.otherText === undefined ? undefined : posted.getAll(type.otherText).at(-1);
+  return conditionPicks(sent, typeof text === "string" ? text : undefined, type.other);
 }
 // A field's answer as the server keeps it for its conditions
 // (\`transformFormData\`), by the kind of answer it gives.
@@ -292,7 +304,7 @@ function judgeConditionsOnce(form) {
   const answers = {};
   const types = Object.assign({}, ...judged.map(field => field.types));
   for (const [name, type] of Object.entries(types)) {
-    const answer = conditionAnswer(type || {}, conditionValues(posted, name));
+    const answer = conditionAnswer(type || {}, conditionValues(posted, name, type || {}));
     if (answer !== undefined) answers[name] = answer;
   }
   let hidden;
