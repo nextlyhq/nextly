@@ -32,7 +32,10 @@
 
 import { isDeepStrictEqual } from "node:util";
 
-import { isAnother } from "../../domains/field-groups/one-instance";
+import {
+  instanceHeld,
+  isAnother,
+} from "../../domains/field-groups/one-instance";
 import {
   fieldGroupTypeKeys,
   readFieldGroupType,
@@ -1241,7 +1244,7 @@ function newInstancesIn(
         // Live's own instance, in the shape the document holds it in, and walked into from there:
         // an instance inside it that live does not hold at its place is new too.
         const placed = inShapeOf(detachData(asLive.get(value)), value);
-        assign(place.holder, place.key, placed);
+        if (isRecord(place.holder)) assign(place.holder, place.key, placed);
         eachReplacedInstance(value, placed, walk, place.at, place.path);
       } else if (isRecord(value)) {
         fresh.add(value);
@@ -1306,23 +1309,27 @@ function replacedRefusal(
   );
 }
 
-/** A field holding one of several field groups, as {@link eachReplacedInstance} meets it. */
+/**
+ * A field holding field groups, or a row of a list of them, as {@link eachReplacedInstance} meets
+ * it.
+ */
 interface ReplacedPlace {
   readonly path: string;
   /** Its value in the document walked. */
   readonly value: unknown;
-  /** Its value in the document walked against, and the record that holds it there. */
+  /** Its value in the document walked against, and the record or list that holds it there. */
   readonly other: unknown;
-  readonly holder: Record<string, unknown>;
+  readonly holder: Record<string, unknown> | readonly unknown[];
   readonly key: string;
   /** Where the field sits, as the definitions are asked of it. */
   readonly at: ShapePlace;
 }
 
 /**
- * What {@link eachReplacedInstance} walks with: the definitions, and what it is told of each such
- * field: one holding another instance than the other document there (`visit`), and one holding
- * no other, which it then walks into (`same`).
+ * What {@link eachReplacedInstance} walks with: the definitions, and what it is told: a field of
+ * several field groups holding another instance than the other document there (`visit`); and a
+ * place holding no other (`same`), which it then walks into: such a field, one of a single field
+ * group holding an instance, or a row of a list of instances paired with the other's by id.
  */
 interface ReplacedWalk {
   readonly definitions: ShapeDefinitions;
@@ -1343,11 +1350,14 @@ function eachReplacedInstance(
   live: unknown,
   walk: ReplacedWalk,
   where: ShapePlace = { path: [] },
-  prefix = ""
+  prefix = "",
+  /** Whether a list here is a field's list of field-group instances. */
+  instancesHere = false
 ): void {
   if (Array.isArray(promoted)) {
-    if (Array.isArray(live))
-      replacedInRows(promoted, live, walk, where, prefix);
+    if (Array.isArray(live)) {
+      replacedInRows(promoted, live, walk, where, prefix, instancesHere);
+    }
     return;
   }
   if (!isRecord(promoted) || !isRecord(live)) return;
@@ -1374,13 +1384,25 @@ function replacedInRows(
   liveRows: readonly unknown[],
   walk: ReplacedWalk,
   where: ShapePlace,
-  prefix: string
+  prefix: string,
+  instancesHere: boolean
 ): void {
   const liveAt = rowPairing(rows, liveRows);
   rows.forEach((row, index) => {
     const at = liveAt(index);
     if (at === undefined) return;
     const path = `${prefix}[${String(index)}]`;
+    // A row of a list of instances paired with the other's by its id is that instance.
+    if (instancesHere) {
+      walk.same?.({
+        path,
+        value: row,
+        other: liveRows[at],
+        holder: liveRows,
+        key: String(at),
+        at: where,
+      });
+    }
     eachReplacedInstance(row, liveRows[at], walk, where, path);
   });
 }
@@ -1409,7 +1431,6 @@ function replacedInFields(
         ? { ...where, path: [...where.path, name] }
         : { ...where, owner: group, path: [name] };
     const path = prefix ? `${prefix}.${key}` : key;
-    const several = walk.definitions.oneOfSeveral(at.owner, at.path);
     const place = {
       path,
       value: promoted[key],
@@ -1418,13 +1439,80 @@ function replacedInFields(
       key,
       at,
     };
-    if (several && isAnother(promoted[key], live[key])) {
-      walk.visit(place);
-      continue;
-    }
-    if (several) walk.same?.(place);
-    eachReplacedInstance(promoted[key], live[key], walk, at, path);
+    if (toldAtField(walk, place)) continue;
+    eachReplacedInstance(
+      promoted[key],
+      live[key],
+      walk,
+      at,
+      path,
+      walk.definitions.holdsGroups(at.owner, at.path)
+    );
   }
+}
+
+/**
+ * Tell `walk` of one field of {@link replacedInFields}: true where it holds another instance than
+ * the other document there (`visit`), which is not walked into; otherwise, where it holds the same
+ * instance, `same` is told before it is walked into: of several field groups, not another; of a
+ * single one, the one its field holds, under any id, as its save updates it in place. A list's
+ * rows are paired as it is walked.
+ */
+function toldAtField(walk: ReplacedWalk, place: ReplacedPlace): boolean {
+  const { owner, path } = place.at;
+  const several = walk.definitions.oneOfSeveral(owner, path);
+  if (several && isAnother(place.value, place.other)) {
+    walk.visit(place);
+    return true;
+  }
+  const single =
+    !several &&
+    walk.definitions.holdsGroups(owner, path) &&
+    isRecord(place.value);
+  if (several || single) walk.same?.(place);
+  return false;
+}
+
+/**
+ * How each field-group instance `document` holds stands against `stored`, the document as it is
+ * stored, at every depth the definitions name a field holding field groups, told by the one walk
+ * that tells a replaced instance (`eachReplacedInstance`):
+ * - `same`: the instance `stored` holds at its place, which a write updates;
+ * - `replaced`: one put in place of another instance of a field of several field groups, with
+ *   every instance it holds, which a write creates in place of the stored one;
+ * any other is one `stored` holds nothing at the place of (a row or an instance the write adds),
+ * which a write creates. `stored` is lined up with `document` first, as a save lines it up.
+ */
+export function instancesAgainstStored(
+  document: Record<string, unknown>,
+  stored: Record<string, unknown>,
+  definitions: ShapeDefinitions
+): { same: WeakSet<object>; replaced: WeakSet<object> } {
+  const same = new WeakSet<object>();
+  const replaced = new WeakSet<object>();
+  const lined = inShapeOf(stored, document, { definitions, path: [] });
+  eachReplacedInstance(document, lined, {
+    definitions,
+    visit: place => everyRecordIn(instanceHeld(place.value), replaced),
+    same: place => {
+      const value = instanceHeld(place.value);
+      if (isRecord(value) && isRecord(instanceHeld(place.other))) {
+        same.add(value);
+      }
+    },
+  });
+  return { same, replaced };
+}
+
+/** Add `value`, where it is a record, and every record it holds at any depth, to `into`. */
+function everyRecordIn(value: unknown, into: WeakSet<object>): void {
+  if (Array.isArray(value)) {
+    for (const item of value) everyRecordIn(item, into);
+    return;
+  }
+  if (!isRecord(value)) return;
+  into.add(value);
+  for (const key of Object.keys(value)) everyRecordIn(value[key], into);
 }
 
 /**

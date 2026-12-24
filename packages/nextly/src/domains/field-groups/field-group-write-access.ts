@@ -17,6 +17,7 @@ import {
   type AddressableField,
 } from "../../shared/addressable-fields";
 import {
+  instancesAgainstStored,
   isRecord,
   keepDeniedAtStored,
   refuseIdlessBesideKept,
@@ -188,6 +189,10 @@ export async function keepDeniedAtStoredOnUpdate(params: {
     // What the definitions say of each field, a field group's own included, so a field's one
     // instance sent without its id is the stored one at any depth.
     definitions: shapeDefinitionsIn(params.fields, slug => groups.get(slug)),
+    // An inline instance put in place of the stored one is created, so nothing of the stored one
+    // is kept in it, a value its create rules deny included, as an instance in its own table is
+    // written. Told by every field group the entity reaches, where any field group has a rule.
+    replacedAsNew: await replacedShapes(params),
   });
   // The paths that now hold the row's own value, for the whole-number rule
   // to leave to the row: the write is judged after this, and a legacy
@@ -204,6 +209,31 @@ export async function keepDeniedAtStoredOnUpdate(params: {
   for (const key of Object.keys(params.data)) delete params.data[key];
   Object.assign(params.data, kept);
   return { storedPaths, storedValues, putBack };
+}
+
+/**
+ * The definitions an update's inline instances are told by (`keepDeniedAtStored`'s
+ * `replacedAsNew`): every field group the entity reaches, read on the write's own connection, where
+ * any field group declares a rule; none otherwise, as no rule can deny a value to keep.
+ */
+async function replacedShapes(params: {
+  fields: readonly FieldConfig[];
+  source: FieldGroupFieldsSource | undefined;
+  executor?: unknown;
+}) {
+  if (
+    !anyFieldGroupHasAccessRule("create") &&
+    !anyFieldGroupHasAccessRule("update")
+  ) {
+    return undefined;
+  }
+  if (!reachesFieldGroup(params.fields)) return undefined;
+  const fieldGroupFields = await resolveFieldGroupFields(
+    params.fields,
+    params.source,
+    params.executor
+  );
+  return shapeDefinitionsIn(params.fields, slug => fieldGroupFields.get(slug));
 }
 
 /**
@@ -496,7 +526,11 @@ export async function applyInlineFieldGroupWriteAccess(params: {
 }): Promise<void> {
   const { access, operation } = params;
   if (access.overrideAccess) return;
-  if (!anyFieldGroupHasAccessRule(operation)) return;
+  // An update creates the inline instances its stored document does not hold, so their create
+  // rules are asked too.
+  const creates =
+    params.stored !== undefined && anyFieldGroupHasAccessRule("create");
+  if (!anyFieldGroupHasAccessRule(operation) && !creates) return;
   const fieldGroupFields = await resolveFieldGroupFields(
     params.fields,
     params.source,
@@ -513,8 +547,36 @@ export async function applyInlineFieldGroupWriteAccess(params: {
     existing: params.stored
       ? await storedInstanceKeys(params.stored, params.fields, fieldGroupFields)
       : undefined,
+    against: params.stored
+      ? againstStored(
+          params.data,
+          params.stored,
+          params.fields,
+          fieldGroupFields
+        )
+      : undefined,
   });
 }
+
+/**
+ * How each instance `data` holds stands against `stored` (`instancesAgainstStored`), by the
+ * definitions of `fields` and the field groups they reach: what an inline instance is judged as.
+ */
+function againstStored(
+  data: Record<string, unknown>,
+  stored: Record<string, unknown>,
+  fields: readonly FieldConfig[],
+  fieldGroupFields: FieldGroupFieldsBySlug
+): InlineStanding {
+  return instancesAgainstStored(
+    data,
+    stored,
+    shapeDefinitionsIn(fields, slug => fieldGroupFields.get(slug))
+  );
+}
+
+/** Which inline instances a write holds as stored, and which in place of a stored one. */
+type InlineStanding = ReturnType<typeof instancesAgainstStored>;
 
 /**
  * The schemas of the field groups `fields` reach, looked up once each, on the
@@ -644,6 +706,12 @@ export async function applyFieldGroupWriteAccessToDocument(params: {
     access: params.access,
     inlineOnly: false,
     existing: await storedInstanceKeys(
+      params.live,
+      params.fields,
+      params.fieldGroupFields
+    ),
+    against: againstStored(
+      params.document,
       params.live,
       params.fields,
       params.fieldGroupFields
@@ -839,6 +907,13 @@ export async function keepDeniedFieldGroupsInDraft(params: {
         access: params.access,
         inlineOnly: false,
         existing,
+        // An inline instance told against the live document too, as the publish's save tells it.
+        against: againstStored(
+          document,
+          live,
+          params.fields,
+          params.fieldGroupFields
+        ),
       }),
     // An instance the draft puts in place of a field's one instance is held as the publish's
     // field-group save will write it, a new row: nothing of the instance it replaces is kept in
@@ -1671,17 +1746,25 @@ function standingOf(
     created: WeakSet<object>;
     replaced: WeakSet<object>;
     identity: WeakMap<object, string>;
-  }
+  },
+  against: InlineStanding | undefined
 ): { isNew: boolean; storedId: string | undefined; asUpdateToo: boolean } {
   const { instance, inline, outer } = reached;
   if (inline) {
+    // Told against the stored document where the write has one: an inline instance it does not
+    // hold at that place as the same instance (`instancesAgainstStored`) is created by the write,
+    // a row or an instance it adds, or one put in place of the stored one.
+    const placed = against !== undefined && !against.same.has(instance);
     return {
-      isNew: outer !== undefined && seen.created.has(outer),
+      isNew: (outer !== undefined && seen.created.has(outer)) || placed,
       storedId: undefined,
-      // Held in an instance put in place of the stored one: created with it, and judged by its
-      // update rules as well, as the stored instance's values are, so a value set once and then
-      // kept from the writer is not set by replacing an instance where it is empty.
-      asUpdateToo: outer !== undefined && seen.replaced.has(outer),
+      // Held in an instance put in place of the stored one, or put in place of one itself:
+      // created, and judged by its update rules as well, as the stored instance's values are, so
+      // a value set once and then kept from the writer is not set by replacing an instance where
+      // it is empty.
+      asUpdateToo:
+        (outer !== undefined && seen.replaced.has(outer)) ||
+        against?.replaced.has(instance) === true,
     };
   }
   const { match, newRow, parent } = rowStanding(
@@ -1831,12 +1914,17 @@ async function judgeFieldGroupInstances(params: {
    * The instances already stored in their own tables
    * (`storedInstanceKeys`). Given, one in its own table that is not among
    * them is new, and judged as a create; an inline one has no row of its own,
-   * and is created with the instance it is held in when that one is new, and
-   * otherwise takes `operation`, the document's.
+   * and is created with the instance it is held in when that one is new.
    */
   existing?: ReadonlyMap<string, string>;
+  /**
+   * How each instance stands against the stored document (`againstStored`). Given, an inline one
+   * the stored document does not hold at its place is created too; absent, an inline one not
+   * created with its outer instance takes `operation`, the document's.
+   */
+  against?: InlineStanding;
 }): Promise<void> {
-  const { access, existing } = params;
+  const { access, existing, against } = params;
   const seen = {
     created: new WeakSet<object>(),
     replaced: new WeakSet<object>(),
@@ -1851,7 +1939,8 @@ async function judgeFieldGroupInstances(params: {
       const { isNew, storedId, asUpdateToo } = standingOf(
         reached,
         existing,
-        seen
+        seen,
+        against
       );
       if (params.inlineOnly && !inline) return;
       const judge = (operation: "create" | "update") =>
