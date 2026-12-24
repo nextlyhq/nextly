@@ -135,47 +135,68 @@ interface RoutedWrite {
   params: string[];
 }
 
+/**
+ * Whether anything is answered at or below this prefix: there, after one or
+ * two ids, or after one more of `words`, as `/files/:slug/uploads` is
+ * answered only after the word that follows a slug.
+ */
+function leadsSomewhere(params: string[], words: readonly string[]): boolean {
+  return (
+    outcomes(params) !== "" ||
+    words.some(word => outcomes([...params, word]) !== "")
+  );
+}
+
+/** Note each write the parser answers at `params`, the first path kept. */
+function noteWrites(params: string[], found: Map<string, RoutedWrite>): void {
+  for (const verb of WRITES) {
+    const parsed = answers(params, verb);
+    if (parsed === null) continue;
+    const key = `${verb} ${parsed.service}.${parsed.method}`;
+    if (found.has(key)) continue;
+    found.set(key, {
+      verb,
+      service: parsed.service!,
+      method: parsed.method!,
+      params,
+    });
+  }
+}
+
+/**
+ * The prefixes one segment longer worth following. The id goes on wherever
+ * anything follows it. A word goes on only where it routes differently from
+ * an id there: a word read as a slug or an id would repeat the id's branch
+ * once per word.
+ */
+function longerPrefixes(
+  params: string[],
+  words: readonly string[]
+): string[][] {
+  const asId = outcomes([...params, ID]);
+  const longer = leadsSomewhere([...params, ID], words)
+    ? [[...params, ID]]
+    : [];
+  for (const word of words) {
+    const said = outcomes([...params, word]);
+    if (said !== "" && said !== asId) longer.push([...params, word]);
+  }
+  return longer;
+}
+
 /** Every distinct write the router's table answers, with one path for each. */
 function enumerateWrites(): RoutedWrite[] {
   const words = routerWords();
-  /**
-   * Whether anything is answered at or below this prefix: there, after one
-   * or two ids, or after one more word, as `/files/:slug/uploads` is answered
-   * only after the word that follows a slug.
-   */
-  const leadsSomewhere = (params: string[]): boolean =>
-    outcomes(params) !== "" ||
-    words.some(word => outcomes([...params, word]) !== "");
   const found = new Map<string, RoutedWrite>();
-  let frontier = words.filter(word => leadsSomewhere([word])).map(w => [w]);
+  let frontier = words
+    .filter(word => leadsSomewhere([word], words))
+    .map(word => [word]);
   for (let depth = 1; depth <= MAX_DEPTH && frontier.length > 0; depth += 1) {
-    const next: string[][] = [];
-    for (const params of frontier) {
-      for (const verb of WRITES) {
-        const parsed = answers(params, verb);
-        if (parsed === null) continue;
-        const key = `${verb} ${parsed.service}.${parsed.method}`;
-        if (!found.has(key)) {
-          found.set(key, {
-            verb,
-            service: parsed.service!,
-            method: parsed.method!,
-            params,
-          });
-        }
-      }
-      if (depth === MAX_DEPTH) continue;
-      // The id goes on wherever anything follows it. A word goes on only
-      // where it routes differently from an id there: a word read as a slug
-      // or an id would repeat the id's branch once per word.
-      const asId = outcomes([...params, ID]);
-      if (leadsSomewhere([...params, ID])) next.push([...params, ID]);
-      for (const word of words) {
-        const said = outcomes([...params, word]);
-        if (said !== "" && said !== asId) next.push([...params, word]);
-      }
-    }
-    frontier = next;
+    for (const params of frontier) noteWrites(params, found);
+    frontier =
+      depth === MAX_DEPTH
+        ? []
+        : frontier.flatMap(params => longerPrefixes(params, words));
   }
   return [...found.values()];
 }
@@ -549,5 +570,66 @@ describe("the session-write checks reach every write handler the package exports
     // The control: the media handlers' writes are among them.
     expect(writes).toContain("POST ./api/media-handlers createMediaHandlers");
     expect(escaped).toEqual([]);
+  });
+});
+
+describe("a session cookie whose value cannot be decoded", () => {
+  const MALFORMED = "nextly_session=%";
+
+  async function answerOf(response: Promise<Response>) {
+    const answered = await response;
+    const body = (await answered.json()) as { error?: { code?: string } };
+    return {
+      status: answered.status,
+      type: answered.headers.get("content-type"),
+      code: body.error?.code,
+    };
+  }
+
+  it("gets the canonical error answer on an exported write, not a throw", async () => {
+    const { POST } = (await import("../../api/email-templates")) as {
+      POST: (request: Request) => Promise<Response>;
+    };
+    const answer = await answerOf(
+      POST(
+        new Request(`${OWN_ORIGIN}/admin/api/email-templates`, {
+          method: "POST",
+          headers: {
+            cookie: MALFORMED,
+            origin: OTHER_ORIGIN,
+            "content-type": "application/json",
+          },
+          body: "{}",
+        })
+      )
+    );
+    // A credential that verifies as nobody: asked to sign in, in the
+    // canonical envelope.
+    expect(answer).toEqual({
+      status: 401,
+      type: "application/problem+json",
+      code: "AUTH_REQUIRED",
+    });
+  });
+
+  it("gets the canonical error answer on a routed write, not a throw", async () => {
+    const path = ["collections", "posts", "entries"];
+    const answer = await answerOf(
+      handlers.POST(
+        new Request(`${OWN_ORIGIN}/api/${path.join("/")}`, {
+          method: "POST",
+          headers: {
+            cookie: MALFORMED,
+            origin: OTHER_ORIGIN,
+            "content-type": "application/json",
+          },
+          body: "{}",
+        }),
+        { params: Promise.resolve({ params: path }) }
+      )
+    );
+    expect(answer.type).toBe("application/problem+json");
+    expect(answer.code).toBe("AUTH_REQUIRED");
+    expect(answer.status).toBe(401);
   });
 });

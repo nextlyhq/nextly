@@ -30,11 +30,7 @@ import { handleChallengeResolve } from "./challenge-resolve";
 import { handleChangePassword } from "./change-password";
 import { handleCsrf } from "./csrf";
 import { handleForgotPassword } from "./forgot-password";
-import {
-  buildAuthErrorResponse,
-  csrfFailure,
-  jsonResponse,
-} from "./handler-utils";
+import { buildAuthErrorResponse } from "./handler-utils";
 import type { RefreshTokenRecord } from "./issue-session";
 import { handleLogin } from "./login";
 import { handleLogout } from "./logout";
@@ -488,16 +484,16 @@ function handleAuthPost(
         // A refresh sets new session cookies: it takes no token, since the
         // admin's silent refresh has none to send, but it must come from this
         // site or an allowed origin, as every other auth write must.
+        // Refused as every CSRF failure is, its status from the error code.
         return validateOrigin(request, deps.allowedOrigins)
           ? handleRefresh(request, deps)
           : Promise.resolve(
-              jsonResponse(403, {
-                error: csrfFailure(request, {
-                  valid: false,
-                  error: "Invalid request origin",
-                  reason: "origin",
+              buildAuthErrorResponse(
+                NextlyError.csrfFailed({
+                  logContext: { reason: "refresh-cross-site" },
                 }),
-              })
+                readOrGenerateRequestId(request)
+              )
             );
       case "setup":
         // Setup is not on the limited paths: a valid token must open it
