@@ -62,6 +62,8 @@ const WORKFLOW = path.join(
   "integration.yml"
 );
 const SCRIPT = path.join(HERE, "run-with-budget.sh");
+/** The workflow's path from the repository root, for the reader's errors. */
+const WORKFLOW_NAME = path.relative(path.join(HERE, ".."), WORKFLOW);
 
 const LANE = /\blane:test:integration:([a-z0-9]+)/;
 const WRAPPER = "scripts/run-with-budget.sh";
@@ -153,7 +155,7 @@ describe("integration.yml", () => {
   it("invokes a lane for at least every dialect the suite is known to run", () => {
     // The floor. Without it, a reader that returned nothing would make every
     // "for each leg" assertion below vacuously true.
-    const invoked = workflowSteps(workflow).flatMap(step =>
+    const invoked = workflowSteps(workflow, WORKFLOW_NAME).flatMap(step =>
       dialectsInvoked(step.block)
     );
 
@@ -165,7 +167,7 @@ describe("integration.yml", () => {
   it("runs EVERY lane it invokes through the budget wrapper", () => {
     // Derived from the workflow — named steps and anonymous ones alike — so a
     // dialect added later is covered without anybody editing this file.
-    const bare = workflowSteps(workflow).flatMap(step =>
+    const bare = workflowSteps(workflow, WORKFLOW_NAME).flatMap(step =>
       bareInvocations(step.name, step.block)
     );
 
