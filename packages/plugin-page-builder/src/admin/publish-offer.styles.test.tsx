@@ -24,6 +24,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import type { JSX } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,11 +33,14 @@ import type { DesignChangeMark, EditorSiteStyle } from "../site-style-drafts";
 
 import {
   afterDesignPublish,
+  BANNER,
   CARD,
   CARD_SIZE,
   liveCss,
   NOTE,
   pageWearing,
+  siteWithChangedLead,
+  siteWithNew,
   siteWithNewCard,
 } from "./page-style.fixture";
 
@@ -297,6 +301,91 @@ describe("the page's Publish, with a style it wears waiting to be published", ()
     );
     await act(() => going);
     expect(site.designPublishes).toEqual([["style:s-card"]]);
+  });
+});
+
+describe("the page's Publish, with the ★ look its block draws with changed", () => {
+  it("offers the look's design change, though the block names no style", async () => {
+    site.stored = siteWithChangedLead();
+    drawEditor(pageWearing());
+    const going = startPublish();
+
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain(
+      "This page uses a shared style with design changes that aren't published"
+    );
+    expect(dialog.textContent).toContain("Lead text");
+    fireEvent.click(
+      screen.getByRole("button", { name: "Publish page with design changes" })
+    );
+    await act(() => going);
+    expect(site.designPublishes).toEqual([["style:s-lead"]]);
+  });
+});
+
+describe("the page's Publish, with the site's other design changes waiting too", () => {
+  /**
+   * Answers the first question asked by publishing what it offers, the
+   * page's or the site's, and calls the publish off at the second.
+   */
+  async function publishFirstThenCancel(): Promise<void> {
+    const first = await screen.findByRole("alertdialog");
+    const pageAsks =
+      within(first).queryByRole("checkbox", {
+        name: "Publish design changes too",
+      }) !== null;
+    fireEvent.click(
+      within(first).getByRole("button", {
+        name: pageAsks
+          ? "Publish page with design changes"
+          : DESIGN_CHANGES_OFFER_WORDS.with,
+      })
+    );
+    // The other question, then called off.
+    if (pageAsks) {
+      await screen.findByText(DESIGN_CHANGES_OFFER_WORDS.title(1));
+    } else {
+      await screen.findByRole("checkbox", {
+        name: "Publish design changes too",
+      });
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  }
+
+  it.each(["page first", "companion first"] as const)(
+    "publishes no design change when the second question is called off (%s)",
+    async order => {
+      // Feature card is the page's; Hero banner waits for the site.
+      site.stored = siteWithNew([CARD, BANNER]);
+      drawEditor(pageWearing(CARD.id), order);
+      const going = startPublish();
+
+      await publishFirstThenCancel();
+      await act(async () => {
+        await expect(going).rejects.toMatchObject({ name: "AbortError" });
+      });
+      expect(site.designPublishes).toEqual([]);
+      expect(visitorCss()).not.toContain(CARD_SIZE);
+    }
+  );
+
+  it("publishes both answers' design changes once, after both are answered", async () => {
+    site.stored = siteWithNew([CARD, BANNER]);
+    drawEditor(pageWearing(CARD.id));
+    const going = startPublish();
+
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: "Publish page with design changes",
+      })
+    );
+    fireEvent.click(
+      await screen.findByRole("button", {
+        name: DESIGN_CHANGES_OFFER_WORDS.with,
+      })
+    );
+    await act(() => going);
+    expect(site.designPublishes).toEqual([["style:s-card", "style:s-banner"]]);
   });
 });
 

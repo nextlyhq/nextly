@@ -834,8 +834,10 @@ function OfferSectionBody({
       planned.stillOn();
       await publishWithPage(
         {
-          styles: styles.changes,
-          styleItems: styles.items,
+          design:
+            styles.changes === null
+              ? null
+              : { items: styles.items, publish: styles.changes.publish },
           parts: planned.parts,
           readiness: planned.readiness,
         },

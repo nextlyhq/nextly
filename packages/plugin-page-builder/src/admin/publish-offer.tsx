@@ -71,8 +71,10 @@ import type {
 
 import type { DesignChangeItem } from "./editor/design/design-changes";
 import {
+  askOtherDesignChanges,
   askPageStyles,
   lendPageSource,
+  type OtherDesignChanges,
   type PageStyleChanges,
 } from "./page-style-question";
 import {
@@ -217,6 +219,10 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
         // An answer about a draft since edited is not put to the author.
         if (!unchanged()) continue;
         const choice = await ask(readiness, styles);
+        // The site's other waiting design changes, asked after this question
+        // and published with its answer once both are in: called off at
+        // either, nothing is published.
+        const others = await askOtherDesignChanges(latest.current.form);
         // Nothing goes live for a store a failed write will refuse: the page
         // would stay as it was while its parts went live without it.
         if (!(await live.writesSettled())) return;
@@ -224,7 +230,7 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
         // again, or refused, has put nothing live without its page.
         if (!unchanged()) continue;
         await publishWithPage(
-          chosenWithPage(choice, readiness, styles),
+          chosenWithPage(choice, readiness, styles, others),
           subject
         );
         // Made again just before the write, after the steps that run after
@@ -247,19 +253,40 @@ export function usePublishOffer(input: PublishOfferInput): JSX.Element {
   );
 }
 
-/** What `choice` puts live with the page, as one publish puts it. */
+/**
+ * What `choice` and the answer about the site's other design changes put
+ * live with the page, as one publish puts it: every design change chosen in
+ * either, published together.
+ */
 function chosenWithPage(
   choice: PublishChoice | null,
   readiness: PublishReadinessResponse | null,
-  styles: PageStyleChanges | null
+  styles: PageStyleChanges | null,
+  others: OtherDesignChanges | null = null
 ): ChosenWithPage {
   const answered = choice === null || choice.kind === "cancel" ? null : choice;
   return {
-    styles,
-    styleItems: answered?.styles ?? [],
+    design: designChosen(answered?.styles ?? [], styles, others),
     parts: answered?.kind === "with" ? answered.dependencies : [],
     readiness,
   };
+}
+
+/**
+ * The design changes the page's answer chose, `fromPage`, with those chosen
+ * in the answer about the site's others, and how to publish them: null when
+ * neither chose one.
+ */
+function designChosen(
+  fromPage: readonly DesignChangeItem[],
+  styles: PageStyleChanges | null,
+  others: OtherDesignChanges | null
+): ChosenWithPage["design"] {
+  const items = [...fromPage, ...(others?.items ?? [])];
+  const publish = styles?.publish ?? others?.publish;
+  return publish === undefined || items.length === 0
+    ? null
+    : { items, publish };
 }
 
 /**

@@ -20,13 +20,16 @@
  */
 import {
   documentTokenUsage,
+  namedClassesRead,
   ownLooksRead,
   selectNodes,
   resolveComponentInstances,
+  starredLookReach,
   siteTextUses,
   styleEnvelopeProperties,
   styleEnvelopeTokens,
   tokenIdentity,
+  usableNamedClasses,
   type BlockDocument,
   type ComponentLookup,
   type DocumentLimits,
@@ -58,6 +61,8 @@ interface PageReading {
   readonly worn: Set<string>;
   /** The block types it draws. */
   readonly types: Set<string>;
+  /** Each block it draws, by its type and the classes it lists. */
+  readonly blocks: { readonly type: string; readonly classes: unknown[] }[];
 }
 
 /** Walks every document the page draws, once. */
@@ -71,25 +76,33 @@ function readPage(
     properties: new Set(),
     worn: new Set(),
     types: new Set(),
+    blocks: [],
   };
   for (const part of parts) readPart(part, limits, classes, reading);
   return reading;
 }
 
 /**
- * The site's shared styles the page draws with: those its blocks wear, and
- * the site's own look of each block type it draws, which no block names.
- * A worn id the site holds no style for draws nothing, so it is not one.
+ * The site's shared styles the page draws with: those its blocks wear, the
+ * site's own look of each block type it draws, and each type's ★ look on its
+ * blocks wearing none of the type's looks, which no block names either: the
+ * blocks the compiler's ★ rule reaches, by the engine's one selection of
+ * them (`starredLookReach`), over the classes a compile writes. A worn id
+ * the site holds no style for draws nothing, so it is not one.
  */
 function stylesDrawn(
   reading: PageReading,
   classes: readonly NamedClass[]
 ): NamedClass[] {
+  const written = usableNamedClasses(namedClassesRead(classes));
   return [
     ...classes.filter(style => reading.worn.has(style.id)),
     ...ownLooksRead(classes).filter(
       look => look.blockType !== undefined && reading.types.has(look.blockType)
     ),
+    ...starredLookReach(written, reading.blocks)
+      .filter(reach => reach.reached.length > 0)
+      .map(reach => reach.look),
   ];
 }
 
@@ -161,8 +174,12 @@ function readPart(
   for (const id of usage.ids) into.ids.add(id);
   for (const property of usage.properties) into.properties.add(property);
   for (const id of classUsageOf(rendered, limits).ids) into.worn.add(id);
-  for (const entry of selectNodes(rendered, limits).nodes) {
-    into.types.add(entry.node.type);
+  for (const { node } of selectNodes(rendered, limits).nodes) {
+    into.types.add(node.type);
+    into.blocks.push({
+      type: node.type,
+      classes: Array.isArray(node.classes) ? node.classes : [],
+    });
   }
 }
 

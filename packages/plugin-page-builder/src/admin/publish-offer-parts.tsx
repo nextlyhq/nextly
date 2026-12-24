@@ -113,12 +113,17 @@ export async function publishChosen(
   return { published, refused };
 }
 
+/** The design changes chosen to go live with a page, and how they are published. */
+export interface ChosenDesignChanges {
+  /** Every one chosen, in every question that asked: published in one go. */
+  readonly items: readonly DesignChangeItem[];
+  readonly publish: (items: readonly DesignChangeItem[]) => Promise<void>;
+}
+
 /** What the author chose to go live with a page, as one publish puts it. */
 export interface ChosenWithPage {
-  /** The design changes on the styles the page draws with, where any wait. */
-  readonly styles: PageStyleChanges | null;
-  /** Those of them chosen to go too. */
-  readonly styleItems: readonly DesignChangeItem[];
+  /** The design changes chosen to go too; null where none was. */
+  readonly design: ChosenDesignChanges | null;
   /** The parts chosen to go too, in the order they are published. */
   readonly parts: readonly UnpublishedDependency[];
   /** The answer that named the parts. */
@@ -127,22 +132,24 @@ export interface ChosenWithPage {
 
 /**
  * Puts live what the author chose to go with a page, before it goes, in the
- * one order every publish question uses, once every check has been made:
- * the design changes first, as listed, so a refusal (someone changed one
- * since, which it names) leaves nothing live, the parts and the page
- * included; then the parts, each as the author. Called off between them,
- * nothing more is published.
+ * one order every publish question uses, once every question is answered
+ * and every check made: the design changes first, every one chosen in one
+ * publish, as listed, so a refusal (someone changed one since, which it
+ * names) leaves nothing live, the parts and the page included; then the
+ * parts, each as the author. Called off between them, nothing more is
+ * published.
  */
 export async function publishWithPage(
   chosen: ChosenWithPage,
   subject: PublishSubject,
   signal?: AbortSignal
 ): Promise<void> {
-  if (chosen.styles !== null && chosen.styleItems.length > 0) {
+  const { design } = chosen;
+  if (design !== null && design.items.length > 0) {
     if (signal?.aborted === true) {
       throw new DOMException("The publish was called off.", "AbortError");
     }
-    await chosen.styles.publish(chosen.styleItems);
+    await design.publish(design.items);
   }
   if (chosen.parts.length > 0 && chosen.readiness !== null) {
     const result = await publishChosen(chosen.parts, signal);

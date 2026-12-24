@@ -60,13 +60,39 @@ export const NOTE: NamedClass = {
   styles: { base: { base: { fontSize: "0.875rem" } } },
 };
 
-/** A page whose one block wears the style `style` names. */
-export function pageWearing(style: string): BlockDocument {
+/**
+ * The ★ look of a text block, as the site published it: what a text block
+ * wearing none of its type's looks draws with, though it names none.
+ */
+const LEAD_PUBLISHED: NamedClass = {
+  id: "s-lead",
+  slug: "lead-text",
+  label: "Lead text",
+  orderIndex: 3,
+  blockType: "core/text",
+  starred: true,
+  styles: { base: { base: { fontSize: "1.0625rem" } } },
+};
+
+/** The text block's ★ look, changed since the site last published. */
+const LEAD: NamedClass = {
+  ...LEAD_PUBLISHED,
+  styles: { base: { base: { fontSize: "1.1875rem" } } },
+};
+
+/** A page whose one block wears the style `style` names, or none. */
+export function pageWearing(style?: string): BlockDocument {
   return {
     formatVersion: DOCUMENT_FORMAT_VERSION,
     kind: "page",
     nodes: [
-      { id: "n1", type: "core/text", version: 1, props: {}, classes: [style] },
+      {
+        id: "n1",
+        type: "core/text",
+        version: 1,
+        props: {},
+        ...(style === undefined ? {} : { classes: [style] }),
+      },
     ],
   };
 }
@@ -76,15 +102,28 @@ export function siteWithNewCard(): EditorSiteStyle {
   return siteWithNew([CARD]);
 }
 
+/** The site once the text block's ★ look changed: nothing else waits. */
+export function siteWithChangedLead(): EditorSiteStyle {
+  return siteDrafted([NOTE, LEAD_PUBLISHED], [NOTE, LEAD]);
+}
+
 /** The site once `made` were made: Quiet note was published before. */
 export function siteWithNew(made: readonly NamedClass[]): EditorSiteStyle {
-  const published = { tokens: null, fonts: null, classes: [NOTE] };
-  const sections = { tokens: null, fonts: null, classes: [NOTE, ...made] };
+  return siteDrafted([NOTE], [NOTE, ...made]);
+}
+
+/** The site with `drafted` as its styles, `published` as the live ones. */
+function siteDrafted(
+  published: readonly NamedClass[],
+  drafted: readonly NamedClass[]
+): EditorSiteStyle {
+  const live = { tokens: null, fonts: null, classes: published };
+  const sections = { tokens: null, fonts: null, classes: drafted };
   return {
     ...sections,
     breakpoints: null,
     designChanges: draftedChanges(NO_DESIGN_CHANGES, {
-      before: published,
+      before: live,
       after: sections,
       by: "ana",
       at: "2026-12-24T08:00:00.000Z",

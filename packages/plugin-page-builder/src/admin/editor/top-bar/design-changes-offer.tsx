@@ -24,6 +24,11 @@
  * (`publish-offer`). This companion lends that question how to read and
  * publish them (`page-style-question`), and offers the rest.
  *
+ * Where the page's question asks for the document, it asks this one too,
+ * after its own, through what this lends, and publishes every design change
+ * chosen in both once both are answered: cancelling either publishes none.
+ * This asks on its own only where no page's question does.
+ *
  * @module admin/editor/top-bar/design-changes-offer
  */
 import {
@@ -46,7 +51,12 @@ import * as React from "react";
 import { PAGE_BUILDER_PLUGIN_NAME } from "../../../library-contract";
 import { readSiteStyleRecord } from "../../../site-style-record";
 import { readDocumentLimits } from "../../page-render-inputs";
-import { lendPageStyleReader, pageSourceOf } from "../../page-style-question";
+import {
+  lendOtherDesignChanges,
+  lendPageStyleReader,
+  pageSourceOf,
+  type OtherDesignChanges,
+} from "../../page-style-question";
 import { PUBLISHING_ACTIONS } from "../../publishing-actions";
 import {
   useDesignChanges,
@@ -74,12 +84,16 @@ type OfferChoice = "with" | "without" | "cancel";
 
 /**
  * The offer over a given set of changes, asked before every publish while
- * mounted inside a document editor; drawn by tests as it is.
+ * mounted inside a document editor; drawn by tests as it is. Given the
+ * document's form (`control`), it lends its question to the page's, which
+ * asks it after its own where it asks.
  */
 export function DesignChangesOfferFor({
   changes,
+  control,
 }: {
   changes: DesignChanges;
+  control?: object;
 }): React.JSX.Element {
   const latest = React.useRef(changes);
   React.useEffect(() => {
@@ -101,28 +115,44 @@ export function DesignChangesOfferFor({
     []
   );
 
+  // The question, answered with the changes chosen: asked only of someone
+  // who may publish design changes, and only while some wait, read once
+  // every held Design save is written, so it names the edit just made.
+  const askOthers = React.useCallback(async (): Promise<OtherDesignChanges> => {
+    const { mayChange, settle, publish } = latest.current;
+    const none = { items: [], publish };
+    if (!mayChange) return none;
+    const items = await settle();
+    if (items.length === 0) return none;
+    const choice = await ask(items);
+    if (choice === "cancel") {
+      throw new DOMException("Publishing was cancelled.", "AbortError");
+    }
+    return { items: choice === "with" ? items : [], publish };
+  }, [ask]);
+  React.useEffect(
+    () =>
+      control === undefined
+        ? undefined
+        : lendOtherDesignChanges(control, { ask: askOthers }),
+    [control, askOthers]
+  );
+
   useBeforeDocumentAction((action, store) => {
     if (!PUBLISHING_ACTIONS.has(action)) return;
-    if (!latest.current.mayChange) return;
+    // The page's question asks this one after its own, and publishes both.
+    if (control !== undefined && pageSourceOf(control) !== undefined) return;
     store.beforeGoingLive(async live => {
       // Nothing goes live for a store a failed write will refuse.
       if (!(await live.writesSettled())) return;
-      // Read once every held Design save is written, so the offer names the
-      // edit just made.
-      const items = await latest.current.settle();
-      if (items.length === 0) return;
-      const choice = await ask(items);
-      if (choice === "cancel") {
-        throw new DOMException("Publishing was cancelled.", "AbortError");
-      }
+      const chosen = await askOthers();
+      if (chosen.items.length === 0) return;
       // Published first, as listed: a refusal publishes nothing, the page
       // included, and says who changed what. The page's own writes are asked
       // again after the answer: one that failed meanwhile stops the page,
       // and nothing goes live without it.
-      if (choice === "with") {
-        if (!(await live.writesSettled())) return;
-        await latest.current.publish(items);
-      }
+      if (!(await live.writesSettled())) return;
+      await chosen.publish(chosen.items);
     });
   });
 
@@ -238,5 +268,10 @@ export function DesignChangesOffer({
     }),
     [changes, control, limits]
   );
-  return <DesignChangesOfferFor changes={offered} />;
+  return (
+    <DesignChangesOfferFor
+      changes={offered}
+      {...(control === undefined ? {} : { control })}
+    />
+  );
 }

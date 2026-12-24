@@ -10,6 +10,11 @@
  * the components they place. Neither draws inside the other, so neither can
  * hand the other a context; the form is the one thing both are given.
  *
+ * The companion also lends its question about the site's other waiting
+ * design changes, so the page's question asks it after its own and
+ * publishes both answers once, when both are in: called off at either,
+ * nothing is published.
+ *
  * Light on purpose: it imports no module, only types, so the question loads
  * nothing of the site's design until a page is published.
  *
@@ -53,8 +58,26 @@ export interface PageSource {
   readonly components: () => ComponentLookup;
 }
 
+/** The site's other waiting design changes an author chose, and how to publish them. */
+export interface OtherDesignChanges {
+  /** Those chosen to go live: none where none waits, or the author left them. */
+  readonly items: readonly DesignChangeItem[];
+  readonly publish: (items: readonly DesignChangeItem[]) => Promise<void>;
+}
+
+/** The question about the site's other waiting design changes, lent to the page's. */
+export interface OtherDesignChangesQuestion {
+  /**
+   * Asks about the waiting design changes the page's own question does not,
+   * and answers those chosen; rejects with an `AbortError` where the author
+   * calls the publish off, and with the read's words where it fails.
+   */
+  readonly ask: () => Promise<OtherDesignChanges>;
+}
+
 const readers = new WeakMap<object, PageStyleReader>();
 const sources = new WeakMap<object, PageSource>();
+const others = new WeakMap<object, OtherDesignChangesQuestion>();
 
 /** No components, for a page whose editor has read none. */
 const NO_COMPONENTS: ComponentLookup = new Map();
@@ -83,6 +106,26 @@ export function lendPageStyleReader(
 /** Lends what the publish question of `form`'s document publishes. */
 export function lendPageSource(form: object, source: PageSource): () => void {
   return lend(sources, form, source);
+}
+
+/** Lends the question about the site's other design changes for `form`'s document. */
+export function lendOtherDesignChanges(
+  form: object,
+  question: OtherDesignChangesQuestion
+): () => void {
+  return lend(others, form, question);
+}
+
+/**
+ * Asks the question about the site's other waiting design changes, where one
+ * was lent for `form`'s document, and answers those chosen; null where none
+ * was. Rejects as the question does.
+ */
+export async function askOtherDesignChanges(
+  form: object | undefined
+): Promise<OtherDesignChanges | null> {
+  const question = form === undefined ? undefined : others.get(form);
+  return question === undefined ? null : question.ask();
 }
 
 /** What the publish question of `form`'s document publishes, where it lent it. */
