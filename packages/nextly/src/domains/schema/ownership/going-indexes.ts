@@ -261,6 +261,13 @@ function goingIndexRefusal(
   });
 }
 
+/** What `runFileHistories` reads of the snapshot `migrate:create` wrote beside a file. */
+interface RecordedSnapshot {
+  snapshot: NextlySchemaSnapshot;
+  /** The hash of the file's text as written, where the snapshot records one. */
+  migrationHash?: string;
+}
+
 /**
  * What the history says of each file of a run (`FileHistory`), by file: whether it is the
  * generator's text, and what the newest snapshot ordered before it records. `files` are every app
@@ -271,12 +278,7 @@ export async function runFileHistories<
 >(
   files: readonly F[],
   runs: ReadonlySet<F>,
-  snapshotOf: (
-    name: string
-  ) => Promise<{
-    snapshot: NextlySchemaSnapshot;
-    migrationHash?: string;
-  } | null>
+  snapshotOf: (name: string) => Promise<RecordedSnapshot | null>
 ): Promise<Map<F, FileHistory>> {
   const histories = new Map<F, FileHistory>();
   let before: NextlySchemaSnapshot | null = null;
