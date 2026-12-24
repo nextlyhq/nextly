@@ -36,3 +36,5 @@ A hidden field's answer is left out of the send, files and consents included, an
 Without JavaScript every field still shows, none is required in the browser, and the server alone asks for a required field, only where its condition shows it. A page drawn before this release judges no condition live, as if it had no script.
 
 A condition that reads into an answer by a path (`privacy.agreed`) now reads the field its first part names when deciding which fields show, however the form is sent. A path into a hidden field no longer reads its leftover answer, so a field it decides is hidden or asked for as the visitor saw it.
+
+In `nextly`, `stripHtmlTags` now holds its one helper inside itself, with the same results, so the forms page can carry that very function to read a visitor's text as the server keeps it.

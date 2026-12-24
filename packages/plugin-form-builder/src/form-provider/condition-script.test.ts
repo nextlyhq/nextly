@@ -11,6 +11,8 @@
  * server's own checks, in this test's Node: the server's modules refuse to
  * load in a browser.
  */
+import { runInNewContext } from "node:vm";
+
 import { stripHtmlTags } from "nextly";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -19,7 +21,6 @@ vi.mock("../handlers/submit-form", () => ({ submitForm: vi.fn() }));
 import { fieldsHiddenByCondition } from "../utils/condition-visibility";
 import { CONDITION_RULES } from "../utils/evaluate-conditions";
 
-import { conditionText } from "./condition-script";
 import {
   type Page,
   adopted,
@@ -978,27 +979,24 @@ describe("the page and the server", () => {
 });
 
 describe("a text answer on the page", () => {
-  it("is kept as the server keeps it, case by case", () => {
+  it("is kept by nextly's own stripHtmlTags, carried into the module as written", async () => {
+    const served = await servedModule();
+    expect(served).toContain(`const stripHtmlTags = ${String(stripHtmlTags)};`);
+    // Self-contained: run on its own, in a context with nothing of nextly's,
+    // it keeps each text as nextly does.
+    const alone = runInNewContext(`(${String(stripHtmlTags)})`) as (
+      text: string
+    ) => string;
     const cases = [
       "New  York",
       "  padded\tand\nbroken  ",
       "Hello <b>world</b>",
-      "<script>alert(1)</script>",
-      "hello <script",
-      "hello <br/> world",
       "price < 100",
-      "2 < 3 and 5 > 4",
       "<<b>img src=x onerror=alert(1)>",
-      "&lt;script&gt;",
-      "<!-- a comment --> after",
-      "<?xml?>x",
       "a <",
-      "",
     ];
     for (const text of cases) {
-      expect(conditionText(text), JSON.stringify(text)).toBe(
-        stripHtmlTags(text)
-      );
+      expect(alone(text), JSON.stringify(text)).toBe(stripHtmlTags(text));
     }
   });
 });
