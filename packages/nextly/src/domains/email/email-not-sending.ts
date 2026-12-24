@@ -64,7 +64,9 @@
  * ## The alert
  *
  * One open alert per outage, about the subject {@link EMAIL_SENDING_SUBJECT},
- * for every super admin and everyone who may change the email settings. Its
+ * a system alert: for everyone who receives system alerts and may open the
+ * email settings it links to (`notices/system-alerts`; super admins by
+ * default). Its
  * occurrence is when the outage began, read back from the open alert on each
  * later check, so a check repeats the same alert: a person given the
  * permission since gets it, and those who have it are left alone. The count
@@ -110,6 +112,7 @@ import type { Logger } from "../../shared/types";
 import { defineJob, type JobDefinition } from "../jobs/job-registry";
 import { defineNoticeKind, type NoticeAudience } from "../notices/notice-kinds";
 import type { NoticesService } from "../notices/notices-service";
+import { SYSTEM_ALERTS_AUDIENCE } from "../notices/system-alerts";
 import { warnQuietly } from "../retention/safe-log";
 
 import { deliveriesTableFor } from "./deliveries-table";
@@ -123,12 +126,23 @@ import { LOG_PROVIDER_TYPE } from "./services/providers/log-provider";
 const EMAIL_SENDING_SUBJECT = "email-sending";
 
 /**
- * Who receives the alert and sees the Needs attention item: everyone who may
- * change the email settings, super admins included (`hasPermission` answers
- * yes for them).
+ * Who sees the Needs attention item: everyone who may change the email
+ * settings, super admins included (`hasPermission` answers yes for them). The
+ * alert itself is a system alert, addressed to `receive-system-alerts`.
  */
 export const EMAIL_SENDING_AUDIENCE: NoticeAudience = {
   action: "update",
+  resource: "email-providers",
+};
+
+/**
+ * The permission that opens the email settings the alert links to
+ * (Settings › Email › Sending), as its route asks it
+ * (`SYSTEM_READ_POLICY.emailProviders.read`): what the alert's holders must
+ * also hold.
+ */
+const EMAIL_SETTINGS_SCREEN: NoticeAudience = {
+  action: "read",
   resource: "email-providers",
 };
 
@@ -880,7 +894,10 @@ export const EMAIL_NOT_SENDING_NOTICE =
     label: "Email isn't sending",
     subjectType: "email-sending",
     data: notSendingData,
-    audience: EMAIL_SENDING_AUDIENCE,
+    // A system alert, for those of its holders who can open the email
+    // settings it links to (Settings › Email › Sending asks this read).
+    audience: SYSTEM_ALERTS_AUDIENCE,
+    alsoHolding: EMAIL_SETTINGS_SCREEN,
     // Never by email, which would not arrive, so a person's settings say it
     // can't be emailed rather than offer an Email switch; always in the app.
     channels: { inApp: true, email: "never" },

@@ -58,6 +58,7 @@ import {
   sensitiveFieldPaths,
   type SensitiveFieldSource,
 } from "../webhooks/sensitive-fields";
+import { followWorkflowsForDocuments } from "../workflows/definition-sweep";
 
 import { keptValueAnswerable } from "./field-read-rule";
 import { keptColumn, keptRowsOf, rowGivenBack, textOf } from "./kept-values";
@@ -1318,6 +1319,20 @@ export async function restoreTrashedEntry(
       }
     );
     const { cleared, leftOut: linksLeftOut } = membersPutBack;
+    // Their review states came back as kept, which no start saw while they
+    // were in the trash: each follows, on this transaction, the workflow its
+    // collection has now, as a start would have followed it. A workflow
+    // detached or switched since removes it, a stage renamed or removed
+    // moves it, and an approval given under an earlier definition goes.
+    await followWorkflowsForDocuments(
+      tx,
+      deps.adapter,
+      restoredEntriesOf(record, members, unread).map(entry => ({
+        scopeKind: "collection" as const,
+        scopeSlug: entry.collection,
+        entryId: entry.id,
+      }))
+    );
     // Their public addresses, judged from the rows just written back: a
     // page that took one meanwhile refuses the restore, rolling it back.
     await deps.reclaimAddresses?.(

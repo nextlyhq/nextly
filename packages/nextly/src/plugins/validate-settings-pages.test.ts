@@ -92,6 +92,13 @@ describe("validatePluginSettingsPages", () => {
       { id: "webhooks", label: "Hooks" },
       "settings-group-id-taken",
     ],
+    // A removed core page's segment stays taken, so no plugin answers an
+    // address that once opened something else.
+    [
+      "an id a removed core page used",
+      { id: "image-sizes", label: "Image sizes" },
+      "settings-group-id-taken",
+    ],
     ["no label", { id: "tools", label: " " }, "settings-group-label-missing"],
     [
       "an after that is not text",

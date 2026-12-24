@@ -179,10 +179,15 @@ export interface InstructionsStore {
   version(key: string, versionNo: number): Promise<InstructionVersion | null>;
 }
 
-/** The store over `site`. */
+/**
+ * The store over `site`. Making it reads nothing of the site: its services
+ * and the collection's slug are read when the store is used, so a context
+ * that carries them by its first read, not yet when the store is made, is
+ * enough.
+ */
 export function instructionsStore(site: InstructionsSite): InstructionsStore {
-  const collections = site.services.collections;
-  const slug = slugOf(site);
+  const collections = () => site.services.collections;
+  const slug = () => slugOf(site);
 
   /**
    * Every row `where` matches (every row, without one), ordered by key,
@@ -192,8 +197,8 @@ export function instructionsStore(site: InstructionsSite): InstructionsStore {
   const listRows = async (where?: Record<string, unknown>) => {
     const rows: StoredInstruction[] = [];
     for (let page = 1; page <= MAX_PAGES; page += 1) {
-      const found = await collections.listEntries(
-        slug,
+      const found = await collections().listEntries(
+        slug(),
         {
           ...(where === undefined ? {} : { where }),
           depth: 0,
@@ -221,7 +226,7 @@ export function instructionsStore(site: InstructionsSite): InstructionsStore {
   /** Where core keeps a row's versions. */
   const refOf = (row: StoredInstruction) => ({
     scopeKind: "collection" as const,
-    scopeSlug: slug,
+    scopeSlug: slug(),
     entryId: row.id,
   });
 
@@ -234,16 +239,16 @@ export function instructionsStore(site: InstructionsSite): InstructionsStore {
           if (same(row, values)) return { row, changed: false };
           // Saved over whatever is current: the owner's screen saves the
           // whole text, as the never-send list is saved whole.
-          await collections.updateEntry(
-            slug,
+          await collections().updateEntry(
+            slug(),
             row.id,
             { ...values, _overwrite: true },
             asSystem(by)
           );
           return { row: { ...values, id: row.id }, changed: true };
         }
-        const made = await collections.createEntry(
-          slug,
+        const made = await collections().createEntry(
+          slug(),
           { ...values },
           asSystem(by)
         );
@@ -265,7 +270,7 @@ export function instructionsStore(site: InstructionsSite): InstructionsStore {
     remove: async (key, by) => {
       const row = await rowAt(key);
       if (row === undefined) return false;
-      await collections.deleteEntry(slug, row.id, asSystem(by));
+      await collections().deleteEntry(slug(), row.id, asSystem(by));
       return true;
     },
     history: async key => {

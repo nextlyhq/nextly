@@ -8,7 +8,7 @@
  *
  * - a signed token (three dot-separated parts) must be one the command door
  *   takes, a CLI sign-in's or an agent pass's, signed by this site, whose
- *   credential still stands; a chat-app pass, made for another door, is
+ *   credential still stands; an AI-app pass, made for another door, is
  *   refused before its row is read, and so is any other signed token;
  * - anything else is an API key, judged as the REST API judges one
  *   (`requireApiKeyAuth`): its own grants, its own rate limit, and refused

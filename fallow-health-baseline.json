@@ -1873,24 +1873,11 @@
         "count": 1
       }
     },
-    "packages/nextly/src/cli/commands/migrate/core.ts": {
-      "crap_high": {
-        "count": 1
-      }
-    },
-    "packages/nextly/src/cli/commands/migrate/file-migrations.ts": {
-      "complexity_critical": {
+    "packages/nextly/src/cli/commands/migrate.ts": {
+      "complexity_high": {
         "count": 1
       },
-      "crap_critical": {
-        "count": 1
-      }
-    },
-    "packages/nextly/src/cli/commands/migrate/run.ts": {
-      "complexity_critical": {
-        "count": 1
-      },
-      "crap_critical": {
+      "complexity_moderate": {
         "count": 1
       }
     },
@@ -2254,7 +2241,7 @@
         "count": 3
       },
       "crap_high": {
-        "count": 2
+        "count": 1
       },
       "crap_moderate": {
         "count": 1

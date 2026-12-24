@@ -511,6 +511,11 @@ async function promotedDocument(
           update: ctx.callerData,
           stored: promoted,
           applyRules: promotionRules(ctx, live),
+          // A field's one instance the caller sends without its id is the one held, as the save
+          // stores it, at any depth: never kept beside it, nor refused for its id.
+          definitions: shapeDefinitionsIn(ctx.fields, slug =>
+            ctx.componentFields?.(slug)
+          ),
         })
       ).kept
     );
