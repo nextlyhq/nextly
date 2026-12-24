@@ -83,7 +83,7 @@ describe("discardSharedEdits", () => {
         comparison: {
           live: { sharedFlag: "live" },
           shared: ["sharedFlag"],
-          views: {},
+          views: new Map(),
           byHand: new Set(),
         },
         languageLive: { sharedFlag: "live" },
