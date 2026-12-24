@@ -1079,6 +1079,42 @@ describe("a text set aside while its field was hidden", () => {
   });
 });
 
+describe("a condition reading a hidden field filled from the page", () => {
+  it("is judged on what the field is filled with now, as a send would post it", async () => {
+    const row = formOf([
+      {
+        type: "hidden",
+        name: "source",
+        label: "Source",
+        prefill: { source: "title" },
+      },
+      {
+        type: "text",
+        name: "code",
+        label: "Delivery code",
+        required: true,
+        conditionalLogic: when([
+          { field: "source", comparison: "equals", value: "Delivery" },
+        ]),
+      },
+    ]);
+    const { fields } = await described(row);
+    const document = browser(drawForm(fields));
+    document.title = "Pickup";
+    await runModule();
+    const form = document.querySelector("form")!;
+    const hidden = () =>
+      adopted.includes(':has(> [id="f-1-error"]){display:none!important}');
+    expect(hidden()).toBe(true);
+    // The page's title changes while the form stays on it.
+    document.title = "Delivery";
+    await settled();
+    expect(hidden()).toBe(false);
+    expect(form.checkValidity()).toBe(false);
+    expect((await serverJudges(row, form)).hidden).toEqual(new Set());
+  });
+});
+
 describe("a page that can't adopt the script's styles", () => {
   it("judges no condition: every field shows and asks for nothing, as with no script", async () => {
     const order = await page(ORDER, { styles: false });

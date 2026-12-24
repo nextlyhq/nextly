@@ -275,6 +275,10 @@ function judgeConditionsOnce(form) {
   const fields = [...form.querySelectorAll("[data-forms-condition]")].map(conditionField).filter(Boolean);
   const left = conditionServerOnly(fields);
   const judged = fields.filter(field => !left.has(field.name));
+  // The hidden fields filled from the page, filled again first (the fills'
+  // part's \`prefill\`): a send fills them as it goes, so its answers are the
+  // page's as it is now.
+  for (const input of form.querySelectorAll("input[data-forms-prefill]")) prefill(input);
   const posted = new FormData(form);
   const answers = {};
   const types = Object.assign({}, ...judged.map(field => field.types));
