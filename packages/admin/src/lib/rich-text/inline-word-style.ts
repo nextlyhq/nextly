@@ -61,6 +61,14 @@ export interface WordStyleTools {
   /** Inside a read: the selected words' styles, as {@link InlineWordStyleState}. */
   readonly $current: () => InlineWordStyleState;
   /**
+   * Inside an update: give `to` the word style `from` wears, for a pasted
+   * run made fresh. Only a copy made in this editor carries a style: its
+   * clipboard holds the words' own state, which Lexical reads back only for
+   * a copy of this editor's own namespace. Content from anywhere else comes
+   * through its HTML, which names no style, so its words stay plain.
+   */
+  readonly $carry: (from: LexicalNode, to: LexicalNode) => void;
+  /**
    * Draw each text node's style as the host's class on its element while
    * the passage is attached; answers how to stop.
    */
@@ -91,6 +99,11 @@ export function wordStyleTools(lexical: LexicalModule): WordStyleTools {
       if (!lexical.$isTextNode(node)) continue;
       lexical.$setState(node, state, id ?? undefined);
     }
+  };
+
+  const $carry = (from: LexicalNode, to: LexicalNode): void => {
+    const id = $styleOf(from);
+    if (id !== null) lexical.$setState(to, state, id);
   };
 
   const $current = (): InlineWordStyleState => {
@@ -154,5 +167,5 @@ export function wordStyleTools(lexical: LexicalModule): WordStyleTools {
     );
   };
 
-  return { $apply, $current, register };
+  return { $apply, $current, $carry, register };
 }

@@ -504,9 +504,10 @@ export async function build(): Promise<InlineRichTextEditor> {
 
   /**
    * Inside an update: a pasted text node as words alone, keeping only bold
-   * and italic, and of its style (font, size, colour) only what the host says
-   * a paste keeps. Every other mark goes. A code token or a tab is its words
-   * too.
+   * and italic, of its style (font, size, colour) only what the host says a
+   * paste keeps, and the word style a copy made in this editor carries
+   * (`inline-word-style`). Every other mark goes. A code token or a tab is
+   * its words too.
    */
   const $keptWords = (node: ReturnType<typeof lexical.$createTextNode>) => {
     if (lexical.$isTabNode(node)) return [lexical.$createTabNode()];
@@ -515,6 +516,7 @@ export async function build(): Promise<InlineRichTextEditor> {
     const kept = lexical.$createTextNode(text);
     if (node.hasFormat("bold")) kept.toggleFormat("bold");
     if (node.hasFormat("italic")) kept.toggleFormat("italic");
+    wordStyles.$carry(node, kept);
     // Judged in its stored form, then drawn again, so what came from a copy of
     // another passage is drawn as this one draws it.
     const style = forms?.keepPasted?.(forms.store(node.getStyle())) ?? "";
