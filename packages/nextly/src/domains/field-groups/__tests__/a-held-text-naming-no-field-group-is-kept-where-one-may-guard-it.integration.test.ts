@@ -3,7 +3,7 @@
  * anyone may read whole: what a read rule of another field group guards by the same name is shown
  * to nobody and put live nowhere, and the rest is shown as it is. It stays held until a save changes
  * the text under that name, or the waiting change goes, and a site restore keeps it in history,
- * shown to who that rule admits. Text that names another field group than the block's is laid on it
+ * shown there to nobody. Text that names another field group than the block's is laid on it
  * in no part.
  *
  * In a list and in a field holding one block that offer the guarding field group, and in a list
@@ -30,7 +30,11 @@ import {
 import { UNPLACED } from "../../i18n/shared-structure";
 
 import { one, type Doc } from "./helpers/document-requests";
-import { storedParts, storeInPart } from "./helpers/held-snapshots";
+import {
+  storedParts,
+  storedVersion,
+  storeInPart,
+} from "./helpers/held-snapshots";
 import { setAsideByARestore } from "./helpers/set-aside-by-a-restore";
 import {
   FIRST,
@@ -208,7 +212,7 @@ describeEachDialect("a held text that names no field group", dialect => {
   );
 
   it.each(FIELDS)(
-    "is kept whole in history by a site restore, for who the rule admits: %s",
+    "is kept whole in history by a site restore, and shown there to nobody: %s",
     async field => {
       const { path } = await started(field);
       // One of the two copies made after a save, one of the text as it was stored.
@@ -216,19 +220,17 @@ describeEachDialect("a held text that names no field group", dialect => {
         await by.editor.ok(by.editor.save(path, FR, { title: "titre" }));
       }
       const kept = await setAsideByARestore(t, by, path, LOCALES);
-      const read = async (who: "maker" | "editor" | "writer") => {
+      const stored = (await storedVersion(t, kept.get(FR)!)).snapshot;
+      expect(JSON.stringify(stored[field])).toContain('"note fr"');
+      for (const who of ["maker", "editor", "writer"] as const) {
         const { snapshot } = await by[who].ok(
           by[who].send("GET", kept.get(FR)!)
         );
-        return JSON.stringify((snapshot as Doc)[field]);
-      };
-      for (const who of ["maker", "editor"] as const) {
-        expect(await read(who), who).toContain('"words fr"');
-        expect(await read(who), who).toContain('"note fr"');
+        const seen = JSON.stringify((snapshot as Doc)[field]);
+        expect(seen, who).toContain('"words fr"');
+        expect(seen, who).not.toContain("note fr");
+        expect(seen, who).not.toContain("~");
       }
-      expect(await read("writer")).toContain('"words fr"');
-      expect(await read("writer")).not.toContain("note fr");
-      expect(await read("writer")).not.toContain("~");
     },
     60_000
   );
@@ -292,16 +294,22 @@ describeEachDialect("a held text that names no field group", dialect => {
       const at = field === "every field" ? "items" : field;
       const { path } = await started(at);
       const kept = await setAsideByARestore(t, by, path, LOCALES);
-      const { snapshot } = await by.maker.ok(
-        by.maker.send("GET", kept.get(FR)!)
-      );
-      // POPULATION CONTROL: who may see everything is shown it, told apart.
+      const { snapshot } = await storedVersion(t, kept.get(FR)!);
+      // POPULATION CONTROL: it is stored there, told apart.
       expect(JSON.stringify(snapshot)).toContain(UNPLACED);
       const answer = await by.maker.send("POST", `${kept.get(FR)!}/restore`, {
         ...(field === "every field" ? {} : { fields: [field] }),
         _overwrite: true,
       });
-      expect(answer.status, JSON.stringify(answer.json)).toBeLessThan(500);
+      if (answer.status !== 200) {
+        const { error } = answer.json as {
+          error?: { data?: { errors?: { code?: unknown }[] } };
+        };
+        expect(
+          error?.data?.errors?.map(({ code }) => code),
+          JSON.stringify(answer.json)
+        ).toEqual(["NOTHING_TO_RESTORE"]);
+      }
       const nowhere = async () => {
         const found = JSON.stringify([
           [...(await storedParts(t, path))],
@@ -312,7 +320,8 @@ describeEachDialect("a held text that names no field group", dialect => {
         expect(found, String(answer.status)).not.toContain("note fr");
       };
       await nowhere();
-      await by.maker.publish(path, { locales: "all" });
+      const published = await by.maker.publish(path, { locales: "all" });
+      expect(published.status, JSON.stringify(published.json)).toBe(200);
       await nowhere();
     },
     60_000

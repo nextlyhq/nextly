@@ -15,10 +15,9 @@ import type { FieldConfig } from "../../collections/fields/types";
 import { addressableFields } from "../../shared/addressable-fields";
 import {
   fieldGroupsWithReadRules,
-  getFieldFunctions,
   openNestedContainer,
 } from "../../shared/lib/field-level-registry";
-import { isTextByInstance, UNPLACED } from "../i18n/shared-structure";
+import { isTextByInstance, recordsIn } from "../i18n/shared-structure";
 
 import { COMPONENT_META_KEYS } from "./services/field-group-utils";
 import {
@@ -28,6 +27,7 @@ import {
 import {
   clearFieldGroupType,
   readFieldGroupType,
+  writeFieldGroupType,
 } from "./storage/field-group-type-key";
 
 /** Field-group field schemas, keyed by field-group slug. */
@@ -159,6 +159,13 @@ export function namesNoType(instance: Record<string, unknown>): boolean {
   return own === undefined || own === "";
 }
 
+/** Asks the rules of the field group `slug` about an instance, or about text kept without its row. */
+type Ask = (
+  slug: string,
+  instance: Record<string, unknown>,
+  withoutRow?: true
+) => Promise<void>;
+
 /** One instance the walk reaches. */
 export interface FieldGroupInstanceVisit {
   instance: Record<string, unknown>;
@@ -189,6 +196,8 @@ export interface FieldGroupInstanceVisit {
    * is written with that row, so it is created when that row is.
    */
   outer?: Record<string, unknown>;
+  /** Set where `instance` is text kept without its row: a rule reading the row can't be asked. */
+  withoutRow?: boolean;
 }
 
 /**
@@ -316,7 +325,7 @@ export async function forEachFieldGroupInstance(
             return texts ?? [row];
           })
         : rows;
-    const ask = (slug: string, instance: Record<string, unknown>) =>
+    const ask: Ask = (slug, instance, withoutRow) =>
       visit({
         instance,
         slug,
@@ -325,6 +334,7 @@ export async function forEachFieldGroupInstance(
         alone,
         inline,
         outer,
+        withoutRow,
       });
     const judgeAs = async (slug: string, instance: Record<string, unknown>) => {
       await ask(slug, instance);
@@ -361,23 +371,19 @@ export async function forEachFieldGroupInstance(
   }
 
   /**
-   * Judge what a version's `row` holds that is laid on nothing, and the row itself where it names no
-   * type, in place; whether it names none, and so is judged. `held` says it is a language's held
-   * text.
+   * Judge a version's `row` where it names no type, in place; whether it names none, and so is
+   * judged. `held` says it is a language's held text, judged as naming none whichever it names: the
+   * name tells the row the text is laid on, never who may read it.
    */
   async function judgedNamingNone(
     row: Record<string, unknown>,
     field: FieldConfig,
     held: boolean,
     judgeAs: (slug: string, instance: Record<string, unknown>) => Promise<void>,
-    ask: (slug: string, instance: Record<string, unknown>) => Promise<void>
+    ask: Ask
   ): Promise<boolean> {
-    await judgeUnplaced(row, ask);
-    const type = readFieldGroupType(row);
-    // Text of a field group nothing is known of any more is judged as text that names none.
-    if (type !== undefined && held && !isKnown(type)) {
-      clearFieldGroupType(row);
-    }
+    const named = held ? readFieldGroupType(row) : undefined;
+    if (named !== undefined) clearFieldGroupType(row);
     if (!namesNoType(row)) return false;
     await judgeByEveryOffered(
       row,
@@ -385,6 +391,7 @@ export async function forEachFieldGroupInstance(
       judgeAs,
       held ? await judgedByRegistered(row, ask) : []
     );
+    if (named !== undefined) writeFieldGroupType(row, named);
     return true;
   }
 
@@ -401,7 +408,7 @@ export async function forEachFieldGroupInstance(
     judgeAs: (slug: string, instance: Record<string, unknown>) => Promise<void>,
     copies: Record<string, unknown>[]
   ): Promise<void> {
-    const declared = new Set<string>([...COMPONENT_META_KEYS, UNPLACED]);
+    const declared = new Set<string>(COMPONENT_META_KEYS);
     for (const slug of offered) {
       const own = componentFields.get(slug);
       if (own === undefined) {
@@ -422,41 +429,22 @@ export async function forEachFieldGroupInstance(
     }
   }
 
-  /** Whether anything tells what a field group's text is judged by: its fields, or its rules. */
-  function isKnown(slug: string): boolean {
-    return (
-      componentFields.get(slug) !== undefined ||
-      getFieldFunctions("fieldGroup", slug) !== undefined
-    );
-  }
-
   /**
    * A copy of `text`, a language's held text, for each registered field group with a read rule,
-   * judged by it at every depth: whose text it is is not known, and that one's field may offer it no
-   * longer.
+   * judged by it at every depth and without its row: whose text it is is not known, and that one's
+   * field may offer it no longer.
    */
   async function judgedByRegistered(
     text: Record<string, unknown>,
-    ask: (slug: string, instance: Record<string, unknown>) => Promise<void>
+    ask: Ask
   ): Promise<Record<string, unknown>[]> {
     const copies: Record<string, unknown>[] = [];
     for (const slug of fieldGroupsWithReadRules().keys()) {
       const copy = structuredClone(text);
-      for (const held of recordsIn(copy)) await ask(slug, held);
+      for (const held of recordsIn(copy)) await ask(slug, held, true);
       copies.push(copy);
     }
     return copies;
-  }
-
-  /** Judge what `row`, a row's text, holds that is laid on nothing (`UNPLACED`), in place. */
-  async function judgeUnplaced(
-    row: Record<string, unknown>,
-    ask: (slug: string, instance: Record<string, unknown>) => Promise<void>
-  ): Promise<void> {
-    const text = row[UNPLACED];
-    if (!isRecord(text)) return;
-    keepWhatAllKept(text, await judgedByRegistered(text, ask));
-    if (Object.keys(text).length === 0) delete row[UNPLACED];
   }
 
   /**
@@ -472,13 +460,6 @@ export async function forEachFieldGroupInstance(
     }
     return Object.values(row).filter(isRecord);
   }
-}
-
-/** `value`, where it is a record, and every record it holds, at any depth. */
-function recordsIn(value: unknown): Record<string, unknown>[] {
-  if (Array.isArray(value)) return value.flatMap(recordsIn);
-  if (!isRecord(value)) return [];
-  return [value, ...Object.values(value).flatMap(recordsIn)];
 }
 
 /**

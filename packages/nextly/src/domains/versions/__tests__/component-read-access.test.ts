@@ -23,6 +23,7 @@ import {
   applyComponentReadAccess,
   fieldsCarryingReadRules,
   nestedWithheldPaths,
+  withholdUnplaced,
 } from "../component-read-access";
 import { computeVersionDiff } from "../diff/compute-diff";
 
@@ -834,39 +835,149 @@ describe("applyComponentReadAccess over a language's held text", () => {
     expect(await read(structuredClone(whole))).toEqual(whole);
   });
 
-  it("judges text by the field group it names, and as naming none where that one isn't known", async () => {
+  it("judges text as naming no field group whichever it names, and leaves the name", async () => {
     registerFieldFunctions("fieldGroup", "card", [
       { name: "note", type: "text", access: denied },
     ]);
-    const named = (type: string) => ({
-      items: { [X]: { _componentType: type, words: "w", note: "n" } },
-    });
-    expect(await read(named("plain"))).toEqual(named("plain"));
-    expect(await read(named("card"))).toEqual({
-      items: { [X]: { _componentType: "card", words: "w" } },
-    });
-    expect(await read(named("gone"))).toEqual({
-      items: { [X]: { words: "w" } },
-    });
+    for (const type of ["plain", "card", "gone"]) {
+      const named = (values: Record<string, unknown>) => ({
+        items: { [X]: { _componentType: type, words: "w", ...values } },
+      });
+      expect(await read(named({ note: "n", undeclared: "u" })), type).toEqual(
+        named({})
+      );
+    }
   });
 
-  it("judges what is laid on nothing as text that names none", async () => {
-    registerFieldFunctions("fieldGroup", "card", [
-      { name: "note", type: "text", access: denied },
-    ]);
-    const held = {
-      _componentType: "plain",
-      words: "w",
-      [UNPLACED]: { note: "n", words: "old" },
+  // Kept without its row, whose values only a rule given them can read. The rules are of a field
+  // group the field doesn't offer; those it offers leave the name open.
+  describe("kept by its row's id", () => {
+    type Rule = (asked: {
+      id?: unknown;
+      data?: Record<string, unknown>;
+      user?: { id?: unknown };
+    }) => boolean | Promise<boolean>;
+    const shownBy = async (note: Rule) => {
+      registerFieldFunctions("fieldGroup", "quote", [
+        { name: "note", type: "text", access: { read: note } },
+      ]);
+      const entry = {
+        items: { [X]: { note: "n", id: "a value", words: "old" } },
+      };
+      await read(entry);
+      return "note" in entry.items[X];
     };
-    expect(await read({ items: { [X]: held } })).toEqual({
-      items: {
-        [X]: {
-          _componentType: "plain",
-          words: "w",
-          [UNPLACED]: { words: "old" },
+
+    it.each<[string, Rule]>([
+      ["a value", ({ data }) => data?.rank !== 7],
+      ["a value the text holds", ({ data }) => data?.words === "old"],
+      ["whether one is there", ({ data }) => !("rank" in data!)],
+      ["its keys", ({ data }) => Object.keys(data!).length < 9],
+      ["a copy", ({ data }) => ({ ...data }).rank === undefined],
+      [
+        "a descriptor",
+        ({ data }) => !Object.getOwnPropertyDescriptor(data, "rank"),
+      ],
+      ["its JSON", ({ data }) => !JSON.stringify(data).includes("rank")],
+      [
+        "a symbol",
+        ({ data }) =>
+          (data as Record<symbol, unknown>)[Symbol.iterator] === undefined,
+      ],
+      ["the row's id", ({ id }) => id !== "x"],
+      [
+        "a value, its error caught",
+        ({ data }) => {
+          try {
+            return (data!.rank as { of: unknown }).of === undefined;
+          } catch {
+            return true;
+          }
         },
-      },
+      ],
+      [
+        "a value, later",
+        async ({ data }) => {
+          await Promise.resolve();
+          return data?.rank === undefined;
+        },
+      ],
+    ])("is kept back by a rule that reads %s", async (_what, rule) => {
+      expect(await shownBy(rule)).toBe(false);
     });
+
+    it.each<[string, Rule]>([
+      ["allows by who asks", ({ user }) => user?.id === "reader"],
+      [
+        "allows who asks before it would read the row",
+        ({ user, data }) => user?.id === "reader" || data?.rank === 1,
+      ],
+      [
+        "is handed the row and reads nothing of it",
+        ({ data }) => data !== null,
+      ],
+    ])("is shown by a rule that %s", async (_what, rule) => {
+      expect(await shownBy(rule)).toBe(true);
+    });
+
+    it("is one value where it is a rich text, whatever its nodes hold", async () => {
+      registerFieldFunctions("fieldGroup", "quote", [
+        { name: "text", type: "text", access: denied },
+        { name: "url", type: "text", access: denied },
+      ]);
+      // Made anew each time: what is read is changed in place.
+      const body = (link: Record<string, unknown> = {}) => ({
+        root: { type: "root", children: [{ type: "link", ...link }] },
+      });
+      const said = { url: "/u", text: "said" };
+      const held = (words: unknown, note: unknown) => ({
+        items: { [X]: { words, note } },
+      });
+      expect(
+        await read(held(body(said), { ...body(said), text: "beside" }))
+      ).toEqual(held(body(said), body()));
+    });
+  });
+});
+
+describe("withholdUnplaced", () => {
+  const kept = { note: "n" };
+  const without = (entry: Record<string, unknown>) => {
+    withholdUnplaced(entry);
+    return entry;
+  };
+
+  it.each<[string, unknown, unknown]>([
+    ["at the top", { [UNPLACED]: kept, open: "o" }, { open: "o" }],
+    [
+      "in a list in a group",
+      { of: [{ [UNPLACED]: kept }, { open: "o" }] },
+      { of: [{}, { open: "o" }] },
+    ],
+    [
+      "in JSON text, which stays text",
+      JSON.stringify({ of: { [UNPLACED]: kept, open: "o" } }),
+      JSON.stringify({ of: { open: "o" } }),
+    ],
+    [
+      "in JSON text in JSON text",
+      JSON.stringify([JSON.stringify({ [UNPLACED]: kept })]),
+      JSON.stringify([JSON.stringify({})]),
+    ],
+  ])("removes what is laid on nothing: %s", (_where, value, left) => {
+    expect(without({ value })).toEqual({ value: left });
+  });
+
+  it("leaves everything else as it is", () => {
+    const entry = () => ({
+      spaced: '{ "a" : 1 }',
+      broken: `{"${UNPLACED}":`,
+      named: `${UNPLACED}`,
+      near: { "~unplaced ": kept },
+      none: null,
+      at: new Date(0),
+    });
+    expect(without(entry())).toEqual(entry());
+    expect(without({ ...entry(), [UNPLACED]: kept })).toEqual(entry());
   });
 });

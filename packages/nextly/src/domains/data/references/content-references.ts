@@ -35,7 +35,7 @@ import type { FieldConfig } from "../../../collections/fields/types";
 import { asRowBackedRelationFields } from "../../field-groups/services/field-group-utils";
 import { extractFieldGroupReferences } from "../../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../../field-groups/storage/field-group-type-key";
-import { isTextByInstance } from "../../i18n/shared-structure";
+import { isTextByInstance, UNPLACED } from "../../i18n/shared-structure";
 import { mediaIdOfCopySource } from "../../media/copies/media-copies";
 import {
   isBlockDocument,
@@ -732,7 +732,8 @@ function instanceFields(
  * A field group's instances: one, or a list for a repeatable one; in a
  * translation overlay, a repeatable one's instances keyed by instance id, as
  * a repeater's rows are, and one instance's where its text is
- * (`shared-structure`).
+ * (`shared-structure`). What an instance's text keeps that is laid on nothing (`UNPLACED`) may be
+ * any field group's, so it is read by every one's fields.
  */
 function walkFieldGroup(
   field: FieldConfig,
@@ -745,7 +746,13 @@ function walkFieldGroup(
     const fields =
       instanceFields(field, instance, walk.schemas) ??
       (walk.overlay ? everyTypesFields(field, walk.schemas) : undefined);
-    return fields ? walkFields(fields, instance, fieldPath, walk) : instance;
+    const read = fields
+      ? walkFields(fields, instance, fieldPath, walk)
+      : instance;
+    const kept = read[UNPLACED];
+    if (!isRecord(kept)) return read;
+    const every = [...walk.schemas.values()].flatMap(each => [...each.fields]);
+    return withKey(read, UNPLACED, walkFields(every, kept, fieldPath, walk));
   };
   if (Array.isArray(value)) return mapItems(value, one);
   const repeatable = (field as { repeatable?: unknown }).repeatable === true;

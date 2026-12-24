@@ -439,16 +439,7 @@ function nestedHasHook(
 export function anyFieldGroupHasAccessRule(
   operation: "create" | "update" | "read"
 ): boolean {
-  const prefix = key("fieldGroup", "");
-  for (const [registered, fns] of store()) {
-    if (
-      registered.startsWith(prefix) &&
-      nestedHasAccessCallback(fns, operation)
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return fieldGroupsWithRule(operation).next().done !== true;
 }
 
 /** Each registered field group with a read rule on a field, at any depth, by its slug. */
@@ -456,15 +447,22 @@ export function fieldGroupsWithReadRules(): Map<
   string,
   Record<string, FieldFunctions>
 > {
+  return new Map(fieldGroupsWithRule("read"));
+}
+
+/** Each registered field group with an access rule for one operation, at any depth, by its slug. */
+function* fieldGroupsWithRule(
+  operation: "create" | "update" | "read"
+): Generator<[string, Record<string, FieldFunctions>]> {
   const prefix = key("fieldGroup", "");
-  return new Map(
-    [...store()]
-      .filter(
-        ([registered, fns]) =>
-          registered.startsWith(prefix) && nestedHasAccessCallback(fns, "read")
-      )
-      .map(([registered, fns]) => [registered.slice(prefix.length), fns])
-  );
+  for (const [registered, fns] of store()) {
+    if (
+      registered.startsWith(prefix) &&
+      nestedHasAccessCallback(fns, operation)
+    ) {
+      yield [registered.slice(prefix.length), fns];
+    }
+  }
 }
 
 /**

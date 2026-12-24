@@ -65,13 +65,11 @@ export async function storeInPart(
   await storeInRow(t, part, values);
 }
 
-/** Moves the value the version at `path` holds under `from` to `to`, as it is stored. */
-export async function moveInVersion(
+/** The version at `path` as the database keeps it. */
+export async function storedVersion(
   t: TestNextly,
-  path: string,
-  from: string,
-  to: string
-): Promise<void> {
+  path: string
+): Promise<Row & { snapshot: Doc }> {
   const [, slug, , entryId, , versionNo] = path.split("/");
   const rows = await t.adapter.select<Row>(VERSIONS_TABLE, {});
   const version = rows.find(
@@ -81,6 +79,25 @@ export async function moveInVersion(
       String(row.versionNo) === versionNo
   );
   if (version === undefined) throw new Error(`no version at ${path}`);
-  const held = (parsedValue(version.snapshot) as Doc)[from];
-  await storeInRow(t, version, { [from]: null, [to]: held });
+  return { ...version, snapshot: parsedValue(version.snapshot) as Doc };
+}
+
+/** Stores `values` in the version at `path`, over what it holds. */
+export async function storeInVersion(
+  t: TestNextly,
+  path: string,
+  values: Doc
+): Promise<void> {
+  await storeInRow(t, await storedVersion(t, path), values);
+}
+
+/** Moves the value the version at `path` holds under `from` to `to`, as it is stored. */
+export async function moveInVersion(
+  t: TestNextly,
+  path: string,
+  from: string,
+  to: string
+): Promise<void> {
+  const held = (await storedVersion(t, path)).snapshot[from];
+  await storeInVersion(t, path, { [from]: null, [to]: held });
 }

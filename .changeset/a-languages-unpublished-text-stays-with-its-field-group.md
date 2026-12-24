@@ -30,3 +30,5 @@
 ---
 
 A language's unpublished text in a block belongs to that block's field group.
+
+The history says that a field can't be seen in a version, whatever the reason.

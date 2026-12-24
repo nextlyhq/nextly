@@ -743,7 +743,9 @@ describe("rewriteStoredReferences", () => {
       [X]: {
         _componentType: "card",
         photo,
-        [UNPLACED]: { body: { root: { children: [{ src }] } } },
+        [UNPLACED]: {
+          body: { root: { children: [{ src }, { src: `${src}?v=1` }] } },
+        },
       },
     });
     const { db, updates } = servingDb({

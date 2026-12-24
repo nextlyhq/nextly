@@ -993,6 +993,60 @@ function doubtedIn(
 const isRichTextAlone = (value: Record<string, unknown>): boolean =>
   isRichTextValue(value) && Object.keys(value).length === 1;
 
+/**
+ * `value`, where it is a record, and every record it holds, at any depth; a rich text document is
+ * one text value, and its nodes are none of them.
+ */
+export function recordsIn(value: unknown): Record<string, unknown>[] {
+  if (Array.isArray(value)) return value.flatMap(recordsIn);
+  if (!isPlainRecord(value) || isRichTextAlone(value)) return [];
+  return [value, ...Object.values(value).flatMap(recordsIn)];
+}
+
+/** A container held as JSON text, read; any other value, a text that is none included, as it is. */
+const containerOf = (value: unknown): unknown =>
+  typeof value === "string" && /^\s*[[{]/.test(value)
+    ? (valueOf(value) ?? value)
+    : value;
+
+/**
+ * Whether some record `value` holds meets `test`, at any depth and in JSON text, a rich text
+ * document being one text value (`recordsIn`). It copies nothing, for a question asked of every
+ * version read.
+ */
+export function someRecordIn(
+  value: unknown,
+  test: (record: Record<string, unknown>) => boolean
+): boolean {
+  const read = containerOf(value);
+  if (Array.isArray(read)) return read.some(each => someRecordIn(each, test));
+  if (!isPlainRecord(read) || isRichTextAlone(read)) return false;
+  return (
+    test(read) || Object.values(read).some(each => someRecordIn(each, test))
+  );
+}
+
+/** A copy of `value` with every container it holds as JSON text read, at any depth. */
+export function withTextsRead(value: unknown): unknown {
+  const read = containerOf(value);
+  if (Array.isArray(read)) return read.map(withTextsRead);
+  if (!isPlainRecord(read)) return value;
+  return Object.fromEntries(
+    Object.entries(read).map(([key, inner]) => [key, withTextsRead(inner)])
+  );
+}
+
+/**
+ * Whether `snapshot` holds text a waiting change keeps apart from its rows: by instance id
+ * (`isTextByInstance`), or laid on nothing (`UNPLACED`).
+ */
+export function holdsTextApart(snapshot: unknown): boolean {
+  return someRecordIn(
+    snapshot,
+    level => Object.hasOwn(level, UNPLACED) || isTextByInstance(level)
+  );
+}
+
 /** How a row's held text is read: its field's shape, its own, and whether it is kept under a key. */
 interface RowRead {
   shape: SharedStructureShape;

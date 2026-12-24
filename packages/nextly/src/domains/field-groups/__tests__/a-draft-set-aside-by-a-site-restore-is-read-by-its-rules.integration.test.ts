@@ -37,7 +37,6 @@ import {
   prepareRestore,
   restoreEntry,
 } from "../../data/restore-write/restore-entry";
-import { UNPLACED } from "../../i18n/shared-structure";
 
 import { documentRequests, one, type Doc } from "./helpers/document-requests";
 
@@ -207,13 +206,13 @@ describeEachDialect("a draft set aside by a site restore", dialect => {
     };
   }
 
-  it("is shown whole to a reader no rule holds back", async () => {
+  it("is shown to a reader no rule holds back, but for one block's guarded text", async () => {
     const whole = { words: "wartet", secret: "wartet secret" };
     for (const person of [MAKER, EDITOR]) {
       expect(await readBy(person), person).toEqual({
         title: "wartet",
-        // Kept under no id, one block's guarded text is told apart.
-        block: { words: "wartet", [UNPLACED]: { secret: "wartet secret" } },
+        // Kept under no id, one block's guarded text tells no longer whose it is.
+        block: { words: "wartet" },
         notes: [whole],
         blocks: [whole],
       });

@@ -1,8 +1,8 @@
 /**
- * A site restore keeps each language's waiting text whole in the document's history, the text it
- * holds for a block that is no longer the one there included: shown whole to who may read it, and
- * without what a rule of any field group keeps back to who may not, one its field doesn't offer
- * included.
+ * A site restore keeps each language's waiting text whole in the document's history as it is
+ * stored, the text it holds for a block that is no longer the one there included. A person is
+ * shown of it what is laid on the block there, without what a rule of any field group keeps back;
+ * an archive made with no person's limits holds all of it.
  *
  * In a list and in a field holding one block; the block it was written for still there, and
  * another one there.
@@ -25,10 +25,11 @@ import {
   createTestNextly,
   type TestNextly,
 } from "../../../plugins/test-nextly";
+import { snapshotRedaction } from "../../data/archive/site/documents";
 import { UNPLACED } from "../../i18n/shared-structure";
 
 import { one, type Doc } from "./helpers/document-requests";
-import { moveInVersion } from "./helpers/held-snapshots";
+import { moveInVersion, storedVersion } from "./helpers/held-snapshots";
 import { setAsideByARestore } from "./helpers/set-aside-by-a-restore";
 import {
   FIRST,
@@ -129,12 +130,20 @@ describeEachDialect("a draft set aside by a site restore, whole", dialect => {
           );
           return JSON.stringify((version.snapshot as Doc)[field]);
         };
-        for (const who of ["maker", "editor"] as const) {
-          expect(await read(who), who).toContain(`"words ${locale}"`);
-          expect(await read(who), who).toContain(`"kept back ${locale}"`);
+        for (const who of ["maker", "editor", "writer"] as const) {
+          const seen = await read(who);
+          expect(seen.includes(`"words ${locale}"`), who).toBe(!replaced);
+          // Kept under no id, one block's guarded text no longer tells whose it is.
+          expect(seen.includes(`"kept back ${locale}"`), who).toBe(
+            field === "items" && !replaced && who !== "writer"
+          );
         }
-        expect(await read("writer")).toContain(`"words ${locale}"`);
-        expect(await read("writer")).not.toContain("kept back");
+        const archived = await storedVersion(t, kept.get(locale)!);
+        const redact = snapshotRedaction({ overrideAccess: true });
+        await redact(archived, "collection", PAGES);
+        const whole = JSON.stringify(archived.snapshot[field]);
+        expect(whole).toContain(`"words ${locale}"`);
+        expect(whole).toContain(`"kept back ${locale}"`);
       }
     },
     60_000
@@ -142,7 +151,7 @@ describeEachDialect("a draft set aside by a site restore, whole", dialect => {
 
   // The version read where the field offers other field groups than the block's, its guarded name
   // open in each: as a field changed since reads it.
-  it("is judged, for one block, by a field group its field doesn't offer", async () => {
+  it("shows nobody one block's guarded text where its field offers other field groups", async () => {
     const by = await requestsOf(t);
     const path = await liveDocument(by, { pages: PAGES });
     await by.maker.ok(by.maker.save(path, FIRST, { block: quote(FIRST) }));
@@ -164,13 +173,13 @@ describeEachDialect("a draft set aside by a site restore, whole", dialect => {
           version.withheld,
         ]);
       };
-      for (const who of ["maker", "editor"] as const) {
-        expect(await read(who), who).toContain(`"kept back ${locale}"`);
+      for (const who of ["maker", "editor", "writer"] as const) {
+        const shown = await read(who);
+        expect(shown, who).toContain(`"words ${locale}"`);
+        expect(shown, who).toContain("plainer.note");
+        expect(shown, who).not.toContain("kept back");
+        expect(shown, who).not.toContain(UNPLACED);
       }
-      const shown = await read("writer");
-      expect(shown, locale).toContain(`"words ${locale}"`);
-      expect(shown, locale).not.toContain("kept back");
-      expect(shown, locale).not.toContain(UNPLACED);
     }
   }, 60_000);
 });

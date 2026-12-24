@@ -16,6 +16,7 @@
 import type { AuthenticatedScope } from "../../auth/authenticated-scope";
 import { isFieldGroupField } from "../../collections/fields/guards";
 import type { FieldConfig } from "../../collections/fields/types";
+import { addressableFields } from "../../shared/addressable-fields";
 import {
   applyFieldReadAccess,
   getFieldFunctions,
@@ -32,12 +33,19 @@ import {
   subFieldsOf,
   type ComponentFieldMap,
 } from "../field-groups/field-group-instances";
+import { COMPONENT_META_KEYS } from "../field-groups/services/field-group-utils";
 import {
   extractFieldGroupReferences,
   fieldGroupSlugList,
 } from "../field-groups/storage/field-group-field-type";
 import { readFieldGroupType } from "../field-groups/storage/field-group-type-key";
-import { isTextByInstance, UNPLACED } from "../i18n/shared-structure";
+import {
+  isTextByInstance,
+  recordsIn,
+  someRecordIn,
+  UNPLACED,
+  withTextsRead,
+} from "../i18n/shared-structure";
 
 import { isListField } from "./diff/field-cardinality";
 
@@ -88,7 +96,7 @@ export async function applyComponentReadAccess(
       document,
       fields,
       componentFields,
-      ({ instance, slug }) =>
+      ({ instance, slug, withoutRow }) =>
         applyFieldReadAccess(
           {
             kind: "fieldGroup",
@@ -98,6 +106,7 @@ export async function applyComponentReadAccess(
             authenticatedScope: caller.authenticatedScope,
             grants: caller.grants,
             overrideAccess: false,
+            withoutRow,
           },
           caller.redactions
         ),
@@ -122,6 +131,18 @@ export async function applyComponentReadAccess(
   await judge(byRecorded, false);
   await judge(byDeclared, true);
   keepWhatAllKept(entry, [byRecorded, byDeclared]);
+}
+
+/**
+ * Withhold, in place, all a version holds that is laid on nothing (`UNPLACED`), wherever it is, in
+ * JSON text too: it no longer tells whose text it is, so no rule can be asked about it, and no
+ * person is shown it.
+ */
+export function withholdUnplaced(entry: Record<string, unknown>): void {
+  if (!someRecordIn(entry, held => Object.hasOwn(held, UNPLACED))) return;
+  const read = withTextsRead(entry) as Record<string, unknown>;
+  for (const held of recordsIn(read)) delete held[UNPLACED];
+  keepWhatAllKept(entry, [read]);
 }
 
 /**
@@ -222,6 +243,34 @@ function rowFields(
   return [...new Set(slugs)].flatMap(slug => componentFields.get(slug) ?? []);
 }
 
+/** What names each thing a redaction took from a row itself: a name in it, or it (undefined). */
+const lostOf = (
+  field: FieldConfig,
+  row: { before: Record<string, unknown>; after: Record<string, unknown> },
+  fields: readonly FieldConfig[]
+) => [...keysLost(field, row.before, row.after), ...unplacedLost(row, fields)];
+
+/**
+ * What names a row's text laid on nothing (`UNPLACED`) once it is withheld, never its key: each of
+ * its names a field of `fields`, the row's own, has, where the row shows no value under it; and,
+ * where no field has one, the row itself (undefined), if it shows nothing else.
+ */
+function unplacedLost(
+  row: { before: Record<string, unknown>; after: Record<string, unknown> },
+  fields: readonly FieldConfig[]
+): (string | undefined)[] {
+  const held = withTextsRead(row.before[UNPLACED]);
+  if (!isRecord(held) || Object.hasOwn(row.after, UNPLACED)) return [];
+  const declared = new Set(addressableFields(fields).map(({ name }) => name));
+  const names = Object.keys(held).filter(name => declared.has(name));
+  const shows = (name: string) => (row.after[name] ?? null) !== null;
+  if (names.length > 0) return names.filter(name => !shows(name));
+  const left = Object.keys(row.after).some(
+    key => !COMPONENT_META_KEYS.has(key) && shows(key)
+  );
+  return left ? [] : [undefined];
+}
+
 /**
  * The keys a field-group instance lost to a redaction, one that no known field declares among
  * them. None for any other row, whose fields name what it lost.
@@ -291,10 +340,10 @@ export function nestedWithheldPaths(
       // cardinality as the comparison reads rows: a single group or instance
       // is named by none, even arriving as a one-element array.
       const rowPath = isListField(field) ? `${path}.${row.place}` : path;
-      for (const key of keysLost(field, row.before, row.after)) {
-        paths.add(`${rowPath}.${key}`);
-      }
       const inner = rowFields(field, row.before, componentFields);
+      for (const lost of lostOf(field, row, inner)) {
+        paths.add(lost === undefined ? rowPath : `${rowPath}.${lost}`);
+      }
       walk(row.before, row.after, inner, rowPath);
     }
   };

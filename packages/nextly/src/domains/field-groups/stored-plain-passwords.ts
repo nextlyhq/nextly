@@ -475,6 +475,12 @@ async function rewriteRow(
 /** The table each version is stored in. */
 const VERSIONS_TABLE = "nextly_versions";
 
+/**
+ * A language's held text kept by instance id, and what is laid on nothing in it, are neither
+ * counted nor changed: an ordinary text there can have a password's name in another field group.
+ */
+const HELD_TEXT = "keep";
+
 /** A versioned entity whose fields can hold a password, at any depth. */
 interface VersionedEntity {
   kind: "collection" | "single";
@@ -551,6 +557,7 @@ function holdsPassword(snapshot: unknown, entity: VersionedEntity): boolean {
     storedPasswordValues(open, entity.fields, {
       fieldsOf: entity.fieldsOf,
       direct: true,
+      everyPassword: HELD_TEXT,
     }).size > 0
   );
 }
@@ -622,7 +629,8 @@ function stripVersion(
         snapshot,
         entity.fields,
         entity.fieldsOf,
-        () => {}
+        () => {},
+        HELD_TEXT
       );
       return Promise.resolve({ data: { snapshot }, changed: 1 });
     }
